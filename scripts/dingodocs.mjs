@@ -104,7 +104,8 @@ function yamlEscape(value) {
   const text = String(value);
   if (
     text === "" ||
-    /[:#\n\r]/.test(text) ||
+    /[:#\n\r"\\]/.test(text) ||
+    /^[-?>|[{*&!%@`']/.test(text) ||
     text.trim() !== text ||
     text === "true" ||
     text === "false" ||
@@ -140,11 +141,14 @@ function parseYamlDocs(text) {
       if (idx === -1) continue;
       const key = line.slice(0, idx).trim();
       let raw = line.slice(idx + 1).trim();
-      if (
-        (raw.startsWith('"') && raw.endsWith('"')) ||
-        (raw.startsWith("'") && raw.endsWith("'"))
-      ) {
-        raw = raw.slice(1, -1);
+      if (raw.startsWith('"') && raw.endsWith('"')) {
+        try {
+          raw = String(JSON.parse(raw));
+        } catch {
+          raw = raw.slice(1, -1);
+        }
+      } else if (raw.startsWith("'") && raw.endsWith("'")) {
+        raw = raw.slice(1, -1).replaceAll("''", "'");
       }
       doc[key] = raw;
     }
@@ -175,7 +179,9 @@ function toSnake(value) {
 }
 
 function resolveTransport() {
-  const apiUrl = process.env.DINGODOCS_API_URL?.replace(/\/+$/, "");
+  const apiUrl = (
+    process.env.DINGODOCS_API_URL || process.env.DINGODOCS_URL
+  )?.replace(/\/+$/, "");
   const apiKey = process.env.DINGODOCS_API_KEY;
   if (apiUrl && apiKey) {
     return { kind: "http", apiUrl, apiKey };
@@ -184,7 +190,7 @@ function resolveTransport() {
     return { kind: "db", databaseUrl: process.env.DATABASE_URL };
   }
   die(
-    "DINGODOCS_API_URL is required. Set DINGODOCS_API_URL and DINGODOCS_API_KEY for HTTP /api/v1 access, or DATABASE_URL for direct postgres.",
+    "DINGODOCS_API_URL (or DINGODOCS_URL) and DINGODOCS_API_KEY are required for HTTP /api/v1 access, or set DATABASE_URL for direct postgres.",
   );
 }
 
@@ -230,12 +236,22 @@ async function exportFindings(args) {
   const transport = resolveTransport();
   let docs = [];
   if (transport.kind === "http") {
-    const body = await httpRequest(
-      transport,
-      `findings?engagementId=${encodeURIComponent(engagementId)}&pageSize=100`,
-    );
-    const rows = Array.isArray(body?.data) ? body.data : [];
-    docs = rows.map(pickFinding);
+    const pageSize = 100;
+    for (let page = 1; ; page += 1) {
+      const body = await httpRequest(
+        transport,
+        `findings?engagementId=${encodeURIComponent(engagementId)}&page=${page}&pageSize=${pageSize}`,
+      );
+      const rows = Array.isArray(body?.data) ? body.data : [];
+      docs.push(...rows.map(pickFinding));
+      const total = Number(body?.pagination?.total);
+      if (
+        rows.length < pageSize ||
+        (Number.isFinite(total) && docs.length >= total)
+      ) {
+        break;
+      }
+    }
   } else {
     const sql = openSql(transport);
     try {

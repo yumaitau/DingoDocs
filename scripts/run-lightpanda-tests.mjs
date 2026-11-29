@@ -163,6 +163,7 @@ async function main() {
   const port = await availablePort();
   const endpoint = `http://127.0.0.1:${port}`;
   let stderr = "";
+  const httpTimeoutMs = process.env.LIGHTPANDA_HTTP_TIMEOUT_MS ?? "60000";
   const lightpanda = spawn(
     executable,
     [
@@ -171,6 +172,8 @@ async function main() {
       "127.0.0.1",
       "--port",
       String(port),
+      "--http-timeout",
+      httpTimeoutMs,
       "--log-level",
       "warn",
     ],

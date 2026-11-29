@@ -10,6 +10,7 @@ import {
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { requireOrganisationContext } from "@/lib/permissions/require";
 import { formatDateTime } from "@/lib/time-zone";
 import {
@@ -540,7 +541,16 @@ export default async function PortalEngagementPage({
                             report.id,
                           )}
                         >
-                          <Button type="submit">Approve report</Button>
+                          <ConfirmButton
+                            variant="primary"
+                            size="md"
+                            tone="primary"
+                            title="Approve this report?"
+                            description={`Approving "${report.title}" (version ${report.version}) records your formal sign-off in the audit log.`}
+                            confirmLabel="Approve report"
+                          >
+                            Approve report
+                          </ConfirmButton>
                         </form>
                       )}
                     <div className="flex flex-wrap gap-2">

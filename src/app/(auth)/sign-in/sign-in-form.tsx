@@ -51,49 +51,66 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
     event.preventDefault();
     setPending(true);
     setError("");
-    const result = await authClient.signIn.email({
-      email,
-      password,
-      callbackURL,
-    });
-    if (result.error) {
-      setPending(false);
-      setError(result.error.message ?? "Unable to sign in");
-      return;
+    let keepPending = false;
+    try {
+      const result = await authClient.signIn.email({
+        email,
+        password,
+        callbackURL,
+      });
+      if (result.error) {
+        setError(result.error.message ?? "Unable to sign in");
+        return;
+      }
+      // A second factor is required: the twoFactorClient onTwoFactorRedirect
+      // hook is already navigating to /sign-in/two-factor, so stay pending.
+      if (result.data && "twoFactorRedirect" in result.data) {
+        keepPending = true;
+      }
+    } catch {
+      setError("Unable to reach the sign-in service. Try again.");
+    } finally {
+      if (!keepPending) setPending(false);
     }
-    // A second factor is required: the twoFactorClient onTwoFactorRedirect
-    // hook is already navigating to /sign-in/two-factor, so stay pending.
-    if (result.data && "twoFactorRedirect" in result.data) return;
-    setPending(false);
   }
 
   async function sendMagicLink() {
     setPending(true);
     setError("");
-    const result = await authClient.signIn.magicLink({
-      email,
-      callbackURL,
-    });
-    setPending(false);
-    if (result.error) {
-      setError(result.error.message ?? "Unable to send sign-in link");
-      return;
+    try {
+      const result = await authClient.signIn.magicLink({
+        email,
+        callbackURL,
+      });
+      if (result.error) {
+        setError(result.error.message ?? "Unable to send sign-in link");
+        return;
+      }
+      setMagicSent(true);
+    } catch {
+      setError("Unable to send sign-in link. Check your connection and retry.");
+    } finally {
+      setPending(false);
     }
-    setMagicSent(true);
   }
 
   async function signInWithProvider(provider: PublicAuthProvider) {
     setPending(true);
     setError("");
-    const result = await authClient.signIn.social({
-      provider: provider.id,
-      callbackURL,
-    });
-    setPending(false);
-    if (result.error)
-      setError(
-        result.error.message ?? `Unable to sign in with ${provider.label}`,
-      );
+    try {
+      const result = await authClient.signIn.social({
+        provider: provider.id,
+        callbackURL,
+      });
+      if (result.error)
+        setError(
+          result.error.message ?? `Unable to sign in with ${provider.label}`,
+        );
+    } catch {
+      setError(`Unable to sign in with ${provider.label}. Try again.`);
+    } finally {
+      setPending(false);
+    }
   }
 
   // Organisation slug goes straight to its login endpoint. An email is
@@ -105,16 +122,23 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
     setError("");
     if (value.includes("@")) {
       setPending(true);
-      const result = await authClient.$fetch<{ url: string }>(
-        SSO_DISCOVER_PATH,
-        { method: "POST", body: { email: value, callbackURL } },
-      );
-      if (result.error || !result.data?.url) {
-        setPending(false);
+      let navigating = false;
+      try {
+        const result = await authClient.$fetch<{ url: string }>(
+          SSO_DISCOVER_PATH,
+          { method: "POST", body: { email: value, callbackURL } },
+        );
+        if (result.error || !result.data?.url) {
+          setError(SSO_FAILED_MESSAGE);
+          return;
+        }
+        navigating = true;
+        window.location.assign(result.data.url);
+      } catch {
         setError(SSO_FAILED_MESSAGE);
-        return;
+      } finally {
+        if (!navigating) setPending(false);
       }
-      window.location.assign(result.data.url);
       return;
     }
     if (!ORGANISATION_SLUG_PATTERN.test(value)) {
@@ -133,14 +157,19 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
   async function signInWithPasskey() {
     setPending(true);
     setError("");
-    const result = await authClient.signIn.passkey();
-    setPending(false);
-    if (result.error) {
-      setError(result.error.message ?? "Unable to sign in with a passkey");
-      return;
+    try {
+      const result = await authClient.signIn.passkey();
+      if (result.error) {
+        setError(result.error.message ?? "Unable to sign in with a passkey");
+        return;
+      }
+      router.push(callbackURL);
+      router.refresh();
+    } catch {
+      setError("Passkey sign-in was cancelled or could not be completed.");
+    } finally {
+      setPending(false);
     }
-    router.push(callbackURL);
-    router.refresh();
   }
 
   return (
@@ -156,17 +185,18 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
           className="h-11 w-full rounded-md border bg-paper px-3 text-sm shadow-sm outline-none focus:border-[var(--harbour-500)]"
         />
       </label>
-      <label className="block">
-        <span className="mb-1.5 flex items-center justify-between text-sm font-medium">
-          Password
+      <div className="block">
+        <div className="mb-1.5 flex items-center justify-between text-sm font-medium">
+          <label htmlFor="sign-in-password">Password</label>
           <Link
             href="/forgot-password"
             className="text-[var(--harbour-700)] hover:underline"
           >
             Forgot password?
           </Link>
-        </span>
+        </div>
         <input
+          id="sign-in-password"
           required
           autoComplete="current-password"
           type="password"
@@ -174,7 +204,7 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
           onChange={(event) => setPassword(event.target.value)}
           className="h-11 w-full rounded-md border bg-paper px-3 text-sm shadow-sm outline-none focus:border-[var(--harbour-500)]"
         />
-      </label>
+      </div>
       {error ? (
         <p
           role="alert"

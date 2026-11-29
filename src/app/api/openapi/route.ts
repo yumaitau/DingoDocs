@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiScopes } from "@/lib/api/scopes";
+import { importAdapterNames } from "@/lib/imports/adapters";
 
 const paginationParameters = [
   {
@@ -109,6 +110,14 @@ export function GET() {
             },
           },
         ]),
+        post: {
+          summary: "Create a draft finding write-up",
+          security: [{ bearerAuth: ["findings:write"] }, { cookieAuth: [] }],
+          responses: {
+            "201": { description: "Draft finding created" },
+            ...standardResponses,
+          },
+        },
       },
       "/reports": {
         get: paginated("reports", "reports:read", [
@@ -163,6 +172,54 @@ export function GET() {
           ],
           responses: {
             "200": { description: "Export metadata" },
+            ...standardResponses,
+          },
+        },
+      },
+      "/reports/{id}/exports/{format}": {
+        post: {
+          summary:
+            "Download a rendered report export (PDF, DOCX, HTML, Markdown)",
+          security: [{ cookieAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+            {
+              name: "format",
+              in: "path",
+              required: true,
+              schema: { enum: ["pdf", "docx", "html", "markdown"] },
+            },
+          ],
+          responses: {
+            "200": { description: "Rendered report artifact" },
+            "303": {
+              description: "Redirect to short-lived signed download URL",
+            },
+            "404": { description: "Report export not found" },
+            ...standardResponses,
+          },
+        },
+      },
+      "/reports/{id}/preview": {
+        get: {
+          summary: "Preview sandboxed HTML for the current report version",
+          security: [{ cookieAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "200": { description: "Sandboxed HTML report preview" },
+            "404": { description: "Report not found" },
             ...standardResponses,
           },
         },
@@ -230,6 +287,23 @@ export function GET() {
           ],
           responses: {
             "200": { description: "Finding template" },
+            "404": { description: "Template not found" },
+            ...standardResponses,
+          },
+        },
+        post: {
+          summary: "Create a new version of a finding template",
+          security: [{ bearerAuth: ["findings:write"] }, { cookieAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "201": { description: "Template version created" },
             "404": { description: "Template not found" },
             ...standardResponses,
           },
@@ -500,6 +574,160 @@ export function GET() {
             ...standardResponses,
           },
         },
+        patch: {
+          summary: "Update a finding write-up",
+          security: [{ bearerAuth: ["findings:write"] }, { cookieAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "200": { description: "Finding updated" },
+            "404": { description: "Finding not found in the active tenant" },
+            ...standardResponses,
+          },
+        },
+      },
+      "/findings/{id}/evidence": {
+        post: {
+          summary: "Attach uploaded evidence records to a finding",
+          security: [{ bearerAuth: ["findings:write"] }, { cookieAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "200": { description: "Evidence linked to finding" },
+            ...standardResponses,
+          },
+        },
+      },
+      "/evidence/{id}/download": {
+        post: {
+          summary: "Download an authorised evidence object",
+          security: [{ cookieAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "200": { description: "Evidence attachment stream" },
+            "303": {
+              description: "Redirect to short-lived signed download URL",
+            },
+            "404": { description: "Evidence not found" },
+            ...standardResponses,
+          },
+        },
+      },
+      "/evidence/{id}/preview": {
+        get: {
+          summary:
+            "Preview an authorised evidence object under a sandboxed CSP",
+          security: [{ cookieAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "200": { description: "Sandboxed inline evidence preview" },
+            "404": { description: "Evidence not found" },
+            ...standardResponses,
+          },
+        },
+      },
+      "/imports/{id}": {
+        get: {
+          summary: "Read a scanner import batch and its parsed items",
+          security: [{ bearerAuth: ["imports:write"] }, { cookieAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "200": { description: "Scanner import batch" },
+            "404": { description: "Import batch not found" },
+            ...standardResponses,
+          },
+        },
+      },
+      "/webhooks": {
+        get: {
+          summary: "List configured outbound webhooks",
+          security: [{ bearerAuth: ["webhooks:manage"] }, { cookieAuth: [] }],
+          responses: {
+            "200": { description: "Webhook configurations" },
+            ...standardResponses,
+          },
+        },
+        post: {
+          summary: "Create a signed outbound webhook",
+          security: [{ bearerAuth: ["webhooks:manage"] }, { cookieAuth: [] }],
+          responses: {
+            "201": {
+              description: "Webhook created (signing secret shown once)",
+            },
+            ...standardResponses,
+          },
+        },
+      },
+      "/webhooks/{id}/rotate": {
+        post: {
+          summary: "Rotate an outbound webhook signing secret",
+          security: [{ bearerAuth: ["webhooks:manage"] }, { cookieAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          responses: {
+            "200": { description: "Webhook secret rotated" },
+            "404": { description: "Webhook not found" },
+            ...standardResponses,
+          },
+        },
+      },
+      "/notification-channels": {
+        get: {
+          summary: "List configured chat notification channels",
+          security: [{ bearerAuth: ["webhooks:manage"] }, { cookieAuth: [] }],
+          responses: {
+            "200": { description: "Notification channels" },
+            ...standardResponses,
+          },
+        },
+        post: {
+          summary:
+            "Create a Slack, Microsoft Teams, or generic webhook channel",
+          security: [{ bearerAuth: ["webhooks:manage"] }, { cookieAuth: [] }],
+          responses: {
+            "201": { description: "Notification channel created" },
+            ...standardResponses,
+          },
+        },
       },
       "/engagements/{id}/evidence": {
         post: {
@@ -578,16 +806,7 @@ export function GET() {
           required: ["adapter", "content"],
           properties: {
             adapter: {
-              enum: [
-                "nmap",
-                "nessus",
-                "openvas",
-                "zap",
-                "burp",
-                "nuclei",
-                "csv",
-                "json",
-              ],
+              enum: [...importAdapterNames],
             },
             filename: { type: "string", maxLength: 240 },
             content: { type: "string", maxLength: 2000000 },

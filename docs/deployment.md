@@ -2,9 +2,13 @@
 
 ## Docker Compose
 
-Create `.env` from `.env.example`, replace `BETTER_AUTH_SECRET` with at least 32 random bytes, configure the public application URL, and run `docker compose up -d`. PostgreSQL must become healthy, then the one-shot migration service applies migrations before the application starts. Mailpit provides local-only SMTP capture. MinIO is opt-in through the `s3` profile.
+Create `.env` from `.env.example`, replace both `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY` with unique 32+ byte random values (placeholder values are rejected in production), configure `BETTER_AUTH_URL`, `NEXT_PUBLIC_BETTER_AUTH_URL`, and `TRUSTED_ORIGINS`, and run `docker compose up -d`. PostgreSQL must become healthy, then the one-shot migration service applies migrations before the application starts. Mailpit provides local-only SMTP capture (Compose defaults `COMPOSE_SMTP_HOST=mailpit`; set `COMPOSE_SMTP_HOST` and `SMTP_PORT` for an external SMTP relay). MinIO is opt-in through the `s3` profile (set `STORAGE_PROVIDER=minio`, `S3_ENDPOINT=http://minio:9000`, and `S3_BUCKET=dingodocs`).
 
 For production, replace development database and MinIO credentials, terminate TLS at a trusted reverse proxy, restrict service ports to an internal network, and persist PostgreSQL and file-storage volumes on encrypted media. Do not expose ports 5432, 9000, 9001, 1025, or 8025 publicly.
+
+## Kubernetes (Helm chart)
+
+A Helm chart lives under `charts/dingodocs/` with production and AWS Marketplace value overrides. Before installing into production, supply real secrets for `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY`, and override the chart's local-friendly defaults (`REQUIRE_EMAIL_VERIFICATION: "true"`, a real `EMAIL_PROVIDER`, and `SIGN_UP_MODE: invite` or `closed` as appropriate).
 
 ## PostgreSQL roles and row-level security
 

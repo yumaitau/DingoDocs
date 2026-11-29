@@ -1,5 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { Plus, Users } from "lucide-react";
+import Link from "next/link";
 import { db } from "@/db";
 import { organisationMembers, users } from "@/db/schema";
 import { PageHeader } from "@/components/page-header";
@@ -31,9 +32,11 @@ export default async function TeamPage() {
         title="Team"
         description="Organisation membership, delivery roles, and secure invitations."
         actions={
-          <Button>
-            <Plus className="size-4" />
-            Invite member
+          <Button asChild>
+            <Link href="/settings#invite">
+              <Plus className="size-4" />
+              Invite member
+            </Link>
           </Button>
         }
       />

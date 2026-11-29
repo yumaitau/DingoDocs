@@ -68,4 +68,15 @@ describe("MarkdownField conversion", () => {
   it("drops non-http image sources", () => {
     expect(markdownToHtml("![x](javascript:alert(1))")).not.toContain("<img");
   });
+
+  it("parses HTML inertly in htmlToMarkdown without executing inline handlers", () => {
+    const marker = "__dingodocs_xss_probe__";
+    const result = htmlToMarkdown(
+      `<p>Safe</p><img src="https://example.invalid/x.png" onerror="window.${marker}=true" />`,
+    );
+    expect(result).toContain("Safe");
+    expect(
+      (window as unknown as Record<string, unknown>)[marker],
+    ).toBeUndefined();
+  });
 });

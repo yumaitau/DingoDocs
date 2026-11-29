@@ -7,6 +7,7 @@ import {
 } from "@/lib/permissions/require";
 import { previewContentType } from "@/lib/security/upload";
 import { storage } from "@/lib/storage";
+import { inlineDisposition } from "@/lib/storage/s3";
 import {
   auditEvidenceDownload,
   EvidenceScopeError,
@@ -60,7 +61,7 @@ async function handlePreview(context: { params: Promise<{ id: string }> }) {
     headers: {
       "content-type": previewContentType(row.mediaType),
       "content-length": String(row.sizeBytes),
-      "content-disposition": `inline; filename="${row.originalFilename}"`,
+      "content-disposition": inlineDisposition(row.originalFilename),
       "cache-control": "private, no-store",
       "x-content-type-options": "nosniff",
       "content-security-policy":

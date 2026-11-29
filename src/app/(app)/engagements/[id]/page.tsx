@@ -1,4 +1,4 @@
-import { and, count, eq, isNull } from "drizzle-orm";
+import { and, count, eq, isNull, notInArray } from "drizzle-orm";
 import {
   CalendarDays,
   CircleCheck,
@@ -19,8 +19,8 @@ import {
   tasks,
 } from "@/db/schema";
 import { PageHeader } from "@/components/page-header";
-import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
+import { EngagementActionsMenu } from "@/features/engagements/engagement-actions-menu";
 import {
   EngagementStatusPanel,
   EngagementWorkspaceSection,
@@ -100,6 +100,7 @@ export default async function EngagementPage({
           and(
             eq(tasks.organisationId, context.organisationId),
             eq(tasks.engagementId, id),
+            notInArray(tasks.status, ["done", "cancelled"]),
           ),
         ),
       db
@@ -131,7 +132,7 @@ export default async function EngagementPage({
             >
               {engagement.health.replaceAll("_", " ")}
             </StatusPill>
-            <Button variant="secondary">More actions</Button>
+            <EngagementActionsMenu engagementId={id} />
           </>
         }
       />

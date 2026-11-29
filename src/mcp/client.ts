@@ -37,6 +37,33 @@ export type FindingWriteUpPatch = Omit<
 export type ScannerAdapter =
   "nmap" | "nessus" | "openvas" | "zap" | "burp" | "nuclei" | "csv" | "json";
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+/**
+ * Resolves the trusted loopback origin for in-process `/api/mcp` -> `/api/v1`
+ * forwarding. Never trusts an external Host / X-Forwarded-Host header from
+ * `request.url`, preventing SSRF and bearer-token forwarding to third parties.
+ */
+export function internalLoopbackOrigin(
+  requestUrl: string,
+  envPort: string | undefined = process.env.PORT,
+) {
+  let port = envPort && /^\d+$/.test(envPort) ? envPort : "3000";
+  try {
+    const parsed = new URL(requestUrl);
+    if (
+      LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase()) &&
+      parsed.port &&
+      /^\d+$/.test(parsed.port)
+    ) {
+      port = parsed.port;
+    }
+  } catch {
+    // Fall back to the local listener port.
+  }
+  return `http://127.0.0.1:${port}`;
+}
+
 export class DingoDocsApiClient {
   constructor(
     private readonly baseUrl: string,
@@ -44,15 +71,18 @@ export class DingoDocsApiClient {
   ) {}
 
   static fromEnvironment() {
-    const baseUrl = process.env.DINGODOCS_URL?.replace(/\/+$/, "");
+    const baseUrl = (
+      process.env.DINGODOCS_URL || process.env.DINGODOCS_API_URL
+    )?.replace(/\/+$/, "");
     const apiKey = process.env.DINGODOCS_API_KEY;
-    if (!baseUrl) throw new Error("DINGODOCS_URL is required");
+    if (!baseUrl)
+      throw new Error("DINGODOCS_URL (or DINGODOCS_API_URL) is required");
     if (!apiKey) throw new Error("DINGODOCS_API_KEY is required");
     return new DingoDocsApiClient(baseUrl, apiKey);
   }
 
   static fromRequest(request: Request, apiKey: string) {
-    return new DingoDocsApiClient(new URL(request.url).origin, apiKey);
+    return new DingoDocsApiClient(internalLoopbackOrigin(request.url), apiKey);
   }
 
   listEngagements() {

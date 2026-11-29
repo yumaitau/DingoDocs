@@ -12,13 +12,20 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 1. Scanners and CLI agents author **draft** findings only — never auto-publish.
 2. Flow: ingest scanner results → draft write-up → human review → publish.
-3. Use MCP: `ingest_scanner_results`, `preview_scanner_import`, `create_finding_write_up`,
-   `update_finding_write_up`, `capture_evidence`, `attach_evidence_to_finding`,
-   `add_testing_note`, `add_timeline_entry`, `list_timeline`, plus list/get helpers.
-4. Upcoming MCP: `list_templates`, `transition_finding`, `create_report`.
-5. Humans own peer review, QA, and client visibility; agents stay on drafts.
-6. CI: `pnpm dingodocs export-findings` then `pnpm dingodocs gate --max-severity high`.
-7. Prefer `DINGODOCS_API_URL` + `DINGODOCS_API_KEY` against `/api/v1`; else `DATABASE_URL`.
-8. Free tier (Apache-2.0): SoD review, SSO, audit log, multi-org, portal, retest.
-9. Local AI via Ollama is supported for on-prem write-up assistance.
-10. See `docs/agent-workflows.md` for the full scanner → publish path.
+3. MCP exposes 29 tools across engagements, findings (`create_finding_write_up`,
+   `update_finding_write_up`, `transition_finding`, `request_retest`), templates
+   (`list_templates`, `get_template`, `create_finding_from_template`), evidence
+   (`capture_evidence`, `attach_evidence_to_finding`), scanner imports
+   (`ingest_scanner_results`, `preview_scanner_import`), notes & timeline
+   (`add_testing_note`, `list_notes`, `add_timeline_entry`, `list_timeline`),
+   tasks (`list_tasks`, `create_task`), runbooks (`complete_runbook_step`),
+   time (`log_time`), and reports (`create_report`, `transition_report`, `export_report`).
+4. Humans own peer review, QA, and client visibility; MCP transition tools refuse
+   approval/publication states for every key type.
+5. CI: `pnpm dingodocs export-findings --engagement <uuid> --out findings.yaml`
+   then `pnpm dingodocs gate --file findings.yaml --max-severity high`.
+6. Prefer `DINGODOCS_URL` / `DINGODOCS_API_URL` + `DINGODOCS_API_KEY` against `/api/v1`;
+   `pnpm dingodocs export-*` also accepts `DATABASE_URL`.
+7. Free tier (Apache-2.0): SoD review, SSO, audit log, multi-org, portal, retest.
+8. Local AI via Ollama is supported for on-prem write-up assistance.
+9. See `docs/agent-workflows.md` for the full scanner → publish path.

@@ -37,7 +37,7 @@ export default async function DashboardPage() {
       label: "High-risk findings",
       value: data.metrics.highRiskFindings,
       icon: ShieldAlert,
-      href: "/findings-library",
+      href: "/analytics?severity=high",
       note: "published and open",
     },
     {
@@ -248,10 +248,17 @@ export default async function DashboardPage() {
                 {data.recentFindings.map((finding) => (
                   <tr key={finding.id} className="hover:bg-[var(--harbour-50)]">
                     <td className="px-4 py-3">
-                      <span className="font-mono text-xs text-slate-500">
-                        {finding.identifier}
-                      </span>
-                      <span className="ml-3 font-medium">{finding.title}</span>
+                      <Link
+                        href={`/engagements/${finding.engagementId}?view=findings`}
+                        className="group inline-flex items-baseline"
+                      >
+                        <span className="font-mono text-xs text-slate-500">
+                          {finding.identifier}
+                        </span>
+                        <span className="ml-3 font-medium group-hover:underline">
+                          {finding.title}
+                        </span>
+                      </Link>
                     </td>
                     <td className="px-4 py-3">
                       <Severity value={finding.severity} />

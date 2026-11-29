@@ -4,33 +4,37 @@ DingoDocs treats automated scanners and CLI agents as first-class authors of **d
 
 ## Scanner → draft → review → publish
 
-1. **Ingest.** An agent or scanner calls `ingest_scanner_results` (or `preview_scanner_import` first). Supported adapters include Nuclei, Nmap, Nessus, OpenVAS, ZAP, Burp, CSV, and JSON. Ingest creates draft findings, a testing-journal note, and a timeline entry.
-2. **Draft write-up.** The agent enriches or creates findings with `create_finding_write_up` / `update_finding_write_up`, attaches evidence (`capture_evidence`, `attach_evidence_to_finding`), and records activity (`add_testing_note`, `add_timeline_entry`).
-3. **Human review.** Reviewers move findings through the status machine in the UI (or `transition_finding` with a personal key). Peer review, QA approval and publication stay separate from the author.
-4. **Publish.** Only after approval do findings become client-visible and land in reports (`create_report` upcoming). Retest and remediation continue in the client portal.
+1. **Ingest.** An agent or scanner calls `ingest_scanner_results` (or `preview_scanner_import` first). MCP supports Nuclei, Nmap, Nessus, OpenVAS, ZAP, Burp, CSV, and JSON (the REST API and UI support 21 scanner and platform formats). Ingest creates draft findings, a testing-journal note, and a timeline entry.
+2. **Draft write-up.** The agent enriches or creates findings with `create_finding_write_up` / `update_finding_write_up` (or `create_finding_from_template`), attaches evidence (`capture_evidence`, `attach_evidence_to_finding`), tracks work (`create_task`, `complete_runbook_step`, `log_time`), and records activity (`add_testing_note`, `add_timeline_entry`).
+3. **Human review.** Reviewers move findings through the status machine in the UI (or via REST `POST /api/v1/findings/{id}/transition` with a personal `dd_pat_` key). MCP `transition_finding` intentionally refuses review, approval, and publish states for every key type. Peer review, QA approval, and publication stay separate from the author.
+4. **Publish.** Only after approval do findings become client-visible and land in reports (`create_report`, `transition_report`, `export_report`). Retest (`request_retest`) and remediation continue in the client portal.
 
-## Service-account keys cannot approve or publish
+## Service-account keys cannot approve, publish, or administer
 
-Service-account (`dd_svc_`) keys are refused any action that needs `finding:approve` or `report:publish`, whatever scopes they hold. The API returns `403 service_account_forbidden`. That covers moving a finding to `changes_requested`, `peer_reviewed`, `qa_approved`, `published`, `retested`, `resolved`, `risk_accepted` or `closed`, and any report review, approval, publish, supersede or archive transition. Agents can still move their own drafts between `draft`, `in_progress` and `ready_for_review`.
+Service-account (`dd_svc_`) keys are restricted to an explicit two-permission allow-list (`finding:create` and `evidence:upload`), whatever API scopes they hold. They are refused `finding:approve`, `report:publish`, `data:export`, `scope:manage`, `template:manage`, `engagement:create`, and `integration:configure` with `403 service_account_forbidden`. That covers moving a finding to `changes_requested`, `peer_reviewed`, `qa_approved`, `published`, `retested`, `resolved`, `risk_accepted`, or `closed`, as well as report approval/publication/export and administrative writes. Agents can move drafts across `draft`, `in_progress`, `ready_for_review`, `remediation_in_progress`, and `ready_for_retest`.
 
 ## MCP tools
 
-**Available today:** `list_engagements`, `get_engagement`, `list_findings`, `get_finding`, `create_finding_write_up`, `update_finding_write_up`, `add_testing_note`, `list_notes`, `add_timeline_entry`, `list_timeline`, `list_assets`, `create_asset`, `list_scope`, `ingest_scanner_results`, `preview_scanner_import`, `capture_evidence`, `attach_evidence_to_finding`.
+All 29 tools are live over stdio (`pnpm mcp` + `DINGODOCS_URL` or `DINGODOCS_API_URL`, and `DINGODOCS_API_KEY`) and HTTP JSON-RPC (`POST /api/mcp`):
 
-**Being added:** `list_templates`, `transition_finding`, `create_report`.
+- **Engagements, scope & delivery:** `list_engagements`, `get_engagement`, `list_scope`, `list_assets`, `create_asset`, `list_tasks`, `create_task`, `complete_runbook_step`, `log_time`
+- **Findings & templates:** `list_findings`, `get_finding`, `create_finding_write_up`, `update_finding_write_up`, `transition_finding`, `request_retest`, `list_templates`, `get_template`, `create_finding_from_template`
+- **Evidence & scanner imports:** `ingest_scanner_results`, `preview_scanner_import`, `capture_evidence`, `attach_evidence_to_finding`
+- **Notes & timeline:** `add_testing_note`, `list_notes`, `add_timeline_entry`, `list_timeline`
+- **Reports:** `create_report`, `transition_report`, `export_report`
 
-Connect with stdio (`pnpm mcp` + `DINGODOCS_URL` / `DINGODOCS_API_KEY`) or HTTP JSON-RPC (`POST /api/mcp`).
+## CLI and CI gate
 
-## CI gate
-
-Export findings to a simple YAML document stream and fail the pipeline when severity exceeds a threshold:
+Export or import findings and templates as a YAML document stream and fail CI pipelines when severity exceeds a threshold:
 
 ```bash
 pnpm dingodocs export-findings --engagement <uuid> --out findings.yaml
+pnpm dingodocs import-findings --file findings.yaml
+pnpm dingodocs export-templates --out templates.yaml
 pnpm dingodocs gate --file findings.yaml --max-severity high
 ```
 
-Set `DINGODOCS_API_URL` and `DINGODOCS_API_KEY` for `/api/v1` access, or `DATABASE_URL` for a direct local export. Prefer HTTP when both are available.
+Set `DINGODOCS_API_URL` (or `DINGODOCS_URL`) and `DINGODOCS_API_KEY` for `/api/v1` access. `export-findings` and `export-templates` also accept `DATABASE_URL` for a direct local export; `import-findings` requires HTTP `/api/v1` so drafts go through RBAC and audit logging. Prefer HTTP when both are available.
 
 ## Free tier (Apache-2.0)
 

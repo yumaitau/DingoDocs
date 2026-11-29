@@ -119,10 +119,18 @@ export function ReportLayoutEditor({
             if (result?.href) window.location.assign(result.href);
             else router.refresh();
           } catch (error) {
+            const raw =
+              error instanceof Error && error.message.trim()
+                ? error.message.trim()
+                : "";
+            const looksLikeRawTrace =
+              raw.startsWith("[") ||
+              raw.startsWith("{") ||
+              raw.startsWith("Failed query");
             setMessage(
-              error instanceof Error
-                ? error.message
-                : "Could not save. Your edits remain in the editor.",
+              raw && !looksLikeRawTrace
+                ? raw
+                : "Could not save. Check the highlighted settings and try again; your edits remain in the editor.",
             );
           }
         });

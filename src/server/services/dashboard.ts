@@ -75,6 +75,7 @@ export async function getDashboardData(actor: AccessActor) {
             "remediation_in_progress",
             "ready_for_retest",
           ]),
+          isNull(findings.deletedAt),
           engagementVisibility(actor, findings.engagementId),
         ),
       ),
@@ -123,6 +124,7 @@ export async function getDashboardData(actor: AccessActor) {
     db
       .select({
         id: findings.id,
+        engagementId: findings.engagementId,
         identifier: findings.identifier,
         title: findings.title,
         severity: findings.severity,

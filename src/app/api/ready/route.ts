@@ -10,17 +10,20 @@ export async function GET() {
     await db.execute(sql`select 1`);
     await storage().healthCheck();
     const jobs = await retentionJobMetrics();
-    return NextResponse.json({
-      status: "ready",
-      database: "ok",
-      storage: "ok",
-      jobs: {
-        queued: jobs.queued ?? 0,
-        running: jobs.running ?? 0,
-        retrying: jobs.retrying ?? 0,
-        deadLetter: jobs.dead_letter ?? 0,
+    return NextResponse.json(
+      {
+        status: "ready",
+        database: "ok",
+        storage: "ok",
+        jobs: {
+          queued: jobs.queued ?? 0,
+          running: jobs.running ?? 0,
+          retrying: jobs.retrying ?? 0,
+          deadLetter: jobs.dead_letter ?? 0,
+        },
       },
-    });
+      { headers: { "cache-control": "no-store" } },
+    );
   } catch (error) {
     structuredLog("error", "readiness.failed", {
       errorType: error instanceof Error ? error.name : "UnknownError",
@@ -29,7 +32,7 @@ export async function GET() {
       {
         status: "not_ready",
       },
-      { status: 503 },
+      { status: 503, headers: { "cache-control": "no-store" } },
     );
   }
 }

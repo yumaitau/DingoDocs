@@ -7,6 +7,11 @@ import {
   ScimRequestError,
 } from "@/server/services/scim";
 import { runInOrganisation } from "@/lib/permissions/require";
+import {
+  InvalidJsonBodyError,
+  jsonWithLimit,
+  RequestBodyTooLargeError,
+} from "@/lib/security/request-body";
 
 export const runtime = "nodejs";
 
@@ -30,23 +35,21 @@ export async function GET(request: Request) {
     if (error instanceof ScimAuthError) return scimError(401, error.message);
     if (error instanceof ScimRequestError)
       return scimError(error.status, error.message, error.scimType);
-    return scimError(
-      500,
-      error instanceof Error ? error.message : "SCIM list failed",
-    );
+    return scimError(500, "SCIM list failed");
   }
 }
 
 export async function POST(request: Request) {
   try {
     const context = await authenticateScimRequest(request);
-    const payload = (await request.json()) as {
+    const payload = (await jsonWithLimit(request)) as {
       userName?: string;
       name?: { formatted?: string };
       active?: boolean;
       password?: string;
     };
-    if (!payload.userName) return scimError(400, "userName is required");
+    if (!payload || typeof payload !== "object" || !payload.userName)
+      return scimError(400, "userName is required");
     const userName = payload.userName;
     const resource = await runInOrganisation(context, () =>
       createScimUser(context.organisationId, {
@@ -64,9 +67,10 @@ export async function POST(request: Request) {
     if (error instanceof ScimAuthError) return scimError(401, error.message);
     if (error instanceof ScimRequestError)
       return scimError(error.status, error.message, error.scimType);
-    return scimError(
-      400,
-      error instanceof Error ? error.message : "SCIM create failed",
-    );
+    if (error instanceof RequestBodyTooLargeError)
+      return scimError(413, error.message);
+    if (error instanceof InvalidJsonBodyError)
+      return scimError(400, error.message);
+    return scimError(400, "SCIM create failed");
   }
 }

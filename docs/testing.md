@@ -4,7 +4,10 @@ DingoDocs uses two explicit Playwright partitions. Chromium desktop and mobile c
 
 ## Local application
 
-`pnpm test:e2e` starts the Next.js development server and runs the Chromium projects. `pnpm test:e2e:lightpanda` downloads the official Lightpanda 0.4.0 binary for the current macOS or Linux architecture, verifies its pinned SHA-256 digest, disables telemetry and core dumps, starts a loopback-only CDP server, and runs one test worker. The verified binary is cached under `.cache/lightpanda`.
+- **Unit & PostgreSQL integration tests:** `pnpm test` runs Vitest. Set `TEST_DATABASE_URL` to a disposable local PostgreSQL database to run the `*.integration.test.ts` suites (without `TEST_DATABASE_URL`, database-backed integration suites are skipped).
+- **Playwright (Chromium):** `pnpm test:e2e` starts the Next.js development server and runs the desktop and mobile Chromium projects.
+- **Playwright (Lightpanda):** `pnpm test:e2e:lightpanda` downloads the official Lightpanda 0.4.0 binary for the current macOS or Linux architecture, verifies its pinned SHA-256 digest, disables telemetry and core dumps, starts a loopback-only CDP server (with `--http-timeout 60000`, overridable via `LIGHTPANDA_HTTP_TIMEOUT_MS`), and runs one test worker. The verified binary is cached under `.cache/lightpanda`.
+- **Tester Army browser coverage:** `pnpm test:e2e:army` runs full-surface desktop/mobile journeys against a production build. It requires a disposable loopback `TEST_DATABASE_URL` whose database name ends in `_e2e` (for example `postgres://dingodocs:dingodocs@127.0.0.1:5432/dingodocs_e2e`).
 
 Set `LIGHTPANDA_EXECUTABLE_PATH` to use an already installed binary. Set `LIGHTPANDA_CDP_URL` to use an already running loopback or SSH-forwarded CDP endpoint. The runner never falls back to Chromium.
 

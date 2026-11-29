@@ -1,8 +1,8 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { CheckSquare, LayoutGrid, List, Plus } from "lucide-react";
 import Link from "next/link";
 import { db } from "@/db";
-import { taskStatusEnum, tasks } from "@/db/schema";
+import { engagements, taskStatusEnum, tasks } from "@/db/schema";
 import { PageHeader } from "@/components/page-header";
 import { TaskBoard, TaskStatusSelect } from "@/components/task-board";
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,7 @@ export default async function TasksPage({
   const raw = await searchParams;
   const view = Array.isArray(raw.view) ? raw.view[0] : raw.view;
   const board = view === "board";
-  const [rows, views] = await Promise.all([
+  const [rows, views, firstEngagement] = await Promise.all([
     db
       .select()
       .from(tasks)
@@ -51,7 +51,22 @@ export default async function TasksPage({
       .orderBy(asc(tasks.dueAt))
       .limit(100),
     listViews("tasks"),
+    db
+      .select({ id: engagements.id })
+      .from(engagements)
+      .where(
+        and(
+          eq(engagements.organisationId, context.organisationId),
+          isNull(engagements.deletedAt),
+          engagementVisibility(context, engagements.id),
+        ),
+      )
+      .orderBy(asc(engagements.startDate))
+      .limit(1),
   ]);
+  const newTaskHref = firstEngagement[0]
+    ? `/engagements/${firstEngagement[0].id}?view=tasks`
+    : "/engagements/new";
   const filterSnapshot = board ? { view: "board" } : {};
 
   return (
@@ -73,9 +88,11 @@ export default async function TasksPage({
                 Board
               </Link>
             </Button>
-            <Button>
-              <Plus className="size-4" />
-              New task
+            <Button asChild>
+              <Link href={newTaskHref}>
+                <Plus className="size-4" />
+                New task
+              </Link>
             </Button>
           </div>
         }
@@ -96,13 +113,16 @@ export default async function TasksPage({
                 name="filtersJson"
                 value={JSON.stringify(filterSnapshot)}
               />
-              <input
-                className={field}
-                name="name"
-                placeholder="View name"
-                required
-                maxLength={120}
-              />
+              <label className="block">
+                <span className="sr-only">Saved view name</span>
+                <input
+                  className={field}
+                  name="name"
+                  placeholder="View name"
+                  required
+                  maxLength={120}
+                />
+              </label>
               <Button type="submit" variant="secondary">
                 Save view
               </Button>

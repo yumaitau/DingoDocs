@@ -1,15 +1,96 @@
+import { and, eq, isNull } from "drizzle-orm";
 import { CalendarDays, Plus, Search } from "lucide-react";
 import Link from "next/link";
+import { db } from "@/db";
+import { engagementMembers } from "@/db/schema";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { requireOrganisationContext } from "@/lib/permissions/require";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { listEngagements } from "@/server/repositories/tenant";
 
-export default async function EngagementsPage() {
+const ACTIVE_STATUSES = new Set([
+  "scoping",
+  "ready",
+  "testing",
+  "reporting",
+  "peer_review",
+  "quality_assurance",
+  "client_review",
+  "retesting",
+]);
+
+const FILTERS = [
+  { key: "active", label: "Active" },
+  { key: "at_risk", label: "At risk" },
+  { key: "mine", label: "Mine" },
+] as const;
+
+type FilterKey = (typeof FILTERS)[number]["key"];
+
+function firstParam(value: string | string[] | undefined) {
+  return (Array.isArray(value) ? value[0] : value)?.trim() ?? "";
+}
+
+function engagementsHref(query: string, filter: FilterKey | "") {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (filter) params.set("filter", filter);
+  const suffix = params.toString();
+  return suffix ? `/engagements?${suffix}` : "/engagements";
+}
+
+export default async function EngagementsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    q?: string | string[];
+    filter?: string | string[];
+  }>;
+}) {
   const context = await requireOrganisationContext();
-  const rows = await listEngagements(context);
+  const raw = await searchParams;
+  const query = firstParam(raw.q);
+  const rawFilter = firstParam(raw.filter);
+  const activeFilter: FilterKey | "" = FILTERS.some((f) => f.key === rawFilter)
+    ? (rawFilter as FilterKey)
+    : "";
+
+  const [allRows, myMemberships] = await Promise.all([
+    listEngagements(context),
+    activeFilter === "mine"
+      ? db
+          .select({ engagementId: engagementMembers.engagementId })
+          .from(engagementMembers)
+          .where(
+            and(
+              eq(engagementMembers.organisationId, context.organisationId),
+              eq(engagementMembers.userId, context.userId),
+              isNull(engagementMembers.deletedAt),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+
+  const myEngagementIds = new Set(myMemberships.map((m) => m.engagementId));
+  const needle = query.toLowerCase();
+  const rows = allRows.filter((engagement) => {
+    if (
+      needle &&
+      ![engagement.name, engagement.reference, engagement.type]
+        .filter(Boolean)
+        .some((field) => field.toLowerCase().includes(needle))
+    ) {
+      return false;
+    }
+    if (activeFilter === "active")
+      return ACTIVE_STATUSES.has(engagement.status);
+    if (activeFilter === "at_risk") return engagement.health === "at_risk";
+    if (activeFilter === "mine") return myEngagementIds.has(engagement.id);
+    return true;
+  });
+
   return (
     <>
       <PageHeader
@@ -26,22 +107,55 @@ export default async function EngagementsPage() {
       />
       <div className="px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <label className="relative mr-auto block w-full max-w-sm">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-            <span className="sr-only">Search engagements</span>
-            <input
-              placeholder="Search engagements"
-              className="h-9 w-full rounded-md border bg-paper pl-9 pr-3 text-sm"
-            />
-          </label>
-          {["Active", "At risk", "Mine"].map((filter) => (
-            <button
-              key={filter}
-              className="h-9 rounded-md border bg-paper px-3 text-xs font-medium text-slate-600 hover:bg-muted"
+          <form
+            action="/engagements"
+            method="get"
+            className="mr-auto flex w-full max-w-md items-center gap-2"
+          >
+            {activeFilter ? (
+              <input type="hidden" name="filter" value={activeFilter} />
+            ) : null}
+            <label className="relative block flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+              <span className="sr-only">Search engagements</span>
+              <input
+                name="q"
+                type="search"
+                defaultValue={query}
+                placeholder="Search engagements"
+                className="h-9 w-full rounded-md border bg-paper pl-9 pr-3 text-sm"
+              />
+            </label>
+            <Button type="submit" size="sm" variant="secondary">
+              Search
+            </Button>
+          </form>
+          {FILTERS.map((filter) => {
+            const selected = activeFilter === filter.key;
+            return (
+              <Link
+                key={filter.key}
+                href={engagementsHref(query, selected ? "" : filter.key)}
+                aria-current={selected ? "true" : undefined}
+                className={cn(
+                  "inline-flex h-9 items-center rounded-md border px-3 text-xs font-medium",
+                  selected
+                    ? "border-[var(--harbour-500)] bg-[var(--harbour-50)] text-[var(--harbour-700)]"
+                    : "bg-paper text-slate-600 hover:bg-muted",
+                )}
+              >
+                {filter.label}
+              </Link>
+            );
+          })}
+          {query || activeFilter ? (
+            <Link
+              href="/engagements"
+              className="px-2 text-xs font-medium text-[var(--harbour-700)] hover:underline"
             >
-              {filter}
-            </button>
-          ))}
+              Reset
+            </Link>
+          ) : null}
         </div>
         <div className="overflow-x-auto rounded-xl border bg-paper">
           <table className="w-full min-w-[780px] text-left">
@@ -109,7 +223,9 @@ export default async function EngagementsPage() {
           </table>
           {!rows.length ? (
             <div className="px-5 py-16 text-center text-sm text-slate-500">
-              No engagements yet. Create one to begin scoping.
+              {query || activeFilter
+                ? "No engagements match the active filter."
+                : "No engagements yet. Create one to begin scoping."}
             </div>
           ) : null}
         </div>

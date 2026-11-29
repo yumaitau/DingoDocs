@@ -96,6 +96,7 @@ export async function revokeOwnSessionAction(formData: FormData) {
   const context = await requireOrganisationContext();
   await revokeOwnSession(context, id.parse(formData.get("sessionId")));
   revalidatePath("/account/security");
+  revalidatePath("/portal/security");
 }
 
 export async function revokeUserSessionsAction(formData: FormData) {

@@ -43,37 +43,50 @@ export function SecurityControls({
   async function addPasskey() {
     setPending(true);
     report("");
-    const result = await authClient.passkey.addPasskey({ name: "DingoDocs" });
-    setPending(false);
-    if (result?.error)
-      report(result.error.message ?? "Passkey registration failed", true);
-    else report("Passkey registered successfully.");
+    try {
+      const result = await authClient.passkey.addPasskey({ name: "DingoDocs" });
+      if (result?.error)
+        report(result.error.message ?? "Passkey registration failed", true);
+      else report("Passkey registered successfully.");
+    } catch {
+      report("Passkey registration was cancelled or failed.", true);
+    } finally {
+      setPending(false);
+    }
   }
 
   async function enableMfa(formData: FormData) {
     setPending(true);
     report("");
-    const result = await authClient.twoFactor.enable({
-      password: String(formData.get("password")),
-    });
-    setPending(false);
-    if (result.error) {
-      report(result.error.message ?? "MFA enrolment failed", true);
-      return;
+    try {
+      const result = await authClient.twoFactor.enable({
+        password: String(formData.get("password")),
+      });
+      if (result.error) {
+        report(result.error.message ?? "MFA enrolment failed", true);
+        return;
+      }
+      if (result.data?.method !== "totp") {
+        report("MFA enrolment failed: no authenticator secret returned", true);
+        return;
+      }
+      setRecoveryCodes(result.data.backupCodes);
+      setEnrolment({
+        totpURI: result.data.totpURI,
+        secret: totpSecretFromUri(result.data.totpURI),
+      });
+      setVerificationCode("");
+      report(
+        "Add the key to your authenticator app, save the recovery codes, then enter a code to finish enrolment.",
+      );
+    } catch {
+      report(
+        "Could not start MFA enrolment. Check your connection and retry.",
+        true,
+      );
+    } finally {
+      setPending(false);
     }
-    if (result.data?.method !== "totp") {
-      report("MFA enrolment failed: no authenticator secret returned", true);
-      return;
-    }
-    setRecoveryCodes(result.data.backupCodes);
-    setEnrolment({
-      totpURI: result.data.totpURI,
-      secret: totpSecretFromUri(result.data.totpURI),
-    });
-    setVerificationCode("");
-    report(
-      "Add the key to your authenticator app, save the recovery codes, then enter a code to finish enrolment.",
-    );
   }
 
   async function verifyEnrolment(event: React.FormEvent) {
@@ -108,18 +121,26 @@ export function SecurityControls({
   async function rotateRecoveryCodes(formData: FormData) {
     setPending(true);
     report("");
-    const result = await authClient.twoFactor.generateBackupCodes({
-      password: String(formData.get("password")),
-    });
-    setPending(false);
-    if (result.data?.backupCodes) {
-      setRecoveryCodes(result.data.backupCodes);
-      report("New recovery codes generated. Previous codes no longer work.");
-    } else {
+    try {
+      const result = await authClient.twoFactor.generateBackupCodes({
+        password: String(formData.get("password")),
+      });
+      if (result.data?.backupCodes) {
+        setRecoveryCodes(result.data.backupCodes);
+        report("New recovery codes generated. Previous codes no longer work.");
+      } else {
+        report(
+          result.error?.message ?? "Could not generate recovery codes",
+          true,
+        );
+      }
+    } catch {
       report(
-        result.error?.message ?? "Could not generate recovery codes",
+        "Could not generate recovery codes. Check your connection and retry.",
         true,
       );
+    } finally {
+      setPending(false);
     }
   }
 

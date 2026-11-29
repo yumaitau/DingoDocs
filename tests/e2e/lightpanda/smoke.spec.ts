@@ -90,12 +90,14 @@ test("browser session authenticates tenant-scoped REST reads", async ({
       "/api/v1/findings",
       "/api/v1/tasks",
     ];
-    return Promise.all(
-      paths.map(async (path) => {
-        const response = await fetch(path);
-        return { path, status: response.status };
-      }),
-    );
+    // Fetch sequentially so cold `next dev` route compilation does not
+    // contend across all four handlers at once.
+    const responses: Array<{ path: string; status: number }> = [];
+    for (const path of paths) {
+      const response = await fetch(path);
+      responses.push({ path, status: response.status });
+    }
+    return responses;
   });
   expect(results).toEqual([
     { path: "/api/v1/clients", status: 200 },

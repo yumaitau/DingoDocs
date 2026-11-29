@@ -96,7 +96,7 @@ export default async function SettingsPage() {
         description={`Authentication, sessions, invitations, and retention for ${context.name}.`}
       />
       <div className="grid gap-6 px-4 py-6 sm:px-6 xl:grid-cols-2 lg:px-8">
-        <section className="rounded-xl border bg-paper p-5">
+        <section id="invite" className="rounded-xl border bg-paper p-5">
           <h2 className="font-semibold">Invite a team member</h2>
           <p className="mt-1 text-sm text-slate-500">
             Email links are random, hashed at rest, single-use, and expire in 72
@@ -106,20 +106,30 @@ export default async function SettingsPage() {
             action={createInvitationAction}
             className="mt-4 grid gap-3 sm:grid-cols-[1fr_220px_auto]"
           >
-            <input
-              className={field}
-              name="email"
-              type="email"
-              required
-              placeholder="person@example.com"
-            />
-            <select className={field} name="role" defaultValue="consultant">
-              {grantableRoles(context.role).map((role) => (
-                <option key={role} value={role}>
-                  {role.replaceAll("_", " ")}
-                </option>
-              ))}
-            </select>
+            <label className="block">
+              <span className="sr-only">Invitee email address</span>
+              <input
+                className={`${field} w-full`}
+                name="email"
+                type="email"
+                required
+                placeholder="person@example.com"
+              />
+            </label>
+            <label className="block">
+              <span className="sr-only">Role</span>
+              <select
+                className={`${field} w-full`}
+                name="role"
+                defaultValue="consultant"
+              >
+                {grantableRoles(context.role).map((role) => (
+                  <option key={role} value={role}>
+                    {role.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </select>
+            </label>
             <Button>Send invite</Button>
           </form>
           <ul className="mt-5 divide-y border-t">
@@ -204,18 +214,21 @@ export default async function SettingsPage() {
                 </div>
                 <form action={updateMemberRoleAction} className="flex gap-2">
                   <input type="hidden" name="userId" value={member.userId} />
-                  <select
-                    className={field}
-                    name="role"
-                    defaultValue={member.role}
-                    disabled={member.userId === context.userId}
-                  >
-                    {grantableRoles(context.role).map((role) => (
-                      <option key={role} value={role}>
-                        {role.replaceAll("_", " ")}
-                      </option>
-                    ))}
-                  </select>
+                  <label className="block">
+                    <span className="sr-only">Role for {member.email}</span>
+                    <select
+                      className={field}
+                      name="role"
+                      defaultValue={member.role}
+                      disabled={member.userId === context.userId}
+                    >
+                      {grantableRoles(context.role).map((role) => (
+                        <option key={role} value={role}>
+                          {role.replaceAll("_", " ")}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <Button
                     variant="secondary"
                     size="sm"
@@ -246,18 +259,24 @@ export default async function SettingsPage() {
             Held evidence is excluded from previews and scheduled destruction.
           </p>
           <form action={placeLegalHoldAction} className="mt-4 space-y-3">
-            <input
-              className={`${field} w-full`}
-              name="evidenceId"
-              required
-              placeholder="Evidence UUID"
-            />
-            <input
-              className={`${field} w-full`}
-              name="reason"
-              required
-              placeholder="Legal or regulatory reason"
-            />
+            <label className="block">
+              <span className="sr-only">Evidence UUID</span>
+              <input
+                className={`${field} w-full`}
+                name="evidenceId"
+                required
+                placeholder="Evidence UUID"
+              />
+            </label>
+            <label className="block">
+              <span className="sr-only">Legal or regulatory reason</span>
+              <input
+                className={`${field} w-full`}
+                name="reason"
+                required
+                placeholder="Legal or regulatory reason"
+              />
+            </label>
             <Button>Place hold</Button>
           </form>
           <ul className="mt-5 divide-y border-t">
@@ -271,9 +290,13 @@ export default async function SettingsPage() {
                 </span>
                 <form action={releaseLegalHoldAction}>
                   <input type="hidden" name="holdId" value={hold.id} />
-                  <Button variant="secondary" size="sm">
+                  <ConfirmButton
+                    title="Release legal hold?"
+                    description={`Releasing the hold on ${hold.filename} allows scheduled retention and destruction rules to apply again.`}
+                    confirmLabel="Release hold"
+                  >
                     Release
-                  </Button>
+                  </ConfirmButton>
                 </form>
               </li>
             ))}
@@ -296,20 +319,23 @@ export default async function SettingsPage() {
             ))}
           </ul>
           <form action={purgeRetentionAction} className="mt-4 flex gap-2">
-            <input
-              className={`${field} min-w-0 flex-1`}
-              name="confirmation"
-              required
-              placeholder={`Type PURGE ${retentionPreview.length}`}
-            />
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">Purge confirmation</span>
+              <input
+                className={`${field} w-full`}
+                name="confirmation"
+                required
+                placeholder={`Type PURGE ${retentionPreview.length}`}
+              />
+            </label>
             <Button disabled={!retentionPreview.length}>
               Purge permanently
             </Button>
           </form>
           <p className="mt-3 text-xs text-slate-500">
-            Scheduled processing runs daily at 02:15 in the configured cron
-            timezone. applyRetention soft-deletes expired findings/engagements
-            and archives expired reports in the same job.
+            Scheduled retention processing runs daily at 02:15 in the configured
+            cron time zone, soft-deleting expired findings and engagements and
+            archiving expired reports.
           </p>
         </section>
 
@@ -320,12 +346,15 @@ export default async function SettingsPage() {
             caller supplies it; buckets are not moved.
           </p>
           <form action={updateDataRegionAction} className="mt-4 flex gap-2">
-            <input
-              className={`${field} min-w-0 flex-1`}
-              name="dataRegion"
-              defaultValue={org?.dataRegion ?? "ap-southeast-2"}
-              required
-            />
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">Data region</span>
+              <input
+                className={`${field} w-full`}
+                name="dataRegion"
+                defaultValue={org?.dataRegion ?? "ap-southeast-2"}
+                required
+              />
+            </label>
             <Button>Save region</Button>
           </form>
         </section>
@@ -344,9 +373,8 @@ export default async function SettingsPage() {
         <section className="rounded-xl border bg-paper p-5">
           <h2 className="font-semibold">Slack and Teams</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Engagement events already deliver through notification channels on
-            the Integrations page. Configure Slack/Teams there — not rebuilt
-            here.
+            Engagement events deliver through Slack and Microsoft Teams
+            notification channels managed on the Integrations page.
           </p>
           <Button asChild variant="secondary" className="mt-4">
             <Link href="/integrations">Open notification channels</Link>

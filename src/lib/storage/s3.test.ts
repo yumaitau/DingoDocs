@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   attachmentDisposition,
   downloadContentType,
+  inlineDisposition,
   S3StorageProvider,
 } from "./s3";
 
@@ -39,6 +40,9 @@ describe("S3 download headers", () => {
     );
     expect(attachmentDisposition("résumé (1).pdf")).toBe(
       `attachment; filename="r_sum_ (1).pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%281%29.pdf`,
+    );
+    expect(inlineDisposition('shot"1\r\n.png')).toBe(
+      `inline; filename="shot_1_.png"; filename*=UTF-8''shot%221%0D%0A.png`,
     );
   });
 

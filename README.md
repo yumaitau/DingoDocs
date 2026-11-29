@@ -12,7 +12,7 @@ The platform also provides the complete assessment workflow: Next.js 16, Better 
 
 ## MCP for pen testers and scanners
 
-Connect any MCP-capable CLI agent to DingoDocs in seconds. Create a personal or service credential in **Integrations and automation** with `engagements:read`, `engagements:write`, `findings:read`, `findings:write`, `evidence:write`, `notes:write`, and `imports:write`, then add this server to your MCP client:
+Connect any MCP-capable CLI agent to DingoDocs in seconds. Create a personal or service credential in **Integrations and automation** with `engagements:read`, `engagements:write`, `findings:read`, `findings:write`, `evidence:write`, `notes:write`, `imports:write`, `tasks:read`, and `tasks:write`, then add this server to your MCP client:
 
 ```json
 {
@@ -38,7 +38,7 @@ curl -H "Authorization: Bearer $DINGODOCS_API_KEY" \
   https://dingodocs.example/api/mcp
 ```
 
-From the terminal, the server exposes `list_engagements`, `get_engagement`, `list_findings`, `get_finding`, `add_testing_note`, `add_timeline_entry`, `list_timeline`, `list_notes`, `list_assets`, `create_asset`, `list_scope`, `ingest_scanner_results`, `preview_scanner_import`, `capture_evidence`, `create_finding_write_up`, `update_finding_write_up`, and `attach_evidence_to_finding`. Nuclei, Nmap, Nessus, OpenVAS, ZAP, Burp, CSV, and JSON outputs can land as draft findings plus a testing-journal note while the test is still running.
+From the terminal, the server exposes 29 tools covering engagements (`list_engagements`, `get_engagement`, `list_scope`, `list_assets`, `create_asset`, `log_time`, `complete_runbook_step`), findings & templates (`list_findings`, `get_finding`, `create_finding_write_up`, `update_finding_write_up`, `transition_finding`, `request_retest`, `list_templates`, `get_template`, `create_finding_from_template`), evidence & scanner imports (`ingest_scanner_results`, `preview_scanner_import`, `capture_evidence`, `attach_evidence_to_finding`), notes & timeline (`add_testing_note`, `list_notes`, `add_timeline_entry`, `list_timeline`), tasks (`list_tasks`, `create_task`), and reports (`create_report`, `transition_report`, `export_report`). Scanner outputs land as draft findings plus a testing-journal note while the test is still running; human review and publication stay in DingoDocs.
 
 ## White-label penetration test reports
 
@@ -67,7 +67,7 @@ Report templates ship with a full pentest structure: cover, document control, co
 
 ## Quick start
 
-Requirements: Node.js 20 or newer, pnpm 10, and Docker.
+Requirements: Node.js (`^22.23.4`, `^24.22.1`, or `>=26.12.1`; see `.nvmrc`), pnpm 10, and Docker.
 
 ```bash
 cp .env.example .env
@@ -85,13 +85,13 @@ Open `http://localhost:3000` and sign in with the seeded local account:
 
 Change or remove demo credentials before using any non-development deployment. Mailpit is available at `http://localhost:8025`.
 
-For a production-style local deployment, set a strong `BETTER_AUTH_SECRET` and run:
+For a production-style local deployment, replace both `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY` in `.env` with unique 32+ byte random values (placeholder values are rejected in production) and run:
 
 ```bash
 docker compose up -d
 ```
 
-The Compose migration service applies PostgreSQL migrations before the application starts. MinIO is optional and starts with `docker compose --profile s3 up -d`.
+The Compose migration service applies PostgreSQL migrations before the application starts. MinIO is optional and starts with `docker compose --profile s3 up -d` (set `STORAGE_PROVIDER=minio`, `S3_ENDPOINT=http://minio:9000`, and `S3_BUCKET=dingodocs` in `.env`). For Kubernetes deployments, a Helm chart is provided under `charts/dingodocs/`.
 
 ## Agent workflow
 
@@ -100,21 +100,25 @@ Agents and scanners create draft findings only; humans review and publish. See [
 ## Commands
 
 ```text
-pnpm dev             Start the development server
-pnpm build           Create a production build
-pnpm lint            Run ESLint
-pnpm typecheck       Run strict TypeScript checks
-pnpm test            Run unit and configured integration tests
-pnpm test:e2e        Run Chromium desktop and mobile Playwright tests
-pnpm test:e2e:lightpanda Run the Lightpanda-compatible Playwright suite
-pnpm mcp             Start the DingoDocs MCP server over stdio
-pnpm dingodocs       Findings YAML export/import and severity gate CLI
-pnpm db:generate     Generate a Drizzle migration
-pnpm db:migrate      Apply migrations
-pnpm db:seed         Load local demonstration data
-pnpm db:studio       Open Drizzle Studio
-pnpm docker:up       Start Compose services
-pnpm docker:down     Stop Compose services
+pnpm dev                  Start the development server
+pnpm build                Create a production build
+pnpm lint                 Run ESLint
+pnpm format               Check Prettier formatting
+pnpm format:write         Apply Prettier formatting
+pnpm typecheck            Run strict TypeScript checks
+pnpm test                 Run unit and configured integration tests
+pnpm test:e2e             Run Chromium desktop and mobile Playwright tests
+pnpm test:e2e:lightpanda  Run the Lightpanda-compatible Playwright suite
+pnpm test:e2e:army        Run Tester Army browser coverage (requires loopback *_e2e DB)
+pnpm mcp                  Start the DingoDocs MCP server over stdio
+pnpm dingodocs            Findings YAML export/import and severity gate CLI
+pnpm db:generate          Generate a Drizzle migration
+pnpm db:migrate           Apply migrations
+pnpm db:push              Push schema directly to a local database
+pnpm db:seed              Load local demonstration data
+pnpm db:studio            Open Drizzle Studio
+pnpm docker:up            Start Compose services
+pnpm docker:down          Stop Compose services
 ```
 
 ## Architecture

@@ -17,12 +17,13 @@ type Props = {
   onConfirm?: () => void;
   size?: "sm" | "md" | "lg";
   variant?: "primary" | "secondary" | "ghost";
+  tone?: "danger" | "primary";
   disabled?: boolean;
   className?: string;
   "aria-label"?: string;
 };
 
-/** A button that asks for confirmation before a destructive action. */
+/** A button that asks for confirmation before a destructive or formal action. */
 export function ConfirmButton({
   children,
   title,
@@ -31,6 +32,7 @@ export function ConfirmButton({
   onConfirm,
   size = "sm",
   variant = "secondary",
+  tone = "danger",
   disabled,
   className,
   "aria-label": ariaLabel,
@@ -74,7 +76,9 @@ export function ConfirmButton({
             </Dialog.Close>
             <Button
               type="button"
-              className="bg-red-700 hover:bg-red-800"
+              className={
+                tone === "danger" ? "bg-red-700 hover:bg-red-800" : undefined
+              }
               onClick={confirm}
             >
               {confirmLabel}

@@ -18,6 +18,17 @@ describe("integration encryption key selection", () => {
     ).toThrow(/INTEGRATION_ENCRYPTION_KEY/);
   });
 
+  it("throws in production when INTEGRATION_ENCRYPTION_KEY is a placeholder", () => {
+    expect(() =>
+      integrationEncryptionKeyMaterial(
+        env({
+          NODE_ENV: "production",
+          INTEGRATION_ENCRYPTION_KEY: "replace-with-at-least-32-random-bytes",
+        }),
+      ),
+    ).toThrow(/placeholder/i);
+  });
+
   it("ignores BETTER_AUTH_SECRET in production", () => {
     expect(
       integrationEncryptionKeyMaterial(

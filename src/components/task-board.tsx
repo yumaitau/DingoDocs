@@ -3,6 +3,7 @@
 import {
   DndContext,
   DragOverlay,
+  KeyboardSensor,
   PointerSensor,
   closestCorners,
   useDroppable,
@@ -13,6 +14,7 @@ import {
 } from "@dnd-kit/core";
 import {
   SortableContext,
+  sortableKeyboardCoordinates,
   useSortable,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
@@ -42,9 +44,13 @@ function isBoardStatus(value: string): value is BoardStatus {
 export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
   const router = useRouter();
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
   );
   const grouped = useMemo(() => {
     const map = Object.fromEntries(
@@ -59,6 +65,7 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
 
   function onDragStart(event: DragStartEvent) {
     setActiveId(String(event.active.id));
+    setError("");
   }
 
   function onDragEnd(event: DragEndEvent) {
@@ -76,8 +83,14 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
     formData.set("taskId", taskId);
     formData.set("status", nextStatus);
     startTransition(async () => {
-      await updateTaskStatusAction(formData);
-      router.refresh();
+      try {
+        await updateTaskStatusAction(formData);
+        router.refresh();
+      } catch {
+        setError(
+          "Could not update task status. You may lack permission for this task.",
+        );
+      }
     });
   }
 
@@ -89,6 +102,14 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
     >
+      {error ? (
+        <p
+          role="alert"
+          className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+        >
+          {error}
+        </p>
+      ) : null}
       <div
         className={cn(
           "grid gap-4 overflow-x-auto pb-2 md:grid-cols-2 xl:grid-cols-5",
@@ -218,31 +239,51 @@ export function TaskStatusSelect({
   statuses: readonly string[];
 }) {
   const router = useRouter();
+  const [pendingStatus, setPendingStatus] = useState<string | null>(null);
+  const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
+  const value = pendingStatus ?? status;
+
   return (
-    <label className="block min-w-0">
-      <span className="sr-only">Status</span>
-      <select
-        className="h-9 w-full rounded-md border bg-paper px-2.5 text-sm outline-none focus:border-[var(--harbour-500)]"
-        defaultValue={status}
-        disabled={pending}
-        onChange={(event) => {
-          const formData = new FormData();
-          formData.set("taskId", taskId);
-          formData.set("status", event.target.value);
-          startTransition(async () => {
-            await updateTaskStatusAction(formData);
-            router.refresh();
-          });
-        }}
-      >
-        {statuses.map((value) => (
-          <option key={value} value={value}>
-            {value.replaceAll("_", " ")}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="min-w-0">
+      <label className="block min-w-0">
+        <span className="sr-only">Status</span>
+        <select
+          className="h-9 w-full rounded-md border bg-paper px-2.5 text-sm outline-none focus:border-[var(--harbour-500)]"
+          value={value}
+          disabled={pending}
+          onChange={(event) => {
+            const nextStatus = event.target.value;
+            setPendingStatus(nextStatus);
+            setError("");
+            const formData = new FormData();
+            formData.set("taskId", taskId);
+            formData.set("status", nextStatus);
+            startTransition(async () => {
+              try {
+                await updateTaskStatusAction(formData);
+                router.refresh();
+              } catch {
+                setError("Could not update status.");
+              } finally {
+                setPendingStatus(null);
+              }
+            });
+          }}
+        >
+          {statuses.map((option) => (
+            <option key={option} value={option}>
+              {option.replaceAll("_", " ")}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error ? (
+        <p role="alert" className="mt-1 text-xs text-red-700">
+          {error}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

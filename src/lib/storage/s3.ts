@@ -35,13 +35,9 @@ export function downloadContentType(contentType?: string) {
     : "application/octet-stream";
 }
 
-/**
- * Builds an `attachment` Content-Disposition with an ASCII fallback name and
- * an RFC 5987 UTF-8 name, so a stored filename cannot inject header syntax.
- */
-export function attachmentDisposition(filename?: string) {
+function formatDisposition(type: "attachment" | "inline", filename?: string) {
   const name = filename?.normalize("NFC").trim();
-  if (!name) return "attachment";
+  if (!name) return type;
   const fallback =
     name
       .replace(/[^\x20-\x7e]+/g, "_")
@@ -51,7 +47,23 @@ export function attachmentDisposition(filename?: string) {
     /['()*]/g,
     (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+  return `${type}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
+/**
+ * Builds an `attachment` Content-Disposition with an ASCII fallback name and
+ * an RFC 5987 UTF-8 name, so a stored filename cannot inject header syntax.
+ */
+export function attachmentDisposition(filename?: string) {
+  return formatDisposition("attachment", filename);
+}
+
+/**
+ * Builds an `inline` Content-Disposition with an ASCII fallback name and
+ * an RFC 5987 UTF-8 name, so a stored filename cannot inject header syntax.
+ */
+export function inlineDisposition(filename?: string) {
+  return formatDisposition("inline", filename);
 }
 
 export class S3StorageProvider implements StorageProvider {

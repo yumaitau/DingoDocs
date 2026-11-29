@@ -9,11 +9,26 @@ import {
 
 let warnedMissingIntegrationEncryptionKey = false;
 
+const PLACEHOLDER_SECRETS = new Set([
+  "replace-with-at-least-32-random-bytes",
+  "development-integration-key",
+]);
+
 export function integrationEncryptionKeyMaterial(
   env: NodeJS.ProcessEnv = process.env,
 ) {
-  const configured = env.INTEGRATION_ENCRYPTION_KEY;
-  if (configured) return configured;
+  const configured = env.INTEGRATION_ENCRYPTION_KEY?.trim();
+  if (configured) {
+    if (
+      env.NODE_ENV === "production" &&
+      PLACEHOLDER_SECRETS.has(configured.toLowerCase())
+    ) {
+      throw new Error(
+        "INTEGRATION_ENCRYPTION_KEY must not use a placeholder value in production",
+      );
+    }
+    return configured;
+  }
   if (env.NODE_ENV === "production")
     throw new Error("INTEGRATION_ENCRYPTION_KEY is required in production");
   if (!warnedMissingIntegrationEncryptionKey) {

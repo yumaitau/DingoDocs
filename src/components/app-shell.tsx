@@ -131,6 +131,12 @@ export function AppShell({
       className="min-h-screen bg-background lg:grid lg:grid-cols-[248px_minmax(0,1fr)]"
       data-command-palette-ready="false"
     >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-[var(--harbour-700)] focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       <aside className="sticky top-0 hidden h-screen border-r bg-[var(--paper)] lg:block">
         {nav}
       </aside>
@@ -157,7 +163,7 @@ export function AppShell({
             <span className="text-sm font-semibold">DingoDocs</span>
           </div>
           <div className="flex items-center">
-            <NotificationBell />
+            <NotificationBell align="right" />
             <button
               type="button"
               aria-label="Open command palette"
@@ -168,7 +174,9 @@ export function AppShell({
             </button>
           </div>
         </header>
-        <main className="min-w-0">{children}</main>
+        <main id="main-content" tabIndex={-1} className="min-w-0 outline-none">
+          {children}
+        </main>
       </div>
 
       <Dialog.Root open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -182,7 +190,18 @@ export function AppShell({
             >
               <X className="size-4" />
             </Dialog.Close>
-            {nav}
+            <Navigation
+              pathname={pathname}
+              organisationName={organisationName}
+              userName={userName}
+              hideBell
+              drawerHeaderPadding
+              onNavigate={() => setMobileOpen(false)}
+              onSearch={() => {
+                setMobileOpen(false);
+                setPaletteOpen(true);
+              }}
+            />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
@@ -198,12 +217,16 @@ function Navigation({
   userName,
   onNavigate,
   onSearch,
+  hideBell = false,
+  drawerHeaderPadding = false,
 }: {
   pathname: string;
   organisationName: string;
   userName: string;
   onNavigate: () => void;
   onSearch: () => void;
+  hideBell?: boolean;
+  drawerHeaderPadding?: boolean;
 }) {
   const locale = useSyncExternalStore(
     subscribeStoredLocale,
@@ -216,7 +239,12 @@ function Navigation({
 
   return (
     <div className="flex h-full flex-col px-3 py-3">
-      <div className="flex h-10 items-center gap-2 px-2">
+      <div
+        className={cn(
+          "flex h-10 items-center gap-2 px-2",
+          drawerHeaderPadding && "pr-10",
+        )}
+      >
         <Image
           src="/brand/dingodocs-logo-mark.png"
           alt=""
@@ -232,7 +260,7 @@ function Navigation({
           </div>
         </div>
         <LocaleSwitch value={locale} />
-        <NotificationBell />
+        {hideBell ? null : <NotificationBell align="left" />}
       </div>
       <button
         type="button"
@@ -329,7 +357,7 @@ type InboxItem = {
   createdAt: string;
 };
 
-function NotificationBell() {
+function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -359,15 +387,22 @@ function NotificationBell() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
     window.addEventListener("pointerdown", onPointer);
-    return () => window.removeEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [open]);
 
   async function mark(body: { id?: string; all?: true }) {
@@ -404,7 +439,12 @@ function NotificationBell() {
         ) : null}
       </button>
       {open ? (
-        <div className="absolute right-0 top-full z-50 mt-1 w-72 overflow-hidden rounded-lg border bg-paper shadow-[0_16px_40px_rgba(28,45,65,0.16)]">
+        <div
+          className={cn(
+            "absolute top-full z-50 mt-1 w-72 overflow-hidden rounded-lg border bg-paper shadow-[0_16px_40px_rgba(28,45,65,0.16)]",
+            align === "left" ? "left-0" : "right-0",
+          )}
+        >
           <div className="flex items-center justify-between border-b px-3 py-2">
             <span className="text-sm font-semibold">Notifications</span>
             <button
@@ -510,30 +550,64 @@ function CommandPalette({
       href: string;
     }>
   >([]);
+  const [searching, setSearching] = useState(false);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => () => searchAbortRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      searchAbortRef.current?.abort();
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    },
+    [],
+  );
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      searchAbortRef.current?.abort();
+      searchAbortRef.current = null;
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+      setResults([]);
+      setSearching(false);
+    }
+    onOpenChange(nextOpen);
+  }
 
   function search(query: string) {
     searchAbortRef.current?.abort();
     searchAbortRef.current = null;
-    if (query.trim().length < 2) return setResults([]);
-    const controller = new AbortController();
-    searchAbortRef.current = controller;
-    fetch(`/api/search?q=${encodeURIComponent(query)}`, {
-      signal: controller.signal,
-    })
-      .then((response) => (response.ok ? response.json() : { results: [] }))
-      .then((value: { results?: typeof results }) => {
-        if (!controller.signal.aborted) setResults(value.results ?? []);
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    searchTimerRef.current = null;
+    if (query.trim().length < 2) {
+      setSearching(false);
+      return setResults([]);
+    }
+    setSearching(true);
+    searchTimerRef.current = setTimeout(() => {
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      fetch(`/api/search?q=${encodeURIComponent(query)}`, {
+        signal: controller.signal,
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setResults([]);
-      });
+        .then((response) => (response.ok ? response.json() : { results: [] }))
+        .then((value: { results?: typeof results }) => {
+          if (!controller.signal.aborted) {
+            setResults(value.results ?? []);
+            setSearching(false);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setResults([]);
+            setSearching(false);
+          }
+        });
+    }, 180);
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/35" />
         <Dialog.Content className="fixed left-1/2 top-[12vh] z-50 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border bg-paper shadow-[0_24px_80px_rgba(28,45,65,0.22)]">
@@ -552,7 +626,11 @@ function CommandPalette({
               </kbd>
             </div>
             <Command.List className="scrollbar-subtle max-h-[min(420px,60vh)] overflow-y-auto p-2">
-              {results.length ? null : (
+              {searching ? (
+                <div className="px-3 py-4 text-center text-xs text-slate-500">
+                  Searching…
+                </div>
+              ) : results.length ? null : (
                 <Command.Empty className="px-3 py-10 text-center text-sm text-slate-500">
                   No matching commands
                 </Command.Empty>

@@ -6,6 +6,11 @@ import {
   scimError,
 } from "@/server/services/scim";
 import { runInOrganisation } from "@/lib/permissions/require";
+import {
+  InvalidJsonBodyError,
+  jsonWithLimit,
+  RequestBodyTooLargeError,
+} from "@/lib/security/request-body";
 
 export const runtime = "nodejs";
 
@@ -18,22 +23,19 @@ export async function GET(request: Request) {
     });
   } catch (error) {
     if (error instanceof ScimAuthError) return scimError(401, error.message);
-    return scimError(
-      500,
-      error instanceof Error ? error.message : "SCIM groups list failed",
-    );
+    return scimError(500, "SCIM groups list failed");
   }
 }
 
 export async function PATCH(request: Request) {
   try {
     const context = await authenticateScimRequest(request);
-    const payload = (await request.json()) as {
+    const payload = (await jsonWithLimit(request)) as {
       id?: string;
       displayName?: string;
       Operations?: Array<{ op: string; path?: string; value?: unknown }>;
     };
-    const groupId = payload.id ?? payload.displayName ?? "";
+    const groupId = payload?.id ?? payload?.displayName ?? "";
     if (!groupId) return scimError(400, "Group id or displayName required");
     const result = await runInOrganisation(context, () =>
       patchScimGroup(context, groupId, payload),
@@ -54,9 +56,10 @@ export async function PATCH(request: Request) {
     });
   } catch (error) {
     if (error instanceof ScimAuthError) return scimError(401, error.message);
-    return scimError(
-      400,
-      error instanceof Error ? error.message : "SCIM group patch failed",
-    );
+    if (error instanceof RequestBodyTooLargeError)
+      return scimError(413, error.message);
+    if (error instanceof InvalidJsonBodyError)
+      return scimError(400, error.message);
+    return scimError(400, "SCIM group patch failed");
   }
 }

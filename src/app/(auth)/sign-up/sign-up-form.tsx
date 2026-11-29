@@ -16,27 +16,39 @@ export function SignUpForm({
 }) {
   const router = useRouter();
   const [error, setError] = useState("");
+  const [verificationSent, setVerificationSent] = useState(false);
   const [pending, setPending] = useState(false);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPending(true);
     setError("");
-    const data = new FormData(event.currentTarget);
-    const result = await authClient.signUp.email({
-      name: String(data.get("name")),
-      email: String(data.get("email")),
-      password: String(data.get("password")),
-      fetchOptions: invitationToken
-        ? { headers: { [INVITATION_TOKEN_HEADER]: invitationToken } }
-        : undefined,
-    });
-    setPending(false);
-    if (result.error) {
-      setError(result.error.message ?? "Unable to create account");
-      return;
+    setVerificationSent(false);
+    try {
+      const data = new FormData(event.currentTarget);
+      const result = await authClient.signUp.email({
+        name: String(data.get("name")),
+        email: String(data.get("email")),
+        password: String(data.get("password")),
+        callbackURL: next ?? "/onboarding",
+        fetchOptions: invitationToken
+          ? { headers: { [INVITATION_TOKEN_HEADER]: invitationToken } }
+          : undefined,
+      });
+      if (result.error) {
+        setError(result.error.message ?? "Unable to create account");
+        return;
+      }
+      if (!result.data?.token) {
+        setVerificationSent(true);
+        return;
+      }
+      router.push(next ?? "/onboarding");
+      router.refresh();
+    } catch {
+      setError("Unable to create account. Check your connection and retry.");
+    } finally {
+      setPending(false);
     }
-    router.push(next ?? "/onboarding");
-    router.refresh();
   }
   return (
     <form onSubmit={submit} className="mt-7 space-y-4">
@@ -51,6 +63,8 @@ export function SignUpForm({
         label="Password"
         name="password"
         type="password"
+        minLength={14}
+        maxLength={256}
         autoComplete="new-password"
         hint="At least 14 characters; known breached passwords are blocked."
       />
@@ -60,6 +74,15 @@ export function SignUpForm({
           className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
         >
           {error}
+        </p>
+      ) : null}
+      {verificationSent ? (
+        <p
+          role="status"
+          className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800"
+        >
+          Account created. Check your email for a verification link before
+          signing in.
         </p>
       ) : null}
       <Button className="w-full" size="lg" disabled={pending}>

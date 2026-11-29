@@ -5,9 +5,23 @@ import { Button } from "@/components/ui/button";
 import { requireInternalOrganisationContext } from "@/lib/permissions/require";
 import { listClients } from "@/server/repositories/tenant";
 
-export default async function ClientsPage() {
+export default async function ClientsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string | string[] }>;
+}) {
   const context = await requireInternalOrganisationContext();
-  const rows = await listClients(context);
+  const raw = await searchParams;
+  const query = (Array.isArray(raw.q) ? raw.q[0] : raw.q)?.trim() ?? "";
+  const allRows = await listClients(context);
+  const needle = query.toLowerCase();
+  const rows = needle
+    ? allRows.filter((client) =>
+        [client.name, client.legalName, client.industry]
+          .filter(Boolean)
+          .some((field) => field!.toLowerCase().includes(needle)),
+      )
+    : allRows;
   return (
     <>
       <PageHeader
@@ -24,15 +38,39 @@ export default async function ClientsPage() {
       />
       <div className="px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <label className="relative block w-full max-w-sm">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-            <span className="sr-only">Search clients</span>
-            <input
-              placeholder="Search clients"
-              className="h-9 w-full rounded-md border bg-paper pl-9 pr-3 text-sm"
-            />
-          </label>
-          <span className="text-xs text-slate-500">{rows.length} clients</span>
+          <form
+            action="/clients"
+            method="get"
+            className="flex w-full max-w-md items-center gap-2"
+          >
+            <label className="relative block flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+              <span className="sr-only">Search clients</span>
+              <input
+                name="q"
+                type="search"
+                defaultValue={query}
+                placeholder="Search clients"
+                className="h-9 w-full rounded-md border bg-paper pl-9 pr-3 text-sm"
+              />
+            </label>
+            <Button type="submit" size="sm" variant="secondary">
+              Search
+            </Button>
+            {query ? (
+              <Link
+                href="/clients"
+                className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
+              >
+                Clear
+              </Link>
+            ) : null}
+          </form>
+          <span className="text-xs text-slate-500">
+            {query
+              ? `${rows.length} of ${allRows.length} clients`
+              : `${rows.length} clients`}
+          </span>
         </div>
         <div className="overflow-hidden rounded-xl border bg-paper">
           {rows.length ? (
@@ -67,8 +105,12 @@ export default async function ClientsPage() {
             </div>
           ) : (
             <Empty
-              title="No clients yet"
-              body="Create a client before planning its first engagement."
+              title={query ? "No matching clients" : "No clients yet"}
+              body={
+                query
+                  ? "Try a different search term or clear the filter."
+                  : "Create a client before planning its first engagement."
+              }
             />
           )}
         </div>

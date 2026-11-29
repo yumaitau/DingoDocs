@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // pdfkit reads AFM font data relative to its package directory and uses
+  // Node URL/fs primitives that break when bundled by Turbopack (e.g. 0.21+).
+  serverExternalPackages: ["pdfkit"],
   outputFileTracingIncludes: {
     "/*": [
       "public/fonts/**/*",

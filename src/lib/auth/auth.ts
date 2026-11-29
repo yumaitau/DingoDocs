@@ -24,7 +24,10 @@ import {
 import { sendAuthenticationEmail } from "@/lib/email/send";
 import { authProviderConfiguration } from "@/lib/auth/providers";
 import { DEFAULT_TIME_ZONE } from "@/lib/time-zone";
-import { DEVELOPMENT_AUTH_SECRET } from "@/lib/auth/secret";
+import {
+  DEVELOPMENT_AUTH_SECRET,
+  isPlaceholderAuthSecret,
+} from "@/lib/auth/secret";
 import { createSecondFactorSessionGuard } from "@/lib/auth/second-factor-session-guard";
 import { insertAuthenticationAudit } from "@/lib/auth/authentication-audit";
 import { createRevokedSessionGuard } from "@/lib/auth/revoked-session-guard";
@@ -38,11 +41,13 @@ const secret = process.env.BETTER_AUTH_SECRET;
 const providerConfiguration = authProviderConfiguration();
 const baseURL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 if (
-  !secret &&
+  (!secret || isPlaceholderAuthSecret(secret)) &&
   process.env.NODE_ENV === "production" &&
   process.env.NEXT_PHASE !== "phase-production-build"
 ) {
-  throw new Error("BETTER_AUTH_SECRET is required in production");
+  throw new Error(
+    "BETTER_AUTH_SECRET must be set to a unique high-entropy value in production",
+  );
 }
 
 const hashInvitationToken = (token: string) =>

@@ -7,6 +7,7 @@ import {
   requireOrganisationContext,
   runInOrganisation,
 } from "@/lib/permissions/require";
+import { jsonWithLimit } from "@/lib/security/request-body";
 
 const markSchema = z
   .object({
@@ -62,7 +63,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const context = await requireOrganisationContext();
-    const body = markSchema.parse(await request.json());
+    const body = markSchema.parse(await jsonWithLimit(request));
     const now = new Date();
     const scope = and(
       eq(notifications.organisationId, context.organisationId),

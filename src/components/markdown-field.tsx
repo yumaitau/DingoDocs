@@ -112,8 +112,9 @@ function inlineMarkdown(value: string) {
 }
 
 export function htmlToMarkdown(html: string) {
-  const root = document.createElement("div");
-  root.innerHTML = html;
+  // Parse into an inert document so inline event handlers or external
+  // resources inside HTML strings never execute or trigger network fetches.
+  const root = new DOMParser().parseFromString(html, "text/html").body;
   const blocks: string[] = [];
 
   const walkInline = (node: Node): string => {

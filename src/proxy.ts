@@ -54,7 +54,10 @@ export default function proxy(request: NextRequest) {
   // Handles the __Secure- prefix Better Auth uses on HTTPS deployments.
   if (!getSessionCookie(request)) {
     const destination = new URL("/sign-in", request.url);
-    destination.searchParams.set("next", pathname);
+    destination.searchParams.set(
+      "next",
+      `${pathname}${request.nextUrl.search}`,
+    );
     const redirectResponse = NextResponse.redirect(destination);
     redirectResponse.headers.set("x-request-id", requestId);
     return redirectResponse;
