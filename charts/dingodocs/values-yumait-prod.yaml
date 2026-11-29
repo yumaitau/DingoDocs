@@ -13,7 +13,7 @@ replicaCount: 1
 
 image:
   repository: 959038055523.dkr.ecr.ap-southeast-2.amazonaws.com/dingodocs/app@sha256
-  tag: "282ffd2f01014896e11cd7c60844ea1d8d877a677d5c3ffd63b892f68b0e7fb0" # sha-ef87c34-amd64
+  tag: "b5210d1abed65b89a12a68231f8ea47cf1ac5e5e264b1e4905a6889a770db8b0" # sha-2ab8954-amd64
   pullPolicy: IfNotPresent
 
 serviceAccount:
