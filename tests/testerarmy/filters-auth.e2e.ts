@@ -39,9 +39,9 @@ test("reset link without token gives useful error", async ({ app, screen }) => {
     .getByPlaceholder("Re-enter your new password")
     .fill("Synthetic-reset-password-2026!");
   await screen.getByRole("button", "Change password").click();
-  await expect(screen.getByRole("alert")).toContainText(
-    "invalid or incomplete",
-  );
+  await expect(
+    screen.getByText("This reset link is invalid or incomplete."),
+  ).toBeVisible();
 });
 
 test("password recovery does not reveal unknown account", async ({
