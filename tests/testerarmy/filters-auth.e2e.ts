@@ -33,12 +33,15 @@ for (const [label, key, values] of [
 test("reset link without token gives useful error", async ({ app, screen }) => {
   await app.open("/reset-password");
   await screen
-    .getByPlaceholder("New password (14+ characters)")
+    .getByPlaceholder("At least 14 characters")
+    .fill("Synthetic-reset-password-2026!");
+  await screen
+    .getByPlaceholder("Re-enter your new password")
     .fill("Synthetic-reset-password-2026!");
   await screen.getByRole("button", "Change password").click();
-  await expect(screen.getByRole("status")).toContainText(
-    "invalid or incomplete",
-  );
+  await expect(
+    screen.getByText("This reset link is invalid or incomplete."),
+  ).toBeVisible();
 });
 
 test("password recovery does not reveal unknown account", async ({
@@ -47,7 +50,7 @@ test("password recovery does not reveal unknown account", async ({
 }) => {
   await app.open("/forgot-password");
   await screen
-    .getByPlaceholder("Email address")
+    .getByPlaceholder("you@example.com")
     .fill(`missing-${crypto.randomUUID()}@example.invalid`);
   await screen.getByRole("button", "Send reset link").click();
   await expect(screen.getByRole("status")).toContainText(
