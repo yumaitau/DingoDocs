@@ -9,8 +9,11 @@ import {
   isNotNull,
   isNull,
   notInArray,
+  ne,
+  sql,
 } from "drizzle-orm";
 import { db } from "@/db";
+import { withTenant } from "@/db/tenant";
 import {
   auditEvents,
   clientContacts,
@@ -41,6 +44,7 @@ import {
 import {
   PortalNotFoundError,
   portalEngagementQuery,
+  canWritePortal,
   requirePortalEngagement,
 } from "@/lib/permissions/portal";
 import {
@@ -166,7 +170,7 @@ export async function getPortalEngagement(
           versionId: reportVersions.id,
           version: reportVersions.version,
           versionStatus: reportVersions.status,
-          content: reportVersions.content,
+          reviewRevision: sql<string>`coalesce(${reportVersions.content}->>'editRevision', 'initial')`,
           publishedAt: reportVersions.publishedAt,
           clientApprovedAt: reportVersions.clientApprovedAt,
         })
@@ -183,6 +187,7 @@ export async function getPortalEngagement(
             eq(reports.organisationId, actor.organisationId),
             eq(reports.engagementId, engagementId),
             eq(reports.clientId, engagement.clientId),
+            ne(reports.status, "archived"),
             eq(reportVersions.clientVisible, true),
             inArray(reportVersions.status, [
               "client_review",
@@ -421,6 +426,7 @@ export async function addPortalComment(
         and(
           eq(reportVersions.reportId, reports.id),
           eq(reportVersions.version, reports.currentVersion),
+          ne(reports.status, "archived"),
           eq(reportVersions.clientVisible, true),
         ),
       )
@@ -632,32 +638,35 @@ export async function requestRetest(
 export async function approvePortalReport(
   actor: PortalActor,
   reportId: string,
+  expected: { engagementId: string; versionId: string; revision: string },
 ) {
-  const rows = await db
-    .select({ report: reports, version: reportVersions })
-    .from(reports)
-    .innerJoin(
-      reportVersions,
-      and(
-        eq(reportVersions.reportId, reports.id),
-        eq(reportVersions.version, reports.currentVersion),
-        eq(reportVersions.organisationId, reports.organisationId),
-      ),
+  return withTenant(actor.organisationId, async (tx) => {
+    const [grant] = await portalEngagementQuery(
+      actor,
+      eq(engagements.id, expected.engagementId),
     )
-    .where(
-      and(
-        eq(reports.id, reportId),
-        eq(reports.organisationId, actor.organisationId),
-        eq(reports.status, "client_review"),
-        eq(reportVersions.status, "client_review"),
-        eq(reportVersions.clientVisible, true),
-      ),
-    )
-    .limit(1);
-  const current = rows[0];
-  if (!current) throw new PortalNotFoundError();
-  await requireWritablePortalEngagement(actor, current.report.engagementId);
-  return db.transaction(async (tx) => {
+      .limit(1)
+      .for("share");
+    if (!grant || !canWritePortal(grant.accessLevel))
+      throw new PortalNotFoundError();
+    assertEngagementWritable({ status: grant.status, archivedAt: null });
+    const [report] = await tx
+      .select()
+      .from(reports)
+      .where(
+        and(
+          eq(reports.id, reportId),
+          eq(reports.organisationId, actor.organisationId),
+          eq(reports.engagementId, grant.id),
+          eq(reports.clientId, grant.clientId),
+        ),
+      )
+      .for("update");
+    if (!report) throw new PortalNotFoundError();
+    const stale =
+      "Report changed since review. Reload and review the current version.";
+    if (report.status !== "client_review")
+      throw new WorkspaceTransitionError(stale);
     const now = new Date();
     const [version] = await tx
       .update(reportVersions)
@@ -666,22 +675,33 @@ export async function approvePortalReport(
         clientApprovedBy: actor.userId,
         clientApprovedAt: now,
       })
-      .where(eq(reportVersions.id, current.version.id))
+      .where(
+        and(
+          eq(reportVersions.id, expected.versionId),
+          eq(reportVersions.reportId, reportId),
+          eq(reportVersions.organisationId, actor.organisationId),
+          eq(reportVersions.version, report.currentVersion),
+          eq(reportVersions.status, "client_review"),
+          eq(reportVersions.clientVisible, true),
+          sql`coalesce(${reportVersions.content}->>'editRevision', 'initial') = ${expected.revision}`,
+        ),
+      )
       .returning();
+    if (!version) throw new WorkspaceTransitionError(stale);
     await tx
       .update(reports)
       .set({ status: "approved", updatedAt: now })
       .where(eq(reports.id, reportId));
     await tx.insert(reportReviews).values({
       organisationId: actor.organisationId,
-      reportVersionId: current.version.id,
+      reportVersionId: version.id,
       reviewerId: actor.userId,
       decision: "client_approved",
     });
     await tx.insert(reportTransitions).values({
       organisationId: actor.organisationId,
       reportId,
-      reportVersionId: current.version.id,
+      reportVersionId: version.id,
       fromStatus: "client_review",
       toStatus: "approved",
       actorId: actor.userId,
@@ -693,7 +713,7 @@ export async function approvePortalReport(
       action: "portal.report_approved",
       targetType: "report",
       targetId: reportId,
-      metadata: { reportVersionId: current.version.id },
+      metadata: { reportVersionId: version.id, revision: expected.revision },
     });
     return version;
   });
@@ -1448,6 +1468,7 @@ export async function getPortalReportVersion(
       and(
         eq(reportVersions.id, reportVersionId),
         eq(reportVersions.organisationId, actor.organisationId),
+        ne(reports.status, "archived"),
         eq(reportVersions.clientVisible, true),
         inArray(reportVersions.status, [
           "client_review",

@@ -148,9 +148,15 @@ export async function requestRetestAction(
 export async function approvePortalReportAction(
   engagementId: string,
   reportId: string,
+  versionId: string,
+  revision: string,
 ) {
   const actor = await requireClientActor();
-  await approvePortalReport(actor, id.parse(reportId));
+  await approvePortalReport(actor, id.parse(reportId), {
+    engagementId: id.parse(engagementId),
+    versionId: id.parse(versionId),
+    revision: z.string().min(1).max(100).parse(revision),
+  });
   revalidatePath(`/portal/engagements/${id.parse(engagementId)}`);
 }
 

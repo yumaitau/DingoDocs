@@ -385,6 +385,40 @@ run("restricted client portal and retest lifecycle with PostgreSQL", () => {
     );
   });
 
+  it("withdraws all portal reads when retention archives the parent report", async () => {
+    const { applyRetention } = await import("./retention");
+    const { globalSearch } = await import("./global-search");
+    await modules.db
+      .update(modules.reports)
+      .set({ retainUntil: new Date(0) })
+      .where(modules.eq(modules.reports.id, ids.reportPublished));
+    try {
+      await applyRetention(ids.orgA);
+      const portal = await modules.getPortalEngagement(
+        clientActor,
+        ids.engagementA,
+      );
+      expect(portal.reports.map((report) => report.id)).not.toContain(
+        ids.reportPublished,
+      );
+      await expect(
+        modules.getPortalReportVersion(clientActor, ids.reportPublishedVersion),
+      ).rejects.toBeInstanceOf(modules.PortalNotFoundError);
+      const results = await globalSearch(
+        { ...clientActor, role: "client_user" },
+        "Published report",
+      );
+      expect(results.map((result) => result.id)).not.toContain(
+        ids.reportPublishedVersion,
+      );
+    } finally {
+      await modules.db
+        .update(modules.reports)
+        .set({ status: "published", retainUntil: null })
+        .where(modules.eq(modules.reports.id, ids.reportPublished));
+    }
+  });
+
   it("uses the same not-found response for random, cross-client, and cross-organisation identifiers", async () => {
     for (const engagementId of [
       randomUUID(),
@@ -462,7 +496,12 @@ run("restricted client portal and retest lifecycle with PostgreSQL", () => {
             status: "risk_accepted",
           }),
         () => modules.requestRetest(clientActor, ids.findingVisible),
-        () => modules.approvePortalReport(clientActor, ids.reportReview),
+        () =>
+          modules.approvePortalReport(clientActor, ids.reportReview, {
+            engagementId: ids.engagementA,
+            versionId: ids.reportReviewVersion,
+            revision: "initial",
+          }),
       ];
       for (const operation of operations)
         await expect(operation()).rejects.toBeInstanceOf(
@@ -567,9 +606,25 @@ run("restricted client portal and retest lifecycle with PostgreSQL", () => {
       title: "Published portal finding",
       version: 1,
     });
+    for (const stale of [
+      { versionId: randomUUID(), revision: "initial" },
+      { versionId: ids.reportReviewVersion, revision: randomUUID() },
+    ]) {
+      await expect(
+        modules.approvePortalReport(clientActor, ids.reportReview, {
+          engagementId: ids.engagementA,
+          ...stale,
+        }),
+      ).rejects.toThrow("Report changed");
+    }
     const approved = await modules.approvePortalReport(
       clientActor,
       ids.reportReview,
+      {
+        engagementId: ids.engagementA,
+        versionId: ids.reportReviewVersion,
+        revision: "initial",
+      },
     );
     expect(approved).toMatchObject({
       status: "approved",

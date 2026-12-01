@@ -3,7 +3,7 @@ import { deleteAuditEventsForOrganisations } from "@/server/testing/delete-audit
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ReportTemplateDefinition } from "@/db/schema";
 
 const testUrl = process.env.TEST_DATABASE_URL;
@@ -175,6 +175,65 @@ run("report engine with PostgreSQL and storage fixtures", () => {
       await modules.sqlClient.end();
     }
     if (root) await rm(root, { recursive: true, force: true });
+  });
+
+  it("checks caption permissions before reading the selected evidence", async () => {
+    const { requestFindingAssist, listCaptionImages, aiConfirmation } =
+      await import("./ai");
+    await modules.db
+      .insert(modules.organisationMembers)
+      .values({ ...qa, role: "consultant" });
+    await modules.db
+      .insert(modules.engagementMembers)
+      .values({ ...qa, engagementId: ids.engagement, role: "consultant" });
+    await modules.db.insert(modules.aiConfigurations).values({
+      organisationId: ids.orgA,
+      provider: "openai",
+      model: "test",
+      enabled: true,
+    });
+    const get = vi
+      .spyOn(modules.LocalStorageProvider.prototype, "get")
+      .mockRejectedValue(new Error("unexpected read"));
+    vi.stubEnv("AI_ENABLED", "true");
+    vi.stubEnv("STORAGE_PROVIDER", "local");
+    try {
+      const restricted = await listCaptionImages(
+        { ...qa, canViewRestricted: true },
+        ids.engagement,
+      );
+      expect(restricted.get(ids.finding)).toEqual([
+        { id: ids.evidence, name: "invoice-proof.png" },
+      ]);
+      expect((await listCaptionImages(qa, ids.engagement)).size).toBe(0);
+      await expect(
+        requestFindingAssist(qa, {
+          action: "vision_caption",
+          evidenceId: ids.evidence,
+          findingId: ids.finding,
+          confirmation: aiConfirmation,
+        }),
+      ).rejects.toThrow("Selected evidence image is unavailable");
+      const elevated = { ...qa, canViewRestricted: true };
+      await modules.db
+        .update(modules.evidence)
+        .set({ restrictions: { userIds: [ids.approver] } })
+        .where(modules.eq(modules.evidence.id, ids.evidence));
+      expect((await listCaptionImages(elevated, ids.engagement)).size).toBe(0);
+      await modules.db
+        .update(modules.evidence)
+        .set({ restrictions: {}, malwareScanStatus: "pending" })
+        .where(modules.eq(modules.evidence.id, ids.evidence));
+      expect((await listCaptionImages(elevated, ids.engagement)).size).toBe(0);
+      expect(get).not.toHaveBeenCalled();
+    } finally {
+      await modules.db
+        .update(modules.evidence)
+        .set({ restrictions: {}, malwareScanStatus: "clean" })
+        .where(modules.eq(modules.evidence.id, ids.evidence));
+      get.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("versions templates and snapshots the complete live-preview model", async () => {
@@ -519,6 +578,94 @@ run("report engine with PostgreSQL and storage fixtures", () => {
         .set({ status: "reporting", archivedAt: null })
         .where(modules.eq(modules.engagements.id, ids.engagement));
     }
+  });
+  it("keeps client redactions and updates only generated summaries across refresh and revision", async () => {
+    const engagementId = randomUUID();
+    const clientId = randomUUID();
+    await modules.db.insert(modules.clients).values({
+      id: clientId,
+      organisationId: ids.orgA,
+      name: "Protected",
+      reportPreferences: { redactionTerms: "ALPHA-HOST" },
+    });
+    await modules.db.insert(modules.engagements).values({
+      id: engagementId,
+      organisationId: ids.orgA,
+      clientId,
+      name: "Summary",
+      reference: engagementId,
+      type: "Web",
+    });
+    const layout = definition();
+    layout.sections = [
+      { id: "summary", type: "executive_summary" },
+      { id: "findings", type: "findings" },
+    ];
+    const template = await modules.createReportTemplate(author, {
+      name: "Generated summary",
+      definition: layout,
+    });
+    const created = await modules.createReport(author, {
+      engagementId,
+      templateId: template.id,
+      title: "Refresh check",
+    });
+    expect(JSON.stringify(created)).not.toContain("ALPHA-HOST");
+    const legacy = structuredClone(created.model);
+    delete legacy.sections[0]!.autoSummary;
+    await modules.db
+      .update(modules.reportVersions)
+      .set({ content: legacy })
+      .where(modules.eq(modules.reportVersions.id, created.version.id));
+    await modules.db.insert(modules.findings).values({
+      organisationId: ids.orgA,
+      engagementId,
+      identifier: "H-001",
+      title: "Verified issue",
+      severity: "high",
+      status: "qa_approved",
+      technicalDetail: "Observed on ALPHA-HOST",
+    });
+    await modules.db
+      .update(modules.clients)
+      .set({ reportPreferences: {} })
+      .where(modules.eq(modules.clients.id, clientId));
+    const fresh = await modules.refreshReportFindings(
+      author,
+      created.report.id,
+    );
+    expect(fresh.sections[0]?.content).toContain("1 high");
+    expect(modules.renderReportHtml(fresh)).not.toContain(
+      "No confirmed findings",
+    );
+    expect(fresh.findings[0]?.technicalDetail).toBe("Observed on [REDACTED]");
+    layout.sections[0]!.content = "Approved custom narrative";
+    await modules.saveReportDraft(author, created.report.id, {
+      versionId: created.version.id,
+      expectedRevision: fresh.editRevision!,
+      definition: layout,
+    });
+    const custom = await modules.refreshReportFindings(
+      author,
+      created.report.id,
+    );
+    expect(custom.sections[0]?.content).toBe("Approved custom narrative");
+    await modules.db
+      .update(modules.reports)
+      .set({ status: "published" })
+      .where(modules.eq(modules.reports.id, created.report.id));
+    await modules.db
+      .update(modules.reportVersions)
+      .set({ status: "published", immutable: true })
+      .where(modules.eq(modules.reportVersions.id, created.version.id));
+    const revision = await modules.createReportRevision(
+      author,
+      created.report.id,
+    );
+    expect(revision.content).toMatchObject({
+      sections: [{ content: "Approved custom narrative" }, {}],
+      findings: [{ technicalDetail: "Observed on [REDACTED]" }],
+    });
   });
 });
 

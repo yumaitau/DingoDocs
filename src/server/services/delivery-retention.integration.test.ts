@@ -132,7 +132,68 @@ run("webhook network failures and retention purge ordering", () => {
     expect(after?.nextAttemptAt).toBeInstanceOf(Date);
   });
 
-  it("deletes the storage object only after the destroy transaction commits", async () => {
+  it("rechecks the hold after waiting for a concurrent hold transaction", async () => {
+    const blocker = await modules.sqlClient.reserve();
+    const { promise: release, resolve } = Promise.withResolvers<void>();
+    const {
+      promise: locked,
+      resolve: ready,
+      reject,
+    } = Promise.withResolvers<number>();
+    const hold = (async () => {
+      await blocker`begin`;
+      try {
+        const [row] =
+          await blocker`select pg_backend_pid() as pid from evidence where id = ${ids.evidence} for update`;
+        await blocker`insert into evidence_legal_holds (organisation_id, evidence_id, reason, placed_by) values (${ids.organisation}, ${ids.evidence}, 'Concurrent hold', ${ids.actor})`;
+        ready(row!.pid);
+        await release;
+        await blocker`commit`;
+      } catch (error) {
+        reject(error);
+        await blocker`rollback`;
+        throw error;
+      } finally {
+        blocker.release();
+      }
+    })();
+    const pid = await locked;
+    const deletion = vi.fn();
+    const provider = {
+      name: "test",
+      delete: deletion,
+      get: vi.fn(),
+      put: vi.fn(),
+      exists: vi.fn(),
+      healthCheck: vi.fn(),
+    };
+    const purge = modules.purgeExpiredEvidence(ids.organisation, {
+      scheduled: true,
+      provider,
+    });
+    try {
+      await vi.waitFor(
+        async () => {
+          const waits =
+            await modules.sqlClient`select 1 from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))`;
+          expect(waits.length).toBeGreaterThan(0);
+        },
+        { timeout: 4000, interval: 20 },
+      );
+    } finally {
+      resolve();
+      await hold;
+    }
+    expect(await purge).toEqual({ eligible: 1, destroyed: 0 });
+    expect(deletion).not.toHaveBeenCalled();
+    const [row] = await modules.db
+      .select()
+      .from(modules.evidenceLegalHolds)
+      .where(modules.eq(modules.evidenceLegalHolds.evidenceId, ids.evidence));
+    await modules.releaseLegalHold(actor, row!.id);
+  });
+
+  it("retries a failed storage deletion before recording destruction", async () => {
     const statusAtDelete: string[] = [];
     const provider = {
       name: "test",
@@ -156,8 +217,32 @@ run("webhook network failures and retention purge ordering", () => {
         provider,
         scheduled: true,
       }),
-    ).resolves.toEqual({ eligible: 1, destroyed: 1 });
-    expect(statusAtDelete).toEqual(["destroyed"]);
+    ).resolves.toEqual({ eligible: 1, destroyed: 0 });
+    expect(statusAtDelete).toEqual(["deletion_pending"]);
+    await expect(
+      modules.placeLegalHold(actor, {
+        evidenceId: ids.evidence,
+        reason: "Too late",
+      }),
+    ).rejects.toThrow();
+    const retryProvider = { ...provider, delete: vi.fn(async () => {}) };
+    expect(
+      await modules.finishEvidenceDeletion(
+        ids.organisation,
+        ids.evidence,
+        {},
+        retryProvider,
+      ),
+    ).toBe(true);
+    expect(
+      await modules.finishEvidenceDeletion(
+        ids.organisation,
+        ids.evidence,
+        {},
+        retryProvider,
+      ),
+    ).toBe(false);
+    expect(retryProvider.delete).toHaveBeenCalledTimes(1);
   });
 });
 

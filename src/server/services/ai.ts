@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, like } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -25,6 +25,9 @@ import {
   outboundFetchInit,
   type OutboundRequestInit,
 } from "@/lib/security/outbound-url";
+import { evidenceAccessCondition } from "./evidence";
+import { requireActorPermission } from "@/lib/permissions/require";
+import { hasPermission } from "@/lib/permissions/matrix";
 import { storage } from "@/lib/storage";
 
 export { aiConfirmation, aiProviders } from "@/lib/integrations/constants";
@@ -252,6 +255,7 @@ export async function requestFindingAssist(
   input: {
     findingId: string;
     action: FindingAssistAction;
+    evidenceId?: string;
     confirmation: string;
   },
 ) {
@@ -300,7 +304,34 @@ export async function requestFindingAssist(
   if (input.action === "vision_caption") {
     if (provider === "ollama")
       throw new Error("Vision caption requires OpenAI or Anthropic");
-    image = await loadFindingImage(actor.organisationId, finding.id);
+    if ((process.env.STORAGE_PROVIDER ?? "local") !== "local")
+      throw new Error("Vision caption requires local evidence storage");
+    if (!input.evidenceId)
+      throw new Error("Select an available evidence image");
+    const roles = await requireActorPermission(actor, "finding:create", {
+      engagementId: finding.engagementId,
+    });
+    const [selected] = await captionImages(
+      {
+        ...actor,
+        canViewRestricted: roles.some((role) =>
+          hasPermission(role, "evidence:view_restricted"),
+        ),
+      },
+      finding.engagementId,
+      { findingId: finding.id, evidenceId: input.evidenceId },
+    );
+    if (!selected) throw new Error("Selected evidence image is unavailable");
+    const evidenceStore = storage();
+    if (evidenceStore.name !== selected.storageProvider)
+      throw new Error("Evidence storage provider is unavailable");
+    const bytes = Buffer.from(
+      await new Response(
+        await evidenceStore.get(selected.storageKey),
+      ).arrayBuffer(),
+    );
+    if (!bytes.length) throw new Error("Selected evidence image is empty");
+    image = { mediaType: selected.mediaType, base64: bytes.toString("base64") };
   }
 
   const published =
@@ -383,6 +414,7 @@ export async function requestFindingAssist(
       model: configuration.model,
       purpose: `finding.${input.action}`,
       findingId: finding.id,
+      ...(image && { evidenceId: input.evidenceId }),
       status: "untrusted_draft",
     },
   });
@@ -435,35 +467,62 @@ function buildAssistPrompt(
   }
 }
 
-async function loadFindingImage(organisationId: string, findingId: string) {
-  if ((process.env.STORAGE_PROVIDER ?? "local") !== "local") return undefined;
-  const rows = await db
+function captionImages(
+  viewer: {
+    organisationId: string;
+    userId: string;
+    canViewRestricted?: boolean;
+  },
+  engagementId: string,
+  selected?: { findingId: string; evidenceId: string },
+) {
+  return db
     .select({
+      findingId: evidenceFindings.findingId,
+      id: evidence.id,
+      name: evidence.originalFilename,
       storageKey: evidence.storageKey,
+      storageProvider: evidence.storageProvider,
       mediaType: evidence.mediaType,
     })
     .from(evidenceFindings)
     .innerJoin(evidence, eq(evidence.id, evidenceFindings.evidenceId))
     .where(
       and(
-        eq(evidenceFindings.findingId, findingId),
-        eq(evidence.organisationId, organisationId),
-        isNull(evidence.deletedAt),
+        eq(evidenceFindings.organisationId, viewer.organisationId),
+        eq(evidence.organisationId, viewer.organisationId),
+        eq(evidence.engagementId, engagementId),
+        eq(evidence.storageProvider, "local"),
+        like(evidence.mediaType, "image/%"),
+        evidenceAccessCondition(viewer),
+        selected && eq(evidenceFindings.findingId, selected.findingId),
+        selected && eq(evidence.id, selected.evidenceId),
       ),
-    );
-  const image = rows.find((item) => item.mediaType.startsWith("image/"));
-  if (!image) return undefined;
-  try {
-    const stream = await storage().get(image.storageKey);
-    const bytes = Buffer.from(await new Response(stream).arrayBuffer());
-    if (!bytes.length) return undefined;
-    return {
-      mediaType: image.mediaType,
-      base64: bytes.toString("base64"),
-    };
-  } catch {
-    return undefined;
+    )
+    .orderBy(asc(evidence.originalFilename));
+}
+
+export async function listCaptionImages(
+  viewer: {
+    organisationId: string;
+    userId: string;
+    canViewRestricted?: boolean;
+  },
+  engagementId: string,
+) {
+  const byFinding = new Map<string, Array<{ id: string; name: string }>>();
+  if (
+    process.env.AI_ENABLED !== "true" ||
+    (process.env.STORAGE_PROVIDER ?? "local") !== "local"
+  )
+    return byFinding;
+  const images = await captionImages(viewer, engagementId);
+  for (const { findingId, id, name } of images) {
+    const group = byFinding.get(findingId) ?? [];
+    group.push({ id, name });
+    byFinding.set(findingId, group);
   }
+  return byFinding;
 }
 
 async function callProvider(input: {

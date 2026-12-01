@@ -251,23 +251,19 @@ export async function createReport(
   assertEngagementWritable(engagement);
   if (template.clientId && template.clientId !== engagement.clientId)
     throw new ReportScopeError("Template belongs to another client");
-  const defaults = await readClientReportDefaults(engagement.clientId).catch(
-    () => null,
-  );
+  const defaults = await readClientReportDefaults(engagement.clientId);
   const kind = input.kind ?? "assessment";
   const reportId = randomUUID();
   const versionId = randomUUID();
-  const model = await buildReportModel({
+  const { model, redactionTerms } = await buildReportModel({
     organisationId: actor.organisationId,
     reportId,
     reportVersionId: versionId,
     version: 1,
     title: input.title,
     engagement,
-    template: applyClientReportPreferences(
-      withKindSections(template, kind),
-      defaults?.reportPreferences,
-    ),
+    template,
+    preferences: defaults.reportPreferences,
     kind,
   });
   const retainUntil = retainUntilFromDays(
@@ -301,6 +297,7 @@ export async function createReport(
         version: 1,
         status: "draft",
         content: model,
+        redactionTerms,
         createdBy: actor.userId,
       })
       .returning();
@@ -316,7 +313,11 @@ export async function createReport(
         templateVersion: template.version,
       },
     });
-    return { report, version, model };
+    return {
+      report,
+      version: { ...version, redactionTerms: undefined },
+      model,
+    };
   });
 }
 
@@ -362,6 +363,9 @@ export async function saveReportDraft(
         "This draft changed in another window. Reload before saving.",
       );
     const definition = input.definition;
+    const previousSections = new Map(
+      current.sections.map((section) => [section.definition.id, section]),
+    );
     const content: ReportDocumentModel = {
       ...current,
       editRevision: randomUUID(),
@@ -369,10 +373,24 @@ export async function saveReportDraft(
       classification: definition.classification,
       organisationName:
         definition.branding.organisationName || current.organisationName,
-      sections: definition.sections.map((section) => ({
-        definition: { ...section, content: undefined },
-        content: section.content,
-      })),
+      sections: definition.sections.map((section) => {
+        const previous = previousSections.get(section.id);
+        const autoSummary =
+          section.type === "executive_summary" &&
+          (!section.content?.trim() ||
+            (previous &&
+              previous.content === section.content &&
+              isAutomaticSummary(previous, current)));
+        return {
+          definition: { ...section, content: undefined },
+          ...(section.type === "executive_summary" && {
+            autoSummary: Boolean(autoSummary),
+          }),
+          content: autoSummary
+            ? defaultExecutiveSummary(current.severityCounts, current.findings)
+            : section.content,
+        };
+      }),
       theme: {
         ...current.theme,
         primaryColour: definition.branding.primaryColour,
@@ -442,19 +460,20 @@ export async function createReportRevision(
       actor.organisationId,
       report.engagementId,
     );
-    const content = await buildReportModel({
+    const { model: content, redactionTerms } = await buildReportModel({
+      previousTerms: current.redactionTerms,
       organisationId: actor.organisationId,
       reportId: report.id,
       reportVersionId: id,
       version,
       title: report.title,
       engagement,
-      template: withKindSections(template, report.kind as ReportKind),
+      template,
       kind: report.kind as ReportKind,
     });
     const previousContent = current.content as ReportDocumentModel;
     if (previousContent.editRevision) {
-      content.sections = previousContent.sections;
+      content.sections = refreshSummarySections(previousContent, content);
       content.exam = previousContent.exam;
       content.theme = previousContent.theme;
       content.classification = previousContent.classification;
@@ -474,6 +493,7 @@ export async function createReportRevision(
         version,
         status: "draft",
         content,
+        redactionTerms,
         createdBy: actor.userId,
       })
       .returning();
@@ -832,14 +852,15 @@ export async function refreshReportFindings(
       actor.organisationId,
       report.engagementId,
     );
-    const fresh = await buildReportModel({
+    const { model: fresh, redactionTerms } = await buildReportModel({
+      previousTerms: version.redactionTerms,
       organisationId: actor.organisationId,
       reportId: report.id,
       reportVersionId: version.id,
       version: version.version,
       title: report.title,
       engagement,
-      template: withKindSections(template, report.kind as ReportKind),
+      template,
       kind: report.kind as ReportKind,
     });
     const current = version.content as ReportDocumentModel;
@@ -853,23 +874,13 @@ export async function refreshReportFindings(
       assets: fresh.assets,
       evidence: fresh.evidence,
       scope: fresh.scope,
-      sections: current.sections.map((section) => {
-        if (
-          section.definition.type === "executive_summary" &&
-          !section.content?.trim()
-        ) {
-          const freshSection = fresh.sections.find(
-            (item) => item.definition.id === section.definition.id,
-          );
-          return freshSection ?? section;
-        }
-        return section;
-      }),
+      sections: refreshSummarySections(current, fresh),
     };
     await tx
       .update(reportVersions)
       .set({
         content,
+        redactionTerms,
         renderStatus: "not_requested",
         renderError: null,
         renderedAt: null,
@@ -897,6 +908,37 @@ export async function refreshReportFindings(
     });
     return content;
   });
+}
+
+function isAutomaticSummary(
+  section: ReportDocumentModel["sections"][number],
+  model: ReportDocumentModel,
+) {
+  if (section.definition.type !== "executive_summary") return false;
+  return (
+    section.autoSummary ??
+    (!section.content?.trim() ||
+      section.content ===
+        defaultExecutiveSummary(model.severityCounts, model.findings))
+  );
+}
+
+function refreshSummarySections(
+  current: ReportDocumentModel,
+  fresh: ReportDocumentModel,
+) {
+  return current.sections.map((section) =>
+    isAutomaticSummary(section, current)
+      ? {
+          ...section,
+          autoSummary: true,
+          content: defaultExecutiveSummary(
+            fresh.severityCounts,
+            fresh.findings,
+          ),
+        }
+      : section,
+  );
 }
 
 type EngagementRow = typeof engagements.$inferSelect;
@@ -1078,7 +1120,17 @@ async function buildReportModel(input: {
   engagement: EngagementRow;
   template: TemplateRow;
   kind?: ReportKind;
-}): Promise<ReportDocumentModel> {
+  preferences?: Record<string, unknown>;
+  previousTerms?: string[] | null;
+}): Promise<{ model: ReportDocumentModel; redactionTerms: string[] }> {
+  const preferences =
+    input.preferences ??
+    (await readClientReportDefaults(input.engagement.clientId))
+      .reportPreferences;
+  const effectiveTemplate = applyClientReportPreferences(
+    withKindSections(input.template, input.kind ?? "assessment"),
+    preferences,
+  );
   const [
     organisationRows,
     clientRows,
@@ -1246,7 +1298,7 @@ async function buildReportModel(input: {
   }
   const riskMatrix: RiskMatrixDefinition | undefined =
     clientMatrixRows[0]?.definition ?? orgMatrixRows[0]?.definition;
-  const definition = input.template.definition;
+  const definition = effectiveTemplate.definition;
   const organisationBranding = organisationRows[0]?.branding ?? {};
   const branding = {
     ...organisationBranding,
@@ -1264,9 +1316,12 @@ async function buildReportModel(input: {
       findingRows.filter((finding) => finding.severity === severity).length,
     ]),
   );
-  const redactionTerms = parseRedactionTerms(
-    definition.variables?.redactionTerms,
-  );
+  const redactionTerms = [
+    ...new Set([
+      ...(input.previousTerms ?? []),
+      ...parseRedactionTerms(definition.variables?.redactionTerms),
+    ]),
+  ];
   const mappedFindings = findingRows.map((finding) =>
     redactFinding(
       {
@@ -1321,6 +1376,8 @@ async function buildReportModel(input: {
     "generated.date": new Date().toISOString().slice(0, 10),
     ...definition.variables,
   };
+  // The policy itself is private, including when a template interpolates variables.
+  delete variables.redactionTerms;
   const interpolate = (value?: string) =>
     value?.replace(
       /\{\{\s*([\w.]+)\s*\}\}/g,
@@ -1341,9 +1398,12 @@ async function buildReportModel(input: {
         section.type === "code"
           ? resolveSectionContent(section, definition)
           : interpolate(resolveSectionContent(section, definition));
-      if (section.type === "executive_summary" && !content?.trim())
+      const autoSummary =
+        section.type === "executive_summary" && !content?.trim();
+      if (autoSummary)
         content = defaultExecutiveSummary(severityCounts, mappedFindings);
       return {
+        ...(section.type === "executive_summary" && { autoSummary }),
         definition: {
           ...section,
           title: interpolate(section.title),
@@ -1360,7 +1420,7 @@ async function buildReportModel(input: {
       severity: finding.severity,
       remediation: finding.remediation ?? "",
     }));
-  return {
+  const model: ReportDocumentModel = {
     editRevision: undefined as string | undefined,
     exam: definition.exam,
     reportId: input.reportId,
@@ -1463,6 +1523,7 @@ async function buildReportModel(input: {
     severityCounts,
     signatures: definition.signatures ?? [],
   };
+  return { model, redactionTerms };
 }
 
 function resolveSectionContent(

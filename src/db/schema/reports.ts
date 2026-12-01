@@ -187,6 +187,8 @@ export const reportVersions = pgTable(
     version: integer("version").notNull(),
     status: reportStatusEnum("status").notNull().default("draft"),
     content: jsonb("content").$type<Record<string, unknown>>().notNull(),
+    // Server-only. Raw redaction terms must never enter the render model.
+    redactionTerms: text("redaction_terms").array(),
     immutable: boolean("immutable").notNull().default(false),
     clientVisible: boolean("client_visible").notNull().default(false),
     storageKeyPdf: text("storage_key_pdf"),

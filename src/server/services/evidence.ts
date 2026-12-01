@@ -98,21 +98,39 @@ export class EvidenceDuplicateError extends Error {
   }
 }
 
-export async function uploadEvidence(
+type UploadEvidenceInput = {
+  engagementId: string;
+  filename: string;
+  mediaType: string;
+  bytes: Uint8Array;
+  classification: "internal" | "restricted" | "client_visible";
+  restrictionReason?: string;
+  restrictedUserIds?: string[];
+  retentionUntil?: Date;
+  replaceEvidenceId?: string;
+  assetIds?: string[];
+  allowDuplicate?: boolean;
+};
+
+export function uploadEvidence(
   actor: EvidenceActor,
-  input: {
-    engagementId: string;
-    filename: string;
-    mediaType: string;
-    bytes: Uint8Array;
-    classification: "internal" | "restricted" | "client_visible";
-    restrictionReason?: string;
-    restrictedUserIds?: string[];
-    retentionUntil?: Date;
-    replaceEvidenceId?: string;
-    assetIds?: string[];
-    allowDuplicate?: boolean;
-  },
+  input: UploadEvidenceInput,
+  provider: StorageProvider = storage(),
+) {
+  return uploadEvidenceWith(
+    actor,
+    input,
+    (row) => Promise.resolve(row),
+    provider,
+  );
+}
+
+// Commit dependent database records alongside the evidence metadata. On a staging
+// failure the transaction rolls back and the newly allocated object is removed.
+export async function uploadEvidenceWith<T>(
+  actor: EvidenceActor,
+  input: UploadEvidenceInput,
+  onStored: (row: typeof evidence.$inferSelect) => Promise<T>,
   provider: StorageProvider = storage(),
 ) {
   // Client release is a human decision; service principals upload internal
@@ -319,10 +337,11 @@ export async function uploadEvidence(
           version,
         },
       });
-      return row;
+      return onStored(row);
     });
   } catch (error) {
-    await provider.delete(stored.key);
+    if (provider.destroy) await provider.destroy(stored.key);
+    else await provider.delete(stored.key);
     throw error;
   }
 }

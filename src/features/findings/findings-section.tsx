@@ -8,6 +8,7 @@ import { MarkdownField } from "@/components/markdown-field";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { FindingAssistPanel } from "@/features/findings/finding-assist-panel";
+import { listCaptionImages } from "@/server/services/ai";
 import { lintFindings } from "@/lib/findings/qa-lint";
 import { rolesForOperation } from "@/lib/permissions/require";
 import {
@@ -65,10 +66,11 @@ export async function FindingsSection({
     userId,
     roles,
   });
-  const [rows, templates, evidence] = await Promise.all([
+  const [rows, templates, evidence, captionImages] = await Promise.all([
     getEngagementFindings(organisationId, engagementId, userId),
     searchFindingTemplates(organisationId, "", true),
     listEngagementEvidence(actor, engagementId),
+    listCaptionImages(actor, engagementId),
   ]);
   const comparisons = new Map(
     await Promise.all(
@@ -501,6 +503,7 @@ export async function FindingsSection({
                     </section>
                   ) : null}
                   <FindingAssistPanel
+                    images={captionImages.get(finding.id) ?? []}
                     engagementId={engagementId}
                     findingId={finding.id}
                   />

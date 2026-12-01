@@ -128,7 +128,7 @@ export function filterClientReportModel(
     .map((section) => {
       if (
         section.definition.type === "executive_summary" &&
-        section.content === generatedSummary
+        (section.autoSummary ?? section.content === generatedSummary)
       )
         return {
           ...section,

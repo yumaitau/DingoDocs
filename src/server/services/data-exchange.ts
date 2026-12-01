@@ -39,6 +39,7 @@ import {
   scopeVersions,
   tasks,
   timeEntries,
+  timelineEvents,
   users,
 } from "@/db/schema";
 import {
@@ -48,7 +49,9 @@ import {
 } from "@/lib/imports/adapters";
 import { summariseScannerIngest } from "@/lib/imports/ingest-summary";
 import { assertActorEngagementAccess } from "@/lib/permissions/require";
-import { uploadEvidence } from "./evidence";
+import { v5 as uuidv5 } from "uuid";
+import { safeUploadFilename } from "@/lib/security/upload";
+import { uploadEvidenceWith } from "./evidence";
 import { emitDomainEvent } from "./domain-events";
 import { assertEngagementWritable } from "./engagement-guards";
 import { findingScheduleDefaults } from "./finding-schedule";
@@ -57,7 +60,11 @@ import {
   createWorkspaceNote,
 } from "./engagement-workspace";
 
-export type ExchangeActor = { organisationId: string; userId: string };
+export type ExchangeActor = {
+  organisationId: string;
+  userId: string;
+  serviceAccountId?: string;
+};
 export class ExchangeScopeError extends Error {
   constructor() {
     super("The requested exchange resource was not found");
@@ -69,6 +76,32 @@ function importIdentifier(fingerprint: string) {
   return `IMP-${fingerprint.slice(0, 10).toUpperCase()}`;
 }
 
+class ImportAlreadyStaged extends Error {}
+
+async function requireWritableImportEngagement(
+  actor: ExchangeActor,
+  engagementId: string,
+) {
+  const [engagement] = await db
+    .select({
+      id: engagements.id,
+      status: engagements.status,
+      archivedAt: engagements.archivedAt,
+    })
+    .from(engagements)
+    .where(
+      and(
+        eq(engagements.id, engagementId),
+        eq(engagements.organisationId, actor.organisationId),
+        isNull(engagements.deletedAt),
+      ),
+    )
+    .for("share");
+  if (!engagement) throw new ExchangeScopeError();
+  await assertActorEngagementAccess(actor, engagementId);
+  assertEngagementWritable(engagement);
+}
+
 export async function previewScannerImport(
   actor: ExchangeActor,
   input: {
@@ -77,147 +110,190 @@ export async function previewScannerImport(
     filename: string;
     mediaType: string;
     bytes: Uint8Array;
+    attemptId?: string;
   },
+  mode: "preview" | "ingest" | "ingest_without_apply" = "preview",
 ) {
-  await withTenant(actor.organisationId, async () => {
-    const [engagement] = await db
-      .select({
-        id: engagements.id,
-        status: engagements.status,
-        archivedAt: engagements.archivedAt,
-      })
-      .from(engagements)
-      .where(
-        and(
-          eq(engagements.id, input.engagementId),
-          eq(engagements.organisationId, actor.organisationId),
-          isNull(engagements.deletedAt),
-        ),
+  const runId = input.attemptId
+    ? uuidv5(
+        JSON.stringify([
+          actor.organisationId,
+          actor.userId,
+          actor.serviceAccountId,
+          input.engagementId,
+          mode,
+        ]),
+        input.attemptId,
       )
-      .limit(1);
-    if (!engagement) throw new ExchangeScopeError();
-    await assertActorEngagementAccess(actor, input.engagementId);
-    assertEngagementWritable(engagement);
-  });
-  const normalized = parseScannerImport(input.adapter, input.bytes);
-  // uploadEvidence opens its own tenant transactions around the storage
-  // write; the rest of the preview runs in a separate one.
-  const source = await uploadEvidence(
-    { ...actor, canViewRestricted: true },
-    {
-      engagementId: input.engagementId,
-      filename: input.filename,
-      mediaType: input.mediaType,
-      bytes: input.bytes,
-      classification: "internal",
-      allowDuplicate: true,
-    },
-  );
-  return withTenant(actor.organisationId, async () => {
-    await db
-      .update(evidence)
-      .set({ immutable: true })
-      .where(eq(evidence.id, source.id));
-    // Live findings with the same fingerprint are duplicates. The generated
-    // identifier is unique per engagement even for soft-deleted rows, so any
-    // existing row holding it (deleted or not) is a conflict too.
-    const existing = await db
-      .select({
-        fingerprint: findings.sourceFingerprint,
-        identifier: findings.identifier,
-      })
-      .from(findings)
+    : randomUUID();
+  const previousAttempt = async () => {
+    const [run] = await db
+      .select()
+      .from(importRuns)
       .where(
         and(
-          eq(findings.organisationId, actor.organisationId),
-          eq(findings.engagementId, input.engagementId),
-          or(
-            and(
-              inArray(
-                findings.sourceFingerprint,
-                normalized.map((item) => item.fingerprint),
-              ),
-              isNull(findings.deletedAt),
-            ),
-            inArray(
-              findings.identifier,
-              normalized.map((item) => importIdentifier(item.fingerprint)),
-            ),
-          ),
+          eq(importRuns.id, runId),
+          eq(importRuns.organisationId, actor.organisationId),
+          eq(importRuns.engagementId, input.engagementId),
+          eq(importRuns.createdBy, actor.userId),
         ),
       );
-    const duplicate = new Set(
-      existing.flatMap((row) => [
-        row.identifier,
-        ...(row.fingerprint ? [importIdentifier(row.fingerprint)] : []),
-      ]),
-    );
-    const actions = normalized.map((item) => {
-      const identifier = importIdentifier(item.fingerprint);
-      const action = duplicate.has(identifier) ? "duplicate" : "create";
-      duplicate.add(identifier);
-      return action;
-    });
-    const duplicateCount = actions.filter(
-      (action) => action === "duplicate",
-    ).length;
-    return db.transaction(async (tx) => {
-      const [run] = await tx
-        .insert(importRuns)
-        .values({
-          organisationId: actor.organisationId,
-          engagementId: input.engagementId,
-          sourceEvidenceId: source.id,
-          adapter: input.adapter,
-          sourceFilename: source.originalFilename,
-          sourceSha256: source.sha256,
-          createdBy: actor.userId,
-          summary: {
-            total: normalized.length,
-            new: normalized.length - duplicateCount,
-            duplicate: duplicateCount,
-            selected: normalized.length - duplicateCount,
-          },
-        })
-        .returning();
-      const items = await tx
-        .insert(importItems)
-        .values(
-          normalized.map((item, index) => ({
-            organisationId: actor.organisationId,
-            importRunId: run!.id,
-            fingerprint: item.fingerprint,
-            externalId: item.externalId,
-            title: item.title,
-            severity: item.severity,
-            assetIdentifier: item.assetIdentifier,
-            action: actions[index],
-            selected: actions[index] === "create",
-            normalized: item,
-          })),
-        )
-        .returning();
-      await tx.insert(auditEvents).values({
-        organisationId: actor.organisationId,
-        actorId: actor.userId,
-        action: "import.previewed",
-        targetType: "import_run",
-        targetId: run!.id,
-        metadata: {
-          adapter: input.adapter,
-          engagementId: input.engagementId,
-          sourceEvidenceId: source.id,
-          total: normalized.length,
-          duplicates: duplicateCount,
-        },
-      });
-      return {
-        run: run!,
-        items,
-        sourceEvidence: { ...source, immutable: true },
-      };
-    });
+    if (!run) return null;
+    if (
+      run.adapter !== input.adapter ||
+      run.sourceFilename !== safeUploadFilename(input.filename) ||
+      run.sourceSha256 !==
+        createHash("sha256").update(input.bytes).digest("hex")
+    )
+      throw new Error("Import attempt already used for a different source");
+    const [sourceEvidence] = await db
+      .select()
+      .from(evidence)
+      .where(
+        and(eq(evidence.id, run.sourceEvidenceId), isNull(evidence.deletedAt)),
+      );
+    if (!sourceEvidence) throw new ExchangeScopeError();
+    const items = await db
+      .select()
+      .from(importItems)
+      .where(eq(importItems.importRunId, run.id));
+    return { run, items, sourceEvidence };
+  };
+  const previous = await withTenant(actor.organisationId, async () => {
+    await requireWritableImportEngagement(actor, input.engagementId);
+    return input.attemptId ? previousAttempt() : null;
   });
+  if (previous) return previous;
+  const normalized = parseScannerImport(input.adapter, input.bytes);
+  try {
+    return await uploadEvidenceWith(
+      { ...actor, canViewRestricted: true },
+      {
+        engagementId: input.engagementId,
+        filename: input.filename,
+        mediaType: input.mediaType,
+        bytes: input.bytes,
+        classification: "internal",
+        allowDuplicate: true,
+      },
+      async (source) => {
+        await requireWritableImportEngagement(actor, input.engagementId);
+        await db
+          .update(evidence)
+          .set({ immutable: true })
+          .where(eq(evidence.id, source.id));
+        // Live findings with the same fingerprint are duplicates. The generated
+        // identifier is unique per engagement even for soft-deleted rows, so any
+        // existing row holding it (deleted or not) is a conflict too.
+        const existing = await db
+          .select({
+            fingerprint: findings.sourceFingerprint,
+            identifier: findings.identifier,
+          })
+          .from(findings)
+          .where(
+            and(
+              eq(findings.organisationId, actor.organisationId),
+              eq(findings.engagementId, input.engagementId),
+              or(
+                and(
+                  inArray(
+                    findings.sourceFingerprint,
+                    normalized.map((item) => item.fingerprint),
+                  ),
+                  isNull(findings.deletedAt),
+                ),
+                inArray(
+                  findings.identifier,
+                  normalized.map((item) => importIdentifier(item.fingerprint)),
+                ),
+              ),
+            ),
+          );
+        const duplicate = new Set(
+          existing.flatMap((row) => [
+            row.identifier,
+            ...(row.fingerprint ? [importIdentifier(row.fingerprint)] : []),
+          ]),
+        );
+        const actions = normalized.map((item) => {
+          const identifier = importIdentifier(item.fingerprint);
+          const action = duplicate.has(identifier) ? "duplicate" : "create";
+          duplicate.add(identifier);
+          return action;
+        });
+        const duplicateCount = actions.filter(
+          (action) => action === "duplicate",
+        ).length;
+
+        const [run] = await db
+          .insert(importRuns)
+          .values({
+            id: runId,
+            organisationId: actor.organisationId,
+            engagementId: input.engagementId,
+            sourceEvidenceId: source.id,
+            adapter: input.adapter,
+            sourceFilename: source.originalFilename,
+            sourceSha256: source.sha256,
+            createdBy: actor.userId,
+            summary: {
+              total: normalized.length,
+              new: normalized.length - duplicateCount,
+              duplicate: duplicateCount,
+              selected: normalized.length - duplicateCount,
+            },
+          })
+          .onConflictDoNothing({ target: importRuns.id })
+          .returning();
+        if (!run) throw new ImportAlreadyStaged();
+        const items: (typeof importItems.$inferSelect)[] = [];
+        for (let offset = 0; offset < normalized.length; offset += 500) {
+          const batch = normalized
+            .slice(offset, offset + 500)
+            .map((item, index) => ({
+              organisationId: actor.organisationId,
+              importRunId: run.id,
+              fingerprint: item.fingerprint,
+              externalId: item.externalId,
+              title: item.title,
+              severity: item.severity,
+              assetIdentifier: item.assetIdentifier,
+              action: actions[offset + index],
+              selected: actions[offset + index] === "create",
+              normalized: item,
+            }));
+          items.push(
+            ...(await db.insert(importItems).values(batch).returning()),
+          );
+        }
+        await db.insert(auditEvents).values({
+          organisationId: actor.organisationId,
+          actorId: actor.userId,
+          action: "import.previewed",
+          targetType: "import_run",
+          targetId: run!.id,
+          metadata: {
+            adapter: input.adapter,
+            engagementId: input.engagementId,
+            sourceEvidenceId: source.id,
+            total: normalized.length,
+            duplicates: duplicateCount,
+          },
+        });
+        return {
+          run: run!,
+          items,
+          sourceEvidence: { ...source, immutable: true },
+        };
+      },
+    );
+  } catch (error) {
+    if (!(error instanceof ImportAlreadyStaged)) throw error;
+    const winner = await withTenant(actor.organisationId, previousAttempt);
+    if (!winner) throw new ExchangeScopeError();
+    return winner;
+  }
 }
 
 export async function applyScannerImport(
@@ -488,7 +564,7 @@ export async function getImportPreview(
         eq(importItems.importRunId, run.id),
       ),
     )
-    .orderBy(asc(importItems.title));
+    .orderBy(asc(importItems.title), asc(importItems.id));
   return { run, items };
 }
 
@@ -501,40 +577,114 @@ export async function ingestScannerImport(
     mediaType?: string;
     bytes: Uint8Array;
     applyCreates?: boolean;
+    attemptId?: string;
   },
 ) {
-  const preview = await previewScannerImport(actor, {
-    engagementId: input.engagementId,
-    adapter: input.adapter,
-    filename: input.filename,
-    mediaType:
-      input.mediaType ?? mediaTypeForImport(input.filename, input.bytes),
-    bytes: input.bytes,
-  });
-  const selectedItemIds = preview.items
-    .filter((item) => item.action === "create")
-    .map((item) => item.id);
-  // The preview stored evidence outside a transaction; everything after it is
-  // database work and runs in one tenant transaction.
+  const preview = await previewScannerImport(
+    actor,
+    {
+      engagementId: input.engagementId,
+      adapter: input.adapter,
+      filename: input.filename,
+      mediaType:
+        input.mediaType ?? mediaTypeForImport(input.filename, input.bytes),
+      bytes: input.bytes,
+      attemptId: input.attemptId,
+    },
+    input.applyCreates === false ? "ingest_without_apply" : "ingest",
+  );
+  // The receipt and the ingest side effects commit together. An overlapping
+  // retry waits here before looking up the receipt or applying any findings.
   return withTenant(actor.organisationId, async () => {
+    const [lockedRun] = await db
+      .select()
+      .from(importRuns)
+      .where(
+        and(
+          eq(importRuns.organisationId, actor.organisationId),
+          eq(importRuns.id, preview.run.id),
+        ),
+      )
+      .for("update");
+    if (!lockedRun) throw new ExchangeScopeError();
+    const [receipt] = input.attemptId
+      ? await db
+          .select({ metadata: auditEvents.metadata })
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.organisationId, actor.organisationId),
+              eq(auditEvents.targetType, "import_run"),
+              eq(auditEvents.targetId, lockedRun.id),
+              eq(auditEvents.action, "import.ingested"),
+            ),
+          )
+          .limit(1)
+      : [];
+    if (!receipt && input.applyCreates !== false) {
+      await applyScannerImport(actor, {
+        importRunId: lockedRun.id,
+        selectedItemIds: preview.items
+          .filter((item) => item.action === "create")
+          .map((item) => item.id),
+      });
+    }
+    const { run, items } = await getImportPreview(actor, lockedRun.id);
     const applied =
       input.applyCreates === false
         ? []
-        : await applyScannerImport(actor, {
-            importRunId: preview.run.id,
-            selectedItemIds,
-          });
+        : items.flatMap((item) =>
+            item.findingId
+              ? [
+                  {
+                    itemId: item.id,
+                    findingId: item.findingId,
+                    assetId: item.assetId ?? undefined,
+                  },
+                ]
+              : [],
+          );
     const summary = summariseScannerIngest({
       adapter: input.adapter,
-      filename: input.filename,
+      filename: run.sourceFilename,
       appliedCount: applied.length,
-      items: preview.items.map((item) => ({
-        title: item.title,
-        severity: item.severity,
-        action: item.action,
-        assetIdentifier: item.assetIdentifier,
-      })),
+      items,
     });
+    const result = {
+      run,
+      items,
+      applied,
+      publication: "draft" as const,
+      summary,
+    };
+    if (receipt) {
+      const { noteId, timelineId } = receipt.metadata;
+      if (typeof noteId !== "string" || typeof timelineId !== "string")
+        throw new ExchangeScopeError();
+      const [note] = await db
+        .select()
+        .from(notes)
+        .where(
+          and(
+            eq(notes.id, noteId),
+            eq(notes.organisationId, actor.organisationId),
+            eq(notes.engagementId, run.engagementId),
+            isNull(notes.deletedAt),
+          ),
+        );
+      const [timeline] = await db
+        .select()
+        .from(timelineEvents)
+        .where(
+          and(
+            eq(timelineEvents.id, timelineId),
+            eq(timelineEvents.organisationId, actor.organisationId),
+            eq(timelineEvents.engagementId, run.engagementId),
+          ),
+        );
+      if (!note || !timeline) throw new ExchangeScopeError();
+      return { ...result, note, timeline };
+    }
     const note = await createWorkspaceNote(actor, {
       engagementId: input.engagementId,
       title: `Scanner ingest (${input.adapter})`,
@@ -564,15 +714,7 @@ export async function ingestScannerImport(
         timelineId: timeline?.id,
       },
     });
-    return {
-      run: preview.run,
-      items: preview.items,
-      applied,
-      note,
-      timeline,
-      publication: "draft" as const,
-      summary,
-    };
+    return { ...result, note, timeline };
   });
 }
 

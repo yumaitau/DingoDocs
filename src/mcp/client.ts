@@ -187,6 +187,7 @@ export class DingoDocsApiClient {
   async ingestScannerResults(input: {
     engagementId: string;
     adapter: ScannerAdapter;
+    attemptId?: string;
     filename?: string;
     content?: string;
     filePath?: string;
@@ -204,6 +205,7 @@ export class DingoDocsApiClient {
       method: "POST",
       body: JSON.stringify({
         adapter: input.adapter,
+        attemptId: input.attemptId,
         filename,
         content,
         mode: input.mode ?? "ingest",

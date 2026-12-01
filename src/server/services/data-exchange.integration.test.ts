@@ -253,12 +253,22 @@ run("scanner exchange, backup, and tenant-safe PostgreSQL search", () => {
         port: "443",
       }),
     );
-    const ingested = await modules.ingestScannerImport(admin, {
+    const attempt = {
       engagementId: ids.engagementA,
-      adapter: "nuclei",
+      adapter: "nuclei" as const,
       filename: "nuclei.json",
       bytes,
-    });
+      attemptId: randomUUID(),
+    };
+    const [ingested, replay] = await Promise.all([
+      modules.ingestScannerImport(admin, attempt),
+      modules.ingestScannerImport(admin, attempt),
+    ]);
+    expect(replay.run.id).toBe(ingested.run.id);
+    expect(replay.note.id).toBe(ingested.note.id);
+    expect(replay.timeline.id).toBe(ingested.timeline.id);
+    expect(replay).toEqual(ingested);
+    expect(replay.run.status).toBe("applied");
     expect(ingested.publication).toBe("draft");
     expect(ingested.applied).toHaveLength(1);
     expect(ingested.note.kind).toBe("testing_journal");
@@ -274,6 +284,34 @@ run("scanner exchange, backup, and tenant-safe PostgreSQL search", () => {
       severity: "medium",
     });
   });
+
+  it("stages 10,000 accepted records and reuses source evidence for the same attempt", async () => {
+    const bytes = Buffer.from(
+      [
+        "title",
+        ...Array.from({ length: 10000 }, (_, n) => "Observation " + n),
+      ].join("\n"),
+    );
+    const input = {
+      engagementId: ids.engagementA,
+      adapter: "csv" as const,
+      filename: "large.csv",
+      mediaType: "text/csv",
+      attemptId: randomUUID(),
+      bytes,
+    };
+    const preview = await modules.previewScannerImport(admin, input);
+    expect(preview.items).toHaveLength(10000);
+    expect(preview.run.summary.new).toBe(10000);
+    const replay = await modules.previewScannerImport(admin, input);
+    expect(replay.sourceEvidence.id).toBe(preview.sourceEvidence.id);
+    await expect(
+      modules.previewScannerImport(admin, {
+        ...input,
+        bytes: Buffer.from("title\nchanged"),
+      }),
+    ).rejects.toThrow("different source");
+  }, 30_000);
 
   it("exports required organisation domains and a migration-safe superset without storage locators", async () => {
     const data = await modules.exportOrganisation(admin, "data");

@@ -56,6 +56,7 @@ export async function previewScannerImportAction(formData: FormData) {
     throw new Error("Scanner import must be 2 MB or smaller");
   const bytes = new Uint8Array(await file.arrayBuffer());
   const result = await previewScannerImport(context, {
+    attemptId: id.optional().parse(formData.get("attemptId") ?? undefined),
     engagementId,
     adapter: z.enum(importAdapterNames).parse(formData.get("adapter")),
     filename: file.name,

@@ -349,6 +349,11 @@ export const mcpTools: McpToolDefinition[] = [
     inputSchema: z.object({
       engagementId: z.string().uuid(),
       adapter,
+      attemptId: z
+        .string()
+        .uuid()
+        .optional()
+        .describe("Reuse this UUID when retrying the same import attempt"),
       filename: z.string().trim().min(1).max(240).optional(),
       content: z.string().min(1).max(maxScannerImportBytes).optional(),
       filePath: z.string().min(1).max(4_096).optional(),
@@ -387,6 +392,11 @@ export const mcpTools: McpToolDefinition[] = [
     inputSchema: z.object({
       engagementId: z.string().uuid(),
       adapter,
+      attemptId: z
+        .string()
+        .uuid()
+        .optional()
+        .describe("Reuse this UUID when retrying the same import attempt"),
       filename: z.string().trim().min(1).max(240).optional(),
       content: z.string().min(1).max(maxScannerImportBytes).optional(),
       filePath: z.string().min(1).max(4_096).optional(),

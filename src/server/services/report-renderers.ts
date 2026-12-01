@@ -123,6 +123,7 @@ export type ReportDocumentModel = {
   sections: Array<{
     definition: ReportSectionDefinition;
     content?: string;
+    autoSummary?: boolean;
   }>;
   findings: ReportFindingModel[];
   scope: Array<{ name: string; value: string; status: string }>;

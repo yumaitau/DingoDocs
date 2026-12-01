@@ -120,6 +120,13 @@
       "when": 1793831340000,
       "tag": "0016_tenant_rls_role",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796097000000,
+      "tag": "0017_report_redaction_terms",
+      "breakpoints": true
     }
   ]
 }

@@ -26,10 +26,13 @@ const actions = [
 export function FindingAssistPanel({
   engagementId,
   findingId,
+  images,
 }: {
   engagementId: string;
   findingId: string;
+  images: Array<{ id: string; name: string }>;
 }) {
+  const [purpose, setPurpose] = useState("remediation");
   const [state, action, pending] = useActionState(
     requestFindingAssistAction,
     initial,
@@ -61,7 +64,12 @@ export function FindingAssistPanel({
           <input type="hidden" name="findingId" value={findingId} />
           <label className="block text-sm font-medium">
             Action
-            <select className={field} name="action" defaultValue="remediation">
+            <select
+              className={field}
+              name="action"
+              value={purpose}
+              onChange={(event) => setPurpose(event.target.value)}
+            >
               {actions.map((item) => (
                 <option key={item.value} value={item.value}>
                   {item.label}
@@ -69,6 +77,28 @@ export function FindingAssistPanel({
               ))}
             </select>
           </label>
+          {purpose === "vision_caption" && (
+            <label className="block text-sm font-medium">
+              Evidence image to send
+              <select
+                className={field}
+                name="evidenceId"
+                required
+                defaultValue=""
+              >
+                <option value="" disabled>
+                  {images.length
+                    ? "Select an image"
+                    : "No accessible linked images"}
+                </option>
+                {images.map((image) => (
+                  <option key={image.id} value={image.id}>
+                    {image.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="block text-sm font-medium">
             Confirmation
             <input

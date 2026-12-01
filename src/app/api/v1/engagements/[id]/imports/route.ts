@@ -20,6 +20,7 @@ import {
 export const runtime = "nodejs";
 
 const jsonSchema = z.object({
+  attemptId: z.string().uuid().optional(),
   adapter: z.enum(importAdapterNames),
   filename: z.string().trim().min(1).max(240).default("scanner-output.txt"),
   content: z.string().min(1).max(maxScannerImportBytes),
@@ -47,6 +48,10 @@ export async function POST(
     const actor = {
       organisationId: principal.organisationId,
       userId: principal.userId,
+      serviceAccountId:
+        "serviceAccountId" in principal
+          ? principal.serviceAccountId
+          : undefined,
     };
     const contentType = request.headers.get("content-type") ?? "";
     const parsed = contentType.includes("multipart/form-data")
@@ -61,6 +66,7 @@ export async function POST(
       const preview = await previewScannerImport(actor, {
         engagementId,
         adapter: parsed.adapter,
+        attemptId: parsed.attemptId,
         filename: parsed.filename,
         mediaType: mediaTypeForImport(parsed.filename, bytes),
         bytes,
@@ -80,6 +86,7 @@ export async function POST(
     const ingested = await ingestScannerImport(actor, {
       engagementId,
       adapter: parsed.adapter,
+      attemptId: parsed.attemptId,
       filename: parsed.filename,
       bytes,
     });
@@ -109,6 +116,7 @@ async function fromFormData(request: Request) {
     .instanceof(File)
     .parse(form.get("file") ?? form.get("content"));
   return jsonSchema.parse({
+    attemptId: form.get("attemptId") ?? undefined,
     adapter: form.get("adapter"),
     filename: file.name || form.get("filename") || "scanner-output.txt",
     content: await file.text(),

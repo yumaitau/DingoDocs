@@ -11,6 +11,7 @@ import {
   findings,
   organisations,
   reports,
+  users,
 } from "@/db/schema";
 import { structuredLog } from "@/lib/observability/logger";
 import { storage, type StorageProvider } from "@/lib/storage";
@@ -54,60 +55,66 @@ export async function placeLegalHold(
   actor: RetentionActor,
   input: { evidenceId: string; reason: string },
 ) {
-  const [target] = await db
-    .select({ id: evidence.id })
-    .from(evidence)
-    .where(
-      and(
-        eq(evidence.id, input.evidenceId),
-        eq(evidence.organisationId, actor.organisationId),
-        isNull(evidence.deletedAt),
-      ),
-    )
-    .limit(1);
-  if (!target) throw new Error("Evidence was not found in this organisation");
-  const [hold] = await db
-    .insert(evidenceLegalHolds)
-    .values({
+  return db.transaction(async (tx) => {
+    const [target] = await tx
+      .select({ id: evidence.id })
+      .from(evidence)
+      .where(
+        and(
+          eq(evidence.id, input.evidenceId),
+          eq(evidence.organisationId, actor.organisationId),
+          isNull(evidence.deletedAt),
+          eq(evidence.retentionStatus, "active"),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (!target) throw new Error("Evidence was not found in this organisation");
+    const [hold] = await tx
+      .insert(evidenceLegalHolds)
+      .values({
+        organisationId: actor.organisationId,
+        evidenceId: input.evidenceId,
+        reason: input.reason.trim(),
+        placedBy: actor.userId,
+      })
+      .returning();
+    await tx.insert(auditEvents).values({
       organisationId: actor.organisationId,
-      evidenceId: input.evidenceId,
-      reason: input.reason.trim(),
-      placedBy: actor.userId,
-    })
-    .returning();
-  await db.insert(auditEvents).values({
-    organisationId: actor.organisationId,
-    actorId: actor.userId,
-    action: "retention.legal_hold.placed",
-    targetType: "evidence",
-    targetId: input.evidenceId,
-    metadata: { holdId: hold.id, reason: input.reason.trim() },
+      actorId: actor.userId,
+      action: "retention.legal_hold.placed",
+      targetType: "evidence",
+      targetId: input.evidenceId,
+      metadata: { holdId: hold.id, reason: input.reason.trim() },
+    });
+    return hold;
   });
-  return hold;
 }
 
 export async function releaseLegalHold(actor: RetentionActor, holdId: string) {
-  const [hold] = await db
-    .update(evidenceLegalHolds)
-    .set({ releasedAt: new Date(), releasedBy: actor.userId })
-    .where(
-      and(
-        eq(evidenceLegalHolds.id, holdId),
-        eq(evidenceLegalHolds.organisationId, actor.organisationId),
-        isNull(evidenceLegalHolds.releasedAt),
-      ),
-    )
-    .returning();
-  if (!hold) throw new Error("Active legal hold was not found");
-  await db.insert(auditEvents).values({
-    organisationId: actor.organisationId,
-    actorId: actor.userId,
-    action: "retention.legal_hold.released",
-    targetType: "evidence",
-    targetId: hold.evidenceId,
-    metadata: { holdId: hold.id },
+  return db.transaction(async (tx) => {
+    const [hold] = await tx
+      .update(evidenceLegalHolds)
+      .set({ releasedAt: new Date(), releasedBy: actor.userId })
+      .where(
+        and(
+          eq(evidenceLegalHolds.id, holdId),
+          eq(evidenceLegalHolds.organisationId, actor.organisationId),
+          isNull(evidenceLegalHolds.releasedAt),
+        ),
+      )
+      .returning();
+    if (!hold) throw new Error("Active legal hold was not found");
+    await tx.insert(auditEvents).values({
+      organisationId: actor.organisationId,
+      actorId: actor.userId,
+      action: "retention.legal_hold.released",
+      targetType: "evidence",
+      targetId: hold.evidenceId,
+      metadata: { holdId: hold.id },
+    });
+    return hold;
   });
-  return hold;
 }
 
 export async function purgeExpiredEvidence(
@@ -128,57 +135,63 @@ export async function purgeExpiredEvidence(
   if (!options.scheduled && options.confirmation !== expected)
     throw new Error(`Type ${expected} to confirm irreversible destruction`);
   const selectedProvider = options.provider ?? storage();
-  const cutoff = (options.asOf ?? new Date()).toISOString();
   let destroyed = 0;
   for (const candidate of candidates) {
-    // Delete the object only after the row update commits, so a rollback
-    // never leaves an "active" evidence row pointing at a missing object.
-    const storageKey = await db.transaction(async (tx) => {
-      const records = await tx.execute<{ storage_key: string }>(sql`
-        select e.storage_key
-        from evidence e
-        where e.id = ${candidate.id}
-          and e.organisation_id = ${organisationId}
-          and e.deleted_at is null
-          and e.retention_status = 'active'
-          and e.retention_until <= ${cutoff}::timestamptz
-          and not exists (
-            select 1 from evidence_legal_holds h
-            where h.evidence_id = e.id and h.released_at is null
-          )
-        for update
-      `);
-      const record = records[0];
-      if (!record) return null;
-      await tx
-        .update(evidence)
-        .set({ retentionStatus: "destroyed", deletedAt: new Date() })
+    const claimed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ id: evidence.id })
+        .from(evidence)
         .where(
           and(
             eq(evidence.id, candidate.id),
             eq(evidence.organisationId, organisationId),
             isNull(evidence.deletedAt),
+            eq(evidence.retentionStatus, "active"),
+            lte(evidence.retentionUntil, options.asOf ?? new Date()),
           ),
-        );
-      await tx.insert(auditEvents).values({
+        )
+        .for("update");
+      if (!row) return false;
+      // Separate statement after acquiring the same row lock as hold placement.
+      const [hold] = await tx
+        .select({ id: evidenceLegalHolds.id })
+        .from(evidenceLegalHolds)
+        .where(
+          and(
+            eq(evidenceLegalHolds.evidenceId, row.id),
+            isNull(evidenceLegalHolds.releasedAt),
+          ),
+        )
+        .limit(1);
+      if (hold) return false;
+      await tx
+        .update(evidence)
+        .set({ retentionStatus: "deletion_pending", deletedAt: new Date() })
+        .where(eq(evidence.id, row.id));
+      await tx.insert(backgroundJobs).values({
         organisationId,
-        actorId: options.actorId,
-        action: "retention.evidence.destroyed",
-        targetType: "evidence",
-        targetId: candidate.id,
-        metadata: {
+        type: "retention.delete",
+        idempotencyKey: `retention.delete:${row.id}`,
+        payload: {
+          organisationId,
+          evidenceId: row.id,
+          actorId: options.actorId,
           scheduled: Boolean(options.scheduled),
-          filename: candidate.filename,
-          sizeBytes: candidate.sizeBytes,
-          retainedMetadata: true,
         },
       });
-      return record.storage_key;
+      return true;
     });
-    if (storageKey === null) continue;
-    destroyed += 1;
+    if (!claimed) continue;
     try {
-      await selectedProvider.delete(storageKey);
+      if (
+        await finishEvidenceDeletion(
+          organisationId,
+          candidate.id,
+          options,
+          selectedProvider,
+        )
+      )
+        destroyed++;
     } catch (error) {
       structuredLog("error", "retention.storage_delete_failed", {
         organisationId,
@@ -188,6 +201,51 @@ export async function purgeExpiredEvidence(
     }
   }
   return { eligible: candidates.length, destroyed };
+}
+
+export async function finishEvidenceDeletion(
+  organisationId: string,
+  evidenceId: string,
+  options: { actorId?: string; scheduled?: boolean },
+  provider: StorageProvider = storage(),
+) {
+  const pending = and(
+    eq(evidence.id, evidenceId),
+    eq(evidence.organisationId, organisationId),
+    eq(evidence.retentionStatus, "deletion_pending"),
+  );
+  const [row] = await db.select().from(evidence).where(pending);
+  if (!row) return false;
+  if (row.storageProvider !== provider.name)
+    throw new Error("Pending evidence belongs to a different storage provider");
+  // Keys are unique and deletion of an already absent object is idempotent.
+  if (provider.destroy) await provider.destroy(row.storageKey);
+  else await provider.delete(row.storageKey);
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(evidence)
+      .set({ retentionStatus: "destroyed" })
+      .where(pending)
+      .returning({ id: evidence.id });
+    if (!updated) return false;
+    await tx.insert(auditEvents).values({
+      organisationId,
+      actorId: options.actorId
+        ? sql`(select ${users.id} from ${users} where ${users.id} = ${options.actorId})`
+        : null,
+      action: "retention.evidence.destroyed",
+      targetType: "evidence",
+      targetId: evidenceId,
+      metadata: {
+        requestedBy: options.actorId,
+        scheduled: Boolean(options.scheduled),
+        filename: row.originalFilename,
+        sizeBytes: row.sizeBytes,
+        retainedMetadata: true,
+      },
+    });
+    return true;
+  });
 }
 
 export async function applyRetention(

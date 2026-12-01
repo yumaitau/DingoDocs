@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { hasPermission, type Role } from "@/lib/permissions/matrix";
 import { db } from "@/db";
 import { engagements } from "@/db/schema";
@@ -43,6 +44,7 @@ export default async function ImportsPage() {
             published to the client.
           </p>
           <form action={previewScannerImportAction} className="mt-5 space-y-4">
+            <input type="hidden" name="attemptId" value={randomUUID()} />
             <label className="block text-sm font-medium">
               Engagement
               <select

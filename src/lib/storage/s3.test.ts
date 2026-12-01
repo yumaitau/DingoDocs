@@ -1,3 +1,4 @@
+import { S3Client } from "@aws-sdk/client-s3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   attachmentDisposition,
@@ -15,6 +16,7 @@ describe("S3 download headers", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
 
@@ -44,6 +46,56 @@ describe("S3 download headers", () => {
     expect(inlineDisposition('shot"1\r\n.png')).toBe(
       `inline; filename="shot_1_.png"; filename*=UTF-8''shot%221%0D%0A.png`,
     );
+  });
+
+  it("removes every version of the exact evidence key before its markers", async () => {
+    const key = "org/evidence";
+    const send = vi
+      .spyOn(S3Client.prototype, "send")
+      .mockImplementationOnce(async () => ({
+        DeleteMarker: true,
+        VersionId: "marker",
+      }))
+      .mockImplementationOnce(async () => ({
+        Versions: [{ Key: key, VersionId: "v1" }],
+        IsTruncated: true,
+        NextKeyMarker: key,
+        NextVersionIdMarker: "v1",
+      }))
+      .mockImplementationOnce(async () => ({
+        Versions: [
+          { Key: key, VersionId: "v2" },
+          { Key: key + "-other", VersionId: "sibling" },
+        ],
+        DeleteMarkers: [{ Key: key, VersionId: "marker" }],
+      }))
+      .mockImplementationOnce(async () => ({}))
+      .mockImplementationOnce(async () => ({}))
+      .mockImplementationOnce(async () => ({}))
+      .mockImplementationOnce(async () => ({
+        Versions: [{ Key: key + "-other", VersionId: "sibling" }],
+      }));
+    await new S3StorageProvider().destroy(key);
+    expect(send.mock.calls.map(([command]) => command.input)).toEqual([
+      { Bucket: "evidence-test", Key: key },
+      expect.objectContaining({ Prefix: key }),
+      expect.objectContaining({ KeyMarker: key, VersionIdMarker: "v1" }),
+      ...["v1", "v2", "marker"].map((VersionId) => ({
+        Bucket: "evidence-test",
+        Key: key,
+        VersionId,
+      })),
+      expect.objectContaining({ Prefix: key }),
+    ]);
+  });
+
+  it("keeps destruction pending when version listing is denied", async () => {
+    vi.spyOn(S3Client.prototype, "send")
+      .mockImplementationOnce(async () => ({ DeleteMarker: true }))
+      .mockRejectedValueOnce(new Error("AccessDenied"));
+    await expect(
+      new S3StorageProvider().destroy("org/evidence"),
+    ).rejects.toThrow("AccessDenied");
   });
 
   it("presigns downloads as attachments with a safe content type", async () => {

@@ -25,6 +25,8 @@ export interface StorageProvider {
   put(input: PutObjectInput): Promise<StoredObject>;
   get(key: string): Promise<ReadableStream<Uint8Array>>;
   delete(key: string): Promise<void>;
+  /** Permanently remove stored versions when ordinary deletion only hides them. */
+  destroy?(key: string): Promise<void>;
   exists(key: string): Promise<boolean>;
   createDownloadUrl?(
     key: string,

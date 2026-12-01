@@ -539,6 +539,8 @@ export default async function PortalEngagementPage({
                             null,
                             id,
                             report.id,
+                            report.versionId,
+                            report.reviewRevision,
                           )}
                         >
                           <ConfirmButton

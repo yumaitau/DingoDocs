@@ -43,6 +43,10 @@ export async function requestFindingAssistAction(
     const result = await requestFindingAssist(context, {
       findingId,
       action,
+      evidenceId:
+        action === "vision_caption"
+          ? id.parse(formData.get("evidenceId"))
+          : undefined,
       confirmation,
     });
     return {

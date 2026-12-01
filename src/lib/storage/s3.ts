@@ -5,6 +5,7 @@ import {
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListObjectVersionsCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -144,6 +145,60 @@ export class S3StorageProvider implements StorageProvider {
       new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
     );
   }
+  async destroy(key: string) {
+    const object = { Bucket: this.bucket, Key: key };
+    const deletion = await this.client.send(new DeleteObjectCommand(object));
+    if (!deletion.DeleteMarker && deletion.VersionId === undefined) return;
+
+    // Keep the current marker in place until all underlying data is gone.
+    const { versions, markers } = await this.storedVersions(key);
+    for (const VersionId of [...versions, ...markers]) {
+      await this.client.send(new DeleteObjectCommand({ ...object, VersionId }));
+    }
+    const remaining = await this.storedVersions(key);
+    if (remaining.versions.length || remaining.markers.length)
+      throw new Error("Evidence versions remain after deletion");
+  }
+
+  private async storedVersions(key: string) {
+    const versions: string[] = [];
+    const markers: string[] = [];
+    let keyMarker: string | undefined;
+    let versionMarker: string | undefined;
+    for (;;) {
+      const page = await this.client.send(
+        new ListObjectVersionsCommand({
+          Bucket: this.bucket,
+          Prefix: key,
+          KeyMarker: keyMarker,
+          VersionIdMarker: versionMarker,
+        }),
+      );
+      for (const [entries, ids] of [
+        [page.Versions, versions],
+        [page.DeleteMarkers, markers],
+      ] as const) {
+        for (const entry of entries ?? []) {
+          if (entry.Key !== key) continue;
+          if (!entry.VersionId)
+            throw new Error("Missing evidence version identifier");
+          ids.push(entry.VersionId);
+        }
+      }
+      if (!page.IsTruncated || (page.NextKeyMarker && page.NextKeyMarker > key))
+        break;
+      if (
+        !page.NextKeyMarker ||
+        (page.NextKeyMarker === keyMarker &&
+          page.NextVersionIdMarker === versionMarker)
+      )
+        throw new Error("Incomplete evidence version listing");
+      keyMarker = page.NextKeyMarker;
+      versionMarker = page.NextVersionIdMarker;
+    }
+    return { versions, markers };
+  }
+
   async exists(key: string) {
     try {
       await this.client.send(

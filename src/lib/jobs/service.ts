@@ -147,6 +147,18 @@ async function runJob(job: JobRow) {
     );
     return;
   }
+  if (job.type === "retention.delete") {
+    const { organisationId, evidenceId, actorId, scheduled } = job.payload;
+    if (typeof organisationId !== "string" || typeof evidenceId !== "string")
+      throw new Error("Invalid evidence deletion job");
+    const { finishEvidenceDeletion } =
+      await import("@/server/services/retention");
+    await finishEvidenceDeletion(organisationId, evidenceId, {
+      actorId: typeof actorId === "string" ? actorId : undefined,
+      scheduled: scheduled === true,
+    });
+    return;
+  }
   if (job.type === "retention.process") {
     const organisationId = job.payload.organisationId;
     const asOf = job.payload.asOf;
