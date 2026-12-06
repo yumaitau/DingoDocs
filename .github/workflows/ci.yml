@@ -54,6 +54,14 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Go route handlers (experimental.goRoutes) compile during next build.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.scope.outputs.full == 'true'
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: go mod download && go vet ./internal/... ./src/app/...
+        if: steps.scope.outputs.full == 'true'
       - run: pnpm db:migrate
         if: steps.scope.outputs.full == 'true'
       - run: pnpm db:seed
@@ -64,6 +72,8 @@ jobs:
         if: steps.scope.outputs.full == 'true'
       - run: pnpm format
       - run: pnpm test
+        if: steps.scope.outputs.full == 'true'
+      - run: go test ./internal/...
         if: steps.scope.outputs.full == 'true'
       - run: pnpm build
         if: steps.scope.outputs.full == 'true'

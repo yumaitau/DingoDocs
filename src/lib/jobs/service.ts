@@ -77,42 +77,80 @@ export async function failJob(
   return { terminal, applied: rows.length > 0 };
 }
 
+/**
+ * Claims and runs jobs in this Node process. Production uses the Go
+ * dispatcher (internal/jobs) instead; this remains for tests and as a manual
+ * fallback, and runs claimed jobs concurrently rather than one at a time.
+ */
 export async function processNextJobs(limit: number) {
   const claimed = await claimJobs(limit);
+  await Promise.all(claimed.map((job) => processJob(job)));
+}
 
-  for (const job of claimed) {
-    const startedAt = performance.now();
-    try {
-      await withSpan(
-        "job.process",
-        { "job.type": job.type, "job.attempt": job.attempts },
-        () => runJob(job),
-      );
-      const fenced = !(await completeJob(job));
-      structuredLog(fenced ? "warn" : "info", "job.completed", {
-        jobId: job.id,
-        jobType: job.type,
-        attempt: job.attempts,
-        fenced,
-        durationMs: Math.round(performance.now() - startedAt),
-      });
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message.slice(0, 2000)
-          : "Unknown job failure";
-      const { terminal, applied } = await failJob(job, message);
-      structuredLog(terminal ? "error" : "warn", "job.failed", {
-        jobId: job.id,
-        jobType: job.type,
-        attempt: job.attempts,
-        terminal,
-        fenced: !applied,
-        errorType: error instanceof Error ? error.name : "UnknownError",
-        durationMs: Math.round(performance.now() - startedAt),
-      });
-    }
+async function processJob(job: JobRow) {
+  const startedAt = performance.now();
+  try {
+    await withSpan(
+      "job.process",
+      { "job.type": job.type, "job.attempt": job.attempts },
+      () => runJob(job),
+    );
+    const fenced = !(await completeJob(job));
+    structuredLog(fenced ? "warn" : "info", "job.completed", {
+      jobId: job.id,
+      jobType: job.type,
+      attempt: job.attempts,
+      fenced,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message.slice(0, 2000)
+        : "Unknown job failure";
+    const { terminal, applied } = await failJob(job, message);
+    structuredLog(terminal ? "error" : "warn", "job.failed", {
+      jobId: job.id,
+      jobType: job.type,
+      attempt: job.attempts,
+      terminal,
+      fenced: !applied,
+      errorType: error instanceof Error ? error.name : "UnknownError",
+      durationMs: Math.round(performance.now() - startedAt),
+    });
   }
+}
+
+/**
+ * Executes one job the Go dispatcher claimed (see
+ * src/app/api/internal/jobs/run). Claiming, leases and retries stay in Go.
+ */
+export async function runNodeJob(job: {
+  id: string;
+  type: string;
+  payload: Record<string, unknown>;
+  attempt: number;
+}) {
+  const startedAt = performance.now();
+  await withSpan(
+    "job.process",
+    { "job.type": job.type, "job.attempt": job.attempt, "job.runtime": "node" },
+    () =>
+      runJob({
+        id: job.id,
+        type: job.type,
+        payload: job.payload,
+        attempts: job.attempt,
+        max_attempts: job.attempt,
+        lock_token: "",
+      }),
+  );
+  structuredLog("info", "job.node_handler_completed", {
+    jobId: job.id,
+    jobType: job.type,
+    attempt: job.attempt,
+    durationMs: Math.round(performance.now() - startedAt),
+  });
 }
 
 async function runJob(job: JobRow) {

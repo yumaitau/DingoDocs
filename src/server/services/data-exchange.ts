@@ -1,7 +1,16 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, notInArray, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNull,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db } from "@/db";
 import { withTenant } from "@/db/tenant";
 import {
@@ -70,6 +79,16 @@ export class ExchangeScopeError extends Error {
     super("The requested exchange resource was not found");
     this.name = "ExchangeScopeError";
   }
+}
+
+/** Rows per bulk statement; 1,000 × ~20 columns stays under Postgres' 65,535 parameters. */
+const IMPORT_CHUNK = 1_000;
+
+function chunks<T>(values: T[], size: number) {
+  const out: T[][] = [];
+  for (let index = 0; index < values.length; index += size)
+    out.push(values.slice(index, index + size));
+  return out;
 }
 
 function importIdentifier(fingerprint: string) {
@@ -351,131 +370,189 @@ export async function applyScannerImport(
           )
       : [];
     if (rows.length !== selectedIds.length) throw new ExchangeScopeError();
+    // Set-based apply: a handful of statements per chunk instead of several
+    // round trips per item, so a 10,000-item import stays one short
+    // transaction. Behaviour matches the former per-item loop.
     const applied: Array<{
       itemId: string;
       findingId: string;
       assetId?: string;
     }> = [];
-    let skipped = 0;
-    const skip = async (itemId: string) => {
-      skipped += 1;
-      await tx
-        .update(importItems)
-        .set({ action: "duplicate", selected: false })
-        .where(eq(importItems.id, itemId));
-    };
-    for (const row of rows) {
-      const item = row.normalized as unknown as NormalizedImportItem;
-      const identifier = importIdentifier(row.fingerprint);
-      // A finding (possibly soft-deleted, or from another preview) already
-      // holds this identifier: skip it rather than abort the transaction.
-      const [taken] = await tx
-        .select({ id: findings.id })
+    const skippedIds: string[] = [];
+    const pending = rows.map((row) => ({
+      row,
+      item: row.normalized as unknown as NormalizedImportItem,
+      identifier: importIdentifier(row.fingerprint),
+    }));
+    // A finding (possibly soft-deleted, or from another preview) already
+    // holding an identifier is skipped rather than aborting the transaction.
+    const taken = new Set<string>();
+    for (const part of chunks(pending, IMPORT_CHUNK)) {
+      const existing = await tx
+        .select({ identifier: findings.identifier })
         .from(findings)
         .where(
           and(
             eq(findings.engagementId, run.engagementId),
-            eq(findings.identifier, identifier),
-          ),
-        )
-        .limit(1);
-      if (taken) {
-        await skip(row.id);
-        continue;
-      }
-      let assetId: string | undefined;
-      if (item.assetIdentifier) {
-        const existing = await tx
-          .select({ id: assets.id })
-          .from(assets)
-          .where(
-            and(
-              eq(assets.organisationId, actor.organisationId),
-              eq(assets.engagementId, run.engagementId),
-              eq(assets.identifier, item.assetIdentifier),
-              isNull(assets.deletedAt),
+            inArray(
+              findings.identifier,
+              part.map((entry) => entry.identifier),
             ),
-          )
-          .limit(1);
-        if (existing[0]) assetId = existing[0].id;
-        else {
-          const [asset] = await tx
-            .insert(assets)
-            .values({
+          ),
+        );
+      for (const row of existing) taken.add(row.identifier);
+    }
+    const creatable = pending.filter((entry) => {
+      if (taken.has(entry.identifier)) {
+        skippedIds.push(entry.row.id);
+        return false;
+      }
+      taken.add(entry.identifier);
+      return true;
+    });
+
+    // Reuse live scanner assets by identifier; create the rest in bulk.
+    const assetIds = new Map<string, string>();
+    const assetIdentifiers = [
+      ...new Set(
+        creatable.flatMap((entry) =>
+          entry.item.assetIdentifier ? [entry.item.assetIdentifier] : [],
+        ),
+      ),
+    ];
+    for (const part of chunks(assetIdentifiers, IMPORT_CHUNK)) {
+      const existing = await tx
+        .select({ id: assets.id, identifier: assets.identifier })
+        .from(assets)
+        .where(
+          and(
+            eq(assets.organisationId, actor.organisationId),
+            eq(assets.engagementId, run.engagementId),
+            inArray(assets.identifier, part),
+            isNull(assets.deletedAt),
+          ),
+        );
+      for (const row of existing) assetIds.set(row.identifier, row.id);
+    }
+    const newAssets = assetIdentifiers.filter((value) => !assetIds.has(value));
+    for (const part of chunks(newAssets, IMPORT_CHUNK)) {
+      const inserted = await tx
+        .insert(assets)
+        .values(
+          part.map((identifier) => ({
+            organisationId: actor.organisationId,
+            engagementId: run.engagementId,
+            name: identifier,
+            type: "scanner_target",
+            identifier,
+            sourceProvenance: {
+              importRunId: run.id,
+              adapter: run.adapter,
+              sourceEvidenceId: run.sourceEvidenceId,
+            },
+          })),
+        )
+        .returning({ id: assets.id, identifier: assets.identifier });
+      for (const row of inserted) assetIds.set(row.identifier, row.id);
+    }
+
+    if (engagement) {
+      for (const severity of new Set(
+        creatable.map((entry) => entry.item.severity),
+      ))
+        scheduleBySeverity.set(
+          severity,
+          await findingScheduleDefaults(tx, {
+            organisationId: actor.organisationId,
+            clientId: engagement.clientId,
+            severity,
+          }),
+        );
+    }
+
+    for (const part of chunks(creatable, IMPORT_CHUNK)) {
+      const inserted = await tx
+        .insert(findings)
+        .values(
+          part.map(({ row, item, identifier }) => {
+            const schedule = scheduleBySeverity.get(item.severity);
+            return {
               organisationId: actor.organisationId,
               engagementId: run.engagementId,
-              name: item.assetIdentifier,
-              type: "scanner_target",
-              identifier: item.assetIdentifier,
+              identifier,
+              title: item.title,
+              status: "draft" as const,
+              severity: item.severity,
+              dueAt: schedule?.dueAt,
+              retainUntil: schedule?.retainUntil,
+              cvssScore: item.cvssScore?.toFixed(1),
+              technicalDetail: item.description,
+              remediation: item.remediation,
+              references: item.references ?? [],
+              authorId: actor.userId,
+              sourceFingerprint: row.fingerprint,
               sourceProvenance: {
                 importRunId: run.id,
                 adapter: run.adapter,
+                externalId: item.externalId,
                 sourceEvidenceId: run.sourceEvidenceId,
+                sourceSha256: run.sourceSha256,
               },
-            })
-            .returning({ id: assets.id });
-          assetId = asset!.id;
-        }
-      }
-      let schedule = scheduleBySeverity.get(item.severity);
-      if (!schedule && engagement) {
-        schedule = await findingScheduleDefaults(tx, {
-          organisationId: actor.organisationId,
-          clientId: engagement.clientId,
-          severity: item.severity,
-        });
-        scheduleBySeverity.set(item.severity, schedule);
-      }
-      const [finding] = await tx
-        .insert(findings)
-        .values({
-          organisationId: actor.organisationId,
-          engagementId: run.engagementId,
-          identifier,
-          title: item.title,
-          status: "draft",
-          severity: item.severity,
-          dueAt: schedule?.dueAt,
-          retainUntil: schedule?.retainUntil,
-          cvssScore: item.cvssScore?.toFixed(1),
-          technicalDetail: item.description,
-          remediation: item.remediation,
-          references: item.references ?? [],
-          authorId: actor.userId,
-          sourceFingerprint: row.fingerprint,
-          sourceProvenance: {
-            importRunId: run.id,
-            adapter: run.adapter,
-            externalId: item.externalId,
-            sourceEvidenceId: run.sourceEvidenceId,
-            sourceSha256: run.sourceSha256,
-          },
-        })
+            };
+          }),
+        )
+        // A concurrent writer may have taken an identifier since the check.
         .onConflictDoNothing({
           target: [findings.engagementId, findings.identifier],
         })
-        .returning({ id: findings.id });
-      if (!finding) {
-        await skip(row.id);
-        continue;
+        .returning({ id: findings.id, identifier: findings.identifier });
+      const findingIds = new Map(
+        inserted.map((row) => [row.identifier, row.id]),
+      );
+      const done: typeof applied = [];
+      for (const { row, item, identifier } of part) {
+        const findingId = findingIds.get(identifier);
+        if (!findingId) {
+          skippedIds.push(row.id);
+          continue;
+        }
+        const assetId = item.assetIdentifier
+          ? assetIds.get(item.assetIdentifier)
+          : undefined;
+        done.push({ itemId: row.id, findingId, assetId });
       }
-      if (assetId)
-        await tx.insert(findingAssets).values({
-          organisationId: actor.organisationId,
-          findingId: finding.id,
-          assetId,
-        });
+      const linked = done.filter((entry) => entry.assetId);
+      if (linked.length)
+        await tx.insert(findingAssets).values(
+          linked.map((entry) => ({
+            organisationId: actor.organisationId,
+            findingId: entry.findingId,
+            assetId: entry.assetId!,
+          })),
+        );
+      if (done.length)
+        await tx.execute(sql`
+          update import_items as item set
+            selected = true, finding_id = applied.finding_id,
+            asset_id = applied.asset_id, applied_at = now()
+          from (values ${sql.join(
+            done.map(
+              (entry) =>
+                sql`(${entry.itemId}::uuid, ${entry.findingId}::uuid, ${entry.assetId ?? null}::uuid)`,
+            ),
+            sql`, `,
+          )}) as applied(id, finding_id, asset_id)
+          where item.id = applied.id
+            and item.organisation_id = ${actor.organisationId}
+        `);
+      applied.push(...done);
+    }
+    for (const part of chunks(skippedIds, IMPORT_CHUNK))
       await tx
         .update(importItems)
-        .set({
-          selected: true,
-          findingId: finding.id,
-          assetId,
-          appliedAt: new Date(),
-        })
-        .where(eq(importItems.id, row.id));
-      applied.push({ itemId: row.id, findingId: finding.id, assetId });
-    }
+        .set({ action: "duplicate", selected: false })
+        .where(inArray(importItems.id, part));
+    const skipped = skippedIds.length;
     await tx
       .update(importItems)
       .set({ selected: false })

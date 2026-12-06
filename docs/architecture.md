@@ -78,4 +78,11 @@ Remediation updates and retest requests are append-only. A retest request snapsh
 
 ## Background work
 
-The application starts the job runner only from `instrumentation.ts` in the Node.js runtime. PostgreSQL rows are claimed with `FOR UPDATE SKIP LOCKED`. Failed jobs use exponential backoff and reach `dead_letter` after their configured attempt limit. Report rendering, evidence processing, notification delivery, and retention work register handlers against this mechanism. Scanner imports run inline in the request, with the existing cap of 10,000 records.
+Background jobs run in a Go dispatcher (`internal/jobs`) on goroutines, not on the Node.js event loop. It lives in the Go route process that Next.js builds from `src/app/api/internal/jobs/start/route.go` (`experimental.goRoutes`, Next.js 16.5+). Next.js only starts that process on the first request to a Go route, so `instrumentation.ts` calls the start route at boot and every minute after that. The call is idempotent, and it restarts the dispatcher if the Go process was replaced. Both internal routes require a bearer token derived from `BETTER_AUTH_SECRET` (`dingodocs:internal-jobs:v1`), and the callback origin must be loopback or `INTERNAL_APP_ORIGIN`.
+
+PostgreSQL rows are claimed with `FOR UPDATE SKIP LOCKED` and a lease (`JOB_LEASE_SECONDS`). Completion writes are fenced by the claimed `locked_at`. Failed jobs use exponential backoff and reach `dead_letter` after their configured attempt limit. Each of two lanes polls on its own goroutine pool:
+
+- **delivery** (Go-native, `JOB_DELIVERY_CONCURRENCY`, default 16): webhook delivery (HMAC-signed), notification delivery (Slack, Teams, Discord, webhook, in-app, SMTP) and `health.noop`. Outbound requests use the same SSRF rules as `src/lib/security/outbound-url.ts`: every resolved address is re-checked at connect time and redirects are refused.
+- **node** (`JOB_NODE_CONCURRENCY`, default 2): every other job type. Report rendering, evidence scanning and retention need JavaScript libraries, so Go posts the claimed job to `/api/internal/jobs/run`. Node runs it there, and Go records the outcome.
+
+A slow report render therefore cannot hold up webhook delivery. Retention is enqueued daily at 02:15 in `CRON_TIMEZONE`. Set `JOB_RUNTIME=node` to fall back to the in-process Node poller. Scanner imports run inline in the request, with the existing cap of 10,000 records. They are applied with set-based, chunked statements rather than per-item queries.

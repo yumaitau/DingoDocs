@@ -262,6 +262,41 @@ run("scanner re-import and organisation export safety", () => {
     expect(rows).toHaveLength(1);
   });
 
+  it("applies a large import in bulk, past the bind-parameter limit", async () => {
+    // 5,000 items × ~20 finding columns would overflow Postgres' 65,535
+    // parameters in a single statement; the apply must chunk.
+    const total = 5_000;
+    const lines = Array.from(
+      { length: total },
+      (_, index) =>
+        `bulk-${index},Bulk issue ${index},medium,bulk-${index % 50}.test,Detail`,
+    );
+    const p = await preview(csv(lines.join("\n")));
+    expect(p.items).toHaveLength(total);
+    const startedAt = performance.now();
+    const applied = await modules.applyScannerImport(admin, {
+      importRunId: p.run.id,
+      selectedItemIds: p.items.map((item) => item.id),
+    });
+    const elapsedMs = performance.now() - startedAt;
+    console.info(`bulk apply of ${total} items took ${elapsedMs.toFixed(0)}ms`);
+    expect(applied).toHaveLength(total);
+    // 50 distinct hosts become 50 shared assets, each linked to 100 findings.
+    expect(new Set(applied.map((entry) => entry.assetId)).size).toBe(50);
+    const [{ linked }] = await modules.sqlClient<{ linked: number }[]>`
+      select count(*)::int as linked from finding_assets fa
+      join findings f on f.id = fa.finding_id
+      where f.engagement_id = ${ids.engagement}
+        and f.source_provenance->>'importRunId' = ${p.run.id}
+    `;
+    expect(linked).toBe(total);
+    const [{ pending }] = await modules.sqlClient<{ pending: number }[]>`
+      select count(*)::int as pending from import_items
+      where import_run_id = ${p.run.id} and (finding_id is null or applied_at is null)
+    `;
+    expect(pending).toBe(0);
+  });
+
   it("imports bundle findings as drafts and never overwrites reviewed work", async () => {
     const publishedId = randomUUID();
     const newId = randomUUID();

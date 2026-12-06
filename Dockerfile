@@ -2,6 +2,7 @@
 
 ARG NODE_VERSION=26.13.0-alpine
 ARG ALPINE_VERSION=3.23
+ARG GO_VERSION=1.27.4
 ARG APP_VERSION=1.0.0
 ARG COMMIT_SHA=unknown
 
@@ -18,8 +19,24 @@ COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml ./
 COPY patches ./patches
 RUN pnpm install --frozen-lockfile
 
+FROM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS gotool
+
+# Go route handlers (src/app/**/route.go) compile during `next build`, which
+# never downloads modules, so fetch them into the module cache first. The
+# module cache is architecture-independent, so this runs natively on the build
+# host even when cross-building (Go under qemu-user emulation can crash).
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS godeps
+WORKDIR /app
+COPY go.mod go.sum ./
+RUN go mod download
+
 FROM base AS builder
 WORKDIR /app
+COPY --from=gotool /usr/local/go /usr/local/go
+COPY --from=godeps /go/pkg/mod /go/pkg/mod
+ENV PATH=/usr/local/go/bin:$PATH \
+    GOPATH=/go \
+    GOTOOLCHAIN=local
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ARG DINGODOCS_DISTRIBUTION=development

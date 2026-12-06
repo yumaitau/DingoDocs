@@ -8,7 +8,6 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/*": [
       "public/fonts/**/*",
-      "node_modules/node-cron/**/*",
       "node_modules/@aws-sdk/client-license-manager/**/*",
       "node_modules/@aws-sdk/client-sesv2/**/*",
     ],
@@ -67,6 +66,9 @@ const nextConfig: NextConfig = {
     ];
   },
   experimental: {
+    // Go route handlers (src/app/**/route.go). The background job worker
+    // runs on goroutines there; see internal/jobs and docs/architecture.md.
+    goRoutes: true,
     serverActions: { bodySizeLimit: "16mb" },
     // Server actions post to page routes, which pass through src/proxy.ts.
     proxyClientMaxBodySize: "16mb",
