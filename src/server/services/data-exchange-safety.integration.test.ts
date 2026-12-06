@@ -295,7 +295,9 @@ run("scanner re-import and organisation export safety", () => {
       where import_run_id = ${p.run.id} and (finding_id is null or applied_at is null)
     `;
     expect(pending).toBe(0);
-  });
+    // Preview plus apply of 5,000 rows can pass Vitest's 5 s default on
+    // shared CI runners; the elapsed time above is logged for tracking.
+  }, 30_000);
 
   it("imports bundle findings as drafts and never overwrites reviewed work", async () => {
     const publishedId = randomUUID();

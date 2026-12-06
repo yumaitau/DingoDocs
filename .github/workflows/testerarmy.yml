@@ -58,6 +58,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         if: steps.scope.outputs.full == 'true'
+      # Go route handlers (experimental.goRoutes) compile during next build
+      # with GOPROXY=off, so the module cache must be filled beforehand.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.scope.outputs.full == 'true'
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: go mod download
+        if: steps.scope.outputs.full == 'true'
       - run: pnpm exec e2e-web install chromium --with-deps
         if: steps.scope.outputs.full == 'true'
       - run: pnpm test:e2e:army --target ${{ matrix.target }}
