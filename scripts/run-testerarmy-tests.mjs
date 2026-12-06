@@ -38,8 +38,8 @@ const env = {
   REQUIRE_EMAIL_VERIFICATION: "false",
 };
 
-async function run(args) {
-  const child = spawn(process.execPath, args, { env, stdio: "inherit" });
+async function run(args, command = process.execPath) {
+  const child = spawn(command, args, { env, stdio: "inherit" });
   const forward = (signal) => child.kill(signal);
   const interrupt = () => forward("SIGINT");
   const terminate = () => forward("SIGTERM");
@@ -47,7 +47,13 @@ async function run(args) {
   process.on("SIGTERM", terminate);
   try {
     const code = await new Promise((resolve, reject) => {
-      child.on("error", reject);
+      child.on("error", (error) =>
+        reject(
+          error.code === "ENOENT"
+            ? new Error(`Cannot run "${command}": not found on PATH`)
+            : error,
+        ),
+      );
       child.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
     });
     if (code !== 0) process.exit(code);
@@ -64,8 +70,12 @@ await run([
   "tests/testerarmy/support/seed.ts",
 ]);
 const args = process.argv.slice(2);
-if (!args.includes("--reuse-build"))
+if (!args.includes("--reuse-build")) {
+  // Go route handlers (experimental.goRoutes) compile during next build with
+  // GOPROXY=off, so the module cache must be warm beforehand.
+  await run(["mod", "download"], "go");
   await run(["node_modules/next/dist/bin/next", "build"]);
+}
 await run([
   "node_modules/e2e/dist/cli/bin.js",
   "run",
