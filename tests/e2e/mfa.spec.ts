@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { adminCredentials, signIn } from "./support/auth";
+import { adminCredentials, signIn, submitSignInForm } from "./support/auth";
 
 // RFC 4648 base32 decode (no padding) for the authenticator setup key.
 function base32Decode(value: string) {
@@ -95,7 +95,7 @@ test("admin enrols TOTP, then signs in through the two-factor challenge", async 
     await page.goto("/sign-in?next=%2Fengagements");
     await page.getByLabel("Email").fill(adminCredentials.email);
     await page.getByLabel("Password").fill(adminCredentials.password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await submitSignInForm(page);
     await page.waitForURL(/\/sign-in\/two-factor\?next=%2Fengagements/);
 
     await page.getByLabel("Authenticator code").fill(totp(secret!));
