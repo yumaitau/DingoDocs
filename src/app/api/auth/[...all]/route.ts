@@ -10,12 +10,15 @@ import {
   userIdForEmail,
 } from "@/lib/auth/authentication-audit";
 import { emailIdentifier } from "@/lib/auth/sign-in-identifier";
+import { withStandardRetryAfter } from "@/lib/auth/rate-limit-headers";
 
 const handlers = toNextJsHandler(auth.handler);
 const lockoutWindowMs = 15 * 60 * 1_000;
 const maximumFailures = 5;
 
-export const GET = handlers.GET;
+export async function GET(request: Request) {
+  return withStandardRetryAfter(await handlers.GET(request));
+}
 
 function requestIp(request: Request) {
   return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
@@ -112,7 +115,7 @@ export async function POST(request: Request) {
   // Resolve before forwarding: MFA enrolment rotates the session it arrived on.
   const mfaUserId =
     !identifier && isMfaPath(pathname) ? await sessionUserId(request) : null;
-  const response = await handlers.POST(request);
+  const response = withStandardRetryAfter(await handlers.POST(request));
   if (identifier) {
     const succeeded = response.status < 400;
     const credentialFailure = [400, 401].includes(response.status);

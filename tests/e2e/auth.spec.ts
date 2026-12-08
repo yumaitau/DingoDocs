@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signIn } from "./support/auth";
+import { postSignInEmail, signIn } from "./support/auth";
 
 test("sign-in is keyboard accessible", async ({ page }) => {
   await page.goto("/sign-in");
@@ -26,10 +26,10 @@ test("sign-in failures are audited and locked out without account enumeration", 
 }) => {
   const email = `lockout-${Date.now()}-${Math.random()}@test.invalid`;
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const response = await request.post("/api/auth/sign-in/email", {
+    const response = await postSignInEmail(request, {
       data: { email, password: "not-the-password" },
     });
-    expect(response.status()).toBeGreaterThanOrEqual(400);
+    expect([400, 401]).toContain(response.status());
   }
   const locked = await request.post("/api/auth/sign-in/email", {
     data: { email, password: "not-the-password" },
@@ -41,14 +41,14 @@ test("sign-in failures are audited and locked out without account enumeration", 
 test("cross-origin authentication posts are rejected by CSRF origin checks", async ({
   request,
 }) => {
-  const response = await request.post("/api/auth/sign-in/email", {
+  const response = await postSignInEmail(request, {
     headers: { origin: "https://attacker.invalid" },
     data: {
       email: `csrf-${Date.now()}@test.invalid`,
       password: "not-the-password",
     },
   });
-  expect(response.status()).toBeGreaterThanOrEqual(400);
+  expect(response.status()).toBe(403);
 });
 
 test("demo user reaches the tenant-scoped dashboard and command palette", async ({

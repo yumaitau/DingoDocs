@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { adminCredentials, signIn } from "./support/auth";
+import { adminCredentials, postSignInEmail, signIn } from "./support/auth";
 
 // Runs in the page so the request carries the app Origin for CSRF checks.
 async function changePasswordBack(page: Page, currentPassword: string) {
@@ -56,7 +56,7 @@ test("revoking a device asks for confirmation first", async ({
   baseURL,
 }) => {
   const userAgent = `e2e-confirm-${Date.now()}`;
-  const other = await request.post("/api/auth/sign-in/email", {
+  const other = await postSignInEmail(request, {
     headers: { origin: baseURL ?? "", "user-agent": userAgent },
     data: adminCredentials,
   });
