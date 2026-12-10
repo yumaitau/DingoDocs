@@ -3,9 +3,13 @@ package integrationsops
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
+	"strings"
 
 	"dingodocs/internal/httpx"
 	"dingodocs/internal/jobs"
@@ -33,11 +37,23 @@ func (s *Service) verifyInternalToken(authorization string) bool {
 }
 
 type internalHandlers struct {
-	s       *Service
-	runtime func() *jobs.Runtime
-	reg     *jobs.Registry
+	s   *Service
+	reg *jobs.Registry
+	// ensureRuntime returns the running dispatcher, starting it if needed
+	// (started reports whether this call started it); nil = cannot start.
+	ensureRuntime func() (rt *jobs.Runtime, started bool)
 }
 
+// start keeps route.go's contract: same auth (503 / 401), the JSON body
+// {callbackOrigin} (400 "Invalid request body"), the loopback /
+// INTERNAL_APP_ORIGIN rule (400 "Callback origin must be ..."), then
+// {running, started, since, pid}. The in-process dispatcher replaces the
+// Go-to-Node callback, so callbackOrigin is validated but unused:
+//   - JOB_RUNTIME=disabled: the dispatcher is started here on first call
+//     (started:true), as the old route started its dispatcher on demand;
+//   - otherwise Start already launched it (started:false, idempotent).
+//
+// 500 "Job worker failed to start" remains for a missing database.
 func (h internalHandlers) start(w http.ResponseWriter, r *http.Request) {
 	httpx.NoStore(w)
 	if h.s.D.Config.AuthSecret == "" {
@@ -48,8 +64,21 @@ func (h internalHandlers) start(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
 		return
 	}
-	rt := h.runtime()
+	var input struct {
+		CallbackOrigin string `json:"callbackOrigin"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid request body"})
+		return
+	}
+	if !allowedCallback(input.CallbackOrigin, h.s.env("INTERNAL_APP_ORIGIN")) {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "Callback origin must be loopback or INTERNAL_APP_ORIGIN"})
+		return
+	}
+	rt, started := h.ensureRuntime()
 	if rt == nil {
+		jobs.Log("error", "job.worker_start_failed", map[string]any{"errorMessage": "database is not available"})
 		httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "Job worker failed to start"})
 		return
 	}
@@ -58,7 +87,27 @@ func (h internalHandlers) start(w http.ResponseWriter, r *http.Request) {
 		Started bool   `json:"started"`
 		Since   string `json:"since"`
 		PID     int    `json:"pid"`
-	}{true, false, rt.Since().UTC().Format("2006-01-02T15:04:05Z"), os.Getpid()})
+	}{true, started, rt.Since().UTC().Format("2006-01-02T15:04:05Z"), os.Getpid()})
+}
+
+// allowedCallback is route.go's rule: an http(s) origin (no credentials,
+// path, query or fragment) that is loopback, or exactly INTERNAL_APP_ORIGIN
+// when that is set.
+func allowedCallback(origin, configured string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if configured != "" {
+		return strings.TrimRight(configured, "/") == strings.TrimRight(origin, "/")
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (h internalHandlers) run(w http.ResponseWriter, r *http.Request) {

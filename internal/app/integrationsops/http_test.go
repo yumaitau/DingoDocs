@@ -341,8 +341,45 @@ func TestInternalJobRoutes(t *testing.T) {
 	if r := do(h, "POST", "/api/internal/jobs/run", job, auth); r.status != 500 || !strings.Contains(r.body, "No handler registered for job type unknown.type") {
 		t.Fatalf("unknown %d %s", r.status, r.body)
 	}
-	// start: no runtime started in this test -> 500, same shape as before.
-	if r := do(h, "POST", "/api/internal/jobs/start", map[string]any{}, auth); r.status != 500 || r.header.Get("Cache-Control") != "no-store" {
-		t.Fatalf("start %d %s", r.status, r.body)
+	// start: route.go's body and callback-origin contract.
+	raw := func(body string) func(*http.Request) {
+		return func(r *http.Request) {
+			auth(r)
+			r.Body = io.NopCloser(strings.NewReader(body))
+		}
+	}
+	if r := do(h, "POST", "/api/internal/jobs/start", nil, nil); r.status != 401 || r.body != `{"error":"Unauthorized"}`+"\n" {
+		t.Fatalf("start unauth %d %s", r.status, r.body)
+	}
+	if r := do(h, "POST", "/api/internal/jobs/start", nil, raw("not json")); r.status != 400 || r.body != `{"error":"Invalid request body"}`+"\n" {
+		t.Fatalf("start body %d %s", r.status, r.body)
+	}
+	for _, origin := range []string{"", "https://evil.example", "http://127.0.0.1:3000/path", "http://u:p@127.0.0.1:3000", "ftp://127.0.0.1"} {
+		if r := do(h, "POST", "/api/internal/jobs/start", map[string]any{"callbackOrigin": origin}, auth); r.status != 400 ||
+			r.body != `{"error":"Callback origin must be loopback or INTERNAL_APP_ORIGIN"}`+"\n" {
+			t.Fatalf("start origin %q: %d %s", origin, r.status, r.body)
+		}
+	}
+	// No dispatcher yet (this test never called Start, as with
+	// JOB_RUNTIME=disabled): the first call starts it, the next reports it.
+	first := do(h, "POST", "/api/internal/jobs/start", map[string]any{"callbackOrigin": "http://127.0.0.1:3000"}, auth)
+	second := do(h, "POST", "/api/internal/jobs/start", map[string]any{"callbackOrigin": "http://localhost:3000/"}, auth)
+	t.Cleanup(func() {
+		if rt, _ := getState(f.deps).ensureRuntime(f.deps); rt != nil {
+			rt.Stop(5 * time.Second)
+		}
+	})
+	if first.status != 200 || first.header.Get("Cache-Control") != "no-store" || first.json(t)["started"] != true || first.json(t)["running"] != true {
+		t.Fatalf("start first %d %s", first.status, first.body)
+	}
+	if second.status != 200 || second.json(t)["started"] != false || second.json(t)["since"] != first.json(t)["since"] {
+		t.Fatalf("start second %d %s", second.status, second.body)
+	}
+	f.setEnv("INTERNAL_APP_ORIGIN", "https://app.internal.example/")
+	if r := do(h, "POST", "/api/internal/jobs/start", map[string]any{"callbackOrigin": "http://127.0.0.1:3000"}, auth); r.status != 400 {
+		t.Fatalf("configured origin must be exact: %d %s", r.status, r.body)
+	}
+	if r := do(h, "POST", "/api/internal/jobs/start", map[string]any{"callbackOrigin": "https://app.internal.example"}, auth); r.status != 200 {
+		t.Fatalf("configured origin %d %s", r.status, r.body)
 	}
 }

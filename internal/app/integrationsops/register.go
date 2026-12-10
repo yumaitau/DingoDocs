@@ -34,6 +34,7 @@ type state struct {
 
 	mu      sync.Mutex
 	runtime *jobs.Runtime
+	ctx     context.Context // Start's context (dispatcher lifetime)
 }
 
 var (
@@ -118,10 +119,8 @@ func Register(r app.Router, d *app.Deps) error {
 	r.Root.Get("/api/v1/notification-channels", v1.listChannels)
 	r.Root.Post("/api/v1/notification-channels", v1.createChannel)
 
-	internal := internalHandlers{s: s, reg: st.registry, runtime: func() *jobs.Runtime {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return st.runtime
+	internal := internalHandlers{s: s, reg: st.registry, ensureRuntime: func() (*jobs.Runtime, bool) {
+		return st.ensureRuntime(d)
 	}}
 	r.Root.Post("/api/internal/jobs/start", internal.start)
 	r.Root.Post("/api/internal/jobs/run", internal.run)
@@ -201,17 +200,36 @@ func Start(ctx context.Context, d *app.Deps) error {
 		logx.Warn("job.worker_disabled", map[string]any{"reason": "JOB_RUNTIME=disabled"})
 		return nil
 	}
+	st.mu.Lock()
+	st.ctx = ctx
+	st.mu.Unlock()
+	st.ensureRuntime(d)
+	return nil
+}
+
+// ensureRuntime starts the dispatcher once (under Start's context, or the
+// background context when /api/internal/jobs/start asks before Start ran,
+// e.g. with JOB_RUNTIME=disabled).
+func (st *state) ensureRuntime(d *app.Deps) (*jobs.Runtime, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.runtime != nil {
+		return st.runtime, false
+	}
+	if d.DB == nil || d.DB.Pool == nil {
+		return nil, false
+	}
+	ctx := st.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	options := jobs.OptionsFromEnv(d.Config.Get)
 	pool := d.DB.Pool
 	options.Daily = func(ctx context.Context, now time.Time) error {
 		return jobs.EnqueueScheduledRetention(ctx, pool, now)
 	}
-	st.mu.Lock()
-	if st.runtime == nil {
-		st.runtime = jobs.StartRuntime(ctx, pool, st.registry, options)
-	}
-	st.mu.Unlock()
-	return nil
+	st.runtime = jobs.StartRuntime(ctx, pool, st.registry, options)
+	return st.runtime, true
 }
 
 // Registry exposes the job registry (tests, tooling).
