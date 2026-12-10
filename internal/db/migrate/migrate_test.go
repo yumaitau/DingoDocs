@@ -96,11 +96,17 @@ func TestRunFreshDatabaseThenNoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer adminPool.Close()
+	// t.Cleanup (not defer): cleanups run after the test body's defers, so
+	// the admin pool must still be open when the database is dropped.
+	t.Cleanup(adminPool.Close)
 	if _, err := adminPool.Exec(ctx, "create database "+name); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = adminPool.Exec(context.Background(), "drop database if exists "+name+" with (force)") })
+	t.Cleanup(func() {
+		if _, err := adminPool.Exec(context.Background(), "drop database if exists "+name+" with (force)"); err != nil {
+			t.Errorf("drop %s: %v", name, err)
+		}
+	})
 	u, _ := url.Parse(admin)
 	u.Path = "/" + name
 	pool, err := pgxpool.New(ctx, u.String())
