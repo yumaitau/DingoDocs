@@ -15,9 +15,9 @@ import (
 
 type wsFixture struct {
 	*env
-	orgA, orgB                                 string
-	actor, consultant, outsider, approver      string
-	client, engagement, archived               string
+	orgA, orgB                            string
+	actor, consultant, outsider, approver string
+	client, engagement, archived          string
 }
 
 func newWorkspaceFixture(t *testing.T) *wsFixture {
