@@ -61,7 +61,7 @@ type strRule struct {
 	format   string // "", "url", "email", "uuid", "date"
 }
 
-func checkString(path []any, v any, present bool, r strRule) (string, *apperr.Error) {
+func checkString(path []any, v any, present bool, r strRule) (string, error) {
 	s, ok := v.(string)
 	if !ok || !present {
 		return "", fieldError(path, "invalid_type", fmt.Sprintf("Invalid input: expected string, received %s", typeName(v, present)))
@@ -136,7 +136,7 @@ func enumMessage(values []string) string {
 	return "Invalid option: expected one of " + strings.Join(quoted, "|")
 }
 
-func checkEnum(path []any, v any, present bool, values []string) (string, *apperr.Error) {
+func checkEnum(path []any, v any, present bool, values []string) (string, error) {
 	s, ok := v.(string)
 	if ok && present {
 		for _, allowed := range values {
