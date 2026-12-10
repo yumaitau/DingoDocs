@@ -2,10 +2,10 @@ package integrationsops
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/app/integrationsops/objstore"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/jobs"
 	"dingodocs/internal/storage"
@@ -83,7 +83,10 @@ func (p *JobsPort) RegisterHandler(jobType string, h app.JobHandler) {
 func (p *JobsPort) StorageForRegion(ctx context.Context, region string) (storage.Provider, error) {
 	if region == "" {
 		if p.D.Storage == nil {
-			return nil, fmt.Errorf("storage provider is not configured")
+			return objstore.New(ctx, p.D.Config.Get)
+		}
+		if u, ok := p.D.Storage.(objstore.Unavailable); ok {
+			return nil, u.Err
 		}
 		return p.D.Storage, nil
 	}

@@ -88,14 +88,15 @@ func newStorageForRegion(ctx context.Context, getenv func(string) string, region
 // domain's Register.
 func Provide(d *app.Deps) error {
 	st := getState(d)
-	store, err := objstore.New(context.Background(), d.Config.Get)
+	store, err := objstore.NewOrUnavailable(context.Background(), d.Config.Get)
 	if err != nil {
-		// TS threw lazily on first storage() use; keep serving (readiness
-		// reports not_ready) instead of refusing to start.
+		// TS threw lazily on first storage() use; keep serving. d.Storage
+		// is an objstore.Unavailable that returns the same error from every
+		// call, so readiness reports not_ready and uploads fail with the
+		// configuration error rather than a nil dereference.
 		logx.Error("storage.unavailable", map[string]any{"errorMessage": err.Error()})
-	} else {
-		d.Storage = store
 	}
+	d.Storage = store
 	d.Email = mail.NewSender(d.Config.Get)
 	d.Events = &Emitter{S: st.service}
 	if d.Services.Jobs() == nil {

@@ -347,3 +347,33 @@ func TestLocalProviderRoundTripAndKeyGuards(t *testing.T) {
 		t.Fatal("delete of missing key must be a no-op")
 	}
 }
+
+// storage() threw "Unknown storage provider X" / "S3_BUCKET is required"
+// on first use; the Go server installs a provider that returns the same
+// error from every call, including the readiness health check.
+func TestMisconfiguredProviderFailsOnUseWithTSMessage(t *testing.T) {
+	for env, want := range map[string]string{
+		"gcs": "Unknown storage provider gcs",
+		"s3":  "S3_BUCKET is required",
+	} {
+		getenv := func(k string) string {
+			if k == "STORAGE_PROVIDER" {
+				return env
+			}
+			return ""
+		}
+		p, err := NewOrUnavailable(context.Background(), getenv)
+		if err == nil || err.Error() != want || p == nil || p.Name() != env {
+			t.Fatalf("%s: %v %v", env, p, err)
+		}
+		if err := p.HealthCheck(context.Background()); err == nil || err.Error() != want {
+			t.Fatalf("%s health: %v", env, err)
+		}
+		if _, err := p.Get(context.Background(), "k"); err == nil || err.Error() != want {
+			t.Fatalf("%s get: %v", env, err)
+		}
+		if _, err := p.Put(context.Background(), storage.PutInput{Key: "k", Body: strings.NewReader("x")}); err == nil || err.Error() != want {
+			t.Fatalf("%s put: %v", env, err)
+		}
+	}
+}
