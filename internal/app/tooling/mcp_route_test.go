@@ -3,6 +3,7 @@ package tooling
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -170,5 +171,31 @@ func TestLoopbackAPIIgnoresHostHeader(t *testing.T) {
 	req = httptest.NewRequest("POST", "http://localhost:4123/api/mcp", nil)
 	if c := loopbackAPI("3000")(req, testToken).(*mcp.Client); c.BaseURL != "http://127.0.0.1:4123" {
 		t.Fatalf("loopback port not preserved: %s", c.BaseURL)
+	}
+}
+
+// Behind a real listener the forward target is the port the request
+// arrived on; a client-supplied `Host: localhost:<port>` cannot redirect
+// the bearer to another loopback service.
+func TestLoopbackAPIUsesListenerPortNotHost(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = loopbackAPI("3000")(r, testToken).(*mcp.Client).BaseURL
+	}))
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	for _, host := range []string{"localhost:1", "127.0.0.1:5432", "attacker.example", ""} {
+		req, _ := http.NewRequest("POST", srv.URL+"/api/mcp", nil)
+		if host != "" {
+			req.Host = host
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if got != "http://127.0.0.1:"+port {
+			t.Fatalf("Host %q forwarded to %s, want listener port %s", host, got, port)
+		}
 	}
 }

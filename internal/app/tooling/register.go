@@ -21,6 +21,16 @@ func Register(r app.Router, d *app.Deps) error {
 	r.Root.Head("/api/mcp", mcpGet)
 	r.Root.Options("/api/mcp", mcpOptions)
 	r.Root.Post("/api/mcp", h.post)
+	// Next's auto-implemented methods for a GET+POST route handler: the
+	// other HTTP_METHODS get 405 with an empty body (no Allow header).
+	r.Root.Put("/api/mcp", mcpMethodNotAllowed)
+	r.Root.Patch("/api/mcp", mcpMethodNotAllowed)
+	r.Root.Delete("/api/mcp", mcpMethodNotAllowed)
+	// Methods outside Next's HTTP_METHODS get 400 (resolveHandler's
+	// isHTTPMethod guard). Non-standard method names still reach the
+	// foundation's 405 handler; chi only routes the methods it knows.
+	r.Root.Trace("/api/mcp", mcpUnknownMethod)
+	r.Root.Connect("/api/mcp", mcpUnknownMethod)
 	return nil
 }
 

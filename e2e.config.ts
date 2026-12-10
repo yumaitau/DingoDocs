@@ -35,7 +35,6 @@ const app = {
     inheritEnv: [
       "DATABASE_URL",
       "BETTER_AUTH_URL",
-      "NEXT_PUBLIC_BETTER_AUTH_URL",
       "APP_URL",
       "BETTER_AUTH_SECRET",
       "INTEGRATION_ENCRYPTION_KEY",

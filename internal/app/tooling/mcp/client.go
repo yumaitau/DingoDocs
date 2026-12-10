@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -248,7 +246,7 @@ func (c *Client) IngestScannerResults(ctx context.Context, input *jsonv.Object, 
 		if err != nil {
 			return nil, err
 		}
-		content = strings.ToValidUTF8(string(data), "�")
+		content = decodeUTF8(data)
 	}
 	filename := str(input, "filename")
 	if _, has := input.Get("filename"); !has {
@@ -300,26 +298,21 @@ func (c *Client) CaptureEvidence(ctx context.Context, input *jsonv.Object) (any,
 			return nil, err
 		}
 	}
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="files"; filename=%q`, filename))
-	header.Set("Content-Type", mediaType)
-	part, err := mw.CreatePart(header)
+	// new File([bytes], filename, {type: mediaType}) appended to FormData,
+	// encoded by undici.
+	form := newUndiciForm()
+	if err := form.file("files", filename, mediaType, data); err != nil {
+		return nil, err
+	}
+	_ = form.field("classification", str(input, "classification"))
+	if reason := str(input, "restrictionReason"); reason != "" {
+		_ = form.field("restrictionReason", reason)
+	}
+	body, contentType, err := form.close()
 	if err != nil {
 		return nil, err
 	}
-	if _, err := part.Write(data); err != nil {
-		return nil, err
-	}
-	_ = mw.WriteField("classification", str(input, "classification"))
-	if reason := str(input, "restrictionReason"); reason != "" {
-		_ = mw.WriteField("restrictionReason", reason)
-	}
-	if err := mw.Close(); err != nil {
-		return nil, err
-	}
-	return c.request(ctx, "engagements/"+str(input, "engagementId")+"/evidence", "POST", buf.Bytes(), mw.FormDataContentType())
+	return c.request(ctx, "engagements/"+str(input, "engagementId")+"/evidence", "POST", body, contentType)
 }
 
 func (c *Client) LinkEvidence(ctx context.Context, findingID string, evidenceIDs []any) (any, error) {

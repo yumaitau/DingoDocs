@@ -189,7 +189,7 @@ systemctl --user restart dingodocs-app.service dingodocs-caddy.service
 | `dingodocs.network` | `dingodocs-network.service` | Isolated `10.89.40.0/24` bridge network with container DNS |
 | `dingodocs-postgres.container` | `dingodocs-postgres.service` | PostgreSQL 16, `:Z` SELinux label, `podman secret` password, zero host ports |
 | `dingodocs-minio.container` | `dingodocs-minio.service` | Patched Chainguard MinIO pinned digest, `:Z` SELinux label, zero host ports |
-| `dingodocs-migrate.container` | `dingodocs-migrate.service` | `Type=oneshot`, `ReadOnly=true`, runs `node dist/migrate.cjs` after Postgres |
+| `dingodocs-migrate.container` | `dingodocs-migrate.service` | `Type=oneshot`, `ReadOnly=true`, runs `dingodocs migrate` after Postgres |
 | `dingodocs-app.container` | `dingodocs-app.service` | `ReadOnly=true`, `DropCapability=ALL`, `tmpfs`, corporate CA mount, bound `127.0.0.1:3000` |
 | `dingodocs-caddy.container` | `dingodocs-caddy.service` | TLS 1.2/1.3 reverse proxy, 110 MiB body limit, 180s timeout, HSTS |
 | `dingodocs-ollama.container` | `dingodocs-ollama.service` | Optional air-gapped local AI (`OLLAMA_BASE_URL=http://dingodocs-ollama:11434`) |

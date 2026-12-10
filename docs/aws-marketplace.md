@@ -1,6 +1,6 @@
 # AWS Marketplace container distribution
 
-DingoDocs publishes one hardened image for AWS Marketplace deployments. The same image runs the application and the bundled `dist/migrate.cjs` migration command. Both paths validate the buyer's AWS Marketplace entitlement before serving traffic or applying database migrations. Community images skip this check.
+DingoDocs publishes one hardened image for AWS Marketplace deployments. The same image runs the application (`dingodocs serve`) and the bundled `dingodocs migrate` migration command (the legacy `node dist/migrate.cjs` command is mapped to it by the image entrypoint). Both paths validate the buyer's AWS Marketplace entitlement before serving traffic or applying database migrations. Community images skip this check.
 
 The current Limited listing identity is product `prod-b2j55een26yp2`, product code `9gqyuklhwioved4ebtp9isjn5`, and Marketplace repository `709825985650.dkr.ecr.us-east-1.amazonaws.com/yuma-it/dingodocs-aws-v2`.
 
@@ -19,7 +19,7 @@ docker build \
   --tag "$APPLICATION_IMAGE" .
 ```
 
-The build fails if a Marketplace identity value is blank. `DINGODOCS_DISTRIBUTION`, product identity, and fingerprint environment variables supplied when a container starts cannot replace the compiled values. Do not publish images built with test or placeholder listing values.
+The build fails if a Marketplace identity value is blank, or if the compiled binary does not carry the licence check and every identity value (`internal/app/tooling/cmd/marketplace-ldflags verify`; the values are compiled in with `go build -ldflags -X`). `DINGODOCS_DISTRIBUTION`, product identity, and fingerprint environment variables supplied when a container starts cannot replace the compiled values. Do not publish images built with test or placeholder listing values.
 
 ## Runtime contract
 

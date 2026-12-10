@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"dingodocs/internal/app/tooling/dotenv"
 	"dingodocs/internal/app/tooling/mcp"
 	"dingodocs/internal/app/tooling/seed"
 	"dingodocs/internal/config"
@@ -27,8 +28,11 @@ func openDatabase(ctx context.Context) (*db.DB, *config.Config, error) {
 	return database, cfg, nil
 }
 
-// runSeed is `dingodocs seed` (pnpm db:seed): src/db/seeds/index.ts.
+// runSeed is `dingodocs seed` (pnpm db:seed): src/db/seeds/index.ts. Its
+// first line was `import "dotenv/config"`, so ./.env fills any variable the
+// shell did not set (never overriding one).
 func runSeed(ctx context.Context, _ []string) error {
+	dotenv.Load(dotenv.OS, "")
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -73,5 +77,5 @@ func runStdioMCP(ctx context.Context, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return (&mcp.StdioServer{API: client}).Serve(ctx, os.Stdin, os.Stdout)
+	return (&mcp.StdioServer{API: client, Stderr: os.Stderr}).Serve(ctx, os.Stdin, os.Stdout)
 }

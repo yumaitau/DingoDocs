@@ -7,6 +7,18 @@
 #   docker run ... dingodocs                 # serve (default CMD)
 #   docker run ... dingodocs migrate         # one-shot migration job
 #   docker run ... dingodocs seed            # demo data (refused in production)
+#
+# AWS Marketplace images (docs/aws-marketplace.md) pass all five build
+# arguments; the identity is compiled into the binary with -ldflags -X
+# (replaces scripts/embed-marketplace-identity.mjs) and the build fails when
+# a value is blank or did not reach the binary:
+#
+#   docker build --target runner \
+#     --build-arg DINGODOCS_DISTRIBUTION=aws-marketplace \
+#     --build-arg AWS_MARKETPLACE_PRODUCT_CODE=... \
+#     --build-arg AWS_MARKETPLACE_PRODUCT_SKU=... \
+#     --build-arg AWS_MARKETPLACE_CONTRACT_DIMENSION=... \
+#     --build-arg AWS_MARKETPLACE_LICENSE_FINGERPRINT=... .
 
 ARG NODE_VERSION=26.15.0-alpine
 ARG ALPINE_VERSION=3.23
@@ -38,15 +50,36 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+# Replace (never merge with) whatever SPA build sat in the context.
+RUN mkdir -p internal/webui/static \
+    && find internal/webui/static -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
 COPY --from=web /src/web/dist/ ./internal/webui/static/
 ARG TARGETOS
 ARG TARGETARCH
 ARG APP_VERSION
 ARG COMMIT_SHA
+ARG DINGODOCS_DISTRIBUTION=development
+ARG AWS_MARKETPLACE_PRODUCT_CODE
+ARG AWS_MARKETPLACE_PRODUCT_SKU
+ARG AWS_MARKETPLACE_CONTRACT_DIMENSION
+ARG AWS_MARKETPLACE_LICENSE_FINGERPRINT
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
-RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
-      -ldflags "-s -w" \
-      -o /out/dingodocs ./cmd/dingodocs
+# marketplace-ldflags validates the build arguments like
+# embed-marketplace-identity.mjs did and prints the -X flags; `verify`
+# fails a Marketplace build whose binary lacks the licence check or the
+# identity (go build ignores -X for symbols that do not exist).
+RUN DINGODOCS_DISTRIBUTION="$DINGODOCS_DISTRIBUTION" \
+    AWS_MARKETPLACE_PRODUCT_CODE="$AWS_MARKETPLACE_PRODUCT_CODE" \
+    AWS_MARKETPLACE_PRODUCT_SKU="$AWS_MARKETPLACE_PRODUCT_SKU" \
+    AWS_MARKETPLACE_CONTRACT_DIMENSION="$AWS_MARKETPLACE_CONTRACT_DIMENSION" \
+    AWS_MARKETPLACE_LICENSE_FINGERPRINT="$AWS_MARKETPLACE_LICENSE_FINGERPRINT" \
+    sh -euc ' \
+      go build -o /tmp/marketplace-ldflags ./internal/app/tooling/cmd/marketplace-ldflags; \
+      flags="$(/tmp/marketplace-ldflags)"; \
+      GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+        -ldflags "-s -w $flags" \
+        -o /out/dingodocs ./cmd/dingodocs; \
+      /tmp/marketplace-ldflags verify /out/dingodocs'
 
 # --- Runtime ------------------------------------------------------------------
 FROM alpine:${ALPINE_VERSION} AS runner
@@ -74,9 +107,17 @@ RUN apk upgrade --no-cache \
 COPY --from=build /out/dingodocs /app/dingodocs
 # Report rendering embeds these fonts (public/fonts) at runtime.
 COPY public/fonts /app/public/fonts
-RUN ln -s /app/dingodocs /usr/local/bin/dingodocs
+# dingodocs-entrypoint keeps deployments written for the Node image working:
+# it maps `node server.js` / `node dist/migrate.cjs` (as CMD/args, or as the
+# command through the `node` alias) to `serve` / `migrate`. The image has no
+# Node.js runtime; any other `node` invocation fails with a clear message.
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/dingodocs-entrypoint
+RUN ln -s /app/dingodocs /usr/local/bin/dingodocs \
+    && ln -s /usr/local/bin/dingodocs-entrypoint /usr/local/bin/node
 USER dingodocs
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD ["dingodocs", "healthcheck"]
-ENTRYPOINT ["dingodocs"]
+# 180s like the Node image: first starts with DINGODOCS_MIGRATE_ON_SERVE or a
+# Marketplace licence retry (3 x 5s) must not be marked unhealthy.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 CMD ["dingodocs", "healthcheck"]
+ENTRYPOINT ["dingodocs-entrypoint"]
 CMD ["serve"]

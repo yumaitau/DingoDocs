@@ -7,13 +7,12 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strings"
+	"sync"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"dingodocs/internal/app/tooling/seed"
+	"dingodocs/internal/app/tooling/testdb"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/config"
 	"dingodocs/internal/db"
@@ -24,19 +23,8 @@ import (
 // registered, real API-key authentication against TEST_DATABASE_URL, real
 // loopback forwarding to /api/v1 on the listening port).
 func TestMCPEndToEndAgainstDatabase(t *testing.T) {
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL is not set")
-	}
-	if seed.RequireDisposable(url) != nil {
-		t.Skip("TEST_DATABASE_URL is not a disposable _e2e database")
-	}
+	pool, url := testdb.Open(t)
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
 	database := db.New(pool)
 	if err := seed.Run(ctx, database, seed.Options{}); err != nil {
 		t.Fatal(err)
@@ -71,7 +59,20 @@ values ($1, 'tooling e2e', 'personal', $2, $3, $4, $5, $2) returning id`,
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: handler}
+	// Observe what the MCP route forwards to /api/v1 on this listener
+	// (rewrite/findings reads X-DingoDocs-Source for sourceProvenance).
+	type forwarded struct{ method, path, auth, source string }
+	var mu sync.Mutex
+	var seen []forwarded
+	observed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			mu.Lock()
+			seen = append(seen, forwarded{r.Method, r.URL.RequestURI(), r.Header.Get("Authorization"), r.Header.Get("X-DingoDocs-Source")})
+			mu.Unlock()
+		}
+		handler.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Handler: observed}
 	go func() { _ = srv.Serve(listener) }()
 	defer srv.Close()
 	base := "http://" + listener.Addr().String()
@@ -115,6 +116,12 @@ values ($1, 'tooling e2e', 'personal', $2, $3, $4, $5, $2) returning id`,
 	}
 	if !strings.Contains(body, `"isError":false`) && !strings.Contains(body, `"text":"Not found"`) {
 		t.Fatalf("list_engagements unexpected: %s", body)
+	}
+	mu.Lock()
+	got := append([]forwarded(nil), seen...)
+	mu.Unlock()
+	if len(got) != 1 || got[0] != (forwarded{"GET", "/api/v1/engagements?pageSize=100", "Bearer " + token, "mcp"}) {
+		t.Fatalf("forwarded requests = %+v, want one GET /api/v1/engagements?pageSize=100 with the caller's bearer and X-DingoDocs-Source: mcp", got)
 	}
 	var lastUsed *string
 	if err := pool.QueryRow(ctx, `select last_used_at::text from api_keys where id = $1`, keyID).Scan(&lastUsed); err != nil || lastUsed == nil {

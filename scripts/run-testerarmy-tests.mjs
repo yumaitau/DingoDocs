@@ -24,7 +24,6 @@ const env = {
   DATABASE_URL: database,
   TEST_DATABASE_URL: database,
   BETTER_AUTH_URL: url,
-  NEXT_PUBLIC_BETTER_AUTH_URL: url,
   APP_URL: url,
   BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
   INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString("hex"),

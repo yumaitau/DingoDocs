@@ -1,7 +1,8 @@
-# Development image: Go toolchain + Node for the SPA. Mount the repository
-# at /app. `go run ./cmd/dingodocs serve` serves the API (and the last
-# embedded SPA build) on :3000; run `pnpm --filter web dev` for Vite on :5173
-# with /api proxied to Go.
+# Development image: Go toolchain + Node for the SPA (replaces `pnpm dev`).
+# The default CMD rebuilds the SPA from web/ (scripts/build-web.sh) before
+# `go run ./cmd/dingodocs serve`, so the server never embeds a stale build
+# left in internal/webui/static. For hot reload, run the Go server and
+# `pnpm --filter web dev --host 0.0.0.0` (Vite on :5173, /api proxied to Go).
 FROM golang:1.27.4-alpine3.23
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
@@ -15,8 +16,8 @@ RUN go mod download
 COPY --chown=dev:dev package.json pnpm-lock.yaml* pnpm-workspace.yaml ./
 COPY --chown=dev:dev web/package.json ./web/package.json
 COPY --chown=dev:dev patches ./patches
-RUN pnpm install --filter web...
+RUN pnpm install --frozen-lockfile --filter web...
 COPY --chown=dev:dev . .
 EXPOSE 3000 5173
 ENV HOSTNAME=0.0.0.0 PORT=3000
-CMD ["go", "run", "./cmd/dingodocs", "serve"]
+CMD ["sh", "-c", "sh scripts/build-web.sh && exec go run ./cmd/dingodocs serve"]

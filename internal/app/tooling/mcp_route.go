@@ -3,6 +3,7 @@ package tooling
 import (
 	"bytes"
 	"errors"
+	"net"
 	"net/http"
 	"unicode/utf8"
 
@@ -52,14 +53,39 @@ func mcpOptions(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// mcpMethodNotAllowed mirrors handleMethodNotAllowedResponse in Next's
+// auto-implement-methods.js: `new Response(null, {status: 405})`.
+func mcpMethodNotAllowed(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusMethodNotAllowed)
+}
+
+// mcpUnknownMethod mirrors AppRouteRouteModule.resolveHandler for a method
+// outside HTTP_METHODS: `new Response(null, {status: 400})`.
+func mcpUnknownMethod(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusBadRequest)
+}
+
 // apiFactory builds the loopback /api/v1 client for one request. Tests
 // replace it.
 type apiFactory func(r *http.Request, token string) mcp.API
 
 func loopbackAPI(port string) apiFactory {
 	return func(r *http.Request, token string) mcp.API {
-		// Never trust Host / X-Forwarded-Host (SSRF and bearer forwarding):
-		// requestUrl is only consulted for an explicit loopback port.
+		// Deliberate hardening over TS: forward to the port this request
+		// actually arrived on (the connection's local address), never a
+		// port named by the client. TS took an explicit loopback port from
+		// the Host header, so a key holder could aim its bearer at any
+		// 127.0.0.1 port and use the differing errors as a port probe; it
+		// also broke behind port mapping (-p 8080:3000 + Host
+		// localhost:8080).
+		if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			if _, local, err := net.SplitHostPort(addr.String()); err == nil && local != "" && local != "0" {
+				return mcp.NewClient(mcp.InternalLoopbackOrigin("", local), token)
+			}
+		}
+		// No listener (handler called directly): TS behaviour. Host and
+		// X-Forwarded-Host are never trusted for the host, only for an
+		// explicit loopback port.
 		requestURL := "http://" + r.Host + r.URL.RequestURI()
 		return mcp.NewClient(mcp.InternalLoopbackOrigin(requestURL, port), token)
 	}

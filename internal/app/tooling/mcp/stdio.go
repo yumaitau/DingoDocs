@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -39,6 +41,9 @@ var SupportedProtocolVersions = []string{LatestProtocolVersion, "2025-06-18", "2
 // StdioServer serves MCP over a reader/writer pair.
 type StdioServer struct {
 	API API
+	// Stderr receives one line per failed tool call, as withErrors in
+	// src/mcp/server.ts did with console.error(error). nil discards.
+	Stderr io.Writer
 
 	mu sync.Mutex
 	wg sync.WaitGroup
@@ -235,6 +240,24 @@ func stdioToolList() []any {
 	return tools
 }
 
+// logToolError mirrors console.error(error) for an Error: Node prints
+// "<name>: <message>" followed by the stack, which Go cannot reproduce.
+// Input-validation errors never reached withErrors (the SDK rejected them
+// first), so they are not logged here either.
+func (s *StdioServer) logToolError(err error) {
+	if s.Stderr == nil {
+		return
+	}
+	name := "Error"
+	var human *HumanDecisionRequiredError
+	if errors.As(err, &human) {
+		name = "HumanDecisionRequiredError"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, _ = fmt.Fprintf(s.Stderr, "%s: %s\n", name, errorMessage(err))
+}
+
 func stdioToolError(message string) *jsonv.Object {
 	return jsonv.NewObject(
 		"content", []any{jsonv.NewObject("type", "text", "text", message)},
@@ -266,6 +289,7 @@ func (s *StdioServer) callTool(ctx context.Context, params *jsonv.Object) *jsonv
 	}
 	data, err := tool.Call(ctx, s.API, parsed.(*jsonv.Object))
 	if err != nil {
+		s.logToolError(err)
 		return stdioToolError(errorMessage(err))
 	}
 	text := jsonv.Stringify(data, "  ")

@@ -136,7 +136,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 5. Restore object storage:
    - **RHEL / MinIO:** Extract `dingodocs-minio.tgz` into the staging MinIO volume (preserve `:Z` SELinux context with `restorecon -Rv` if needed).
    - **Azure Blob:** Restore point-in-time container state or copy versioned blobs referenced in `blob-manifest.json` using `azcopy`.
-6. Re-verify `dingodocs_tenant` RLS grants (SOP-03), run `node dist/migrate.cjs`, and start the staging web service.
+6. Re-verify `dingodocs_tenant` RLS grants (SOP-03), run `dingodocs migrate` (the image's migrate command; `node dist/migrate.cjs` is still accepted by the image entrypoint), and start the staging web service.
 7. **Verification gates (all must pass):**
    - `GET /api/ready` returns HTTP `200` (`database: ok`, `storage: ok`).
    - Sign in as an assessor, download 3 historical evidence files, and verify their SHA-256 hashes match the stored metadata.
