@@ -4,12 +4,12 @@ DingoDocs supports **Microsoft Azure** (Azure Container Apps via Bicep and Azure
 
 ## Comprehensive branded manuals (Markdown, PDF & editable Word)
 
-| Guide | Markdown source | Branded PDF | Editable Word |
-|---|---|---|---|
-| **Deployment Prerequisites & Pre-Flight** | [deployment-prerequisites.md](admin/deployment-prerequisites.md) | [DingoDocs-Deployment-Prerequisites.pdf](DingoDocs-Deployment-Prerequisites.pdf) | [DingoDocs-Deployment-Prerequisites.docx](DingoDocs-Deployment-Prerequisites.docx) |
-| **Azure Deployment Guide (ACA & AKS)** | [azure-deployment-guide.md](admin/azure-deployment-guide.md) | [DingoDocs-Azure-Deployment-Guide.pdf](DingoDocs-Azure-Deployment-Guide.pdf) | [DingoDocs-Azure-Deployment-Guide.docx](DingoDocs-Azure-Deployment-Guide.docx) |
+| Guide                                                        | Markdown source                                                  | Branded PDF                                                                      | Editable Word                                                                      |
+| ------------------------------------------------------------ | ---------------------------------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **Deployment Prerequisites & Pre-Flight**                    | [deployment-prerequisites.md](admin/deployment-prerequisites.md) | [DingoDocs-Deployment-Prerequisites.pdf](DingoDocs-Deployment-Prerequisites.pdf) | [DingoDocs-Deployment-Prerequisites.docx](DingoDocs-Deployment-Prerequisites.docx) |
+| **Azure Deployment Guide (ACA & AKS)**                       | [azure-deployment-guide.md](admin/azure-deployment-guide.md)     | [DingoDocs-Azure-Deployment-Guide.pdf](DingoDocs-Azure-Deployment-Guide.pdf)     | [DingoDocs-Azure-Deployment-Guide.docx](DingoDocs-Azure-Deployment-Guide.docx)     |
 | **On-Premises Guide (RHEL Podman, VMware Tanzu, OpenShift)** | [on-prem-deployment-guide.md](admin/on-prem-deployment-guide.md) | [DingoDocs-On-Prem-Deployment-Guide.pdf](DingoDocs-On-Prem-Deployment-Guide.pdf) | [DingoDocs-On-Prem-Deployment-Guide.docx](DingoDocs-On-Prem-Deployment-Guide.docx) |
-| **Administrator SOPs (SOP-01 to SOP-12)** | [admin-sops.md](admin/admin-sops.md) | [DingoDocs-Admin-SOPs.pdf](DingoDocs-Admin-SOPs.pdf) | [DingoDocs-Admin-SOPs.docx](DingoDocs-Admin-SOPs.docx) |
+| **Administrator SOPs (SOP-01 to SOP-12)**                    | [admin-sops.md](admin/admin-sops.md)                             | [DingoDocs-Admin-SOPs.pdf](DingoDocs-Admin-SOPs.pdf)                             | [DingoDocs-Admin-SOPs.docx](DingoDocs-Admin-SOPs.docx)                             |
 
 Rebuild all diagrams (SVG, 2x PNG, `.drawio`) and branded PDF/DOCX manuals deterministically with `tools/docs/build-all.sh`.
 

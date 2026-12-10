@@ -70,7 +70,8 @@ export class AzureBlobStorageProvider implements StorageProvider {
       return;
     }
 
-    const connectionString = process.env.AZURE_STORAGE_CONNECTION_STRING?.trim();
+    const connectionString =
+      process.env.AZURE_STORAGE_CONNECTION_STRING?.trim();
     const accountName = process.env.AZURE_STORAGE_ACCOUNT?.trim();
     const accountKey = process.env.AZURE_STORAGE_ACCOUNT_KEY?.trim();
     const customEndpoint = process.env.AZURE_STORAGE_ENDPOINT?.trim();
