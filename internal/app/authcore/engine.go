@@ -30,14 +30,14 @@ type Engine struct {
 	production bool
 	// localIPFallback mirrors isDevelopment()||isTest() (getIP falls back to
 	// 127.0.0.1 when no trusted header is present).
-	localIPFallback bool
-	origin          string // BETTER_AUTH_URL origin
-	authBaseURL     string // origin + "/api/auth" (ctx.context.baseURL)
-	trustedOrigins  []string
+	localIPFallback          bool
+	origin                   string // BETTER_AUTH_URL origin
+	authBaseURL              string // origin + "/api/auth" (ctx.context.baseURL)
+	trustedOrigins           []string
 	requireEmailVerification bool
-	signUpMode      SignUpMode
-	adminUserIDs    map[string]bool
-	rpID            string
+	signUpMode               SignUpMode
+	adminUserIDs             map[string]bool
+	rpID                     string
 
 	limiter *rateLimiter
 	now     func() time.Time
@@ -53,7 +53,7 @@ type endpoint struct {
 	path    string // route template, e.g. "/reset-password/:token"
 	methods []string
 	// mediaTypes: allowed request media types (nil = application/json).
-	mediaTypes []string
+	mediaTypes  []string
 	disableBody bool
 	handle      func(c *rc) (any, error)
 }
@@ -81,7 +81,7 @@ type rc struct {
 
 type headerSink struct{ h http.Header }
 
-func (s headerSink) Header() http.Header        { return s.h }
+func (s headerSink) Header() http.Header         { return s.h }
 func (s headerSink) Write(b []byte) (int, error) { return len(b), nil }
 func (s headerSink) WriteHeader(int)             {}
 

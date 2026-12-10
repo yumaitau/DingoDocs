@@ -264,7 +264,9 @@ func TestSignUpPolicy(t *testing.T) {
 	if CheckSignUp(SignUpClosed, "a@b.co", nil, none) != nil {
 		t.Fatal("allows server-side creation without an endpoint context")
 	}
-	pending := func(email, token string) (bool, error) { return email == "invited@b.co" && token == "tok-1234567890abcdef", nil }
+	pending := func(email, token string) (bool, error) {
+		return email == "invited@b.co" && token == "tok-1234567890abcdef", nil
+	}
 	if CheckSignUp(SignUpInvite, "Invited@B.co", &UserCreateContext{Path: "/sign-up/email", InvitationToken: "tok-1234567890abcdef"}, pending) != nil {
 		t.Fatal("allows an invited email with its token in invite mode")
 	}

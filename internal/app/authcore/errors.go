@@ -80,13 +80,13 @@ var (
 	errUserExists      = func() *baError {
 		return apiErr(422, "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL", "User already exists. Use another email.")
 	}
-	errInvalidOrigin     = func() *baError { return apiErr(403, "INVALID_ORIGIN", "Invalid origin") }
-	errMissingOrigin     = func() *baError { return apiErr(403, "MISSING_OR_NULL_ORIGIN", "Missing or null Origin") }
-	errInvalidCallback   = func() *baError { return apiErr(403, "INVALID_CALLBACK_URL", "Invalid callbackURL") }
-	errInvalidRedirect   = func() *baError { return apiErr(403, "INVALID_REDIRECT_URL", "Invalid redirectURL") }
-	errInvalidErrCB      = func() *baError { return apiErr(403, "INVALID_ERROR_CALLBACK_URL", "Invalid errorCallbackURL") }
-	errInvalidNewUserCB  = func() *baError { return apiErr(403, "INVALID_NEW_USER_CALLBACK_URL", "Invalid newUserCallbackURL") }
-	errCrossSiteNav      = func() *baError {
+	errInvalidOrigin    = func() *baError { return apiErr(403, "INVALID_ORIGIN", "Invalid origin") }
+	errMissingOrigin    = func() *baError { return apiErr(403, "MISSING_OR_NULL_ORIGIN", "Missing or null Origin") }
+	errInvalidCallback  = func() *baError { return apiErr(403, "INVALID_CALLBACK_URL", "Invalid callbackURL") }
+	errInvalidRedirect  = func() *baError { return apiErr(403, "INVALID_REDIRECT_URL", "Invalid redirectURL") }
+	errInvalidErrCB     = func() *baError { return apiErr(403, "INVALID_ERROR_CALLBACK_URL", "Invalid errorCallbackURL") }
+	errInvalidNewUserCB = func() *baError { return apiErr(403, "INVALID_NEW_USER_CALLBACK_URL", "Invalid newUserCallbackURL") }
+	errCrossSiteNav     = func() *baError {
 		return apiErr(403, "CROSS_SITE_NAVIGATION_LOGIN_BLOCKED", "Cross-site navigation login blocked. This request appears to be a CSRF attack.")
 	}
 	errFailedGetSession = func() *baError { return apiErr(401, "FAILED_TO_GET_SESSION", "Failed to get session") }
@@ -116,8 +116,8 @@ var (
 
 // Passkey error codes.
 var (
-	errPasskeyChallenge    = func() *baError { return apiErr(400, "CHALLENGE_NOT_FOUND", "Challenge not found") }
-	errPasskeyNotAllowed   = func() *baError {
+	errPasskeyChallenge  = func() *baError { return apiErr(400, "CHALLENGE_NOT_FOUND", "Challenge not found") }
+	errPasskeyNotAllowed = func() *baError {
 		return apiErr(401, "YOU_ARE_NOT_ALLOWED_TO_REGISTER_THIS_PASSKEY", "You are not allowed to register this passkey")
 	}
 	errPasskeyRegFailed  = func() *baError { return apiErr(400, "FAILED_TO_VERIFY_REGISTRATION", "Failed to verify registration") }

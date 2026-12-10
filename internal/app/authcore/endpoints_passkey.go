@@ -320,7 +320,7 @@ func (e *Engine) passkeyVerifyRegistration(c *rc) (any, error) {
 	p := passkeyRow{
 		UserID: s.User.ID, CredentialID: base64.RawURLEncoding.EncodeToString(authData.AttData.CredentialID),
 		PublicKey: base64.StdEncoding.EncodeToString(authData.AttData.CredentialPublicKey),
-		Counter: int64(authData.Counter), DeviceType: &deviceType, BackedUp: flags.HasBackupState(),
+		Counter:   int64(authData.Counter), DeviceType: &deviceType, BackedUp: flags.HasBackupState(),
 		Transports: &joined, AAGUID: aaguid, CreatedAt: db.Time{Time: e.now()},
 	}
 	if name != "" {
@@ -486,4 +486,3 @@ func (e *Engine) passkeyUpdate(c *rc) (any, error) {
 		Passkey passkeyOut `json:"passkey"`
 	}{p.out()}, nil
 }
-

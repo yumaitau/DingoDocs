@@ -50,7 +50,7 @@ func (e *Engine) generateBackupCodes() ([]string, string, error) {
 	return codes, enc, err
 }
 
-func (c *rc) twoFactorCookieName() string { return c.e.cookieName("two_factor") }
+func (c *rc) twoFactorCookieName() string   { return c.e.cookieName("two_factor") }
 func (c *rc) trustDeviceCookieName() string { return c.e.cookieName("trust_device") }
 
 // twoFactorSignInHook mirrors the twoFactor plugin's after hook on
