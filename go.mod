@@ -21,6 +21,7 @@ require (
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/russellhaering/goxmldsig v1.6.1
 	golang.org/x/crypto v0.61.0
+	golang.org/x/image v0.46.0
 	golang.org/x/text v0.45.0
 )
 

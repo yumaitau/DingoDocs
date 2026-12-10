@@ -1,0 +1,354 @@
+{
+  "parse": [
+    {
+      "text": "",
+      "message": "Unexpected end of JSON input"
+    },
+    {
+      "text": "  ",
+      "message": "Unexpected end of JSON input"
+    },
+    {
+      "text": "x",
+      "message": "Unexpected token 'x', \"x\" is not valid JSON"
+    },
+    {
+      "text": "not json",
+      "message": "Unexpected token 'o', \"not json\" is not valid JSON"
+    },
+    {
+      "text": "{",
+      "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    },
+    {
+      "text": "{\"a\"",
+      "message": "Expected ':' after property name in JSON at position 4 (line 1 column 5)"
+    },
+    {
+      "text": "{\"a\":",
+      "message": "Unexpected end of JSON input"
+    },
+    {
+      "text": "{\"a\":1",
+      "message": "Expected ',' or '}' after property value in JSON at position 6 (line 1 column 7)"
+    },
+    {
+      "text": "{\"a\":1,",
+      "message": "Expected double-quoted property name in JSON at position 7 (line 1 column 8)"
+    },
+    {
+      "text": "{\"a\":1,}",
+      "message": "Expected double-quoted property name in JSON at position 7 (line 1 column 8)"
+    },
+    {
+      "text": "{\"a\" 1}",
+      "message": "Expected ':' after property name in JSON at position 5 (line 1 column 6)"
+    },
+    {
+      "text": "{\"a\":}",
+      "message": "Unexpected token '}', \"{\"a\":}\" is not valid JSON"
+    },
+    {
+      "text": "{,}",
+      "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    },
+    {
+      "text": "{a:1}",
+      "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    },
+    {
+      "text": "[",
+      "message": "Unexpected end of JSON input"
+    },
+    {
+      "text": "[1",
+      "message": "Expected ',' or ']' after array element in JSON at position 2 (line 1 column 3)"
+    },
+    {
+      "text": "[1,",
+      "message": "Unexpected end of JSON input"
+    },
+    {
+      "text": "[1,]",
+      "message": "Unexpected token ']', \"[1,]\" is not valid JSON"
+    },
+    {
+      "text": "[1 2]",
+      "message": "Expected ',' or ']' after array element in JSON at position 3 (line 1 column 4)"
+    },
+    {
+      "text": "[1,2",
+      "message": "Expected ',' or ']' after array element in JSON at position 4 (line 1 column 5)"
+    },
+    {
+      "text": "\"abc",
+      "message": "Unterminated string in JSON at position 4 (line 1 column 5)"
+    },
+    {
+      "text": "\"a\\q\"",
+      "message": "Bad escaped character in JSON at position 3 (line 1 column 4)"
+    },
+    {
+      "text": "\"a\u0001\"",
+      "message": "Bad control character in string literal in JSON at position 2 (line 1 column 3)"
+    },
+    {
+      "text": "\"\\u12\"",
+      "message": "Bad Unicode escape in JSON at position 5 (line 1 column 6)"
+    },
+    {
+      "text": "\"\\",
+      "message": "Unexpected end of JSON input"
+    },
+    {
+      "text": "-",
+      "message": "No number after minus sign in JSON at position 1 (line 1 column 2)"
+    },
+    {
+      "text": "-a",
+      "message": "No number after minus sign in JSON at position 1 (line 1 column 2)"
+    },
+    {
+      "text": "1e",
+      "message": "Exponent part is missing a number in JSON at position 2 (line 1 column 3)"
+    },
+    {
+      "text": "1e+",
+      "message": "Exponent part is missing a number in JSON at position 3 (line 1 column 4)"
+    },
+    {
+      "text": "1.",
+      "message": "Unterminated fractional number in JSON at position 2 (line 1 column 3)"
+    },
+    {
+      "text": "01",
+      "message": "Unexpected number in JSON at position 1 (line 1 column 2)"
+    },
+    {
+      "text": "1 2",
+      "message": "Unexpected non-whitespace character after JSON at position 2 (line 1 column 3)"
+    },
+    {
+      "text": "{\"a\":1}{",
+      "message": "Unexpected non-whitespace character after JSON at position 7 (line 1 column 8)"
+    },
+    {
+      "text": "true false",
+      "message": "Unexpected non-whitespace character after JSON at position 5 (line 1 column 6)"
+    },
+    {
+      "text": "tru",
+      "message": "Unexpected end of JSON input"
+    },
+    {
+      "text": "trux",
+      "message": "Unexpected token 'x', \"trux\" is not valid JSON"
+    },
+    {
+      "text": "nul",
+      "message": "Unexpected end of JSON input"
+    },
+    {
+      "text": "nulx",
+      "message": "Unexpected token 'x', \"nulx\" is not valid JSON"
+    },
+    {
+      "text": "f",
+      "message": "Unexpected end of JSON input"
+    },
+    {
+      "text": "NaN",
+      "message": "\"NaN\" is not valid JSON"
+    },
+    {
+      "text": "Infinity",
+      "message": "\"Infinity\" is not valid JSON"
+    },
+    {
+      "text": "undefined",
+      "message": "\"undefined\" is not valid JSON"
+    },
+    {
+      "text": "-Infinity",
+      "message": "No number after minus sign in JSON at position 1 (line 1 column 2)"
+    },
+    {
+      "text": "[object Object]",
+      "message": "\"[object Object]\" is not valid JSON"
+    },
+    {
+      "text": "é",
+      "message": "Unexpected token 'é', \"é\" is not valid JSON"
+    },
+    {
+      "text": "xéééééééééééééééééééééé",
+      "message": "Unexpected token 'x', \"xééééééééé\"... is not valid JSON"
+    },
+    {
+      "text": "😀abc",
+      "message": "Unexpected token '\ud83d', \"😀abc\" is not valid JSON"
+    },
+    {
+      "text": "\n\n {x",
+      "message": "Expected property name or '}' in JSON at position 4 (line 3 column 3)"
+    },
+    {
+      "text": "\r\nx\nab",
+      "message": "Unexpected token 'x', \"\r\nx\nab\" is not valid JSON"
+    },
+    {
+      "text": "\"éééééééééééé\" x",
+      "message": "Unexpected non-whitespace character after JSON at position 15 (line 1 column 16)"
+    },
+    {
+      "text": "oops this is a long invalid json payload value here",
+      "message": "Unexpected token 'o', \"oops this \"... is not valid JSON"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":[x]}",
+      "message": "Unexpected token 'x', ...\"ratings\":[x]}\" is not valid JSON"
+    },
+    {
+      "text": "{\"a\":[1,2,{\"b\":nul}]}",
+      "message": "Unexpected token '}', ...\"2,{\"b\":nul}]}\" is not valid JSON"
+    },
+    {
+      "text": "[aaaaaaaaaaaaaaaaaaaa#bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "message": "Unexpected token 'a', \"[aaaaaaaaaa\"... is not valid JSON"
+    },
+    {
+      "text": "{\"a\":1}",
+      "message": null
+    },
+    {
+      "text": "[]",
+      "message": null
+    },
+    {
+      "text": "\"ok\"",
+      "message": null
+    },
+    {
+      "text": " 1.5e-3 ",
+      "message": null
+    }
+  ],
+  "matrix": [
+    {
+      "text": "null",
+      "message": "Cannot read properties of null (reading 'likelihood')"
+    },
+    {
+      "text": "5",
+      "message": "Cannot read properties of undefined (reading 'length')"
+    },
+    {
+      "text": "[]",
+      "message": "Cannot read properties of undefined (reading 'length')"
+    },
+    {
+      "text": "\"s\"",
+      "message": "Cannot read properties of undefined (reading 'length')"
+    },
+    {
+      "text": "{}",
+      "message": "Cannot read properties of undefined (reading 'length')"
+    },
+    {
+      "text": "true",
+      "message": "Cannot read properties of undefined (reading 'length')"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}]}",
+      "message": "Cannot read properties of undefined (reading 'length')"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}]}",
+      "message": "definition.ratings is not iterable"
+    },
+    {
+      "text": "{\"likelihood\":5,\"impact\":[1]}",
+      "message": "Risk matrix requires likelihood and impact axes"
+    },
+    {
+      "text": "{\"likelihood\":\"ab\",\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}]}",
+      "message": "definition.likelihood.map is not a function"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":\"ab\"}",
+      "message": "definition.impact.map is not a function"
+    },
+    {
+      "text": "{\"likelihood\":[{\"label\":\"A\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}]}",
+      "message": "Cannot read properties of undefined (reading 'trim')"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":1,\"label\":\"A\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}]}",
+      "message": "item.key.trim is not a function"
+    },
+    {
+      "text": "{\"likelihood\":[1],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}]}",
+      "message": "Cannot read properties of undefined (reading 'trim')"
+    },
+    {
+      "text": "{\"likelihood\":[null],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}]}",
+      "message": "Cannot read properties of null (reading 'key')"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\" \",\"label\":\"A\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}]}",
+      "message": "Risk matrix entries require accessible text labels"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"a\",\"label\":\" \"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}]}",
+      "message": "Risk matrix entries require accessible text labels"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"a\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}]}",
+      "message": "Cannot read properties of undefined (reading 'trim')"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":5}",
+      "message": "definition.ratings is not iterable"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":null}",
+      "message": "definition.ratings is not iterable"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":[]}",
+      "message": null
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":\"ab\"}",
+      "message": "Risk matrix rating references an unknown axis value"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":[null]}",
+      "message": "Cannot read properties of null (reading 'likelihood')"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":[1]}",
+      "message": "Risk matrix rating references an unknown axis value"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":[{\"likelihood\":\"likely\",\"impact\":\"major\"}]}",
+      "message": "Cannot read properties of undefined (reading 'trim')"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":[{\"likelihood\":\"likely\",\"impact\":\"other\",\"label\":\"x\",\"colour\":\"#000000\"}]}",
+      "message": "Risk matrix rating references an unknown axis value"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":[{\"likelihood\":\"likely\",\"impact\":\"major\",\"label\":5,\"colour\":\"#000000\"}]}",
+      "message": "rating.label.trim is not a function"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":[{\"likelihood\":\"likely\",\"impact\":\"major\",\"label\":\"High\",\"colour\":\"red\"}]}",
+      "message": "Risk ratings require a text label and six-digit colour"
+    },
+    {
+      "text": "{\"likelihood\":[{\"key\":\"likely\",\"label\":\"Likely\"}],\"impact\":[{\"key\":\"major\",\"label\":\"Major\"}],\"ratings\":[{\"likelihood\":\"likely\",\"impact\":\"major\",\"label\":\"High\",\"colour\":\"#DC2626\"}]}",
+      "message": null
+    }
+  ]
+}

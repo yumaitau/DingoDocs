@@ -1,0 +1,120 @@
+package findings
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"dingodocs/internal/storage"
+)
+
+// LocalStorage is a cited copy of src/lib/storage/local.ts used ONLY as a
+// fallback while d.Storage is nil.
+// TODO(integrations-ops): remove once integrationsops.Provide installs the
+// real storage providers (local/s3/azure).
+type LocalStorage struct{ Root string }
+
+var storageKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9/_.-]+$`)
+
+func (l LocalStorage) root() string {
+	abs, err := filepath.Abs(l.Root)
+	if err != nil {
+		return l.Root
+	}
+	return abs
+}
+
+func (l LocalStorage) pathFor(key string) (string, error) {
+	if key == "" || strings.HasPrefix(key, "/") || !storageKeyPattern.MatchString(key) {
+		return "", errors.New("Invalid storage key")
+	}
+	for _, s := range strings.Split(key, "/") {
+		if s == "" || s == "." || s == ".." {
+			return "", errors.New("Invalid storage key")
+		}
+	}
+	root := l.root()
+	p := filepath.Join(root, key)
+	if p != root && !strings.HasPrefix(p, root+string(filepath.Separator)) {
+		return "", errors.New("Storage key escapes configured root")
+	}
+	return p, nil
+}
+
+// Name implements storage.Provider.
+func (LocalStorage) Name() string { return "local" }
+
+// Put implements storage.Provider.
+func (l LocalStorage) Put(_ context.Context, in storage.PutInput) (storage.StoredObject, error) {
+	p, err := l.pathFor(in.Key)
+	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return storage.StoredObject{}, err
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	hash := sha256.New()
+	size, err := io.Copy(io.MultiWriter(f, hash), in.Body)
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err == nil && in.ExpectedSize >= 0 && in.ExpectedSize != size {
+		err = errors.New("Uploaded size does not match declared size")
+	}
+	if err != nil {
+		_ = os.Remove(p)
+		return storage.StoredObject{}, err
+	}
+	return storage.StoredObject{Key: in.Key, Size: size, SHA256: hex.EncodeToString(hash.Sum(nil)), MediaType: in.MediaType}, nil
+}
+
+// Get implements storage.Provider.
+func (l LocalStorage) Get(_ context.Context, key string) (io.ReadCloser, error) {
+	p, err := l.pathFor(key)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(p)
+}
+
+// Delete implements storage.Provider.
+func (l LocalStorage) Delete(_ context.Context, key string) error {
+	p, err := l.pathFor(key)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// Exists implements storage.Provider.
+func (l LocalStorage) Exists(_ context.Context, key string) (bool, error) {
+	p, err := l.pathFor(key)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(p)
+	return err == nil, nil
+}
+
+// HealthCheck implements storage.Provider.
+func (l LocalStorage) HealthCheck(context.Context) error {
+	if err := os.MkdirAll(l.root(), 0o700); err != nil {
+		return err
+	}
+	_, err := os.Stat(l.root())
+	return err
+}

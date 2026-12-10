@@ -1,0 +1,662 @@
+package findings
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
+	"dingodocs/internal/logx"
+	"dingodocs/internal/storage"
+)
+
+// Ports src/server/services/evidence.ts.
+
+// EvidenceScopeError mirrors EvidenceScopeError (not mapped by apiError:
+// the evidence download/preview routes turn it into
+// 404 {"error":"Evidence was not found"}; elsewhere it is a 500/action msg).
+func EvidenceScopeError(message string) *apperr.Error {
+	if message == "" {
+		message = "Evidence is not available in the active organisation"
+	}
+	e := apperr.Domain(message)
+	e.Name = "EvidenceScopeError"
+	return e
+}
+
+// IsEvidenceScopeError reports an EvidenceScopeError.
+func IsEvidenceScopeError(err error) bool {
+	e, ok := apperr.As(err)
+	return ok && e.Name == "EvidenceScopeError"
+}
+
+// DuplicateError mirrors EvidenceDuplicateError.
+type DuplicateError struct{ EvidenceID string }
+
+func (e *DuplicateError) Error() string { return "Duplicate evidence already exists: " + e.EvidenceID }
+
+// EvidenceActor is app.EvidenceActor.
+type EvidenceActor = app.EvidenceActor
+
+// UploadInput mirrors UploadEvidenceInput (Bytes instead of a stream).
+type UploadInput struct {
+	EngagementID      string
+	Filename          string
+	MediaType         string
+	Bytes             []byte
+	Classification    string
+	RestrictionReason string
+	RestrictedUserIDs []string
+	RetentionUntil    *time.Time
+	ReplaceEvidenceID string
+	AssetIDs          []string
+	AllowDuplicate    bool
+}
+
+// EvidenceService implements evidence behaviour and the app.Evidence port.
+type EvidenceService struct {
+	d *app.Deps
+	// Storage overrides d.Storage (tests).
+	Storage storage.Provider
+	// HTTPClient is used for the malware scanner (tests).
+	HTTPClient *http.Client
+	// scanHandler registers the evidence.scan job handler (register.go).
+	scanHandler *scanRegistration
+}
+
+// NewEvidenceService builds the service.
+func NewEvidenceService(d *app.Deps) *EvidenceService { return &EvidenceService{d: d} }
+
+func (s *EvidenceService) provider() (storage.Provider, error) {
+	if s.Storage != nil {
+		return s.Storage, nil
+	}
+	if s.d.Storage != nil {
+		return s.d.Storage, nil
+	}
+	// TODO(integrations-ops): d.Storage is installed by integrationsops.Provide;
+	// until then only the local provider works (same key layout and root).
+	if s.d.Config.GetDefault("STORAGE_PROVIDER", "local") == "local" {
+		return LocalStorage{Root: s.d.Config.GetDefault("LOCAL_STORAGE_ROOT", "./storage/data")}, nil
+	}
+	return nil, apperr.Domain("Evidence storage is not available")
+}
+
+func (s *EvidenceService) getenv(name string) string { return s.d.Config.Get(name) }
+
+func (s *EvidenceService) assertActorScope(a EvidenceActor, clientID, engagementID string) error {
+	if a.ClientIDs != nil && !slices.Contains(a.ClientIDs, clientID) {
+		return EvidenceScopeError("Evidence belongs to another client")
+	}
+	if a.EngagementIDs != nil && !slices.Contains(a.EngagementIDs, engagementID) {
+		return EvidenceScopeError("Evidence belongs to another engagement")
+	}
+	return nil
+}
+
+type uploadPrep struct {
+	clientID       string
+	retentionUntil *time.Time
+	parentID       *string
+	version        int
+}
+
+// UploadBytes mirrors uploadEvidenceWith with an in-memory body: two short
+// tenant transactions around the storage write; onStored runs inside the
+// second one. Callers must not hold a tenant scope. Other domains use the
+// port form UploadWith (port.go).
+func (s *EvidenceService) UploadBytes(ctx context.Context, a EvidenceActor, in UploadInput, onStored func(ctx context.Context, row Evidence) error) (Evidence, error) {
+	if in.Classification == "client_visible" && a.ServiceAccountID != "" {
+		return Evidence{}, apperr.PermissionDenied(string(authz.EvidenceViewRestricted), "service accounts cannot upload client-visible evidence")
+	}
+	if a.ClientIDs != nil {
+		if _, err := authz.RequirePortalEngagement(ctx, s.d.DB, a.OrganisationID, a.UserID, in.EngagementID, true); err != nil {
+			return Evidence{}, err
+		}
+	}
+	upload, err := ValidateUpload(s.getenv, int64(len(in.Bytes)), in.MediaType, in.Filename)
+	if err != nil {
+		return Evidence{}, apperr.Domain(err.Error())
+	}
+	if _, err := ValidateContentSignature(in.Bytes, in.MediaType); err != nil {
+		return Evidence{}, apperr.Domain(err.Error())
+	}
+	sum := sha256.Sum256(in.Bytes)
+	digest := hex.EncodeToString(sum[:])
+	if !db.IsUUID(in.EngagementID) {
+		return Evidence{}, EvidenceScopeError("")
+	}
+
+	var prep uploadPrep
+	err = s.d.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		var status string
+		var archived *time.Time
+		err := q.QueryRow(ctx, `select client_id, status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, in.EngagementID, a.OrganisationID).Scan(&prep.clientID, &status, &archived)
+		if db.IsNoRows(err) {
+			return EvidenceScopeError("")
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.assertActorScope(a, prep.clientID, in.EngagementID); err != nil {
+			return err
+		}
+		if archived != nil || status == "archived" || status == "cancelled" {
+			return apperr.EngagementReadOnly()
+		}
+		prep.retentionUntil = in.RetentionUntil
+		if prep.retentionUntil == nil {
+			var policy json.RawMessage
+			// readClientReportDefaults: a missing client was swallowed.
+			if err := q.QueryRow(ctx, `select retention_policy from clients where id = $1 and deleted_at is null limit 1`, prep.clientID).Scan(&policy); err == nil {
+				var p map[string]any
+				_ = json.Unmarshal(policy, &p)
+				if days, ok := p["evidenceDays"].(float64); ok && days > 0 {
+					t := time.Now().Add(time.Duration(days * float64(24*time.Hour)))
+					prep.retentionUntil = &t
+				}
+			}
+		}
+		if in.Classification == "client_visible" && a.ClientIDs == nil && !a.CanViewRestricted {
+			return EvidenceScopeError("Client-visible evidence requires restricted-evidence permission")
+		}
+		var duplicate string
+		err = q.QueryRow(ctx, `select id from evidence where organisation_id = $1 and engagement_id = $2 and sha256 = $3
+and deleted_at is null limit 1`, a.OrganisationID, in.EngagementID, digest).Scan(&duplicate)
+		if err != nil && !db.IsNoRows(err) {
+			return err
+		}
+		if duplicate != "" && !in.AllowDuplicate && in.ReplaceEvidenceID == "" {
+			return &DuplicateError{EvidenceID: duplicate}
+		}
+		prep.version = 1
+		if in.ReplaceEvidenceID != "" {
+			var parentID, parentParent *string
+			var parentVersion int
+			var id string
+			err := q.QueryRow(ctx, `select id, parent_id, version from evidence where id = $1 and organisation_id = $2
+and engagement_id = $3 and deleted_at is null limit 1`, in.ReplaceEvidenceID, a.OrganisationID, in.EngagementID).Scan(&id, &parentParent, &parentVersion)
+			if db.IsNoRows(err) {
+				return EvidenceScopeError("")
+			}
+			if err != nil {
+				return err
+			}
+			parentID = &id
+			if parentParent != nil {
+				parentID = parentParent
+			}
+			prep.parentID = parentID
+			var latest int
+			if err := q.QueryRow(ctx, `select coalesce(max(version), 0) from evidence where organisation_id = $1 and parent_id = $2
+and deleted_at is null`, a.OrganisationID, *parentID).Scan(&latest); err != nil {
+				return err
+			}
+			prep.version = max(parentVersion, latest) + 1
+		}
+		return nil
+	})
+	if err != nil {
+		return Evidence{}, err
+	}
+
+	provider, err := s.provider()
+	if err != nil {
+		return Evidence{}, err
+	}
+	scannerConfigured := s.getenv("MALWARE_SCAN_URL") != ""
+	if scannerConfigured && s.scanHandler != nil && !s.scanHandler.ensure() {
+		logx.Warn("evidence.scan_handler_unavailable", map[string]any{"organisationId": a.OrganisationID})
+	}
+	key := a.OrganisationID + "/" + prep.clientID + "/" + in.EngagementID + "/" + upload.StorageKey
+	stored, err := provider.Put(ctx, storage.PutInput{Key: key, Body: bytes.NewReader(in.Bytes), MediaType: in.MediaType, ExpectedSize: int64(len(in.Bytes))})
+	if err != nil {
+		return Evidence{}, err
+	}
+	var row Evidence
+	err = s.d.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		restrictions, _ := json.Marshal(restrictionsJSON(in.RestrictionReason, in.RestrictedUserIDs))
+		encryption, _ := json.Marshal(stored.EncryptionMetadata)
+		if stored.EncryptionMetadata == nil {
+			encryption = []byte("{}")
+		}
+		scanStatus, scanResult := "pending", []byte("{}")
+		if !scannerConfigured {
+			scanStatus = "unavailable"
+			scanResult, _ = json.Marshal(map[string]string{"engine": "not-configured", "scannedAt": db.JSTime(time.Now())})
+		}
+		var uploadedBy any
+		if a.UserID != "" {
+			uploadedBy = a.UserID
+		}
+		var err error
+		row, err = scanEvidence(q.QueryRow(ctx, `insert into evidence
+(organisation_id, client_id, engagement_id, parent_id, original_filename, storage_provider, storage_key, media_type,
+ size_bytes, sha256, uploaded_by, classification, restrictions, retention_until, encryption_metadata, version,
+ malware_scan_status, malware_scan_result)
+values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text::evidence_classification,$13,$14,$15,$16,$17,$18)
+returning `+evidenceColumns(""),
+			a.OrganisationID, prep.clientID, in.EngagementID, prep.parentID, upload.SafeName, provider.Name(), stored.Key,
+			strings.ToLower(in.MediaType), stored.Size, stored.SHA256, uploadedBy, in.Classification, restrictions,
+			prep.retentionUntil, encryption, prep.version, scanStatus, scanResult))
+		if err != nil {
+			return err
+		}
+		if len(in.AssetIDs) > 0 {
+			ids := uniqueStrings(in.AssetIDs)
+			if !allUUIDs(ids) {
+				return EvidenceScopeError("One or more linked assets are unavailable")
+			}
+			rows, err := q.Query(ctx, `select id from assets where organisation_id = $1 and engagement_id = $2
+and id = any($3::uuid[]) and deleted_at is null`, a.OrganisationID, in.EngagementID, ids)
+			if err != nil {
+				return err
+			}
+			var valid []string
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return err
+				}
+				valid = append(valid, id)
+			}
+			rows.Close()
+			if len(valid) != len(ids) {
+				return EvidenceScopeError("One or more linked assets are unavailable")
+			}
+			for _, id := range valid {
+				if _, err := q.Exec(ctx, `insert into asset_evidence (organisation_id, asset_id, evidence_id) values ($1,$2,$3)`,
+					a.OrganisationID, id, row.ID); err != nil {
+					return err
+				}
+			}
+		}
+		payload, _ := json.Marshal(map[string]string{"evidenceId": row.ID})
+		if _, err := q.Exec(ctx, `insert into background_jobs (organisation_id, type, payload, idempotency_key)
+values ($1, 'evidence.scan', $2, $3)`, a.OrganisationID, payload, "evidence.scan:"+row.ID); err != nil {
+			return err
+		}
+		metadata, _ := json.Marshal(map[string]any{"engagementId": in.EngagementID, "classification": in.Classification,
+			"sha256": stored.SHA256, "version": prep.version})
+		if _, err := q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
+values ($1,$2,'evidence.uploaded','evidence',$3,$4)`, a.OrganisationID, uploadedBy, row.ID, metadata); err != nil {
+			return err
+		}
+		if onStored != nil {
+			return onStored(ctx, row)
+		}
+		return nil
+	})
+	if err != nil {
+		cleanup := context.WithoutCancel(ctx)
+		if d, ok := provider.(storage.Destroyer); ok {
+			_ = d.Destroy(cleanup, stored.Key)
+		} else {
+			_ = provider.Delete(cleanup, stored.Key)
+		}
+		return Evidence{}, err
+	}
+	return row, nil
+}
+
+// restrictionsJSON mirrors {reason, userIds} where undefined keys vanish.
+func restrictionsJSON(reason string, userIDs []string) map[string]any {
+	out := map[string]any{}
+	if reason != "" {
+		out["reason"] = reason
+	}
+	if userIDs != nil {
+		out["userIds"] = userIDs
+	}
+	return out
+}
+
+// GetForAccess mirrors getEvidenceForAccess (uses Q(ctx)).
+func (s *EvidenceService) GetForAccess(ctx context.Context, a EvidenceActor, evidenceID string) (Evidence, error) {
+	if !db.IsUUID(evidenceID) {
+		return Evidence{}, EvidenceScopeError("")
+	}
+	row, err := scanEvidence(s.d.DB.Q(ctx).QueryRow(ctx, `select `+evidenceColumns("")+` from evidence
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, evidenceID, a.OrganisationID))
+	if db.IsNoRows(err) {
+		return row, EvidenceScopeError("")
+	}
+	if err != nil {
+		return row, err
+	}
+	if err := s.assertActorScope(a, row.ClientID, row.EngagementID); err != nil {
+		return row, err
+	}
+	if a.ClientIDs != nil && row.Classification != "client_visible" {
+		return row, EvidenceScopeError("Evidence is not client visible")
+	}
+	if row.Classification == "restricted" && !a.CanViewRestricted {
+		return row, EvidenceScopeError("Restricted evidence permission is required")
+	}
+	named := row.restrictionSet().UserIDs
+	if len(named) > 0 && !slices.Contains(named, a.UserID) && (row.UploadedBy == nil || *row.UploadedBy != a.UserID) {
+		return row, EvidenceScopeError("Evidence is restricted to named users")
+	}
+	if row.QuarantinedAt != nil || row.MalwareScanStatus == "infected" {
+		return row, EvidenceScopeError("Evidence is quarantined")
+	}
+	if row.MalwareScanStatus == "pending" {
+		return row, EvidenceScopeError("Evidence is awaiting a malware scan")
+	}
+	return row, nil
+}
+
+// AccessCondition mirrors evidenceAccessCondition for alias (app.Evidence).
+func (s *EvidenceService) AccessCondition(v app.EvidenceViewer, alias string, args app.ArgAdder) string {
+	return AccessConditionSQL(v, alias, args)
+}
+
+// AccessConditionSQL is the pure form of evidenceAccessCondition.
+func AccessConditionSQL(v app.EvidenceViewer, alias string, args app.ArgAdder) string {
+	p := alias + "."
+	named := p + "restrictions->'userIds'"
+	count := "(case when jsonb_typeof(" + named + ") = 'array' then jsonb_array_length(" + named + ") else 0 end)"
+	parts := []string{
+		p + "deleted_at is null",
+		p + "quarantined_at is null",
+		p + "malware_scan_status not in ('infected', 'pending')",
+	}
+	if v.ClientVisibleOnly {
+		parts = append(parts, p+"classification = 'client_visible'")
+	}
+	if !v.CanViewRestricted {
+		parts = append(parts, p+"classification <> 'restricted'")
+	}
+	if v.UserID != "" {
+		user := args.Add(v.UserID)
+		parts = append(parts, "("+count+" = 0 or "+named+" ? "+user+"::text or "+p+"uploaded_by::text = "+user+"::text)")
+	} else {
+		parts = append(parts, count+" = 0")
+	}
+	return "(" + strings.Join(parts, " and ") + ")"
+}
+
+// ScopedActor mirrors scopedEvidenceActor (app.Evidence; uses Q(ctx)).
+func (s *EvidenceService) ScopedActor(ctx context.Context, organisationID, userID string, roles []authz.Role) (EvidenceActor, error) {
+	a := EvidenceActor{OrganisationID: organisationID, UserID: userID}
+	internal, orgWide := false, false
+	for _, r := range roles {
+		if authz.HasPermission(r, authz.EvidenceViewRestricted) {
+			a.CanViewRestricted = true
+		}
+		if r != authz.ClientAdministrator && r != authz.ClientUser {
+			internal = true
+		}
+		if authz.IsOrganisationWideRole(string(r)) {
+			orgWide = true
+		}
+	}
+	q := s.d.DB.Q(ctx)
+	if internal {
+		if !orgWide {
+			rows, err := q.Query(ctx, `select engagement_id from engagement_members where organisation_id = $1 and user_id = $2
+and deleted_at is null`, organisationID, userID)
+			if err != nil {
+				return a, err
+			}
+			a.EngagementIDs = []string{}
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return a, err
+				}
+				a.EngagementIDs = append(a.EngagementIDs, id)
+			}
+			rows.Close()
+		}
+		return a, nil
+	}
+	rows, err := q.Query(ctx, authz.PortalEngagementSQL, organisationID, userID)
+	if err != nil {
+		return a, err
+	}
+	defer rows.Close()
+	a.ClientIDs, a.EngagementIDs = []string{}, []string{}
+	for rows.Next() {
+		g, err := authz.ScanPortalGrant(rows)
+		if err != nil {
+			return a, err
+		}
+		if !slices.Contains(a.ClientIDs, g.ClientID) {
+			a.ClientIDs = append(a.ClientIDs, g.ClientID)
+		}
+		a.EngagementIDs = append(a.EngagementIDs, g.ID)
+	}
+	return a, rows.Err()
+}
+
+// Locator mirrors getEvidenceLocator.
+func (s *EvidenceService) Locator(ctx context.Context, org, evidenceID string) (string, error) {
+	var engagementID string
+	err := s.d.DB.Q(ctx).QueryRow(ctx, `select engagement_id from evidence where id = $1 and organisation_id = $2
+and deleted_at is null limit 1`, evidenceID, org).Scan(&engagementID)
+	if db.IsNoRows(err) {
+		return "", EvidenceScopeError("")
+	}
+	return engagementID, err
+}
+
+// AuditDownload mirrors auditEvidenceDownload.
+func (s *EvidenceService) AuditDownload(ctx context.Context, a EvidenceActor, row Evidence, action string) error {
+	metadata, _ := json.Marshal(map[string]any{"engagementId": row.EngagementID, "classification": row.Classification, "version": row.Version})
+	_, err := s.d.DB.Q(ctx).Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
+values ($1,$2,$3,'evidence',$4,$5)`, a.OrganisationID, a.UserID, action, row.ID, metadata)
+	return err
+}
+
+// ListEngagement mirrors listEngagementEvidence.
+func (s *EvidenceService) ListEngagement(ctx context.Context, a EvidenceActor, engagementID string) ([]Evidence, error) {
+	var args db.Args
+	where := []string{"organisation_id = " + args.Add(a.OrganisationID), "engagement_id = " + args.Add(engagementID), "deleted_at is null"}
+	if !a.CanViewRestricted {
+		u := args.Add(a.UserID)
+		where = append(where, "classification <> 'restricted' or uploaded_by::text = "+u+"::text or coalesce(restrictions->'userIds','[]'::jsonb) ? "+u+"::text")
+	}
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+evidenceColumns("")+` from evidence where `+db.And(where...)+` order by created_at desc`, args.Values()...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Evidence{}
+	for rows.Next() {
+		e, err := scanEvidence(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// Read returns the stored bytes for a row.
+func (s *EvidenceService) Read(ctx context.Context, key string) ([]byte, error) {
+	provider, err := s.provider()
+	if err != nil {
+		return nil, err
+	}
+	rc, err := provider.Get(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(rc)
+}
+
+// CreateAnnotation mirrors createEvidenceAnnotation. Callers must not hold
+// a tenant scope (the upload opens its own).
+func (s *EvidenceService) CreateAnnotation(ctx context.Context, a EvidenceActor, evidenceID, engagementID string, ops []AnnotationOperation) (Evidence, error) {
+	if len(ops) == 0 {
+		return Evidence{}, apperr.Domain("At least one annotation is required")
+	}
+	var source Evidence
+	err := s.d.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
+		var err error
+		source, err = s.GetForAccess(ctx, a, evidenceID)
+		if err != nil {
+			return err
+		}
+		if a.ClientIDs != nil {
+			_, err = authz.RequirePortalEngagement(ctx, s.d.DB, a.OrganisationID, a.UserID, source.EngagementID, true)
+		}
+		return err
+	})
+	if err != nil {
+		return Evidence{}, err
+	}
+	if engagementID != "" && source.EngagementID != engagementID {
+		return Evidence{}, EvidenceScopeError("Evidence belongs to another engagement")
+	}
+	if !strings.HasPrefix(source.MediaType, "image/") {
+		return Evidence{}, apperr.Domain("Only image evidence can be annotated")
+	}
+	raw, err := s.Read(ctx, source.StorageKey)
+	if err != nil {
+		return Evidence{}, err
+	}
+	output, err := ApplyAnnotationOperations(raw, ops)
+	if err != nil {
+		return Evidence{}, apperr.Domain(err.Error())
+	}
+	r := source.restrictionSet()
+	var retention *time.Time
+	if source.RetentionUntil != nil {
+		t := source.RetentionUntil.Time
+		retention = &t
+	}
+	base := source.OriginalFilename
+	if i := strings.LastIndex(base, "."); i >= 0 && !strings.Contains(base[i:], "/") && i < len(base)-1 {
+		base = base[:i]
+	}
+	derived, err := s.UploadBytes(ctx, a, UploadInput{
+		EngagementID: source.EngagementID, Filename: base + "-annotated.png", MediaType: "image/png", Bytes: output,
+		Classification: source.Classification, RestrictionReason: r.Reason, RestrictedUserIDs: r.UserIDs,
+		RetentionUntil: retention, ReplaceEvidenceID: source.ID, AllowDuplicate: true,
+	}, nil)
+	if err != nil {
+		return Evidence{}, err
+	}
+	err = s.d.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		data, _ := json.Marshal(map[string]any{"operations": ops})
+		if _, err := q.Exec(ctx, `insert into evidence_annotations (organisation_id, source_evidence_id, output_evidence_id, author_id, annotation_data)
+values ($1,$2,$3,$4,$5)`, a.OrganisationID, source.ID, derived.ID, a.UserID, data); err != nil {
+			return err
+		}
+		types := make([]string, len(ops))
+		for i, op := range ops {
+			types[i] = op.Type
+		}
+		metadata, _ := json.Marshal(map[string]any{"sourceEvidenceId": source.ID, "operationTypes": types})
+		_, err := q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
+values ($1,$2,'evidence.annotation.created','evidence',$3,$4)`, a.OrganisationID, a.UserID, derived.ID, metadata)
+		return err
+	})
+	return derived, err
+}
+
+// ScanJob mirrors scanEvidenceJob. System path: the job runs without a
+// request principal (TS used the owner pool too).
+func (s *EvidenceService) ScanJob(ctx context.Context, evidenceID string) error {
+	q := s.d.DB.System()
+	row, err := scanEvidence(q.QueryRow(ctx, `select `+evidenceColumns("")+` from evidence where id = $1 limit 1`, evidenceID))
+	if db.IsNoRows(err) || (err == nil && row.DeletedAt != nil) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	endpoint := s.getenv("MALWARE_SCAN_URL")
+	now := db.JSTime(time.Now())
+	if endpoint == "" {
+		result, _ := json.Marshal(map[string]string{"engine": "not-configured", "scannedAt": now})
+		_, err := q.Exec(ctx, `update evidence set malware_scan_status = 'unavailable', malware_scan_result = $1 where id = $2`, result, evidenceID)
+		return err
+	}
+	content, err := s.Read(ctx, row.StorageKey)
+	if err != nil {
+		return err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(content))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-Content-Sha256", row.SHA256)
+	client := s.HTTPClient
+	if client == nil {
+		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("redirect refused") }}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("Malware scanner returned %d", resp.StatusCode)
+	}
+	var result struct {
+		Clean     bool    `json:"clean"`
+		Engine    *string `json:"engine"`
+		Signature *string `json:"signature"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return err
+	}
+	return s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
+		tx := s.d.DB.Q(ctx)
+		status := "clean"
+		var quarantined any
+		if !result.Clean {
+			status, quarantined = "infected", time.Now()
+		}
+		scan := map[string]any{"scannedAt": db.JSTime(time.Now())}
+		if result.Engine != nil {
+			scan["engine"] = *result.Engine
+		}
+		if result.Signature != nil {
+			scan["signature"] = *result.Signature
+		}
+		scanJSON, _ := json.Marshal(scan)
+		if _, err := tx.Exec(ctx, `update evidence set malware_scan_status = $1, malware_scan_result = $2, quarantined_at = $3 where id = $4`,
+			status, scanJSON, quarantined, evidenceID); err != nil {
+			return err
+		}
+		if result.Clean {
+			return nil
+		}
+		meta := map[string]any{}
+		if result.Engine != nil {
+			meta["engine"] = *result.Engine
+		}
+		if result.Signature != nil {
+			meta["signature"] = *result.Signature
+		}
+		metaJSON, _ := json.Marshal(meta)
+		_, err := tx.Exec(ctx, `insert into audit_events (organisation_id, action, target_type, target_id, metadata)
+values ($1,'evidence.quarantined','evidence',$2,$3)`, row.OrganisationID, row.ID, metaJSON)
+		return err
+	})
+}
