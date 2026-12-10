@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -11,24 +12,20 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"dingodocs/internal/audit"
+	"dingodocs/internal/app"
 	"dingodocs/internal/auth/session"
-	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
 )
 
 // Better Auth (1.7.25 / better-call 1.4.5) wire compatibility for the
 // federation endpoints: error bodies, redirects, cookies, client IP, the
 // in-memory rate limiter, the origin check and the global revoked-session
-// guard. auth-core ports the same pieces for its own endpoints; the
-// behaviour is per path, so the two copies never interact.
-// TODO(auth-core): dedupe with authcore at integration.
+// guard. The limiter, guard, session/user hooks and origin matcher are
+// auth-core's, reached through app.AuthSessions.
 
 // baError is APIError.from(status, {code, message}): body {message, code}.
 type baError struct {
@@ -131,74 +128,9 @@ func normalizeIP(ip net.IP) string {
 }
 
 // ---------------------------------------------------------------------------
-// Rate limiter: memory storage keyed "<ip>|<path>" (createRateLimitKey).
-
-type rateEntry struct {
-	count       int
-	lastRequest int64
-	expiresAt   int64
-}
-
-type rateLimiter struct {
-	mu    sync.Mutex
-	store map[string]rateEntry
-	now   func() time.Time
-}
-
-func newRateLimiter() *rateLimiter {
-	return &rateLimiter{store: map[string]rateEntry{}, now: time.Now}
-}
-
-// ruleFor resolves the window/max for a Better Auth path (after basePath):
-// defaults 30/60 (auth.ts), special rules, plugin rules (/sso/* 60/60),
-// then customRules (/sign-in/* 30/60).
-func ruleFor(path string) (window, max int) {
-	window, max = 60, 30
-	if strings.HasPrefix(path, "/sign-in") || strings.HasPrefix(path, "/sign-up") || strings.HasPrefix(path, "/change-password") || strings.HasPrefix(path, "/change-email") {
-		window, max = 10, 3
-	}
-	if strings.HasPrefix(path, "/sso/") {
-		window, max = 60, 60
-	}
-	if matched, _ := regexp.MatchString(`^/sign-in/[^/]*$`, path); matched {
-		window, max = 60, 30
-	}
-	return
-}
-
-// consume returns retryAfter seconds when the request is refused.
-func (l *rateLimiter) consume(ip, path string) (bool, int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now().UnixMilli()
-	for k, e := range l.store {
-		if now >= e.expiresAt {
-			delete(l.store, k)
-		}
-	}
-	if ip == "" {
-		ip = "no-trusted-ip"
-	}
-	key := ip + "|" + path
-	window, max := ruleFor(path)
-	windowMs := int64(window) * 1000
-	e, ok := l.store[key]
-	switch {
-	case !ok:
-		e = rateEntry{count: 1, lastRequest: now}
-	case now-e.lastRequest >= windowMs:
-		e.count, e.lastRequest = 1, now
-	case e.count >= max:
-		retry := int((e.lastRequest + windowMs - now + 999) / 1000)
-		return false, retry
-	default:
-		e.count++
-		e.lastRequest = now
-	}
-	e.expiresAt = now + windowMs
-	l.store[key] = e
-	return true, 0
-}
+// Rate limiting, the revoked-session guard, session/user creation hooks and
+// the trusted-origin matcher are auth-core's (app.AuthSessions), so every
+// /api/auth/* endpoint shares one limiter and one hook order.
 
 func writeRateLimited(w http.ResponseWriter, retryAfter int) {
 	if retryAfter < 1 {
@@ -214,48 +146,17 @@ func writeRateLimited(w http.ResponseWriter, retryAfter int) {
 // Trusted origins and the origin check (origin-check.mjs).
 
 type originPolicy struct {
-	trusted  []string
-	skipAll  bool // NODE_ENV=test: Better Auth skips origin checks
-	basePath string
+	// trusted is ctx.context.isTrustedOrigin (auth-core's matcher, wildcard
+	// trustedOrigins patterns included).
+	trusted func(url string, allowRelative bool) bool
+	skipAll bool // NODE_ENV=test: Better Auth skips origin checks
 }
 
 func (o *originPolicy) isTrusted(raw string, allowRelative bool) bool {
-	if strings.HasPrefix(raw, "/") {
-		return allowRelative && isSafeRelativeURL(raw)
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if o.trusted == nil {
 		return false
 	}
-	origin := strings.ToLower(u.Scheme + "://" + u.Host)
-	for _, t := range o.trusted {
-		if strings.EqualFold(strings.TrimRight(t, "/"), origin) {
-			return true
-		}
-	}
-	return false
-}
-
-var encodedSeparator = regexp.MustCompile(`%2[fF]|%5[cC]`)
-
-func isSafeRelativeURL(v string) bool {
-	if !strings.HasPrefix(v, "/") || strings.HasPrefix(v, "//") || strings.Contains(v, `\`) {
-		return false
-	}
-	for _, c := range v {
-		if c < 0x20 || (c >= 0x7f && c <= 0x9f) {
-			return false
-		}
-	}
-	path := v
-	if i := strings.IndexAny(v, "?#"); i >= 0 {
-		path = v[:i]
-	}
-	if encodedSeparator.MatchString(path) {
-		return false
-	}
-	_, err := url.Parse(v)
-	return err == nil
+	return o.trusted(raw, allowRelative)
 }
 
 // validateOrigin mirrors validateOrigin(ctx, forceValidate).
@@ -350,109 +251,43 @@ func (c cookieJar) setSessionCookie(w http.ResponseWriter, r *http.Request, toke
 }
 
 // ---------------------------------------------------------------------------
-// Revoked-session guard (createRevokedSessionGuard): endpoints outside the
-// allow-list refuse a session token any membership revoked.
-
-func revokedPathAllowed(path string) bool {
-	switch path {
-	case "/oauth-proxy-callback":
-		return true
-	}
-	for _, p := range []string{"/sign-in/", "/sign-up/", "/callback/", "/reset-password", "/sso/"} {
-		if strings.HasPrefix(path, p) {
-			return true
-		}
-	}
-	return false
-}
-
-func revokedSessionGuard(ctx context.Context, d *db.DB, jar cookieJar, r *http.Request, path string) (*baError, error) {
-	if revokedPathAllowed(path) {
-		return nil, nil
-	}
-	token, ok := session.ReadSignedToken(r, jar.names, jar.secret)
-	if !ok {
-		return nil, nil
-	}
-	var id string
-	// sessions/organisation_members have no RLS (system path).
-	err := d.System().QueryRow(ctx, `select m.id from sessions s join organisation_members m on m.user_id = s.user_id
-where s.token = $1 and m.sessions_revoked_at >= s.created_at limit 1`, token).Scan(&id)
-	if db.IsNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return errSessionRevoked, nil
-}
-
-// ---------------------------------------------------------------------------
-// Session creation with the DingoDocs database hooks
-// (src/lib/auth/auth.ts databaseHooks.session.create + admin plugin).
-// TODO(auth-core): replace with auth-core's session-creation helper once
-// ARCHITECTURE.md exposes one; keep the hook order identical.
-
-type sessionCreator struct {
-	DB        *db.DB
-	Sessions  *session.Store
-	Audit     *audit.Logger
-	NodeEnv   string
-	AppOrigin string
-	Now       func() time.Time
-	// TrustsIdpMFA decides the SAML ACS exception of the second-factor guard.
-	TrustsIdpMFA func(ctx context.Context) (bool, error)
-}
+// Session and user creation via auth-core's hooks (app.AuthSessions):
+// admin ban check, second-factor guard (SAML ACS IdP-MFA exception), insert,
+// authentication.session.created audit; SIGN_UP_MODE + invitation header.
 
 // errSecondFactorRedirect is the guard's ctx.redirect(sign-in?error=...).
 type errSecondFactorRedirect struct{ Location string }
 
 func (e *errSecondFactorRedirect) Error() string { return "second factor required" }
 
-// create runs: admin ban check, second-factor guard for `path`, insert,
-// authentication.session.created audit.
-func (s *sessionCreator) create(ctx context.Context, r *http.Request, userID, path string) (*session.Session, error) {
-	now := time.Now()
-	if s.Now != nil {
-		now = s.Now()
+// fromHookError maps an *app.AuthHookError onto this package's error types.
+func fromHookError(err error) error {
+	var he *app.AuthHookError
+	if !errors.As(err, &he) {
+		return err
 	}
-	var banned, twoFactor bool
-	var banExpires *time.Time
-	err := s.DB.System().QueryRow(ctx, `select banned, ban_expires, two_factor_enabled from users where id = $1`, userID).Scan(&banned, &banExpires, &twoFactor)
-	if err != nil && !db.IsNoRows(err) {
-		return nil, err
+	if he.Location != "" {
+		return &errSecondFactorRedirect{Location: he.Location}
 	}
-	// Better Auth runs plugin hooks after the user's own hook: the
-	// second-factor guard (auth.ts) first, then the admin ban check.
-	if twoFactor {
-		allowed := false
-		if path == SAMLACSPath && s.TrustsIdpMFA != nil {
-			if allowed, err = s.TrustsIdpMFA(ctx); err != nil {
-				return nil, err
-			}
-		}
-		if !allowed {
-			return nil, &errSecondFactorRedirect{Location: s.AppOrigin + "/sign-in?error=" + SecondFactorRequiredError}
-		}
+	return &baError{Status: he.Status, Code: he.Code, Message: he.Message}
+}
+
+func (h *handler) authSessions() (app.AuthSessions, error) {
+	if p := h.deps.Services.AuthSessions(); p != nil {
+		return p, nil
 	}
-	if banned {
-		if banExpires != nil && banExpires.Before(now) {
-			if _, err := s.DB.System().Exec(ctx, `update users set banned = false, ban_reason = null, ban_expires = null, updated_at = $2 where id = $1`, userID, now); err != nil {
-				return nil, err
-			}
-		} else {
-			return nil, &baError{Status: 403, Code: "BANNED_USER", Message: "You have been banned from this application. Please contact support if you believe this is an error."}
-		}
-	}
-	sess, err := s.Sessions.Create(ctx, userID, clientIP(r, s.NodeEnv), r.UserAgent(), false)
+	return nil, errors.New("auth-core AuthSessions port is not available")
+}
+
+// createSession runs auth-core's session.create hooks around the insert.
+func (h *handler) createSession(ctx context.Context, r *http.Request, userID, path string, trusts func(context.Context) (bool, error)) (*session.Session, error) {
+	p, err := h.authSessions()
 	if err != nil {
 		return nil, err
 	}
-	err = s.Audit.RecordAuthentication(db.WithoutScope(ctx), audit.RequestMeta{
-		IPAddress: deref(sess.IPAddress), UserAgent: deref(sess.UserAgent), RequestID: r.Header.Get("X-Request-Id"),
-	}, userID, audit.Event{ActorID: userID, Action: "authentication.session.created", TargetType: "session", TargetID: sess.ID})
+	sess, err := p.CreateSession(ctx, r, app.AuthSessionCreate{UserID: userID, Path: path, TrustsIdPMFA: trusts})
 	if err != nil {
-		return nil, err
+		return nil, fromHookError(err)
 	}
 	return sess, nil
 }
@@ -464,62 +299,22 @@ func deref(s *string) string {
 	return *s
 }
 
-// ---------------------------------------------------------------------------
-// User creation (internalAdapter.createUser with databaseHooks.user.create:
-// the SIGN_UP_MODE guard, role "user"). The SAML ACS is exempt from the
-// sign-up mode.
-
-const invitationTokenHeader = "x-dingodocs-invitation"
-
-type userCreator struct {
-	DB         *db.DB
-	SignUpMode func() (string, error)
-}
-
-func hashInvitationToken(token string) string { return HashScimToken(token) }
-
-func (u *userCreator) create(ctx context.Context, r *http.Request, path, email, name string, emailVerified bool, image string) (string, error) {
+// createUser mirrors internalAdapter.createUser with
+// databaseHooks.user.create (auth-core's SIGN_UP_MODE guard; the SAML ACS
+// is exempt) and role "user".
+func (h *handler) createUser(ctx context.Context, r *http.Request, path, email, name string, emailVerified bool, image string) (string, error) {
 	email = strings.ToLower(email)
-	if path != SAMLACSPath {
-		mode, err := u.SignUpMode()
-		if err != nil {
-			return "", err
-		}
-		if mode != "open" {
-			allowed := false
-			if mode == "invite" {
-				if token := strings.TrimSpace(r.Header.Get(invitationTokenHeader)); token != "" {
-					var id string
-					err := u.DB.System().QueryRow(ctx, `select id from organisation_invitations where email = $1 and token_hash = $2
-and accepted_at is null and revoked_at is null and expires_at > now() limit 1`, strings.ToLower(strings.TrimSpace(email)), hashInvitationToken(token)).Scan(&id)
-					if err != nil && !db.IsNoRows(err) {
-						return "", err
-					}
-					allowed = id != ""
-				}
-			}
-			if !allowed {
-				return "", &baError{Status: 403, Code: "SIGN_UP_DISABLED", Message: "Self-service sign-up is disabled. Ask an administrator for an invitation."}
-			}
-		}
+	p, err := h.authSessions()
+	if err != nil {
+		return "", err
+	}
+	if err := p.CheckSignUp(ctx, r, path, email); err != nil {
+		return "", fromHookError(err)
 	}
 	var id string
-	err := u.DB.Q(ctx).QueryRow(ctx, `insert into users (name, email, email_verified, image, role) values ($1, $2, $3, $4, 'user') returning id`,
+	err = h.db.Q(ctx).QueryRow(ctx, `insert into users (name, email, email_verified, image, role) values ($1, $2, $3, $4, 'user') returning id`,
 		name, email, emailVerified, nullable(image)).Scan(&id)
 	return id, err
-}
-
-// signUpMode mirrors signUpMode(env).
-func signUpModeFrom(value string) (string, error) {
-	v := strings.ToLower(strings.TrimSpace(value))
-	if v == "" {
-		v = "open"
-	}
-	switch v {
-	case "open", "invite", "closed":
-		return v, nil
-	}
-	return "", fmt.Errorf("SIGN_UP_MODE must be open, invite or closed")
 }
 
 // decodeBody reads a JSON or form body into fields (better-call getBody).

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/app/authcore"
 	"dingodocs/internal/audit"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
@@ -71,7 +72,13 @@ func newTestEnv(t *testing.T, extra map[string]string) *testEnv {
 	root := chi.NewRouter()
 	root.Use(httpx.RequestIDMiddleware)
 	root.Use(authz.CacheMiddleware)
-	if err := Register(app.Router{Root: root, App: root.With(httpx.SameOrigin(append([]string{cfg.AuthOrigin()}, cfg.TrustedOrigins...)))}, deps); err != nil {
+	router := app.Router{Root: root, App: root.With(httpx.SameOrigin(append([]string{cfg.AuthOrigin()}, cfg.TrustedOrigins...)))}
+	// Same order as internal/server/domains.go: federation first, then
+	// auth-core, which installs the AuthSessions port federation uses.
+	if err := Register(router, deps); err != nil {
+		t.Fatal(err)
+	}
+	if err := authcore.Register(router, deps); err != nil {
 		t.Fatal(err)
 	}
 	var h http.Handler = root

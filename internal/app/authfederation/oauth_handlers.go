@@ -389,7 +389,7 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, acco
 			return &oauthResult{errCode: "signup disabled"}, nil
 		}
 		err := h.db.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
-			id, err := h.users.create(ctx, r, path, email, user.Name, user.EmailVerified, user.Image)
+			id, err := h.createUser(ctx, r, path, email, user.Name, user.EmailVerified, user.Image)
 			if err != nil {
 				return err
 			}
@@ -408,12 +408,14 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, acco
 			return &oauthResult{errCode: "unable to create user"}, nil
 		}
 		if !user.EmailVerified {
-			// emailVerification.sendOnSignUp: auth-core owns verify-email.
-			// TODO(auth-core): send the verify-email link through its helper.
-			logx.Info("oauth.verification_email_pending", map[string]any{"userId": userID})
+			// emailVerification.sendOnSignUp (dispatchVerificationEmail):
+			// auth-core signs the verify-email JWT and sends the message.
+			if p, err := h.authSessions(); err == nil {
+				p.SendVerificationEmail(ctx, r, userID, email, callbackURL)
+			}
 		}
 	}
-	sess, err := h.sessionCreator(nil).create(ctx, r, userID, path)
+	sess, err := h.createSession(ctx, r, userID, path, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -11,7 +10,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -19,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
@@ -591,6 +590,17 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 
 // ---- SCIM token + domains (scim.ts / domain-verification.ts) ----
 
+// SCIM token and domain actions (createScimTokenAction,
+// add/verify/removeScimDomainAction). The services are auth-federation's
+// (scim.ts, domain-verification.ts), reached through app.ScimAdmin.
+
+func (h *handler) scimAdmin() (app.ScimAdmin, error) {
+	if p := h.d.Services.ScimAdmin(); p != nil {
+		return p, nil
+	}
+	return nil, apperr.Domain("SCIM service is not available")
+}
+
 func (h *handler) createSCIMToken(w http.ResponseWriter, r *http.Request) {
 	state := func() stateResult {
 		const fallback = "Could not create SCIM token"
@@ -598,24 +608,11 @@ func (h *handler) createSCIMToken(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
 		}
-		raw := make([]byte, 32)
-		if _, err := rand.Read(raw); err != nil {
-			return stateResult{Error: fallback}
+		p, err := h.scimAdmin()
+		if err != nil {
+			return stateResult{Error: userFacing(err, fallback)}
 		}
-		plaintext := "scim_" + base64.RawURLEncoding.EncodeToString(raw)
-		sum := sha256.Sum256([]byte(plaintext))
-		// scim_tokens / audit_events: no RLS (owner path like the TS).
-		err = h.d.DB.Tx(db.WithoutScope(r.Context()), func(ctx context.Context) error {
-			q := h.d.DB.Q(ctx)
-			if _, err := q.Exec(ctx, `update scim_tokens set revoked_at = now() where organisation_id = $1 and revoked_at is null`, actor.OrganisationID); err != nil {
-				return err
-			}
-			var id string
-			if err := q.QueryRow(ctx, `insert into scim_tokens (organisation_id, token_hash) values ($1, $2) returning id`, actor.OrganisationID, hex.EncodeToString(sum[:])).Scan(&id); err != nil {
-				return err
-			}
-			return h.auditDirect(ctx, auditEvent(actor, "scim.token.created", nil, nil, nil).withTarget("scim_token", id).Event)
-		})
+		plaintext, err := p.CreateScimToken(db.WithoutScope(r.Context()), actor.OrganisationID, actor.UserID)
 		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
 		}
@@ -626,37 +623,6 @@ func (h *handler) createSCIMToken(w http.ResponseWriter, r *http.Request) {
 
 const scimTxtPrefix = "_dingodocs-verification"
 const scimTxtValuePrefix = "dingodocs-domain-verification="
-
-var (
-	labelPattern = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
-	tldPattern   = regexp.MustCompile(`^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$`)
-	sharedEmail  = []string{"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "icloud.com", "me.com", "aol.com", "proton.me", "protonmail.com", "gmx.com", "bigpond.com"}
-	publicSLD    = []string{"com", "net", "org", "edu", "gov", "co", "ac", "id", "asn"}
-)
-
-// normaliseScimDomain mirrors normaliseScimDomain.
-func normaliseScimDomain(input string) (string, error) {
-	domain := strings.TrimSuffix(strings.ToLower(trimJS(input)), ".")
-	labels := strings.Split(domain, ".")
-	valid := len(domain) <= 253 && len(labels) >= 2
-	for _, l := range labels {
-		if !labelPattern.MatchString(l) || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
-			valid = false
-		}
-	}
-	if !valid || !tldPattern.MatchString(labels[len(labels)-1]) {
-		return "", apperr.Domain("Enter a valid domain name, such as example.com")
-	}
-	if len(labels) == 2 && contains(publicSLD, labels[0]) {
-		return "", apperr.Domain(domain + " is a public suffix and can't be claimed")
-	}
-	for _, p := range sharedEmail {
-		if domain == p || strings.HasSuffix(domain, "."+p) {
-			return "", apperr.Domain(domain + " is a shared email provider and can't be claimed")
-		}
-	}
-	return domain, nil
-}
 
 func scimDomainInput(f form) (string, error) {
 	v, err := requireString(f, "domain")
@@ -689,7 +655,7 @@ func scimDomains(p securityPolicy) []orderedObject {
 	return out
 }
 
-func (h *handler) scimDomainAction(w http.ResponseWriter, r *http.Request, fallback string, fn func(ctx context.Context, actor authz.Actor, domain string) (string, error)) {
+func (h *handler) scimDomainAction(w http.ResponseWriter, r *http.Request, fallback string, fn func(ctx context.Context, p app.ScimAdmin, actor authz.Actor, domain string) (string, error)) {
 	state := func() stateResult {
 		actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
 		if err != nil {
@@ -703,7 +669,11 @@ func (h *handler) scimDomainAction(w http.ResponseWriter, r *http.Request, fallb
 		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
 		}
-		msg, err := fn(r.Context(), actor, domain)
+		p, err := h.scimAdmin()
+		if err != nil {
+			return stateResult{Error: userFacing(err, fallback)}
+		}
+		msg, err := fn(db.WithoutScope(r.Context()), p, actor, domain)
 		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
 		}
@@ -713,41 +683,8 @@ func (h *handler) scimDomainAction(w http.ResponseWriter, r *http.Request, fallb
 }
 
 func (h *handler) addSCIMDomain(w http.ResponseWriter, r *http.Request) {
-	h.scimDomainAction(w, r, "Could not add SCIM domain", func(ctx context.Context, actor authz.Actor, input string) (string, error) {
-		domain, err := normaliseScimDomain(input)
-		if err != nil {
-			return "", err
-		}
-		var token string
-		err = h.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
-			policy, err := h.lockPolicyActive(ctx, actor.OrganisationID)
-			if err != nil {
-				return err
-			}
-			domains := scimDomains(policy)
-			for _, d := range domains {
-				if d.GetString("domain") == domain {
-					return apperr.Domain(domain + " has already been added")
-				}
-			}
-			if len(domains) >= 20 {
-				return apperr.Domain("An organisation can have at most 20 SCIM domains")
-			}
-			raw := make([]byte, 16)
-			if _, err := rand.Read(raw); err != nil {
-				return err
-			}
-			token = hex.EncodeToString(raw)
-			entry := orderedObject{}
-			entry.Set("domain", domain)
-			entry.Set("token", token)
-			domains = append(domains, entry)
-			policy.Set("scimDomains", domains)
-			if err := h.savePolicy(ctx, actor.OrganisationID, policy); err != nil {
-				return err
-			}
-			return h.auditDirect(ctx, auditEvent(actor, "scim.domain.added", map[string]any{"domain": domain}, nil, nil).withTarget("scim_domain", domain).Event)
-		})
+	h.scimDomainAction(w, r, "Could not add SCIM domain", func(ctx context.Context, p app.ScimAdmin, actor authz.Actor, input string) (string, error) {
+		domain, token, err := p.AddScimDomain(ctx, actor.OrganisationID, actor.UserID, input)
 		if err != nil {
 			return "", err
 		}
@@ -755,100 +692,9 @@ func (h *handler) addSCIMDomain(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// lockPolicyActive mirrors lockPolicy in domain-verification.ts (active org only).
-func (h *handler) lockPolicyActive(ctx context.Context, organisationID string) (securityPolicy, error) {
-	var raw []byte
-	err := h.d.DB.Q(ctx).QueryRow(ctx, `select security_policy from organisations where id = $1 and deleted_at is null limit 1 for update`, organisationID).Scan(&raw)
-	if db.IsNoRows(err) {
-		return nil, apperr.Domain("Organisation not found")
-	}
-	if err != nil {
-		return nil, err
-	}
-	return parseOrdered(raw), nil
-}
-
-// txtLookup is overridable in tests.
-var txtLookup = func(ctx context.Context, name string) ([]string, error) {
-	return net.DefaultResolver.LookupTXT(ctx, name)
-}
-
 func (h *handler) verifySCIMDomain(w http.ResponseWriter, r *http.Request) {
-	h.scimDomainAction(w, r, "Could not verify SCIM domain", func(ctx context.Context, actor authz.Actor, input string) (string, error) {
-		domain, err := normaliseScimDomain(input)
-		if err != nil {
-			return "", err
-		}
-		var policyRaw []byte
-		err = h.d.DB.System().QueryRow(ctx, `select security_policy from organisations where id = $1 and deleted_at is null limit 1`, actor.OrganisationID).Scan(&policyRaw)
-		if db.IsNoRows(err) {
-			return "", apperr.Domain("Organisation not found")
-		}
-		if err != nil {
-			return "", err
-		}
-		var pending orderedObject
-		for _, d := range scimDomains(parseOrdered(policyRaw)) {
-			if d.GetString("domain") == domain {
-				pending = d
-			}
-		}
-		if pending == nil {
-			return "", apperr.Domain(domain + " has not been added")
-		}
-		if _, ok := pending.GetRaw("verifiedAt"); ok {
-			return domain + " is verified for SCIM provisioning.", nil
-		}
-		token := pending.GetString("token")
-		name := scimTxtPrefix + "." + domain
-		expected := scimTxtValuePrefix + token
-		records, lookupErr := txtLookup(ctx, name)
-		found := false
-		if lookupErr == nil {
-			for _, rec := range records {
-				if strings.TrimSpace(rec) == expected {
-					found = true
-				}
-			}
-		}
-		if !found {
-			return "", apperr.Domain(fmt.Sprintf("TXT record %s with value %s was not found", name, expected))
-		}
-		err = h.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
-			policy, err := h.lockPolicyActive(ctx, actor.OrganisationID)
-			if err != nil {
-				return err
-			}
-			domains := scimDomains(policy)
-			index := -1
-			for i, d := range domains {
-				if d.GetString("domain") == domain && d.GetString("token") == token {
-					index = i
-				}
-			}
-			if index < 0 {
-				return apperr.Domain(domain + " changed during verification")
-			}
-			q := h.d.DB.Q(ctx)
-			if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "scim-domain:"+domain); err != nil {
-				return err
-			}
-			var claimed bool
-			if err := q.QueryRow(ctx, `select exists(select 1 from organisations where id <> $1 and deleted_at is null
-and jsonb_path_exists(security_policy, '$.scimDomains[*] ? (@.domain == $d && exists(@.verifiedAt))', jsonb_build_object('d', $2::text)))`,
-				actor.OrganisationID, domain).Scan(&claimed); err != nil {
-				return err
-			}
-			if claimed {
-				return apperr.Domain(domain + " is already verified by another organisation")
-			}
-			domains[index].Set("verifiedAt", db.JSTime(time.Now()))
-			policy.Set("scimDomains", domains)
-			if err := h.savePolicy(ctx, actor.OrganisationID, policy); err != nil {
-				return err
-			}
-			return h.auditDirect(ctx, auditEvent(actor, "scim.domain.verified", map[string]any{"domain": domain}, nil, nil).withTarget("scim_domain", domain).Event)
-		})
+	h.scimDomainAction(w, r, "Could not verify SCIM domain", func(ctx context.Context, p app.ScimAdmin, actor authz.Actor, input string) (string, error) {
+		domain, err := p.VerifyScimDomain(ctx, actor.OrganisationID, actor.UserID, input)
 		if err != nil {
 			return "", err
 		}
@@ -857,33 +703,8 @@ and jsonb_path_exists(security_policy, '$.scimDomains[*] ? (@.domain == $d && ex
 }
 
 func (h *handler) removeSCIMDomain(w http.ResponseWriter, r *http.Request) {
-	h.scimDomainAction(w, r, "Could not remove SCIM domain", func(ctx context.Context, actor authz.Actor, input string) (string, error) {
-		domain := strings.TrimSuffix(strings.ToLower(trimJS(input)), ".")
-		err := h.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
-			policy, err := h.lockPolicyActive(ctx, actor.OrganisationID)
-			if err != nil {
-				return err
-			}
-			domains := scimDomains(policy)
-			index := -1
-			for i, d := range domains {
-				if d.GetString("domain") == domain {
-					index = i
-					break
-				}
-			}
-			if index < 0 {
-				return apperr.Domain(domain + " has not been added")
-			}
-			_, wasVerified := domains[index].GetRaw("verifiedAt")
-			domains = append(domains[:index:index], domains[index+1:]...)
-			policy.Set("scimDomains", domains)
-			if err := h.savePolicy(ctx, actor.OrganisationID, policy); err != nil {
-				return err
-			}
-			return h.auditDirect(ctx, auditEvent(actor, "scim.domain.removed", map[string]any{"domain": domain, "wasVerified": wasVerified}, nil, nil).withTarget("scim_domain", domain).Event)
-		})
-		if err != nil {
+	h.scimDomainAction(w, r, "Could not remove SCIM domain", func(ctx context.Context, p app.ScimAdmin, actor authz.Actor, input string) (string, error) {
+		if err := p.RemoveScimDomain(ctx, actor.OrganisationID, actor.UserID, input); err != nil {
 			return "", err
 		}
 		return "SCIM domain removed.", nil

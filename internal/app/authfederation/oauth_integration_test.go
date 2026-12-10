@@ -1,6 +1,7 @@
 package authfederation
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -17,6 +18,8 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/google/uuid"
+
+	"dingodocs/internal/email"
 )
 
 // fakeOIDC is a minimal OIDC provider: discovery, JWKS, token (PKCE
@@ -220,6 +223,22 @@ func TestOAuthOIDCIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("sign-up with an unverified email sends auth-core's verify-email message", func(t *testing.T) {
+		mail := &captureMail{}
+		e.Deps.Email = mail
+		t.Cleanup(func() { e.Deps.Email = email.Noop{} })
+		unvNew := "oidc-unv-new-" + run + "@example.com"
+		r, authURL := signIn("/dashboard", "")
+		cb := callback(f.authorize(t, authURL, fakeGrant{sub: "sub-unv-new-" + run, email: unvNew, verified: false}), cookiePair(r.cookie("better-auth.state")))
+		if cb.Code != 302 || cb.sessionCookie() == "" {
+			t.Fatal(cb.Code, cb.location(), cb.Body.String())
+		}
+		if len(mail.sent) != 1 || mail.sent[0].to != unvNew || mail.sent[0].purpose != email.PurposeVerifyEmail ||
+			!strings.HasPrefix(mail.sent[0].url, e.Base+"/api/auth/verify-email?token=") || !strings.HasSuffix(mail.sent[0].url, "&callbackURL=%2Fdashboard") {
+			t.Fatalf("%+v", mail.sent)
+		}
+	})
+
 	t.Run("state is single use and bound to the browser", func(t *testing.T) {
 		r, authURL := signIn("/dashboard", "")
 		target := f.authorize(t, authURL, fakeGrant{sub: "sub-new-" + run, email: newEmail, verified: true})
@@ -362,4 +381,16 @@ func TestOAuthOIDCIntegration(t *testing.T) {
 			t.Fatal(r.Code, r.location())
 		}
 	})
+}
+
+type sentMail struct {
+	to, url string
+	purpose email.Purpose
+}
+
+type captureMail struct{ sent []sentMail }
+
+func (c *captureMail) SendAuthentication(_ context.Context, to, url string, purpose email.Purpose) error {
+	c.sent = append(c.sent, sentMail{to, url, purpose})
+	return nil
 }

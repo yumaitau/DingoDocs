@@ -253,6 +253,25 @@ type AuthSessions interface {
 	// IsTrustedOrigin mirrors ctx.context.isTrustedOrigin (wildcard
 	// trustedOrigins patterns included).
 	IsTrustedOrigin(url string, allowRelativePaths bool) bool
+	// SendVerificationEmail mirrors dispatchVerificationEmail
+	// (emailVerification.sendOnSignUp for an OAuth sign-up with an
+	// unverified email): a 1h verify-email JWT and the verify-email message.
+	// Failures are logged, never returned (Better Auth logs and continues).
+	SendVerificationEmail(ctx context.Context, r *http.Request, userID, to, callbackURL string)
+}
+
+// ScimAdmin is owned by auth-federation (src/server/services/scim.ts
+// createScimToken and domain-verification.ts). Consumer: platform's
+// settings actions (src/server/actions/security.ts). Errors are user-facing
+// (err.Error()) unless they are database errors.
+type ScimAdmin interface {
+	// CreateScimToken revokes active tokens and returns a new plaintext one.
+	CreateScimToken(ctx context.Context, organisationID, userID string) (string, error)
+	// AddScimDomain returns the normalised domain and its TXT token.
+	AddScimDomain(ctx context.Context, organisationID, userID, input string) (domain, token string, err error)
+	// VerifyScimDomain returns the normalised, now verified domain.
+	VerifyScimDomain(ctx context.Context, organisationID, userID, input string) (string, error)
+	RemoveScimDomain(ctx context.Context, organisationID, userID, input string) error
 }
 
 // AuthSessionCreate is the input of AuthSessions.CreateSession.
@@ -294,6 +313,7 @@ type Services struct {
 	jobs                Jobs
 	accountSecurity     AccountSecurity
 	authSessions        AuthSessions
+	scimAdmin           ScimAdmin
 }
 
 func set[T any](s *Services, dst *T, v T, name string) {
@@ -334,3 +354,5 @@ func (s *Services) SetAccountSecurity(v AccountSecurity) {
 func (s *Services) AccountSecurity() AccountSecurity { return get(s, &s.accountSecurity) }
 func (s *Services) SetAuthSessions(v AuthSessions)   { set(s, &s.authSessions, v, "AuthSessions") }
 func (s *Services) AuthSessions() AuthSessions       { return get(s, &s.authSessions) }
+func (s *Services) SetScimAdmin(v ScimAdmin)         { set(s, &s.scimAdmin, v, "ScimAdmin") }
+func (s *Services) ScimAdmin() ScimAdmin             { return get(s, &s.scimAdmin) }

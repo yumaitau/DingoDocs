@@ -5,9 +5,12 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/auth/session"
+	"dingodocs/internal/email"
+	"dingodocs/internal/logx"
 )
 
 // authSessions implements app.AuthSessions: the auth.ts database hooks and
@@ -68,6 +71,16 @@ func (a authSessions) RevokedSessionGuard(ctx context.Context, r *http.Request, 
 
 func (a authSessions) IsTrustedOrigin(url string, allowRelativePaths bool) bool {
 	return a.e.isTrustedOrigin(url, allowRelativePaths)
+}
+
+func (a authSessions) SendVerificationEmail(ctx context.Context, r *http.Request, userID, to, callbackURL string) {
+	token, err := createEmailVerificationToken(a.e.secret, to, userID, time.Hour, a.e.now())
+	if err != nil {
+		logx.Error("auth.email.failed", map[string]any{"purpose": string(email.PurposeVerifyEmail), "error": err.Error()})
+		return
+	}
+	c := &rc{e: a.e, r: r, ctx: ctx}
+	c.sendAuthEmail(to, a.e.verifyEmailURL(token, callbackURL), email.PurposeVerifyEmail)
 }
 
 // rateLimit consumes the shared limiter for a path relative to /api/auth

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/app/authfederation"
 	"dingodocs/internal/audit"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
@@ -41,6 +43,9 @@ type fixture struct {
 	h    *handler
 	orgs []string
 	usrs []string
+
+	txtMu      sync.Mutex
+	txtRecords map[string][]string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -67,7 +72,18 @@ func newFixture(t *testing.T) *fixture {
 		Auth:  &authz.Resolver{DB: database, Sessions: sessions, Checker: checker},
 		Audit: &audit.Logger{DB: database}, Events: &events.Recorder{}, Email: email.Noop{}, Services: &app.Services{},
 	}
-	f := &fixture{t: t, pool: pool, d: d, h: &handler{d: d}}
+	// The SCIM services are auth-federation's (app.ScimAdmin), as wired by
+	// internal/server; txtRecords stands in for DNS.
+	f := &fixture{t: t, pool: pool, d: d, h: &handler{d: d}, txtRecords: map[string][]string{}}
+	d.Services.SetScimAdmin(authfederation.NewScimAdmin(d, func(_ context.Context, name string) ([][]string, error) {
+		f.txtMu.Lock()
+		defer f.txtMu.Unlock()
+		var out [][]string
+		for _, v := range f.txtRecords[name] {
+			out = append(out, []string{v})
+		}
+		return out, nil
+	}))
 	t.Cleanup(f.cleanup)
 	return f
 }

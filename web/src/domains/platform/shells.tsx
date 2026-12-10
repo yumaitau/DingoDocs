@@ -41,7 +41,8 @@ import {
   type ReactNode,
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
-import { api, apiFetch } from "@/lib/api";
+import { api } from "@/lib/api";
+import { signOut as authSignOut } from "@/domains/authcore/auth-client";
 import { sessionQueryKey } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { getDictionary } from "./i18n";
@@ -96,7 +97,10 @@ function useSignOut() {
   async function signOut() {
     setSigningOut(true);
     try {
-      await apiFetch("/api/auth/sign-out", { method: "POST", body: {} });
+      // auth-core's signOut() follows an identity-provider logout URL
+      // (RP-initiated logout for Entra/OIDC accounts) like better-auth's
+      // redirectPlugin did.
+      await authSignOut();
     } catch {
       /* signOut() swallowed failures too; navigation still happens */
     } finally {

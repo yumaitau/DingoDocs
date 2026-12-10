@@ -437,10 +437,7 @@ values ($1,$2,'consultant',$3,$4,now() + interval '1 hour')`, org, invited+"@tes
 		}
 		var token string
 		_ = f.pool.QueryRow(ctx, `select d->>'token' from organisations o, jsonb_array_elements(o.security_policy->'scimDomains') d where o.id = $1`, org).Scan(&token)
-		records := map[string][]string{}
-		restore := txtLookup
-		txtLookup = func(_ context.Context, name string) ([]string, error) { return records[name], nil }
-		t.Cleanup(func() { txtLookup = restore })
+		records := f.txtRecords
 		_, body = c.do("POST", "/api/app/platform/verify-scim-domain", map[string]any{"domain": "verify.platform-test.example"})
 		if !strings.Contains(string(body), "TXT record _dingodocs-verification.verify.platform-test.example with value dingodocs-domain-verification="+token+" was not found") {
 			t.Fatal(string(body))

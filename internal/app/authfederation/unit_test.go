@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"regexp"
@@ -12,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"dingodocs/internal/app"
+	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
 )
 
@@ -22,8 +26,8 @@ func envOf(m map[string]string) func(string) string { return func(k string) stri
 func TestProvidersEnableOnlyCompleteConfiguration(t *testing.T) {
 	c, err := AuthProviderConfiguration(envOf(map[string]string{
 		"GOOGLE_CLIENT_ID": "google-id", "GOOGLE_CLIENT_SECRET": "google-secret",
-		"GITHUB_CLIENT_ID":   "incomplete",
-		"ENTRA_CLIENT_ID":    "entra-id", "ENTRA_CLIENT_SECRET": "entra-secret", "ENTRA_TENANT_ID": "11111111-2222-3333-4444-555555555555",
+		"GITHUB_CLIENT_ID": "incomplete",
+		"ENTRA_CLIENT_ID":  "entra-id", "ENTRA_CLIENT_SECRET": "entra-secret", "ENTRA_TENANT_ID": "11111111-2222-3333-4444-555555555555",
 		"OIDC_CLIENT_ID": "oidc-id", "OIDC_CLIENT_SECRET": "oidc-secret",
 		"OIDC_DISCOVERY_URL": "https://id.example/.well-known/openid-configuration",
 		"OIDC_PROVIDER_ID":   "corporate-sso", "OIDC_PROVIDER_LABEL": "Corporate SSO",
@@ -471,27 +475,107 @@ func TestSafeInternalPath(t *testing.T) {
 	}
 }
 
-func TestRateLimitRules(t *testing.T) {
-	for path, want := range map[string][2]int{"/sso/discover": {60, 60}, "/sign-in/social": {60, 30}, "/callback/google": {60, 30}, "/link-social": {60, 30}} {
-		w, m := ruleFor(path)
-		if w != want[0] || m != want[1] {
-			t.Fatalf("%s: %d/%d", path, w, m)
-		}
+// fakeAuthSessions records what the federation endpoints delegate to
+// auth-core's port.
+type fakeAuthSessions struct {
+	trusted   func(string, bool) bool
+	rateCalls []string
+	allow     bool
+	guardErr  error
+}
+
+func (f *fakeAuthSessions) CreateSession(context.Context, *http.Request, app.AuthSessionCreate) (*session.Session, error) {
+	return nil, &app.AuthHookError{Location: "http://localhost:3000/sign-in?error=two_factor_required"}
+}
+func (f *fakeAuthSessions) DeleteSessionByToken(context.Context, *http.Request, string) error {
+	return nil
+}
+func (f *fakeAuthSessions) CheckSignUp(context.Context, *http.Request, string, string) error {
+	return &app.AuthHookError{Status: 403, Code: "SIGN_UP_DISABLED", Message: "Self-service sign-up is disabled. Ask an administrator for an invitation."}
+}
+func (f *fakeAuthSessions) RateLimit(_ *http.Request, path string) (bool, int) {
+	f.rateCalls = append(f.rateCalls, path)
+	return f.allow, 42
+}
+func (f *fakeAuthSessions) RevokedSessionGuard(context.Context, *http.Request, string) error {
+	return f.guardErr
+}
+func (f *fakeAuthSessions) IsTrustedOrigin(u string, rel bool) bool { return f.trusted(u, rel) }
+func (f *fakeAuthSessions) SendVerificationEmail(context.Context, *http.Request, string, string, string) {
+}
+
+func TestBetterAuthWrapperUsesAuthCorePort(t *testing.T) {
+	fake := &fakeAuthSessions{allow: false}
+	d := &app.Deps{Services: &app.Services{}}
+	d.Services.SetAuthSessions(fake)
+	h := &handler{deps: d}
+	called := false
+	wrapped := h.betterAuth("/sso/discover", func(http.ResponseWriter, *http.Request) { called = true })
+
+	w := httptest.NewRecorder()
+	wrapped(w, httptest.NewRequest("POST", "/api/auth/sso/discover/", nil))
+	if called || w.Code != 429 || w.Header().Get("Retry-After") != "42" || w.Header().Get("X-Retry-After") != "42" {
+		t.Fatalf("rate limit not delegated: %d %v", w.Code, w.Header())
 	}
-	l := newRateLimiter()
-	for i := 0; i < 60; i++ {
-		if ok, _ := l.consume("1.2.3.4", "/sso/discover"); !ok {
-			t.Fatalf("refused at %d", i)
-		}
+	if len(fake.rateCalls) != 1 || fake.rateCalls[0] != "/sso/discover" {
+		t.Fatalf("rate path %v", fake.rateCalls)
 	}
-	if ok, retry := l.consume("1.2.3.4", "/sso/discover"); ok || retry < 1 || retry > 60 {
-		t.Fatalf("61st allowed or bad retry %d", retry)
+
+	fake.allow = true
+	fake.guardErr = &app.AuthHookError{Status: 401, Code: "SESSION_REVOKED", Message: "revoked"}
+	w = httptest.NewRecorder()
+	wrapped(w, httptest.NewRequest("POST", "/api/auth/sso/discover", nil))
+	if called || w.Code != 401 || !strings.Contains(w.Body.String(), `"code":"SESSION_REVOKED"`) {
+		t.Fatalf("revoked guard not delegated: %d %s", w.Code, w.Body.String())
+	}
+
+	fake.guardErr = nil
+	w = httptest.NewRecorder()
+	wrapped(w, httptest.NewRequest("POST", "/api/auth/sso/discover", nil))
+	if !called {
+		t.Fatal("handler not reached")
 	}
 }
 
-func TestOriginPolicy(t *testing.T) {
-	o := &originPolicy{trusted: []string{"http://localhost:3000"}}
-	if !o.isTrusted("/findings", true) || o.isTrusted("//evil", true) || !o.isTrusted("http://localhost:3000/x", false) || o.isTrusted("https://evil.example", false) {
-		t.Fatal("isTrusted")
+func TestBetterAuthWrapperFailsClosedWithoutPort(t *testing.T) {
+	h := &handler{deps: &app.Deps{Services: &app.Services{}}}
+	called := false
+	w := httptest.NewRecorder()
+	h.betterAuth("/sso/discover", func(http.ResponseWriter, *http.Request) { called = true })(w, httptest.NewRequest("POST", "/api/auth/sso/discover", nil))
+	if called || w.Code != 500 {
+		t.Fatalf("expected 500 without the port, got %d", w.Code)
+	}
+}
+
+func TestSessionAndUserHooksMapPortErrors(t *testing.T) {
+	d := &app.Deps{Services: &app.Services{}}
+	d.Services.SetAuthSessions(&fakeAuthSessions{})
+	h := &handler{deps: d}
+	_, err := h.createSession(context.Background(), httptest.NewRequest("GET", "/", nil), "u", "/callback/:id", nil)
+	var guard *errSecondFactorRedirect
+	if !errors.As(err, &guard) || guard.Location != "http://localhost:3000/sign-in?error=two_factor_required" {
+		t.Fatalf("second-factor redirect: %v", err)
+	}
+	_, err = h.createUser(context.Background(), httptest.NewRequest("GET", "/", nil), "/callback/:id", "a@b.example", "A", true, "")
+	var be *baError
+	if !errors.As(err, &be) || be.Status != 403 || be.Code != "SIGN_UP_DISABLED" {
+		t.Fatalf("sign-up refusal: %v", err)
+	}
+}
+
+func TestOriginPolicyUsesAuthCoreMatcher(t *testing.T) {
+	var seen []string
+	o := &originPolicy{trusted: func(u string, rel bool) bool {
+		seen = append(seen, u)
+		return u == "https://*.example.com" || (rel && u == "/findings")
+	}}
+	if !o.isTrusted("/findings", true) || o.isTrusted("/findings", false) {
+		t.Fatal("relative")
+	}
+	if (&originPolicy{}).isTrusted("http://localhost:3000", false) {
+		t.Fatal("nil matcher must not trust anything")
+	}
+	if len(seen) != 2 {
+		t.Fatal(seen)
 	}
 }

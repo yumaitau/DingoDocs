@@ -7,7 +7,6 @@
 package authfederation
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -35,11 +34,8 @@ type handler struct {
 	nodeEnv     string
 	production  bool
 	origins     *originPolicy
-	limiter     *rateLimiter
 	saml        *SAMLService
 	scim        *ScimService
-	domains     *DomainService
-	users       *userCreator
 
 	providerConfig *ProviderConfiguration
 	providers      *providerRegistry
@@ -51,10 +47,6 @@ func (h *handler) now() time.Time {
 		return h.clock()
 	}
 	return time.Now()
-}
-
-func (h *handler) sessionCreator(trusts func(context.Context) (bool, error)) *sessionCreator {
-	return &sessionCreator{DB: h.db, Sessions: h.sessions, Audit: h.deps.Audit, NodeEnv: h.nodeEnv, AppOrigin: h.appOrigin, Now: h.clock, TrustsIdpMFA: trusts}
 }
 
 func (h *handler) internalError(w http.ResponseWriter, r *http.Request, err error) {
@@ -92,47 +84,46 @@ func newHandler(d *app.Deps) (*handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	trusted := append([]string{appOrigin}, cfg.TrustedOrigins...)
-	if extra := cfg.Get("BETTER_AUTH_TRUSTED_ORIGINS"); extra != "" {
-		trusted = append(trusted, strings.Split(extra, ",")...)
-	}
 	h := &handler{
 		db: d.DB, sessions: d.Sessions, auth: d.Auth, deps: d,
-		jar:         cookieJar{names: d.Sessions.Names, production: cfg.Production, secret: cfg.AuthSecret},
-		secret:      cfg.AuthSecret,
-		appOrigin:   appOrigin,
-		authBaseURL: appOrigin + "/api/auth",
-		cfgAuthURL:  authURL,
-		nodeEnv:     cfg.Env,
-		production:  cfg.Production,
-		origins:     &originPolicy{trusted: trusted, skipAll: cfg.Env == "test"},
-		limiter:     newRateLimiter(),
-		saml:        &SAMLService{DB: d.DB},
-		scim:        &ScimService{DB: d.DB},
-		domains:     &DomainService{DB: d.DB, Audit: d.Audit},
-		users: &userCreator{DB: d.DB, SignUpMode: func() (string, error) {
-			return signUpModeFrom(cfg.Get("SIGN_UP_MODE"))
-		}},
+		jar:            cookieJar{names: d.Sessions.Names, production: cfg.Production, secret: cfg.AuthSecret},
+		secret:         cfg.AuthSecret,
+		appOrigin:      appOrigin,
+		authBaseURL:    appOrigin + "/api/auth",
+		cfgAuthURL:     authURL,
+		nodeEnv:        cfg.Env,
+		production:     cfg.Production,
+		origins:        &originPolicy{skipAll: cfg.Env == "test"},
+		saml:           &SAMLService{DB: d.DB},
+		scim:           &ScimService{DB: d.DB},
 		providerConfig: providerConfig,
 		providers:      newProviderRegistry(providerConfig, nil),
+	}
+	// auth-core's trusted-origin matcher, resolved per call: authcore
+	// registers after this package (domains.go).
+	h.origins.trusted = func(u string, allowRelative bool) bool {
+		p := d.Services.AuthSessions()
+		return p != nil && p.IsTrustedOrigin(u, allowRelative)
 	}
 	return h, nil
 }
 
 // betterAuth wraps a /api/auth endpoint with the per-request pieces Better
 // Auth applied before the handler: rate limit, then the revoked-session
-// before-hook.
+// before-hook. Both are auth-core's (shared limiter buckets).
 func (h *handler) betterAuth(path string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if ok, retry := h.limiter.consume(clientIP(r, h.nodeEnv), rateKeyPath(r.URL.Path)); !ok {
+		p, err := h.authSessions()
+		if err != nil {
+			h.internalError(w, r, err)
+			return
+		}
+		if ok, retry := p.RateLimit(r, rateKeyPath(r.URL.Path)); !ok {
 			writeRateLimited(w, retry)
 			return
 		}
-		if e, err := revokedSessionGuard(r.Context(), h.db, h.jar, r, path); err != nil {
-			h.internalError(w, r, err)
-			return
-		} else if e != nil {
-			writeBAError(w, e)
+		if err := p.RevokedSessionGuard(r.Context(), r, path); err != nil {
+			h.writeErr(w, r, fromHookError(err))
 			return
 		}
 		next(w, r)
@@ -196,10 +187,9 @@ func Register(r app.Router, d *app.Deps) error {
 	// SPA data + server-action replacements.
 	app := r.App
 	app.Get("/api/app/authfederation/providers", h.publicProviders)
-	app.Get("/api/app/authfederation/settings", h.settings)
-	app.Post("/api/app/authfederation/create-scim-token", h.createScimToken)
-	app.Post("/api/app/authfederation/add-scim-domain", h.addScimDomain)
-	app.Post("/api/app/authfederation/verify-scim-domain", h.verifyScimDomain)
-	app.Post("/api/app/authfederation/remove-scim-domain", h.removeScimDomain)
+	// The settings page and its SCIM actions are platform's
+	// (/api/app/platform/*); they reach the SCIM services through
+	// app.ScimAdmin so token issue and domain verification exist once.
+	d.Services.SetScimAdmin(NewScimAdmin(d, nil))
 	return nil
 }

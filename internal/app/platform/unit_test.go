@@ -181,22 +181,6 @@ func TestOpenAPIDocument(t *testing.T) {
 	}
 }
 
-func TestNormaliseScimDomain(t *testing.T) {
-	if d, err := normaliseScimDomain(" Example.COM. "); err != nil || d != "example.com" {
-		t.Fatal(d, err)
-	}
-	for in, msg := range map[string]string{
-		"com.au":         "com.au is a public suffix and can't be claimed",
-		"mail.gmail.com": "mail.gmail.com is a shared email provider and can't be claimed",
-		"nodot":          "Enter a valid domain name, such as example.com",
-		"-bad.com":       "Enter a valid domain name, such as example.com",
-	} {
-		if _, err := normaliseScimDomain(in); err == nil || err.Error() != msg {
-			t.Errorf("%s: %v", in, err)
-		}
-	}
-}
-
 func TestParseScimGroupRoles(t *testing.T) {
 	if _, err := parseScimGroupRoles(`{"Engineers":"consultant"}`, "organisation_administrator"); err != nil {
 		t.Fatal(err)

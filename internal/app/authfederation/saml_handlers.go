@@ -217,8 +217,7 @@ func (h *handler) samlAcs(w http.ResponseWriter, r *http.Request) {
 		rejectWith(resolution.Reason, resolution.UserID, code)
 		return
 	}
-	creator := h.sessionCreator(func(context.Context) (bool, error) { return sso.IdpEnforcesMFA, nil })
-	sess, err := creator.create(ctx, r, resolution.UserID, SAMLACSPath)
+	sess, err := h.createSession(ctx, r, resolution.UserID, SAMLACSPath, func(context.Context) (bool, error) { return sso.IdpEnforcesMFA, nil })
 	if err != nil {
 		var guard *errSecondFactorRedirect
 		if errors.As(err, &guard) {
@@ -254,7 +253,7 @@ type samlAdapter struct {
 }
 
 func (a *samlAdapter) CreateUser(ctx context.Context, email, name string) (string, error) {
-	return a.h.users.create(ctx, a.r, SAMLACSPath, email, name, true, "")
+	return a.h.createUser(ctx, a.r, SAMLACSPath, email, name, true, "")
 }
 
 func (a *samlAdapter) LinkAccount(ctx context.Context, userID, providerID, accountID string) error {
