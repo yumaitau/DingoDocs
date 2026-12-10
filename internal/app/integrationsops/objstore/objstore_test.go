@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/service"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/service"
 
 	"dingodocs/internal/storage"
 )
@@ -36,13 +36,13 @@ func TestServesOnlyPassiveImageTypes(t *testing.T) {
 
 func TestEncodesFilenamesSoTheyCannotBreakTheHeader(t *testing.T) {
 	cases := map[string]string{
-		AttachmentDisposition(""):                   "attachment",
-		AttachmentDisposition("a\"b\r\nx.png"):      `attachment; filename="a_b_x.png"; filename*=UTF-8''a%22b%0D%0Ax.png`,
-		AttachmentDisposition("résumé (1).pdf"):     `attachment; filename="r_sum_ (1).pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%281%29.pdf`,
-		InlineDisposition("shot\"1\r\n.png"):        `inline; filename="shot_1_.png"; filename*=UTF-8''shot%221%0D%0A.png`,
-		AttachmentDisposition("report.pdf"):         `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf`,
-		AttachmentDisposition("a/b\\c.txt"):         `attachment; filename="a_b_c.txt"; filename*=UTF-8''a%2Fb%5Cc.txt`,
-		AttachmentDisposition("   日本  "): `attachment; filename="_"; filename*=UTF-8''%E6%97%A5%E6%9C%AC`,
+		AttachmentDisposition(""):               "attachment",
+		AttachmentDisposition("a\"b\r\nx.png"):  `attachment; filename="a_b_x.png"; filename*=UTF-8''a%22b%0D%0Ax.png`,
+		AttachmentDisposition("résumé (1).pdf"): `attachment; filename="r_sum_ (1).pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%281%29.pdf`,
+		InlineDisposition("shot\"1\r\n.png"):    `inline; filename="shot_1_.png"; filename*=UTF-8''shot%221%0D%0A.png`,
+		AttachmentDisposition("report.pdf"):     `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf`,
+		AttachmentDisposition("a/b\\c.txt"):     `attachment; filename="a_b_c.txt"; filename*=UTF-8''a%2Fb%5Cc.txt`,
+		AttachmentDisposition("   日本  "):        `attachment; filename="_"; filename*=UTF-8''%E6%97%A5%E6%9C%AC`,
 	}
 	for got, want := range cases {
 		if got != want {

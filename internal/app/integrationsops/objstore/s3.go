@@ -37,7 +37,7 @@ type S3 struct {
 // S3Settings are the environment values S3StorageProvider read.
 type S3Settings struct {
 	Bucket, Region, Endpoint, AccessKeyID, SecretAccessKey string
-	ForcePathStyle                                          bool
+	ForcePathStyle                                         bool
 }
 
 // S3SettingsFrom reads S3_* through getenv; region overrides S3_REGION

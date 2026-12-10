@@ -104,12 +104,12 @@ func (e *NamedError) Error() string { return e.Message }
 
 // Deps mirrors LicenseDeps.
 type Deps struct {
-	Distribution string // "" = compiled
-	Identity     *Identity
-	Client       Client
-	Getenv       func(string) string
-	Exit         func(code int)
-	Sleep        func(time.Duration)
+	Distribution    string // "" = compiled
+	Identity        *Identity
+	Client          Client
+	Getenv          func(string) string
+	Exit            func(code int)
+	Sleep           func(time.Duration)
 	StartupAttempts int
 	StartupRetry    time.Duration
 	State           *RevalidationState
@@ -267,7 +267,9 @@ func mapError(err error) *Error {
 	return &Error{"AWS Marketplace license checkout failed", "checkout_failed"}
 }
 
-func isTransient(e *Error) bool { return e.Code == "checkout_failed" || e.Code == "credentials_missing" }
+func isTransient(e *Error) bool {
+	return e.Code == "checkout_failed" || e.Code == "credentials_missing"
+}
 
 // Lease mirrors MarketplaceLicenseLease: CheckIn releases the consumed seat
 // once.

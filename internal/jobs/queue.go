@@ -21,10 +21,10 @@ type Job struct {
 	ID string
 	// OrganisationID is background_jobs.organisation_id ("" when null).
 	OrganisationID string
-	Type        string
-	Payload     map[string]any
-	Attempts    int
-	MaxAttempts int
+	Type           string
+	Payload        map[string]any
+	Attempts       int
+	MaxAttempts    int
 	// LockToken is the claimed locked_at as full-precision text; it fences
 	// completion writes against a newer claim.
 	LockToken string

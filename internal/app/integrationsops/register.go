@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"dingodocs/internal/app"
 	"dingodocs/internal/app/integrationsops/mail"
 	"dingodocs/internal/app/integrationsops/marketplace"
@@ -51,13 +53,17 @@ func getState(d *app.Deps) *state {
 
 func newState(d *app.Deps) *state {
 	st := &state{service: NewService(d), registry: jobs.NewRegistry()}
+	var pool *pgxpool.Pool
+	if d.DB != nil { // route-only tests build Deps without a database
+		pool = d.DB.Pool
+	}
 	st.delivery = &jobs.Delivery{
-		Pool:     d.DB.Pool,
+		Pool:     pool,
 		Outbound: outbound.Options{AllowHTTP: !d.Config.Production},
 		Decrypt:  st.service.decrypt,
 		Now:      time.Now,
 	}
-	st.delivery.SendMail = jobs.NewDelivery(d.DB.Pool).SendMail
+	st.delivery.SendMail = jobs.NewDelivery(pool).SendMail
 	st.delivery.Install(st.registry)
 	return st
 }

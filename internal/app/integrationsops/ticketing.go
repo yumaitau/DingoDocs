@@ -172,9 +172,9 @@ type JiraPushResult struct {
 func (s *Service) PushFindingToJira(ctx context.Context, a authz.Actor, findingID string) (JiraPushResult, error) {
 	var config JiraConfig
 	var f struct {
-		ID, Title, Identifier, Severity, Status    string
+		ID, Title, Identifier, Severity, Status   string
 		ExecutiveSummary, TechnicalDetail, Remedy *string
-		Provenance                                 json.RawMessage
+		Provenance                                json.RawMessage
 	}
 	err := s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		var err error

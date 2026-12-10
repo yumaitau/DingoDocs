@@ -174,4 +174,3 @@ func InternalJobToken(secret string) string {
 	mac.Write([]byte("dingodocs:internal-jobs:v1"))
 	return hex.EncodeToString(mac.Sum(nil))
 }
-

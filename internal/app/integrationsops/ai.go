@@ -384,10 +384,10 @@ type FindingAssistResult struct {
 }
 
 type assistFinding struct {
-	ID, Title, Severity, Status                                          string
+	ID, Title, Severity, Status                                       string
 	ExecutiveSummary, TechnicalDetail, ReproductionSteps, Remediation *string
-	EngagementID, EngagementName, ClientName                             string
-	ClientPreferences                                                    json.RawMessage
+	EngagementID, EngagementName, ClientName                          string
+	ClientPreferences                                                 json.RawMessage
 }
 
 func deref(s *string) string {
