@@ -466,3 +466,10 @@ where k.organisation_id = $1 and k.revoked_at is null order by k.created_at desc
 
 var _ = slices.Contains[[]string]
 var _ = time.Now
+
+// UserFacingError is userFacingError for other domains' action handlers
+// (src/lib/errors.ts): first zod issue, domain message, or fallback. Port
+// callers that run in an action (portal pushFindingToJiraAction, platform
+// save/testJiraConnectionAction) use it so a jiraConfigSchema ZodError still
+// shows its first issue message.
+func UserFacingError(err error, fallback string) string { return userFacingError(err, fallback) }
