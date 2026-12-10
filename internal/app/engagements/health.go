@@ -1,0 +1,222 @@
+package engagements
+
+import (
+	"context"
+	"math"
+	"time"
+
+	"dingodocs/internal/db"
+)
+
+// Port of src/server/services/engagement-health.ts.
+
+var (
+	terminalEngagementStatuses = set("complete", "archived", "cancelled")
+	finishedTaskStatuses       = set("done", "cancelled")
+	finishedStepStatuses       = set("completed", "not_applicable")
+	progressedFindingStatuses  = set("published", "remediation_in_progress", "ready_for_retest", "retested", "resolved", "risk_accepted", "closed")
+)
+
+func set(values ...string) map[string]bool {
+	m := make(map[string]bool, len(values))
+	for _, v := range values {
+		m[v] = true
+	}
+	return m
+}
+
+// HealthTask, HealthStep and HealthFinding are the EngagementHealthInput rows.
+type HealthTask struct {
+	Status string
+	DueAt  *time.Time
+}
+
+type HealthStep struct{ Status string }
+
+type HealthFinding struct {
+	Status, Severity string
+	DeletedAt        *time.Time
+}
+
+// HealthInput mirrors EngagementHealthInput. EndDate is "YYYY-MM-DD" or "".
+type HealthInput struct {
+	Status   string
+	EndDate  string
+	Now      time.Time
+	Tasks    []HealthTask
+	Steps    []HealthStep
+	Findings []HealthFinding
+}
+
+// HealthScore is the scoreEngagementHealth result.
+type HealthScore struct {
+	Progress int
+	Health   string // on_track | at_risk
+}
+
+// jsRound mirrors Math.round (half rounds towards +Infinity).
+func jsRound(x float64) float64 { return math.Floor(x + 0.5) }
+
+// ScoreEngagementHealth mirrors scoreEngagementHealth.
+func ScoreEngagementHealth(in HealthInput) HealthScore {
+	var ratios []float64
+	if len(in.Tasks) > 0 {
+		finished := 0
+		for _, t := range in.Tasks {
+			if finishedTaskStatuses[t.Status] {
+				finished++
+			}
+		}
+		ratios = append(ratios, float64(finished)/float64(len(in.Tasks)))
+	}
+	if len(in.Steps) > 0 {
+		finished := 0
+		for _, s := range in.Steps {
+			if finishedStepStatuses[s.Status] {
+				finished++
+			}
+		}
+		ratios = append(ratios, float64(finished)/float64(len(in.Steps)))
+	}
+	var live []HealthFinding
+	for _, f := range in.Findings {
+		if f.DeletedAt == nil {
+			live = append(live, f)
+		}
+	}
+	if len(live) > 0 {
+		progressed := 0
+		for _, f := range live {
+			if progressedFindingStatuses[f.Status] {
+				progressed++
+			}
+		}
+		ratios = append(ratios, float64(progressed)/float64(len(live)))
+	}
+	progress := 0
+	if len(ratios) > 0 {
+		sum := 0.0
+		for _, r := range ratios {
+			sum += r
+		}
+		progress = int(math.Min(100, math.Max(0, jsRound(sum/float64(len(ratios))*100))))
+	}
+	today := in.Now.UTC().Format("2006-01-02")
+	endPast := in.EndDate != "" && in.EndDate < today
+	overdueTask := false
+	for _, t := range in.Tasks {
+		if t.DueAt != nil && t.DueAt.UnixMilli() < in.Now.UnixMilli() && !finishedTaskStatuses[t.Status] {
+			overdueTask = true
+		}
+	}
+	openHigh := false
+	for _, f := range live {
+		if (f.Severity == "critical" || f.Severity == "high") && !progressedFindingStatuses[f.Status] {
+			openHigh = true
+		}
+	}
+	atRisk := (endPast && !terminalEngagementStatuses[in.Status]) || overdueTask || (openHigh && endPast)
+	health := "on_track"
+	if atRisk {
+		health = "at_risk"
+	}
+	return HealthScore{Progress: progress, Health: health}
+}
+
+// HealthResult is what refreshEngagementHealth returns.
+type HealthResult struct {
+	Health    string
+	Progress  int
+	UpdatedAt time.Time
+}
+
+// RefreshHealth mirrors refreshEngagementHealth(organisationId,
+// engagementId). Uses Q(ctx): inside a tenant scope RLS applies, outside it
+// is the owner pool (TS used the global db, which follows the active scope).
+func (s *Service) RefreshHealth(ctx context.Context, organisationID, engagementID string) error {
+	_, err := s.refreshHealth(ctx, organisationID, engagementID)
+	return err
+}
+
+func (s *Service) refreshHealth(ctx context.Context, organisationID, engagementID string) (*HealthResult, error) {
+	q := s.d.DB.Q(ctx)
+	var (
+		status, health string
+		endDate        *db.Date
+		progress       int
+		updatedAt      time.Time
+	)
+	err := q.QueryRow(ctx, `select status::text, end_date, health, progress, updated_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, engagementID, organisationID).
+		Scan(&status, &endDate, &health, &progress, &updatedAt)
+	if db.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	in := HealthInput{Status: status, Now: time.Now()}
+	if endDate != nil {
+		in.EndDate = endDate.String()
+	}
+	rows, err := q.Query(ctx, `select status::text, due_at from tasks where organisation_id = $1 and engagement_id = $2`, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var t HealthTask
+		if err := rows.Scan(&t.Status, &t.DueAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		in.Tasks = append(in.Tasks, t)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `select s.status from engagement_runbook_steps s
+join engagement_runbooks r on r.id = s.engagement_runbook_id
+where s.organisation_id = $1 and r.organisation_id = $1 and r.engagement_id = $2`, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var st HealthStep
+		if err := rows.Scan(&st.Status); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		in.Steps = append(in.Steps, st)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `select status::text, severity::text, deleted_at from findings where organisation_id = $1 and engagement_id = $2`, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var f HealthFinding
+		if err := rows.Scan(&f.Status, &f.Severity, &f.DeletedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		in.Findings = append(in.Findings, f)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	scored := ScoreEngagementHealth(in)
+	if scored.Health == health && scored.Progress == progress {
+		return &HealthResult{Health: health, Progress: progress, UpdatedAt: updatedAt}, nil
+	}
+	now := time.Now()
+	if _, err := q.Exec(ctx, `update engagements set health = $1, progress = $2, updated_at = $3
+where id = $4 and organisation_id = $5`, scored.Health, scored.Progress, now, engagementID, organisationID); err != nil {
+		return nil, err
+	}
+	return &HealthResult{Health: scored.Health, Progress: scored.Progress, UpdatedAt: now}, nil
+}

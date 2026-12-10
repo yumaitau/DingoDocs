@@ -1,0 +1,978 @@
+package engagements
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
+)
+
+// Port of src/server/services/engagement-workspace.ts and
+// engagement-guards.ts. Every function uses d.DB.Tx (db.transaction): a
+// savepoint inside a tenant scope, an owner transaction outside one.
+
+// Service implements the engagements domain services and the
+// app.EngagementWorkspace port.
+type Service struct {
+	d *app.Deps
+}
+
+// NewService builds the service over shared deps.
+func NewService(d *app.Deps) *Service { return &Service{d: d} }
+
+// Actor mirrors WorkspaceActor (+ the optional serviceAccountId that
+// createTimelineEntry accepts).
+type Actor struct {
+	OrganisationID   string
+	UserID           string
+	ServiceAccountID string
+}
+
+func actorOf(a authz.Actor) Actor {
+	return Actor{OrganisationID: a.OrganisationID, UserID: a.UserID, ServiceAccountID: a.ServiceAccountID}
+}
+
+// EngagementStatuses in enum order.
+var EngagementStatuses = []string{
+	"proposed", "scoping", "scheduled", "ready", "testing", "reporting", "peer_review",
+	"quality_assurance", "client_review", "retesting", "complete", "archived", "cancelled",
+}
+
+// TransitionGraph mirrors transitionGraph / nextStatuses.
+var TransitionGraph = map[string][]string{
+	"proposed":          {"scoping", "cancelled"},
+	"scoping":           {"scheduled", "cancelled"},
+	"scheduled":         {"ready", "scoping", "cancelled"},
+	"ready":             {"testing", "scheduled", "cancelled"},
+	"testing":           {"reporting", "cancelled"},
+	"reporting":         {"peer_review", "testing", "cancelled"},
+	"peer_review":       {"quality_assurance", "reporting", "cancelled"},
+	"quality_assurance": {"client_review", "reporting", "cancelled"},
+	"client_review":     {"retesting", "complete", "reporting", "cancelled"},
+	"retesting":         {"reporting", "complete", "cancelled"},
+	"complete":          {"archived", "retesting"},
+	"archived":          {},
+	"cancelled":         {"scoping", "archived"},
+}
+
+var engagementRoles = []string{"engagement_manager", "lead_consultant", "consultant", "reviewer", "read_only"}
+
+// ReadOnlyEngagementStatuses mirrors readOnlyEngagementStatuses.
+var ReadOnlyEngagementStatuses = []string{"archived", "cancelled"}
+
+// IsEngagementWritable mirrors isEngagementWritable.
+func IsEngagementWritable(status string, archivedAt *time.Time) bool {
+	return archivedAt == nil && !slices.Contains(ReadOnlyEngagementStatuses, status)
+}
+
+// AssertEngagementWritableRow mirrors assertEngagementWritable.
+func AssertEngagementWritableRow(status string, archivedAt *time.Time) error {
+	if !IsEngagementWritable(status, archivedAt) {
+		return apperr.EngagementReadOnly()
+	}
+	return nil
+}
+
+func timePtr(t *db.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := t.Time
+	return &v
+}
+
+// record mirrors the services' direct `tx.insert(auditEvents)`: no request
+// metadata, no redaction pass and no SIEM forwarding (only recordAudit did
+// those). It commits with the surrounding transaction.
+func (s *Service) record(ctx context.Context, e audit.Event) error {
+	metadata := e.Metadata
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	_, err := s.d.DB.Q(ctx).Exec(ctx, `insert into audit_events
+(organisation_id, actor_id, action, target_type, target_id, metadata, previous_values, new_values)
+values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		nullable(e.OrganisationID), nullable(e.ActorID), e.Action, e.TargetType, nullable(e.TargetID),
+		jsonValue(metadata), jsonValue(e.PreviousValues), jsonValue(e.NewValues))
+	return err
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func jsonValue(m map[string]any) any {
+	if m == nil {
+		return nil
+	}
+	b, _ := json.Marshal(m)
+	return json.RawMessage(b)
+}
+
+// requireEngagement mirrors the private requireEngagement helper.
+func (s *Service) requireEngagement(ctx context.Context, a Actor, engagementID string, allowReadOnly bool) (Engagement, error) {
+	if _, err := s.d.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID); err != nil {
+		return Engagement{}, err
+	}
+	e, err := scanEngagement(s.d.DB.Q(ctx).QueryRow(ctx, `select `+engagementColumns+` from engagements e
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null limit 1`, engagementID, a.OrganisationID))
+	if db.IsNoRows(err) {
+		return Engagement{}, errScope("")
+	}
+	if err != nil {
+		return Engagement{}, err
+	}
+	if !allowReadOnly {
+		if err := AssertEngagementWritableRow(e.Status, timePtr(e.ArchivedAt)); err != nil {
+			return Engagement{}, err
+		}
+	}
+	return e, nil
+}
+
+func (s *Service) requireDraftScope(ctx context.Context, a Actor, engagementID, scopeVersionID string) (ScopeVersion, error) {
+	if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+		return ScopeVersion{}, err
+	}
+	v, err := scanScopeVersion(s.d.DB.Q(ctx).QueryRow(ctx, `select `+scopeVersionColumns+` from scope_versions
+where id = $1 and organisation_id = $2 and engagement_id = $3 and status = 'draft' limit 1`,
+		scopeVersionID, a.OrganisationID, engagementID))
+	if db.IsNoRows(err) {
+		return ScopeVersion{}, errTransition("Scope version is not editable")
+	}
+	return v, err
+}
+
+func unique(ids []string) []string {
+	out := []string{}
+	for _, id := range ids {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// requireIDs mirrors requireScopeItemIds / requireAssetIds. A non-UUID id
+// fails the uuid cast in Postgres (TS: a DB error) — treated the same as a
+// missing row here only after the cast succeeds, so pass validated ids.
+func (s *Service) requireIDs(ctx context.Context, table, organisationID, engagementID string, ids []string, deleted bool) ([]string, error) {
+	if len(ids) == 0 {
+		return []string{}, nil
+	}
+	u := unique(ids)
+	extra := ""
+	if deleted {
+		extra = " and deleted_at is null"
+	}
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select id from `+table+`
+where organisation_id = $1 and engagement_id = $2 and id = any($3::uuid[])`+extra, organisationID, engagementID, u)
+	found, err := collectStrings(rows, err)
+	if err != nil {
+		return nil, err
+	}
+	if len(found) != len(u) {
+		return nil, errScope("")
+	}
+	return found, nil
+}
+
+func collectStrings(rows interface {
+	Next() bool
+	Scan(...any) error
+	Close()
+	Err() error
+}, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// ---- scope ---------------------------------------------------------------
+
+// CreateScopeDraft mirrors createScopeDraft.
+func (s *Service) CreateScopeDraft(ctx context.Context, a Actor, engagementID, changeSummary string) (ScopeVersion, error) {
+	var out ScopeVersion
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+			return err
+		}
+		q := s.d.DB.Q(ctx)
+		latest, err := scanScopeVersion(q.QueryRow(ctx, `select `+scopeVersionColumns+` from scope_versions
+where organisation_id = $1 and engagement_id = $2 order by version desc limit 1`, a.OrganisationID, engagementID))
+		hasLatest := err == nil
+		if err != nil && !db.IsNoRows(err) {
+			return err
+		}
+		if hasLatest && latest.Status == "draft" {
+			out = latest
+			return nil
+		}
+		next := 1
+		if hasLatest {
+			next = latest.Version + 1
+		}
+		draft, err := scanScopeVersion(q.QueryRow(ctx, `insert into scope_versions
+(organisation_id, engagement_id, version, status, change_summary, created_by)
+values ($1, $2, $3, 'draft', $4, $5) returning `+scopeVersionColumns, a.OrganisationID, engagementID, next, changeSummary, a.UserID))
+		if err != nil {
+			return err
+		}
+		if hasLatest {
+			if _, err := q.Exec(ctx, `insert into scope_items
+(organisation_id, engagement_id, scope_version_id, name, type, value, environment, owner, business_criticality,
+ technical_criticality, scope_status, exclusion_reason, testing_restrictions, approved_methods, tags, notes)
+select $1, $2, $3, name, type, value, environment, owner, business_criticality, technical_criticality, scope_status,
+ exclusion_reason, testing_restrictions, approved_methods, tags, notes
+from scope_items where organisation_id = $1 and scope_version_id = $4`, a.OrganisationID, engagementID, draft.ID, latest.ID); err != nil {
+				return err
+			}
+		}
+		if err := s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "scope.version.created",
+			TargetType: "scope_version", TargetID: draft.ID,
+			Metadata: map[string]any{"engagementId": engagementID, "version": draft.Version},
+		}); err != nil {
+			return err
+		}
+		out = draft
+		return nil
+	})
+	return out, err
+}
+
+// ScopeItemInput mirrors addScopeItem input.
+type ScopeItemInput struct {
+	EngagementID, ScopeVersionID, Name, Type, Value string
+	Environment                                     *string
+	ScopeStatus                                     string
+	ExclusionReason, TestingRestrictions            *string
+	ApprovedMethods                                 []string
+}
+
+// AddScopeItem mirrors addScopeItem.
+func (s *Service) AddScopeItem(ctx context.Context, a Actor, in ScopeItemInput) (ScopeItem, error) {
+	if in.ScopeStatus == "excluded" && strings.TrimSpace(deref(in.ExclusionReason)) == "" {
+		return ScopeItem{}, errTransition("Excluded scope requires a reason")
+	}
+	if in.ApprovedMethods == nil {
+		in.ApprovedMethods = []string{}
+	}
+	var out ScopeItem
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireDraftScope(ctx, a, in.EngagementID, in.ScopeVersionID); err != nil {
+			return err
+		}
+		item, err := scanScopeItem(s.d.DB.Q(ctx).QueryRow(ctx, `insert into scope_items
+(organisation_id, engagement_id, scope_version_id, name, type, value, environment, scope_status, exclusion_reason,
+ testing_restrictions, approved_methods)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning `+scopeItemColumns,
+			a.OrganisationID, in.EngagementID, in.ScopeVersionID, in.Name, in.Type, in.Value, in.Environment,
+			in.ScopeStatus, in.ExclusionReason, in.TestingRestrictions, in.ApprovedMethods))
+		if err != nil {
+			return err
+		}
+		out = item
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "scope.item.created",
+			TargetType: "scope_item", TargetID: item.ID, Metadata: map[string]any{"engagementId": in.EngagementID},
+		})
+	})
+	return out, err
+}
+
+// UpdateScopeItemInput mirrors updateScopeItem input.
+type UpdateScopeItemInput struct {
+	EngagementID, ScopeVersionID, ItemID, Name, Value, ScopeStatus string
+	ExclusionReason, TestingRestrictions                           *string
+}
+
+// UpdateScopeItem mirrors updateScopeItem. Drizzle skips undefined set()
+// values, so an absent testingRestrictions leaves the column untouched.
+func (s *Service) UpdateScopeItem(ctx context.Context, a Actor, in UpdateScopeItemInput) (ScopeItem, error) {
+	if in.ScopeStatus == "excluded" && strings.TrimSpace(deref(in.ExclusionReason)) == "" {
+		return ScopeItem{}, errTransition("Excluded scope requires a reason")
+	}
+	var out ScopeItem
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireDraftScope(ctx, a, in.EngagementID, in.ScopeVersionID); err != nil {
+			return err
+		}
+		var args db.Args
+		sets := []string{
+			"name = " + args.Add(in.Name),
+			"value = " + args.Add(in.Value),
+			"scope_status = " + args.Add(in.ScopeStatus),
+		}
+		if in.ScopeStatus == "excluded" {
+			sets = append(sets, "exclusion_reason = "+args.Add(in.ExclusionReason))
+		} else {
+			sets = append(sets, "exclusion_reason = null")
+		}
+		if in.TestingRestrictions != nil {
+			sets = append(sets, "testing_restrictions = "+args.Add(*in.TestingRestrictions))
+		}
+		sets = append(sets, "updated_at = "+args.Add(time.Now()))
+		where := db.And(
+			"id = "+args.Add(in.ItemID), "organisation_id = "+args.Add(a.OrganisationID),
+			"engagement_id = "+args.Add(in.EngagementID), "scope_version_id = "+args.Add(in.ScopeVersionID))
+		item, err := scanScopeItem(s.d.DB.Q(ctx).QueryRow(ctx, `update scope_items set `+strings.Join(sets, ", ")+
+			` where `+where+` returning `+scopeItemColumns, args.Values()...))
+		if db.IsNoRows(err) {
+			return errScope("")
+		}
+		if err != nil {
+			return err
+		}
+		out = item
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "scope.item.updated",
+			TargetType: "scope_item", TargetID: item.ID, Metadata: map[string]any{"engagementId": in.EngagementID},
+		})
+	})
+	return out, err
+}
+
+// ApproveScopeVersion mirrors approveScopeVersion.
+func (s *Service) ApproveScopeVersion(ctx context.Context, a Actor, engagementID, scopeVersionID string) (ScopeVersion, error) {
+	if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.EngagementEdit, engagementID); err != nil {
+		return ScopeVersion{}, err
+	}
+	var out ScopeVersion
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		version, err := s.requireDraftScope(ctx, a, engagementID, scopeVersionID)
+		if err != nil {
+			return err
+		}
+		if version.CreatedBy == a.UserID {
+			return errTransition("Scope must be approved by someone other than its author")
+		}
+		q := s.d.DB.Q(ctx)
+		var one string
+		err = q.QueryRow(ctx, `select id from scope_items where organisation_id = $1 and scope_version_id = $2 limit 1`,
+			a.OrganisationID, scopeVersionID).Scan(&one)
+		if db.IsNoRows(err) {
+			return errTransition("Scope cannot be approved empty")
+		}
+		if err != nil {
+			return err
+		}
+		approved, err := scanScopeVersion(q.QueryRow(ctx, `update scope_versions set status = 'approved', approved_by = $1,
+approved_at = $2 where id = $3 and status = 'draft' returning `+scopeVersionColumns, a.UserID, time.Now(), version.ID))
+		if db.IsNoRows(err) {
+			return errTransition("Scope version is no longer a draft")
+		}
+		if err != nil {
+			return err
+		}
+		out = approved
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "scope.version.approved",
+			TargetType: "scope_version", TargetID: approved.ID,
+			Metadata: map[string]any{"engagementId": engagementID, "version": approved.Version},
+		})
+	})
+	return out, err
+}
+
+// ---- assets --------------------------------------------------------------
+
+// AssetInput mirrors createAsset input.
+type AssetInput struct {
+	EngagementID, Name, Type, Identifier string
+	Environment, Owner, Criticality      *string
+	ScopeItemIDs                         []string
+}
+
+// CreateAsset mirrors createAsset.
+func (s *Service) CreateAsset(ctx context.Context, a Actor, in AssetInput) (Asset, error) {
+	var out Asset
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
+			return err
+		}
+		linked, err := s.requireIDs(ctx, "scope_items", a.OrganisationID, in.EngagementID, in.ScopeItemIDs, false)
+		if err != nil {
+			return err
+		}
+		q := s.d.DB.Q(ctx)
+		asset, err := scanAsset(q.QueryRow(ctx, `insert into assets
+(organisation_id, engagement_id, name, type, identifier, environment, owner, criticality)
+values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+assetColumns,
+			a.OrganisationID, in.EngagementID, in.Name, in.Type, in.Identifier, in.Environment, in.Owner, in.Criticality))
+		if err != nil {
+			return err
+		}
+		for _, id := range linked {
+			if _, err := q.Exec(ctx, `insert into asset_scope_items (organisation_id, asset_id, scope_item_id) values ($1, $2, $3)`,
+				a.OrganisationID, asset.ID, id); err != nil {
+				return err
+			}
+		}
+		out = asset
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "asset.created",
+			TargetType: "asset", TargetID: asset.ID, Metadata: map[string]any{"engagementId": in.EngagementID},
+		})
+	})
+	return out, err
+}
+
+// ---- rules of engagement -------------------------------------------------
+
+// RulesInput mirrors createRulesVersion input.
+type RulesInput struct {
+	EngagementID                                                                 string
+	PermittedTestTimes                                                           *string
+	SourceIPAddresses, ApprovedTooling, ProhibitedTechniques                     []string
+	StopTestingProcedure, EscalationProcedure, EvidenceHandling, DataDestruction *string
+}
+
+// CreateRulesVersion mirrors createRulesVersion.
+func (s *Service) CreateRulesVersion(ctx context.Context, a Actor, in RulesInput) (Rules, error) {
+	var out Rules
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
+			return err
+		}
+		q := s.d.DB.Q(ctx)
+		var latest int
+		err := q.QueryRow(ctx, `select version from rules_of_engagement where organisation_id = $1 and engagement_id = $2
+order by version desc limit 1`, a.OrganisationID, in.EngagementID).Scan(&latest)
+		if err != nil && !db.IsNoRows(err) {
+			return err
+		}
+		rules, err := scanRules(q.QueryRow(ctx, `insert into rules_of_engagement
+(organisation_id, engagement_id, version, permitted_test_times, source_ip_addresses, approved_tooling,
+ prohibited_techniques, stop_testing_procedure, escalation_procedure, evidence_handling, data_destruction, created_by)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning `+rulesColumns,
+			a.OrganisationID, in.EngagementID, latest+1, in.PermittedTestTimes, nonNil(in.SourceIPAddresses),
+			nonNil(in.ApprovedTooling), nonNil(in.ProhibitedTechniques), in.StopTestingProcedure, in.EscalationProcedure,
+			in.EvidenceHandling, in.DataDestruction, a.UserID))
+		if err != nil {
+			return err
+		}
+		out = rules
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "rules.created",
+			TargetType: "rules_of_engagement", TargetID: rules.ID,
+			Metadata: map[string]any{"engagementId": in.EngagementID, "version": rules.Version},
+		})
+	})
+	return out, err
+}
+
+// ApproveRules mirrors approveRules.
+func (s *Service) ApproveRules(ctx context.Context, a Actor, engagementID, rulesID string) (Rules, error) {
+	var out Rules
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+			return err
+		}
+		rules, err := scanRules(s.d.DB.Q(ctx).QueryRow(ctx, `update rules_of_engagement set approved_at = $1
+where id = $2 and organisation_id = $3 and engagement_id = $4 and approved_at is null returning `+rulesColumns,
+			time.Now(), rulesID, a.OrganisationID, engagementID))
+		if db.IsNoRows(err) {
+			return errScope("")
+		}
+		if err != nil {
+			return err
+		}
+		out = rules
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "rules.approved",
+			TargetType: "rules_of_engagement", TargetID: rules.ID,
+			Metadata: map[string]any{"engagementId": engagementID, "version": rules.Version},
+		})
+	})
+	return out, err
+}
+
+// RuleAcknowledgement is a rule_acknowledgements row.
+type RuleAcknowledgement struct {
+	ID             string  `json:"id"`
+	OrganisationID string  `json:"organisationId"`
+	RulesID        string  `json:"rulesId"`
+	UserID         string  `json:"userId"`
+	AcknowledgedAt db.Time `json:"acknowledgedAt"`
+}
+
+// AcknowledgeRules mirrors acknowledgeRules (nil when already acknowledged).
+func (s *Service) AcknowledgeRules(ctx context.Context, a Actor, engagementID, rulesID string) (*RuleAcknowledgement, error) {
+	var out *RuleAcknowledgement
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+			return err
+		}
+		q := s.d.DB.Q(ctx)
+		var id string
+		var approvedAt *time.Time
+		err := q.QueryRow(ctx, `select r.id, r.approved_at from rules_of_engagement r
+join engagement_members m on m.engagement_id = r.engagement_id and m.organisation_id = r.organisation_id
+where r.id = $1 and r.organisation_id = $2 and r.engagement_id = $3 and m.user_id = $4 and m.deleted_at is null
+limit 1`, rulesID, a.OrganisationID, engagementID, a.UserID).Scan(&id, &approvedAt)
+		if db.IsNoRows(err) {
+			return errScope("")
+		}
+		if err != nil {
+			return err
+		}
+		if approvedAt == nil {
+			return errTransition("Rules must be approved first")
+		}
+		var ack RuleAcknowledgement
+		err = q.QueryRow(ctx, `insert into rule_acknowledgements (organisation_id, rules_id, user_id) values ($1, $2, $3)
+on conflict do nothing returning id, organisation_id, rules_id, user_id, acknowledged_at`, a.OrganisationID, id, a.UserID).
+			Scan(&ack.ID, &ack.OrganisationID, &ack.RulesID, &ack.UserID, &ack.AcknowledgedAt)
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out = &ack
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "rules.acknowledged",
+			TargetType: "rules_of_engagement", TargetID: id, Metadata: map[string]any{"engagementId": engagementID},
+		})
+	})
+	return out, err
+}
+
+// ---- team ----------------------------------------------------------------
+
+// EngagementMember is an engagement_members row.
+type EngagementMember struct {
+	ID             string   `json:"id"`
+	OrganisationID string   `json:"organisationId"`
+	EngagementID   string   `json:"engagementId"`
+	UserID         string   `json:"userId"`
+	Role           string   `json:"role"`
+	AssignedAt     db.Time  `json:"assignedAt"`
+	DeletedAt      *db.Time `json:"deletedAt"`
+}
+
+// AssignEngagementMember mirrors assignEngagementMember.
+func (s *Service) AssignEngagementMember(ctx context.Context, a Actor, engagementID, userID, role string) (EngagementMember, error) {
+	roles, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.EngagementManageMembers, engagementID)
+	if err != nil {
+		return EngagementMember{}, err
+	}
+	if !slices.Contains(engagementRoles, role) {
+		return EngagementMember{}, errTransition("Role cannot be assigned to an engagement")
+	}
+	var best authz.Role
+	for _, r := range roles {
+		if best == "" || authz.RoleRank[r] < authz.RoleRank[best] {
+			best = r
+		}
+	}
+	if best == "" || !authz.CanGrantRole(best, authz.Role(role)) {
+		return EngagementMember{}, errScope("Cannot assign a more privileged role")
+	}
+	var out EngagementMember
+	err = s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+			return err
+		}
+		// organisation_members has no RLS.
+		var memberRole string
+		err := s.d.DB.Q(ctx).QueryRow(ctx, `select role::text from organisation_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, a.OrganisationID, userID).Scan(&memberRole)
+		if db.IsNoRows(err) {
+			return errScope("User is not an active member")
+		}
+		if err != nil {
+			return err
+		}
+		if authz.IsClientRole(memberRole) {
+			return errScope("Client accounts must use portal access grants")
+		}
+		err = s.d.DB.Q(ctx).QueryRow(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
+values ($1, $2, $3, $4)
+on conflict (engagement_id, user_id) do update set role = excluded.role, deleted_at = null, assigned_at = $5
+returning id, organisation_id, engagement_id, user_id, role::text, assigned_at, deleted_at`,
+			a.OrganisationID, engagementID, userID, role, time.Now()).
+			Scan(&out.ID, &out.OrganisationID, &out.EngagementID, &out.UserID, &out.Role, &out.AssignedAt, &out.DeletedAt)
+		if err != nil {
+			return err
+		}
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "engagement.member.assigned",
+			TargetType: "engagement_member", TargetID: out.ID,
+			Metadata: map[string]any{"engagementId": engagementID, "userId": userID, "role": role},
+		})
+	})
+	return out, err
+}
+
+// ---- notes ---------------------------------------------------------------
+
+// NoteInput mirrors createWorkspaceNote input.
+type NoteInput struct {
+	EngagementID, Title, Body, Kind string
+	Visibility                      string // "" = team
+	AssetIDs                        []string
+}
+
+// CreateWorkspaceNote mirrors createWorkspaceNote.
+func (s *Service) CreateWorkspaceNote(ctx context.Context, a Actor, in NoteInput) (Note, error) {
+	if in.Visibility == "" {
+		in.Visibility = "team"
+	}
+	var out Note
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
+			return err
+		}
+		linked, err := s.requireIDs(ctx, "assets", a.OrganisationID, in.EngagementID, in.AssetIDs, true)
+		if err != nil {
+			return err
+		}
+		content, _ := json.Marshal(map[string]any{"type": "doc", "text": in.Body})
+		q := s.d.DB.Q(ctx)
+		note, err := scanNote(q.QueryRow(ctx, `insert into notes (organisation_id, engagement_id, title, kind, content, visibility, author_id)
+values ($1, $2, $3, $4, $5, $6, $7) returning `+noteColumns,
+			a.OrganisationID, in.EngagementID, in.Title, in.Kind, json.RawMessage(content), in.Visibility, a.UserID))
+		if err != nil {
+			return err
+		}
+		for _, id := range linked {
+			if _, err := q.Exec(ctx, `insert into asset_notes (organisation_id, asset_id, note_id) values ($1, $2, $3)`,
+				a.OrganisationID, id, note.ID); err != nil {
+				return err
+			}
+		}
+		out = note
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: in.Kind + ".created",
+			TargetType: "note", TargetID: note.ID,
+			Metadata: map[string]any{"engagementId": in.EngagementID, "visibility": note.Visibility},
+		})
+	})
+	return out, err
+}
+
+// ---- timeline ------------------------------------------------------------
+
+var attackID = regexp.MustCompile(`^T\d{4}(\.\d{3})?$`)
+var attackSplit = regexp.MustCompile(`[\s,]+`)
+
+// ParseAttackMappings mirrors parseAttackMappings.
+func ParseAttackMappings(value string) []string {
+	mappings := []string{}
+	if value == "" {
+		return mappings
+	}
+	seen := map[string]bool{}
+	for _, token := range attackSplit.Split(value, -1) {
+		if !attackID.MatchString(token) || seen[token] {
+			continue
+		}
+		seen[token] = true
+		mappings = append(mappings, token)
+		if len(mappings) == 20 {
+			break
+		}
+	}
+	return mappings
+}
+
+// TimelineInput mirrors createTimelineEntry input.
+type TimelineInput struct {
+	EngagementID   string
+	OccurredAt     time.Time
+	Phase          string
+	Description    string
+	Commands       *string
+	ClientVisible  bool
+	AttackMappings string
+}
+
+// CreateTimelineEntry mirrors createTimelineEntry.
+func (s *Service) CreateTimelineEntry(ctx context.Context, a Actor, in TimelineInput) (TimelineEvent, error) {
+	var out TimelineEvent
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if in.ClientVisible && a.ServiceAccountID != "" {
+			return apperr.PermissionDenied(string(authz.FindingApprove), "service accounts cannot make timeline entries client visible")
+		}
+		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
+			return err
+		}
+		if in.ClientVisible {
+			if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, in.EngagementID); err != nil {
+				return err
+			}
+		}
+		mappings, _ := json.Marshal(ParseAttackMappings(in.AttackMappings))
+		entry, err := scanTimeline(s.d.DB.Q(ctx).QueryRow(ctx, `insert into timeline_events
+(organisation_id, engagement_id, occurred_at, phase, description, commands, consultant_id, client_visible, attack_mappings)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning `+timelineColumns,
+			a.OrganisationID, in.EngagementID, in.OccurredAt, in.Phase, in.Description, in.Commands, a.UserID,
+			in.ClientVisible, json.RawMessage(mappings)))
+		if err != nil {
+			return err
+		}
+		out = entry
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "timeline.entry.created",
+			TargetType: "timeline_event", TargetID: entry.ID, Metadata: map[string]any{"engagementId": in.EngagementID},
+		})
+	})
+	return out, err
+}
+
+// ---- tasks ---------------------------------------------------------------
+
+// TaskInput mirrors createWorkspaceTask input.
+type TaskInput struct {
+	EngagementID, Title string
+	Description         *string
+	Priority            string // "" = normal
+	AssigneeID          string
+	DueAt               *time.Time
+	AssetIDs            []string
+}
+
+// CreateWorkspaceTask mirrors createWorkspaceTask.
+func (s *Service) CreateWorkspaceTask(ctx context.Context, a Actor, in TaskInput) (Task, error) {
+	if in.Priority == "" {
+		in.Priority = "normal"
+	}
+	var out Task
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
+			return err
+		}
+		q := s.d.DB.Q(ctx)
+		var assignee *string
+		if in.AssigneeID != "" {
+			var id string
+			err := q.QueryRow(ctx, `select id from engagement_members where organisation_id = $1 and engagement_id = $2
+and user_id = $3 and deleted_at is null limit 1`, a.OrganisationID, in.EngagementID, in.AssigneeID).Scan(&id)
+			if db.IsNoRows(err) {
+				return errScope("Assignee is not on the engagement")
+			}
+			if err != nil {
+				return err
+			}
+			assignee = &in.AssigneeID
+		}
+		linked, err := s.requireIDs(ctx, "assets", a.OrganisationID, in.EngagementID, in.AssetIDs, true)
+		if err != nil {
+			return err
+		}
+		task, err := scanTask(q.QueryRow(ctx, `insert into tasks
+(organisation_id, engagement_id, title, description, priority, assignee_id, due_at, created_by)
+values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+taskColumns,
+			a.OrganisationID, in.EngagementID, in.Title, in.Description, in.Priority, assignee, in.DueAt, a.UserID))
+		if err != nil {
+			return err
+		}
+		for _, id := range linked {
+			if _, err := q.Exec(ctx, `insert into asset_tasks (organisation_id, asset_id, task_id) values ($1, $2, $3)`,
+				a.OrganisationID, id, task.ID); err != nil {
+				return err
+			}
+		}
+		out = task
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "task.created",
+			TargetType: "task", TargetID: task.ID, Metadata: map[string]any{"engagementId": in.EngagementID},
+		})
+	})
+	if err != nil {
+		return Task{}, err
+	}
+	if _, err := s.refreshHealth(ctx, a.OrganisationID, in.EngagementID); err != nil {
+		return Task{}, err
+	}
+	return out, nil
+}
+
+// ---- time ----------------------------------------------------------------
+
+// TimeInput mirrors logWorkspaceTime input.
+type TimeInput struct {
+	EngagementID, Category, Hours string
+	Description                   *string
+	StartedAt                     time.Time
+	Billable                      *bool // nil = true
+}
+
+// jsNumber mirrors Number(string) for the decimal inputs used here.
+func jsNumber(s string) float64 {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return 0
+	}
+	if strings.ContainsAny(t, "_") || strings.HasPrefix(strings.ToLower(t), "0x") || strings.HasSuffix(t, ".") && strings.Count(t, ".") > 1 {
+		return math.NaN()
+	}
+	f, err := strconv.ParseFloat(t, 64)
+	if err != nil {
+		return math.NaN()
+	}
+	return f
+}
+
+// LogWorkspaceTime mirrors logWorkspaceTime.
+func (s *Service) LogWorkspaceTime(ctx context.Context, a Actor, in TimeInput) (TimeEntry, error) {
+	hours := jsNumber(in.Hours)
+	if math.IsNaN(hours) || math.IsInf(hours, 0) || hours <= 0 || hours > 24 {
+		return TimeEntry{}, errTransition("Hours must be greater than 0 and at most 24")
+	}
+	fixed := strconv.FormatFloat(hours, 'f', 2, 64)
+	billable := true
+	if in.Billable != nil {
+		billable = *in.Billable
+	}
+	var out TimeEntry
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
+			return err
+		}
+		entry, err := scanTimeEntry(s.d.DB.Q(ctx).QueryRow(ctx, `insert into time_entries
+(organisation_id, engagement_id, user_id, category, hours, description, started_at, billable)
+values ($1, $2, $3, $4, $5::numeric, $6, $7, $8) returning `+timeEntryColumns,
+			a.OrganisationID, in.EngagementID, a.UserID, in.Category, fixed, in.Description, in.StartedAt, billable))
+		if err != nil {
+			return err
+		}
+		out = entry
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "time_entry.created",
+			TargetType: "time_entry", TargetID: entry.ID,
+			Metadata: map[string]any{"engagementId": in.EngagementID, "hours": fixed},
+		})
+	})
+	return out, err
+}
+
+// ---- status transitions --------------------------------------------------
+
+// TransitionEngagement mirrors transitionEngagement.
+func (s *Service) TransitionEngagement(ctx context.Context, a Actor, engagementID, toStatus string, reason *string) (Engagement, error) {
+	var out Engagement
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		e, err := s.requireEngagement(ctx, a, engagementID, true)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(TransitionGraph[e.Status], toStatus) {
+			return errTransition(fmt.Sprintf("Cannot transition engagement from %s to %s", e.Status, toStatus))
+		}
+		now := time.Now()
+		archivedAt := timePtr(e.ArchivedAt)
+		if toStatus == "archived" {
+			archivedAt = &now
+		}
+		q := s.d.DB.Q(ctx)
+		updated, err := scanEngagement(q.QueryRow(ctx, `update engagements e set status = $1, version = $2, updated_at = $3,
+archived_at = $4 where e.id = $5 and e.organisation_id = $6 and e.version = $7 returning `+engagementColumns,
+			toStatus, e.Version+1, now, archivedAt, engagementID, a.OrganisationID, e.Version))
+		if db.IsNoRows(err) {
+			return errTransition("Engagement changed; reload and try again")
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `insert into engagement_transitions (organisation_id, engagement_id, from_status, to_status, reason, actor_id)
+values ($1, $2, $3, $4, $5, $6)`, a.OrganisationID, engagementID, e.Status, toStatus, reason, a.UserID); err != nil {
+			return err
+		}
+		var reasonValue any
+		if reason != nil {
+			reasonValue = *reason
+		}
+		out = updated
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "engagement.status.changed",
+			TargetType: "engagement", TargetID: engagementID,
+			PreviousValues: map[string]any{"status": e.Status},
+			NewValues:      map[string]any{"status": toStatus},
+			Metadata:       map[string]any{"reason": reasonValue},
+		})
+	})
+	if err != nil {
+		return Engagement{}, err
+	}
+	if _, err := s.refreshHealth(ctx, a.OrganisationID, engagementID); err != nil {
+		return Engagement{}, err
+	}
+	return out, nil
+}
+
+// ---- app.EngagementWorkspace port ---------------------------------------
+
+// Port adapts Service to app.EngagementWorkspace.
+type Port struct{ S *Service }
+
+var _ app.EngagementWorkspace = Port{}
+
+// CreateNote implements the port (createWorkspaceNote).
+func (p Port) CreateNote(ctx context.Context, a authz.Actor, in app.NoteInput) (string, error) {
+	note, err := p.S.CreateWorkspaceNote(ctx, actorOf(a), NoteInput{
+		EngagementID: in.EngagementID, Title: in.Title, Body: in.Body, Kind: in.Kind,
+		Visibility: in.Visibility, AssetIDs: in.AssetIDs,
+	})
+	return note.ID, err
+}
+
+// CreateTimelineEntry implements the port (createTimelineEntry).
+func (p Port) CreateTimelineEntry(ctx context.Context, a authz.Actor, in app.TimelineInput) (string, error) {
+	var commands *string
+	if in.Commands != "" {
+		commands = &in.Commands
+	}
+	entry, err := p.S.CreateTimelineEntry(ctx, actorOf(a), TimelineInput{
+		EngagementID: in.EngagementID, OccurredAt: in.OccurredAt, Phase: in.Phase, Description: in.Description,
+		Commands: commands, ClientVisible: in.ClientVisible, AttackMappings: in.AttackMappings,
+	})
+	return entry.ID, err
+}
+
+// RefreshHealth implements the port (refreshEngagementHealth).
+func (p Port) RefreshHealth(ctx context.Context, organisationID, engagementID string) error {
+	return p.S.RefreshHealth(ctx, organisationID, engagementID)
+}
+
+// AssertWritable implements the port (assertEngagementWritable for an
+// engagement row looked up by id).
+func (p Port) AssertWritable(ctx context.Context, organisationID, engagementID string) error {
+	var status string
+	var archivedAt *time.Time
+	err := p.S.d.DB.Q(ctx).QueryRow(ctx, `select status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, engagementID, organisationID).Scan(&status, &archivedAt)
+	if db.IsNoRows(err) {
+		return errScope("")
+	}
+	if err != nil {
+		return err
+	}
+	return AssertEngagementWritableRow(status, archivedAt)
+}
