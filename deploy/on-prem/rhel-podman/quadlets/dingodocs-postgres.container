@@ -1,0 +1,28 @@
+[Unit]
+Description=DingoDocs PostgreSQL 16 database (rootless Podman)
+After=network-online.target dingodocs-network.service
+Wants=network-online.target
+
+[Container]
+ContainerName=dingodocs-postgres
+Image=docker.io/library/postgres:16-alpine
+Network=dingodocs.network
+Environment=POSTGRES_DB=dingodocs
+Environment=POSTGRES_USER=dingodocs
+Secret=dingodocs_postgres_password,type=env,target=POSTGRES_PASSWORD
+Volume=%h/dingodocs/data/postgres:/var/lib/postgresql/data:Z
+HealthCmd=pg_isready -U dingodocs -d dingodocs
+HealthInterval=10s
+HealthTimeout=5s
+HealthRetries=10
+NoNewPrivileges=true
+DropCapability=ALL
+AddCapability=CHOWN DAC_OVERRIDE FOWNER SETGID SETUID
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

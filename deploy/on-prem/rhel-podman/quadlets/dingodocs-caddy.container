@@ -1,0 +1,24 @@
+[Unit]
+Description=DingoDocs Caddy TLS reverse proxy (rootless Podman)
+After=dingodocs-app.service
+Requires=dingodocs-app.service
+
+[Container]
+ContainerName=dingodocs-caddy
+Image=docker.io/library/caddy:2.10-alpine
+Network=dingodocs.network
+# Rootless Podman binds unprivileged ports by default (or set net.ipv4.ip_unprivileged_port_start=443).
+PublishPort=8080:8080
+PublishPort=8443:8443
+Volume=%h/dingodocs/config/Caddyfile:/etc/caddy/Caddyfile:ro,Z
+Volume=%h/dingodocs/certs:/etc/caddy/certs:ro,Z
+Volume=%h/dingodocs/data/caddy:/data:Z
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

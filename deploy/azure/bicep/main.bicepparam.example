@@ -1,0 +1,42 @@
+using './main.bicep'
+
+// Copy to main.bicepparam and customise for your target subscription & environment.
+// Pass secrets via CLI parameters or Key Vault references — NEVER commit secret values!
+
+param namePrefix = 'dingo'
+param environment = 'prod'
+param location = 'australiaeast'
+
+// Use 'Restricted' for enterprise/PROTECTED workloads (Private Endpoints + internal ACA ingress
+// fronted by Azure Application Gateway WAF or Azure Front Door). Use 'Public' for rapid trials.
+param networkMode = 'Restricted'
+param enableHighAvailability = true
+
+param containerImage = 'acrdingoabcdef.azurecr.io/dingodocs:1.0.0'
+param publicOrigin = 'https://dingodocs.example.com'
+param signUpMode = 'invite'
+param requireEmailVerification = true
+param cronTimezone = 'Australia/Sydney'
+
+param postgresAdminUser = 'dingodocs_admin'
+param postgresSkuName = 'Standard_D2ds_v4'
+param postgresStorageSizeGb = 128
+param postgresBackupRetentionDays = 35
+param logRetentionDays = 90
+
+// Optional: reuse an existing Microsoft Sentinel / Log Analytics workspace resource ID.
+param existingLogAnalyticsWorkspaceId = ''
+
+// Optional: Microsoft Entra ID OIDC SSO (register https://<publicOrigin>/api/auth/callback/microsoft-entra-id).
+param entraTenantId = ''
+param entraClientId = ''
+
+// Transactional email (Azure Communication Services SMTP or Microsoft 365 SMTP relay).
+param emailProvider = 'smtp'
+param smtpHost = 'smtp.azurecomm.net'
+param smtpPort = '587'
+param emailFrom = 'DingoDocs <noreply@example.com>'
+param smtpUser = ''
+
+// Optional: HTTPS SIEM audit event sink.
+param siemWebhookUrl = ''

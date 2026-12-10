@@ -1,0 +1,77 @@
+# Production overlay for Red Hat OpenShift Container Platform (OCP 4.14+)
+# Compatible with the default "restricted-v2" SecurityContextConstraint (SCC):
+# - Leaves runAsUser/runAsGroup/fsGroup unset so OpenShift assigns an arbitrary UID from the namespace range.
+# - Drops ALL capabilities and enforces seccompProfile RuntimeDefault + readOnlyRootFilesystem.
+# - Mounts cluster-injected CA trust bundle ConfigMap for internal corporate PKI.
+
+replicaCount: 2
+
+image:
+  repository: quay.corp.internal/dingodocs/dingodocs
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: quay-pull-secret
+
+# OpenShift restricted-v2 assigns an arbitrary UID; do not hardcode UID 1001.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+env:
+  NODE_ENV: production
+  NEXT_TELEMETRY_DISABLED: "1"
+  APP_URL: https://dingodocs.apps.ocp.corp.internal
+  BETTER_AUTH_URL: https://dingodocs.apps.ocp.corp.internal
+  NEXT_PUBLIC_BETTER_AUTH_URL: https://dingodocs.apps.ocp.corp.internal
+  TRUSTED_ORIGINS: https://dingodocs.apps.ocp.corp.internal
+  REQUIRE_EMAIL_VERIFICATION: "true"
+  SIGN_UP_MODE: invite
+  EMAIL_PROVIDER: smtp
+  EMAIL_FROM: "DingoDocs <noreply@corp.internal>"
+  SMTP_HOST: relay.corp.internal
+  SMTP_PORT: "587"
+  SMTP_SECURE: "false"
+  SMTP_FROM: "DingoDocs <noreply@corp.internal>"
+  STORAGE_PROVIDER: minio
+  S3_ENDPOINT: https://rgw.corp.internal
+  S3_REGION: on-prem
+  S3_BUCKET: dingodocs-evidence
+  S3_FORCE_PATH_STYLE: "true"
+  NODE_EXTRA_CA_CERTS: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+  SSL_CERT_FILE: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+  CRON_TIMEZONE: Australia/Sydney
+  MAX_UPLOAD_BYTES: "104857600"
+  PORT: "3000"
+  NPM_CONFIG_CACHE: "/tmp/.npm"
+  NPM_CONFIG_UPDATE_NOTIFIER: "false"
+
+existingSecret: dingodocs-runtime-secrets
+
+extraVolumes:
+  - name: trusted-ca
+    configMap:
+      name: dingodocs-trusted-ca
+      optional: true
+      items:
+        - key: ca-bundle.crt
+          path: tls-ca-bundle.pem
+
+extraVolumeMounts:
+  - name: trusted-ca
+    mountPath: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+    subPath: tls-ca-bundle.pem
+    readOnly: true
+
+# Expose via OpenShift Route (edge TLS termination with 110m haproxy timeout/body annotations).
+ingress:
+  enabled: false

@@ -1,0 +1,159 @@
+# Production overlay for VMware Tanzu (TKG / vSphere with Tanzu / TAP)
+# Features:
+# - Private Harbor container registry with imagePullSecrets
+# - PodSecurityStandard "restricted" compliant (non-root UID 1001, drop ALL, readOnlyRootFilesystem)
+# - Contour HTTPProxy (set ingress.enabled=false and apply deploy/on-prem/vmware-tanzu/httpproxy.yaml)
+# - Corporate internal PKI CA bundle mounted for both Node.js and the Go job dispatcher
+# - External HA PostgreSQL (Tanzu Postgres Operator or enterprise Postgres) + S3-compatible MinIO / Ceph RGW
+#   (or enable persistence.enabled=true with vSphere File Service RWX StorageClass)
+# - Antrea / Calico NetworkPolicy
+
+replicaCount: 2
+
+image:
+  repository: harbor.corp.internal/dingodocs/dingodocs
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: harbor-pull-secret
+
+serviceAccount:
+  create: true
+  automount: false
+
+env:
+  NODE_ENV: production
+  NEXT_TELEMETRY_DISABLED: "1"
+  APP_URL: https://dingodocs.corp.internal
+  BETTER_AUTH_URL: https://dingodocs.corp.internal
+  NEXT_PUBLIC_BETTER_AUTH_URL: https://dingodocs.corp.internal
+  TRUSTED_ORIGINS: https://dingodocs.corp.internal
+  REQUIRE_EMAIL_VERIFICATION: "true"
+  SIGN_UP_MODE: invite
+  EMAIL_PROVIDER: smtp
+  EMAIL_FROM: "DingoDocs <noreply@corp.internal>"
+  SMTP_HOST: relay.corp.internal
+  SMTP_PORT: "587"
+  SMTP_SECURE: "false"
+  SMTP_FROM: "DingoDocs <noreply@corp.internal>"
+  STORAGE_PROVIDER: minio
+  S3_ENDPOINT: https://s3.corp.internal
+  S3_REGION: on-prem
+  S3_BUCKET: dingodocs-evidence
+  S3_FORCE_PATH_STYLE: "true"
+  # Trust corporate internal PKI CA across both Node.js and Go job dispatcher:
+  NODE_EXTRA_CA_CERTS: /etc/ssl/certs/corp-ca-bundle.pem
+  SSL_CERT_FILE: /etc/ssl/certs/corp-ca-bundle.pem
+  CRON_TIMEZONE: Australia/Sydney
+  MAX_UPLOAD_BYTES: "104857600"
+  JOB_LEASE_SECONDS: "1800"
+  AI_ENABLED: "false"
+  # Optional air-gapped local Ollama inference inside the cluster:
+  # OLLAMA_BASE_URL: http://ollama.ai-services.svc.cluster.local:11434
+  PORT: "3000"
+  NPM_CONFIG_CACHE: "/tmp/.npm"
+  NPM_CONFIG_UPDATE_NOTIFIER: "false"
+
+# Create via kubectl or External Secrets / Vault before helm upgrade --install:
+#   kubectl -n dingodocs create secret generic dingodocs-runtime-secrets \
+#     --from-literal=DATABASE_URL=... \
+#     --from-literal=BETTER_AUTH_SECRET=... \
+#     --from-literal=INTEGRATION_ENCRYPTION_KEY=... \
+#     --from-literal=S3_ACCESS_KEY_ID=... \
+#     --from-literal=S3_SECRET_ACCESS_KEY=...
+existingSecret: dingodocs-runtime-secrets
+
+# Mount corporate root/intermediate CA bundle from ConfigMap "corp-ca-bundle".
+extraVolumes:
+  - name: corp-ca-bundle
+    configMap:
+      name: corp-ca-bundle
+      optional: true
+
+extraVolumeMounts:
+  - name: corp-ca-bundle
+    mountPath: /etc/ssl/certs/corp-ca-bundle.pem
+    subPath: ca-bundle.pem
+    readOnly: true
+
+# If using vSphere File Service RWX PVC instead of S3/MinIO, set STORAGE_PROVIDER=local and enable below:
+persistence:
+  enabled: false
+  storageClassName: vsphere-file-rwx
+  accessModes:
+    - ReadWriteMany
+  size: 100Gi
+  mountPath: /app/storage/data
+
+web:
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+# Use Project Contour HTTPProxy (deploy/on-prem/vmware-tanzu/httpproxy.yaml) instead of legacy Ingress,
+# or enable Ingress below if using standard Contour Ingress.
+ingress:
+  enabled: false
+  className: contour
+  hosts:
+    - host: dingodocs.corp.internal
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: dingodocs-tls
+      hosts:
+        - dingodocs.corp.internal
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 75
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: dingodocs
+        app.kubernetes.io/component: web
+
+networkPolicy:
+  enabled: true
+  ingressNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: tanzu-system-ingress
+  allowDns: true
+  egressRules:
+    # Tanzu PostgreSQL / enterprise PostgreSQL CIDR
+    - to:
+        - ipBlock:
+            cidr: 10.50.0.0/16
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Internal S3 / MinIO / Harbor / OIDC / SAML IdP over HTTPS
+    - to:
+        - ipBlock:
+            cidr: 10.50.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 9000
+    # Internal SMTP relay
+    - to:
+        - ipBlock:
+            cidr: 10.50.0.0/16
+      ports:
+        - protocol: TCP
+          port: 587
+        - protocol: TCP
+          port: 25

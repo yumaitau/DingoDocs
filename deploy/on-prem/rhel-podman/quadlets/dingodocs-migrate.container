@@ -1,0 +1,27 @@
+[Unit]
+Description=DingoDocs one-shot Drizzle database migration
+After=dingodocs-postgres.service
+Requires=dingodocs-postgres.service
+
+[Container]
+ContainerName=dingodocs-migrate
+Image=ghcr.io/yumaitau/dingodocs:1.0.0
+Network=dingodocs.network
+Exec=node dist/migrate.cjs
+Environment=NODE_ENV=production
+Secret=dingodocs_database_url,type=env,target=DATABASE_URL
+Volume=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:/etc/ssl/certs/corp-ca-bundle.pem:ro,z
+Environment=NODE_EXTRA_CA_CERTS=/etc/ssl/certs/corp-ca-bundle.pem
+Environment=SSL_CERT_FILE=/etc/ssl/certs/corp-ca-bundle.pem
+ReadOnly=true
+Tmpfs=/tmp:rw,noexec,nosuid,size=64m
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

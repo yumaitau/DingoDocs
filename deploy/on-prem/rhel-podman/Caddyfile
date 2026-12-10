@@ -1,0 +1,34 @@
+# DingoDocs Caddy TLS reverse proxy for RHEL 9/10 rootless Podman.
+# Replace dingodocs.corp.internal and supply corporate PKI certs in ~/dingodocs/certs/.
+# If binding 80/443 directly via sysctl net.ipv4.ip_unprivileged_port_start=80, change :8443 to :443.
+
+{
+	auto_https off
+	admin off
+}
+
+https://dingodocs.corp.internal:8443 {
+	tls /etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.pem {
+		protocols tls1.2 tls1.3
+	}
+
+	request_body {
+		# Match DingoDocs MAX_UPLOAD_BYTES (100 MiB) + multipart headroom
+		max_size 110MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy dingodocs-app:3000 {
+		header_up X-Request-Id {http.request.uuid}
+		transport http {
+			read_timeout 180s
+			write_timeout 180s
+		}
+	}
+}

@@ -1,0 +1,27 @@
+# Example cert-manager Certificate + ClusterIssuer using an internal corporate CA secret
+# Create the CA keypair first:
+#   kubectl -n cert-manager create secret tls corp-ca-key-pair \
+#     --cert=corp-intermediate-ca.crt --key=corp-intermediate-ca.key
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: corp-internal-ca
+spec:
+  ca:
+    secretName: corp-ca-key-pair
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dingodocs-tls
+  namespace: dingodocs
+spec:
+  secretName: dingodocs-tls
+  duration: 2160h # 90d
+  renewBefore: 720h # 30d
+  commonName: dingodocs.corp.internal
+  dnsNames:
+    - dingodocs.corp.internal
+  issuerRef:
+    name: corp-internal-ca
+    kind: ClusterIssuer

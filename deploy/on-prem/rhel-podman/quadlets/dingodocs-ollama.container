@@ -1,0 +1,20 @@
+[Unit]
+Description=Optional local Ollama AI inference service for air-gapped DingoDocs write-up assistance
+After=network-online.target dingodocs-network.service
+
+[Container]
+ContainerName=dingodocs-ollama
+Image=docker.io/ollama/ollama:0.6.5
+Network=dingodocs.network
+Volume=%h/dingodocs/data/ollama:/root/.ollama:Z
+# For NVIDIA GPU acceleration on RHEL with nvidia-container-toolkit CDI:
+# AddDevice=nvidia.com/gpu=all
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

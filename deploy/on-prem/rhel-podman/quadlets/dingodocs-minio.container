@@ -1,0 +1,24 @@
+[Unit]
+Description=DingoDocs MinIO S3-compatible object store (rootless Podman)
+After=network-online.target dingodocs-network.service
+Wants=network-online.target
+
+[Container]
+ContainerName=dingodocs-minio
+# Chainguard hardened MinIO (fixed CVE-2026-122267, pinned multi-arch digest)
+Image=cgr.dev/chainguard/minio:latest@sha256:cee9a8e35885e93f14b3cb32960e5017aff74e2adfb52ba87c65003b0163886b
+Network=dingodocs.network
+Exec=server /data --console-address :9001
+Secret=dingodocs_minio_user,type=env,target=MINIO_ROOT_USER
+Secret=dingodocs_minio_password,type=env,target=MINIO_ROOT_PASSWORD
+Volume=%h/dingodocs/data/minio:/data:Z
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=90
+
+[Install]
+WantedBy=default.target

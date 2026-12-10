@@ -1,0 +1,22 @@
+# DingoDocs on Microsoft Azure
+
+Production deployment assets for hosting **DingoDocs** inside a customer-owned Microsoft Azure subscription with zero static cloud credentials.
+
+## Contents
+
+- `bicep/main.bicep` and `bicep/modules/` — Modular Bicep templates deploying:
+  - Dedicated Virtual Network (`10.20.0.0/16`) with delegated subnets for Azure Container Apps and PostgreSQL Flexible Server, Private Endpoints subnet, Application Gateway subnet, NSGs, and `privatelink.*` Private DNS Zones
+  - Azure Container Apps (ACA) Environment + one-shot Migration Job (`node dist/migrate.cjs`) + DingoDocs Web/Go-Worker Container App (`node server.js`)
+  - Azure Database for PostgreSQL Flexible Server (PostgreSQL 16, Private VNet, TLS 1.2+, Zone-Redundant HA in `prod`)
+  - Azure Storage Account (Blob Storage with `STORAGE_PROVIDER=azure`, `allowBlobPublicAccess=false`, `allowSharedKeyAccess=false`, Blob Versioning, 30-day soft delete, User Delegation SAS via Managed Identity)
+  - Azure Key Vault (RBAC authorization, purge protection, 90-day soft delete)
+  - Azure Container Registry (ACR, `adminUserEnabled=false`, `AcrPull` via Managed Identity)
+  - Log Analytics Workspace (or existing Microsoft Sentinel workspace) + Application Insights
+- `deploy-azure.sh` — Idempotent deployment runner (`--what-if` dry run supported)
+- `verify-azure.sh` — Post-deployment security & readiness verification script
+- `backup-azure.sh` — Coordinated PostgreSQL dump + Azure Blob manifest backup script
+- For **Azure Kubernetes Service (AKS)**, see [`charts/dingodocs/values-azure-aks.yaml`](../../charts/dingodocs/values-azure-aks.yaml).
+
+## Full Documentation
+
+See [`docs/admin/azure-deployment-guide.md`](../../docs/admin/azure-deployment-guide.md) (or the branded PDF/Word editions in `docs/DingoDocs-Azure-Deployment-Guide.pdf` and `.docx`).

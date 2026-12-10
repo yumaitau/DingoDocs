@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="DingoDocs" modified="2026-12-10T00:00:00Z" agent="build_azure_architecture.py" version="24.0.0">
+  <diagram id="dingodocs-azure-aca-architecture" name="dingodocs-azure-aca-architecture">
+    <mxGraphModel dx="1600" dy="1040" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1040">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="users_staff" value="Pentest Staff &amp; QA
+Web UI · Report Review
+Admin &amp; Evidence Custody
+Office / VPN CIDR" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="146" width="218" height="86" as="geometry"/></mxCell>
+        <mxCell id="users_portal" value="Client Contacts
+Isolated /portal route group
+Published findings &amp; retests
+TLS 1.3 HTTPS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="254" width="218" height="82" as="geometry"/></mxCell>
+        <mxCell id="ci_mcp" value="CI Scanners &amp; MCP
+REST /api/v1 &amp; /api/mcp
+Bearer dd_pat_ / dd_svc_
+Draft-only finding ingest" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="358" width="218" height="88" as="geometry"/></mxCell>
+        <mxCell id="entra_id" value="Microsoft Entra ID
+OIDC (PKCE) &amp; Per-Org SAML
+MFA &amp; Conditional Access
+Managed Identity token issuer" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F0F7FD;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="480" width="218" height="96" as="geometry"/></mxCell>
+        <mxCell id="acs_smtp" value="Azure Comm. Services
+SMTP STARTTLS (port 587)
+or Microsoft 365 Relay
+Invites, verify &amp; resets" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="610" width="218" height="92" as="geometry"/></mxCell>
+        <mxCell id="ai_foundry" value="Azure OpenAI (Optional)
+Regional australiaeast
+Private Endpoint inference
+Write-up assistance only" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="724" width="218" height="96" as="geometry"/></mxCell>
+        <mxCell id="appgw" value="Azure Application Gateway + WAF v2
+Public HTTPS 443 -&gt; Internal ACA FQDN (private TLS)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="354" y="198" width="376" height="48" as="geometry"/></mxCell>
+        <mxCell id="frontdoor" value="Optional: Azure Front Door Premium
+Global edge WAF + Private Link to App Gateway" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="756" y="198" width="382" height="48" as="geometry"/></mxCell>
+        <mxCell id="aca_app" value="DingoDocs App + Go Job Dispatcher
+ca-dingo-prod · 2–6 replicas · non-root UID 1001
+Next.js 16 RSC + Go internal/jobs (delivery &amp; node lanes)
+Probes: /api/health &amp; /api/ready · SSRF-guarded egress" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="354" y="340" width="420" height="94" as="geometry"/></mxCell>
+        <mxCell id="aca_migrate" value="Migration Job (One-Shot)
+caj-dingo-prod-migrate (Manual trigger)
+Exec: node dist/migrate.cjs
+Idempotent Drizzle migrations before rollout" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="796" y="340" width="342" height="94" as="geometry"/></mxCell>
+        <mxCell id="uami" value="User-Assigned Managed Identity (dingo-prod-mi)
+Storage Blob Data Contributor + Blob Delegator (User Delegation SAS)
+Key Vault Secrets User + ACR AcrPull · Zero static Azure keys" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="354" y="448" width="420" height="66" as="geometry"/></mxCell>
+        <mxCell id="nat_gw" value="Azure NAT Gateway (Optional)
+Static outbound IP for allowlisted webhooks
+SSRF connect-time IP checks on every request" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="796" y="448" width="342" height="66" as="geometry"/></mxCell>
+        <mxCell id="pg_flex" value="Azure Database for PostgreSQL 16
+Flexible Server · Zone-Redundant HA (prod)
+require_secure_transport=on · TLS 1.2+
+RLS role dingodocs_tenant enforced per tenant" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F0F7FD;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="354" y="612" width="376" height="104" as="geometry"/></mxCell>
+        <mxCell id="pg_dns" value="Private DNS &amp; Geo-Redundant Backup
+privatelink.postgres.database.azure.com
+35-day PITR + geo-redundant backup
+pgAudit &amp; pg_stat_statements enabled" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="354" y="732" width="376" height="86" as="geometry"/></mxCell>
+        <mxCell id="pe_blob" value="PE: Azure Blob Storage
+privatelink.blob.core.windows.net" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="786" y="612" width="352" height="60" as="geometry"/></mxCell>
+        <mxCell id="pe_kv" value="PE: Azure Key Vault
+privatelink.vaultcore.azure.net" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="786" y="686" width="352" height="60" as="geometry"/></mxCell>
+        <mxCell id="pe_acr" value="PE: Azure Container Registry
+privatelink.azurecr.io" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="786" y="760" width="352" height="60" as="geometry"/></mxCell>
+        <mxCell id="blob_storage" value="Azure Storage Account (Blob)
+STORAGE_PROVIDER=azure · Standard_ZRS
+allowSharedKeyAccess=false · Public=false
+Blob Versioning + 30d soft delete + UDS SAS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="146" width="322" height="108" as="geometry"/></mxCell>
+        <mxCell id="key_vault" value="Azure Key Vault (Standard)
+RBAC enabled · Purge Protection + 90d SD
+DATABASE_URL · BETTER_AUTH_SECRET
+INTEGRATION_ENCRYPTION_KEY · SMTP/Entra" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="276" width="322" height="104" as="geometry"/></mxCell>
+        <mxCell id="acr_reg" value="Azure Container Registry (Premium)
+adminUserEnabled=false · AcrPull via MI
+Private Link · 30d untagged retention
+Pinned DingoDocs OCI image digests" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="402" width="322" height="92" as="geometry"/></mxCell>
+        <mxCell id="log_analytics" value="Log Analytics &amp; App Insights
+90–730d retention · Diagnostic settings
+ACA console/system + PostgreSQL + KV + Blob
+OpenTelemetry OTLP traces (dingodocs)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="516" width="322" height="98" as="geometry"/></mxCell>
+        <mxCell id="sentinel" value="Microsoft Sentinel (Optional)
+Reuse agency workspace via resource ID
+SIEM audit correlation &amp; KQL detections
+No raw evidence or secrets in logs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="636" width="322" height="94" as="geometry"/></mxCell>
+        <mxCell id="backup_vault" value="Coordinated Backup &amp; DR
+pg_dump + Blob version manifest (SHA-256)
+Azure PostgreSQL PITR + Blob Versioning" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#007444;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="752" width="322" height="84" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

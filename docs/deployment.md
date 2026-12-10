@@ -1,6 +1,27 @@
 # Deployment and operations
 
-## Docker Compose
+DingoDocs supports **Microsoft Azure** (Azure Container Apps via Bicep and Azure Kubernetes Service via Helm, with native Azure Blob Storage and Managed Identity), **On-Premises & Air-Gapped** hosting (RHEL 9/10 Rootless Podman Quadlets, VMware Tanzu TKG/vSphere, Red Hat OpenShift, and hardened Docker Compose), and **AWS Marketplace**.
+
+## Comprehensive branded manuals (Markdown, PDF & editable Word)
+
+| Guide | Markdown source | Branded PDF | Editable Word |
+|---|---|---|---|
+| **Deployment Prerequisites & Pre-Flight** | [deployment-prerequisites.md](admin/deployment-prerequisites.md) | [DingoDocs-Deployment-Prerequisites.pdf](DingoDocs-Deployment-Prerequisites.pdf) | [DingoDocs-Deployment-Prerequisites.docx](DingoDocs-Deployment-Prerequisites.docx) |
+| **Azure Deployment Guide (ACA & AKS)** | [azure-deployment-guide.md](admin/azure-deployment-guide.md) | [DingoDocs-Azure-Deployment-Guide.pdf](DingoDocs-Azure-Deployment-Guide.pdf) | [DingoDocs-Azure-Deployment-Guide.docx](DingoDocs-Azure-Deployment-Guide.docx) |
+| **On-Premises Guide (RHEL Podman, VMware Tanzu, OpenShift)** | [on-prem-deployment-guide.md](admin/on-prem-deployment-guide.md) | [DingoDocs-On-Prem-Deployment-Guide.pdf](DingoDocs-On-Prem-Deployment-Guide.pdf) | [DingoDocs-On-Prem-Deployment-Guide.docx](DingoDocs-On-Prem-Deployment-Guide.docx) |
+| **Administrator SOPs (SOP-01 to SOP-12)** | [admin-sops.md](admin/admin-sops.md) | [DingoDocs-Admin-SOPs.pdf](DingoDocs-Admin-SOPs.pdf) | [DingoDocs-Admin-SOPs.docx](DingoDocs-Admin-SOPs.docx) |
+
+Rebuild all diagrams (SVG, 2x PNG, `.drawio`) and branded PDF/DOCX manuals deterministically with `tools/docs/build-all.sh`.
+
+## Architecture diagrams
+
+- **Azure Container Apps (Restricted Private VNet):** [`docs/diagrams/export/dingodocs-azure-aca-architecture.png`](diagrams/export/dingodocs-azure-aca-architecture.png) (`.svg`, `.drawio`)
+- **Azure Kubernetes Service (AKS + Entra Workload Identity):** [`docs/diagrams/export/dingodocs-azure-aks-architecture.png`](diagrams/export/dingodocs-azure-aks-architecture.png) (`.svg`, `.drawio`)
+- **On-Premises RHEL 9/10 Rootless Podman Quadlets:** [`docs/diagrams/export/dingodocs-onprem-rhel-architecture.png`](diagrams/export/dingodocs-onprem-rhel-architecture.png) (`.svg`, `.drawio`)
+- **On-Premises VMware Tanzu (TKG / vSphere with Tanzu):** [`docs/diagrams/export/dingodocs-onprem-tanzu-architecture.png`](diagrams/export/dingodocs-onprem-tanzu-architecture.png) (`.svg`, `.drawio`)
+- **Security Trust Boundaries & Tenant RLS:** [`docs/diagrams/export/dingodocs-security-trust-boundaries.png`](diagrams/export/dingodocs-security-trust-boundaries.png) (`.svg`, `.drawio`)
+
+## Quick reference: Docker Compose
 
 Create `.env` from `.env.example`, replace both `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY` with unique 32+ byte random values (placeholder values are rejected in production), configure `BETTER_AUTH_URL`, `NEXT_PUBLIC_BETTER_AUTH_URL`, and `TRUSTED_ORIGINS`, and run `docker compose up -d`. PostgreSQL must become healthy, then the one-shot migration service applies migrations before the application starts. Mailpit provides local-only SMTP capture (Compose defaults `COMPOSE_SMTP_HOST=mailpit`; set `COMPOSE_SMTP_HOST` and `SMTP_PORT` for an external SMTP relay). MinIO is opt-in through the `s3` profile (set `STORAGE_PROVIDER=minio`, `S3_ENDPOINT=http://minio:9000`, and `S3_BUCKET=dingodocs`).
 

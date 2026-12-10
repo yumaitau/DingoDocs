@@ -128,6 +128,39 @@ podDisruptionBudget:
   minAvailable: 1
   # maxUnavailable: 1
 
+# Optional persistent volume for STORAGE_PROVIDER=local (e.g. ReadWriteMany vSphere File Service or Azure Files).
+# Prefer object storage (azure, s3, or minio) for multi-replica production deployments.
+persistence:
+  enabled: false
+  existingClaim: ""
+  storageClassName: ""
+  accessModes:
+    - ReadWriteMany
+  size: 50Gi
+  mountPath: /app/storage/data
+
+# Extra volumes and volumeMounts (e.g. corporate PKI CA trust bundle or Azure Key Vault CSI SecretProviderClass).
+extraVolumes: []
+extraVolumeMounts: []
+
+# Optional HorizontalPodAutoscaler.
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+  targetMemoryUtilizationPercentage: 80
+
+# Optional Kubernetes NetworkPolicy (default-deny ingress/egress with explicit allow rules).
+networkPolicy:
+  enabled: false
+  ingressNamespaceSelector: {}
+  ingressPodSelector: {}
+  allowDns: true
+  egressRules: []
+
+priorityClassName: ""
+topologySpreadConstraints: []
 nodeSelector: {}
 tolerations: []
 affinity: {}

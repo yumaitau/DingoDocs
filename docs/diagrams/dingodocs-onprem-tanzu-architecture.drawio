@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="DingoDocs" modified="2026-12-10T00:00:00Z" agent="build_onprem_architecture.py" version="24.0.0">
+  <diagram id="dingodocs-onprem-tanzu-architecture" name="dingodocs-onprem-tanzu-architecture">
+    <mxGraphModel dx="1600" dy="1040" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1040">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="tz_users" value="Pentest Teams &amp; Clients
+Corporate HTTPS · /portal
+REST /api/v1 &amp; /api/mcp
+Zero external cloud egress" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="146" width="218" height="88" as="geometry"/></mxCell>
+        <mxCell id="tz_idp" value="Pinniped / ADFS / Keycloak
+Cluster auth via Pinniped
+App SSO via OIDC / SAML 2.0
+or hybrid Entra ID" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F1F5FC;strokeColor=#1D428A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="256" width="218" height="96" as="geometry"/></mxCell>
+        <mxCell id="tz_pki" value="Enterprise PKI / Vault CA
+cert-manager ClusterIssuer
+Auto-renews dingodocs-tls
+corp-ca-bundle ConfigMap" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="374" width="218" height="94" as="geometry"/></mxCell>
+        <mxCell id="tz_harbor" value="VMware Harbor Registry
+harbor.corp.internal/dingodocs
+Trivy CVE scan + image signing
+airgap-bundle.sh (skopeo)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="490" width="218" height="108" as="geometry"/></mxCell>
+        <mxCell id="tz_smtp" value="Enterprise SMTP Relay
+relay.corp.internal:587
+STARTTLS corporate CA" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="620" width="218" height="84" as="geometry"/></mxCell>
+        <mxCell id="tz_siem" value="On-Prem SIEM / Aria Logs
+Fluent Bit DaemonSet
+Splunk / QRadar / Sentinel
+Audit + NetworkPolicy logs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#77291A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="726" width="218" height="90" as="geometry"/></mxCell>
+        <mxCell id="tz_contour" value="Project Contour HTTPProxy (Envoy)
+VirtualHost dingodocs.corp.internal -&gt; dingodocs-web:80" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F1F5FC;strokeColor=#1D428A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="196" width="404" height="46" as="geometry"/></mxCell>
+        <mxCell id="tz_antrea" value="Antrea NetworkPolicy Enforcement
+Ingress: tanzu-system-ingress · Egress: 5432, 443, 9000, 587" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="776" y="196" width="372" height="46" as="geometry"/></mxCell>
+        <mxCell id="tz_pod1" value="DingoDocs Pod (Host A)
+init: node dist/migrate.cjs
+web: Next.js 16 + Go jobs
+Probes: /api/health &amp; /ready" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="338" width="256" height="134" as="geometry"/></mxCell>
+        <mxCell id="tz_pod2" value="DingoDocs Pod (Host B)
+TopologySpread across ESXi
+Zero-downtime rolling update
+SKIP LOCKED Go worker pool" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="622" y="338" width="256" height="134" as="geometry"/></mxCell>
+        <mxCell id="tz_pod3" value="Optional: Ollama / ClamAV
+Air-gapped ai-services ns
+vSphere GPU / CPU pool
+Zero internet egress needed" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#5A433B;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="892" y="338" width="256" height="134" as="geometry"/></mxCell>
+        <mxCell id="tz_cfg" value="ConfigMap (dingodocs-config + corp-ca-bundle) &amp; Secret (dingodocs-runtime-secrets / External Secrets Vault)
+NODE_EXTRA_CA_CERTS &amp; SSL_CERT_FILE trust internal PKI across Node.js and Go worker; secrets synced from HashiCorp Vault / K8s Secret" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF9F3;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="486" width="796" height="60" as="geometry"/></mxCell>
+        <mxCell id="tz_pg" value="VMware Tanzu Postgres / External HA PG 16
+Primary + Synchronous Standby (vSphere CSI)
+TLS 1.2+ (corporate CA) · dingodocs_tenant RLS
+pgBackRest continuous WAL archiving" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F1F5FC;strokeColor=#1D428A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="648" width="392" height="108" as="geometry"/></mxCell>
+        <mxCell id="tz_s3" value="On-Prem S3 (MinIO / Ceph RGW / NetApp)
+STORAGE_PROVIDER=minio · S3_FORCE_PATH_STYLE=true
+Bucket versioning + encryption at rest
+Alt: vSphere File Service RWX PVC (persistence.enabled)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#B51E23;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="764" y="648" width="384" height="108" as="geometry"/></mxCell>
+        <mxCell id="tz_csi" value="vSphere CSI StorageClass (vsphere-block-encrypted / vsphere-file-rwx)
+Backs PostgreSQL PVCs, MinIO/S3 erasure sets, or optional RWX evidence PVC with vSAN encryption" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8EFE6;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="770" width="796" height="52" as="geometry"/></mxCell>
+        <mxCell id="tz_velero" value="Velero + vSphere Plugin
+Scheduled K8s manifest + PVC snapshots
+Coordinated with pgBackRest / pg_dump
+Off-site immutable S3 backup vault" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F2;strokeColor=#007444;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="146" width="316" height="118" as="geometry"/></mxCell>
+        <mxCell id="tz_verify" value="Tanzu Verification (verify-tanzu.sh)
+Checks PSS=restricted &amp; ready replicas
+Validates Contour HTTPProxy status=valid
+Verifies NetworkPolicy &amp; in-pod /api/ready" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="286" width="316" height="110" as="geometry"/></mxCell>
+        <mxCell id="tz_prom" value="Prometheus + Grafana / Tanzu Obs.
+Scrapes pod CPU/mem + /api/ready jobs
+Alerts on deadLetter &gt; 0 &amp; pod restarts
+OpenTelemetry OTLP collector endpoint" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1D428A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="418" width="316" height="106" as="geometry"/></mxCell>
+        <mxCell id="tz_upgrade" value="Air-Gap Release Promotion
+1. Export OCI bundle via skopeo
+2. Scan in Harbor + verify SHA-256
+3. Backup DB + S3, then helm upgrade" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="546" width="316" height="116" as="geometry"/></mxCell>
+        <mxCell id="tz_dr" value="Multi-Site vSphere DR
+Warm standby Tanzu cluster in DR site
+PostgreSQL WAL replay + S3 bucket replication
+RPO &lt;= 15 min · RTO &lt;= 30 min
+Quarterly restore drill (Admin SOP-05)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="684" width="316" height="132" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

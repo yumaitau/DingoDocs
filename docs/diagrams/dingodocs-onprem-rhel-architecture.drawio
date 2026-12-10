@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="DingoDocs" modified="2026-12-10T00:00:00Z" agent="build_onprem_architecture.py" version="24.0.0">
+  <diagram id="dingodocs-onprem-rhel-architecture" name="dingodocs-onprem-rhel-architecture">
+    <mxGraphModel dx="1600" dy="1040" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1040">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="rhel_users" value="Pentest Team &amp; Reviewers
+Browser / CLI / MCP stdio
+TLS 1.2/1.3 corporate HTTPS
+Internal VLAN / VPN only" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="146" width="218" height="92" as="geometry"/></mxCell>
+        <mxCell id="rhel_portal" value="Client Portal Users
+Scoped /portal route group
+Published findings &amp; retests" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="260" width="218" height="82" as="geometry"/></mxCell>
+        <mxCell id="rhel_idp" value="Corporate IdP (OIDC/SAML)
+Red Hat SSO / Keycloak / ADFS
+or Microsoft Entra ID
+Per-Org SAML 2.0 supported" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F1F5FC;strokeColor=#1D428A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="364" width="218" height="96" as="geometry"/></mxCell>
+        <mxCell id="rhel_smtp" value="Internal SMTP Relay
+Postfix / Exchange relay
+STARTTLS 587 or internal 25" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="482" width="218" height="84" as="geometry"/></mxCell>
+        <mxCell id="rhel_pki" value="Corporate PKI / CA Trust
+/etc/pki/ca-trust anchors
+update-ca-trust -&gt; container
+NODE_EXTRA_CA_CERTS &amp; Go" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="588" width="218" height="92" as="geometry"/></mxCell>
+        <mxCell id="rhel_airgap" value="Air-Gap OCI Transfer
+skopeo copy -&gt; oci-archive
+SHA-256 verified transfer
+podman load / internal Quay" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#5A433B;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="702" width="218" height="114" as="geometry"/></mxCell>
+        <mxCell id="rhel_caddy" value="Caddy TLS Proxy (or RHEL HAProxy / NGINX)
+Binds :8443 (rootless) or :443 via ip_unprivileged_port_start" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F2;strokeColor=#007444;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="196" width="420" height="48" as="geometry"/></mxCell>
+        <mxCell id="rhel_fw" value="firewalld + SELinux MCS Isolation
+Only 443/8443 open · DB/MinIO never published" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#B51E23;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="794" y="196" width="354" height="48" as="geometry"/></mxCell>
+        <mxCell id="rhel_app" value="DingoDocs App + Go Job Dispatcher
+dingodocs-app.container (127.0.0.1:3000)
+Next.js 16 RSC + Go internal/jobs (delivery &amp; node)
+Health: /api/ready · SSRF-guarded egress" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="340" width="434" height="102" as="geometry"/></mxCell>
+        <mxCell id="rhel_mig" value="One-Shot Migration Unit
+dingodocs-migrate.container (Type=oneshot)
+Exec: node dist/migrate.cjs
+Must succeed before app starts" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="806" y="340" width="342" height="102" as="geometry"/></mxCell>
+        <mxCell id="rhel_sec" value="Podman Secrets Store (~/.local/share/containers)
+dingodocs_database_url · dingodocs_better_auth_secret
+dingodocs_integration_key · dingodocs_minio_* (zero .env secrets)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8EFE6;strokeColor=#77291A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="458" width="434" height="72" as="geometry"/></mxCell>
+        <mxCell id="rhel_ollama" value="Optional: Local Ollama AI (Air-Gapped)
+dingodocs-ollama.container (:11434)
+CPU or NVIDIA CDI GPU · Zero cloud data egress" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#5A433B;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="806" y="458" width="342" height="72" as="geometry"/></mxCell>
+        <mxCell id="rhel_pg" value="PostgreSQL 16 (dingodocs-postgres.container)
+Volume: ~/dingodocs/data/postgres:Z
+pg_isready healthcheck · Role dingodocs_tenant RLS
+Can swap for external HA Patroni / RHEL Postgres" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F1F5FC;strokeColor=#1D428A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="634" width="386" height="114" as="geometry"/></mxCell>
+        <mxCell id="rhel_minio" value="Chainguard MinIO S3 (dingodocs-minio.container)
+Volume: ~/dingodocs/data/minio:Z
+Pinned digest (CVE-2026-122267 patched)
+STORAGE_PROVIDER=minio · S3_FORCE_PATH_STYLE=true" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#B51E23;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="760" y="634" width="388" height="114" as="geometry"/></mxCell>
+        <mxCell id="rhel_ca_mnt" value="Host System CA Trust Mount (/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:ro,z)
+Mounted read-only into app &amp; migrate containers -&gt; NODE_EXTRA_CA_CERTS &amp; SSL_CERT_FILE (Node.js + Go worker)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF9F3;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="764" width="796" height="56" as="geometry"/></mxCell>
+        <mxCell id="rhel_journal" value="systemd journald &amp; SIEM Forwarder
+Structured JSON stdout/stderr
+rsyslog / Fluent Bit / Vector -&gt; Splunk / QRadar
+No passwords, tokens, or raw evidence logged" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="146" width="316" height="112" as="geometry"/></mxCell>
+        <mxCell id="rhel_verify" value="Automated Verification (verify-rhel.sh)
+Checks SELinux=Enforcing &amp; active units
+Probes /api/health &amp; /api/ready (DB+S3+Jobs)
+Verifies dingodocs_tenant RLS &amp; port isolation" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="280" width="316" height="108" as="geometry"/></mxCell>
+        <mxCell id="rhel_bkp" value="Coordinated Backup (systemd.timer)
+backup-rhel.sh: pg_dump -Fc + MinIO tar.gz
+Generates SHA256SUMS.txt manifest
+Replicate encrypted archive to off-host SAN/NAS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F2;strokeColor=#007444;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="410" width="316" height="118" as="geometry"/></mxCell>
+        <mxCell id="rhel_clam" value="Optional Sidecars (On-Prem)
+ClamAV REST (MALWARE_SCAN_URL)
+LanguageTool (LANGUAGE_TOOL_URL)
+Zero external SaaS dependency" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="550" width="316" height="100" as="geometry"/></mxCell>
+        <mxCell id="rhel_ocp" value="Scale-Up Path: Red Hat OpenShift
+values-onprem-rhel-openshift.yaml
+restricted-v2 SCC (arbitrary UID compatible)
+Quay private registry + OpenShift Route
+Same container image &amp; schema lifecycle" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#B51E23;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="672" width="316" height="144" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

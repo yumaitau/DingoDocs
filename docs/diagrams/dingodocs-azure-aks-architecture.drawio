@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="DingoDocs" modified="2026-12-10T00:00:00Z" agent="build_azure_architecture.py" version="24.0.0">
+  <diagram id="dingodocs-azure-aks-architecture" name="dingodocs-azure-aks-architecture">
+    <mxGraphModel dx="1600" dy="1040" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1040">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="aks_users" value="Pentest Teams &amp; Clients
+HTTPS 443 · Web &amp; /portal
+REST /api/v1 &amp; /api/mcp
+OIDC / SAML 2.0 SSO" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="146" width="214" height="88" as="geometry"/></mxCell>
+        <mxCell id="aks_entra" value="Microsoft Entra ID
+OIDC Issuer (Workload ID)
+Federated Identity Creds
+App SSO &amp; Conditional Access" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F0F7FD;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="256" width="214" height="96" as="geometry"/></mxCell>
+        <mxCell id="aks_appgw" value="App Gateway / WAF
+Managed App Routing or
+App Gateway for Containers
+TLS 1.3 · 110 MiB body limit" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="376" width="214" height="96" as="geometry"/></mxCell>
+        <mxCell id="aks_acs" value="ACS / M365 SMTP
+STARTTLS port 587
+Verification &amp; invite mail" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="496" width="214" height="84" as="geometry"/></mxCell>
+        <mxCell id="aks_bastion" value="Azure Bastion / Jump
+Private AKS API access
+DBA RLS role bootstrap
+Helm &amp; kubectl operations" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="604" width="214" height="88" as="geometry"/></mxCell>
+        <mxCell id="aks_backup" value="Azure Backup / PITR
+PostgreSQL 35d geo-backup
+Blob Versioning + soft delete
+Coordinated DR runbook" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#007444;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="716" width="214" height="100" as="geometry"/></mxCell>
+        <mxCell id="aks_ing" value="Ingress Controller (webapprouting / AGC)
+proxy-body-size: 110m · timeout: 180s" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="348" y="198" width="390" height="44" as="geometry"/></mxCell>
+        <mxCell id="aks_eso" value="External Secrets Operator (ClusterSecretStore)
+Syncs Key Vault -&gt; dingodocs-azure-kv-runtime (1h)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="760" y="198" width="388" height="44" as="geometry"/></mxCell>
+        <mxCell id="pod_az1" value="Pod Replica (AZ 1)
+init: node dist/migrate.cjs
+web: Next.js 16 + Go jobs
+tmpfs /tmp &amp; .next/cache" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="348" y="338" width="258" height="134" as="geometry"/></mxCell>
+        <mxCell id="pod_az2" value="Pod Replica (AZ 2)
+init: node dist/migrate.cjs
+web: Next.js 16 + Go jobs
+Probes: /api/health &amp; /ready" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="622" y="338" width="258" height="134" as="geometry"/></mxCell>
+        <mxCell id="pod_az3" value="HPA Scale-Out (AZ 3)
+Auto-scales 2 -&gt; 6 replicas
+75% CPU / 80% Mem trigger
+PostgreSQL SKIP LOCKED jobs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="896" y="338" width="252" height="134" as="geometry"/></mxCell>
+        <mxCell id="sa_wi" value="ServiceAccount (dingodocs) + Projected Entra OIDC Token (azure.workload.identity/use: true)
+Exchanges short-lived Kubernetes OIDC token with Entra ID for User-Assigned Managed Identity access token — zero client secrets or storage keys" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="348" y="486" width="800" height="62" as="geometry"/></mxCell>
+        <mxCell id="aks_pg" value="Azure PostgreSQL 16 Flexible Server
+Zone-Redundant HA · TLS 1.2+ enforced
+App user member of dingodocs_tenant (RLS)
+pg_stat_statements + pgAudit enabled" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F0F7FD;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="348" y="648" width="372" height="104" as="geometry"/></mxCell>
+        <mxCell id="aks_pg_dns" value="Private DNS Resolution
+Zero public IP · VNet-linked private zone" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="348" y="766" width="372" height="54" as="geometry"/></mxCell>
+        <mxCell id="aks_pe1" value="Private Endpoint -&gt; Azure Blob Storage
+User Delegation SAS via Workload Identity" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="776" y="648" width="372" height="50" as="geometry"/></mxCell>
+        <mxCell id="aks_pe2" value="Private Endpoint -&gt; Azure Key Vault
+External Secrets / CSI SecretProviderClass" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="776" y="710" width="372" height="50" as="geometry"/></mxCell>
+        <mxCell id="aks_pe3" value="Private Endpoint -&gt; Azure Container Registry
+AKS kubelet AcrPull via Managed Identity" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="776" y="772" width="372" height="50" as="geometry"/></mxCell>
+        <mxCell id="aks_blob" value="Azure Blob Storage (ZRS)
+STORAGE_PROVIDER=azure
+allowSharedKeyAccess=false
+Blob Versioning + 30d Soft Delete" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="146" width="316" height="114" as="geometry"/></mxCell>
+        <mxCell id="aks_kv" value="Azure Key Vault (RBAC)
+Purge Protection + 90d Soft Delete
+Holds DB URL, Auth &amp; AES keys
+Zero secrets committed in Git/Helm" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="282" width="316" height="114" as="geometry"/></mxCell>
+        <mxCell id="aks_acr" value="Azure Container Registry
+Premium SKU · Private Endpoint
+Signed/pinned OCI image tags
+Defender for Containers scanning" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="418" width="316" height="102" as="geometry"/></mxCell>
+        <mxCell id="aks_mon" value="Azure Monitor &amp; Container Insights
+Prometheus metrics + pod JSON logs
+OpenTelemetry OTLP exporter
+Alerts on deadLetter &gt; 0 &amp; 5xx" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="542" width="316" height="110" as="geometry"/></mxCell>
+        <mxCell id="aks_sent" value="Log Analytics &amp; Sentinel
+Central security audit workspace
+AKS audit + PG + KV + Blob logs
+SIEM webhook + KQL hunting" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="674" width="316" height="110" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

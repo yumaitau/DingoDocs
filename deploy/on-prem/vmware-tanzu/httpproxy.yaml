@@ -1,0 +1,40 @@
+# Project Contour HTTPProxy for DingoDocs on VMware Tanzu (TKG / vSphere with Tanzu / TAP)
+# Replace dingodocs.corp.internal and configure cert-manager or a pre-created TLS secret.
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata:
+  name: dingodocs
+  namespace: dingodocs
+  labels:
+    app.kubernetes.io/name: dingodocs
+spec:
+  virtualhost:
+    fqdn: dingodocs.corp.internal
+    tls:
+      secretName: dingodocs-tls
+      minimumProtocolVersion: "1.2"
+  routes:
+    - conditions:
+        - prefix: /
+      enableWebsockets: true
+      timeoutPolicy:
+        # Allow headroom for large PDF/DOCX report generation and 100 MiB evidence uploads
+        response: 180s
+        idle: 180s
+      responseHeadersPolicy:
+        set:
+          - name: Strict-Transport-Security
+            value: "max-age=31536000; includeSubDomains"
+          - name: X-Content-Type-Options
+            value: "nosniff"
+          - name: Referrer-Policy
+            value: "strict-origin-when-cross-origin"
+      services:
+        - name: dingodocs-web
+          port: 80
+          healthCheckPolicy:
+            path: /api/health
+            intervalSeconds: 15
+            timeoutSeconds: 3
+            unhealthyThresholdCount: 3
+            healthyThresholdCount: 1

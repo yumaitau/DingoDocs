@@ -79,5 +79,14 @@ describe("authentication email delivery", () => {
         SMTP_SECURE: "true",
       }),
     ).toMatchObject({ secure: true, requireTLS: false });
+
+    expect(
+      smtpTransportOptions({
+        SMTP_HOST: "relay.corp.internal",
+        SMTP_PORT: "25",
+        SMTP_SECURE: "false",
+        SMTP_REQUIRE_TLS: "false",
+      }),
+    ).toMatchObject({ secure: false, requireTLS: false });
   });
 });

@@ -1,0 +1,161 @@
+# Production overlay for Azure Kubernetes Service (AKS)
+# Features:
+# - Microsoft Entra Workload Identity (zero static Azure Storage / Key Vault keys)
+# - Native Azure Blob Storage (STORAGE_PROVIDER=azure)
+# - Azure Database for PostgreSQL Flexible Server (TLS required, Private DNS)
+# - External Secrets Operator with Azure Key Vault ClusterSecretStore
+# - Multi-AZ topology spread, PDB, HPA, and NetworkPolicy
+#
+# Install:
+#   helm upgrade --install dingodocs ./charts/dingodocs \
+#     -n dingodocs --create-namespace \
+#     -f charts/dingodocs/values-azure-aks.yaml \
+#     --set image.repository=<acr>.azurecr.io/dingodocs \
+#     --set image.tag=1.0.0 \
+#     --set serviceAccount.annotations."azure\.workload\.identity/client-id"=<uami-client-id> \
+#     --set env.AZURE_STORAGE_ACCOUNT=<storage-account-name>
+
+replicaCount: 2
+
+image:
+  repository: acrdingodocs.azurecr.io/dingodocs
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: true
+  # Workload Identity injects a projected OIDC service account token into the pod.
+  automount: true
+  annotations:
+    azure.workload.identity/client-id: "00000000-0000-0000-0000-000000000000"
+
+podLabels:
+  azure.workload.identity/use: "true"
+
+env:
+  NODE_ENV: production
+  NEXT_TELEMETRY_DISABLED: "1"
+  APP_URL: https://dingodocs.example.com
+  BETTER_AUTH_URL: https://dingodocs.example.com
+  NEXT_PUBLIC_BETTER_AUTH_URL: https://dingodocs.example.com
+  TRUSTED_ORIGINS: https://dingodocs.example.com
+  REQUIRE_EMAIL_VERIFICATION: "true"
+  SIGN_UP_MODE: invite
+  EMAIL_PROVIDER: smtp
+  EMAIL_FROM: "DingoDocs <noreply@example.com>"
+  SMTP_HOST: smtp.azurecomm.net
+  SMTP_PORT: "587"
+  SMTP_SECURE: "false"
+  SMTP_FROM: "DingoDocs <noreply@example.com>"
+  STORAGE_PROVIDER: azure
+  AZURE_STORAGE_ACCOUNT: stdingodocsprod
+  AZURE_STORAGE_CONTAINER: dingodocs-evidence
+  CRON_TIMEZONE: Australia/Sydney
+  MAX_UPLOAD_BYTES: "104857600"
+  JOB_LEASE_SECONDS: "1800"
+  PORT: "3000"
+  NPM_CONFIG_CACHE: "/tmp/.npm"
+  NPM_CONFIG_UPDATE_NOTIFIER: "false"
+
+# Secrets synced from Azure Key Vault via External Secrets Operator (Workload Identity).
+# Alternatively mount via Azure Key Vault Provider for Secrets Store CSI Driver in extraVolumes.
+existingSecret: dingodocs-azure-kv-runtime
+externalSecret:
+  enabled: true
+  refreshInterval: 1h
+  secretStore:
+    name: azure-keyvault-store
+    kind: ClusterSecretStore
+  data:
+    - secretKey: DATABASE_URL
+      remoteKey: dingodocs-database-url
+    - secretKey: BETTER_AUTH_SECRET
+      remoteKey: dingodocs-better-auth-secret
+    - secretKey: INTEGRATION_ENCRYPTION_KEY
+      remoteKey: dingodocs-integration-encryption-key
+    - secretKey: ENTRA_CLIENT_ID
+      remoteKey: dingodocs-entra-client-id
+    - secretKey: ENTRA_CLIENT_SECRET
+      remoteKey: dingodocs-entra-client-secret
+    - secretKey: ENTRA_TENANT_ID
+      remoteKey: dingodocs-entra-tenant-id
+    - secretKey: SMTP_USER
+      remoteKey: dingodocs-smtp-user
+    - secretKey: SMTP_PASSWORD
+      remoteKey: dingodocs-smtp-password
+
+web:
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+migration:
+  enabled: true
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+ingress:
+  enabled: true
+  className: webapprouting.kubernetes.azure.com
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 110m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "180"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "180"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  hosts:
+    - host: dingodocs.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: dingodocs-tls
+      hosts:
+        - dingodocs.example.com
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+  targetMemoryUtilizationPercentage: 80
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: dingodocs
+        app.kubernetes.io/component: web
+
+networkPolicy:
+  enabled: true
+  ingressNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: app-routing-system
+  allowDns: true
+  egressRules:
+    # Azure Database for PostgreSQL Flexible Server (private VNet CIDR)
+    - to:
+        - ipBlock:
+            cidr: 10.20.2.0/24
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Azure Private Endpoints (Blob Storage, Key Vault, ACR, Monitor) + Entra ID HTTPS
+    - ports:
+        - protocol: TCP
+          port: 443
+    # SMTP relay (Azure Communication Services / M365)
+    - ports:
+        - protocol: TCP
+          port: 587

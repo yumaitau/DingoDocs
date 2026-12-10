@@ -26,11 +26,17 @@ export function smtpTransportOptions(
   const host = env.SMTP_HOST;
   if (!host) throw new Error("SMTP_HOST is required for SMTP email delivery");
   const secure = env.SMTP_SECURE === "true";
+  const requireTLS =
+    env.SMTP_REQUIRE_TLS === "false"
+      ? false
+      : env.SMTP_REQUIRE_TLS === "true"
+        ? true
+        : !secure;
   return {
     host,
     port: Number(env.SMTP_PORT ?? 587),
     secure,
-    requireTLS: !secure,
+    requireTLS,
     auth:
       env.SMTP_USER && env.SMTP_PASSWORD
         ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD }

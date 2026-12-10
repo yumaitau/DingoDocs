@@ -1,0 +1,8 @@
+[Unit]
+Description=DingoDocs isolated internal Podman network
+
+[Network]
+NetworkName=dingodocs-net
+Internal=false
+Driver=bridge
+Subnets=10.89.40.0/24

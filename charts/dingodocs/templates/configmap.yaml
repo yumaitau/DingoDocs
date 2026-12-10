@@ -1,9 +1,12 @@
 {{- $provider := default "local" .Values.env.STORAGE_PROVIDER | toString | lower -}}
-{{- if and (eq $provider "local") .Values.securityContext.readOnlyRootFilesystem -}}
-{{- fail "env.STORAGE_PROVIDER=local cannot run with securityContext.readOnlyRootFilesystem=true (evidence would be written to the read-only image filesystem and lost per Pod). Use s3, minio or r2 storage." -}}
+{{- if and (eq $provider "local") .Values.securityContext.readOnlyRootFilesystem (not .Values.persistence.enabled) -}}
+{{- fail "env.STORAGE_PROVIDER=local with securityContext.readOnlyRootFilesystem=true requires persistence.enabled=true (or switch to s3, minio, r2, or azure)." -}}
 {{- end -}}
 {{- if has $provider (list "s3" "minio" "r2") -}}
 {{- $_ := required (printf "env.S3_BUCKET is required when env.STORAGE_PROVIDER=%s" $provider) .Values.env.S3_BUCKET -}}
+{{- end -}}
+{{- if has $provider (list "azure" "azure-blob") -}}
+{{- $_ := required (printf "env.AZURE_STORAGE_CONTAINER is required when env.STORAGE_PROVIDER=%s" $provider) .Values.env.AZURE_STORAGE_CONTAINER -}}
 {{- end -}}
 apiVersion: v1
 kind: ConfigMap
