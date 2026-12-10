@@ -1,0 +1,358 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SessionProvider, type AppSession } from "@/lib/session";
+import PortalEngagementPage from "./engagement-page";
+import { latestRemediation } from "./format";
+import PortalPage from "./portal-page";
+import PortalSecurityPage from "./security-page";
+import type { PortalEngagementData, PortalListData } from "./types";
+
+const session: AppSession = {
+  user: {
+    id: "u",
+    name: "Portal",
+    email: "portal@example.com",
+    emailVerified: true,
+    image: null,
+    timeZone: "UTC",
+    twoFactorEnabled: false,
+    role: null,
+  },
+  session: { id: "s", expiresAt: "", createdAt: "" },
+  organisation: {
+    organisationId: "o",
+    slug: "o",
+    name: "Org",
+    role: "client_user",
+    timeZone: "UTC",
+  },
+  isClient: true,
+  mfa: { inScope: false, satisfied: false, blocked: false },
+};
+
+const engagementId = "0197f30f-122c-7000-8000-000000000004";
+const findingId = "0197f30f-122c-7000-8000-000000000201";
+
+function engagementData(accessLevel = "standard"): PortalEngagementData {
+  return {
+    engagement: {
+      id: engagementId,
+      organisationId: "o",
+      clientId: "c",
+      name: "Northstar customer portal assessment",
+      reference: "NS-1",
+      type: "Web application",
+      status: "in_progress",
+      startDate: null,
+      endDate: null,
+      objectives: null,
+      securityClassification: null,
+      clientName: "Northstar",
+      contactId: "k",
+      accessLevel,
+    },
+    approvedScope: null,
+    scope: [],
+    findings: [
+      {
+        id: findingId,
+        identifier: "ARMY-PORTAL-001",
+        title: "Synthetic published portal finding",
+        status: "published",
+        severity: "high",
+        executiveSummary: "Summary",
+        businessImpact: null,
+        remediation: null,
+        verificationGuidance: null,
+        clientOwner: null,
+        dueAt: null,
+        retestStatus: null,
+        version: 1,
+        publishedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+    reports: [
+      {
+        id: "r",
+        title: "Report",
+        reportStatus: "client_review",
+        versionId: "rv",
+        version: 1,
+        versionStatus: "client_review",
+        reviewRevision: "initial",
+        publishedAt: null,
+        clientApprovedAt: null,
+      },
+    ],
+    evidence: [],
+    comments: [],
+    remediationUpdates: [
+      {
+        id: "u1",
+        findingId,
+        status: "partially_remediated",
+        owner: "Synthetic remediation owner",
+        note: "Synthetic note",
+        createdAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+    retestAttempts: [],
+    retestNotes: [],
+    analytics: {
+      openBySeverity: { high: 1 },
+      remediationStatusCounts: { partially_remediated: 1 },
+      retestOutcomeCounts: {},
+      overdueCount: 0,
+      openCount: 1,
+    },
+  };
+}
+
+type Handler = (url: URL, init: RequestInit) => unknown;
+
+function mockFetch(handler: Handler) {
+  const calls: Array<{ url: URL; init: RequestInit }> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input, "http://localhost");
+      calls.push({ url, init });
+      const body = handler(url, init);
+      if (body instanceof Response) return body;
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }),
+  );
+  return calls;
+}
+
+function renderAt(path: string, routePath: string, element: React.ReactNode) {
+  const router = createMemoryRouter(
+    [
+      {
+        path: routePath,
+        element: <SessionProvider value={session}>{element}</SessionProvider>,
+      },
+    ],
+    { initialEntries: [path] },
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("portal engagement page", () => {
+  it("renders the finding article with the remediation form the e2e suite drives", async () => {
+    const calls = mockFetch((url) => {
+      if (url.pathname.endsWith("/submit-remediation")) return { ok: true };
+      return engagementData();
+    });
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    expect(
+      await screen.findByRole("heading", {
+        name: "Northstar customer portal assessment",
+      }),
+    ).toBeVisible();
+    const article = screen
+      .getAllByRole("article")
+      .find((node) =>
+        node.textContent?.includes("Synthetic published portal finding"),
+      )!;
+    const finding = within(article);
+    // History lists the existing update with the humanised status.
+    const update = finding
+      .getAllByRole("listitem")
+      .find((node) => node.textContent?.includes("Synthetic note"))!;
+    expect(
+      within(update).getByText("partially remediated", { exact: true }),
+    ).toBeVisible();
+    expect(update).toHaveTextContent("Synthetic remediation owner");
+
+    fireEvent.change(finding.getByLabelText("Status"), {
+      target: { value: "risk_accepted" },
+    });
+    fireEvent.change(finding.getByLabelText("Owner"), {
+      target: { value: "Owner X" },
+    });
+    fireEvent.change(finding.getByLabelText("Update note"), {
+      target: { value: "Note X" },
+    });
+    fireEvent.click(finding.getByRole("button", { name: "Save update" }));
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.url.pathname.endsWith("/submit-remediation")),
+      ).toBe(true),
+    );
+    const post = calls.find((c) =>
+      c.url.pathname.endsWith("/submit-remediation"),
+    )!;
+    expect(post.url.pathname).toBe(
+      `/api/app/portal/engagements/${engagementId}/submit-remediation`,
+    );
+    expect(new Headers(post.init.headers).get("X-DingoDocs-Action")).toBe("1");
+    expect(JSON.parse(String(post.init.body))).toEqual({
+      status: "risk_accepted",
+      owner: "Owner X",
+      note: "Note X",
+      findingId,
+    });
+  });
+
+  it("links the CSV and XLSX downloads to the portal export route", async () => {
+    mockFetch(() => engagementData());
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    for (const format of ["CSV", "XLSX"])
+      expect(
+        await screen.findByRole("link", { name: `Download ${format}` }),
+      ).toHaveAttribute(
+        "href",
+        `/api/portal/engagements/${engagementId}/findings/export?format=${format.toLowerCase()}`,
+      );
+    expect(screen.getByRole("button", { name: "Approve report" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "View report" })).toHaveAttribute(
+      "href",
+      "/api/portal/reports/rv/preview",
+    );
+  });
+
+  it("hides every write control for read-only grants", async () => {
+    mockFetch(() => engagementData("read_only"));
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    await screen.findByText("read_only access");
+    for (const name of [
+      "Save update",
+      "Upload evidence",
+      "Request retest",
+      "Post comment",
+      "Push to Jira",
+      "Approve report",
+    ])
+      expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  it("renders the not-found page for a 404", async () => {
+    mockFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "not_found", message: "x" },
+            requestId: "r",
+          }),
+          { status: 404 },
+        ),
+    );
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Page not found" }),
+    ).toBeVisible();
+  });
+});
+
+describe("portal list page", () => {
+  it("searches shared records via ?q= and shows the no-match text", async () => {
+    const calls = mockFetch((url): PortalListData => {
+      const q = url.searchParams.get("q") ?? "";
+      return { query: q, engagements: [], results: [] };
+    });
+    const router = renderAt("/portal", "/portal", <PortalPage />);
+    expect(
+      await screen.findByRole("heading", { name: "Your engagements" }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("heading", {
+        name: "No engagements have been shared",
+      }),
+    ).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Search shared records"), {
+      target: { value: "nothing-here" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() =>
+      expect(router.state.location.search).toBe("?q=nothing-here"),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Search results" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText("No shared records match", { exact: false }),
+    ).toBeVisible();
+    expect(
+      calls.some((c) => c.url.searchParams.get("q") === "nothing-here"),
+    ).toBe(true);
+  });
+});
+
+describe("portal security page", () => {
+  it("lists devices with a confirmed revoke", async () => {
+    mockFetch(() => ({
+      devices: [
+        {
+          id: "d1",
+          userAgent: null,
+          ipAddress: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          expiresAt: "2026-01-01T08:00:00.000Z",
+        },
+      ],
+      currentSessionId: "d1",
+    }));
+    renderAt("/portal/security", "/portal/security", <PortalSecurityPage />);
+    expect(
+      await screen.findByRole("heading", { name: "Account security" }),
+    ).toBeVisible();
+    expect(await screen.findByText("Unknown browser")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Sign out this device?" }),
+    ).toBeVisible();
+  });
+});
+
+describe("latestRemediation", () => {
+  it("keeps the newest status per finding regardless of input order", () => {
+    const latest = latestRemediation([
+      { findingId: "a", status: "remediated", createdAt: "2026-01-03T00:00:00Z" },
+      { findingId: "a", status: "in_progress", createdAt: "2026-01-01T00:00:00Z" },
+    ]);
+    expect(latest.get("a")).toBe("remediated");
+  });
+});
