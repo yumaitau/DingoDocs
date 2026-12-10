@@ -175,7 +175,12 @@ export function NewClientPage() {
 
 type ClientPageData = {
   client: Client;
-  contacts: Array<{ id: string; name: string; email: string; contactType: string }>;
+  contacts: Array<{
+    id: string;
+    name: string;
+    email: string;
+    contactType: string;
+  }>;
   engagementCount: number;
 };
 
@@ -205,7 +210,10 @@ export function ClientPage() {
             <h2 className="text-base font-semibold">Client profile</h2>
           </div>
           <dl className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2">
-            <ProfileItem label="Industry" value={client.industry ?? "Not set"} />
+            <ProfileItem
+              label="Industry"
+              value={client.industry ?? "Not set"}
+            />
             <ProfileItem
               label="Classification"
               value={client.securityClassification}

@@ -10,3 +10,11 @@ charts/**/templates/**
 docs/rewrite/parity/
 # Go embeds the built SPA
 internal/webui/static/
+
+# Local agent worktrees
+.claude/
+
+# Go packages: embedded JSON, fixtures and generators are byte-sensitive
+# (served or compared as-is). gofmt owns the Go code.
+internal/
+cmd/

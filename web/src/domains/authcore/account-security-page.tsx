@@ -1,9 +1,5 @@
 // Port of src/app/(app)/account/security/page.tsx + security-controls.tsx.
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
@@ -339,7 +335,10 @@ export function SecurityControls({
       await navigator.clipboard.writeText(value);
       report(`${label} copied.`);
     } catch {
-      report(`Could not copy. Select the ${label.toLowerCase()} manually.`, true);
+      report(
+        `Could not copy. Select the ${label.toLowerCase()} manually.`,
+        true,
+      );
     }
   }
 
@@ -470,7 +469,10 @@ export function SecurityControls({
           </ol>
           {enrolment.secret ? (
             <div className="mt-4">
-              <label htmlFor="mfa-setup-key" className="block text-sm font-medium">
+              <label
+                htmlFor="mfa-setup-key"
+                className="block text-sm font-medium"
+              >
                 Setup key
               </label>
               <div className="mt-1 flex gap-2">
@@ -562,4 +564,3 @@ export function SecurityControls({
     </div>
   );
 }
-

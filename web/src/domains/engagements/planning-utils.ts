@@ -47,7 +47,9 @@ export function chunk<T>(items: T[], size: number) {
 }
 
 export function shiftMonth(date: Date, delta: number) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + delta, 1));
+  return new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + delta, 1),
+  );
 }
 
 export function isoMonth(date: Date) {
@@ -59,14 +61,26 @@ export function isoDate(date: Date) {
 }
 
 export function formatDay(date: Date) {
-  return date.toLocaleString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
+  return date.toLocaleString("en-AU", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
 }
 
 export function monthHeading(date: Date) {
-  return date.toLocaleString("en-AU", { month: "long", year: "numeric", timeZone: "UTC" });
+  return date.toLocaleString("en-AU", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 }
 
-export function coversDay(startDate: string | null, endDate: string | null, day: string) {
+export function coversDay(
+  startDate: string | null,
+  endDate: string | null,
+  day: string,
+) {
   if (!startDate && !endDate) return false;
   const start = startDate ?? endDate!;
   const end = endDate ?? startDate!;
@@ -91,8 +105,9 @@ export function capacityWeeks(
 ) {
   return chunk(days, 7).map((week) => ({
     label: `${formatDay(week[0]!)} – ${formatDay(week[6]!)}`,
-    count: rows.filter((row) => overlapsWeek(row.startDate, row.endDate, week[0]!, week[6]!))
-      .length,
+    count: rows.filter((row) =>
+      overlapsWeek(row.startDate, row.endDate, week[0]!, week[6]!),
+    ).length,
   }));
 }
 

@@ -16,8 +16,8 @@ import (
 
 // LocalStorage is a cited copy of src/lib/storage/local.ts used ONLY as a
 // fallback while d.Storage is nil.
-// TODO(integrations-ops): remove once integrationsops.Provide installs the
-// real storage providers (local/s3/azure).
+// Used by package tests and as a fallback when d.Storage is nil;
+// integrationsops.Provide installs the real providers in the server.
 type LocalStorage struct{ Root string }
 
 var storageKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9/_.-]+$`)

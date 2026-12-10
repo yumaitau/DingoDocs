@@ -192,7 +192,10 @@ func TestSCIMIntegration(t *testing.T) {
 
 	t.Run("re-POST of a deactivated member restores the existing membership", func(t *testing.T) {
 		original := membership(ids["orgA"], ids["shared"])
-		_ = inOrg(ids["orgA"], func(ctx context.Context) error { _, err := svc.DisableScimUser(ctx, ids["orgA"], ids["shared"]); return err })
+		_ = inOrg(ids["orgA"], func(ctx context.Context) error {
+			_, err := svc.DisableScimUser(ctx, ids["orgA"], ids["shared"])
+			return err
+		})
 		res, err := create(ids["orgA"], CreateScimUserInput{UserName: user(ids["shared"]).Email})
 		if err != nil || !res.Active || membership(ids["orgA"], ids["shared"]).ID != original.ID {
 			t.Fatal(res, err)
@@ -200,7 +203,10 @@ func TestSCIMIntegration(t *testing.T) {
 	})
 
 	t.Run("never deactivates the last organisation owner", func(t *testing.T) {
-		err := inOrg(ids["orgA"], func(ctx context.Context) error { _, err := svc.DisableScimUser(ctx, ids["orgA"], ids["owner"]); return err })
+		err := inOrg(ids["orgA"], func(ctx context.Context) error {
+			_, err := svc.DisableScimUser(ctx, ids["orgA"], ids["owner"])
+			return err
+		})
 		if re := reqErr(err); re == nil || re.Status != 409 {
 			t.Fatal(err)
 		}

@@ -43,7 +43,9 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
     ...sectionQueryOptions,
     queryKey: ["findings", "engagement", engagementId, "evidence"],
     queryFn: () =>
-      api<SectionData>(`/api/app/findings/engagements/${engagementId}/evidence`),
+      api<SectionData>(
+        `/api/app/findings/engagements/${engagementId}/evidence`,
+      ),
   });
   if (!data) return null;
   const rows = data.evidence;
@@ -139,7 +141,10 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                 ) : null}
               </div>
               {row.mediaType.startsWith("image/") ? (
-                <AnnotationForm engagementId={engagementId} evidenceId={row.id} />
+                <AnnotationForm
+                  engagementId={engagementId}
+                  evidenceId={row.id}
+                />
               ) : (
                 <div className="rounded-lg bg-muted p-4 text-sm text-slate-500">
                   Screenshot annotations are available for PNG, JPEG, and WebP
@@ -343,7 +348,10 @@ export function EvidenceUploadZone({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4 rounded-xl border bg-paper p-5">
+    <form
+      onSubmit={submit}
+      className="space-y-4 rounded-xl border bg-paper p-5"
+    >
       <div>
         <h2 className="font-semibold">Upload evidence</h2>
         <p className="mt-1 text-sm text-slate-500">
@@ -390,7 +398,10 @@ export function EvidenceUploadZone({
       {files.length ? (
         <ul className="grid gap-1 text-sm" aria-label="Files ready to upload">
           {files.map((file, index) => (
-            <li key={`${file.name}-${index}`} className="flex justify-between gap-4">
+            <li
+              key={`${file.name}-${index}`}
+              className="flex justify-between gap-4"
+            >
               <span className="truncate">{file.name}</span>
               <span className="shrink-0 text-xs text-slate-500">
                 {formatBytes(file.size)}
@@ -402,7 +413,11 @@ export function EvidenceUploadZone({
       <div className="grid gap-3 md:grid-cols-3">
         <label className="text-sm font-medium">
           Classification
-          <select name="classification" className={field} defaultValue="restricted">
+          <select
+            name="classification"
+            className={field}
+            defaultValue="restricted"
+          >
             <option value="restricted">Restricted</option>
             <option value="internal">Internal</option>
             <option value="client_visible">Client visible</option>

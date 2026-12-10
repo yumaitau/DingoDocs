@@ -1,26 +1,23 @@
 # Architecture
 
-DingoDocs is a Next.js 16 App Router monolith. React Server Components render protected data by default; Client Components are limited to browser interactions such as the command palette and responsive navigation. Server Actions handle first-party mutations, Route Handlers expose versioned integration APIs, and services/repositories hold business and persistence logic.
+DingoDocs is a single Go binary (`cmd/dingodocs`) with an embedded React single-page application. The Go server owns every route: the versioned REST API (`/api/v1`), the client portal API (`/api/portal`), Better Auth–compatible authentication (`/api/auth/*`, same tables, password hashes and signed session cookies), SCIM, MCP, and the JSON endpoints the SPA uses in place of server actions (`/api/app/<domain>/*`, same-origin and `X-DingoDocs-Action` protected). Any other path serves the SPA, which renders pages client-side with React Router and TanStack Query. The binding contract is [docs/rewrite/ARCHITECTURE.md](rewrite/ARCHITECTURE.md).
 
 ## Boundaries
 
-- `src/app`: routes, layouts, Route Handlers, and thin request composition
-- `src/features`: domain workflow rules independent of React
-- `src/server/actions`: validated first-party mutations
-- `src/server/services`: multi-step domain orchestration
-- `src/server/repositories`: tenant-aware persistence access
-- `src/db/schema`: domain-separated Drizzle schemas
-- `src/lib/auth`: Better Auth and session resolution
-- `src/lib/permissions`: RBAC matrix and authoritative server checks
-- `src/lib/storage`: local and S3-compatible storage providers
-- `src/lib/jobs`: PostgreSQL-backed job claiming, retries, and dead-letter state
-- `src/lib/audit`: redacted audit event recording
-- `src/mcp`: shared MCP tool catalog, JSON-RPC protocol, stdio server, and REST client
-- `src/lib/reports`: professional pentest template and white-label branding helpers
+- `cmd/dingodocs`: `serve`, `migrate [status]`, `seed`, `mcp`, `healthcheck` and the findings YAML CLI
+- `internal/server`: router assembly, middleware, route-ownership table, health/readiness, SPA fallback
+- `internal/app/<domain>`: one package per domain (auth core, auth federation, engagements, findings, reports, portal, imports/exchange, platform, integrations/ops, tooling); cross-domain calls go through ports in `internal/app/services.go`
+- `internal/db`: pgx pool, tenant scoping (`WithTenant` sets the RLS role and organisation per transaction), embedded SQL migrations with a Drizzle-compatible journal
+- `internal/auth/session`: Better Auth 1.7 cookie, password-hash and session core
+- `internal/authz`: RBAC matrix, principals (sessions, `dd_pat_` / `dd_svc_` keys), MFA policy and authoritative server checks
+- `internal/audit`: redacted audit event recording
+- `internal/jobs`, `internal/outbound`, `internal/integrationcrypto`: PostgreSQL job queue and dispatcher, SSRF-safe outbound HTTP, integration secret encryption
+- `internal/app/tooling/mcp`: MCP tool catalogue and JSON-RPC protocol (stdio and HTTP)
+- `web/`: Vite + React SPA; `web/src/routes/<domain>.tsx` route tables and `web/src/domains/<domain>/` pages
 
 ## MCP and scanner ingest
 
-The REST API under `/api/v1` is the source of truth. The stdio MCP process (`pnpm mcp`) and the HTTP JSON-RPC endpoint (`POST /api/mcp`) are facades: they authenticate a Bearer `dd_pat_` / `dd_svc_` key, then call the same tenant-scoped routes. Scanner ingest (`POST /api/v1/engagements/{id}/imports`) stores the original output as internal evidence, creates draft findings and assets for new fingerprints, and records a testing-journal note plus timeline event. Findings created this way remain `draft` until they complete the existing review and publication workflow.
+The REST API under `/api/v1` is the source of truth. The stdio MCP process (`dingodocs mcp`) and the HTTP JSON-RPC endpoint (`POST /api/mcp`) are facades: they authenticate a Bearer `dd_pat_` / `dd_svc_` key, then call the same tenant-scoped routes. Scanner ingest (`POST /api/v1/engagements/{id}/imports`) stores the original output as internal evidence, creates draft findings and assets for new fingerprints, and records a testing-journal note plus timeline event. Findings created this way remain `draft` until they complete the existing review and publication workflow.
 
 White-label report rendering merges organisation branding with the template definition. Logo fields accept `data:image/png` or `data:image/jpeg` URIs only; `http(s)` URLs are discarded to prevent SSRF during PDF generation.
 
@@ -54,9 +51,9 @@ erDiagram
 
 ## Authentication
 
-Better Auth owns users, credential and OAuth accounts, sessions, verification tokens, and TOTP records through its Drizzle adapter. Session tokens are secure HTTP-only cookies. The route proxy is only a fast redirect path; protected layouts, Server Actions, and Route Handlers resolve the session again on the server. Authentication tables remain separate from the engagement domain while foreign keys preserve attribution.
+The Go server implements Better Auth 1.7's wire and data formats over the same tables: users, credential and OAuth accounts, sessions, verification tokens, passkeys and TOTP records. Existing password hashes, signed session cookies, passkeys and encrypted TOTP secrets keep working. Session tokens are secure HTTP-only cookies. The SPA's route guards only decide redirects; every API endpoint resolves the session again on the server. Authentication tables remain separate from the engagement domain while foreign keys preserve attribution.
 
-Email/password, magic-link, TOTP, session revocation data, and OAuth proxy foundations are configured. Social and OIDC providers are enabled only when their server-side environment credentials are configured. Per-organisation SAML 2.0 is a first-party Better Auth plugin (`src/lib/auth/saml-plugin.ts`) configured in each organisation's security policy; see [Security model](security.md#per-organisation-saml-sso).
+Email/password, magic-link, TOTP, passkeys, session revocation, and OAuth proxy are supported. Social and OIDC providers are enabled only when their server-side environment credentials are configured. Per-organisation SAML 2.0 (`internal/app/authfederation`) is configured in each organisation's security policy; see [Security model](security.md#per-organisation-saml-sso).
 
 ### Better Auth 1.7 upgrade
 
@@ -78,11 +75,11 @@ Remediation updates and retest requests are append-only. A retest request snapsh
 
 ## Background work
 
-Background jobs run in a Go dispatcher (`internal/jobs`) on goroutines, not on the Node.js event loop. It lives in the Go route process that Next.js builds from `src/app/api/internal/jobs/start/route.go` (`experimental.goRoutes`, Next.js 16.5+). Next.js only starts that process on the first request to a Go route, so `instrumentation.ts` calls the start route at boot and every minute after that. The call is idempotent, and it restarts the dispatcher if the Go process was replaced. Both internal routes require a bearer token derived from `BETTER_AUTH_SECRET` (`dingodocs:internal-jobs:v1`), and the callback origin must be loopback or `INTERNAL_APP_ORIGIN`.
+Background jobs run in a Go dispatcher (`internal/jobs`) on goroutines inside `dingodocs serve`; it starts with the server. Domains register their job handlers (report rendering, evidence scanning, retention) through the `Jobs` port.
 
 PostgreSQL rows are claimed with `FOR UPDATE SKIP LOCKED` and a lease (`JOB_LEASE_SECONDS`). Completion writes are fenced by the claimed `locked_at`. Failed jobs use exponential backoff and reach `dead_letter` after their configured attempt limit. Each of two lanes polls on its own goroutine pool:
 
-- **delivery** (Go-native, `JOB_DELIVERY_CONCURRENCY`, default 16): webhook delivery (HMAC-signed), notification delivery (Slack, Teams, Discord, webhook, in-app, SMTP) and `health.noop`. Outbound requests use the same SSRF rules as `src/lib/security/outbound-url.ts`: every resolved address is re-checked at connect time and redirects are refused.
-- **node** (`JOB_NODE_CONCURRENCY`, default 2): every other job type. Report rendering, evidence scanning and retention need JavaScript libraries, so Go posts the claimed job to `/api/internal/jobs/run`. Node runs it there, and Go records the outcome.
+- **delivery** (`JOB_DELIVERY_CONCURRENCY`, default 16): webhook delivery (HMAC-signed), notification delivery (Slack, Teams, Discord, webhook, in-app, SMTP) and `health.noop`. Outbound requests (`internal/outbound`) re-check every resolved address at connect time and refuse redirects.
+- **work** (`JOB_NODE_CONCURRENCY`, default 2): every other job type, e.g. report rendering, evidence scanning and retention.
 
-A slow report render therefore cannot hold up webhook delivery. Retention is enqueued daily at 02:15 in `CRON_TIMEZONE`. Set `JOB_RUNTIME=node` to fall back to the in-process Node poller. Scanner imports run inline in the request, with the existing cap of 10,000 records. They are applied with set-based, chunked statements rather than per-item queries.
+A slow report render therefore cannot hold up webhook delivery. Retention is enqueued daily at 02:15 in `CRON_TIMEZONE`. `JOB_RUNTIME=disabled` stops the dispatcher in that process (e.g. for a separate API-only replica). Scanner imports run inline in the request, with the existing cap of 10,000 records. They are applied with set-based, chunked statements rather than per-item queries.

@@ -238,7 +238,9 @@ describe("portal engagement page", () => {
         "href",
         `/api/portal/engagements/${engagementId}/findings/export?format=${format.toLowerCase()}`,
       );
-    expect(screen.getByRole("button", { name: "Approve report" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Approve report" }),
+    ).toBeVisible();
     expect(screen.getByRole("link", { name: "View report" })).toHaveAttribute(
       "href",
       "/api/portal/reports/rv/preview",
@@ -350,8 +352,16 @@ describe("portal security page", () => {
 describe("latestRemediation", () => {
   it("keeps the newest status per finding regardless of input order", () => {
     const latest = latestRemediation([
-      { findingId: "a", status: "remediated", createdAt: "2026-01-03T00:00:00Z" },
-      { findingId: "a", status: "in_progress", createdAt: "2026-01-01T00:00:00Z" },
+      {
+        findingId: "a",
+        status: "remediated",
+        createdAt: "2026-01-03T00:00:00Z",
+      },
+      {
+        findingId: "a",
+        status: "in_progress",
+        createdAt: "2026-01-01T00:00:00Z",
+      },
     ]);
     expect(latest.get("a")).toBe("remediated");
   });

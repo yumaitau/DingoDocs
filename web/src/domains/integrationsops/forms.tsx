@@ -16,7 +16,10 @@ export type SecretActionState = {
   error?: string;
 };
 
-export const integrationsQueryKey = ["integrationsops", "integrations"] as const;
+export const integrationsQueryKey = [
+  "integrationsops",
+  "integrations",
+] as const;
 
 const base = "/api/app/integrationsops";
 

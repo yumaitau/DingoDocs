@@ -1,7 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import IntegrationsPage, { type IntegrationsPageData } from "./integrations-page";
+import IntegrationsPage, {
+  type IntegrationsPageData,
+} from "./integrations-page";
 import { apiKeyDateBounds } from "./key-lifetime";
 
 const page: IntegrationsPageData = {
@@ -16,20 +25,31 @@ const page: IntegrationsPageData = {
       serviceAccount: null,
     },
   ],
-  hooks: [{ id: "h1", name: "Hook", url: "https://x.test/h", events: ["*"], version: 2 }],
+  hooks: [
+    {
+      id: "h1",
+      name: "Hook",
+      url: "https://x.test/h",
+      events: ["*"],
+      version: 2,
+    },
+  ],
   channels: [{ id: "c1", name: "Team", provider: "slack" }],
   ai: null,
   failures: [{ id: "f1" }],
   scopes: ["clients:read", "findings:read"],
   notificationProviders: ["in_app", "smtp"],
   aiProviders: ["ollama", "openai", "anthropic"],
-  aiConfirmation: "I confirm this data may be sent to the configured AI provider",
+  aiConfirmation:
+    "I confirm this data may be sent to the configured AI provider",
   defaultApiKeyLifetimeDays: 90,
   maxApiKeyLifetimeDays: 365,
 };
 
 function renderPage() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   return render(
     <QueryClientProvider client={client}>
       <IntegrationsPage />
@@ -55,7 +75,9 @@ describe("integrations page", () => {
     mockFetch(() => page);
     renderPage();
     expect(
-      await screen.findByRole("heading", { name: "Integrations and automation" }),
+      await screen.findByRole("heading", {
+        name: "Integrations and automation",
+      }),
     ).toBeInTheDocument();
     for (const name of [
       "API credentials",
@@ -77,7 +99,9 @@ describe("integrations page", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Organisation:\s*disabled/)).toBeInTheDocument();
     expect(
-      screen.getByText("Optional. Defaults to 90 days; the maximum is 365 days."),
+      screen.getByText(
+        "Optional. Defaults to 90 days; the maximum is 365 days.",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -121,7 +145,9 @@ describe("integrations page", () => {
     renderPage();
     const row = (await screen.findByText(/Army credential/)).closest("li")!;
     fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
-    const dialog = await screen.findByRole("dialog", { name: "Revoke API key?" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Revoke API key?",
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
     await waitFor(() =>
       expect(
@@ -133,7 +159,9 @@ describe("integrations page", () => {
     const call = fetchMock.mock.calls.find(([url]) =>
       String(url).endsWith("/revoke-api-key"),
     )!;
-    expect(JSON.parse(String(call[1]?.body))).toEqual({ apiKeyId: page.keys[0]!.id });
+    expect(JSON.parse(String(call[1]?.body))).toEqual({
+      apiKeyId: page.keys[0]!.id,
+    });
   });
 
   it("shows action errors as an alert", async () => {

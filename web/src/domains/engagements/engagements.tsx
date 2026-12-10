@@ -29,7 +29,9 @@ export function EngagementsPage() {
   const [params] = useSearchParams();
   const query = (params.get("q") ?? "").trim();
   const rawFilter = (params.get("filter") ?? "").trim();
-  const activeFilter = FILTERS.some((f) => f.key === rawFilter) ? rawFilter : "";
+  const activeFilter = FILTERS.some((f) => f.key === rawFilter)
+    ? rawFilter
+    : "";
   const data = usePageData<{ rows: Engagement[] }>(`${P}/engagements`, {
     q: query,
     filter: activeFilter,
@@ -117,7 +119,10 @@ export function EngagementsPage() {
             </thead>
             <tbody className="divide-y">
               {rows.map((engagement) => (
-                <tr key={engagement.id} className="hover:bg-[var(--harbour-50)]">
+                <tr
+                  key={engagement.id}
+                  className="hover:bg-[var(--harbour-50)]"
+                >
                   <td className="px-4 py-3">
                     <Link
                       to={`/engagements/${engagement.id}`}
@@ -141,7 +146,9 @@ export function EngagementsPage() {
                   </td>
                   <td className="px-4 py-3">
                     <StatusPill
-                      tone={engagement.health === "at_risk" ? "warning" : "success"}
+                      tone={
+                        engagement.health === "at_risk" ? "warning" : "success"
+                      }
                     >
                       {engagement.health.replaceAll("_", " ")}
                     </StatusPill>
@@ -237,7 +244,9 @@ export function NewEngagementPage() {
           className="max-w-2xl space-y-7 rounded-xl border bg-paper p-5 sm:p-7"
         >
           <fieldset className="space-y-4">
-            <legend className="text-base font-semibold">Engagement details</legend>
+            <legend className="text-base font-semibold">
+              Engagement details
+            </legend>
             <DateOrTextField
               label="Engagement name"
               name="name"
@@ -279,7 +288,11 @@ export function NewEngagementPage() {
               </select>
             </label>
             <div className="grid gap-4 sm:grid-cols-2">
-              <DateOrTextField label="Start date" name="startDate" type="date" />
+              <DateOrTextField
+                label="Start date"
+                name="startDate"
+                type="date"
+              />
               <DateOrTextField label="End date" name="endDate" type="date" />
             </div>
           </fieldset>

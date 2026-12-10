@@ -953,9 +953,9 @@ func parseSelection(m map[string]any) (accountSelection, *baError) {
 }
 
 type fullAccount struct {
-	ID, ProviderID, AccountID                     string
-	AccessToken, RefreshToken, IDToken, Scope     *string
-	AccessTokenExpiresAt, RefreshTokenExpiresAt   *time.Time
+	ID, ProviderID, AccountID                   string
+	AccessToken, RefreshToken, IDToken, Scope   *string
+	AccessTokenExpiresAt, RefreshTokenExpiresAt *time.Time
 }
 
 func (h *handler) resolveAccount(ctx context.Context, userID string, sel accountSelection) (*fullAccount, *baError) {

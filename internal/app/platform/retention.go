@@ -305,9 +305,8 @@ where organisation_id = $1 and deleted_at is null and retain_until <= $2 and not
 func registerRetentionJobs(d *app.Deps) {
 	jobs := d.Services.Jobs()
 	if jobs == nil {
-		// TODO(integrations-ops): integrationsops registers before platform
-		// (domains.go), so Jobs() is set when it ships; until then the
-		// dispatcher is not started either.
+		// integrationsops.Provide installs Jobs before any Register
+		// (internal/server/domains.go); nil only in package tests.
 		return
 	}
 	h := &handler{d: d}

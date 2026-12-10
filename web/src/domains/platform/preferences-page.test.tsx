@@ -67,11 +67,14 @@ function renderAt(path: string, element: React.ReactNode, value?: AppSession) {
 }
 
 beforeEach(() => {
-  vi.stubGlobal("ResizeObserver", class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
 });
 afterEach(() => {
   cleanup();
@@ -101,11 +104,17 @@ describe("PreferencesPage", () => {
   it("sends an MFA-blocked user to /account/security without loading data", async () => {
     const fetch = vi.fn(async () => respond(200, {}));
     vi.stubGlobal("fetch", fetch);
-    const router = renderAt("/account/preferences", <PreferencesPage />, session(true));
+    const router = renderAt(
+      "/account/preferences",
+      <PreferencesPage />,
+      session(true),
+    );
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/account/security"),
     );
-    expect(screen.getByRole("heading", { name: "Account security" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Account security" }),
+    ).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -114,11 +123,18 @@ describe("PreferencesPage", () => {
       "fetch",
       vi.fn(async () =>
         respond(403, {
-          error: { code: "mfa_required", message: "Multi-factor authentication is required" },
+          error: {
+            code: "mfa_required",
+            message: "Multi-factor authentication is required",
+          },
         }),
       ),
     );
-    const router = renderAt("/account/preferences", <PreferencesPage />, session(false));
+    const router = renderAt(
+      "/account/preferences",
+      <PreferencesPage />,
+      session(false),
+    );
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/account/security"),
     );
@@ -145,12 +161,23 @@ describe("EngagementAuditSection", () => {
     vi.stubGlobal("fetch", fetch);
     renderAt(
       "/engagements/e1",
-      <EngagementAuditSection engagementId="e1" organisationId="o1" userId="u1" timeZone="UTC" />,
+      <EngagementAuditSection
+        engagementId="e1"
+        organisationId="o1"
+        userId="u1"
+        timeZone="UTC"
+      />,
     );
-    expect(screen.getByRole("heading", { name: "Audit History" })).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { name: "finding.created" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Audit History" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "finding.created" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("1 events")).toBeInTheDocument();
     expect(screen.getByText("finding · Owner Person")).toBeInTheDocument();
-    expect(fetch.mock.calls[0]?.[0]).toBe("/api/app/platform/engagements/e1/audit");
+    expect(fetch.mock.calls[0]?.[0]).toBe(
+      "/api/app/platform/engagements/e1/audit",
+    );
   });
 });

@@ -36,11 +36,13 @@ RUN apk upgrade --no-cache \
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY web/package.json ./web/package.json
-COPY patches ./patches
 RUN pnpm install --frozen-lockfile --filter web...
 COPY web ./web
 # Vite's publicDir is ../public (brand assets, fonts).
 COPY public ./public
+# The landing page imports its artwork from docs/ (as the Next page did).
+COPY docs/assets/dingodocs-banner.png ./docs/assets/dingodocs-banner.png
+COPY docs/screenshots ./docs/screenshots
 RUN pnpm --filter web build
 
 # --- Go binary ----------------------------------------------------------------

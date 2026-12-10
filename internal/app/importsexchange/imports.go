@@ -980,7 +980,8 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, engageme
 
 // createNote uses the engagements port when installed, else a faithful
 // copy of createWorkspaceNote (requireEngagement, insert, audit).
-// TODO(engagements): drop the fallback once EngagementWorkspace ships.
+// The fallback only runs if the EngagementWorkspace port is missing
+// (engagements installs it at startup).
 func (s *service) createNote(ctx context.Context, actor authz.Actor, in app.NoteInput) (string, error) {
 	if ws := s.d.Services.EngagementWorkspace(); ws != nil {
 		return ws.CreateNote(ctx, actor, in)
@@ -1001,7 +1002,7 @@ values ($1, $2, $3, $4, $5::jsonb, $6, $7) returning id`, actor.OrganisationID, 
 	})
 }
 
-// createTimelineEntry: see createNote. TODO(engagements).
+// createTimelineEntry: see createNote.
 func (s *service) createTimelineEntry(ctx context.Context, actor authz.Actor, in app.TimelineInput) (string, error) {
 	if ws := s.d.Services.EngagementWorkspace(); ws != nil {
 		return ws.CreateTimelineEntry(ctx, actor, in)

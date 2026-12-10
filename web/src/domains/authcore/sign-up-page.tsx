@@ -1,10 +1,6 @@
 // Port of src/app/(auth)/sign-up/page.tsx + sign-up-form.tsx.
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  useState,
-  type FormEvent,
-  type InputHTMLAttributes,
-} from "react";
+import { useState, type FormEvent, type InputHTMLAttributes } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/head";
@@ -134,7 +130,12 @@ function SignUpForm({
   return (
     <form onSubmit={submit} className="mt-7 space-y-4">
       <Field label="Full name" name="name" autoComplete="name" />
-      <Field label="Work email" name="email" type="email" autoComplete="email" />
+      <Field
+        label="Work email"
+        name="email"
+        type="email"
+        autoComplete="email"
+      />
       <Field
         label="Password"
         name="password"

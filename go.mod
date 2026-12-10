@@ -2,11 +2,9 @@ module dingodocs
 
 go 1.26.0
 
-// Go route handlers (src/app/**/route.go) and the packages under internal/
-// build as one module. Keep the toolchain away from JavaScript dependencies
-// and build output, some of which ship stray .go files.
+// Keep the toolchain away from JavaScript dependencies and build output,
+// some of which ship stray .go files.
 ignore (
-	./.next
 	./node_modules
 	./web
 )

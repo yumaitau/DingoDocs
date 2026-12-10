@@ -1,8 +1,10 @@
 package httpx
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -71,5 +73,22 @@ func TestDecodeJSONLimits(t *testing.T) {
 	}
 	if err := DecodeOptionalJSON(httptest.NewRequest("POST", "/", strings.NewReader("  ")), 100, &v); err != nil {
 		t.Fatal("optional empty is {}")
+	}
+}
+
+func TestWriteErrorClientGoneIsNotLogged(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := httptest.NewRequest("GET", "/api/app/session", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	WriteError(w, r, fmt.Errorf("query: %w", context.Canceled))
+	if w.Code != 499 || w.Body.Len() != 0 {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+	// A cancellation while the client is still connected is a real error.
+	w = httptest.NewRecorder()
+	WriteError(w, httptest.NewRequest("GET", "/x", nil), context.Canceled)
+	if w.Code != 500 {
+		t.Fatalf("live request: %d", w.Code)
 	}
 }

@@ -19,7 +19,11 @@ function session(twoFactorEnabled: boolean): AppSession {
       twoFactorEnabled,
       role: "user",
     },
-    session: { id: "s1", expiresAt: "2026-01-01T00:00:00.000Z", createdAt: "2026-01-01T00:00:00.000Z" },
+    session: {
+      id: "s1",
+      expiresAt: "2026-01-01T00:00:00.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
     organisation: null,
     isClient: true,
     mfa: { inScope: false, satisfied: true, blocked: false },
@@ -40,7 +44,9 @@ describe("SecurityControls", () => {
   it("falls back to the session's MFA state when no prop is given", () => {
     renderWith(session(true), <SecurityControls />);
     expect(screen.getByText("MFA enabled")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Replace recovery codes" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Replace recovery codes" }),
+    ).toBeTruthy();
   });
 
   it("offers enrolment when the session user has no second factor", () => {

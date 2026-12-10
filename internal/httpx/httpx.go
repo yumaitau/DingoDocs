@@ -110,6 +110,13 @@ type envelope struct {
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	requestID := RequestID(r)
 	e, ok := apperr.As(err)
+	if !ok && errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+		// The client went away (navigation, abort) and Go cancelled the
+		// request's queries; nobody reads this response, so it is not an
+		// api.error. Node kept running the query instead.
+		w.WriteHeader(499)
+		return
+	}
 	if !ok || e.Status >= 500 {
 		name := "UnknownError"
 		if ok {

@@ -123,7 +123,9 @@ export function TimeZoneForm({
     } catch (error) {
       setState({
         error:
-          error instanceof ApiError ? error.message : "Could not save time zone",
+          error instanceof ApiError
+            ? error.message
+            : "Could not save time zone",
       });
     } finally {
       setPending(false);

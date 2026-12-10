@@ -33,13 +33,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api } from "@/lib/api";
 import { signOut as authSignOut } from "@/domains/authcore/auth-client";
@@ -104,9 +98,13 @@ function useSignOut() {
     } catch {
       /* signOut() swallowed failures too; navigation still happens */
     } finally {
+      // Leave the guarded route first: clearing the session while the
+      // shell's guard is still mounted would redirect to
+      // /sign-in?next=<current path> instead of /sign-in (the lazy
+      // /sign-in route commits asynchronously).
+      await navigate("/sign-in");
       client.setQueryData(sessionQueryKey, null);
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== "app" });
-      navigate("/sign-in");
       void client.invalidateQueries({ queryKey: sessionQueryKey });
     }
   }

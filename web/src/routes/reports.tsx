@@ -1,10 +1,8 @@
 // reports routes. OWNED BY reports.
-import { startReportLoadHold } from "@/domains/reports/load-hold";
 import type { DomainRoutes } from "./types";
 
-// Eagerly imported by @/routes during startup, i.e. before `load`: keep
-// `load` pending until /reports/:id has rendered (see load-hold.ts).
-startReportLoadHold();
+// The document `load` event waits for the first page's data on every route
+// (web/src/lib/load-hold.ts, started in main.tsx).
 
 const reportsPages = () => import("@/domains/reports/reports-pages");
 const templatesPages = () => import("@/domains/reports/templates-pages");

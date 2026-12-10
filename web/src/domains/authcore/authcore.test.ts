@@ -100,7 +100,10 @@ describe("auth client", () => {
     async (provider) => {
       const fetch = vi.fn().mockResolvedValue(
         new Response(
-          JSON.stringify({ url: "https://id.example/authorize", redirect: false }),
+          JSON.stringify({
+            url: "https://id.example/authorize",
+            redirect: false,
+          }),
           { headers: { "content-type": "application/json" } },
         ),
       );
@@ -163,7 +166,10 @@ describe("auth client", () => {
     const location = { href: "http://localhost/dashboard" };
     vi.stubGlobal("location", location);
     const original = window.location;
-    Object.defineProperty(window, "location", { value: location, configurable: true });
+    Object.defineProperty(window, "location", {
+      value: location,
+      configurable: true,
+    });
     try {
       const result = await signOut({ callbackURL: "/sign-in" });
       expect(result.error).toBeNull();
@@ -172,14 +178,19 @@ describe("auth client", () => {
       expect(String(url)).toMatch(/\/api\/auth\/sign-out$/);
       expect(JSON.parse(options.body)).toEqual({ callbackURL: "/sign-in" });
     } finally {
-      Object.defineProperty(window, "location", { value: original, configurable: true });
+      Object.defineProperty(window, "location", {
+        value: original,
+        configurable: true,
+      });
     }
   });
 
   it("does not navigate when sign-out returns no provider URL", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true }))),
+      vi
+        .fn()
+        .mockResolvedValue(new Response(JSON.stringify({ success: true }))),
     );
     const before = window.location.href;
     const result = await signOut();

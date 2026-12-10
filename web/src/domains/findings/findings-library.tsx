@@ -68,7 +68,15 @@ export default function FindingsLibraryPage() {
   const framework = params.get("framework") ?? "";
   const assessmentType = params.get("assessmentType") ?? "";
   const { data } = useQuery({
-    queryKey: ["findings", "library", q, severity, tag, framework, assessmentType],
+    queryKey: [
+      "findings",
+      "library",
+      q,
+      severity,
+      tag,
+      framework,
+      assessmentType,
+    ],
     queryFn: () =>
       api<LibraryData>("/api/app/findings/library", {
         query: { q, severity, tag, framework, assessmentType },
@@ -232,7 +240,13 @@ export default function FindingsLibraryPage() {
   );
 }
 
-function TemplateRecord({ row, timeZone }: { row: Template; timeZone: string }) {
+function TemplateRecord({
+  row,
+  timeZone,
+}: {
+  row: Template;
+  timeZone: string;
+}) {
   const revise = useFormAction(`/api/app/findings/templates/${row.id}/revise`);
   return (
     <article className="rounded-xl border bg-paper">
@@ -247,7 +261,9 @@ function TemplateRecord({ row, timeZone }: { row: Template; timeZone: string }) 
           <p className="mt-1 max-w-3xl text-sm text-slate-600">{row.summary}</p>
         </div>
         <div className="flex gap-2">
-          <StatusPill tone={severityTone(row.severity)}>{row.severity}</StatusPill>
+          <StatusPill tone={severityTone(row.severity)}>
+            {row.severity}
+          </StatusPill>
           <StatusPill
             tone={
               row.reviewStatus === "approved"
@@ -264,7 +280,10 @@ function TemplateRecord({ row, timeZone }: { row: Template; timeZone: string }) 
       <div className="grid gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.5fr)]">
         <div>
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
-            <Item label="Technical description" value={row.technicalDescription} />
+            <Item
+              label="Technical description"
+              value={row.technicalDescription}
+            />
             <Item label="Remediation" value={row.remediation} />
             <Item label="Tags" value={row.tags.join(", ") || "None"} />
             <Item
@@ -275,7 +294,9 @@ function TemplateRecord({ row, timeZone }: { row: Template; timeZone: string }) 
               label="Mappings"
               value={
                 row.mappings
-                  .map((mapping) => `${mapping.framework}: ${mapping.reference}`)
+                  .map(
+                    (mapping) => `${mapping.framework}: ${mapping.reference}`,
+                  )
                   .join(", ") || "None"
               }
             />
@@ -505,10 +526,34 @@ const defaultMatrix = JSON.stringify(
       { key: "major", label: "Major", order: 2 },
     ],
     ratings: [
-      { likelihood: "unlikely", impact: "minor", severity: "low", label: "Low", colour: "#2563eb" },
-      { likelihood: "unlikely", impact: "major", severity: "medium", label: "Medium", colour: "#ca8a04" },
-      { likelihood: "likely", impact: "minor", severity: "medium", label: "Medium", colour: "#ca8a04" },
-      { likelihood: "likely", impact: "major", severity: "high", label: "High", colour: "#dc2626" },
+      {
+        likelihood: "unlikely",
+        impact: "minor",
+        severity: "low",
+        label: "Low",
+        colour: "#2563eb",
+      },
+      {
+        likelihood: "unlikely",
+        impact: "major",
+        severity: "medium",
+        label: "Medium",
+        colour: "#ca8a04",
+      },
+      {
+        likelihood: "likely",
+        impact: "minor",
+        severity: "medium",
+        label: "Medium",
+        colour: "#ca8a04",
+      },
+      {
+        likelihood: "likely",
+        impact: "major",
+        severity: "high",
+        label: "High",
+        colour: "#dc2626",
+      },
     ],
   },
   null,

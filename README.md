@@ -8,7 +8,7 @@ DingoDocs is an open source, self-hosted penetration testing engagement and repo
 
 The game-changing workflow is the built-in MCP server: pen testers and automated scanners can stay in the CLI and send terminal output, files, testing-journal notes, timeline events, finding write-ups, and evidence into DingoDocs as the engagement happens. Stdio MCP (`pnpm mcp`) and HTTP MCP (`POST /api/mcp`) are facades over the tenant-scoped REST API. Scanner ingest creates **draft** findings only — nothing is auto-published to the client.
 
-The platform also provides the complete assessment workflow: Next.js 16, Better Auth, PostgreSQL through Drizzle, organisation-aware RBAC, tenant-scoped repositories, append-only audit events, local/S3-compatible storage, background jobs, engagement delivery, white-label professional reporting, and a restricted client remediation and retesting portal.
+The platform also provides the complete assessment workflow: a Go server with an embedded React SPA, Better Auth–compatible authentication, PostgreSQL with row-level security, organisation-aware RBAC, tenant-scoped repositories, append-only audit events, local/S3-compatible storage, background jobs, engagement delivery, white-label professional reporting, and a restricted client remediation and retesting portal.
 
 ## MCP for pen testers and scanners
 
@@ -67,18 +67,18 @@ Report templates ship with a full pentest structure: cover, document control, co
 
 ## Quick start
 
-Requirements: Node.js (`^22.23.4`, `^24.22.1`, or `>=26.12.1`; see `.nvmrc`), pnpm 10, and Docker.
+Requirements: Go 1.27 (see `go.mod`), Node.js (`^22.23.4`, `^24.22.1`, or `>=26.15.0`; see `.nvmrc`) and pnpm 10 for the web UI and test tooling, and Docker.
 
 ```bash
 cp .env.example .env
 docker compose up -d postgres mailpit
 pnpm install
-pnpm db:migrate
-pnpm db:seed
-pnpm dev
+pnpm db:migrate   # go run ./cmd/dingodocs migrate
+pnpm db:seed      # go run ./cmd/dingodocs seed
+pnpm dev          # Go server on :3000 + Vite on :5173 (proxies /api to Go)
 ```
 
-Open `http://localhost:3000` and sign in with the seeded local account:
+Open `http://localhost:5173` (or `http://localhost:3000` after `pnpm build && pnpm start`) and sign in with the seeded local account:
 
 - Email: `admin@dingodocs.local`
 - Password: `DingoDocs-Demo-2026!`
@@ -95,35 +95,35 @@ The Compose migration service applies PostgreSQL migrations before the applicati
 
 ## Agent workflow
 
-Agents and scanners create draft findings only; humans review and publish. See [Agent workflows](docs/agent-workflows.md) for the scanner → draft → review → publish path, MCP tool catalogue (including `list_timeline`), and CI severity gates via `pnpm dingodocs gate --file findings.yaml --max-severity high`.
+Agents and scanners create draft findings only; humans review and publish. See [Agent workflows](docs/agent-workflows.md) for the scanner → draft → review → publish path, MCP tool catalogue (including `list_timeline`), and CI severity gates via `dingodocs gate --file findings.yaml --max-severity high` (`pnpm dingodocs gate ...` runs the same CLI through `go run`).
 
 ## Commands
 
 ```text
-pnpm dev                  Start the development server
-pnpm build                Create a production build
-pnpm lint                 Run ESLint
-pnpm format               Check Prettier formatting
-pnpm format:write         Apply Prettier formatting
-pnpm typecheck            Run strict TypeScript checks
-pnpm test                 Run unit and configured integration tests
-pnpm test:e2e             Run Chromium desktop and mobile Playwright tests
+pnpm dev                  Go server (:3000) + Vite dev server (:5173, proxies /api to Go)
+pnpm build                Build the SPA and bin/dingodocs with the SPA embedded
+pnpm start                Run bin/dingodocs serve
+pnpm lint                 go vet + web typecheck
+pnpm format               Check Prettier and gofmt formatting
+pnpm format:write         Apply Prettier and gofmt formatting
+pnpm typecheck            Typecheck the web app and the TypeScript test tooling
+pnpm test                 Go tests, web tests and e2e harness tests (DB tests need TEST_DATABASE_URL)
+pnpm test:e2e             Run Chromium desktop and mobile Playwright tests against the Go server
 pnpm test:e2e:lightpanda  Run the Lightpanda-compatible Playwright suite
 pnpm test:e2e:army        Run Tester Army browser coverage (requires loopback *_e2e DB)
-pnpm mcp                  Start the DingoDocs MCP server over stdio
-pnpm dingodocs            Findings YAML export/import and severity gate CLI
-pnpm db:generate          Generate a Drizzle migration
-pnpm db:migrate           Apply migrations
-pnpm db:push              Push schema directly to a local database
-pnpm db:seed              Load local demonstration data
-pnpm db:studio            Open Drizzle Studio
+pnpm mcp                  Start the DingoDocs MCP server over stdio (dingodocs mcp)
+pnpm dingodocs            Findings YAML export/import and severity gate CLI (dingodocs <command>)
+pnpm db:migrate           Apply migrations (dingodocs migrate; `dingodocs migrate status` lists pending)
+pnpm db:seed              Load local demonstration data (dingodocs seed)
 pnpm docker:up            Start Compose services
 pnpm docker:down          Stop Compose services
 ```
 
+New migrations are SQL files in `internal/db/migrations` with an entry in `meta/_journal.json`.
+
 ## Architecture
 
-Domain schema is split under `src/db/schema`. Protected operations resolve the authenticated user and revalidate active organisation membership on the server. Repositories require a tenant scope and include `organisation_id` in record lookups. UI visibility is never treated as authorisation.
+DingoDocs is a single Go binary (`cmd/dingodocs`) serving the REST API, Better Auth–compatible authentication, background jobs and an embedded React SPA (`web/`). Protected operations resolve the authenticated user and revalidate active organisation membership on the server. Tenant-scoped queries run inside a transaction that sets the PostgreSQL RLS role and organisation. UI visibility is never treated as authorisation.
 
 See [Architecture](docs/architecture.md), [Deployment](docs/deployment.md), [AWS Marketplace](docs/aws-marketplace.md), [Testing](docs/testing.md), [Administrator guide](docs/admin-guide.md), [User guide](docs/user-guide.md), [Client portal guide](docs/client-portal-guide.md), [Backup/restore](docs/backup-restore.md), [Upgrade](docs/upgrade.md), [Threat model](docs/threat-model.md), [Data flow](docs/data-flow.md), [Security model](docs/security.md), [API](docs/api.md), and [Integration operations](docs/integrations.md).
 

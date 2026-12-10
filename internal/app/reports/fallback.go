@@ -22,10 +22,8 @@ import (
 	"dingodocs/internal/storage"
 )
 
-// TODO(integrations-ops): everything in this file is a stop-gap used only
-// while d.Storage / the Jobs port are nil on the parallel reports branch.
-// Once integrations-ops provides them, the real implementations are used
-// and these paths are dead code (the integrator may delete the file).
+// Everything in this file is used only when d.Storage / the Jobs port are
+// nil (package tests); the server always has both from integrationsops.
 
 var storageKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9/_.-]+$`)
 

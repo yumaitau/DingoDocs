@@ -191,7 +191,12 @@ export type RunbookTemplate = {
   assessmentTypes: string[];
   version: number;
   status: string;
-  steps: Array<{ id: string; position: number; title: string; procedure: string }>;
+  steps: Array<{
+    id: string;
+    position: number;
+    title: string;
+    procedure: string;
+  }>;
 };
 
 export type LinkOption = { id: string; label: string; title?: string };

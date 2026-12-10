@@ -85,8 +85,8 @@ func (s *EvidenceService) provider() (storage.Provider, error) {
 	if s.d.Storage != nil {
 		return s.d.Storage, nil
 	}
-	// TODO(integrations-ops): d.Storage is installed by integrationsops.Provide;
-	// until then only the local provider works (same key layout and root).
+	// d.Storage is installed by integrationsops.Provide in the server; this
+	// local fallback serves package tests (same key layout and root).
 	if s.d.Config.GetDefault("STORAGE_PROVIDER", "local") == "local" {
 		return LocalStorage{Root: s.d.Config.GetDefault("LOCAL_STORAGE_ROOT", "./storage/data")}, nil
 	}

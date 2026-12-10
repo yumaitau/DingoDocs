@@ -50,13 +50,16 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
   const [pending, startTransition] = useTransition();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
   );
   const grouped = useMemo(() => {
     const map = Object.fromEntries(
       columns.map((status) => [status, [] as BoardTask[]]),
     ) as Record<BoardStatus, BoardTask[]>;
-    for (const task of tasks) if (isBoardStatus(task.status)) map[task.status].push(task);
+    for (const task of tasks)
+      if (isBoardStatus(task.status)) map[task.status].push(task);
     return map;
   }, [tasks]);
   const activeTask = tasks.find((task) => task.id === activeId) ?? null;
@@ -82,7 +85,9 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
         await updateTaskStatus(taskId, nextStatus);
         await client.invalidateQueries({ queryKey: ["engagements"] });
       } catch {
-        setError("Could not update task status. You may lack permission for this task.");
+        setError(
+          "Could not update task status. You may lack permission for this task.",
+        );
       }
     });
   }
@@ -113,12 +118,20 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
           <BoardColumn key={status} status={status} tasks={grouped[status]} />
         ))}
       </div>
-      <DragOverlay>{activeTask ? <TaskCard task={activeTask} dragging /> : null}</DragOverlay>
+      <DragOverlay>
+        {activeTask ? <TaskCard task={activeTask} dragging /> : null}
+      </DragOverlay>
     </DndContext>
   );
 }
 
-function BoardColumn({ status, tasks }: { status: BoardStatus; tasks: BoardTask[] }) {
+function BoardColumn({
+  status,
+  tasks,
+}: {
+  status: BoardStatus;
+  tasks: BoardTask[];
+}) {
   const { setNodeRef, isOver } = useDroppable({ id: `column:${status}` });
   return (
     <section
@@ -130,9 +143,14 @@ function BoardColumn({ status, tasks }: { status: BoardStatus; tasks: BoardTask[
     >
       <header className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">{titleCase(status)}</h2>
-        <span className="text-xs tabular-nums text-slate-500">{tasks.length}</span>
+        <span className="text-xs tabular-nums text-slate-500">
+          {tasks.length}
+        </span>
       </header>
-      <SortableContext items={tasks.map((task) => task.id)} strategy={verticalListSortingStrategy}>
+      <SortableContext
+        items={tasks.map((task) => task.id)}
+        strategy={verticalListSortingStrategy}
+      >
         <ul className="space-y-2">
           {tasks.map((task) => (
             <li key={task.id}>
@@ -146,10 +164,18 @@ function BoardColumn({ status, tasks }: { status: BoardStatus; tasks: BoardTask[
 }
 
 function SortableTask({ task }: { task: BoardTask }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: task.id });
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: task.id });
   const style = {
-    transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
+    transform: transform
+      ? `translate3d(${transform.x}px, ${transform.y}px, 0)`
+      : undefined,
     transition,
   };
   return (
@@ -173,7 +199,13 @@ function priorityTone(priority: string) {
       : ("neutral" as const);
 }
 
-function TaskCard({ task, dragging = false }: { task: BoardTask; dragging?: boolean }) {
+function TaskCard({
+  task,
+  dragging = false,
+}: {
+  task: BoardTask;
+  dragging?: boolean;
+}) {
   return (
     <article
       className={cn(
@@ -186,7 +218,9 @@ function TaskCard({ task, dragging = false }: { task: BoardTask; dragging?: bool
         {task.description ?? "No description"}
       </p>
       <div className="mt-3 flex items-center justify-between gap-2">
-        <StatusPill tone={priorityTone(task.priority)}>{task.priority}</StatusPill>
+        <StatusPill tone={priorityTone(task.priority)}>
+          {task.priority}
+        </StatusPill>
         <span className="text-[11px] text-slate-500">{task.dueLabel}</span>
       </div>
     </article>
@@ -248,5 +282,7 @@ export function TaskStatusSelect({
 }
 
 export function titleCase(value: string) {
-  return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return value
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }

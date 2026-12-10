@@ -4,13 +4,13 @@ This guide provides complete, production-ready deployment procedures for hosting
 
 ## Document control
 
-| Item | Value |
-|---|---|
-| Version | 1.0 |
-| Date | 10-12-2026 |
-| Owner | DingoDocs on-premises platform administrator |
+| Item       | Value                                                                                                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Version    | 1.0                                                                                                                                                                                                |
+| Date       | 10-12-2026                                                                                                                                                                                         |
+| Owner      | DingoDocs on-premises platform administrator                                                                                                                                                       |
 | Applies to | `deploy/on-prem/rhel-podman/`, `deploy/on-prem/vmware-tanzu/`, `deploy/on-prem/docker-compose/`, `charts/dingodocs/values-onprem-tanzu.yaml`, `charts/dingodocs/values-onprem-rhel-openshift.yaml` |
-| Review | Every 12 months, or after any RHEL, Podman, Tanzu, Harbor, or DingoDocs schema upgrade |
+| Review     | Every 12 months, or after any RHEL, Podman, Tanzu, Harbor, or DingoDocs schema upgrade                                                                                                             |
 
 ## Contents
 
@@ -36,15 +36,15 @@ DingoDocs is designed from the ground up for sovereign and disconnected security
 - **Zero external SaaS dependencies:** No Redis, no external telemetry (`NEXT_TELEMETRY_DISABLED=1`), no license phone-home, and optional fully local AI via Ollama.
 - **Hardened container contract:** Every deployment runs non-root (`UID 1001`, or arbitrary namespace UID on OpenShift `restricted-v2`), drops all Linux capabilities (`ALL`), mounts a read-only root filesystem with `tmpfs` for `/tmp` and `/app/.next/cache`, and enforces PostgreSQL Row-Level Security (`dingodocs_tenant`).
 
-| Capability | RHEL 9/10 Rootless Podman | VMware Tanzu (TKG / vSphere) | Red Hat OpenShift (OCP) | Single-Host Docker Compose |
-|---|---|---|---|---|
-| **Orchestration** | `systemd --user` Quadlets | Kubernetes + Helm 3 | OpenShift + Helm 3 | Docker Compose v2 |
-| **Root daemon required?** | **No** (100% rootless user) | No (PSS `restricted`) | No (`restricted-v2` SCC) | Docker Engine daemon |
-| **Mandatory Access Control** | SELinux `Enforcing` (`:Z` labels) | PodSecurityStandard `restricted` + Antrea `NetworkPolicy` | SELinux + `restricted-v2` SCC | AppArmor / SELinux + `cap_drop: ALL` |
-| **Secrets store** | `podman secret` (zero `.env` secrets) | K8s Secret / HashiCorp Vault ESO | OpenShift Secret / Vault ESO | `chmod 600 .env` |
-| **TLS Edge** | Caddy / HAProxy / NGINX | Project Contour `HTTPProxy` + cert-manager | OpenShift `Route` (Edge TLS) | Caddy automatic or PKI TLS |
-| **Object Storage** | Bundled Chainguard MinIO or Enterprise S3 | Enterprise S3 (MinIO / Ceph / NetApp) or vSphere File RWX PVC | Ceph RGW / NooBaa / MinIO | Bundled Chainguard MinIO |
-| **Horizontal HA** | Active/Passive host + external HA PG | Multi-ESXi HPA (`2–4+` pods) + PDB | Multi-node HPA (`2–4+` pods) + PDB | Single host |
+| Capability                   | RHEL 9/10 Rootless Podman                 | VMware Tanzu (TKG / vSphere)                                  | Red Hat OpenShift (OCP)            | Single-Host Docker Compose           |
+| ---------------------------- | ----------------------------------------- | ------------------------------------------------------------- | ---------------------------------- | ------------------------------------ |
+| **Orchestration**            | `systemd --user` Quadlets                 | Kubernetes + Helm 3                                           | OpenShift + Helm 3                 | Docker Compose v2                    |
+| **Root daemon required?**    | **No** (100% rootless user)               | No (PSS `restricted`)                                         | No (`restricted-v2` SCC)           | Docker Engine daemon                 |
+| **Mandatory Access Control** | SELinux `Enforcing` (`:Z` labels)         | PodSecurityStandard `restricted` + Antrea `NetworkPolicy`     | SELinux + `restricted-v2` SCC      | AppArmor / SELinux + `cap_drop: ALL` |
+| **Secrets store**            | `podman secret` (zero `.env` secrets)     | K8s Secret / HashiCorp Vault ESO                              | OpenShift Secret / Vault ESO       | `chmod 600 .env`                     |
+| **TLS Edge**                 | Caddy / HAProxy / NGINX                   | Project Contour `HTTPProxy` + cert-manager                    | OpenShift `Route` (Edge TLS)       | Caddy automatic or PKI TLS           |
+| **Object Storage**           | Bundled Chainguard MinIO or Enterprise S3 | Enterprise S3 (MinIO / Ceph / NetApp) or vSphere File RWX PVC | Ceph RGW / NooBaa / MinIO          | Bundled Chainguard MinIO             |
+| **Horizontal HA**            | Active/Passive host + external HA PG      | Multi-ESXi HPA (`2–4+` pods) + PDB                            | Multi-node HPA (`2–4+` pods) + PDB | Single host                          |
 
 ---
 
@@ -184,15 +184,15 @@ systemctl --user restart dingodocs-app.service dingodocs-caddy.service
 
 ### 3.4 Quadlet unit inventory
 
-| Quadlet file | Generated systemd unit | Purpose & hardening |
-|---|---|---|
-| `dingodocs.network` | `dingodocs-network.service` | Isolated `10.89.40.0/24` bridge network with container DNS |
-| `dingodocs-postgres.container` | `dingodocs-postgres.service` | PostgreSQL 16, `:Z` SELinux label, `podman secret` password, zero host ports |
-| `dingodocs-minio.container` | `dingodocs-minio.service` | Patched Chainguard MinIO pinned digest, `:Z` SELinux label, zero host ports |
-| `dingodocs-migrate.container` | `dingodocs-migrate.service` | `Type=oneshot`, `ReadOnly=true`, runs `dingodocs migrate` after Postgres |
-| `dingodocs-app.container` | `dingodocs-app.service` | `ReadOnly=true`, `DropCapability=ALL`, `tmpfs`, corporate CA mount, bound `127.0.0.1:3000` |
-| `dingodocs-caddy.container` | `dingodocs-caddy.service` | TLS 1.2/1.3 reverse proxy, 110 MiB body limit, 180s timeout, HSTS |
-| `dingodocs-ollama.container` | `dingodocs-ollama.service` | Optional air-gapped local AI (`OLLAMA_BASE_URL=http://dingodocs-ollama:11434`) |
+| Quadlet file                   | Generated systemd unit       | Purpose & hardening                                                                        |
+| ------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------ |
+| `dingodocs.network`            | `dingodocs-network.service`  | Isolated `10.89.40.0/24` bridge network with container DNS                                 |
+| `dingodocs-postgres.container` | `dingodocs-postgres.service` | PostgreSQL 16, `:Z` SELinux label, `podman secret` password, zero host ports               |
+| `dingodocs-minio.container`    | `dingodocs-minio.service`    | Patched Chainguard MinIO pinned digest, `:Z` SELinux label, zero host ports                |
+| `dingodocs-migrate.container`  | `dingodocs-migrate.service`  | `Type=oneshot`, `ReadOnly=true`, runs `dingodocs migrate` after Postgres                   |
+| `dingodocs-app.container`      | `dingodocs-app.service`      | `ReadOnly=true`, `DropCapability=ALL`, `tmpfs`, corporate CA mount, bound `127.0.0.1:3000` |
+| `dingodocs-caddy.container`    | `dingodocs-caddy.service`    | TLS 1.2/1.3 reverse proxy, 110 MiB body limit, 180s timeout, HSTS                          |
+| `dingodocs-ollama.container`   | `dingodocs-ollama.service`   | Optional air-gapped local AI (`OLLAMA_BASE_URL=http://dingodocs-ollama:11434`)             |
 
 ---
 
@@ -223,8 +223,8 @@ kubectl -n dingodocs create secret docker-registry harbor-pull-secret \
 - **Database (Recommended: VMware Tanzu for Postgres or external HA Patroni PostgreSQL 16):**
   Provision a TLS-enabled PostgreSQL 16 database `dingodocs` backed by an encrypted vSphere CSI `StorageClass` (`vsphere-block-encrypted`). Run the non-superuser + `dingodocs_tenant` RLS DBA SQL script (identical to Azure Guide Section 6) so tenant RLS is active from day one.
 - **Object Storage:**
-  - *Option 1 (Recommended for HA):* On-premises S3-compatible store (MinIO operator, Ceph RGW, NetApp StorageGRID, or Dell ECS) with bucket `dingodocs-evidence`, versioning enabled, and TLS signed by your corporate CA.
-  - *Option 2 (vSphere File Service RWX):* Set `env.STORAGE_PROVIDER=local` and `persistence.enabled=true` with `persistence.storageClassName=vsphere-file-rwx` and `accessModes: [ReadWriteMany]` in your values override.
+  - _Option 1 (Recommended for HA):_ On-premises S3-compatible store (MinIO operator, Ceph RGW, NetApp StorageGRID, or Dell ECS) with bucket `dingodocs-evidence`, versioning enabled, and TLS signed by your corporate CA.
+  - _Option 2 (vSphere File Service RWX):_ Set `env.STORAGE_PROVIDER=local` and `persistence.enabled=true` with `persistence.storageClassName=vsphere-file-rwx` and `accessModes: [ReadWriteMany]` in your values override.
 
 ### 4.3 Step 3 — Create runtime secrets and TLS certificate
 
@@ -347,11 +347,11 @@ All three optional productivity and security sidecars run 100% inside your priva
 
 ## 9. Corporate SSO (Keycloak, Red Hat SSO, ADFS, Entra ID, SAML 2.0)
 
-| Provider | Environment variables / UI | Callback URL (Better Auth 1.7) |
-|---|---|---|
-| **Keycloak / Red Hat SSO / ADFS (OIDC)** | `OIDC_PROVIDER_ID=corp-sso`, `OIDC_PROVIDER_LABEL="Corporate SSO"`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_DISCOVERY_URL=https://sso.corp.internal/.../.well-known/openid-configuration` | `https://<FQDN>/api/auth/callback/corp-sso` |
-| **Hybrid Microsoft Entra ID (OIDC)** | `ENTRA_TENANT_ID=<guid>`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` | `https://<FQDN>/api/auth/callback/microsoft-entra-id` |
-| **Per-Organisation SAML 2.0** | Configured per org in **Settings → Security & SSO** (zero container restarts) | ACS: `https://<FQDN>/api/auth/saml2/callback/<org-slug>` |
+| Provider                                 | Environment variables / UI                                                                                                                                                                      | Callback URL (Better Auth 1.7)                           |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| **Keycloak / Red Hat SSO / ADFS (OIDC)** | `OIDC_PROVIDER_ID=corp-sso`, `OIDC_PROVIDER_LABEL="Corporate SSO"`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_DISCOVERY_URL=https://sso.corp.internal/.../.well-known/openid-configuration` | `https://<FQDN>/api/auth/callback/corp-sso`              |
+| **Hybrid Microsoft Entra ID (OIDC)**     | `ENTRA_TENANT_ID=<guid>`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`                                                                                                                              | `https://<FQDN>/api/auth/callback/microsoft-entra-id`    |
+| **Per-Organisation SAML 2.0**            | Configured per org in **Settings → Security & SSO** (zero container restarts)                                                                                                                   | ACS: `https://<FQDN>/api/auth/saml2/callback/<org-slug>` |
 
 Once SSO is verified for at least two platform administrators, set `SIGN_UP_MODE=closed` (for SSO/SCIM-only provisioning) or `SIGN_UP_MODE=invite`.
 
@@ -395,9 +395,11 @@ Coordinate **pgBackRest** (continuous PostgreSQL WAL archiving to an off-site S3
 ## 11. Post-deployment verification checks
 
 - **RHEL 9/10 Rootless Podman:**
+
   ```bash
   ./deploy/on-prem/rhel-podman/verify-rhel.sh
   ```
+
   Confirms SELinux `Enforcing`, all four Quadlet units `active`, `/api/health` HTTP 200, `/api/ready` `status=ready`, PostgreSQL `pg_has_role(current_user, 'dingodocs_tenant', 'SET') = t`, and zero public listeners on ports `5432`/`9000`/`9001`.
 
 - **VMware Tanzu:**
@@ -410,13 +412,13 @@ Coordinate **pgBackRest** (continuous PostgreSQL WAL archiving to an off-site S3
 
 ## 12. Troubleshooting matrix
 
-| Symptom | Platform | Likely root cause | Resolution |
-|---|---|---|---|
-| `Permission denied` on PostgreSQL or MinIO container startup | RHEL Podman | SELinux blocked access to host bind mount (missing `:Z` label) | Ensure volume lines end with `:Z` (private) or `:ro,z` (shared read-only CA); never set `SELinux=permissive` |
-| `Failed to connect to bus: No such file or directory` when running `systemctl --user` | RHEL Podman | Switched user via `su - dingodocs` without PAM/systemd session | Log in directly via SSH (`ssh dingodocs@host`) or `sudo machinectl shell dingodocs@` and confirm `loginctl enable-linger dingodocs` |
-| Pod rejected with `violates PodSecurity "restricted:latest"` | VMware Tanzu / OpenShift | Custom values override set `runAsUser: 0` or omitted `drop: [ALL]` (or pinned UID on OpenShift) | Use `values-onprem-tanzu.yaml` (or `values-onprem-rhel-openshift.yaml` on OCP which leaves UID unassigned) |
-| `UNABLE_TO_VERIFY_LEAF_SIGNATURE` or Go `x509: certificate signed by unknown authority` | RHEL / Tanzu / OCP | Corporate internal CA not trusted by Node.js or Go worker | Mount full corporate root+intermediate PEM and set **both** `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE` |
-| Contour `HTTPProxy` shows `status: invalid` | VMware Tanzu | Missing `dingodocs-tls` secret or mismatched service name (`dingodocs-web`) | Check `kubectl -n dingodocs describe httpproxy dingodocs`; verify cert-manager `Certificate` is `Ready` and service matches `kubectl get svc -n dingodocs` |
-| Air-gapped SMTP relay fails with `STARTTLS required` | RHEL / Tanzu | Internal port-25 Postfix relay does not advertise STARTTLS | Set `SMTP_SECURE=false` and `SMTP_REQUIRE_TLS=false` only for trusted private-VLAN relays |
-| Evidence upload fails with `NoSuchBucket` | RHEL / Compose / Tanzu | `dingodocs-evidence` bucket not created in MinIO/S3 yet | Create bucket with `mc mb` / S3 CLI and enable versioning before first upload |
-| `ImagePullBackOff` in air-gapped cluster | Tanzu / OCP | Image tag not mirrored to Harbor/Quay or `harbor-pull-secret` missing | Run `airgap-bundle.sh import`, confirm digest in Harbor, and verify `imagePullSecrets` |
+| Symptom                                                                                 | Platform                 | Likely root cause                                                                               | Resolution                                                                                                                                                 |
+| --------------------------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Permission denied` on PostgreSQL or MinIO container startup                            | RHEL Podman              | SELinux blocked access to host bind mount (missing `:Z` label)                                  | Ensure volume lines end with `:Z` (private) or `:ro,z` (shared read-only CA); never set `SELinux=permissive`                                               |
+| `Failed to connect to bus: No such file or directory` when running `systemctl --user`   | RHEL Podman              | Switched user via `su - dingodocs` without PAM/systemd session                                  | Log in directly via SSH (`ssh dingodocs@host`) or `sudo machinectl shell dingodocs@` and confirm `loginctl enable-linger dingodocs`                        |
+| Pod rejected with `violates PodSecurity "restricted:latest"`                            | VMware Tanzu / OpenShift | Custom values override set `runAsUser: 0` or omitted `drop: [ALL]` (or pinned UID on OpenShift) | Use `values-onprem-tanzu.yaml` (or `values-onprem-rhel-openshift.yaml` on OCP which leaves UID unassigned)                                                 |
+| `UNABLE_TO_VERIFY_LEAF_SIGNATURE` or Go `x509: certificate signed by unknown authority` | RHEL / Tanzu / OCP       | Corporate internal CA not trusted by Node.js or Go worker                                       | Mount full corporate root+intermediate PEM and set **both** `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`                                                      |
+| Contour `HTTPProxy` shows `status: invalid`                                             | VMware Tanzu             | Missing `dingodocs-tls` secret or mismatched service name (`dingodocs-web`)                     | Check `kubectl -n dingodocs describe httpproxy dingodocs`; verify cert-manager `Certificate` is `Ready` and service matches `kubectl get svc -n dingodocs` |
+| Air-gapped SMTP relay fails with `STARTTLS required`                                    | RHEL / Tanzu             | Internal port-25 Postfix relay does not advertise STARTTLS                                      | Set `SMTP_SECURE=false` and `SMTP_REQUIRE_TLS=false` only for trusted private-VLAN relays                                                                  |
+| Evidence upload fails with `NoSuchBucket`                                               | RHEL / Compose / Tanzu   | `dingodocs-evidence` bucket not created in MinIO/S3 yet                                         | Create bucket with `mc mb` / S3 CLI and enable versioning before first upload                                                                              |
+| `ImagePullBackOff` in air-gapped cluster                                                | Tanzu / OCP              | Image tag not mirrored to Harbor/Quay or `harbor-pull-secret` missing                           | Run `airgap-bundle.sh import`, confirm digest in Harbor, and verify `imagePullSecrets`                                                                     |

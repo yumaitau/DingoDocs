@@ -6,8 +6,10 @@ here is wrong or missing, record it in your domain's
 directory. Do not edit foundation-owned files (listed in §2) on a domain
 branch. Merge conflicts in shared files are what this contract prevents.
 
-Reference implementation: the Next.js app under `src/`. It stays in the
-repository until the rewrite is complete. Read it, don't delete it.
+Reference implementation: the Next.js app formerly under `src/`. The
+integration removed it from the tree; read it from git history (the
+`main` branch, or any commit before the integration merge) when checking
+parity.
 
 ---
 

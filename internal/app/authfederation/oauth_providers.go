@@ -76,8 +76,8 @@ var reservedAuthParams = map[string]bool{"state": true, "client_id": true, "redi
 
 type authURLInput struct {
 	endpoint, clientID, state, codeVerifier, redirectURI, loginHint, nonce, prompt, accessType, hd string
-	scopes                                                                                        []string
-	additional                                                                                    []kv
+	scopes                                                                                         []string
+	additional                                                                                     []kv
 }
 
 type kv struct{ k, v string }

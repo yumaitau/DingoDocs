@@ -104,7 +104,9 @@ export function ActionForm({
       if (result.redirect) navigate(result.redirect);
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "The action could not be completed",
+        err instanceof ApiError
+          ? err.message
+          : "The action could not be completed",
       );
     }
   }

@@ -22,7 +22,8 @@ export function OnboardingPage() {
     queryFn: () =>
       api<{ redirect: string | null }>("/api/app/authcore/onboarding"),
   });
-  if (state.data?.redirect) return <Navigate to={state.data.redirect} replace />;
+  if (state.data?.redirect)
+    return <Navigate to={state.data.redirect} replace />;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

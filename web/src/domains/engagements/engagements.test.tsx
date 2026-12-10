@@ -30,7 +30,10 @@ describe("schedule month navigation", () => {
 
   it("builds Monday-first week grids and weekly capacity", () => {
     const month = parseMonth("2026-01")!;
-    const days = eachDay(startOfWeek(startOfMonth(month)), endOfWeek(endOfMonth(month)));
+    const days = eachDay(
+      startOfWeek(startOfMonth(month)),
+      endOfWeek(endOfMonth(month)),
+    );
     expect(days[0]!.toISOString().slice(0, 10)).toBe("2025-12-29");
     expect(days.length % 7).toBe(0);
     const capacity = capacityWeeks(days, [
@@ -43,7 +46,9 @@ describe("schedule month navigation", () => {
   });
 
   it("serialises saved view filters to a query string", () => {
-    expect(toQuery({ view: "board", empty: "", none: null })).toBe("view=board");
+    expect(toQuery({ view: "board", empty: "", none: null })).toBe(
+      "view=board",
+    );
   });
 });
 
@@ -57,8 +62,20 @@ describe("engagement workspace", () => {
 
   it("orders ATT&CK techniques by first occurrence", () => {
     const groups = groupByTechnique([
-      { id: "b", phase: "b", description: "", occurredAt: "2026-01-02T00:00:00Z", attackMappings: ["T1190", "T1059"] },
-      { id: "a", phase: "a", description: "", occurredAt: "2026-01-01T00:00:00Z", attackMappings: ["T1059"] },
+      {
+        id: "b",
+        phase: "b",
+        description: "",
+        occurredAt: "2026-01-02T00:00:00Z",
+        attackMappings: ["T1190", "T1059"],
+      },
+      {
+        id: "a",
+        phase: "a",
+        description: "",
+        occurredAt: "2026-01-01T00:00:00Z",
+        attackMappings: ["T1059"],
+      },
     ]);
     expect(groups.map((g) => g.techniqueId)).toEqual(["T1059", "T1190"]);
     expect(groups[0]!.entries.map((e) => e.id)).toEqual(["a", "b"]);
@@ -66,15 +83,25 @@ describe("engagement workspace", () => {
 
   it("renders the empty attack chain message and the chain image", () => {
     const { rerender } = render(<AttackChain timeline={[]} />);
-    expect(screen.getByText(/No ATT&CK mappings on timeline events yet/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/No ATT&CK mappings on timeline events yet/),
+    ).toBeInTheDocument();
     rerender(
       <AttackChain
         timeline={[
-          { id: "a", phase: "Recon", description: "d", occurredAt: "2026-01-01T00:00:00Z", attackMappings: ["T1190"] },
+          {
+            id: "a",
+            phase: "Recon",
+            description: "d",
+            occurredAt: "2026-01-01T00:00:00Z",
+            attackMappings: ["T1190"],
+          },
         ]}
       />,
     );
-    expect(screen.getByRole("img", { name: "Attack chain by ATT&CK technique" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "Attack chain by ATT&CK technique" }),
+    ).toBeInTheDocument();
   });
 
   it("title-cases board column headings", () => {

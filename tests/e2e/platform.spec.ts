@@ -133,10 +133,13 @@ test("user time zone preference persists", async ({ page }, testInfo) => {
   const timeZone = page.getByLabel("Display time zone");
   const save = async (value: string) => {
     await timeZone.selectOption(value);
+    // The Next server action posted to the page URL; the SPA posts the same
+    // form to its JSON action endpoint (docs/rewrite/ARCHITECTURE.md §8).
     const response = page.waitForResponse(
       (candidate) =>
         candidate.request().method() === "POST" &&
-        new URL(candidate.url()).pathname === "/account/preferences",
+        new URL(candidate.url()).pathname ===
+          "/api/app/platform/update-time-zone",
     );
     await page.getByRole("button", { name: "Save time zone" }).click();
     expect((await response).ok()).toBe(true);

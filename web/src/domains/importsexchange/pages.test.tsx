@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ImportPreviewPage from "./import-preview-page";
@@ -44,7 +50,9 @@ describe("imports page", () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/app/importsexchange/imports")
         return json({
-          engagements: [{ id: engagementId, name: "Northstar", reference: "NS-1" }],
+          engagements: [
+            { id: engagementId, name: "Northstar", reference: "NS-1" },
+          ],
           adapters: ["nmap", "json"],
           canExport: true,
         });
@@ -58,7 +66,15 @@ describe("imports page", () => {
       }
       if (url === `/api/app/importsexchange/imports/${runId}`)
         return json({
-          run: { id: runId, adapter: "json", sourceFilename: "f.json", sourceSha256: "abc", status: "previewed", engagementId, summary: { total: 0, new: 0, duplicate: 0, selected: 0 } },
+          run: {
+            id: runId,
+            adapter: "json",
+            sourceFilename: "f.json",
+            sourceSha256: "abc",
+            status: "previewed",
+            engagementId,
+            summary: { total: 0, new: 0, duplicate: 0, selected: 0 },
+          },
           items: [],
         });
       throw new Error(`unexpected ${url}`);
@@ -73,7 +89,9 @@ describe("imports page", () => {
       screen.getByRole("button", { name: "Download migration export" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Download data export" }).closest("form"),
+      screen
+        .getByRole("button", { name: "Download data export" })
+        .closest("form"),
     ).toHaveAttribute("action", "/api/exports/organisation?mode=data");
     expect(
       screen.getByRole("heading", { name: "Organisation import" }),
@@ -92,7 +110,9 @@ describe("imports page", () => {
       target: { files: [file] },
     });
     fireEvent.submit(
-      screen.getByRole("button", { name: "Validate and preview" }).closest("form")!,
+      screen
+        .getByRole("button", { name: "Validate and preview" })
+        .closest("form")!,
     );
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/imports/${runId}`),
@@ -107,7 +127,9 @@ describe("imports page", () => {
       vi.fn(async (url: string, init?: RequestInit) => {
         if (url === "/api/app/importsexchange/imports")
           return json({
-            engagements: [{ id: engagementId, name: "Northstar", reference: "NS-1" }],
+            engagements: [
+              { id: engagementId, name: "Northstar", reference: "NS-1" },
+            ],
             adapters: ["json"],
             canExport: false,
           });
@@ -116,14 +138,28 @@ describe("imports page", () => {
           if (fail) {
             fail = false;
             return json(
-              { error: { code: "action_failed", message: "JSON record 1 has no title" }, requestId: "r" },
+              {
+                error: {
+                  code: "action_failed",
+                  message: "JSON record 1 has no title",
+                },
+                requestId: "r",
+              },
               422,
             );
           }
           return json({ ok: true, redirect: `/imports/${runId}` });
         }
         return json({
-          run: { id: runId, adapter: "json", sourceFilename: "f.json", sourceSha256: "abc", status: "previewed", engagementId, summary: { total: 0, new: 0, duplicate: 0, selected: 0 } },
+          run: {
+            id: runId,
+            adapter: "json",
+            sourceFilename: "f.json",
+            sourceSha256: "abc",
+            status: "previewed",
+            engagementId,
+            summary: { total: 0, new: 0, duplicate: 0, selected: 0 },
+          },
           items: [],
         });
       }),
@@ -131,21 +167,30 @@ describe("imports page", () => {
     const router = renderAt("/imports");
     await screen.findByRole("heading", { name: "Imports and exports" });
     const hidden = () =>
-      (document.querySelector('input[name="attemptId"]') as HTMLInputElement).value;
+      (document.querySelector('input[name="attemptId"]') as HTMLInputElement)
+        .value;
     const before = hidden();
     fireEvent.change(screen.getByLabelText("Engagement"), {
       target: { value: engagementId },
     });
     fireEvent.change(screen.getByLabelText("Scanner file"), {
-      target: { files: [new File(["{}"], "f.json", { type: "application/json" })] },
+      target: {
+        files: [new File(["{}"], "f.json", { type: "application/json" })],
+      },
     });
-    const form = screen.getByRole("button", { name: "Validate and preview" }).closest("form")!;
+    const form = screen
+      .getByRole("button", { name: "Validate and preview" })
+      .closest("form")!;
     fireEvent.submit(form);
-    expect(await screen.findByRole("alert")).toHaveTextContent("JSON record 1 has no title");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "JSON record 1 has no title",
+    );
     // A failed preview keeps the form, so a retry reuses the same attempt.
     expect(hidden()).toBe(before);
     fireEvent.submit(form);
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/imports/${runId}`));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/imports/${runId}`),
+    );
     expect(attempts).toEqual([before, before]);
     router.navigate("/imports");
     await screen.findByRole("heading", { name: "Imports and exports" });
@@ -185,11 +230,40 @@ describe("import preview page", () => {
           return json({ ok: true });
         }
         return json({
-          run: { id: runId, adapter: "zap", sourceFilename: "zap.json", sourceSha256: "deadbeef", status, engagementId, summary: { total: 3, new: 2, duplicate: 1, selected: 2 } },
+          run: {
+            id: runId,
+            adapter: "zap",
+            sourceFilename: "zap.json",
+            sourceSha256: "deadbeef",
+            status,
+            engagementId,
+            summary: { total: 3, new: 2, duplicate: 1, selected: 2 },
+          },
           items: [
-            { id: "i1", title: "Keep", severity: "high", assetIdentifier: "a.test", action: "create", selected: true },
-            { id: "i2", title: "Drop", severity: "low", assetIdentifier: null, action: "create", selected: true },
-            { id: "i3", title: "Dupe", severity: "low", assetIdentifier: "a.test", action: "duplicate", selected: false },
+            {
+              id: "i1",
+              title: "Keep",
+              severity: "high",
+              assetIdentifier: "a.test",
+              action: "create",
+              selected: true,
+            },
+            {
+              id: "i2",
+              title: "Drop",
+              severity: "low",
+              assetIdentifier: null,
+              action: "create",
+              selected: true,
+            },
+            {
+              id: "i3",
+              title: "Dupe",
+              severity: "low",
+              assetIdentifier: "a.test",
+              action: "duplicate",
+              selected: false,
+            },
           ],
         });
       }),
@@ -199,7 +273,9 @@ describe("import preview page", () => {
       await screen.findByRole("heading", { name: "Import preview · ZAP" }),
     ).toBeInTheDocument();
     expect(screen.getByText("zap.json · SHA-256 deadbeef")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "3 records" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "3 records" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("2 new · 1 duplicates")).toBeInTheDocument();
     expect(screen.getByText("No asset · low · create")).toBeInTheDocument();
     expect(screen.getByLabelText("Import Dupe")).toBeDisabled();
@@ -219,7 +295,10 @@ describe("import preview page", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        json({ error: { code: "not_found", message: "x" }, requestId: "r" }, 404),
+        json(
+          { error: { code: "not_found", message: "x" }, requestId: "r" },
+          404,
+        ),
       ),
     );
     renderAt(`/imports/${runId}`);

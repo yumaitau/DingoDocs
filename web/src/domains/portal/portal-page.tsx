@@ -53,11 +53,7 @@ export default function PortalPage() {
           shared with your account.
         </p>
       </div>
-      <form
-        className="flex max-w-xl gap-2"
-        action="/portal"
-        onSubmit={search}
-      >
+      <form className="flex max-w-xl gap-2" action="/portal" onSubmit={search}>
         <label className="sr-only" htmlFor="portal-search">
           Search shared records
         </label>

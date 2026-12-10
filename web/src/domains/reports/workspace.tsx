@@ -43,7 +43,10 @@ export function EngagementReportsSection({
             >
               <div>
                 <h3 className="font-medium">
-                  <Link to={`/reports/${report.id}`} className="hover:underline">
+                  <Link
+                    to={`/reports/${report.id}`}
+                    className="hover:underline"
+                  >
                     {report.title}
                   </Link>
                 </h3>

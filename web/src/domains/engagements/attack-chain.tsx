@@ -13,7 +13,8 @@ export function groupByTechnique(entries: TimelineLike[]): TechniqueGroup[] {
   const order: string[] = [];
   const map = new Map<string, TimelineLike[]>();
   const sorted = [...entries].sort(
-    (a, b) => new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime(),
+    (a, b) =>
+      new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime(),
   );
   for (const entry of sorted) {
     for (const raw of entry.attackMappings ?? []) {
@@ -26,7 +27,10 @@ export function groupByTechnique(entries: TimelineLike[]): TechniqueGroup[] {
       map.get(techniqueId)!.push(entry);
     }
   }
-  return order.map((techniqueId) => ({ techniqueId, entries: map.get(techniqueId) ?? [] }));
+  return order.map((techniqueId) => ({
+    techniqueId,
+    entries: map.get(techniqueId) ?? [],
+  }));
 }
 
 export function AttackChain({ timeline }: { timeline: TimelineLike[] }) {
@@ -34,8 +38,8 @@ export function AttackChain({ timeline }: { timeline: TimelineLike[] }) {
   if (!groups.length) {
     return (
       <div className="rounded-lg border border-dashed bg-[var(--mist)] px-4 py-6 text-center text-sm text-slate-500">
-        No ATT&amp;CK mappings on timeline events yet. Add technique IDs when logging
-        activity to build the attack chain.
+        No ATT&amp;CK mappings on timeline events yet. Add technique IDs when
+        logging activity to build the attack chain.
       </div>
     );
   }
@@ -102,7 +106,8 @@ export function AttackChain({ timeline }: { timeline: TimelineLike[] }) {
                   className="fill-slate-500"
                   fontSize={11}
                 >
-                  {group.entries.length} event{group.entries.length === 1 ? "" : "s"}
+                  {group.entries.length} event
+                  {group.entries.length === 1 ? "" : "s"}
                 </text>
               </g>
             );
@@ -123,7 +128,10 @@ export function AttackChain({ timeline }: { timeline: TimelineLike[] }) {
       </div>
       <ol className="space-y-2 text-sm">
         {groups.map((group, index) => (
-          <li key={group.techniqueId} className="rounded-md border bg-[var(--mist)] px-3 py-2">
+          <li
+            key={group.techniqueId}
+            className="rounded-md border bg-[var(--mist)] px-3 py-2"
+          >
             <div className="font-medium text-slate-800">
               {index + 1}. {group.techniqueId}
             </div>

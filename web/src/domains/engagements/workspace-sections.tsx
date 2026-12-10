@@ -12,8 +12,17 @@ import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { AttackChain } from "./attack-chain";
-import { EngagementAuditSection, EngagementQaSection, EngagementReportsSection } from "./panels";
-import type { EngagementRunbook, LinkOption, RunbookTemplate, Workspace } from "./types";
+import {
+  EngagementAuditSection,
+  EngagementQaSection,
+  EngagementReportsSection,
+} from "./panels";
+import type {
+  EngagementRunbook,
+  LinkOption,
+  RunbookTemplate,
+  Workspace,
+} from "./types";
 import {
   ActionDetails,
   ActionForm,
@@ -38,14 +47,28 @@ function lazySection(
   name: string,
 ) {
   return lazy(() =>
-    load().then((m) => ({ default: m[name] as ComponentType<WorkspaceSectionProps> })),
+    load().then((m) => ({
+      default: m[name] as ComponentType<WorkspaceSectionProps>,
+    })),
   );
 }
 
-const FindingsSection = lazySection(() => import("@/domains/findings/workspace"), "FindingsSection");
-const EvidenceSection = lazySection(() => import("@/domains/findings/workspace"), "EvidenceSection");
-const RetestingSection = lazySection(() => import("@/domains/portal/workspace"), "RetestingSection");
-const ClientPortalSection = lazySection(() => import("@/domains/portal/workspace"), "ClientPortalSection");
+const FindingsSection = lazySection(
+  () => import("@/domains/findings/workspace"),
+  "FindingsSection",
+);
+const EvidenceSection = lazySection(
+  () => import("@/domains/findings/workspace"),
+  "EvidenceSection",
+);
+const RetestingSection = lazySection(
+  () => import("@/domains/portal/workspace"),
+  "RetestingSection",
+);
+const ClientPortalSection = lazySection(
+  () => import("@/domains/portal/workspace"),
+  "ClientPortalSection",
+);
 
 export const external: Record<string, ComponentType<WorkspaceSectionProps>> = {
   Findings: FindingsSection,
@@ -92,7 +115,8 @@ export function EngagementWorkspaceSection({
         <External {...props} />
       </Suspense>
     );
-  if (!managedSections.has(title)) return <UnimplementedSection title={title} />;
+  if (!managedSections.has(title))
+    return <UnimplementedSection title={title} />;
   return <ManagedSection title={title} {...props} />;
 }
 
@@ -102,10 +126,17 @@ function ManagedSection({
   userId,
   timeZone,
 }: WorkspaceSectionProps & { title: string }) {
-  const data = usePageData<Workspace>(`${P}/engagements/${engagementId}/workspace`);
+  const data = usePageData<Workspace>(
+    `${P}/engagements/${engagementId}/workspace`,
+  );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
-  const props: SectionProps = { workspace: data.data, engagementId, userId, timeZone };
+  const props: SectionProps = {
+    workspace: data.data,
+    engagementId,
+    userId,
+    timeZone,
+  };
   switch (title) {
     case "Scope":
       return <ScopeSection {...props} />;
@@ -147,11 +178,17 @@ function stepTone(status: string) {
 type MethodologyData = {
   runbooks: EngagementRunbook[];
   templates: RunbookTemplate[];
-  links: { findings: LinkOption[]; evidence: LinkOption[]; tasks: LinkOption[] };
+  links: {
+    findings: LinkOption[];
+    evidence: LinkOption[];
+    tasks: LinkOption[];
+  };
 };
 
 function MethodologySection({ engagementId }: SectionProps) {
-  const data = usePageData<MethodologyData>(`${P}/engagements/${engagementId}/methodology`);
+  const data = usePageData<MethodologyData>(
+    `${P}/engagements/${engagementId}/methodology`,
+  );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { runbooks, templates, links } = data.data;
@@ -173,7 +210,8 @@ function MethodologySection({ engagementId }: SectionProps) {
                 <option value="">Select procedure</option>
                 {templates.map((template) => (
                   <option key={template.id} value={template.id}>
-                    {template.name} · v{template.version} · {template.steps.length} steps
+                    {template.name} · v{template.version} ·{" "}
+                    {template.steps.length} steps
                   </option>
                 ))}
               </select>
@@ -200,12 +238,14 @@ function MethodologySection({ engagementId }: SectionProps) {
               <div>
                 <h3 className="font-semibold">{runbook.templateName}</h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Snapshot v{runbook.templateVersion} · {terminal}/{runbook.steps.length}{" "}
-                  steps complete
+                  Snapshot v{runbook.templateVersion} · {terminal}/
+                  {runbook.steps.length} steps complete
                 </p>
               </div>
               <div className="flex items-center gap-3">
-                <span className="text-sm font-semibold tabular-nums">{progress}%</span>
+                <span className="text-sm font-semibold tabular-nums">
+                  {progress}%
+                </span>
                 <StatusPill tone={stepTone(runbook.status)}>
                   {runbook.status.replaceAll("_", " ")}
                 </StatusPill>
@@ -220,7 +260,9 @@ function MethodologySection({ engagementId }: SectionProps) {
                         {step.position}. {step.title}
                       </h4>
                       {step.objective ? (
-                        <p className="mt-1 text-sm text-slate-600">{step.objective}</p>
+                        <p className="mt-1 text-sm text-slate-600">
+                          {step.objective}
+                        </p>
                       ) : null}
                       <p className="mt-3 whitespace-pre-wrap text-sm text-slate-700">
                         {step.procedure}
@@ -241,11 +283,18 @@ function MethodologySection({ engagementId }: SectionProps) {
                     </summary>
                     <ActionForm
                       key={`${step.id}-${step.status}-${step.notes ?? ""}`}
-                      path={action(engagementId, `runbook-steps/${step.id}/update`)}
+                      path={action(
+                        engagementId,
+                        `runbook-steps/${step.id}/update`,
+                      )}
                       className="grid gap-3 border-t p-4 lg:grid-cols-2"
                     >
                       <Field label="Execution status">
-                        <select className={field} name="status" defaultValue={step.status}>
+                        <select
+                          className={field}
+                          name="status"
+                          defaultValue={step.status}
+                        >
                           <option value="not_started">Not started</option>
                           <option value="in_progress">In progress</option>
                           <option value="completed">Completed</option>
@@ -290,7 +339,11 @@ function MethodologySection({ engagementId }: SectionProps) {
                         </select>
                       </Field>
                       <Field label="Linked task">
-                        <select className={field} name="taskId" defaultValue={step.taskId ?? ""}>
+                        <select
+                          className={field}
+                          name="taskId"
+                          defaultValue={step.taskId ?? ""}
+                        >
                           <option value="">None</option>
                           {links.tasks.map((task) => (
                             <option key={task.id} value={task.id}>
@@ -312,7 +365,9 @@ function MethodologySection({ engagementId }: SectionProps) {
       })}
 
       {!runbooks.length ? (
-        <RecordList empty="No methodology runbooks applied yet.">{null}</RecordList>
+        <RecordList empty="No methodology runbooks applied yet.">
+          {null}
+        </RecordList>
       ) : null}
     </Stack>
   );
@@ -326,13 +381,25 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
       <SectionHeader
         title="Scope"
         description="Every edit is made in a new immutable version and requires approval."
-        state={current ? `Version ${current.version} · ${current.status}` : "No version"}
+        state={
+          current
+            ? `Version ${current.version} · ${current.status}`
+            : "No version"
+        }
       />
       {!draft ? (
         <ActionDetails label={current ? "Create new version" : "Create scope"}>
-          <ActionForm path={action(engagementId, "create-scope-draft")} className="space-y-3">
+          <ActionForm
+            path={action(engagementId, "create-scope-draft")}
+            className="space-y-3"
+          >
             <Field label="Change summary">
-              <input className={field} name="changeSummary" required minLength={3} />
+              <input
+                className={field}
+                name="changeSummary"
+                required
+                minLength={3}
+              />
             </Field>
             <Button type="submit">
               <Plus className="size-4" />
@@ -353,7 +420,12 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                 <input className={field} name="name" required />
               </Field>
               <Field label="Type">
-                <input className={field} name="type" placeholder="Web application" required />
+                <input
+                  className={field}
+                  name="type"
+                  placeholder="Web application"
+                  required
+                />
               </Field>
               <Field label="Target" wide>
                 <input className={field} name="value" required />
@@ -362,7 +434,11 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                 <input className={field} name="environment" />
               </Field>
               <Field label="Scope state">
-                <select className={field} name="scopeStatus" defaultValue="in_scope">
+                <select
+                  className={field}
+                  name="scopeStatus"
+                  defaultValue="in_scope"
+                >
                   <option value="in_scope">In scope</option>
                   <option value="excluded">Excluded</option>
                 </select>
@@ -371,7 +447,11 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                 <textarea className={area} name="exclusionReason" rows={2} />
               </Field>
               <Field label="Testing restrictions" wide>
-                <textarea className={area} name="testingRestrictions" rows={2} />
+                <textarea
+                  className={area}
+                  name="testingRestrictions"
+                  rows={2}
+                />
               </Field>
               <Field label="Approved methods (comma-separated)" wide>
                 <input className={field} name="approvedMethods" />
@@ -382,9 +462,13 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
           <div className="rounded-xl border bg-paper p-5">
             <h3 className="font-semibold">Approve version {draft.version}</h3>
             <p className="mt-1 text-sm text-slate-500">
-              Approval freezes this version. Further changes create another version.
+              Approval freezes this version. Further changes create another
+              version.
             </p>
-            <ActionForm path={action(engagementId, "approve-scope-version")} className="mt-4">
+            <ActionForm
+              path={action(engagementId, "approve-scope-version")}
+              className="mt-4"
+            >
               <input type="hidden" name="scopeVersionId" value={draft.id} />
               <Button type="submit">
                 <CheckCircle2 className="size-4" />
@@ -400,18 +484,26 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h3 className="font-medium">{item.name}</h3>
-                <p className="mt-1 font-mono text-xs text-slate-500">{item.value}</p>
+                <p className="mt-1 font-mono text-xs text-slate-500">
+                  {item.value}
+                </p>
               </div>
-              <StatusPill tone={item.scopeStatus === "excluded" ? "warning" : "success"}>
+              <StatusPill
+                tone={item.scopeStatus === "excluded" ? "warning" : "success"}
+              >
                 {item.scopeStatus.replaceAll("_", " ")}
               </StatusPill>
             </div>
             {item.exclusionReason ? (
-              <p className="mt-2 text-sm text-slate-600">Reason: {item.exclusionReason}</p>
+              <p className="mt-2 text-sm text-slate-600">
+                Reason: {item.exclusionReason}
+              </p>
             ) : null}
             {draft ? (
               <details className="mt-3 rounded-md border p-3">
-                <summary className="cursor-pointer text-sm font-medium">Edit item</summary>
+                <summary className="cursor-pointer text-sm font-medium">
+                  Edit item
+                </summary>
                 <ActionForm
                   path={action(engagementId, "update-scope-item")}
                   className="mt-3 grid gap-3 sm:grid-cols-2"
@@ -419,13 +511,27 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                   <input type="hidden" name="scopeVersionId" value={draft.id} />
                   <input type="hidden" name="itemId" value={item.id} />
                   <Field label="Name">
-                    <input className={field} name="name" defaultValue={item.name} required />
+                    <input
+                      className={field}
+                      name="name"
+                      defaultValue={item.name}
+                      required
+                    />
                   </Field>
                   <Field label="Target">
-                    <input className={field} name="value" defaultValue={item.value} required />
+                    <input
+                      className={field}
+                      name="value"
+                      defaultValue={item.value}
+                      required
+                    />
                   </Field>
                   <Field label="Scope state">
-                    <select className={field} name="scopeStatus" defaultValue={item.scopeStatus}>
+                    <select
+                      className={field}
+                      name="scopeStatus"
+                      defaultValue={item.scopeStatus}
+                    >
                       <option value="in_scope">In scope</option>
                       <option value="excluded">Excluded</option>
                     </select>
@@ -481,7 +587,12 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
             <input className={field} name="name" required />
           </Field>
           <Field label="Type">
-            <input className={field} name="type" placeholder="Application, host, API" required />
+            <input
+              className={field}
+              name="type"
+              placeholder="Application, host, API"
+              required
+            />
           </Field>
           <Field label="Identifier" wide>
             <input className={field} name="identifier" required />
@@ -521,14 +632,17 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
           >
             <div>
               <h3 className="font-medium">{asset.name}</h3>
-              <p className="mt-1 font-mono text-xs text-slate-500">{asset.identifier}</p>
+              <p className="mt-1 font-mono text-xs text-slate-500">
+                {asset.identifier}
+              </p>
             </div>
             <div className="flex gap-2">
               <StatusPill tone="neutral">{asset.type}</StatusPill>
               {asset.criticality ? (
                 <StatusPill
                   tone={
-                    asset.criticality === "critical" || asset.criticality === "high"
+                    asset.criticality === "critical" ||
+                    asset.criticality === "high"
                       ? "danger"
                       : "info"
                   }
@@ -565,9 +679,18 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
       {latest ? (
         <article className="rounded-xl border bg-paper p-5">
           <dl className="grid gap-4 sm:grid-cols-2">
-            <Item label="Permitted test times" value={latest.permittedTestTimes ?? "Not specified"} />
-            <Item label="Source IP addresses" value={latest.sourceIpAddresses.join(", ") || "None"} />
-            <Item label="Approved tooling" value={latest.approvedTooling.join(", ") || "None"} />
+            <Item
+              label="Permitted test times"
+              value={latest.permittedTestTimes ?? "Not specified"}
+            />
+            <Item
+              label="Source IP addresses"
+              value={latest.sourceIpAddresses.join(", ") || "None"}
+            />
+            <Item
+              label="Approved tooling"
+              value={latest.approvedTooling.join(", ") || "None"}
+            />
             <Item
               label="Prohibited techniques"
               value={latest.prohibitedTechniques.join(", ") || "None"}
@@ -599,7 +722,10 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
         </article>
       ) : null}
       {latest?.approvedAt || !latest ? (
-        <ActionDetails label={latest ? "Create new version" : "Create rules"} open={!latest}>
+        <ActionDetails
+          label={latest ? "Create new version" : "Create rules"}
+          open={!latest}
+        >
           <ActionForm
             path={action(engagementId, "create-rules-version")}
             className="grid gap-3 sm:grid-cols-2"
@@ -617,16 +743,36 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
               <textarea className={area} name="prohibitedTechniques" rows={3} />
             </Field>
             <Field label="Stop-testing procedure" wide>
-              <textarea className={area} name="stopTestingProcedure" rows={3} required />
+              <textarea
+                className={area}
+                name="stopTestingProcedure"
+                rows={3}
+                required
+              />
             </Field>
             <Field label="Escalation procedure" wide>
-              <textarea className={area} name="escalationProcedure" rows={3} required />
+              <textarea
+                className={area}
+                name="escalationProcedure"
+                rows={3}
+                required
+              />
             </Field>
             <Field label="Evidence handling" wide>
-              <textarea className={area} name="evidenceHandling" rows={3} required />
+              <textarea
+                className={area}
+                name="evidenceHandling"
+                rows={3}
+                required
+              />
             </Field>
             <Field label="Data destruction" wide>
-              <textarea className={area} name="dataDestruction" rows={3} required />
+              <textarea
+                className={area}
+                name="dataDestruction"
+                rows={3}
+                required
+              />
             </Field>
             <Button type="submit">Save draft version</Button>
           </ActionForm>
@@ -681,7 +827,9 @@ function TeamSection({ workspace, engagementId }: SectionProps) {
               <h3 className="font-medium">{member.name}</h3>
               <p className="text-xs text-slate-500">{member.email}</p>
             </div>
-            <StatusPill tone="info">{member.role.replaceAll("_", " ")}</StatusPill>
+            <StatusPill tone="info">
+              {member.role.replaceAll("_", " ")}
+            </StatusPill>
           </article>
         ))}
       </RecordList>
@@ -690,7 +838,9 @@ function TeamSection({ workspace, engagementId }: SectionProps) {
 }
 
 function contentText(content: Record<string, unknown>) {
-  return typeof content?.text === "string" ? content.text : JSON.stringify(content);
+  return typeof content?.text === "string"
+    ? content.text
+    : JSON.stringify(content);
 }
 
 function NotesSection({ workspace, engagementId }: SectionProps) {
@@ -730,7 +880,10 @@ function NotesSection({ workspace, engagementId }: SectionProps) {
             <CheckGroup
               label="Linked assets"
               name="assetIds"
-              options={workspace.assets.map((asset) => ({ value: asset.id, label: asset.name }))}
+              options={workspace.assets.map((asset) => ({
+                value: asset.id,
+                label: asset.name,
+              }))}
             />
           ) : null}
           <Button type="submit">Save entry</Button>
@@ -742,8 +895,12 @@ function NotesSection({ workspace, engagementId }: SectionProps) {
             <div className="flex flex-wrap justify-between gap-2">
               <h3 className="font-medium">{note.title}</h3>
               <div className="flex gap-2">
-                <StatusPill tone="neutral">{note.kind.replaceAll("_", " ")}</StatusPill>
-                <StatusPill tone={note.visibility === "client" ? "info" : "neutral"}>
+                <StatusPill tone="neutral">
+                  {note.kind.replaceAll("_", " ")}
+                </StatusPill>
+                <StatusPill
+                  tone={note.visibility === "client" ? "info" : "neutral"}
+                >
                   {note.visibility}
                 </StatusPill>
               </div>
@@ -774,7 +931,12 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
           className="grid gap-3 sm:grid-cols-2"
         >
           <Field label="Occurred at">
-            <input className={field} name="occurredAt" type="datetime-local" required />
+            <input
+              className={field}
+              name="occurredAt"
+              type="datetime-local"
+              required
+            />
           </Field>
           <Field label="Phase">
             <input className={field} name="phase" required />
@@ -786,7 +948,11 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
             <textarea className={area} name="commands" rows={3} />
           </Field>
           <Field label="ATT&CK IDs" wide>
-            <input className={field} name="attackMappings" placeholder="T1566, T1566.001" />
+            <input
+              className={field}
+              name="attackMappings"
+              placeholder="T1566, T1566.001"
+            />
           </Field>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" name="clientVisible" />
@@ -871,7 +1037,10 @@ function TasksSection({ workspace, engagementId }: SectionProps) {
             <CheckGroup
               label="Linked assets"
               name="assetIds"
-              options={workspace.assets.map((asset) => ({ value: asset.id, label: asset.name }))}
+              options={workspace.assets.map((asset) => ({
+                value: asset.id,
+                label: asset.name,
+              }))}
             />
           ) : null}
           <Button type="submit">Create task</Button>
@@ -886,13 +1055,21 @@ function TasksSection({ workspace, engagementId }: SectionProps) {
             <div>
               <h3 className="font-medium">{task.title}</h3>
               {task.description ? (
-                <p className="mt-1 text-sm text-slate-500">{task.description}</p>
+                <p className="mt-1 text-sm text-slate-500">
+                  {task.description}
+                </p>
               ) : null}
             </div>
             <div className="flex gap-2">
-              <StatusPill tone="neutral">{task.status.replaceAll("_", " ")}</StatusPill>
+              <StatusPill tone="neutral">
+                {task.status.replaceAll("_", " ")}
+              </StatusPill>
               <StatusPill
-                tone={task.priority === "urgent" || task.priority === "high" ? "warning" : "info"}
+                tone={
+                  task.priority === "urgent" || task.priority === "high"
+                    ? "warning"
+                    : "info"
+                }
               >
                 {task.priority}
               </StatusPill>
@@ -905,7 +1082,10 @@ function TasksSection({ workspace, engagementId }: SectionProps) {
 }
 
 function TimeSection({ workspace, engagementId, timeZone }: SectionProps) {
-  const total = workspace.timeEntries.reduce((sum, entry) => sum + Number(entry.hours), 0);
+  const total = workspace.timeEntries.reduce(
+    (sum, entry) => sum + Number(entry.hours),
+    0,
+  );
   return (
     <Stack>
       <SectionHeader
@@ -920,7 +1100,12 @@ function TimeSection({ workspace, engagementId, timeZone }: SectionProps) {
           className="grid gap-3 sm:grid-cols-2"
         >
           <Field label="Category">
-            <input className={field} name="category" placeholder="Testing" required />
+            <input
+              className={field}
+              name="category"
+              placeholder="Testing"
+              required
+            />
           </Field>
           <Field label="Hours">
             <input
@@ -934,7 +1119,12 @@ function TimeSection({ workspace, engagementId, timeZone }: SectionProps) {
             />
           </Field>
           <Field label="Started at">
-            <input className={field} name="startedAt" type="datetime-local" required />
+            <input
+              className={field}
+              name="startedAt"
+              type="datetime-local"
+              required
+            />
           </Field>
           <Field label="Description">
             <input className={field} name="description" />
@@ -980,7 +1170,9 @@ function UnimplementedSection({ title }: { title: string }) {
       </div>
       <div className="px-5 py-14 text-center">
         <Clock3 className="mx-auto size-7 text-slate-400" />
-        <p className="mt-3 text-sm font-medium">No {title.toLowerCase()} records yet</p>
+        <p className="mt-3 text-sm font-medium">
+          No {title.toLowerCase()} records yet
+        </p>
       </div>
     </section>
   );

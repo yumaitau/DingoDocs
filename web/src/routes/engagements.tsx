@@ -2,10 +2,11 @@
 import type { DomainRoutes } from "./types";
 
 const page =
-  (name: string) =>
-  async (): Promise<{ Component: React.ComponentType }> => {
+  (name: string) => async (): Promise<{ Component: React.ComponentType }> => {
     const pages = await import("@/domains/engagements/pages");
-    return { Component: pages[name as keyof typeof pages] as React.ComponentType };
+    return {
+      Component: pages[name as keyof typeof pages] as React.ComponentType,
+    };
   };
 
 export const routes: DomainRoutes = [

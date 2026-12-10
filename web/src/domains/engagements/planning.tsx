@@ -16,7 +16,14 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { TaskBoard, TaskStatusSelect } from "./task-board";
 import type { RunbookTemplate, Task } from "./types";
-import { ActionForm, formatDateTime, Loading, LoadError, PageHeader, usePageData } from "./ui";
+import {
+  ActionForm,
+  formatDateTime,
+  Loading,
+  LoadError,
+  PageHeader,
+  usePageData,
+} from "./ui";
 import {
   capacityWeeks,
   coversDay,
@@ -53,7 +60,10 @@ export function TasksPage() {
   usePageTitle(null);
   const [params] = useSearchParams();
   const board = params.get("view") === "board";
-  const data = usePageData<TasksData>(`${P}/tasks`, board ? { view: "board" } : {});
+  const data = usePageData<TasksData>(
+    `${P}/tasks`,
+    board ? { view: "board" } : {},
+  );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { rows, views, newTaskHref, statuses, timeZone } = data.data;
@@ -95,9 +105,17 @@ export function TasksPage() {
                 Persist the current list or board query.
               </p>
             </div>
-            <ActionForm path={`${P}/save-view`} reset className="flex flex-wrap gap-2">
+            <ActionForm
+              path={`${P}/save-view`}
+              reset
+              className="flex flex-wrap gap-2"
+            >
               <input type="hidden" name="resource" value="tasks" />
-              <input type="hidden" name="filtersJson" value={JSON.stringify(filterSnapshot)} />
+              <input
+                type="hidden"
+                name="filtersJson"
+                value={JSON.stringify(filterSnapshot)}
+              />
               <label className="block">
                 <span className="sr-only">Saved view name</span>
                 <input
@@ -139,7 +157,9 @@ export function TasksPage() {
               description: task.description,
               status: task.status,
               priority: task.priority,
-              dueLabel: task.dueAt ? formatDateTime(task.dueAt, timeZone) : "No due date",
+              dueLabel: task.dueAt
+                ? formatDateTime(task.dueAt, timeZone)
+                : "No due date",
             }))}
           />
         ) : (
@@ -171,15 +191,23 @@ export function TasksPage() {
                     >
                       {task.priority}
                     </StatusPill>
-                    <TaskStatusSelect taskId={task.id} status={task.status} statuses={statuses} />
+                    <TaskStatusSelect
+                      taskId={task.id}
+                      status={task.status}
+                      statuses={statuses}
+                    />
                     <span className="text-xs text-slate-500">
-                      {task.dueAt ? formatDateTime(task.dueAt, timeZone) : "No due date"}
+                      {task.dueAt
+                        ? formatDateTime(task.dueAt, timeZone)
+                        : "No due date"}
                     </span>
                   </li>
                 ))}
               </ul>
             ) : (
-              <div className="p-14 text-center text-sm text-slate-500">No open tasks.</div>
+              <div className="p-14 text-center text-sm text-slate-500">
+                No open tasks.
+              </div>
             )}
           </div>
         )}
@@ -210,7 +238,8 @@ export function SchedulePage() {
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const rows = data.data.rows;
-  const anchor = parseMonth(params.get("month") ?? undefined) ?? startOfMonth(new Date());
+  const anchor =
+    parseMonth(params.get("month") ?? undefined) ?? startOfMonth(new Date());
   const monthStart = startOfMonth(anchor);
   const monthEnd = endOfMonth(anchor);
   const days = eachDay(startOfWeek(monthStart), endOfWeek(monthEnd));
@@ -227,7 +256,9 @@ export function SchedulePage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <CalendarDays className="size-4 text-slate-500" />
-            <h2 className="text-base font-semibold">{monthHeading(monthStart)}</h2>
+            <h2 className="text-base font-semibold">
+              {monthHeading(monthStart)}
+            </h2>
           </div>
           <div className="flex gap-2">
             <Button asChild variant="secondary">
@@ -250,7 +281,9 @@ export function SchedulePage() {
                 key={week.label}
                 className="rounded-lg border bg-[var(--mist)] px-3 py-2 text-sm"
               >
-                <span className="block text-xs text-slate-500">{week.label}</span>
+                <span className="block text-xs text-slate-500">
+                  {week.label}
+                </span>
                 <span className="mt-1 block font-semibold tabular-nums">
                   {week.count} overlapping
                 </span>
@@ -271,7 +304,9 @@ export function SchedulePage() {
             {days.map((day) => {
               const inMonth = day.getUTCMonth() === monthStart.getUTCMonth();
               const dayKey = isoDate(day);
-              const dayRows = rows.filter((row) => coversDay(row.startDate, row.endDate, dayKey));
+              const dayRows = rows.filter((row) =>
+                coversDay(row.startDate, row.endDate, dayKey),
+              );
               return (
                 <div
                   key={dayKey}
@@ -294,7 +329,9 @@ export function SchedulePage() {
                       </li>
                     ))}
                     {dayRows.length > 3 ? (
-                      <li className="text-[10px] text-slate-500">+{dayRows.length - 3} more</li>
+                      <li className="text-[10px] text-slate-500">
+                        +{dayRows.length - 3} more
+                      </li>
                     ) : null}
                   </ul>
                 </div>
@@ -307,8 +344,8 @@ export function SchedulePage() {
           <div className="border-b px-4 py-3">
             <h3 className="text-sm font-semibold">Recurrence</h3>
             <p className="mt-1 text-xs text-slate-500">
-              Set weekly, monthly, or quarterly cadence. Create the next occurrence as a
-              proposed engagement with shifted dates.
+              Set weekly, monthly, or quarterly cadence. Create the next
+              occurrence as a proposed engagement with shifted dates.
             </p>
           </div>
           <ul className="divide-y">
@@ -325,8 +362,8 @@ export function SchedulePage() {
                     {row.name}
                   </Link>
                   <p className="mt-1 text-xs text-slate-500">
-                    {row.clientName} · {row.startDate ?? "—"} → {row.endDate ?? "—"} ·{" "}
-                    {row.status}
+                    {row.clientName} · {row.startDate ?? "—"} →{" "}
+                    {row.endDate ?? "—"} · {row.status}
                   </p>
                 </div>
                 <ActionForm
@@ -336,7 +373,9 @@ export function SchedulePage() {
                 >
                   <input type="hidden" name="engagementId" value={row.id} />
                   <label className="min-w-[160px] flex-1">
-                    <span className="mb-1 block text-xs text-slate-600">Recurrence</span>
+                    <span className="mb-1 block text-xs text-slate-600">
+                      Recurrence
+                    </span>
                     <select
                       className={scheduleField}
                       name="recurrence"
@@ -354,7 +393,11 @@ export function SchedulePage() {
                 </ActionForm>
                 <ActionForm path={`${P}/create-next-occurrence`}>
                   <input type="hidden" name="engagementId" value={row.id} />
-                  <Button type="submit" variant="secondary" disabled={!row.recurrence}>
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    disabled={!row.recurrence}
+                  >
                     Create next
                   </Button>
                 </ActionForm>
@@ -384,16 +427,31 @@ type ProgramsData = {
     findingCount: number;
   }>;
   clients: Array<{ id: string; name: string }>;
-  engagements: Array<{ id: string; name: string; programId: string | null; clientName: string }>;
+  engagements: Array<{
+    id: string;
+    name: string;
+    programId: string | null;
+    clientName: string;
+  }>;
 };
 
 const wideField =
   "h-10 w-full rounded-md border bg-paper px-3 text-sm outline-none focus:border-[var(--harbour-500)]";
 
-function SmallLabel({ text, children, className }: { text: string; children: ReactNode; className?: string }) {
+function SmallLabel({
+  text,
+  children,
+  className,
+}: {
+  text: string;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     <label className={className ?? "block"}>
-      <span className="mb-1.5 block text-xs font-medium text-slate-600">{text}</span>
+      <span className="mb-1.5 block text-xs font-medium text-slate-600">
+        {text}
+      </span>
       {children}
     </label>
   );
@@ -432,7 +490,12 @@ export function ProgramsPage() {
               </select>
             </SmallLabel>
             <SmallLabel text="Name">
-              <input className={wideField} name="name" required maxLength={160} />
+              <input
+                className={wideField}
+                name="name"
+                required
+                maxLength={160}
+              />
             </SmallLabel>
             <SmallLabel text="Year">
               <input
@@ -510,16 +573,24 @@ export function ProgramsPage() {
                   >
                     {engagement.name}
                   </Link>
-                  <p className="mt-1 text-xs text-slate-500">{engagement.clientName}</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {engagement.clientName}
+                  </p>
                 </div>
                 <ActionForm
                   key={`${engagement.id}-${engagement.programId ?? ""}`}
                   path={`${P}/assign-engagement-program`}
                   className="contents"
                 >
-                  <input type="hidden" name="engagementId" value={engagement.id} />
+                  <input
+                    type="hidden"
+                    name="engagementId"
+                    value={engagement.id}
+                  />
                   <label className="block">
-                    <span className="mb-1 block text-xs text-slate-600">Program</span>
+                    <span className="mb-1 block text-xs text-slate-600">
+                      Program
+                    </span>
                     <select
                       className={wideField}
                       name="programId"
@@ -583,7 +654,10 @@ export function OpportunitiesPage() {
   const { rows, clients } = data.data;
   return (
     <>
-      <PageHeader title="Opportunities" description="Pre-sales pipeline and statement-of-work drafts." />
+      <PageHeader
+        title="Opportunities"
+        description="Pre-sales pipeline and statement-of-work drafts."
+      />
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         <details className="rounded-xl border bg-paper" open={!rows.length}>
           <summary className="flex cursor-pointer list-none items-center gap-2 p-5 font-semibold">
@@ -595,7 +669,12 @@ export function OpportunitiesPage() {
             className="grid gap-4 border-t p-5 md:grid-cols-2"
           >
             <SmallLabel text="Name">
-              <input className={wideField} name="name" required maxLength={160} />
+              <input
+                className={wideField}
+                name="name"
+                required
+                maxLength={160}
+              />
             </SmallLabel>
             <SmallLabel text="Client">
               <select className={wideField} name="clientId">
@@ -617,7 +696,12 @@ export function OpportunitiesPage() {
               </select>
             </SmallLabel>
             <SmallLabel text="Value">
-              <input className={wideField} name="value" placeholder="e.g. 45000" maxLength={80} />
+              <input
+                className={wideField}
+                name="value"
+                placeholder="e.g. 45000"
+                maxLength={80}
+              />
             </SmallLabel>
             <SmallLabel text="SoW template" className="block md:col-span-2">
               <textarea
@@ -647,7 +731,9 @@ export function OpportunitiesPage() {
                     </span>
                     <div className="min-w-0">
                       <p className="text-sm font-medium">{row.name}</p>
-                      <p className="mt-1 text-xs text-slate-500">{row.clientName ?? "No client"}</p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {row.clientName ?? "No client"}
+                      </p>
                       {row.sowTemplate ? (
                         <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-xs text-slate-600">
                           {row.sowTemplate}
@@ -655,8 +741,12 @@ export function OpportunitiesPage() {
                       ) : null}
                     </div>
                   </div>
-                  <StatusPill tone={stageTone(row.stage)}>{row.stage}</StatusPill>
-                  <span className="text-sm tabular-nums text-slate-600">{row.value ?? "—"}</span>
+                  <StatusPill tone={stageTone(row.stage)}>
+                    {row.stage}
+                  </StatusPill>
+                  <span className="text-sm tabular-nums text-slate-600">
+                    {row.value ?? "—"}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -704,7 +794,10 @@ export function RunbooksPage() {
         breadcrumbs={[{ label: "Runbooks" }]}
       />
       <div className="space-y-6 p-4 sm:p-6 lg:p-8">
-        <details className="rounded-xl border bg-paper" open={!templates.length}>
+        <details
+          className="rounded-xl border bg-paper"
+          open={!templates.length}
+        >
           <summary className="flex cursor-pointer list-none items-center gap-2 p-5 font-semibold">
             <Plus className="size-4" /> Create runbook template
           </summary>
@@ -715,7 +808,12 @@ export function RunbooksPage() {
           >
             <div className="grid gap-4 lg:grid-cols-2">
               <RbField label="Name">
-                <input className={rbField} name="name" required maxLength={160} />
+                <input
+                  className={rbField}
+                  name="name"
+                  required
+                  maxLength={160}
+                />
               </RbField>
               <RbField label="Assessment types">
                 <input
@@ -728,17 +826,25 @@ export function RunbooksPage() {
                 <textarea className={rbArea} name="description" rows={3} />
               </RbField>
               <RbField label="Tags">
-                <input className={rbField} name="tags" placeholder="OWASP, external, repeatable" />
+                <input
+                  className={rbField}
+                  name="tags"
+                  placeholder="OWASP, external, repeatable"
+                />
               </RbField>
             </div>
             <div>
               <h2 className="font-semibold">Procedure steps</h2>
               <p className="mt-1 text-sm text-slate-500">
-                Blank rows are ignored. Every saved step needs a title and procedure.
+                Blank rows are ignored. Every saved step needs a title and
+                procedure.
               </p>
               <div className="mt-4 space-y-4">
                 {[1, 2, 3].map((position) => (
-                  <section key={position} className="rounded-lg border bg-[var(--mist)] p-4">
+                  <section
+                    key={position}
+                    className="rounded-lg border bg-[var(--mist)] p-4"
+                  >
                     <h3 className="text-sm font-semibold">Step {position}</h3>
                     <div className="mt-3 grid gap-3 lg:grid-cols-2">
                       <RbField label={`Step ${position} title`}>
@@ -761,7 +867,11 @@ export function RunbooksPage() {
                         />
                       </RbField>
                       <RbField label={`Step ${position} expected evidence`}>
-                        <textarea className={rbArea} name="stepExpectedEvidence" rows={3} />
+                        <textarea
+                          className={rbArea}
+                          name="stepExpectedEvidence"
+                          rows={3}
+                        />
                       </RbField>
                     </div>
                   </section>
@@ -776,7 +886,8 @@ export function RunbooksPage() {
           <div className="border-b p-5">
             <h2 className="font-semibold">Procedure library</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Published versions are immutable snapshots when applied to an engagement.
+              Published versions are immutable snapshots when applied to an
+              engagement.
             </p>
           </div>
           {templates.length ? (
@@ -789,7 +900,11 @@ export function RunbooksPage() {
                         <ClipboardList className="size-4 text-slate-400" />
                         <h3 className="font-semibold">{template.name}</h3>
                         <StatusPill
-                          tone={template.status === "published" ? "success" : "neutral"}
+                          tone={
+                            template.status === "published"
+                              ? "success"
+                              : "neutral"
+                          }
                         >
                           {template.status}
                         </StatusPill>
@@ -798,7 +913,8 @@ export function RunbooksPage() {
                         {template.description || "No description supplied."}
                       </p>
                       <p className="mt-2 text-xs text-slate-500">
-                        Version {template.version} · {template.steps.length} steps
+                        Version {template.version} · {template.steps.length}{" "}
+                        steps
                         {template.assessmentTypes.length
                           ? ` · ${template.assessmentTypes.join(", ")}`
                           : ""}
@@ -806,7 +922,11 @@ export function RunbooksPage() {
                     </div>
                     {template.status === "draft" ? (
                       <ActionForm path={`${P}/publish-runbook-template`}>
-                        <input type="hidden" name="templateId" value={template.id} />
+                        <input
+                          type="hidden"
+                          name="templateId"
+                          value={template.id}
+                        />
                         <Button type="submit" variant="secondary">
                           Publish
                         </Button>
@@ -815,11 +935,16 @@ export function RunbooksPage() {
                   </div>
                   <ol className="mt-4 grid gap-2 lg:grid-cols-2">
                     {template.steps.map((step) => (
-                      <li key={step.id} className="rounded-md border p-3 text-sm">
+                      <li
+                        key={step.id}
+                        className="rounded-md border p-3 text-sm"
+                      >
                         <span className="font-medium">
                           {step.position}. {step.title}
                         </span>
-                        <p className="mt-1 text-xs text-slate-500">{step.procedure}</p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {step.procedure}
+                        </p>
                       </li>
                     ))}
                   </ol>
@@ -827,7 +952,9 @@ export function RunbooksPage() {
               ))}
             </div>
           ) : (
-            <p className="p-8 text-center text-sm text-slate-500">No reusable runbooks yet.</p>
+            <p className="p-8 text-center text-sm text-slate-500">
+              No reusable runbooks yet.
+            </p>
           )}
         </section>
       </div>

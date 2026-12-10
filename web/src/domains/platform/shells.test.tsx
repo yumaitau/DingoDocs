@@ -142,7 +142,9 @@ describe("AppShell (app-shell.tsx parity)", () => {
     act(() => {
       fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     });
-    const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Command palette",
+    });
     for (const label of Object.values(getDictionary("en").nav))
       expect(
         within(dialog).getByRole("option", { name: label }),
@@ -185,11 +187,15 @@ describe("AppShell (app-shell.tsx parity)", () => {
         name: "Army navigation notification",
       }),
     );
-    await waitFor(() => expect(router.state.location.pathname).toBe("/clients"));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/clients"),
+    );
     const post = calls.find((c) => c.init?.method === "POST");
     expect(post?.url).toBe("/api/notifications");
     expect(JSON.parse(String(post?.init?.body))).toEqual({ id: "n1" });
-    expect(new Headers(post?.init?.headers).get("X-DingoDocs-Action")).toBe("1");
+    expect(new Headers(post?.init?.headers).get("X-DingoDocs-Action")).toBe(
+      "1",
+    );
   });
 });
 
@@ -204,7 +210,9 @@ describe("ClientPortalShell", () => {
     for (const name of ["Engagements", "Preferences"])
       expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
     expect(
-      screen.getByText("Restricted to engagements explicitly", { exact: false }),
+      screen.getByText("Restricted to engagements explicitly", {
+        exact: false,
+      }),
     ).toBeInTheDocument();
   });
 });

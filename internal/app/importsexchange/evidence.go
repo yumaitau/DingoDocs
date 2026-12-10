@@ -334,7 +334,8 @@ from clients where id = $1 and deleted_at is null limit 1`, clientID).Scan(&days
 // real provider (integrations-ops). Without it only the local provider can
 // be built here; s3/minio/r2/azure fail closed (never divert evidence to
 // local disk) and unknown names throw like the TS selector.
-// TODO(integrations-ops): drop the fallback once Provide installs d.Storage.
+// integrationsops.Provide always installs d.Storage in the server; the
+// fallback serves package tests that build Deps without it.
 func (s *service) storage() (storage.Provider, error) {
 	if s.d.Storage != nil {
 		return s.d.Storage, nil

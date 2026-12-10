@@ -16,7 +16,9 @@ type AuditEvent = {
   createdAtLabel: string;
 };
 
-export function EngagementAuditSection({ engagementId }: WorkspaceSectionProps) {
+export function EngagementAuditSection({
+  engagementId,
+}: WorkspaceSectionProps) {
   const query = useQuery({
     queryKey: ["platform", "engagement-audit", engagementId],
     queryFn: () =>

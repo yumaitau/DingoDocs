@@ -1,1 +1,0 @@
-ALTER TABLE "users" ADD COLUMN "time_zone" text DEFAULT 'Australia/Sydney' NOT NULL;

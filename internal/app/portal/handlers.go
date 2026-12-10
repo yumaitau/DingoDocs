@@ -484,7 +484,7 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 	evidence := h.d.Services.Evidence()
 	if evidence == nil {
-		// TODO(findings): the Evidence port is not implemented yet.
+		// Defensive: findings installs the Evidence port at startup.
 		httpx.WriteActionError(w, r, apperr.Domain("Evidence service is not available"), actionFallback)
 		return
 	}
@@ -925,7 +925,7 @@ func (h *handlers) loadPortalReport(w http.ResponseWriter, r *http.Request) (aut
 func (h *handlers) render(r *http.Request, a authz.Actor, report ReportVersion, format string) ([]byte, error) {
 	reports := h.d.Services.Reports()
 	if reports == nil {
-		// TODO(reports): the Reports port renders presentClientReport + renderReport.
+		// Defensive: reports installs the Reports port at startup.
 		return nil, apperr.Domain("Report rendering is not available")
 	}
 	body, _, err := reports.RenderClientVersion(r.Context(), a.OrganisationID, report.Content, format)

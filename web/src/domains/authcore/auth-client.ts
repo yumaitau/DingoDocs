@@ -15,8 +15,7 @@ export type AuthError = {
 };
 
 export type AuthResult<T> =
-  | { data: T; error: null }
-  | { data: null; error: AuthError };
+  { data: T; error: null } | { data: null; error: AuthError };
 
 type FetchOptions = {
   method?: "GET" | "POST";
@@ -30,7 +29,8 @@ export async function authFetch<T>(
   path: string,
   options: FetchOptions = {},
 ): Promise<AuthResult<T>> {
-  const method = options.method ?? (options.body === undefined ? "GET" : "POST");
+  const method =
+    options.method ?? (options.body === undefined ? "GET" : "POST");
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(options.query ?? {}))
     if (value !== undefined) params.set(key, value);
@@ -149,7 +149,12 @@ export const authClient = {
   },
   signUp: {
     email(
-      body: { name: string; email: string; password: string; callbackURL?: string },
+      body: {
+        name: string;
+        email: string;
+        password: string;
+        callbackURL?: string;
+      },
       headers?: Record<string, string>,
     ) {
       return authFetch<{ token: string | null; user: User }>("/sign-up/email", {
@@ -164,7 +169,11 @@ export const authClient = {
    * goes to the identity provider, like better-auth's redirectPlugin.
    */
   async signOut(
-    body: { callbackURL?: string; disableRedirect?: boolean; state?: string } = {},
+    body: {
+      callbackURL?: string;
+      disableRedirect?: boolean;
+      state?: string;
+    } = {},
   ) {
     const result = await authFetch<{
       success: boolean;
@@ -214,7 +223,9 @@ export const authClient = {
     },
   },
   passkey: {
-    async addPasskey(opts: { name?: string } = {}): Promise<AuthResult<unknown>> {
+    async addPasskey(
+      opts: { name?: string } = {},
+    ): Promise<AuthResult<unknown>> {
       const options = await authFetch<PublicKeyCreationJSON>(
         "/passkey/generate-register-options",
         { query: { name: opts.name } },
@@ -255,10 +266,8 @@ export const authClient = {
 };
 
 export const { signIn, signUp } = authClient;
-export const signOut = (
-  ...args: Parameters<typeof authClient.signOut>
-) => authClient.signOut(...args);
-
+export const signOut = (...args: Parameters<typeof authClient.signOut>) =>
+  authClient.signOut(...args);
 
 // ---- WebAuthn JSON <-> binary (what @simplewebauthn/browser did) ----
 
@@ -269,7 +278,11 @@ type PublicKeyCreationJSON = {
   pubKeyCredParams: { alg: number; type: "public-key" }[];
   timeout?: number;
   attestation?: AttestationConveyancePreference;
-  excludeCredentials?: { id: string; type: "public-key"; transports?: string[] }[];
+  excludeCredentials?: {
+    id: string;
+    type: "public-key";
+    transports?: string[];
+  }[];
   authenticatorSelection?: AuthenticatorSelectionCriteria;
   extensions?: AuthenticationExtensionsClientInputs;
 };
@@ -279,7 +292,11 @@ type PublicKeyRequestJSON = {
   rpId?: string;
   timeout?: number;
   userVerification?: UserVerificationRequirement;
-  allowCredentials?: { id: string; type: "public-key"; transports?: string[] }[];
+  allowCredentials?: {
+    id: string;
+    type: "public-key";
+    transports?: string[];
+  }[];
 };
 
 export function base64urlToBuffer(value: string): ArrayBuffer {
@@ -295,7 +312,10 @@ export function bufferToBase64url(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 function descriptor(c: { id: string; transports?: string[] }) {

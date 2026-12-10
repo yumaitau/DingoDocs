@@ -90,10 +90,7 @@ export function ReportLayoutEditor({
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        const data = formObject(event.currentTarget) as Record<
-          string,
-          unknown
-        >;
+        const data = formObject(event.currentTarget) as Record<string, unknown>;
         data.definition = JSON.stringify(definition);
         startTransition(async () => {
           setMessage("");
@@ -568,8 +565,7 @@ function BlockInspector() {
       selectedId,
       section: selectedId
         ? (state.nodes[selectedId]?.data.props.section as
-            | ReportSectionDefinition
-            | undefined)
+            ReportSectionDefinition | undefined)
         : undefined,
       order: state.nodes.ROOT?.data.nodes ?? [],
     };

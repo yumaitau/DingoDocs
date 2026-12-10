@@ -20,7 +20,14 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { cn, formatDate } from "@/lib/utils";
 import type { Engagement } from "./types";
-import { ActionForm, field, Loading, LoadError, PageHeader, usePageData } from "./ui";
+import {
+  ActionForm,
+  field,
+  Loading,
+  LoadError,
+  PageHeader,
+  usePageData,
+} from "./ui";
 import { EngagementWorkspaceSection } from "./workspace-sections";
 
 const P = "/api/app/engagements";
@@ -52,7 +59,12 @@ export function slug(value: string) {
 type EngagementPageData = {
   engagement: Engagement;
   clientName: string | null;
-  counts: { findings: number; evidence: number; tasks: number; members: number };
+  counts: {
+    findings: number;
+    evidence: number;
+    tasks: number;
+    members: number;
+  };
   organisationId: string;
   userId: string;
   timeZone: string;
@@ -67,8 +79,15 @@ export function EngagementPage() {
   usePageTitle(null);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
-  const { engagement, clientName, counts, organisationId, userId, timeZone, nextStatuses } =
-    data.data;
+  const {
+    engagement,
+    clientName,
+    counts,
+    organisationId,
+    userId,
+    timeZone,
+    nextStatuses,
+  } = data.data;
   const active = tabs.find((tab) => slug(tab) === view) ?? "Overview";
   return (
     <>
@@ -81,7 +100,9 @@ export function EngagementPage() {
         ]}
         actions={
           <>
-            <StatusPill tone={engagement.health === "at_risk" ? "warning" : "success"}>
+            <StatusPill
+              tone={engagement.health === "at_risk" ? "warning" : "success"}
+            >
               {engagement.health.replaceAll("_", " ")}
             </StatusPill>
             <EngagementActionsMenu engagementId={id} />
@@ -155,7 +176,10 @@ function Overview({
         {summary.map(([label, value, Icon], index) => (
           <div
             key={label}
-            className={cn("p-5", index ? "border-t sm:border-l sm:border-t-0" : "")}
+            className={cn(
+              "p-5",
+              index ? "border-t sm:border-l sm:border-t-0" : "",
+            )}
           >
             <Icon className="size-4 text-slate-400" />
             <p className="mt-3 text-2xl font-semibold tabular-nums">{value}</p>
@@ -171,8 +195,14 @@ function Overview({
           <dl className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2">
             <BriefItem label="Client" value={client} />
             <BriefItem label="Assessment type" value={engagement.type} />
-            <BriefItem label="Status" value={engagement.status.replaceAll("_", " ")} />
-            <BriefItem label="Classification" value={engagement.securityClassification} />
+            <BriefItem
+              label="Status"
+              value={engagement.status.replaceAll("_", " ")}
+            />
+            <BriefItem
+              label="Classification"
+              value={engagement.securityClassification}
+            />
             <BriefItem
               label="Start date"
               value={formatDate(engagement.startDate)}
@@ -199,7 +229,9 @@ function Overview({
             <span className="text-3xl font-semibold tracking-[-0.03em]">
               {engagement.progress}%
             </span>
-            <StatusPill tone="info">{engagement.status.replaceAll("_", " ")}</StatusPill>
+            <StatusPill tone="info">
+              {engagement.status.replaceAll("_", " ")}
+            </StatusPill>
           </div>
           <div className="mt-3 h-2 rounded-full bg-muted">
             <div
@@ -208,8 +240,8 @@ function Overview({
             />
           </div>
           <p className="mt-4 text-xs leading-5 text-slate-500">
-            Progress averages finished tasks, applied runbook steps, and findings at
-            or past publication.
+            Progress averages finished tasks, applied runbook steps, and
+            findings at or past publication.
           </p>
         </section>
       </div>
@@ -283,7 +315,11 @@ function EngagementStatusPanel({
   );
 }
 
-export function EngagementActionsMenu({ engagementId }: { engagementId: string }) {
+export function EngagementActionsMenu({
+  engagementId,
+}: {
+  engagementId: string;
+}) {
   const itemClass =
     "flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm text-slate-700 outline-none focus:bg-[var(--harbour-50)] focus:text-[var(--harbour-700)]";
   return (
@@ -308,7 +344,10 @@ export function EngagementActionsMenu({ engagementId }: { engagementId: string }
           </DropdownMenu.Item>
           <DropdownMenu.Item asChild className={itemClass}>
             <Link to={`/engagements/${engagementId}?view=findings`}>
-              <ShieldCheck className="size-4 text-slate-500" aria-hidden="true" />
+              <ShieldCheck
+                className="size-4 text-slate-500"
+                aria-hidden="true"
+              />
               Draft finding
             </Link>
           </DropdownMenu.Item>
@@ -321,7 +360,10 @@ export function EngagementActionsMenu({ engagementId }: { engagementId: string }
           <DropdownMenu.Separator className="my-1 border-t" />
           <DropdownMenu.Item asChild className={itemClass}>
             <Link to="/imports">
-              <ArrowLeftRight className="size-4 text-slate-500" aria-hidden="true" />
+              <ArrowLeftRight
+                className="size-4 text-slate-500"
+                aria-hidden="true"
+              />
               Import scanner output
             </Link>
           </DropdownMenu.Item>

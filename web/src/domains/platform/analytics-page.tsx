@@ -96,9 +96,8 @@ type AnalyticsData = {
   }>;
 };
 
-// TODO(engagements): saveViewAction / upsertSlaPolicyAction live in
-// src/server/actions/planning.ts (engagements). These are the expected
-// /api/app/engagements/* names per ARCHITECTURE.md §8.
+// saveViewAction / upsertSlaPolicyAction (planning.ts) are engagements'
+// endpoints (internal/app/engagements/actions.go).
 const SAVE_VIEW_ACTION = "/api/app/engagements/save-view";
 const UPSERT_SLA_ACTION = "/api/app/engagements/upsert-sla-policy";
 
@@ -261,7 +260,11 @@ export default function AnalyticsPage() {
                 required
                 maxLength={120}
               />
-              <Button type="submit" variant="secondary" disabled={saveView.pending}>
+              <Button
+                type="submit"
+                variant="secondary"
+                disabled={saveView.pending}
+              >
                 Save view
               </Button>
             </form>
@@ -327,7 +330,11 @@ export default function AnalyticsPage() {
                 type="number"
               />
             </label>
-            <Button type="submit" variant="secondary" disabled={saveSla.pending}>
+            <Button
+              type="submit"
+              variant="secondary"
+              disabled={saveSla.pending}
+            >
               Save SLA
             </Button>
           </form>

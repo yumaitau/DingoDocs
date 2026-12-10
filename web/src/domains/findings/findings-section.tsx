@@ -322,7 +322,9 @@ function FindingRecord({
           <StatusPill tone={severityTone(finding.severity)}>
             {finding.severity}
           </StatusPill>
-          <StatusPill tone="info">{finding.status.replaceAll("_", " ")}</StatusPill>
+          <StatusPill tone="info">
+            {finding.status.replaceAll("_", " ")}
+          </StatusPill>
         </div>
       </header>
       <div className="grid gap-5 p-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.65fr)]">
@@ -565,7 +567,10 @@ function FindingRecord({
             >
               <div className="max-h-44 space-y-2 overflow-y-auto">
                 {evidence.map((item) => (
-                  <label key={item.id} className="flex items-start gap-2 text-sm">
+                  <label
+                    key={item.id}
+                    className="flex items-start gap-2 text-sm"
+                  >
                     <input
                       type="checkbox"
                       name="evidenceIds"
@@ -581,7 +586,9 @@ function FindingRecord({
                   </label>
                 ))}
                 {!evidence.length ? (
-                  <p className="text-sm text-slate-500">Upload evidence first.</p>
+                  <p className="text-sm text-slate-500">
+                    Upload evidence first.
+                  </p>
                 ) : null}
               </div>
               <ActionError error={link.error} />
@@ -598,7 +605,9 @@ function FindingRecord({
               {finding.comments.map((item) => (
                 <div key={item.id} className="rounded bg-muted p-3 text-sm">
                   <p>{item.body}</p>
-                  <p className="mt-1 text-xs text-slate-500">{item.visibility}</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {item.visibility}
+                  </p>
                 </div>
               ))}
             </div>

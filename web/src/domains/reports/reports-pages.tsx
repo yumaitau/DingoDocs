@@ -8,14 +8,13 @@ import {
   GitBranch,
   Plus,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { action, api, formObject, type ActionResult } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { ReportLayoutEditor } from "./layout-editor";
-import { releaseReportLoadHold } from "./load-hold";
 import {
   field,
   formatDateTime,
@@ -280,11 +279,6 @@ export function ReportPage() {
     queryFn: () => api<ReportData>(`/api/app/reports/reports/${id}`),
   });
   usePageTitle(data?.report.title ?? "Report");
-  // The rendered workspace is what Next had in the HTML at `load`.
-  useEffect(() => {
-    if (data) releaseReportLoadHold();
-  }, [data]);
-  if (error) releaseReportLoadHold();
   throwIfNotFound(error);
   const refresh = useFormAction([key, ["reports", "list"]]);
   const generate = useFormAction([key]);
