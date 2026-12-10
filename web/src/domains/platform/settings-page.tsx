@@ -1,0 +1,921 @@
+// Port of src/app/(app)/settings/page.tsx + settings-forms.tsx.
+import { useEffect, type FormEvent, type ReactNode } from "react";
+import { Link, useLocation } from "react-router";
+import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
+import { usePageTitle } from "@/lib/head";
+import { PageHeader } from "./page-header";
+import {
+  InlineError,
+  PageLoading,
+  Result,
+  useFormAction,
+  usePageData,
+  useStateAction,
+} from "./ui";
+
+const field = "h-10 rounded-md border bg-paper px-3 text-sm";
+const formField = "h-10 w-full rounded-md border bg-paper px-3 text-sm";
+const queryKey = ["platform", "settings"];
+const A = (name: string) => `/api/app/platform/${name}`;
+
+type SettingsData = {
+  organisationName: string;
+  userId: string;
+  grantableRoles: string[];
+  members: Array<{
+    userId: string;
+    name: string;
+    email: string;
+    role: string;
+    activeSessions: number;
+  }>;
+  pendingInvitations: Array<{
+    id: string;
+    email: string;
+    role: string;
+    expiresAtLabel: string;
+  }>;
+  retentionPreview: Array<{
+    id: string;
+    filename: string;
+    retentionUntilLabel: string;
+  }>;
+  retentionBytesLabel: string;
+  activeHolds: Array<{ id: string; reason: string; filename: string }>;
+  dataRegion: string;
+  mfaMode: string | null;
+  mfaGracePeriodDays: number | null;
+  jira: {
+    configured: boolean;
+    defaultEnabled?: boolean;
+    defaultBaseUrl?: string;
+    defaultEmail?: string;
+    defaultProjectKey?: string;
+    defaultIssueType?: string;
+  };
+  scimDomains: ScimDomainView[];
+  saml: SamlServiceProviderView;
+  sso: {
+    protocol: "oidc" | "saml" | null;
+    issuer: string | null;
+    clientId: string | null;
+    entryPoint: string | null;
+    hasCertificate: boolean;
+    scimGroupRolesJson: string | null;
+    groupRolesJson: string | null;
+    emailAttribute: string | null;
+    groupsAttribute: string | null;
+    jitProvisioning: boolean;
+    allowIdpInitiated: boolean;
+    idpEnforcesMfa: boolean;
+  };
+};
+
+export default function SettingsPage() {
+  usePageTitle(null);
+  const { hash } = useLocation();
+  const { data } = usePageData<SettingsData>(queryKey, A("settings"));
+  useEffect(() => {
+    if (data && hash) document.getElementById(hash.slice(1))?.scrollIntoView();
+  }, [data, hash]);
+  const invite = useFormAction(A("create-invitation"), queryKey);
+  const revokeInvite = useFormAction(A("revoke-invitation"), queryKey);
+  const updateRole = useFormAction(A("update-member-role"), queryKey);
+  const forceLogout = useFormAction(A("revoke-user-sessions"), queryKey);
+  const placeHold = useFormAction(A("place-legal-hold"), queryKey);
+  const releaseHold = useFormAction(A("release-legal-hold"), queryKey);
+  const purge = useFormAction(A("purge-retention"), queryKey);
+  const region = useFormAction(A("update-data-region"), queryKey);
+  if (!data) return <PageLoading />;
+  const roles = data.grantableRoles;
+
+  return (
+    <>
+      <PageHeader
+        title="Security and operations"
+        description={`Authentication, sessions, invitations, and retention for ${data.organisationName}.`}
+      />
+      <div className="grid gap-6 px-4 py-6 sm:px-6 xl:grid-cols-2 lg:px-8">
+        <section id="invite" className="rounded-xl border bg-paper p-5">
+          <h2 className="font-semibold">Invite a team member</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Email links are random, hashed at rest, single-use, and expire in 72
+            hours.
+          </p>
+          <form
+            onSubmit={invite.onSubmit}
+            className="mt-4 grid gap-3 sm:grid-cols-[1fr_220px_auto]"
+          >
+            <label className="block">
+              <span className="sr-only">Invitee email address</span>
+              <input
+                className={`${field} w-full`}
+                name="email"
+                type="email"
+                required
+                placeholder="person@example.com"
+              />
+            </label>
+            <label className="block">
+              <span className="sr-only">Role</span>
+              <select
+                className={`${field} w-full`}
+                name="role"
+                defaultValue="consultant"
+              >
+                {roles.map((role) => (
+                  <option key={role} value={role}>
+                    {role.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button disabled={invite.pending}>Send invite</Button>
+          </form>
+          <InlineError message={invite.error} />
+          <ul className="mt-5 divide-y border-t">
+            {data.pendingInvitations.map((invitation) => (
+              <li
+                key={invitation.id}
+                className="flex items-center gap-3 py-3 text-sm"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {invitation.email} · {invitation.role.replaceAll("_", " ")} ·
+                  expires {invitation.expiresAtLabel}
+                </span>
+                <form onSubmit={revokeInvite.onSubmit}>
+                  <input
+                    type="hidden"
+                    name="invitationId"
+                    value={invitation.id}
+                  />
+                  <ConfirmButton
+                    title="Revoke invitation?"
+                    description={`The invitation link sent to ${invitation.email} will stop working.`}
+                    confirmLabel="Revoke invitation"
+                  >
+                    Revoke
+                  </ConfirmButton>
+                </form>
+              </li>
+            ))}
+          </ul>
+          <InlineError message={revokeInvite.error} />
+        </section>
+
+        <section className="rounded-xl border bg-paper p-5">
+          <h2 className="font-semibold">Multi-factor authentication</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Require an authenticator app. Members in scope without one are sent
+            to account security once the grace period ends; 0 days enforces
+            immediately.
+          </p>
+          <div className="mt-4">
+            <MfaPolicyForm
+              mfaMode={data.mfaMode ?? undefined}
+              mfaGracePeriodDays={data.mfaGracePeriodDays ?? undefined}
+            />
+          </div>
+        </section>
+
+        <section className="rounded-xl border bg-paper p-5">
+          <h2 className="font-semibold">Personal account security</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Register passkeys, rotate MFA recovery codes, and revoke your
+            devices.
+          </p>
+          <Button asChild variant="secondary" className="mt-4">
+            <Link to="/account/security">Manage account security</Link>
+          </Button>
+        </section>
+
+        <section className="rounded-xl border bg-paper xl:col-span-2">
+          <div className="border-b p-5">
+            <h2 className="font-semibold">Members, roles, and sessions</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Role changes cannot exceed your privilege. Force logout ends a
+              member&apos;s current sessions for this organisation; they must
+              sign in again.
+            </p>
+          </div>
+          <ul className="divide-y">
+            {data.members.map((member) => (
+              <li
+                key={member.userId}
+                className="flex flex-wrap items-center gap-4 p-4"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">
+                    {member.name} · {member.email}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {member.role.replaceAll("_", " ")} · {member.activeSessions}{" "}
+                    active session(s)
+                  </p>
+                </div>
+                <form onSubmit={updateRole.onSubmit} className="flex gap-2">
+                  <input type="hidden" name="userId" value={member.userId} />
+                  <label className="block">
+                    <span className="sr-only">Role for {member.email}</span>
+                    <select
+                      className={field}
+                      name="role"
+                      defaultValue={member.role}
+                      disabled={member.userId === data.userId}
+                    >
+                      {roles.map((role) => (
+                        <option key={role} value={role}>
+                          {role.replaceAll("_", " ")}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={member.userId === data.userId}
+                  >
+                    Update role
+                  </Button>
+                </form>
+                <form onSubmit={forceLogout.onSubmit}>
+                  <input type="hidden" name="userId" value={member.userId} />
+                  <ConfirmButton
+                    disabled={!member.activeSessions}
+                    title="Force logout?"
+                    description={`Every active session for ${member.email} ends immediately. They will need to sign in again.`}
+                    confirmLabel="Force logout"
+                  >
+                    Force logout
+                  </ConfirmButton>
+                </form>
+              </li>
+            ))}
+          </ul>
+          <div className="px-4 pb-3">
+            <InlineError message={updateRole.error ?? forceLogout.error} />
+          </div>
+        </section>
+
+        <section className="rounded-xl border bg-paper p-5">
+          <h2 className="font-semibold">Legal holds</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Held evidence is excluded from previews and scheduled destruction.
+          </p>
+          <form onSubmit={placeHold.onSubmit} className="mt-4 space-y-3">
+            <label className="block">
+              <span className="sr-only">Evidence UUID</span>
+              <input
+                className={`${field} w-full`}
+                name="evidenceId"
+                required
+                placeholder="Evidence UUID"
+              />
+            </label>
+            <label className="block">
+              <span className="sr-only">Legal or regulatory reason</span>
+              <input
+                className={`${field} w-full`}
+                name="reason"
+                required
+                placeholder="Legal or regulatory reason"
+              />
+            </label>
+            <Button disabled={placeHold.pending}>Place hold</Button>
+          </form>
+          <InlineError message={placeHold.error} />
+          <ul className="mt-5 divide-y border-t">
+            {data.activeHolds.map((hold) => (
+              <li
+                key={hold.id}
+                className="flex items-center gap-3 py-3 text-sm"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {hold.filename} · {hold.reason}
+                </span>
+                <form onSubmit={releaseHold.onSubmit}>
+                  <input type="hidden" name="holdId" value={hold.id} />
+                  <ConfirmButton
+                    title="Release legal hold?"
+                    description={`Releasing the hold on ${hold.filename} allows scheduled retention and destruction rules to apply again.`}
+                    confirmLabel="Release hold"
+                  >
+                    Release
+                  </ConfirmButton>
+                </form>
+              </li>
+            ))}
+          </ul>
+          <InlineError message={releaseHold.error} />
+        </section>
+
+        <section className="rounded-xl border bg-paper p-5">
+          <h2 className="font-semibold">Retention preview and purge</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            {data.retentionPreview.length} object(s), {data.retentionBytesLabel}{" "}
+            bytes are eligible now. Metadata and destruction audits remain after
+            blobs are removed.
+          </p>
+          <ul className="mt-3 max-h-36 space-y-1 overflow-auto text-xs text-slate-600">
+            {data.retentionPreview.map((item) => (
+              <li key={item.id}>
+                {item.filename} · {item.retentionUntilLabel}
+              </li>
+            ))}
+          </ul>
+          <form onSubmit={purge.onSubmit} className="mt-4 flex gap-2">
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">Purge confirmation</span>
+              <input
+                className={`${field} w-full`}
+                name="confirmation"
+                required
+                placeholder={`Type PURGE ${data.retentionPreview.length}`}
+              />
+            </label>
+            <Button disabled={!data.retentionPreview.length || purge.pending}>
+              Purge permanently
+            </Button>
+          </form>
+          <InlineError message={purge.error} />
+          <p className="mt-3 text-xs text-slate-500">
+            Scheduled retention processing runs daily at 02:15 in the configured
+            cron time zone, soft-deleting expired findings and engagements and
+            archiving expired reports.
+          </p>
+        </section>
+
+        <section className="rounded-xl border bg-paper p-5">
+          <h2 className="font-semibold">Data region</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Label for residency. Optional S3 client region uses this when a
+            caller supplies it; buckets are not moved.
+          </p>
+          <form
+            key={data.dataRegion}
+            onSubmit={region.onSubmit}
+            className="mt-4 flex gap-2"
+          >
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">Data region</span>
+              <input
+                className={`${field} w-full`}
+                name="dataRegion"
+                defaultValue={data.dataRegion}
+                required
+              />
+            </label>
+            <Button disabled={region.pending}>Save region</Button>
+          </form>
+          <InlineError message={region.error} />
+        </section>
+
+        <section className="rounded-xl border bg-paper p-5">
+          <h2 className="font-semibold">Jira (one-way)</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Push findings to Jira issues. Status pull maps known names onto
+            finding workflow transitions.
+          </p>
+          <div className="mt-4">
+            <JiraConnectionForm {...data.jira} />
+          </div>
+        </section>
+
+        <section className="rounded-xl border bg-paper p-5">
+          <h2 className="font-semibold">Slack and Teams</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Engagement events deliver through Slack and Microsoft Teams
+            notification channels managed on the Integrations page.
+          </p>
+          <Button asChild variant="secondary" className="mt-4">
+            <Link to="/integrations">Open notification channels</Link>
+          </Button>
+        </section>
+
+        <section className="rounded-xl border bg-paper p-5">
+          <h2 className="font-semibold">SCIM 2.0</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Bearer token is hashed at rest (SHA-256) and shown once. Endpoints
+            live under /api/scim/v2/Users and /api/scim/v2/Groups.
+          </p>
+          <div className="mt-4">
+            <ScimTokenForm />
+          </div>
+          <h3 className="mt-6 text-sm font-semibold">Verified domains</h3>
+          <p className="mt-1 text-sm text-slate-500">
+            SCIM only creates users whose email domain this organisation has
+            verified with a DNS TXT record.
+          </p>
+          <div className="mt-3">
+            <ScimDomainsForm domains={data.scimDomains} />
+          </div>
+        </section>
+
+        <section className="rounded-xl border bg-paper xl:col-span-2 p-5">
+          <h2 className="font-semibold">Per-organisation SSO</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            SAML 2.0 sign-in for this organisation. People sign in with SSO
+            using an email on a verified domain (see Verified domains above),
+            and only after a DingoDocs-started request unless IdP-initiated
+            sign-in is allowed. Per-org OIDC settings are stored only;
+            deployment-wide providers still come from environment variables.
+          </p>
+          <div className="mt-4">
+            <SamlServiceProviderDetails urls={data.saml} />
+          </div>
+          <div className="mt-4">
+            <SsoPolicyForm
+              key={JSON.stringify(data.sso)}
+              protocol={data.sso.protocol ?? undefined}
+              issuer={data.sso.issuer ?? undefined}
+              clientId={data.sso.clientId ?? undefined}
+              entryPoint={data.sso.entryPoint ?? undefined}
+              hasCertificate={data.sso.hasCertificate}
+              scimGroupRolesJson={data.sso.scimGroupRolesJson ?? undefined}
+              groupRolesJson={data.sso.groupRolesJson ?? undefined}
+              emailAttribute={data.sso.emailAttribute ?? undefined}
+              groupsAttribute={data.sso.groupsAttribute ?? undefined}
+              jitProvisioning={data.sso.jitProvisioning}
+              allowIdpInitiated={data.sso.allowIdpInitiated}
+              idpEnforcesMfa={data.sso.idpEnforcesMfa}
+            />
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
+// ---- settings-forms.tsx ----
+
+export function JiraConnectionForm({
+  configured = false,
+  defaultBaseUrl,
+  defaultEmail,
+  defaultProjectKey,
+  defaultIssueType,
+  defaultEnabled = true,
+}: {
+  configured?: boolean;
+  defaultBaseUrl?: string;
+  defaultEmail?: string;
+  defaultProjectKey?: string;
+  defaultIssueType?: string;
+  defaultEnabled?: boolean;
+}) {
+  const save = useStateAction(A("save-jira-connection"), queryKey);
+  const test = useStateAction(A("test-jira-connection"));
+  return (
+    <div className="space-y-3">
+      <form onSubmit={save.onSubmit} className="space-y-3">
+        <label className="block text-sm font-medium">
+          Base URL
+          <input
+            className={`${formField} mt-1`}
+            name="baseUrl"
+            type="url"
+            required
+            defaultValue={defaultBaseUrl}
+            placeholder="https://example.atlassian.net"
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          Email
+          <input
+            className={`${formField} mt-1`}
+            name="email"
+            type="email"
+            required
+            defaultValue={defaultEmail}
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          API token
+          <input
+            className={`${formField} mt-1`}
+            name="apiToken"
+            type="password"
+            required
+            autoComplete="off"
+            placeholder={
+              configured ? "Re-enter the API token to save changes" : undefined
+            }
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          Project key
+          <input
+            className={`${formField} mt-1`}
+            name="projectKey"
+            defaultValue={defaultProjectKey}
+            placeholder="SEC"
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          Issue type
+          <input
+            className={`${formField} mt-1`}
+            name="issueType"
+            defaultValue={defaultIssueType}
+            placeholder="Task"
+          />
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            name="enabled"
+            type="checkbox"
+            defaultChecked={defaultEnabled}
+          />{" "}
+          Enabled
+        </label>
+        <Button disabled={save.pending}>
+          {save.pending ? "Saving…" : "Save Jira"}
+        </Button>
+        <Result state={save.state} />
+      </form>
+      <form
+        onSubmit={(event: FormEvent<HTMLFormElement>) => {
+          event.preventDefault();
+          void test.run({});
+        }}
+      >
+        <Button variant="secondary" disabled={test.pending}>
+          {test.pending ? "Testing…" : "Test connection"}
+        </Button>
+        <Result state={test.state} />
+      </form>
+    </div>
+  );
+}
+
+export function ScimTokenForm() {
+  const create = useStateAction(A("create-scim-token"), queryKey);
+  return (
+    <form onSubmit={create.onSubmit}>
+      <Button disabled={create.pending}>
+        {create.pending ? "Creating…" : "Create SCIM token"}
+      </Button>
+      <Result state={create.state} />
+    </form>
+  );
+}
+
+export type ScimDomainView = {
+  domain: string;
+  verified: boolean;
+  txtName: string;
+  txtValue: string;
+};
+
+function ScimDomainRow({ entry }: { entry: ScimDomainView }) {
+  const verify = useStateAction(A("verify-scim-domain"), queryKey);
+  const remove = useStateAction(A("remove-scim-domain"), queryKey);
+  return (
+    <li className="rounded-md border p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium">{entry.domain}</span>
+        <span
+          className={`rounded px-2 py-0.5 text-xs ${entry.verified ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}
+        >
+          {entry.verified ? "Verified" : "Pending verification"}
+        </span>
+      </div>
+      {entry.verified ? null : (
+        <dl className="mt-2 grid gap-1 text-xs">
+          <dt className="text-slate-500">TXT record name</dt>
+          <dd className="break-all font-mono">{entry.txtName}</dd>
+          <dt className="text-slate-500">TXT record value</dt>
+          <dd className="break-all font-mono">{entry.txtValue}</dd>
+        </dl>
+      )}
+      <div className="mt-3 flex gap-2">
+        {entry.verified ? null : (
+          <form onSubmit={verify.onSubmit}>
+            <input type="hidden" name="domain" value={entry.domain} />
+            <Button size="sm" disabled={verify.pending}>
+              {verify.pending ? "Verifying…" : "Verify"}
+            </Button>
+          </form>
+        )}
+        <form onSubmit={remove.onSubmit}>
+          <input type="hidden" name="domain" value={entry.domain} />
+          <ConfirmButton
+            disabled={remove.pending}
+            title={`Remove ${entry.domain}?`}
+            description="SCIM provisioning stops trusting this domain. You will need to verify it again to re-add it."
+            confirmLabel="Remove domain"
+          >
+            {remove.pending ? "Removing…" : "Remove"}
+          </ConfirmButton>
+        </form>
+      </div>
+      <Result state={verify.state} />
+      <Result state={remove.state} />
+    </li>
+  );
+}
+
+export function ScimDomainsForm({ domains }: { domains: ScimDomainView[] }) {
+  const add = useStateAction(A("add-scim-domain"), queryKey);
+  return (
+    <div className="space-y-3">
+      {domains.length ? (
+        <ul className="space-y-2">
+          {domains.map((entry) => (
+            <ScimDomainRow key={entry.domain} entry={entry} />
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-slate-500">
+          No domains yet. SCIM can&apos;t create users until a domain is
+          verified.
+        </p>
+      )}
+      <form onSubmit={add.onSubmit} className="flex gap-2">
+        <input
+          className={`${formField} min-w-0 flex-1`}
+          name="domain"
+          required
+          placeholder="example.com"
+          aria-label="Email domain"
+        />
+        <Button disabled={add.pending}>
+          {add.pending ? "Adding…" : "Add domain"}
+        </Button>
+      </form>
+      <Result state={add.state} />
+    </div>
+  );
+}
+
+const MFA_MODES = ["optional", "admin_required", "all_users_required"] as const;
+const mfaModeLabels: Record<(typeof MFA_MODES)[number], string> = {
+  optional: "Optional",
+  admin_required: "Required for administrators",
+  all_users_required: "Required for everyone",
+};
+
+export function MfaPolicyForm({
+  mfaMode,
+  mfaGracePeriodDays,
+}: {
+  mfaMode?: string;
+  mfaGracePeriodDays?: number;
+}) {
+  const save = useStateAction(A("save-mfa-policy"), queryKey);
+  const current = MFA_MODES.find((mode) => mode === mfaMode) ?? "optional";
+  return (
+    <form onSubmit={save.onSubmit} className="space-y-3">
+      <label className="block text-sm font-medium">
+        Requirement
+        <select
+          className={`${formField} mt-1`}
+          name="mfaMode"
+          defaultValue={current}
+        >
+          {MFA_MODES.map((mode) => (
+            <option key={mode} value={mode}>
+              {mfaModeLabels[mode]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block text-sm font-medium">
+        Grace period (days)
+        <input
+          className={`${formField} mt-1`}
+          name="mfaGracePeriodDays"
+          type="number"
+          min={0}
+          max={30}
+          step={1}
+          required
+          defaultValue={mfaGracePeriodDays ?? 0}
+        />
+      </label>
+      <Button disabled={save.pending}>
+        {save.pending ? "Saving…" : "Save MFA requirement"}
+      </Button>
+      <Result state={save.state} />
+    </form>
+  );
+}
+
+export type SamlServiceProviderView = {
+  entityId: string;
+  acsUrl: string;
+  metadataUrl: string;
+  loginUrl: string;
+};
+
+function CopyField({ label, value }: { label: string; value: string }) {
+  return (
+    <label className="block text-sm font-medium">
+      {label}
+      <input
+        className={`${formField} mt-1 font-mono text-xs`}
+        readOnly
+        value={value}
+        onFocus={(event) => event.currentTarget.select()}
+      />
+    </label>
+  );
+}
+
+export function SamlServiceProviderDetails({
+  urls,
+}: {
+  urls: SamlServiceProviderView;
+}) {
+  return (
+    <div className="space-y-3 rounded-md border bg-muted/40 p-3">
+      <p className="text-sm text-slate-600">
+        Give these to your identity provider. The entity ID is also the audience
+        your IdP must put in each assertion.
+      </p>
+      <CopyField label="SP entity ID (audience)" value={urls.entityId} />
+      <CopyField label="ACS URL (HTTP-POST)" value={urls.acsUrl} />
+      <CopyField label="SP metadata URL" value={urls.metadataUrl} />
+      <CopyField
+        label="Sign-in URL for this organisation"
+        value={urls.loginUrl}
+      />
+    </div>
+  );
+}
+
+function Toggle({
+  name,
+  defaultChecked,
+  label,
+  hint,
+}: {
+  name: string;
+  defaultChecked?: boolean;
+  label: string;
+  hint: ReactNode;
+}) {
+  return (
+    <label className="flex items-start gap-2 text-sm">
+      <input
+        className="mt-1"
+        name={name}
+        type="checkbox"
+        defaultChecked={defaultChecked}
+      />
+      <span>
+        <span className="font-medium">{label}</span>
+        <span className="block text-slate-500">{hint}</span>
+      </span>
+    </label>
+  );
+}
+
+export function SsoPolicyForm({
+  protocol,
+  issuer,
+  clientId,
+  entryPoint,
+  hasCertificate,
+  scimGroupRolesJson,
+  groupRolesJson,
+  emailAttribute,
+  groupsAttribute,
+  jitProvisioning,
+  allowIdpInitiated,
+  idpEnforcesMfa,
+}: {
+  protocol?: "oidc" | "saml";
+  issuer?: string;
+  clientId?: string;
+  entryPoint?: string;
+  hasCertificate?: boolean;
+  scimGroupRolesJson?: string;
+  groupRolesJson?: string;
+  emailAttribute?: string;
+  groupsAttribute?: string;
+  jitProvisioning?: boolean;
+  allowIdpInitiated?: boolean;
+  idpEnforcesMfa?: boolean;
+}) {
+  const save = useStateAction(A("save-sso-policy"), queryKey);
+  return (
+    <form onSubmit={save.onSubmit} className="space-y-3">
+      <label className="block text-sm font-medium">
+        Protocol
+        <select
+          className={`${formField} mt-1`}
+          name="protocol"
+          defaultValue={protocol ?? "oidc"}
+        >
+          <option value="oidc">OIDC</option>
+          <option value="saml">SAML</option>
+        </select>
+      </label>
+      <label className="block text-sm font-medium">
+        Issuer (SAML: IdP entity ID)
+        <input
+          className={`${formField} mt-1`}
+          name="issuer"
+          required
+          defaultValue={issuer}
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        Client ID
+        <input
+          className={`${formField} mt-1`}
+          name="clientId"
+          required
+          defaultValue={clientId}
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        Client secret (OIDC)
+        <input
+          className={`${formField} mt-1`}
+          name="clientSecret"
+          type="password"
+          autoComplete="off"
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        SAML entry point (IdP SSO URL)
+        <input
+          className={`${formField} mt-1`}
+          name="entryPoint"
+          type="url"
+          defaultValue={entryPoint}
+          placeholder="https://idp.example.com/saml/sso"
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        SAML IdP certificate {hasCertificate ? "(configured)" : ""}
+        <textarea
+          className="mt-1 min-h-24 w-full rounded-md border bg-paper p-2 font-mono text-xs"
+          name="certificate"
+          placeholder="-----BEGIN CERTIFICATE-----"
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        SAML email attribute
+        <input
+          className={`${formField} mt-1`}
+          name="emailAttribute"
+          defaultValue={emailAttribute}
+          placeholder="email"
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        SAML groups attribute
+        <input
+          className={`${formField} mt-1`}
+          name="groupsAttribute"
+          defaultValue={groupsAttribute}
+          placeholder="groups"
+        />
+      </label>
+      <Toggle
+        name="jitProvisioning"
+        defaultChecked={jitProvisioning}
+        label="Just-in-time provisioning"
+        hint="Add people on verified domains at their first SAML sign-in, with the role from the group mapping (read only by default)."
+      />
+      <Toggle
+        name="allowIdpInitiated"
+        defaultChecked={allowIdpInitiated}
+        label="Allow IdP-initiated sign-in"
+        hint="Accept unsolicited responses started from the IdP dashboard. Off is safer: only sign-ins started in DingoDocs are accepted."
+      />
+      <Toggle
+        name="idpEnforcesMfa"
+        defaultChecked={idpEnforcesMfa}
+        label="IdP enforces MFA"
+        hint="Let people with an authenticator app sign in through SAML without their DingoDocs code. Turn on only if your IdP requires MFA for this app."
+      />
+      <label className="block text-sm font-medium">
+        SCIM group → role JSON
+        <textarea
+          className="mt-1 min-h-20 w-full rounded-md border bg-paper p-2 font-mono text-xs"
+          name="scimGroupRoles"
+          defaultValue={scimGroupRolesJson}
+          placeholder='{"Engineers":"consultant"}'
+        />
+      </label>
+      <label className="block text-sm font-medium">
+        SSO group → role JSON
+        <textarea
+          className="mt-1 min-h-20 w-full rounded-md border bg-paper p-2 font-mono text-xs"
+          name="groupRoles"
+          defaultValue={groupRolesJson}
+          placeholder='{"admins":"organisation_administrator"}'
+        />
+      </label>
+      <Button disabled={save.pending}>
+        {save.pending ? "Saving…" : "Save SSO policy"}
+      </Button>
+      <Result state={save.state} />
+    </form>
+  );
+}
