@@ -8,12 +8,26 @@ package importsexchange
 
 import "dingodocs/internal/app"
 
-// Register installs this domain's routes and cross-domain ports. It is
-// called once at startup by internal/server (domains.go) after shared deps
-// exist. Register full paths on r.Root (/api/v1, /api/portal, ...) or r.App
-// (/api/app/importsexchange/... JSON endpoints that replace server actions).
+// Register installs this domain's routes.
+//
+//	POST /api/v1/engagements/{id}/imports         src/app/api/v1/engagements/[id]/imports/route.ts
+//	GET  /api/v1/imports/{id}                     src/app/api/v1/imports/[id]/route.ts
+//	POST /api/exports/organisation                src/app/api/exports/organisation/route.ts
+//	GET  /api/app/importsexchange/imports         (app)/imports/page.tsx data
+//	GET  /api/app/importsexchange/imports/{id}    (app)/imports/[id]/page.tsx data
+//	POST /api/app/importsexchange/preview-scanner-import         previewScannerImportAction
+//	POST /api/app/importsexchange/imports/{id}/apply             applyScannerImportAction
+//	POST /api/app/importsexchange/import-organisation-bundle     importOrganisationBundleAction
 func Register(r app.Router, d *app.Deps) error {
-	_ = r
-	_ = d
+	h := &handlers{svc: &service{d: d}, d: d}
+	r.Root.Post("/api/v1/engagements/{id}/imports", h.postEngagementImports)
+	r.Root.Get("/api/v1/imports/{id}", h.getImport)
+	r.Root.Post("/api/exports/organisation", h.exportOrganisation)
+
+	r.App.Get("/api/app/importsexchange/imports", h.importsPage)
+	r.App.Get("/api/app/importsexchange/imports/{id}", h.importPreviewPage)
+	r.App.Post("/api/app/importsexchange/preview-scanner-import", h.previewScannerImportAction)
+	r.App.Post("/api/app/importsexchange/imports/{id}/apply", h.applyScannerImportAction)
+	r.App.Post("/api/app/importsexchange/import-organisation-bundle", h.importOrganisationBundleAction)
 	return nil
 }

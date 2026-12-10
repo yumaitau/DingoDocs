@@ -1,0 +1,802 @@
+package importsexchange
+
+// Organisation export and bundle import: exportOrganisation and
+// importOrganisationBundle from src/server/services/data-exchange.ts.
+// Rows are rendered in Drizzle's JSON shape (rowjson.go) and handled as
+// ordered JavaScript values, so JSON.stringify(payload, null, 2) output and
+// its checksum are reproduced exactly.
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"strings"
+	"time"
+
+	"dingodocs/internal/app/importsexchange/scanner"
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/events"
+)
+
+// selectRows runs `select rowJSON from table alias where ...` and parses
+// every row into an ordered object.
+func (s *service) selectRows(ctx context.Context, table, from, where string, args []any, keys ...string) ([]*scanner.Obj, error) {
+	alias := "t"
+	if from == "" {
+		from = table + " t"
+	}
+	rows, err := s.d.DB.Q(ctx).Query(ctx, "select "+rowJSON(table, alias, keys...)+" from "+from+" where "+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*scanner.Obj{}
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		v, err := scanner.ParseJSON(raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v.(*scanner.Obj))
+	}
+	return out, rows.Err()
+}
+
+var exportRefKeys = []string{"clientId", "engagementId", "findingId", "evidenceId", "reportId", "reportVersionId", "retestAttemptId"}
+
+// Export is the exportOrganisation result.
+type Export struct {
+	JSON     string
+	Checksum string
+}
+
+// ExportOrganisation mirrors exportOrganisation (call inside RunInOrganisation).
+func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mode string) (Export, error) {
+	org := actor.OrganisationID
+	byOrg := "t.organisation_id = $1"
+	args := []any{org}
+	load := func(table string, keys ...string) ([]*scanner.Obj, error) {
+		return s.selectRows(ctx, table, "", byOrg, args, keys...)
+	}
+	organisation, err := s.selectRows(ctx, "organisations", "", "t.id = $1", args)
+	if err != nil {
+		return Export{}, err
+	}
+	tables := map[string][]*scanner.Obj{}
+	for _, table := range []string{"clients", "engagements", "findings", "assets", "scope_versions", "scope_items", "reports", "tasks", "audit_events", "time_entries", "notes", "finding_templates"} {
+		if tables[table], err = load(table); err != nil {
+			return Export{}, err
+		}
+	}
+	if tables["evidence"], err = s.selectRows(ctx, "evidence", "", byOrg+" and t.deleted_at is null", args,
+		"id", "clientId", "engagementId", "originalFilename", "mediaType", "sizeBytes", "sha256", "classification",
+		"restrictions", "retentionStatus", "retentionUntil", "version", "immutable", "malwareScanStatus", "createdAt"); err != nil {
+		return Export{}, err
+	}
+	if tables["report_versions"], err = load("report_versions", "id", "reportId", "version", "status", "content", "immutable",
+		"renderStatus", "checksum", "createdBy", "approvedBy", "approvedAt", "clientVisible", "clientApprovedBy",
+		"clientApprovedAt", "publishedAt", "createdAt"); err != nil {
+		return Export{}, err
+	}
+	members, err := s.members(ctx, org)
+	if err != nil {
+		return Export{}, err
+	}
+	if len(organisation) == 0 {
+		return Export{}, errExchangeScope()
+	}
+	migrationTables := []string{"client_contacts", "engagement_contacts", "engagement_members", "comments", "finding_versions",
+		"finding_transitions", "evidence_findings", "report_transitions", "report_reviews", "remediation_updates",
+		"retest_attempts", "retest_notes", "retest_evidence"}
+	if mode == "migration" {
+		for _, table := range migrationTables {
+			if tables[table], err = load(table); err != nil {
+				return Export{}, err
+			}
+		}
+	}
+
+	// Soft-deleted rows (and children of deleted parents) are not exported,
+	// so export -> import cannot resurrect deleted data. Parents first.
+	live := map[string]map[string]bool{}
+	keep := func(rows []*scanner.Obj) []any {
+		out := []any{}
+		for _, row := range rows {
+			if scanner.Truthy(row.Get("deletedAt")) {
+				continue
+			}
+			ok := true
+			for _, key := range exportRefKeys {
+				value := row.Get(key)
+				ids, tracked := live[key]
+				if scanner.Truthy(value) && tracked && !ids[scanner.JSString(value)] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				out = append(out, row)
+			}
+		}
+		return out
+	}
+	idsOf := func(rows []any) map[string]bool {
+		ids := map[string]bool{}
+		for _, row := range rows {
+			ids[scanner.JSString(row.(*scanner.Obj).Get("id"))] = true
+		}
+		return ids
+	}
+	liveClients := keep(tables["clients"])
+	live["clientId"] = idsOf(liveClients)
+	liveEngagements := keep(tables["engagements"])
+	live["engagementId"] = idsOf(liveEngagements)
+	liveFindings := keep(tables["findings"])
+	live["findingId"] = idsOf(liveFindings)
+	liveEvidence := keep(tables["evidence"])
+	live["evidenceId"] = idsOf(liveEvidence)
+	liveReports := keep(tables["reports"])
+	live["reportId"] = idsOf(liveReports)
+	liveReportVersions := keep(tables["report_versions"])
+	live["reportVersionId"] = idsOf(liveReportVersions)
+	liveRetestAttempts := keep(tables["retest_attempts"])
+	live["retestAttemptId"] = idsOf(liveRetestAttempts)
+
+	payload := scanner.NewObj()
+	payload.Set("format", "dingodocs-organisation")
+	payload.Set("version", float64(1))
+	payload.Set("mode", mode)
+	payload.Set("exportedAt", jsNow())
+	payload.Set("organisation", withoutSecrets(organisation[0]))
+	payload.Set("clients", liveClients)
+	payload.Set("engagements", liveEngagements)
+	payload.Set("findings", liveFindings)
+	payload.Set("evidence", liveEvidence)
+	payload.Set("assets", keep(tables["assets"]))
+	payload.Set("scopeVersions", keep(tables["scope_versions"]))
+	payload.Set("scopeItems", keep(tables["scope_items"]))
+	payload.Set("reports", liveReports)
+	payload.Set("reportVersions", liveReportVersions)
+	payload.Set("tasks", keep(tables["tasks"]))
+	payload.Set("auditEvents", objs(tables["audit_events"]))
+	payload.Set("timeEntries", keep(tables["time_entries"]))
+	if mode == "migration" {
+		notes := []any{}
+		for _, row := range keep(tables["notes"]) {
+			if scanner.JSString(row.(*scanner.Obj).Get("visibility")) != "private" {
+				notes = append(notes, row)
+			}
+		}
+		payload.Set("notes", notes)
+		payload.Set("findingTemplates", objs(tables["finding_templates"]))
+		payload.Set("members", members)
+		payload.Set("clientContacts", keep(tables["client_contacts"]))
+		payload.Set("engagementContacts", keep(tables["engagement_contacts"]))
+		payload.Set("engagementMembers", keep(tables["engagement_members"]))
+		commentTargets := map[string]map[string]bool{"finding": live["findingId"], "report": live["reportId"]}
+		comments := []any{}
+		for _, row := range keep(tables["comments"]) {
+			c := row.(*scanner.Obj)
+			if scanner.JSString(c.Get("visibility")) == "private" {
+				continue
+			}
+			if targets, ok := commentTargets[scanner.JSString(c.Get("targetType"))]; ok && !targets[scanner.JSString(c.Get("targetId"))] {
+				continue
+			}
+			comments = append(comments, row)
+		}
+		payload.Set("comments", comments)
+		payload.Set("findingVersions", keep(tables["finding_versions"]))
+		payload.Set("findingTransitions", keep(tables["finding_transitions"]))
+		payload.Set("evidenceFindings", keep(tables["evidence_findings"]))
+		payload.Set("reportTransitions", keep(tables["report_transitions"]))
+		payload.Set("reportReviews", keep(tables["report_reviews"]))
+		payload.Set("remediationUpdates", keep(tables["remediation_updates"]))
+		payload.Set("retestAttempts", liveRetestAttempts)
+		payload.Set("retestNotes", keep(tables["retest_notes"]))
+		payload.Set("retestEvidence", keep(tables["retest_evidence"]))
+	}
+	out := scanner.StringifyIndent(payload)
+	sum := sha256.Sum256([]byte(out))
+	checksum := hex.EncodeToString(sum[:])
+	err = insertAudit(ctx, s.d, auditRow{
+		OrganisationID: org, ActorID: actor.UserID, Action: "organisation." + mode + "_exported",
+		TargetType: "organisation", TargetID: org,
+		Metadata: orderedJSON("checksum", checksum, "counts", orderedJSON(
+			"engagements", len(liveEngagements), "findings", len(liveFindings), "evidence", len(liveEvidence))),
+	})
+	return Export{JSON: out, Checksum: checksum}, err
+}
+
+func objs(rows []*scanner.Obj) []any {
+	out := make([]any, len(rows))
+	for i, r := range rows {
+		out[i] = r
+	}
+	return out
+}
+
+func (s *service) members(ctx context.Context, organisationID string) ([]any, error) {
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select json_build_object('userId', m.user_id, 'role', m.role, 'name', u.name,
+  'email', u.email, 'joinedAt', `+jsTimeSQL("m.joined_at")+`)::text
+from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.deleted_at is null`, organisationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []any{}
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		v, err := scanner.ParseJSON(raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// withoutSecrets mirrors withoutSecrets(): drop the SSO client secret.
+func withoutSecrets(row *scanner.Obj) *scanner.Obj {
+	policy, ok := row.Get("securityPolicy").(*scanner.Obj)
+	if !ok {
+		return row
+	}
+	sso, ok := policy.Get("sso").(*scanner.Obj)
+	if !ok || !scanner.Truthy(sso) {
+		return row
+	}
+	publicSSO := sso.Without("clientSecretEncrypted")
+	nextPolicy := policy.Without("")
+	nextPolicy.Set("sso", publicSSO)
+	out := row.Without("")
+	out.Set("securityPolicy", nextPolicy)
+	return out
+}
+
+// ---- organisation bundle import -------------------------------------------
+
+// ImportCounts mirrors the importOrganisationBundle counts (key order kept).
+type ImportCounts struct {
+	Clients         int `json:"clients"`
+	Engagements     int `json:"engagements"`
+	Findings        int `json:"findings"`
+	FindingsSkipped int `json:"findingsSkipped"`
+	Templates       int `json:"templates"`
+	Runbooks        int `json:"runbooks"`
+	RiskMatrices    int `json:"riskMatrices"`
+	EvidenceSkipped int `json:"evidenceSkipped"`
+}
+
+var bundleUUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+func asUUID(v any) string {
+	if s, ok := v.(string); ok && bundleUUID.MatchString(s) {
+		return s
+	}
+	return ""
+}
+
+// typeError mirrors a JavaScript TypeError from the TS bundle code.
+func typeError(msg string) error { return apperr.Domain(msg) }
+
+// field reads row.key where a nullish row throws.
+func field(row any, key string) (any, error) {
+	if scanner.Nullish(row) {
+		return nil, typeError(fmt.Sprintf("Cannot read properties of %s (reading '%s')", scanner.JSString(row), key))
+	}
+	return scanner.Get(row, key), nil
+}
+
+// jsIterate mirrors `for (const row of value ?? [])`.
+func jsIterate(v any, name string) ([]any, error) {
+	switch x := v.(type) {
+	case nil:
+		return nil, nil
+	case []any:
+		return x, nil
+	case string:
+		out := []any{}
+		for _, r := range x {
+			out = append(out, string(r))
+		}
+		return out, nil
+	}
+	if v == scanner.Undefined {
+		return nil, nil
+	}
+	return nil, typeError(name + " is not iterable")
+}
+
+// nullableText mirrors `(row.x as string | null | undefined) ?? null`.
+func nullableText(v any) any {
+	switch x := v.(type) {
+	case nil:
+		return nil
+	case string:
+		return x
+	case *scanner.Obj, []any:
+		return scanner.Stringify(x)
+	}
+	if scanner.Nullish(v) {
+		return nil
+	}
+	return scanner.JSString(v)
+}
+
+// textOr mirrors String(row.x ?? fallback).
+func textOr(v any, fallback string) string {
+	if scanner.Nullish(v) {
+		return fallback
+	}
+	return scanner.JSString(v)
+}
+
+// jsonOr mirrors `(row.x as Record) ?? fallback` stored as jsonb.
+func jsonOr(v any, fallback string) string {
+	if scanner.Nullish(v) {
+		return fallback
+	}
+	return scanner.Stringify(v)
+}
+
+// stringArray mirrors `Array.isArray(row.x) ? (row.x as string[]) : []`.
+func stringArray(v any) []*string {
+	arr, ok := v.([]any)
+	out := []*string{}
+	if !ok {
+		return out
+	}
+	for _, e := range arr {
+		if scanner.Nullish(e) {
+			out = append(out, nil)
+			continue
+		}
+		s := scanner.JSString(e)
+		out = append(out, &s)
+	}
+	return out
+}
+
+// jsonArrayOr mirrors `Array.isArray(row.x) ? row.x : []` stored as jsonb.
+func jsonArrayOr(v any) string {
+	if arr, ok := v.([]any); ok {
+		return scanner.Stringify(arr)
+	}
+	return "[]"
+}
+
+// numberOr mirrors Number(row.x ?? fallback) for an integer column.
+func numberOr(v any, fallback float64) (any, error) {
+	n := fallback
+	if !scanner.Nullish(v) {
+		n = scanner.ToNumber(v)
+	}
+	if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
+		return nil, typeError(fmt.Sprintf("invalid input syntax for type integer: %q", scanner.FormatNumber(n)))
+	}
+	return int64(n), nil
+}
+
+// dateOrNil mirrors `row.x ? new Date(String(row.x)) : null`.
+func dateOrNil(v any) (*time.Time, error) {
+	if !scanner.Truthy(v) {
+		return nil, nil
+	}
+	s := scanner.JSString(v)
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.000Z07:00", "2006-01-02T15:04:05", "2006-01-02"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return &t, nil
+		}
+	}
+	return nil, typeError("Invalid time value")
+}
+
+func (s *service) resolveImportID(ctx context.Context, organisationID, table, candidate string) (string, error) {
+	if candidate == "" {
+		return newUUID(), nil
+	}
+	var exists bool
+	err := s.d.DB.Q(ctx).QueryRow(ctx, `select exists (select 1 from `+table+` where id = $1 and organisation_id = $2)`, candidate, organisationID).Scan(&exists)
+	if err != nil {
+		return "", err
+	}
+	if exists {
+		return candidate, nil
+	}
+	return newUUID(), nil
+}
+
+var bundleEditableStatuses = map[string]bool{"draft": true, "in_progress": true, "changes_requested": true}
+
+// ImportOrganisationBundle mirrors importOrganisationBundle. raw is the
+// uploaded JSON text. The writes run in one tenant transaction.
+func (s *service) ImportOrganisationBundle(ctx context.Context, actor authz.Actor, raw string) (ImportCounts, error) {
+	var counts ImportCounts
+	parsed, err := scanner.ParseJSON(raw)
+	if err != nil {
+		return counts, apperr.Domain(err.Error())
+	}
+	bundle := parsed
+	checksum, err := field(bundle, "checksum")
+	if err != nil {
+		return counts, err
+	}
+	if scanner.Truthy(checksum) {
+		rest := scanner.NewObj()
+		if o, ok := bundle.(*scanner.Obj); ok {
+			rest = o.Without("checksum")
+		}
+		sum := sha256.Sum256([]byte(scanner.Stringify(rest)))
+		if hex.EncodeToString(sum[:]) != checksum {
+			return counts, apperr.Domain("Organisation bundle checksum mismatch")
+		}
+	}
+	orgID := scanner.Get(scanner.Get(bundle, "organisation"), "id")
+	if s, ok := orgID.(string); !ok || s == "" || s != actor.OrganisationID {
+		return counts, apperr.Domain("Organisation bundle organisation id does not match the active organisation")
+	}
+	if arr, ok := scanner.Get(bundle, "evidence").([]any); ok {
+		counts.EvidenceSkipped = len(arr)
+	}
+	org := actor.OrganisationID
+	err = s.d.DB.WithTenant(ctx, org, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		clientIDMap := map[string]string{}
+		engagementIDMap := map[string]string{}
+
+		clients, err := jsIterate(scanner.Get(bundle, "clients"), "bundle.clients")
+		if err != nil {
+			return err
+		}
+		for _, row := range clients {
+			id, err := field(row, "id")
+			if err != nil {
+				return err
+			}
+			sourceID := asUUID(id)
+			if sourceID == "" {
+				sourceID = newUUID()
+			}
+			targetID, err := s.resolveImportID(ctx, org, "clients", sourceID)
+			if err != nil {
+				return err
+			}
+			clientIDMap[sourceID] = targetID
+			g := func(k string) any { return scanner.Get(row, k) }
+			if _, err := q.Exec(ctx, `insert into clients (id, organisation_id, name, legal_name, trading_name, industry, address, notes,
+  security_classification, branding, report_preferences, retention_policy, updated_at, deleted_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb, now(), null)
+on conflict (id) do update set name = excluded.name, legal_name = excluded.legal_name, trading_name = excluded.trading_name,
+  industry = excluded.industry, address = excluded.address, notes = excluded.notes,
+  security_classification = excluded.security_classification, branding = excluded.branding,
+  report_preferences = excluded.report_preferences, retention_policy = excluded.retention_policy,
+  updated_at = excluded.updated_at, deleted_at = null`,
+				targetID, org, textOr(g("name"), "Imported client"), nullableText(g("legalName")), nullableText(g("tradingName")),
+				nullableText(g("industry")), nullableText(g("address")), nullableText(g("notes")),
+				textOr(g("securityClassification"), "Confidential"), jsonOr(g("branding"), "{}"),
+				jsonOr(g("reportPreferences"), "{}"), jsonOr(g("retentionPolicy"), "{}")); err != nil {
+				return err
+			}
+			counts.Clients++
+		}
+
+		engagementRows, err := jsIterate(scanner.Get(bundle, "engagements"), "bundle.engagements")
+		if err != nil {
+			return err
+		}
+		for _, row := range engagementRows {
+			id, err := field(row, "id")
+			if err != nil {
+				return err
+			}
+			sourceID := asUUID(id)
+			if sourceID == "" {
+				sourceID = newUUID()
+			}
+			clientID := clientIDMap[asUUID(scanner.Get(row, "clientId"))]
+			if clientID == "" {
+				continue
+			}
+			targetID, err := s.resolveImportID(ctx, org, "engagements", sourceID)
+			if err != nil {
+				return err
+			}
+			engagementIDMap[sourceID] = targetID
+			g := func(k string) any { return scanner.Get(row, k) }
+			progress, err := numberOr(g("progress"), 0)
+			if err != nil {
+				return err
+			}
+			retainUntil, err := dateOrNil(g("retainUntil"))
+			if err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status, objectives,
+  assumptions, constraints, dependencies, security_classification, health, progress, tags, retain_until, updated_at, deleted_at)
+values ($1, $2, $3, $4, $5, $6, $7::engagement_status, $8, $9, $10, $11, $12, $13, $14, $15, $16, now(), null)
+on conflict (id) do update set client_id = excluded.client_id, name = excluded.name, reference = excluded.reference,
+  type = excluded.type, status = excluded.status, objectives = excluded.objectives, assumptions = excluded.assumptions,
+  constraints = excluded.constraints, dependencies = excluded.dependencies,
+  security_classification = excluded.security_classification, health = excluded.health, progress = excluded.progress,
+  tags = excluded.tags, retain_until = excluded.retain_until, updated_at = excluded.updated_at, deleted_at = null`,
+				targetID, org, clientID, textOr(g("name"), "Imported engagement"), textOr(g("reference"), "IMP-"+targetID[:8]),
+				textOr(g("type"), "assessment"), textOr(g("status"), "proposed"), nullableText(g("objectives")),
+				nullableText(g("assumptions")), nullableText(g("constraints")), nullableText(g("dependencies")),
+				textOr(g("securityClassification"), "Confidential"), textOr(g("health"), "on_track"), progress,
+				stringArray(g("tags")), retainUntil); err != nil {
+				return err
+			}
+			counts.Engagements++
+		}
+
+		var templateRows []any
+		for _, key := range []string{"findingTemplates", "templates"} {
+			list, err := jsIterate(scanner.Get(bundle, key), "bundle."+key)
+			if err != nil {
+				return err
+			}
+			templateRows = append(templateRows, list...)
+		}
+		for _, row := range templateRows {
+			id, err := field(row, "id")
+			if err != nil {
+				return err
+			}
+			sourceID := asUUID(id)
+			if sourceID == "" {
+				sourceID = newUUID()
+			}
+			targetID, err := s.resolveImportID(ctx, org, "finding_templates", sourceID)
+			if err != nil {
+				return err
+			}
+			g := func(k string) any { return scanner.Get(row, k) }
+			version, err := numberOr(g("version"), 1)
+			if err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `insert into finding_templates (id, organisation_id, stable_key, version, title, summary,
+  executive_description, technical_description, business_impact, technical_impact, likelihood, severity, risk_rationale,
+  remediation, verification_steps, "references", tags, assessment_types, mappings)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::severity, $13, $14, $15, $16, $17, $18, $19::jsonb)
+on conflict (id) do update set title = excluded.title, summary = excluded.summary,
+  technical_description = excluded.technical_description, remediation = excluded.remediation, severity = excluded.severity`,
+				targetID, org, textOr(g("stableKey"), "import-"+targetID), version, textOr(g("title"), "Imported template"),
+				textOr(g("summary"), ""), nullableText(g("executiveDescription")), textOr(g("technicalDescription"), ""),
+				nullableText(g("businessImpact")), nullableText(g("technicalImpact")), nullableText(g("likelihood")),
+				textOr(g("severity"), "informational"), nullableText(g("riskRationale")), textOr(g("remediation"), ""),
+				nullableText(g("verificationSteps")), stringArray(g("references")), stringArray(g("tags")),
+				stringArray(g("assessmentTypes")), jsonArrayOr(g("mappings"))); err != nil {
+				return err
+			}
+			counts.Templates++
+		}
+
+		findingRows, err := jsIterate(scanner.Get(bundle, "findings"), "bundle.findings")
+		if err != nil {
+			return err
+		}
+		for _, row := range findingRows {
+			if err := s.importBundleFinding(ctx, actor, row, engagementIDMap, &counts); err != nil {
+				return err
+			}
+		}
+
+		var runbookRows []any
+		for _, key := range []string{"runbookTemplates", "runbooks"} {
+			list, err := jsIterate(scanner.Get(bundle, key), "bundle."+key)
+			if err != nil {
+				return err
+			}
+			runbookRows = append(runbookRows, list...)
+		}
+		for _, row := range runbookRows {
+			id, err := field(row, "id")
+			if err != nil {
+				return err
+			}
+			sourceID := asUUID(id)
+			if sourceID == "" {
+				sourceID = newUUID()
+			}
+			targetID, err := s.resolveImportID(ctx, org, "runbook_templates", sourceID)
+			if err != nil {
+				return err
+			}
+			g := func(k string) any { return scanner.Get(row, k) }
+			version, err := numberOr(g("version"), 1)
+			if err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `insert into runbook_templates (id, organisation_id, name, description, assessment_types, tags,
+  version, status, created_by, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+on conflict (id) do update set name = excluded.name, description = excluded.description,
+  assessment_types = excluded.assessment_types, tags = excluded.tags, status = excluded.status, updated_at = excluded.updated_at`,
+				targetID, org, textOr(g("name"), "Imported runbook"), nullableText(g("description")),
+				stringArray(g("assessmentTypes")), stringArray(g("tags")), version, textOr(g("status"), "draft"), actor.UserID); err != nil {
+				return err
+			}
+			counts.Runbooks++
+		}
+
+		matrixRows, err := jsIterate(scanner.Get(bundle, "riskMatrices"), "bundle.riskMatrices")
+		if err != nil {
+			return err
+		}
+		for _, row := range matrixRows {
+			id, err := field(row, "id")
+			if err != nil {
+				return err
+			}
+			sourceID := asUUID(id)
+			if sourceID == "" {
+				sourceID = newUUID()
+			}
+			targetID, err := s.resolveImportID(ctx, org, "risk_matrices", sourceID)
+			if err != nil {
+				return err
+			}
+			g := func(k string) any { return scanner.Get(row, k) }
+			var clientID any
+			if source := asUUID(g("clientId")); source != "" {
+				if mapped, ok := clientIDMap[source]; ok {
+					clientID = mapped
+				}
+			}
+			version, err := numberOr(g("version"), 1)
+			if err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `insert into risk_matrices (id, organisation_id, client_id, name, definition, is_default, version, created_by)
+values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
+on conflict (id) do update set name = excluded.name, definition = excluded.definition,
+  is_default = excluded.is_default, version = excluded.version`,
+				targetID, org, clientID, textOr(g("name"), "Imported matrix"),
+				jsonOr(g("definition"), `{"likelihood":[],"impact":[],"ratings":[]}`), scanner.Truthy(g("isDefault")), version, actor.UserID); err != nil {
+				return err
+			}
+			counts.RiskMatrices++
+		}
+		return nil
+	})
+	if err != nil {
+		return counts, err
+	}
+	countsJSON, _ := json.Marshal(counts)
+	var countsMap map[string]any
+	_ = json.Unmarshal(countsJSON, &countsMap)
+	if err := insertAudit(ctx, s.d, auditRow{
+		OrganisationID: org, ActorID: actor.UserID, Action: "organisation.imported",
+		TargetType: "organisation", TargetID: org, Metadata: countsMap,
+	}); err != nil {
+		return counts, err
+	}
+	s.d.Events.Emit(ctx, events.Event{
+		OrganisationID: org, ActorUserID: actor.UserID, EventType: "import.applied",
+		Title:     fmt.Sprintf("Organisation bundle imported (%d findings)", counts.Findings),
+		ActionURL: "/imports", Payload: countsMap,
+	})
+	return counts, nil
+}
+
+// importBundleFinding imports one bundle finding as a draft and never
+// rewrites reviewed, approved or published work.
+func (s *service) importBundleFinding(ctx context.Context, actor authz.Actor, row any, engagementIDMap map[string]string, counts *ImportCounts) error {
+	org := actor.OrganisationID
+	q := s.d.DB.Q(ctx)
+	id, err := field(row, "id")
+	if err != nil {
+		return err
+	}
+	sourceID := asUUID(id)
+	if sourceID == "" {
+		sourceID = newUUID()
+	}
+	engagementID := engagementIDMap[asUUID(scanner.Get(row, "engagementId"))]
+	if engagementID == "" {
+		return nil
+	}
+	targetID, err := s.resolveImportID(ctx, org, "findings", sourceID)
+	if err != nil {
+		return err
+	}
+	var existing struct {
+		snapshot, status, title, severity string
+		version                           int
+	}
+	found := true
+	err = q.QueryRow(ctx, `select `+rowJSON("findings", "f")+`, f.status::text, f.title, f.severity::text, f.version
+from findings f where f.id = $1 and f.organisation_id = $2 for update`, targetID, org).Scan(
+		&existing.snapshot, &existing.status, &existing.title, &existing.severity, &existing.version)
+	if isNoRows(err) {
+		found = false
+	} else if err != nil {
+		return err
+	}
+	if found && !bundleEditableStatuses[existing.status] {
+		counts.FindingsSkipped++
+		return nil
+	}
+	g := func(k string) any { return scanner.Get(row, k) }
+	retainUntil, err := dateOrNil(g("retainUntil"))
+	if err != nil {
+		return err
+	}
+	identifier := textOr(g("identifier"), "F-"+targetID[:8])
+	title := textOr(g("title"), "Imported finding")
+	severity := textOr(g("severity"), "informational")
+	provenance := jsonOr(g("sourceProvenance"), "{}")
+	// Imports never carry workflow state: new findings start as unpublished
+	// drafts and existing ones keep their own status.
+	status := "draft"
+	if found {
+		status = existing.status
+	}
+	if !found {
+		if _, err := q.Exec(ctx, `insert into findings (id, organisation_id, engagement_id, identifier, title, status, client_visible,
+  published_at, approved_version, severity, executive_summary, technical_detail, remediation, "references", mappings,
+  source_provenance, retain_until, updated_at, deleted_at)
+values ($1, $2, $3, $4, $5, 'draft', false, null, null, $6::severity, $7, $8, $9, $10, $11::jsonb, $12::jsonb, $13, now(), null)`,
+			targetID, org, engagementID, identifier, title, severity, nullableText(g("executiveSummary")),
+			nullableText(g("technicalDetail")), nullableText(g("remediation")), stringArray(g("references")),
+			jsonArrayOr(g("mappings")), provenance, retainUntil); err != nil {
+			return err
+		}
+	} else {
+		// Keep the pre-import content recoverable, as other edits do.
+		if _, err := q.Exec(ctx, `insert into finding_versions (organisation_id, finding_id, version, snapshot, changed_by, change_summary)
+values ($1, $2, $3, $4::jsonb, $5, 'Before organisation bundle import') on conflict do nothing`,
+			org, targetID, existing.version, existing.snapshot, nullable(actor.UserID)); err != nil {
+			return err
+		}
+		tag, err := q.Exec(ctx, `update findings set engagement_id = $3, identifier = $4, title = $5, severity = $6::severity,
+  executive_summary = $7, technical_detail = $8, remediation = $9, source_provenance = $10::jsonb, retain_until = $11,
+  version = $12, updated_at = now(), deleted_at = null
+where id = $1 and organisation_id = $2 and status = $13::finding_status and version = $14`,
+			targetID, org, engagementID, identifier, title, severity, nullableText(g("executiveSummary")),
+			nullableText(g("technicalDetail")), nullableText(g("remediation")), provenance, retainUntil,
+			existing.version+1, existing.status, existing.version)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			counts.FindingsSkipped++
+			return nil
+		}
+	}
+	a := auditRow{
+		OrganisationID: org, ActorID: actor.UserID, Action: "finding.imported", TargetType: "finding", TargetID: targetID,
+		Metadata: orderedJSON("source", "organisation_bundle", "engagementId", engagementID, "status", status),
+	}
+	if found {
+		a.Action = "finding.import_updated"
+		a.PreviousValues = orderedJSON("title", existing.title, "severity", existing.severity, "version", existing.version)
+	}
+	if err := insertAudit(ctx, s.d, a); err != nil {
+		return err
+	}
+	counts.Findings++
+	return nil
+}
+
+// importMessage mirrors the importOrganisationBundleAction success message.
+func importMessage(c ImportCounts) string {
+	return fmt.Sprintf("Imported clients=%d engagements=%d findings=%d templates=%d runbooks=%d matrices=%d (evidence binaries skipped=%d)",
+		c.Clients, c.Engagements, c.Findings, c.Templates, c.Runbooks, c.RiskMatrices, c.EvidenceSkipped)
+}
+
+var _ = strings.TrimSpace

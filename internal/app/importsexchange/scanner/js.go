@@ -181,7 +181,7 @@ func FormatNumber(f float64) string {
 		return "0"
 	}
 	abs := math.Abs(f)
-	if abs >= 1e-7 && abs < 1e21 {
+	if abs >= 1e-6 && abs < 1e21 {
 		return strconv.FormatFloat(f, 'f', -1, 64)
 	}
 	s := strconv.FormatFloat(f, 'e', -1, 64) // 1.5e-07, 1e+21
@@ -662,4 +662,39 @@ func (p *jsonParser) hex4() (rune, bool) {
 	}
 	p.i += 4
 	return rune(n), true
+}
+
+// Exported JavaScript helpers for the organisation bundle import, which
+// handles loosely typed JSON exactly like the TS code did.
+
+// Undefined is JavaScript `undefined` (a missing property).
+var Undefined = undef
+
+// Nullish reports `value == null`.
+func Nullish(v any) bool { return isNullish(v) }
+
+// Coalesce is `a ?? b ?? ...`.
+func Coalesce(values ...any) any { return coalesce(values...) }
+
+// Truthy is ToBoolean.
+func Truthy(v any) bool { return truthy(v) }
+
+// JSString is String(value).
+func JSString(v any) string { return jsString(v) }
+
+// ToNumber is Number(value).
+func ToNumber(v any) float64 { return toNumber(v) }
+
+// Get reads `value[key]` for parsed JSON (undefined when absent).
+func Get(v any, key string) any { return get(v, key) }
+
+// Without returns a copy of o without key (`const { key, ...rest } = o`).
+func (o *Obj) Without(key string) *Obj {
+	out := newObj()
+	for _, k := range o.keys {
+		if k != key {
+			out.Set(k, o.vals[k])
+		}
+	}
+	return out
 }
