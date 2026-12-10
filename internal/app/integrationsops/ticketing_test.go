@@ -184,6 +184,10 @@ func TestJiraSaveTestPushPull(t *testing.T) {
 		req.Header.Get("Authorization") != basic("bot@acme.io", "jira-token-123") || req.Header.Get("Accept") != "application/json" {
 		t.Fatalf("myself request %+v", req)
 	}
+	s.reply = func(captured) (int, string) { return 200, `<html>login</html>` }
+	if _, err := f.svc.TestJiraConnection(ctx, a); errText(err) != `Unexpected token '<', "<html>login</html>" is not valid JSON` {
+		t.Fatalf("test non-JSON 200: %v", err)
+	}
 	s.reply = func(captured) (int, string) { return 401, `nope` }
 	if _, err := f.svc.TestJiraConnection(ctx, a); errText(err) != "Jira connection test failed (HTTP 401)" {
 		t.Fatalf("test 401: %v", err)

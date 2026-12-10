@@ -183,3 +183,16 @@ func encodeURIComponent(s string) string {
 	}
 	return b.String()
 }
+
+// responseJSON mirrors `await response.json()` on a 2xx reply: a body that
+// is not JSON throws the SyntaxError whose message the action showed.
+func responseJSON(body []byte, into any) error {
+	if err := json.Unmarshal(body, into); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			return nil // valid JSON of an unexpected shape: TS read undefined
+		}
+		return jsonParseError(body)
+	}
+	return nil
+}

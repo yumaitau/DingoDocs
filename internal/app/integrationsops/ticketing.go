@@ -168,7 +168,9 @@ func (s *Service) TestJiraConnection(ctx context.Context, a authz.Actor) (JiraTe
 		DisplayName  *string `json:"displayName"`
 		EmailAddress *string `json:"emailAddress"`
 	}
-	_ = json.Unmarshal(r.Body, &body)
+	if err := responseJSON(r.Body, &body); err != nil {
+		return JiraTestResult{}, err
+	}
 	return JiraTestResult{OK: true, DisplayName: body.DisplayName, EmailAddress: body.EmailAddress}, nil
 }
 
@@ -254,7 +256,9 @@ from findings where id = $1 and organisation_id = $2 and deleted_at is null limi
 		Key string `json:"key"`
 		ID  string `json:"id"`
 	}
-	_ = json.Unmarshal(r.Body, &created)
+	if err := responseJSON(r.Body, &created); err != nil {
+		return JiraPushResult{}, err
+	}
 	if created.Key == "" {
 		return JiraPushResult{}, apperr.Domain("Jira did not return an issue key")
 	}
@@ -346,7 +350,9 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, findingI
 			} `json:"status"`
 		} `json:"fields"`
 	}
-	_ = json.Unmarshal(r.Body, &body)
+	if err := responseJSON(r.Body, &body); err != nil {
+		return JiraPullResult{}, err
+	}
 	remote := strings.TrimSpace(body.Fields.Status.Name)
 	if remote == "" {
 		return JiraPullResult{}, apperr.Domain("Jira issue status was missing")
@@ -442,7 +448,9 @@ func (s *Service) CreateAzureDevOpsIssue(ctx context.Context, a authz.Actor, tit
 		ID  *float64 `json:"id"`
 		URL *string  `json:"url"`
 	}
-	_ = json.Unmarshal(r.Body, &created)
+	if err := responseJSON(r.Body, &created); err != nil {
+		return nil, err
+	}
 	if err := s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.azure_devops.issue_created", "integration_connection", a.OrganisationID,
 		map[string]any{"workItemId": created.ID}); err != nil {
 		return nil, err
@@ -523,7 +531,9 @@ func (s *Service) CreateGitHubIssue(ctx context.Context, a authz.Actor, title, b
 		HTMLURL *string  `json:"html_url"`
 		ID      *float64 `json:"id"`
 	}
-	_ = json.Unmarshal(r.Body, &created)
+	if err := responseJSON(r.Body, &created); err != nil {
+		return nil, err
+	}
 	if err := s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.github.issue_created", "integration_connection", a.OrganisationID,
 		map[string]any{"issueNumber": created.Number, "issueId": created.ID}); err != nil {
 		return nil, err
@@ -605,7 +615,9 @@ func (s *Service) CreateServiceNowIncident(ctx context.Context, a authz.Actor, s
 			Number *string `json:"number"`
 		} `json:"result"`
 	}
-	_ = json.Unmarshal(r.Body, &created)
+	if err := responseJSON(r.Body, &created); err != nil {
+		return nil, err
+	}
 	if err := s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.servicenow.issue_created", "integration_connection", a.OrganisationID,
 		map[string]any{"sysId": created.Result.SysID, "number": created.Result.Number}); err != nil {
 		return nil, err
