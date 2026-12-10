@@ -1,16 +1,16 @@
 // findings routes. OWNED BY findings. The engagement workspace page belongs
-// to engagements; findings/evidence sections are exported as components from
-// web/src/domains/findings/ and imported by the engagements workspace via
-// the slot contract in web/src/domains/README.md.
-import { placeholder } from "./placeholder";
+// to engagements; findings/evidence/QA sections are exported from
+// web/src/domains/findings/workspace.tsx (slot contract in
+// web/src/domains/README.md).
 import type { DomainRoutes } from "./types";
-
-const owner = "findings";
 
 export const routes: DomainRoutes = [
   {
     path: "/findings-library",
     group: "app",
-    lazy: placeholder("Findings library", owner),
+    lazy: () =>
+      import("@/domains/findings/findings-library").then((m) => ({
+        Component: m.default,
+      })),
   },
 ];

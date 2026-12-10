@@ -1,0 +1,445 @@
+// Port of src/features/evidence/evidence-section.tsx and
+// evidence-upload-zone.tsx.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Download,
+  FileText,
+  ImageIcon,
+  ScanSearch,
+  UploadCloud,
+} from "lucide-react";
+import { useRef, useState, useTransition, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { StatusPill } from "@/components/ui/status-pill";
+import { api } from "@/lib/api";
+import type { WorkspaceSectionProps } from "@/lib/workspace";
+import { ActionError, field, formatBytes, useFormAction } from "./ui";
+
+type EvidenceRow = {
+  id: string;
+  originalFilename: string;
+  mediaType: string;
+  classification: string;
+  malwareScanStatus: string;
+  version: number;
+  sizeBytes: number;
+  sha256: string;
+};
+
+type SectionData = {
+  evidence: EvidenceRow[];
+  assets: Array<{ id: string; name: string }>;
+};
+
+export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
+  const { data } = useQuery({
+    queryKey: ["findings", "engagement", engagementId, "evidence"],
+    queryFn: () =>
+      api<SectionData>(`/api/app/findings/engagements/${engagementId}/evidence`),
+  });
+  if (!data) return null;
+  const rows = data.evidence;
+  return (
+    <div className="space-y-6">
+      <EvidenceUploadZone engagementId={engagementId} assets={data.assets} />
+      <section className="rounded-xl border bg-paper">
+        <div className="border-b p-5">
+          <h2 className="font-semibold">Evidence register</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Authorised previews never expose storage credentials. Downloads are
+            audited.
+          </p>
+        </div>
+        <div className="divide-y">
+          {rows.map((row) => (
+            <article
+              key={row.id}
+              className="grid gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.65fr)]"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  {row.mediaType.startsWith("image/") ? (
+                    <ImageIcon className="size-4" />
+                  ) : (
+                    <FileText className="size-4" />
+                  )}
+                  <h3 className="truncate font-medium">
+                    {row.originalFilename}
+                  </h3>
+                  <StatusPill
+                    tone={
+                      row.classification === "restricted" ? "warning" : "info"
+                    }
+                  >
+                    {row.classification.replaceAll("_", " ")}
+                  </StatusPill>
+                  <StatusPill
+                    tone={
+                      row.malwareScanStatus === "clean"
+                        ? "success"
+                        : row.malwareScanStatus === "infected"
+                          ? "danger"
+                          : "neutral"
+                    }
+                  >
+                    scan: {row.malwareScanStatus}
+                  </StatusPill>
+                </div>
+                <dl className="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
+                  <div>
+                    <dt className="inline font-medium">Version: </dt>
+                    <dd className="inline">{row.version}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline font-medium">Size: </dt>
+                    <dd className="inline">{formatBytes(row.sizeBytes)}</dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="inline font-medium">SHA-256: </dt>
+                    <dd className="break-all font-mono">{row.sha256}</dd>
+                  </div>
+                </dl>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button asChild variant="secondary">
+                    <a
+                      href={`/api/v1/evidence/${row.id}/preview`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <ScanSearch className="size-4" />
+                      Preview
+                    </a>
+                  </Button>
+                  {/* A native POST form keeps the browser download flow; the
+                      route is cookie-authenticated like the Next route. */}
+                  <form
+                    action={`/api/v1/evidence/${row.id}/download`}
+                    method="post"
+                  >
+                    <Button type="submit" variant="secondary">
+                      <Download className="size-4" />
+                      Download
+                    </Button>
+                  </form>
+                </div>
+                {row.mediaType.startsWith("image/") ? (
+                  <img
+                    src={`/api/v1/evidence/${row.id}/preview`}
+                    alt={`Preview of ${row.originalFilename}`}
+                    className="mt-4 max-h-80 rounded-lg border object-contain"
+                  />
+                ) : null}
+              </div>
+              {row.mediaType.startsWith("image/") ? (
+                <AnnotationForm engagementId={engagementId} evidenceId={row.id} />
+              ) : (
+                <div className="rounded-lg bg-muted p-4 text-sm text-slate-500">
+                  Screenshot annotations are available for PNG, JPEG, and WebP
+                  evidence.
+                </div>
+              )}
+            </article>
+          ))}
+          {!rows.length ? (
+            <p className="p-10 text-center text-sm text-slate-500">
+              No evidence has been uploaded.
+            </p>
+          ) : null}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function AnnotationForm({
+  engagementId,
+  evidenceId,
+}: {
+  engagementId: string;
+  evidenceId: string;
+}) {
+  const annotate = useFormAction(
+    `/api/app/findings/evidence/${evidenceId}/annotations`,
+    { engagementId },
+  );
+  return (
+    <details className="rounded-lg border p-4">
+      <summary className="cursor-pointer font-medium">
+        Create annotated version
+      </summary>
+      <p className="mt-2 text-xs text-slate-500">
+        Coordinates are pixels from the top-left. The source remains immutable.
+      </p>
+      <form
+        onSubmit={annotate.onSubmit}
+        className="mt-4 grid gap-3 sm:grid-cols-2"
+      >
+        <label className="text-sm font-medium sm:col-span-2">
+          Operation
+          <select name="type" className={field} defaultValue="redaction">
+            <option value="crop">Crop</option>
+            <option value="blur">Blur</option>
+            <option value="redaction">Redaction</option>
+            <option value="highlight">Highlight</option>
+            <option value="rectangle">Rectangle</option>
+            <option value="ellipse">Ellipse</option>
+            <option value="drawing">Freehand drawing</option>
+            <option value="text">Text</option>
+            <option value="callout">Numbered callout</option>
+          </select>
+        </label>
+        <NumberField name="left" label="Left / X" />
+        <NumberField name="top" label="Top / Y" />
+        <NumberField name="width" label="Width" />
+        <NumberField name="height" label="Height" />
+        <NumberField name="x" label="Text/callout X" />
+        <NumberField name="y" label="Text/callout Y" />
+        <NumberField name="sigma" label="Blur strength" step="0.1" />
+        <NumberField name="number" label="Callout number" />
+        <label className="text-sm font-medium">
+          Colour
+          <input
+            className={field}
+            name="colour"
+            type="color"
+            defaultValue="#dc2626"
+          />
+        </label>
+        <label className="text-sm font-medium sm:col-span-2">
+          Text
+          <input className={field} name="text" maxLength={500} />
+        </label>
+        <label className="text-sm font-medium sm:col-span-2">
+          Drawing points
+          <span className="block text-xs font-normal text-slate-500">
+            Space-separated x,y pairs, for example 10,10 30,25
+          </span>
+          <input className={field} name="points" />
+        </label>
+        <div className="sm:col-span-2">
+          <ActionError error={annotate.error} />
+        </div>
+        <Button type="submit" className="sm:col-span-2">
+          Save as new evidence version
+        </Button>
+      </form>
+    </details>
+  );
+}
+
+function NumberField({
+  name,
+  label,
+  step = "1",
+}: {
+  name: string;
+  label: string;
+  step?: string;
+}) {
+  return (
+    <label className="text-sm font-medium">
+      {label}
+      <input className={field} name={name} type="number" min="0" step={step} />
+    </label>
+  );
+}
+
+type UploadResult = {
+  ok: boolean;
+  filename: string;
+  error?: string;
+  duplicateId?: string;
+};
+
+type UploadResponse = {
+  results?: UploadResult[];
+  error?: string | { message?: string };
+};
+
+async function readUploadResponse(response: Response): Promise<UploadResponse> {
+  try {
+    return (await response.json()) as UploadResponse;
+  } catch {
+    return {
+      error: response.ok
+        ? "Unexpected response from the server"
+        : `Upload failed (HTTP ${response.status})`,
+    };
+  }
+}
+
+// API errors arrive as { code, message }; older paths send a plain string.
+function errorMessage(error: UploadResponse["error"]) {
+  return typeof error === "string" ? error : error?.message;
+}
+
+export function EvidenceUploadZone({
+  engagementId,
+  assets,
+}: {
+  engagementId: string;
+  assets: Array<{ id: string; name: string }>;
+}) {
+  const queryClient = useQueryClient();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [results, setResults] = useState<UploadResult[]>([]);
+  const [pending, startTransition] = useTransition();
+
+  function addFiles(items: FileList | null) {
+    if (!items) return;
+    setFiles((current) => [...current, ...Array.from(items)].slice(0, 25));
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    // One request per file keeps each request within the server's upload cap.
+    startTransition(async () => {
+      const collected: UploadResult[] = [];
+      for (const file of files) {
+        const body = new FormData();
+        for (const [key, value] of formData) body.append(key, value);
+        body.append("files", file);
+        let payload: UploadResponse;
+        try {
+          const response = await fetch(
+            `/api/v1/engagements/${engagementId}/evidence`,
+            { method: "POST", body, credentials: "same-origin" },
+          );
+          payload = await readUploadResponse(response);
+        } catch {
+          payload = {
+            error:
+              "Network error. Check your connection and try the upload again.",
+          };
+        }
+        collected.push(
+          ...(payload.results ?? [
+            {
+              ok: false,
+              filename: file.name,
+              error: errorMessage(payload.error) ?? "Upload failed",
+            },
+          ]),
+        );
+      }
+      setResults(collected);
+      if (collected.some((result) => result.ok)) {
+        setFiles([]);
+        if (inputRef.current) inputRef.current.value = "";
+        await queryClient.invalidateQueries({ queryKey: ["findings"] });
+      }
+    });
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4 rounded-xl border bg-paper p-5">
+      <div>
+        <h2 className="font-semibold">Upload evidence</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Add up to 25 files. The server verifies file signatures, hashes
+          content, detects duplicates, and queues malware scanning.
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        onDragEnter={(event) => {
+          event.preventDefault();
+          setDragging(true);
+        }}
+        onDragOver={(event) => event.preventDefault()}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragging(false);
+          addFiles(event.dataTransfer.files);
+        }}
+        className={`flex min-h-36 w-full flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center transition ${
+          dragging
+            ? "border-[var(--harbour-500)] bg-[var(--harbour-50)]"
+            : "border-slate-300 hover:border-slate-400"
+        }`}
+      >
+        <UploadCloud className="size-7 text-slate-400" />
+        <span className="mt-2 text-sm font-medium">
+          Drop files here or choose files
+        </span>
+        <span className="mt-1 text-xs text-slate-500">
+          100 MB per file by default
+        </span>
+      </button>
+      <input
+        ref={inputRef}
+        className="sr-only"
+        type="file"
+        multiple
+        onChange={(event) => addFiles(event.target.files)}
+        accept="image/png,image/jpeg,image/webp,video/mp4,text/plain,text/csv,application/json,application/xml,application/pdf,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.tcpdump.pcap,application/yaml"
+      />
+      {files.length ? (
+        <ul className="grid gap-1 text-sm" aria-label="Files ready to upload">
+          {files.map((file, index) => (
+            <li key={`${file.name}-${index}`} className="flex justify-between gap-4">
+              <span className="truncate">{file.name}</span>
+              <span className="shrink-0 text-xs text-slate-500">
+                {formatBytes(file.size)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="grid gap-3 md:grid-cols-3">
+        <label className="text-sm font-medium">
+          Classification
+          <select name="classification" className={field} defaultValue="restricted">
+            <option value="restricted">Restricted</option>
+            <option value="internal">Internal</option>
+            <option value="client_visible">Client visible</option>
+          </select>
+        </label>
+        <label className="text-sm font-medium">
+          Restriction reason
+          <input name="restrictionReason" className={field} maxLength={500} />
+        </label>
+        <label className="text-sm font-medium">
+          Retain until
+          <input name="retentionUntil" className={field} type="date" />
+        </label>
+      </div>
+      {assets.length ? (
+        <fieldset>
+          <legend className="text-sm font-medium">Link to assets</legend>
+          <div className="mt-2 flex flex-wrap gap-3">
+            {assets.map((asset) => (
+              <label key={asset.id} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="assetIds" value={asset.id} />
+                {asset.name}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ) : null}
+      <Button type="submit" disabled={!files.length || pending}>
+        {pending
+          ? "Uploading…"
+          : `Upload ${files.length || ""} file${files.length === 1 ? "" : "s"}`}
+      </Button>
+      <div aria-live="polite" className="space-y-1 text-sm">
+        {results.map((result, index) => (
+          <p
+            key={`${result.filename}-${index}`}
+            className={result.ok ? "text-emerald-700" : "text-red-700"}
+          >
+            {result.ok
+              ? `${result.filename} uploaded`
+              : `${result.filename}: ${result.error}`}
+            {result.duplicateId ? ` (existing ${result.duplicateId})` : ""}
+          </p>
+        ))}
+      </div>
+    </form>
+  );
+}

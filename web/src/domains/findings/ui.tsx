@@ -1,0 +1,193 @@
+// Shared findings-domain UI helpers (local copies; the integrator may
+// promote PageHeader/time formatting to shared components).
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { action, ApiError, formObject } from "@/lib/api";
+
+export const field =
+  "mt-1 min-h-11 w-full rounded-md border bg-paper px-3 text-sm outline-none focus:border-[var(--harbour-500)]";
+export const area = `${field} min-h-24 py-2`;
+
+export const severities = [
+  "informational",
+  "low",
+  "medium",
+  "high",
+  "critical",
+] as const;
+
+export const statuses = [
+  "draft",
+  "in_progress",
+  "ready_for_review",
+  "changes_requested",
+  "peer_reviewed",
+  "qa_approved",
+  "published",
+  "remediation_in_progress",
+  "ready_for_retest",
+  "retested",
+  "resolved",
+  "risk_accepted",
+  "closed",
+] as const;
+
+export function severityTone(severity: string) {
+  if (severity === "critical") return "danger" as const;
+  if (severity === "high" || severity === "medium") return "warning" as const;
+  return "info" as const;
+}
+
+/** Port of src/components/page-header.tsx (platform-owned; local copy). */
+export function PageHeader({
+  title,
+  description,
+}: {
+  title: string;
+  description?: string;
+}) {
+  return (
+    <header className="border-b bg-paper px-4 py-5 sm:px-6 lg:px-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-xl font-semibold tracking-[-0.02em] sm:text-2xl">
+            {title}
+          </h1>
+          {description ? (
+            <p className="mt-1 max-w-[70ch] text-sm leading-6 text-slate-600">
+              {description}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+/** Port of formatDateTime (src/lib/time-zone.ts). */
+export function formatDateTime(
+  value: string | null | undefined,
+  timeZone: string,
+) {
+  if (!value) return "Not set";
+  try {
+    return new Intl.DateTimeFormat("en-AU", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone,
+      timeZoneName: "short",
+    }).format(new Date(value));
+  } catch {
+    return new Date(value).toISOString();
+  }
+}
+
+export function formatBytes(bytes: number) {
+  if (bytes < 1_024) return `${bytes} B`;
+  if (bytes < 1_048_576) return `${(bytes / 1_024).toFixed(1)} KB`;
+  return `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+export function errorText(error: unknown) {
+  if (error instanceof ApiError) return error.message;
+  return "The action could not be completed";
+}
+
+/**
+ * Server-action replacement for a <form>: posts formObject(form) (plus
+ * `extra`, the bound arguments) and invalidates findings queries, which is
+ * what revalidatePath did.
+ */
+export function useFormAction(path: string, extra?: Record<string, string>) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const mutation = useMutation({
+    mutationFn: (body: Record<string, unknown>) => action(path, body),
+    onSuccess: async () => {
+      setError(null);
+      await queryClient.invalidateQueries({ queryKey: ["findings"] });
+    },
+    onError: (e) => setError(errorText(e)),
+  });
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    mutation.mutate(
+      { ...formObject(new FormData(form)), ...extra } as Record<
+        string,
+        unknown
+      >,
+      // React 19 resets an uncontrolled <form action> after it succeeds.
+      { onSuccess: () => form.reset() },
+    );
+  }
+  return { onSubmit, pending: mutation.isPending, error, mutation };
+}
+
+export function ActionError({ error }: { error: string | null }) {
+  return error ? (
+    <p role="alert" className="text-sm text-red-700">
+      {error}
+    </p>
+  ) : null;
+}
+
+export function Field({
+  label,
+  wide,
+  children,
+}: {
+  label: string;
+  wide?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <label className={`text-sm font-medium ${wide ? "sm:col-span-2" : ""}`}>
+      {label}
+      {children}
+    </label>
+  );
+}
+
+export function Area({
+  label,
+  name,
+  value,
+  hint,
+  required,
+}: {
+  label: string;
+  name: string;
+  value?: string | null;
+  hint?: string;
+  required?: boolean;
+}) {
+  return (
+    <Field label={label}>
+      {hint ? (
+        <span className="block text-xs font-normal text-slate-500">{hint}</span>
+      ) : null}
+      <textarea
+        className={area}
+        name={name}
+        defaultValue={value ?? ""}
+        required={required}
+      />
+    </Field>
+  );
+}
+
+export type Mapping = { framework: string; reference: string; title?: string };
+
+export function mappingText(mappings: Mapping[]) {
+  return mappings
+    .map((mapping) =>
+      [mapping.framework, mapping.reference, mapping.title]
+        .filter(Boolean)
+        .join(" | "),
+    )
+    .join("\n");
+}
