@@ -5,11 +5,12 @@ describe("report page form actions", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("posts with keepalive so a reload right after the click cannot cancel it", async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
     );
     vi.stubGlobal("fetch", fetchMock);
     const form = document.createElement("form");
