@@ -245,11 +245,14 @@ func (s *Service) providerPost(ctx context.Context, provider, target string, hea
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return fetchResult{}, err
+			return fetchResult{}, fetchError(err)
 		}
 		defer resp.Body.Close()
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-		return fetchResult{Status: resp.StatusCode, Body: data}, err
+		if err != nil {
+			return fetchResult{}, fetchError(err)
+		}
+		return fetchResult{Status: resp.StatusCode, Body: data}, nil
 	}
 	development := !s.production()
 	o := s.strictOutbound()
@@ -263,7 +266,8 @@ func checkedJSON(r fetchResult, into any) error {
 		return apperr.Domain(fmt.Sprintf("AI provider returned HTTP %d", r.Status))
 	}
 	if err := json.Unmarshal(r.Body, into); err != nil {
-		return apperr.Domain("AI provider returned invalid JSON")
+		// response.json() threw a SyntaxError whose message reached the UI.
+		return jsonParseError(r.Body)
 	}
 	return nil
 }

@@ -2,6 +2,8 @@ package integrationsops
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/config"
+	"dingodocs/internal/outbound"
 )
 
 // key-lifetime.test.ts
@@ -154,5 +157,40 @@ func TestEncodeURIComponentMatchesJavaScript(t *testing.T) {
 		if got := encodeURIComponent(in); got != want {
 			t.Errorf("%q: %q want %q", in, got, want)
 		}
+	}
+}
+
+// Messages captured from Node 26 JSON.parse / Response.json() (the TS AI
+// providers called response.json(); userFacingError showed the message).
+func TestJSONParseErrorMatchesV8(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                      "Unexpected end of JSON input",
+		"\t":                    "Unexpected end of JSON input",
+		"nul":                   "Unexpected end of JSON input",
+		"<html>x</html>":        `Unexpected token '<', "<html>x</html>" is not valid JSON`,
+		"Bad Gateway":           `Unexpected token 'B', "Bad Gateway" is not valid JSON`,
+		"<aaaaaaaaaaaaaaaaaaa":  `Unexpected token '<', "<aaaaaaaaaaaaaaaaaaa" is not valid JSON`,
+		"<aaaaaaaaaaaaaaaaaaaa": `Unexpected token '<', "<aaaaaaaaa"... is not valid JSON`,
+		"<ü€😀abcdefghijklmnop":  `Unexpected token '<', "<ü€😀abcde"... is not valid JSON`,
+		"  <h1>Error</h1>  ":    `Unexpected token '<', "  <h1>Error</h1>  " is not valid JSON`,
+		"{\"a\":1} x":           "Unexpected non-whitespace character after JSON at position 8 (line 1 column 9)",
+		"123abc":                "Unexpected non-whitespace character after JSON at position 3 (line 1 column 4)",
+	} {
+		if got := userFacingError(jsonParseError([]byte(in)), "fallback"); got != want {
+			t.Errorf("%q:\n got %s\nwant %s", in, got, want)
+		}
+	}
+}
+
+func TestFetchErrorsUseUndiciMessages(t *testing.T) {
+	if got := userFacingError(fetchError(errors.New("dial tcp 10.0.0.1:443: connect: connection refused")), "fb"); got != "fetch failed" {
+		t.Fatalf("network: %q", got)
+	}
+	if got := userFacingError(fetchError(context.DeadlineExceeded), "fb"); got != "The operation was aborted due to timeout" {
+		t.Fatalf("timeout: %q", got)
+	}
+	blocked := &outbound.URLError{Message: "Redirects are not permitted"}
+	if got := userFacingError(fetchError(fmt.Errorf("Post: %w", blocked)), "fb"); got != "Redirects are not permitted" {
+		t.Fatalf("blocked: %q", got)
 	}
 }

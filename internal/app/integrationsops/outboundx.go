@@ -2,12 +2,18 @@ package integrationsops
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/outbound"
 )
 
@@ -90,14 +96,62 @@ func (s *Service) fetch(ctx context.Context, method, target string, headers map[
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fetchResult{}, err
+		return fetchResult{}, fetchError(err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		return fetchResult{}, err
+		return fetchResult{}, fetchError(err)
 	}
 	return fetchResult{Status: resp.StatusCode, Body: data}, nil
+}
+
+// fetchError maps a transport failure to the message the TS fetch threw,
+// which userFacingError showed verbatim: a refused destination keeps its
+// OutboundUrlError message, AbortSignal.timeout gives the DOMException
+// "The operation was aborted due to timeout", and everything else is
+// undici's generic TypeError "fetch failed" (never the dial detail).
+func fetchError(err error) error {
+	var blocked *outbound.URLError
+	switch {
+	case errors.As(err, &blocked):
+		return blocked
+	case errors.Is(err, context.DeadlineExceeded):
+		return apperr.Domain("The operation was aborted due to timeout").WithCause(err)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return apperr.Domain("The operation was aborted due to timeout").WithCause(err)
+	}
+	return apperr.Domain("fetch failed").WithCause(err)
+}
+
+// jsonParseError mirrors V8's JSON.parse SyntaxError message for the common
+// shapes a misbehaving provider returns (empty body, HTML/text, trailing
+// garbage), so the action shows what TS showed. Other malformed JSON maps
+// to the generic "Unexpected token" form.
+func jsonParseError(body []byte) error {
+	text := string(body)
+	trimmed := strings.TrimLeft(text, " \t\n\r")
+	if trimmed == "" || trimmed == "nul" || trimmed == "tru" || trimmed == "fals" || trimmed == "n" || trimmed == "t" || trimmed == "f" {
+		return apperr.Domain("Unexpected end of JSON input")
+	}
+	var probe any
+	dec := json.NewDecoder(strings.NewReader(text))
+	if dec.Decode(&probe) == nil {
+		offset := int(dec.InputOffset())
+		rest := text[offset:]
+		if pos := offset + len(rest) - len(strings.TrimLeft(rest, " \t\n\r")); pos < len(text) {
+			units := utf16Len(text[:pos])
+			return apperr.Domain(fmt.Sprintf("Unexpected non-whitespace character after JSON at position %d (line 1 column %d)", units, units+1))
+		}
+	}
+	r, _ := utf8.DecodeRuneInString(trimmed)
+	snippet := `"` + text + `"`
+	if utf16Len(text) > 20 {
+		snippet = `"` + truncateRunes(text, 10) + `"...`
+	}
+	return apperr.Domain(fmt.Sprintf("Unexpected token '%c', %s is not valid JSON", r, snippet))
 }
 
 func ok2xx(status int) bool { return status >= 200 && status < 300 }
