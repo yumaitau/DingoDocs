@@ -10,7 +10,7 @@ import { ActionForm, Loading, LoadError, PageHeader, usePageData } from "./ui";
 const P = "/api/app/engagements";
 
 export function ClientsPage() {
-  usePageTitle("Clients");
+  usePageTitle(null);
   const [params] = useSearchParams();
   const query = (params.get("q") ?? "").trim();
   const data = usePageData<{ rows: Client[]; total: number }>(`${P}/clients`, {
@@ -142,7 +142,7 @@ function TextField({
 }
 
 export function NewClientPage() {
-  usePageTitle("New client");
+  usePageTitle(null);
   const guard = usePageData<unknown>(`${P}/new-client`);
   if (guard.isPending) return <Loading />;
   if (guard.isError) return <LoadError error={guard.error} />;
@@ -182,7 +182,7 @@ type ClientPageData = {
 export function ClientPage() {
   const { id = "" } = useParams();
   const data = usePageData<ClientPageData>(`${P}/clients/${id}`);
-  usePageTitle(data.data?.client.name ?? null);
+  usePageTitle(null);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { client, contacts, engagementCount } = data.data;

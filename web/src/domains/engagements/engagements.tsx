@@ -25,7 +25,7 @@ function engagementsHref(query: string, filter: string) {
 }
 
 export function EngagementsPage() {
-  usePageTitle("Engagements");
+  usePageTitle(null);
   const [params] = useSearchParams();
   const query = (params.get("q") ?? "").trim();
   const rawFilter = (params.get("filter") ?? "").trim();
@@ -214,7 +214,7 @@ function DateOrTextField({
 }
 
 export function NewEngagementPage() {
-  usePageTitle("New engagement");
+  usePageTitle(null);
   const data = usePageData<{ clients: Array<{ id: string; name: string }> }>(
     `${P}/new-engagement`,
   );

@@ -64,7 +64,7 @@ export function EngagementPage() {
   const [params] = useSearchParams();
   const view = params.get("view");
   const data = usePageData<EngagementPageData>(`${P}/engagements/${id}`);
-  usePageTitle(data.data?.engagement.name ?? null);
+  usePageTitle(null);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { engagement, clientName, counts, organisationId, userId, timeZone, nextStatuses } =

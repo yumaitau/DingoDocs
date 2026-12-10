@@ -75,7 +75,7 @@ export function ActionForm({
   path,
   children,
   className,
-  reset = false,
+  reset = true,
   onDone,
   "aria-label": ariaLabel,
 }: {

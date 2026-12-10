@@ -50,7 +50,7 @@ const taskField =
   "h-9 rounded-md border bg-paper px-2.5 text-sm outline-none focus:border-[var(--harbour-500)]";
 
 export function TasksPage() {
-  usePageTitle("Tasks");
+  usePageTitle(null);
   const [params] = useSearchParams();
   const board = params.get("view") === "board";
   const data = usePageData<TasksData>(`${P}/tasks`, board ? { view: "board" } : {});
@@ -204,7 +204,7 @@ const scheduleField =
   "h-9 w-full rounded-md border bg-paper px-2.5 text-sm outline-none focus:border-[var(--harbour-500)]";
 
 export function SchedulePage() {
-  usePageTitle("Schedule");
+  usePageTitle(null);
   const [params] = useSearchParams();
   const data = usePageData<{ rows: ScheduleRow[] }>(`${P}/schedule`);
   if (data.isPending) return <Loading />;
@@ -400,7 +400,7 @@ function SmallLabel({ text, children, className }: { text: string; children: Rea
 }
 
 export function ProgramsPage() {
-  usePageTitle("Programs");
+  usePageTitle(null);
   const data = usePageData<ProgramsData>(`${P}/programs`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
@@ -576,7 +576,7 @@ type OpportunitiesData = {
 };
 
 export function OpportunitiesPage() {
-  usePageTitle("Opportunities");
+  usePageTitle(null);
   const data = usePageData<OpportunitiesData>(`${P}/opportunities`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
@@ -691,7 +691,7 @@ function RbField({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function RunbooksPage() {
-  usePageTitle("Runbooks");
+  usePageTitle(null);
   const data = usePageData<{ templates: RunbookTemplate[] }>(`${P}/runbooks`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
