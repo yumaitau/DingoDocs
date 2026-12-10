@@ -1,0 +1,197 @@
+// JSON shapes returned by internal/app/engagements (Drizzle row parity).
+
+export type Client = {
+  id: string;
+  organisationId: string;
+  name: string;
+  legalName: string | null;
+  tradingName: string | null;
+  industry: string | null;
+  address: string | null;
+  notes: string | null;
+  securityClassification: string;
+  branding: Record<string, unknown> | null;
+  reportPreferences: Record<string, unknown> | null;
+  retentionPolicy: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+};
+
+export type EngagementStatus =
+  | "proposed"
+  | "scoping"
+  | "scheduled"
+  | "ready"
+  | "testing"
+  | "reporting"
+  | "peer_review"
+  | "quality_assurance"
+  | "client_review"
+  | "retesting"
+  | "complete"
+  | "archived"
+  | "cancelled";
+
+export type Engagement = {
+  id: string;
+  organisationId: string;
+  clientId: string;
+  name: string;
+  reference: string;
+  type: string;
+  status: EngagementStatus;
+  startDate: string | null;
+  endDate: string | null;
+  reportingDeadline: string | null;
+  objectives: string | null;
+  securityClassification: string;
+  health: string;
+  progress: number;
+  programId: string | null;
+  recurrence: string | null;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+};
+
+export type ScopeVersion = {
+  id: string;
+  version: number;
+  status: string;
+  changeSummary: string | null;
+  createdBy: string;
+};
+
+export type ScopeItem = {
+  id: string;
+  name: string;
+  type: string;
+  value: string;
+  scopeStatus: string;
+  exclusionReason: string | null;
+  testingRestrictions: string | null;
+};
+
+export type Asset = {
+  id: string;
+  name: string;
+  type: string;
+  identifier: string;
+  criticality: string | null;
+};
+
+export type Rules = {
+  id: string;
+  version: number;
+  permittedTestTimes: string | null;
+  sourceIpAddresses: string[];
+  approvedTooling: string[];
+  prohibitedTechniques: string[];
+  stopTestingProcedure: string | null;
+  escalationProcedure: string | null;
+  approvedAt: string | null;
+};
+
+export type Member = {
+  id: string;
+  userId: string;
+  role: string;
+  name: string;
+  email: string;
+};
+
+export type AvailableMember = {
+  userId: string;
+  role: string;
+  name: string;
+  email: string;
+};
+
+export type Note = {
+  id: string;
+  title: string;
+  kind: string;
+  visibility: string;
+  content: Record<string, unknown>;
+};
+
+export type TimelineEvent = {
+  id: string;
+  occurredAt: string;
+  phase: string;
+  description: string;
+  commands: string | null;
+  attackMappings: string[];
+  clientVisible: boolean;
+};
+
+export type Task = {
+  id: string;
+  engagementId: string | null;
+  title: string;
+  description: string | null;
+  status: string;
+  priority: string;
+  assigneeId: string | null;
+  dueAt: string | null;
+};
+
+export type TimeEntry = {
+  id: string;
+  category: string;
+  hours: string;
+  billable: boolean;
+  description: string | null;
+  startedAt: string;
+};
+
+export type Workspace = {
+  engagement: Engagement;
+  scopeVersions: ScopeVersion[];
+  currentScope: ScopeVersion | null;
+  currentScopeItems: ScopeItem[];
+  assets: Asset[];
+  rules: Rules[];
+  members: Member[];
+  availableMembers: AvailableMember[];
+  ruleAcknowledgements: Array<{ rulesId: string; userId: string }>;
+  notes: Note[];
+  timeline: TimelineEvent[];
+  tasks: Task[];
+  timeEntries: TimeEntry[];
+};
+
+export type RunbookStep = {
+  id: string;
+  position: number;
+  title: string;
+  objective: string | null;
+  procedure: string;
+  expectedEvidence: string | null;
+  status: string;
+  notes: string | null;
+  findingId: string | null;
+  evidenceId: string | null;
+  taskId: string | null;
+};
+
+export type EngagementRunbook = {
+  id: string;
+  templateName: string;
+  templateVersion: number;
+  status: string;
+  steps: RunbookStep[];
+};
+
+export type RunbookTemplate = {
+  id: string;
+  name: string;
+  description: string | null;
+  assessmentTypes: string[];
+  version: number;
+  status: string;
+  steps: Array<{ id: string; position: number; title: string; procedure: string }>;
+};
+
+export type LinkOption = { id: string; label: string; title?: string };
