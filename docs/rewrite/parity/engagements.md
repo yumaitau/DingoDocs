@@ -133,22 +133,22 @@ checklist progress and notes BELOW it.
 (ALL suites must pass against the Go server; these are the ones to watch.)
 
 - `tests/testerarmy/planning-methodology.e2e.ts` (4 tests)
-  - [ ] program creation and engagement assignment persist
-  - [ ] runbook draft publishes, applies snapshot, and persists every execution state
-  - [ ] engagement team persists ${role} role
-  - [ ] rules draft stores testing restrictions and approval
+  - [x] program creation and engagement assignment persist _(Tester Army, desktop, local integration merge)_
+  - [x] runbook draft publishes, applies snapshot, and persists every execution state _(Tester Army, desktop, local integration merge)_
+  - [x] engagement team persists ${role} role _(Tester Army, desktop, local integration merge)_
+  - [x] rules draft stores testing restrictions and approval _(Tester Army, desktop, local integration merge)_
 - `tests/testerarmy/workflows.e2e.ts` (11 tests)
-  - [ ] client creation persists full profile and report defaults
-  - [ ] engagement creation supports ${type}
-  - [ ] opportunity persists ${stage} stage and statement of work
-  - [ ] asset persists ${criticality} criticality
-  - [ ] ${kind} persists with ${visibility} visibility
-  - [ ] task persists ${priority} priority, active workflow states and completion
-  - [ ] cancelled task persists on engagement and leaves active task views
-  - [ ] timeline and time log persist detailed entries
-  - [ ] task board saved view restores board navigation
-  - [ ] schedule previous next and today navigate correct months
-  - [ ] audit filtering exports exactly filtered events
+  - [x] client creation persists full profile and report defaults _(Tester Army, desktop, local integration merge)_
+  - [x] engagement creation supports ${type} _(Tester Army, desktop, local integration merge)_
+  - [x] opportunity persists ${stage} stage and statement of work _(Tester Army, desktop, local integration merge)_
+  - [x] asset persists ${criticality} criticality _(Tester Army, desktop, local integration merge)_
+  - [x] ${kind} persists with ${visibility} visibility _(Tester Army, desktop, local integration merge)_
+  - [x] task persists ${priority} priority, active workflow states and completion _(Tester Army, desktop, local integration merge)_
+  - [x] cancelled task persists on engagement and leaves active task views _(Tester Army, desktop, local integration merge)_
+  - [x] timeline and time log persist detailed entries _(Tester Army, desktop, local integration merge)_
+  - [x] task board saved view restores board navigation _(Tester Army, desktop, local integration merge)_
+  - [x] schedule previous next and today navigate correct months _(Tester Army, desktop, local integration merge)_
+  - [x] audit filtering exports exactly filtered events _(Tester Army, desktop, local integration merge)_
 
 <!-- domain notes -->
 
@@ -278,22 +278,62 @@ work inside `RunInOrganisation`.
 - policy.test.ts: [x] applies page size and redaction only when empty; [x] keeps explicit page size; [x] rejects zero/blank/non-numeric (GoU `TestApplyClientReportPreferences`, `TestPositiveDays…`)
 - engagement-health.test.ts: [x] all 8 (GoU `TestHealth*`)
 - engagement-workspace.integration.test.ts: [x] clones approved scope; [x] roles + approved RoE; [x] leads can't self-promote; [x] private notes (workspace + `/api/v1/…/notes` via real API keys); [x] service principals can't release timeline entries (service + HTTP); [x] linked work records + audited transition; [x] archived readable/rejects new content (engagement-owned writes only).
-  - [~] private notes out of **global search** and [~] service principals **uploading client-visible evidence**: now ported here in `crossdomain_integration_test.go` (external `engagements_test` package, full `server.New` with every domain, real session cookie / `dd_svc_` key, local storage in a temp dir). They hit platform's `GET /api/search` and findings' `POST /api/v1/engagements/{id}/evidence`, which are not registered on this branch, so they **t.Skip** here (verified skip) and run for real on the integrated branch. Not yet seen passing.
+  - [~] private notes out of **global search** and [~] service principals **uploading client-visible evidence**: now ported here in `crossdomain_integration_test.go` (external `engagements_test` package, full `server.New` with every domain, real session cookie / `dd_svc_` key, local storage in a temp dir). They hit platform's `GET /api/search` and findings' `POST /api/v1/engagements/{id}/evidence`, which are not registered on this branch, so they **t.Skip** here (verified). In the local throwaway merge with `rewrite/platform` + `rewrite/findings` all three **pass** (40/40 in the package there; the evidence test needed the part's `Content-Type: text/plain`, as the TS `new File(..., {type})` sets).
   - Not ported (findings-owned behaviour): findings/comment/bulk writes on archived engagements.
 - runbooks.integration.test.ts: [x] publish/snapshot/execute/audit; [~] globalSearch assertions ported as `TestRunbookTemplatesInGlobalSearch` (same skip gating as above)
 - planning.integration.test.ts: [x] all 3, through the HTTP action endpoints with real sessions
 
-### Acceptance suites
+### Acceptance suites (real runs, local throwaway integration merge)
 
-**Not run.** Neither `pnpm test:e2e:army` nor `pnpm test:e2e` has been run
-against the Go server from this branch: auth-core's `/api/auth/*` sign-in
-and `GET /api/app/session`, platform's shell, and tooling's Go-server
-harness (`rewrite/tooling`) live on other branches. Server-side substitute:
-`TestWorkflowParameterSweep` drives **every** parameter value of
-workflows.e2e.ts through the same action + page-data endpoints (9 types, 5
-stages, 4 criticalities, 6 kind/visibility pairs, 4 priorities × 5 task
-states). That proves persistence, not the browser flows, selectors,
-`checkSelectOptions` or the `nav[aria-label='Primary']` shell assertion.
+This branch alone cannot run them (sign-in, `/api/app/session`, the shell
+and the Go harness are on other branches). I ran them against a **throwaway,
+uncommitted** local merge in `/tmp/eng_integ`: this branch + `rewrite/{platform,
+findings,portal,auth-core,tooling,reports,integrations-ops}` (go.mod union +
+`go mod tidy`; imports-exchange and auth-federation **not** merged), with
+tooling's real runner (`scripts/run-testerarmy-tests.mjs`: builds the SPA +
+`bin/dingodocs`, migrates, seeds, `seed-testerarmy`, Chromium) on a disposable
+`dingodocs_engagements_army_e2e` database, desktop target only.
+
+- Run 1 (before the fixes in this round): planning-methodology 5/8, workflows 28/34.
+  Failures: (a) opportunities ×5, programs, runbook-apply, rules-draft: the test
+  does `if (!(await getByLabel(...).isVisible())) click(summary)` right after
+  `app.open` (waits for `load`). Next SSR had the form in the HTML before `load`;
+  the SPA renders after its data query, so on a cold first navigation the
+  check ran against an empty page and the disclosure was toggled the wrong way.
+  (b) task "normal" priority: `update-task-status` fired from the Status
+  select was cancelled by the immediate navigation (Go request context →
+  tenant tx rolled back). Fixed (b) here: every engagements mutation (all
+  `/api/app/engagements/*` POSTs and `/api/v1` POSTs) runs `detached`
+  (`context.WithoutCancel`, same as reports), TestMutationsSurviveClientDisconnect
+  (fails without the fix).
+- Run 2 (with fix (b) plus an **uncommitted experiment** that held the
+  window `load` event until first render): planning-methodology **8/8**,
+  workflows **34/34**.
+- Run 3 (fix (b), no experiment, warm server): workflows **34/34**,
+  screens **71/72** — all 17 engagement tabs (incl. Reports/QA/Audit History
+  from `panels.tsx`, Retesting/Client Portal from portal, Findings/Evidence
+  from findings) and all engagements screens with `checkSelectOptions` and
+  the `nav[aria-label='Primary']` assertion pass; the 1 failure is
+  `/imports` (imports-exchange not merged). planning-methodology re-run twice
+  without the experiment: **8/8** both times.
+- Playwright `tests/e2e/platform.spec.ts` (chromium, same tree): 4/6. Passing:
+  health/readiness, `/api/v1/{clients,engagements,tasks}` 401s, personal
+  preferences redirect, **runbook publish/execute (Linked finding/Linked task
+  selectOption index 1)**. Failing, not engagements: "owner can reach every
+  workspace" stops at `/imports` (imports-exchange not merged); "user time
+  zone preference persists" waits for `POST /account/preferences` (platform).
+  mobile-chrome project: the selected tests skip by design.
+
+**Open risk (a):** the `isVisible()`-then-toggle pattern in
+workflows/planning-methodology is racy against any client-rendered SPA on a
+cold first navigation. It passed on warm runs, failed on the first cold
+run. Fixing it needs either a foundation/tooling change (hold `load` until
+the first route's data renders — prototyped, works) or a test change (wait
+for the heading first); both are outside this domain's files. Flagged for
+the integrator/tooling.
+
+Server-side complement: `TestWorkflowParameterSweep` drives every
+workflows.e2e.ts parameter value through the same endpoints.
 
 Earlier one-off PW replay (not committed, see above):
 
@@ -330,4 +370,5 @@ Earlier one-off PW replay (not committed, see above):
 - TODO(integrator): Reports/QA/Audit History sections exist both here (`panels.tsx`, OWNERSHIP.md owner, rendered by the engagement page) and in reports/findings/platform `workspace.tsx`; keep one.
 - TODO(findings): archived-engagement guards on findings/comments/bulk writes.
 - **Seed (resolved elsewhere):** `rewrite/tooling` `internal/app/tooling/seed/seed.go` has its own `SeedRunbookLibrary` (called at seed time, line ~303) over `data/runbook-library.json`, which is byte-for-byte the same data as `runbook_library.json` here (checked: 12 templates, deep-equal). A Go-seeded DB gets the library. The integrator can delete one copy; `engagements.SeedRunbookLibrary` is kept for imports/MCP callers.
-- TODO(tooling/integrator): run `pnpm test:e2e:army` (workflows, planning-methodology, screens) and `pnpm test:e2e` (platform.spec) on the integrated branch.
+- TODO(tooling/foundation): cold-navigation race for `isVisible()`-guarded disclosures (see Acceptance suites (a)).
+- TODO(integrator): re-run `pnpm test:e2e:army` (all targets, incl. mobile) and `pnpm test:e2e` on the real integrated branch; my runs were desktop-only on a local throwaway merge without imports-exchange/auth-federation.

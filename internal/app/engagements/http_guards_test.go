@@ -1,7 +1,9 @@
 package engagements
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 
 	"dingodocs/internal/httpx"
 	"strings"
@@ -446,5 +448,51 @@ func TestActionsCannotReachAnotherOrganisation(t *testing.T) {
 		if r := e.do("GET", base+p, nil, cB, ""); r.Status != 404 {
 			t.Errorf("%s: %d %s", p, r.Status, r.Raw)
 		}
+	}
+}
+
+// A Next server action kept running after the browser navigated away. The
+// SPA's task Status select fires update-task-status and the user (and
+// workflows.e2e.ts) navigate immediately, so a client disconnect must not
+// cancel the tenant transaction and roll the write back.
+func TestMutationsSurviveClientDisconnect(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner := e.user("Owner")
+	e.member(org, owner, "organisation_owner")
+	client := e.client(org, "Client")
+	engagement := e.engagement(org, client, "testing", "")
+	task := httpx.NewUUID()
+	e.exec(`insert into tasks (id, organisation_id, engagement_id, title, created_by, status) values ($1, $2, $3, 'T', $4, 'todo')`, task, org, engagement, owner)
+	cookies := e.sessionCookie(owner, org)
+	send := func(method, path string, body string, bearer string) int {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel() // the browser has already gone
+		req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://localhost:3000")
+		req.Header.Set(httpx.ActionHeader, "1")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		e.handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := send("POST", "/api/app/engagements/update-task-status", `{"taskId":"`+task+`","status":"in_progress"}`, ""); code != 200 {
+		t.Fatal(code)
+	}
+	if v := e.scalar(`select status::text from tasks where id = $1`, task); v != "in_progress" {
+		t.Fatal("write rolled back after client disconnect:", v)
+	}
+	key := e.apiKey(org, owner, []string{"tasks:write"}, false)
+	if code := send("POST", "/api/v1/tasks", `{"engagementId":"`+engagement+`","title":"Detached task"}`, key); code != 201 {
+		t.Fatal("v1 create task:", code)
+	}
+	if n := e.scalar(`select count(*)::int from tasks where engagement_id = $1 and title = 'Detached task'`, engagement); n != int32(1) {
+		t.Fatal(n)
 	}
 }
