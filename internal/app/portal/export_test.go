@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/db"
 	"dingodocs/internal/events"
 )
 
@@ -29,6 +30,9 @@ func (x *Fixture) UseDeps(d *app.Deps) { x.f.d = d; x.f.svc = &Service{D: d} }
 
 // FakeReports is the test Reports port.
 func FakeReports(d *app.Deps) app.Reports { return fakeReports{d} }
+
+// DB is the fixture's database.
+func (x *Fixture) DB() *db.DB { return x.f.d.DB }
 
 // Ctx is a background context.
 func (x *Fixture) Ctx() context.Context { return x.f.ctx }

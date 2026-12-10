@@ -206,15 +206,26 @@ values ($1, $2, $3, 'F-001', 'Published portal finding', 'published', 'high', 'A
 func (f *fixture) cleanup() {
 	ctx := f.ctx
 	orgs := []string{f.ids["orgA"], f.ids["orgB"]}
-	tx, err := f.d.DB.Pool.Begin(ctx)
-	if err == nil {
-		_, _ = tx.Exec(ctx, `alter table audit_events disable trigger audit_events_append_only`)
-		_, _ = tx.Exec(ctx, `delete from audit_events where organisation_id = any($1::uuid[])`, orgs)
-		_, _ = tx.Exec(ctx, `alter table audit_events enable trigger audit_events_append_only`)
-		_ = tx.Commit(ctx)
+	must := func(err error) {
+		if err != nil {
+			f.t.Errorf("cleanup: %v", err)
+		}
 	}
-	_, _ = f.d.DB.System().Exec(ctx, `delete from organisations where id = any($1::uuid[])`, orgs)
-	_, _ = f.d.DB.System().Exec(ctx, `delete from users where id = any($1::uuid[])`, []string{f.ids["clientUser"], f.ids["tester"], f.ids["outsider"]})
+	tx, err := f.d.DB.Pool.Begin(ctx)
+	must(err)
+	if err == nil {
+		_, err = tx.Exec(ctx, `alter table audit_events disable trigger audit_events_append_only`)
+		must(err)
+		_, err = tx.Exec(ctx, `delete from audit_events where organisation_id = any($1::uuid[])`, orgs)
+		must(err)
+		_, err = tx.Exec(ctx, `alter table audit_events enable trigger audit_events_append_only`)
+		must(err)
+		must(tx.Commit(ctx))
+	}
+	_, err = f.d.DB.System().Exec(ctx, `delete from organisations where id = any($1::uuid[])`, orgs)
+	must(err)
+	_, err = f.d.DB.System().Exec(ctx, `delete from users where id = any($1::uuid[])`, []string{f.ids["clientUser"], f.ids["tester"], f.ids["outsider"]})
+	must(err)
 }
 
 func (f *fixture) in(a authz.Actor, fn func(ctx context.Context) error) error {

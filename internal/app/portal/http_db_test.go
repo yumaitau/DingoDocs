@@ -9,17 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/app/portal"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/config"
-	"dingodocs/internal/db"
 	"dingodocs/internal/server"
 )
 
@@ -38,8 +34,9 @@ func setupHTTP(t *testing.T) *httpFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	database := dbFromEnv(t)
-	deps := server.NewDeps(context.Background(), cfg, database)
+	// Reuse the fixture's pool: a second pool would be closed (LIFO
+	// t.Cleanup) before the fixture's row cleanup runs.
+	deps := server.NewDeps(context.Background(), cfg, f.DB())
 	deps.Events = f.Recorder
 	f.UseDeps(deps)
 	h, err := server.New(deps, []server.Domain{
@@ -257,14 +254,4 @@ func TestPortalHTTP(t *testing.T) {
 			t.Fatal("client changed visibility", rec.Code)
 		}
 	})
-}
-
-func dbFromEnv(t *testing.T) *db.DB {
-	t.Helper()
-	pool, err := pgxpool.New(context.Background(), os.Getenv("TEST_DATABASE_URL"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return db.New(pool)
 }
