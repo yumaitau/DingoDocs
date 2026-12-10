@@ -1,0 +1,368 @@
+package reports
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"math"
+	"net/mail"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"dingodocs/internal/authz"
+)
+
+// Ports of src/lib/reports/{layout,branding,redact,transition-permission}.ts.
+
+// SectionTypes mirrors sectionTypes.
+var SectionTypes = []string{
+	"cover", "executive_summary", "reusable_content", "prose", "code", "image",
+	"findings", "scope", "assets", "chart", "risk_matrix", "evidence", "appendix",
+	"page_break", "table_of_contents", "confidentiality", "document_control",
+	"methodology", "severity_ratings", "recommendations", "glossary", "contacts",
+}
+
+const (
+	// MaxLayoutLength mirrors MAX_LAYOUT_LENGTH (40 MB of JSON).
+	MaxLayoutLength = 40_000_000
+	// MaxImageLength mirrors MAX_IMAGE_LENGTH.
+	MaxImageLength = 8_000_000
+	maxLogoChars   = 400_000
+)
+
+var (
+	imagePattern = regexp.MustCompile(`^data:image/(?:png|jpeg);base64,(?:iVBORw0KGgo|/9j/)[A-Za-z0-9+/]+=*$`)
+	logoPattern  = regexp.MustCompile(`^data:image/(png|jpeg);base64,[A-Za-z0-9+/]+=*$`)
+	osidPattern  = regexp.MustCompile(`^OS-\d{3,12}$`)
+	starterText  = regexp.MustCompile(`\[Write |\[Paste |\[Enter |HOSTNAME|X\.X\.X\.X`)
+	hexColour    = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+)
+
+func isSectionType(t string) bool {
+	for _, s := range SectionTypes {
+		if s == t {
+			return true
+		}
+	}
+	return false
+}
+
+// SafeReportImage mirrors safeReportImage: "" when unsafe.
+func SafeReportImage(value any) string {
+	s, ok := value.(string)
+	if !ok || len(s) > MaxImageLength {
+		return ""
+	}
+	if imagePattern.MatchString(s) {
+		return s
+	}
+	return ""
+}
+
+// SafeLogoDataURI mirrors safeLogoDataUri: nil when unsafe.
+func SafeLogoDataURI(value *string) *string {
+	if value == nil || *value == "" {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*value)
+	if !logoPattern.MatchString(trimmed) || len(trimmed) > maxLogoChars {
+		return nil
+	}
+	return &trimmed
+}
+
+// LogoBytes mirrors logoBytes.
+func LogoBytes(value *string) []byte {
+	uri := SafeLogoDataURI(value)
+	if uri == nil {
+		return nil
+	}
+	return decodeDataURI(*uri)
+}
+
+func decodeDataURI(uri string) []byte {
+	encoded := uri[strings.Index(uri, ",")+1:]
+	b, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		b, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(encoded, "="))
+		if err != nil {
+			return nil
+		}
+	}
+	if len(b) == 0 {
+		return nil
+	}
+	return b
+}
+
+// ValidationError is a zod-style failure raised while validating a layout.
+// Its message is shown in the editor (the server action surfaced it).
+type ValidationError struct{ Message string }
+
+func (e *ValidationError) Error() string { return e.Message }
+
+func invalid(format string, a ...any) error {
+	return &ValidationError{Message: fmt.Sprintf(format, a...)}
+}
+
+// ParseReportSections mirrors parseReportSections (zod sectionSchema).
+func ParseReportSections(sections []SectionDefinition) ([]SectionDefinition, error) {
+	if len(sections) < 1 {
+		return nil, invalid("Too small: expected array to have >=1 items")
+	}
+	if len(sections) > 400 {
+		return nil, invalid("Too big: expected array to have <=400 items")
+	}
+	for i, s := range sections {
+		if len(s.ID) < 1 || utf16Len(s.ID) > 100 {
+			return nil, invalid("Report block %d has an invalid identifier", i+1)
+		}
+		if !isSectionType(s.Type) {
+			return nil, invalid("Invalid option: expected one of %s", strings.Join(quoteAll(SectionTypes), "|"))
+		}
+		if s.Title != nil && utf16Len(*s.Title) > 300 {
+			return nil, invalid("Too big: expected string to have <=300 characters")
+		}
+		if s.Content != nil && utf16Len(*s.Content) > 200_000 {
+			return nil, invalid("Too big: expected string to have <=200000 characters")
+		}
+		if s.ReusableKey != nil && utf16Len(*s.ReusableKey) > 100 {
+			return nil, invalid("Too big: expected string to have <=100 characters")
+		}
+		if c := s.Condition; c != nil {
+			switch c.Field {
+			case "hasFindings", "hasEvidence", "hasScope", "status", "hasCritical", "hasHigh":
+			default:
+				return nil, invalid("Invalid condition field")
+			}
+			switch c.Operator {
+			case "equals", "not_equals", "truthy":
+			default:
+				return nil, invalid("Invalid condition operator")
+			}
+			switch c.Value.(type) {
+			case nil, string, bool:
+			default:
+				return nil, invalid("Invalid condition value")
+			}
+		}
+		for _, v := range s.Options {
+			switch n := v.(type) {
+			case string, bool:
+			case float64:
+				if math.IsInf(n, 0) || math.IsNaN(n) {
+					return nil, invalid("Invalid block option")
+				}
+			default:
+				return nil, invalid("Invalid block option")
+			}
+		}
+		if uri, ok := s.Options["imageDataUri"]; ok && truthy(uri) && SafeReportImage(uri) == "" {
+			return nil, invalid("Screenshots must be PNG or JPEG images under 8 MB")
+		}
+	}
+	seen := map[string]bool{}
+	for _, s := range sections {
+		if seen[s.ID] {
+			return nil, invalid("Report block identifiers must be unique")
+		}
+		seen[s.ID] = true
+	}
+	return sections, nil
+}
+
+func quoteAll(values []string) []string {
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = `"` + v + `"`
+	}
+	return out
+}
+
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		if r >= 0x10000 {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+// truthy mirrors JS truthiness for JSON values.
+func truthy(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case string:
+		return x != ""
+	case float64:
+		return x != 0 && !math.IsNaN(x)
+	default:
+		return true
+	}
+}
+
+// ParseExam mirrors examSchema.parse.
+func ParseExam(e *ReportExam) (*ReportExam, error) {
+	if e == nil {
+		return nil, nil
+	}
+	if e.Type != "osai" {
+		return nil, invalid(`Invalid input: expected "osai"`)
+	}
+	out := ReportExam{
+		Type:           "osai",
+		OSID:           strings.TrimSpace(e.OSID),
+		CandidateName:  strings.TrimSpace(e.CandidateName),
+		CandidateEmail: e.CandidateEmail,
+	}
+	if utf16Len(out.OSID) > 30 {
+		return nil, invalid("Too big: expected string to have <=30 characters")
+	}
+	if utf16Len(out.CandidateName) > 200 {
+		return nil, invalid("Too big: expected string to have <=200 characters")
+	}
+	if out.CandidateEmail != "" && !validEmail(out.CandidateEmail) {
+		return nil, invalid("Invalid email address")
+	}
+	return &out, nil
+}
+
+func validEmail(s string) bool {
+	addr, err := mail.ParseAddress(s)
+	return err == nil && addr.Address == s && strings.Contains(s, ".") && !strings.ContainsAny(s, " ")
+}
+
+// OSAIFileStem mirrors osaiFileStem.
+func OSAIFileStem(osid string) (string, error) {
+	normalized := strings.ToUpper(strings.TrimSpace(osid))
+	if !osidPattern.MatchString(normalized) {
+		return "", errors.New("Enter your OSID as OS- followed by your candidate number")
+	}
+	return "OSAI-" + normalized + "-Exam-Report", nil
+}
+
+// OSAIReadiness mirrors osaiReadiness.
+func OSAIReadiness(sections []SectionDefinition, osid string) []string {
+	issues := []string{}
+	if _, err := OSAIFileStem(osid); err != nil {
+		issues = append(issues, "Enter a valid OSID before downloading the exam PDF.")
+	}
+	placeholders, missingImages, hasCode := 0, 0, false
+	for _, s := range sections {
+		if starterText.MatchString(deref(s.Title) + "\n" + deref(s.Content)) {
+			placeholders++
+		}
+		if s.Type == "image" && SafeReportImage(s.Options["imageDataUri"]) == "" {
+			missingImages++
+		}
+		if s.Type == "code" && strings.TrimSpace(deref(s.Content)) != "" {
+			hasCode = true
+		}
+	}
+	if placeholders > 0 {
+		issues = append(issues, fmt.Sprintf("%d blocks still contain starter instructions. Complete or remove unused blocks.", placeholders))
+	}
+	if missingImages > 0 {
+		issues = append(issues, fmt.Sprintf("%d screenshot blocks need evidence images.", missingImages))
+	}
+	if !hasCode {
+		issues = append(issues, "Add commands, queries, prompts, scripts and console output as selectable text.")
+	}
+	return issues
+}
+
+// ---- redaction (src/lib/reports/redact.ts) ------------------------------
+
+func isWordByte(r rune) bool {
+	return r == '_' || (r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r)))
+}
+
+// RedactReportText mirrors redactReportText: case-insensitive whole-phrase
+// replacement with (?<!\w)…(?!\w) boundaries (JS \w is ASCII-only).
+func RedactReportText(value string, terms []string) string {
+	if value == "" || len(terms) == 0 {
+		return value
+	}
+	output := value
+	for _, term := range terms {
+		phrase := strings.TrimSpace(term)
+		if phrase == "" {
+			continue
+		}
+		re := regexp.MustCompile("(?i)" + regexp.QuoteMeta(phrase))
+		var b strings.Builder
+		i, last := 0, 0
+		for i <= len(output) {
+			loc := re.FindStringIndex(output[i:])
+			if loc == nil {
+				break
+			}
+			start, end := i+loc[0], i+loc[1]
+			before, after := lastRune(output[:start]), firstRune(output[end:])
+			if (before == 0 || !isWordByte(before)) && (after == 0 || !isWordByte(after)) {
+				b.WriteString(output[last:start])
+				b.WriteString("[REDACTED]")
+				last, i = end, end
+				if end == start {
+					i++
+				}
+				continue
+			}
+			_, size := firstRuneSize(output[start:])
+			i = start + max(size, 1)
+		}
+		b.WriteString(output[last:])
+		output = b.String()
+	}
+	return output
+}
+
+func lastRune(s string) rune {
+	if s == "" {
+		return 0
+	}
+	r := []rune(s)
+	return r[len(r)-1]
+}
+func firstRune(s string) rune {
+	r, _ := firstRuneSize(s)
+	return r
+}
+func firstRuneSize(s string) (rune, int) {
+	for _, r := range s {
+		return r, len(string(r))
+	}
+	return 0, 0
+}
+
+// ParseRedactionTerms mirrors parseRedactionTerms.
+func ParseRedactionTerms(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return []string{}
+	}
+	out := []string{}
+	for _, t := range strings.Split(value, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// TransitionPermission mirrors reportTransitionPermission.
+func TransitionPermission(toStatus string) authz.Permission {
+	switch toStatus {
+	case "published", "superseded", "archived":
+		return authz.ReportPublish
+	case "changes_requested", "qa_approved", "client_review", "approved":
+		return authz.FindingApprove
+	}
+	return authz.FindingCreate
+}

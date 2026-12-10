@@ -232,6 +232,9 @@ importers:
 
   web:
     dependencies:
+      '@craftjs/core':
+        specifier: 0.2.12
+        version: 0.2.12(react@19.3.1)
       '@fontsource-variable/geist':
         specifier: ^5.3.1
         version: 5.3.1
