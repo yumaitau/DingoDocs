@@ -40,6 +40,11 @@ type Port interface {
 	QueueNotification(ctx context.Context, organisationID, channelID string, m NotificationMessage) (string, error)
 	// enqueueWebhookEvent (inside the caller's transaction).
 	EnqueueWebhookEvent(ctx context.Context, organisationID, eventType string, payload map[string]any) (EnqueueResult, error)
+	// EnqueueStrict is a plain insert: a duplicate idempotency key returns
+	// the unique violation (SQLSTATE 23505) and aborts the caller's
+	// transaction, like the TS call sites without .onConflictDoNothing()
+	// (evidence.scan in evidence.ts, retention.delete in retention.ts).
+	EnqueueStrict(ctx context.Context, organisationID, jobType string, payload map[string]any, idempotencyKey string) (string, error)
 }
 
 // JobsPort binds the registry and the service.
@@ -51,10 +56,20 @@ type JobsPort struct {
 var _ Port = (*JobsPort)(nil)
 
 // Enqueue inserts a background_jobs row through Q(ctx) (commits with the
-// caller's transaction). A non-empty idempotency key conflicts silently,
-// matching the .onConflictDoNothing() call sites (report.generate,
-// retention); callers that relied on a unique-violation error had none.
+// caller's transaction). A duplicate idempotency key is skipped and ""
+// returned, matching the .onConflictDoNothing() call sites
+// (report.generate in reports.ts, retention.process in retention.ts).
+// Callers whose TS insert had no onConflictDoNothing use EnqueueStrict.
 func (p *JobsPort) Enqueue(ctx context.Context, organisationID, jobType string, payload map[string]any, idempotencyKey string) (string, error) {
+	return p.enqueue(ctx, organisationID, jobType, payload, idempotencyKey, true)
+}
+
+// EnqueueStrict: see Port.
+func (p *JobsPort) EnqueueStrict(ctx context.Context, organisationID, jobType string, payload map[string]any, idempotencyKey string) (string, error) {
+	return p.enqueue(ctx, organisationID, jobType, payload, idempotencyKey, false)
+}
+
+func (p *JobsPort) enqueue(ctx context.Context, organisationID, jobType string, payload map[string]any, idempotencyKey string, skipDuplicate bool) (string, error) {
 	body, err := marshalJS(payload)
 	if err != nil {
 		return "", err
@@ -63,9 +78,12 @@ func (p *JobsPort) Enqueue(ctx context.Context, organisationID, jobType string, 
 	if idempotencyKey != "" {
 		key = idempotencyKey
 	}
+	sql := `insert into background_jobs (organisation_id, type, payload, idempotency_key) values ($1, $2, $3, $4)`
+	if skipDuplicate {
+		sql += ` on conflict do nothing`
+	}
 	var id string
-	err = p.D.DB.Q(ctx).QueryRow(ctx, `insert into background_jobs (organisation_id, type, payload, idempotency_key)
-values ($1, $2, $3, $4) on conflict do nothing returning id::text`, nullable(organisationID), jobType, body, key).Scan(&id)
+	err = p.D.DB.Q(ctx).QueryRow(ctx, sql+` returning id::text`, nullable(organisationID), jobType, body, key).Scan(&id)
 	if isNoRows(err) {
 		return "", nil
 	}
