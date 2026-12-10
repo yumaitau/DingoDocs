@@ -1,0 +1,585 @@
+[
+  {
+    "name": "no args",
+    "args": [],
+    "exitCode": 0,
+    "stdout": "",
+    "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "help",
+    "args": [
+      "--help"
+    ],
+    "exitCode": 0,
+    "stdout": "",
+    "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "help with command",
+    "args": [
+      "gate",
+      "--help"
+    ],
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "unknown command",
+    "args": [
+      "bogus"
+    ],
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: unknown command \"bogus\"\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "gate missing args",
+    "args": [
+      "gate"
+    ],
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "gate unknown max",
+    "args": [
+      "gate",
+      "--file",
+      "f.yaml",
+      "--max-severity",
+      "Severe"
+    ],
+    "files": {
+      "f.yaml": "severity: low\n"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: unknown max severity \"severe\". Use: informational|low|medium|high|critical\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "gate pass",
+    "args": [
+      "gate",
+      "--file",
+      "f.yaml",
+      "--max-severity",
+      "CRITICAL"
+    ],
+    "files": {
+      "f.yaml": "identifier: A-1\ntitle: Low thing\nseverity: low\n---\n# comment line\nidentifier: \"A-2\"\ntitle: 'It''s high'\nseverity: HIGH\n  ---  \nid: only-id\nseverity: critical\ntitle: \"Colon: \\\"quoted\\\"\"\n---\n---\nnocolon line\ntitle: no identifier\nseverity: medium"
+    },
+    "exitCode": 0,
+    "stdout": "gate passed: 4 finding(s) ≤ critical\n",
+    "stderr": "",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "gate fail",
+    "args": [
+      "gate",
+      "--file",
+      "f.yaml",
+      "--max-severity",
+      "low"
+    ],
+    "files": {
+      "f.yaml": "identifier: A-1\ntitle: Low thing\nseverity: low\n---\n# comment line\nidentifier: \"A-2\"\ntitle: 'It''s high'\nseverity: HIGH\n  ---  \nid: only-id\nseverity: critical\ntitle: \"Colon: \\\"quoted\\\"\"\n---\n---\nnocolon line\ntitle: no identifier\nseverity: medium"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "gate failed: 3 finding(s) above low\n  - A-2 high — It's high\n  - only-id critical — Colon: \"quoted\"\n  - ? medium — no identifier\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "gate unknown severity",
+    "args": [
+      "gate",
+      "--file",
+      "f.yaml",
+      "--max-severity",
+      "high"
+    ],
+    "files": {
+      "f.yaml": "title: X\nseverity: urgent\n---\nidentifier: Y\n"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: finding \"X\" has unknown severity \"urgent\"\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "gate missing severity",
+    "args": [
+      "gate",
+      "--file",
+      "f.yaml",
+      "--max-severity",
+      "high"
+    ],
+    "files": {
+      "f.yaml": "identifier: Z\n"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: finding \"Z\" has unknown severity \"undefined\"\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "gate empty file",
+    "args": [
+      "gate",
+      "--file",
+      "f.yaml",
+      "--max-severity",
+      "high"
+    ],
+    "files": {
+      "f.yaml": ""
+    },
+    "exitCode": 0,
+    "stdout": "gate passed: 0 finding(s) ≤ high\n",
+    "stderr": "",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "gate crlf",
+    "args": [
+      "gate",
+      "--file",
+      "f.yaml",
+      "--max-severity",
+      "medium"
+    ],
+    "files": {
+      "f.yaml": "identifier: C\r\nseverity: high\r\ntitle: CRLF\r\n---\r\nseverity: low\r\n"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "gate failed: 1 finding(s) above medium\n  - C high — CRLF\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "gate missing file",
+    "args": [
+      "gate",
+      "--file",
+      "missing.yaml",
+      "--max-severity",
+      "high"
+    ],
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: ENOENT: no such file or directory, open '@DIR@/missing.yaml'\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "gate flag without value",
+    "args": [
+      "gate",
+      "--file",
+      "--max-severity",
+      "high"
+    ],
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: The \"paths[0]\" argument must be of type string. Received type boolean (true)\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "export findings usage",
+    "args": [
+      "export-findings",
+      "--engagement",
+      "00000000-0000-4000-8000-0000000000aa"
+    ],
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "export no transport",
+    "args": [
+      "export-findings",
+      "--engagement",
+      "00000000-0000-4000-8000-0000000000aa",
+      "--out",
+      "o.yaml"
+    ],
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: DINGODOCS_API_URL (or DINGODOCS_URL) and DINGODOCS_API_KEY are required for HTTP /api/v1 access, or set DATABASE_URL for direct postgres.\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "export findings http",
+    "args": [
+      "export-findings",
+      "--engagement",
+      "00000000-0000-4000-8000-0000000000aa",
+      "--out",
+      "o.yaml"
+    ],
+    "env": {
+      "DINGODOCS_API_URL": "@API@/",
+      "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
+    },
+    "exitCode": 0,
+    "stdout": "exported 150 finding(s) → o.yaml\n",
+    "stderr": "",
+    "written": {
+      "o.yaml": "id: 00000000-0000-4000-8000-000000000001\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-1\ntitle: Plain title 1\nseverity: low\nstatus: draft\nlikelihood: likely\nexecutiveSummary: \"Line one\\nLine two\"\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000002\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-2\ntitle: Plain title 2\nseverity: medium\nstatus: draft\ntechnicalDetail: snake case fallback\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000003\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-3\ntitle: \"Title: with colon 3\"\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: \" leading space\"\n---\nid: 00000000-0000-4000-8000-000000000004\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-4\ntitle: Plain title 4\nseverity: critical\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\ncwe: \"true\"\n---\nid: 00000000-0000-4000-8000-000000000005\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-5\ntitle: Plain title 5\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\nowasp: \"-dash\"\n---\nid: 00000000-0000-4000-8000-000000000006\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-6\ntitle: \"Title: with colon 6\"\nseverity: low\nstatus: draft\nremediation: Fix it\ncve: \"quote \\\"x\\\" and \\\\ backslash\"\n---\nid: 00000000-0000-4000-8000-000000000007\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-7\ntitle: Plain title 7\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000008\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-8\ntitle: Plain title 8\nseverity: high\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000009\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-9\ntitle: \"Title: with colon 9\"\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000010\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-10\ntitle: Plain title 10\nseverity: informational\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000011\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-11\ntitle: Plain title 11\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000012\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-12\ntitle: \"Title: with colon 12\"\nseverity: medium\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000013\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-13\ntitle: Plain title 13\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000014\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-14\ntitle: Plain title 14\nseverity: critical\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000015\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-15\ntitle: \"Title: with colon 15\"\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000016\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-16\ntitle: Plain title 16\nseverity: low\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000017\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-17\ntitle: Plain title 17\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000018\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-18\ntitle: \"Title: with colon 18\"\nseverity: high\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000019\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-19\ntitle: Plain title 19\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000020\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-20\ntitle: Plain title 20\nseverity: informational\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000021\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-21\ntitle: \"Title: with colon 21\"\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000022\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-22\ntitle: Plain title 22\nseverity: medium\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000023\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-23\ntitle: Plain title 23\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000024\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-24\ntitle: \"Title: with colon 24\"\nseverity: critical\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000025\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-25\ntitle: Plain title 25\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000026\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-26\ntitle: Plain title 26\nseverity: low\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000027\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-27\ntitle: \"Title: with colon 27\"\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000028\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-28\ntitle: Plain title 28\nseverity: high\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000029\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-29\ntitle: Plain title 29\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000030\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-30\ntitle: \"Title: with colon 30\"\nseverity: informational\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000031\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-31\ntitle: Plain title 31\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000032\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-32\ntitle: Plain title 32\nseverity: medium\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000033\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-33\ntitle: \"Title: with colon 33\"\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000034\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-34\ntitle: Plain title 34\nseverity: critical\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000035\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-35\ntitle: Plain title 35\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000036\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-36\ntitle: \"Title: with colon 36\"\nseverity: low\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000037\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-37\ntitle: Plain title 37\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000038\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-38\ntitle: Plain title 38\nseverity: high\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000039\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-39\ntitle: \"Title: with colon 39\"\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000040\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-40\ntitle: Plain title 40\nseverity: informational\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000041\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-41\ntitle: Plain title 41\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000042\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-42\ntitle: \"Title: with colon 42\"\nseverity: medium\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000043\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-43\ntitle: Plain title 43\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000044\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-44\ntitle: Plain title 44\nseverity: critical\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000045\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-45\ntitle: \"Title: with colon 45\"\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000046\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-46\ntitle: Plain title 46\nseverity: low\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000047\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-47\ntitle: Plain title 47\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000048\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-48\ntitle: \"Title: with colon 48\"\nseverity: high\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000049\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-49\ntitle: Plain title 49\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000050\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-50\ntitle: Plain title 50\nseverity: informational\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000051\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-51\ntitle: \"Title: with colon 51\"\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000052\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-52\ntitle: Plain title 52\nseverity: medium\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000053\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-53\ntitle: Plain title 53\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000054\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-54\ntitle: \"Title: with colon 54\"\nseverity: critical\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000055\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-55\ntitle: Plain title 55\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000056\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-56\ntitle: Plain title 56\nseverity: low\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000057\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-57\ntitle: \"Title: with colon 57\"\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000058\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-58\ntitle: Plain title 58\nseverity: high\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000059\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-59\ntitle: Plain title 59\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000060\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-60\ntitle: \"Title: with colon 60\"\nseverity: informational\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000061\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-61\ntitle: Plain title 61\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000062\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-62\ntitle: Plain title 62\nseverity: medium\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000063\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-63\ntitle: \"Title: with colon 63\"\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000064\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-64\ntitle: Plain title 64\nseverity: critical\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000065\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-65\ntitle: Plain title 65\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000066\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-66\ntitle: \"Title: with colon 66\"\nseverity: low\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000067\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-67\ntitle: Plain title 67\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000068\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-68\ntitle: Plain title 68\nseverity: high\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000069\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-69\ntitle: \"Title: with colon 69\"\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000070\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-70\ntitle: Plain title 70\nseverity: informational\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000071\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-71\ntitle: Plain title 71\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000072\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-72\ntitle: \"Title: with colon 72\"\nseverity: medium\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000073\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-73\ntitle: Plain title 73\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000074\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-74\ntitle: Plain title 74\nseverity: critical\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000075\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-75\ntitle: \"Title: with colon 75\"\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000076\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-76\ntitle: Plain title 76\nseverity: low\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000077\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-77\ntitle: Plain title 77\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000078\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-78\ntitle: \"Title: with colon 78\"\nseverity: high\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000079\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-79\ntitle: Plain title 79\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000080\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-80\ntitle: Plain title 80\nseverity: informational\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000081\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-81\ntitle: \"Title: with colon 81\"\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000082\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-82\ntitle: Plain title 82\nseverity: medium\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000083\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-83\ntitle: Plain title 83\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000084\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-84\ntitle: \"Title: with colon 84\"\nseverity: critical\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000085\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-85\ntitle: Plain title 85\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000086\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-86\ntitle: Plain title 86\nseverity: low\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000087\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-87\ntitle: \"Title: with colon 87\"\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000088\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-88\ntitle: Plain title 88\nseverity: high\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000089\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-89\ntitle: Plain title 89\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000090\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-90\ntitle: \"Title: with colon 90\"\nseverity: informational\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000091\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-91\ntitle: Plain title 91\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000092\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-92\ntitle: Plain title 92\nseverity: medium\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000093\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-93\ntitle: \"Title: with colon 93\"\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000094\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-94\ntitle: Plain title 94\nseverity: critical\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000095\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-95\ntitle: Plain title 95\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000096\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-96\ntitle: \"Title: with colon 96\"\nseverity: low\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000097\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-97\ntitle: Plain title 97\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000098\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-98\ntitle: Plain title 98\nseverity: high\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000099\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-99\ntitle: \"Title: with colon 99\"\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000100\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-100\ntitle: Plain title 100\nseverity: informational\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000101\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-101\ntitle: Plain title 101\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000102\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-102\ntitle: \"Title: with colon 102\"\nseverity: medium\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000103\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-103\ntitle: Plain title 103\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000104\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-104\ntitle: Plain title 104\nseverity: critical\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000105\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-105\ntitle: \"Title: with colon 105\"\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000106\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-106\ntitle: Plain title 106\nseverity: low\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000107\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-107\ntitle: Plain title 107\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000108\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-108\ntitle: \"Title: with colon 108\"\nseverity: high\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000109\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-109\ntitle: Plain title 109\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000110\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-110\ntitle: Plain title 110\nseverity: informational\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000111\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-111\ntitle: \"Title: with colon 111\"\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000112\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-112\ntitle: Plain title 112\nseverity: medium\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000113\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-113\ntitle: Plain title 113\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000114\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-114\ntitle: \"Title: with colon 114\"\nseverity: critical\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000115\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-115\ntitle: Plain title 115\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000116\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-116\ntitle: Plain title 116\nseverity: low\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000117\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-117\ntitle: \"Title: with colon 117\"\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000118\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-118\ntitle: Plain title 118\nseverity: high\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000119\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-119\ntitle: Plain title 119\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000120\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-120\ntitle: \"Title: with colon 120\"\nseverity: informational\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000121\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-121\ntitle: Plain title 121\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000122\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-122\ntitle: Plain title 122\nseverity: medium\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000123\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-123\ntitle: \"Title: with colon 123\"\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000124\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-124\ntitle: Plain title 124\nseverity: critical\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000125\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-125\ntitle: Plain title 125\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000126\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-126\ntitle: \"Title: with colon 126\"\nseverity: low\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000127\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-127\ntitle: Plain title 127\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000128\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-128\ntitle: Plain title 128\nseverity: high\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000129\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-129\ntitle: \"Title: with colon 129\"\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000130\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-130\ntitle: Plain title 130\nseverity: informational\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000131\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-131\ntitle: Plain title 131\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000132\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-132\ntitle: \"Title: with colon 132\"\nseverity: medium\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000133\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-133\ntitle: Plain title 133\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000134\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-134\ntitle: Plain title 134\nseverity: critical\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000135\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-135\ntitle: \"Title: with colon 135\"\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000136\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-136\ntitle: Plain title 136\nseverity: low\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000137\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-137\ntitle: Plain title 137\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000138\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-138\ntitle: \"Title: with colon 138\"\nseverity: high\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000139\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-139\ntitle: Plain title 139\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000140\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-140\ntitle: Plain title 140\nseverity: informational\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000141\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-141\ntitle: \"Title: with colon 141\"\nseverity: low\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000142\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-142\ntitle: Plain title 142\nseverity: medium\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000143\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-143\ntitle: Plain title 143\nseverity: high\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000144\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-144\ntitle: \"Title: with colon 144\"\nseverity: critical\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000145\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-145\ntitle: Plain title 145\nseverity: informational\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000146\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-146\ntitle: Plain title 146\nseverity: low\nstatus: draft\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000147\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-147\ntitle: \"Title: with colon 147\"\nseverity: medium\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000148\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-148\ntitle: Plain title 148\nseverity: high\nstatus: draft\ncvssScore: 9.8\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000149\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-149\ntitle: Plain title 149\nseverity: critical\nstatus: draft\nlikelihood: likely\nremediation: Fix it\n---\nid: 00000000-0000-4000-8000-000000000150\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-150\ntitle: \"Title: with colon 150\"\nseverity: informational\nstatus: draft\nremediation: Fix it\n"
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/v1/findings?engagementId=00000000-0000-4000-8000-0000000000aa&page=1&pageSize=100",
+        "auth": "Bearer dd_pat_cli_cli_cli_cli_cli",
+        "accept": "application/json",
+        "contentType": null,
+        "body": null,
+        "status": 200,
+        "response": "{\"data\":[{\"id\":\"00000000-0000-4000-8000-000000000001\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-1\",\"title\":\"Plain title 1\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"executiveSummary\":\"Line one\\nLine two\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000002\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-2\",\"title\":\"Plain title 2\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"technical_detail\":\"snake case fallback\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000003\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-3\",\"title\":\"Title: with colon 3\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\" leading space\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000004\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-4\",\"title\":\"Plain title 4\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":\"true\",\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000005\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-5\",\"title\":\"Plain title 5\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":\"-dash\",\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000006\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-6\",\"title\":\"Title: with colon 6\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":\"quote \\\"x\\\" and \\\\ backslash\"},{\"id\":\"00000000-0000-4000-8000-000000000007\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-7\",\"title\":\"Plain title 7\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000008\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-8\",\"title\":\"Plain title 8\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000009\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-9\",\"title\":\"Title: with colon 9\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000010\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-10\",\"title\":\"Plain title 10\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000011\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-11\",\"title\":\"Plain title 11\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000012\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-12\",\"title\":\"Title: with colon 12\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000013\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-13\",\"title\":\"Plain title 13\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000014\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-14\",\"title\":\"Plain title 14\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000015\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-15\",\"title\":\"Title: with colon 15\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000016\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-16\",\"title\":\"Plain title 16\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000017\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-17\",\"title\":\"Plain title 17\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000018\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-18\",\"title\":\"Title: with colon 18\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000019\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-19\",\"title\":\"Plain title 19\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000020\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-20\",\"title\":\"Plain title 20\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000021\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-21\",\"title\":\"Title: with colon 21\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000022\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-22\",\"title\":\"Plain title 22\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000023\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-23\",\"title\":\"Plain title 23\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000024\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-24\",\"title\":\"Title: with colon 24\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000025\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-25\",\"title\":\"Plain title 25\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000026\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-26\",\"title\":\"Plain title 26\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000027\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-27\",\"title\":\"Title: with colon 27\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000028\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-28\",\"title\":\"Plain title 28\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000029\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-29\",\"title\":\"Plain title 29\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000030\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-30\",\"title\":\"Title: with colon 30\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000031\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-31\",\"title\":\"Plain title 31\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000032\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-32\",\"title\":\"Plain title 32\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000033\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-33\",\"title\":\"Title: with colon 33\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000034\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-34\",\"title\":\"Plain title 34\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000035\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-35\",\"title\":\"Plain title 35\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000036\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-36\",\"title\":\"Title: with colon 36\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000037\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-37\",\"title\":\"Plain title 37\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000038\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-38\",\"title\":\"Plain title 38\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000039\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-39\",\"title\":\"Title: with colon 39\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000040\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-40\",\"title\":\"Plain title 40\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000041\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-41\",\"title\":\"Plain title 41\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000042\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-42\",\"title\":\"Title: with colon 42\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000043\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-43\",\"title\":\"Plain title 43\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000044\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-44\",\"title\":\"Plain title 44\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000045\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-45\",\"title\":\"Title: with colon 45\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000046\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-46\",\"title\":\"Plain title 46\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000047\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-47\",\"title\":\"Plain title 47\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000048\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-48\",\"title\":\"Title: with colon 48\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000049\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-49\",\"title\":\"Plain title 49\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000050\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-50\",\"title\":\"Plain title 50\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000051\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-51\",\"title\":\"Title: with colon 51\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000052\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-52\",\"title\":\"Plain title 52\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000053\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-53\",\"title\":\"Plain title 53\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000054\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-54\",\"title\":\"Title: with colon 54\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000055\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-55\",\"title\":\"Plain title 55\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000056\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-56\",\"title\":\"Plain title 56\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000057\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-57\",\"title\":\"Title: with colon 57\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000058\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-58\",\"title\":\"Plain title 58\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000059\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-59\",\"title\":\"Plain title 59\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000060\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-60\",\"title\":\"Title: with colon 60\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000061\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-61\",\"title\":\"Plain title 61\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000062\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-62\",\"title\":\"Plain title 62\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000063\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-63\",\"title\":\"Title: with colon 63\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000064\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-64\",\"title\":\"Plain title 64\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000065\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-65\",\"title\":\"Plain title 65\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000066\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-66\",\"title\":\"Title: with colon 66\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000067\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-67\",\"title\":\"Plain title 67\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000068\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-68\",\"title\":\"Plain title 68\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000069\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-69\",\"title\":\"Title: with colon 69\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000070\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-70\",\"title\":\"Plain title 70\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000071\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-71\",\"title\":\"Plain title 71\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000072\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-72\",\"title\":\"Title: with colon 72\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000073\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-73\",\"title\":\"Plain title 73\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000074\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-74\",\"title\":\"Plain title 74\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000075\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-75\",\"title\":\"Title: with colon 75\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000076\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-76\",\"title\":\"Plain title 76\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000077\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-77\",\"title\":\"Plain title 77\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000078\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-78\",\"title\":\"Title: with colon 78\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000079\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-79\",\"title\":\"Plain title 79\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000080\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-80\",\"title\":\"Plain title 80\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000081\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-81\",\"title\":\"Title: with colon 81\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000082\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-82\",\"title\":\"Plain title 82\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000083\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-83\",\"title\":\"Plain title 83\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000084\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-84\",\"title\":\"Title: with colon 84\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000085\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-85\",\"title\":\"Plain title 85\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000086\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-86\",\"title\":\"Plain title 86\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000087\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-87\",\"title\":\"Title: with colon 87\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000088\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-88\",\"title\":\"Plain title 88\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000089\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-89\",\"title\":\"Plain title 89\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000090\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-90\",\"title\":\"Title: with colon 90\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000091\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-91\",\"title\":\"Plain title 91\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000092\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-92\",\"title\":\"Plain title 92\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000093\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-93\",\"title\":\"Title: with colon 93\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000094\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-94\",\"title\":\"Plain title 94\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000095\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-95\",\"title\":\"Plain title 95\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000096\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-96\",\"title\":\"Title: with colon 96\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000097\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-97\",\"title\":\"Plain title 97\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000098\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-98\",\"title\":\"Plain title 98\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000099\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-99\",\"title\":\"Title: with colon 99\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000100\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-100\",\"title\":\"Plain title 100\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null}],\"pagination\":{\"page\":1,\"pageSize\":100,\"total\":150}}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/findings?engagementId=00000000-0000-4000-8000-0000000000aa&page=2&pageSize=100",
+        "auth": "Bearer dd_pat_cli_cli_cli_cli_cli",
+        "accept": "application/json",
+        "contentType": null,
+        "body": null,
+        "status": 200,
+        "response": "{\"data\":[{\"id\":\"00000000-0000-4000-8000-000000000101\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-101\",\"title\":\"Plain title 101\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000102\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-102\",\"title\":\"Title: with colon 102\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000103\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-103\",\"title\":\"Plain title 103\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000104\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-104\",\"title\":\"Plain title 104\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000105\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-105\",\"title\":\"Title: with colon 105\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000106\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-106\",\"title\":\"Plain title 106\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000107\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-107\",\"title\":\"Plain title 107\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000108\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-108\",\"title\":\"Title: with colon 108\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000109\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-109\",\"title\":\"Plain title 109\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000110\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-110\",\"title\":\"Plain title 110\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000111\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-111\",\"title\":\"Title: with colon 111\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000112\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-112\",\"title\":\"Plain title 112\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000113\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-113\",\"title\":\"Plain title 113\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000114\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-114\",\"title\":\"Title: with colon 114\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000115\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-115\",\"title\":\"Plain title 115\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000116\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-116\",\"title\":\"Plain title 116\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000117\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-117\",\"title\":\"Title: with colon 117\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000118\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-118\",\"title\":\"Plain title 118\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000119\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-119\",\"title\":\"Plain title 119\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000120\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-120\",\"title\":\"Title: with colon 120\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000121\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-121\",\"title\":\"Plain title 121\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000122\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-122\",\"title\":\"Plain title 122\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000123\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-123\",\"title\":\"Title: with colon 123\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000124\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-124\",\"title\":\"Plain title 124\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000125\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-125\",\"title\":\"Plain title 125\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000126\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-126\",\"title\":\"Title: with colon 126\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000127\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-127\",\"title\":\"Plain title 127\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000128\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-128\",\"title\":\"Plain title 128\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000129\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-129\",\"title\":\"Title: with colon 129\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000130\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-130\",\"title\":\"Plain title 130\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000131\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-131\",\"title\":\"Plain title 131\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000132\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-132\",\"title\":\"Title: with colon 132\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000133\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-133\",\"title\":\"Plain title 133\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000134\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-134\",\"title\":\"Plain title 134\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000135\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-135\",\"title\":\"Title: with colon 135\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000136\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-136\",\"title\":\"Plain title 136\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000137\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-137\",\"title\":\"Plain title 137\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000138\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-138\",\"title\":\"Title: with colon 138\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000139\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-139\",\"title\":\"Plain title 139\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000140\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-140\",\"title\":\"Plain title 140\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000141\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-141\",\"title\":\"Title: with colon 141\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000142\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-142\",\"title\":\"Plain title 142\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000143\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-143\",\"title\":\"Plain title 143\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000144\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-144\",\"title\":\"Title: with colon 144\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000145\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-145\",\"title\":\"Plain title 145\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000146\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-146\",\"title\":\"Plain title 146\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000147\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-147\",\"title\":\"Title: with colon 147\",\"severity\":\"medium\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000148\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-148\",\"title\":\"Plain title 148\",\"severity\":\"high\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":\"9.8\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000149\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-149\",\"title\":\"Plain title 149\",\"severity\":\"critical\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null},{\"id\":\"00000000-0000-4000-8000-000000000150\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-150\",\"title\":\"Title: with colon 150\",\"severity\":\"informational\",\"status\":\"draft\",\"likelihood\":null,\"impact\":\"\",\"cvssScore\":null,\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null}],\"pagination\":{\"page\":2,\"pageSize\":100,\"total\":150}}"
+      }
+    ]
+  },
+  {
+    "name": "export findings no total",
+    "args": [
+      "export-findings",
+      "--engagement",
+      "nototal",
+      "--out",
+      "o.yaml"
+    ],
+    "env": {
+      "DINGODOCS_API_URL": "@API@/",
+      "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
+    },
+    "exitCode": 0,
+    "stdout": "exported 1 finding(s) → o.yaml\n",
+    "stderr": "",
+    "written": {
+      "o.yaml": "id: 00000000-0000-4000-8000-000000000001\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-1\ntitle: Plain title 1\nseverity: low\nstatus: draft\nlikelihood: likely\nexecutiveSummary: \"Line one\\nLine two\"\nremediation: Fix it\n"
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/v1/findings?engagementId=nototal&page=1&pageSize=100",
+        "auth": "Bearer dd_pat_cli_cli_cli_cli_cli",
+        "accept": "application/json",
+        "contentType": null,
+        "body": null,
+        "status": 200,
+        "response": "{\"data\":[{\"id\":\"00000000-0000-4000-8000-000000000001\",\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-1\",\"title\":\"Plain title 1\",\"severity\":\"low\",\"status\":\"draft\",\"likelihood\":\"likely\",\"impact\":\"\",\"cvssScore\":null,\"executiveSummary\":\"Line one\\nLine two\",\"remediation\":\"Fix it\",\"cwe\":null,\"owasp\":null,\"cve\":null}]}"
+      }
+    ]
+  },
+  {
+    "name": "export findings 403",
+    "args": [
+      "export-findings",
+      "--engagement",
+      "fail",
+      "--out",
+      "o.yaml"
+    ],
+    "env": {
+      "DINGODOCS_API_URL": "@API@/",
+      "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: HTTP 403 findings?engagementId=fail&page=1&pageSize=100: Nope\n",
+    "written": {},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/v1/findings?engagementId=fail&page=1&pageSize=100",
+        "auth": "Bearer dd_pat_cli_cli_cli_cli_cli",
+        "accept": "application/json",
+        "contentType": null,
+        "body": null,
+        "status": 403,
+        "response": "{\"error\":{\"code\":\"permission_denied\",\"message\":\"Nope\"}}"
+      }
+    ]
+  },
+  {
+    "name": "export findings 502 text",
+    "args": [
+      "export-findings",
+      "--engagement",
+      "plain",
+      "--out",
+      "o.yaml"
+    ],
+    "env": {
+      "DINGODOCS_API_URL": "@API@/",
+      "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: HTTP 502 findings?engagementId=plain&page=1&pageSize=100: Bad gateway text\n",
+    "written": {},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/v1/findings?engagementId=plain&page=1&pageSize=100",
+        "auth": "Bearer dd_pat_cli_cli_cli_cli_cli",
+        "accept": "application/json",
+        "contentType": null,
+        "body": null,
+        "status": 502,
+        "response": "Bad gateway text"
+      }
+    ]
+  },
+  {
+    "name": "export findings 500 empty",
+    "args": [
+      "export-findings",
+      "--engagement",
+      "empty",
+      "--out",
+      "o.yaml"
+    ],
+    "env": {
+      "DINGODOCS_API_URL": "@API@/",
+      "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: HTTP 500 findings?engagementId=empty&page=1&pageSize=100: Internal Server Error\n",
+    "written": {},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/v1/findings?engagementId=empty&page=1&pageSize=100",
+        "auth": "Bearer dd_pat_cli_cli_cli_cli_cli",
+        "accept": "application/json",
+        "contentType": null,
+        "body": null,
+        "status": 500,
+        "response": ""
+      }
+    ]
+  },
+  {
+    "name": "export findings 400 message",
+    "args": [
+      "export-findings",
+      "--engagement",
+      "msg",
+      "--out",
+      "o.yaml"
+    ],
+    "env": {
+      "DINGODOCS_API_URL": "@API@/",
+      "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: HTTP 400 findings?engagementId=msg&page=1&pageSize=100: Top-level message\n",
+    "written": {},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/v1/findings?engagementId=msg&page=1&pageSize=100",
+        "auth": "Bearer dd_pat_cli_cli_cli_cli_cli",
+        "accept": "application/json",
+        "contentType": null,
+        "body": null,
+        "status": 400,
+        "response": "{\"message\":\"Top-level message\"}"
+      }
+    ]
+  },
+  {
+    "name": "export templates http",
+    "args": [
+      "export-templates",
+      "--out",
+      "t.yaml"
+    ],
+    "env": {
+      "DINGODOCS_URL": "@API@",
+      "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
+    },
+    "exitCode": 0,
+    "stdout": "exported 2 template(s) → t.yaml\n",
+    "stderr": "",
+    "written": {
+      "t.yaml": "id: t1\nstableKey: sql-injection\nversion: 1\ntitle: SQL injection\nsummary: S\nseverity: critical\ntechnicalDescription: T\nremediation: R\nreviewStatus: approved\n---\nid: t2\nstableKey: xss\nversion: 2\ntitle: XSS\nseverity: high\nreviewStatus: draft\n"
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/v1/templates",
+        "auth": "Bearer dd_pat_cli_cli_cli_cli_cli",
+        "accept": "application/json",
+        "contentType": null,
+        "body": null,
+        "status": 200,
+        "response": "{\"data\":[{\"id\":\"t1\",\"stable_key\":\"sql-injection\",\"version\":1,\"title\":\"SQL injection\",\"summary\":\"S\",\"severity\":\"critical\",\"technicalDescription\":\"T\",\"remediation\":\"R\",\"reviewStatus\":\"approved\",\"extra\":1},{\"id\":\"t2\",\"stableKey\":\"xss\",\"version\":2,\"title\":\"XSS\",\"summary\":null,\"severity\":\"high\",\"reviewStatus\":\"draft\"}]}"
+      }
+    ]
+  },
+  {
+    "name": "export templates usage",
+    "args": [
+      "export-templates"
+    ],
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "import usage",
+    "args": [
+      "import-findings"
+    ],
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "import empty",
+    "args": [
+      "import-findings",
+      "--file",
+      "i.yaml"
+    ],
+    "files": {
+      "i.yaml": "# nothing\n"
+    },
+    "env": {
+      "DINGODOCS_API_URL": "@API@/",
+      "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: each finding needs engagementId, identifier, title, and severity\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "import db refused",
+    "args": [
+      "import-findings",
+      "--file",
+      "i.yaml"
+    ],
+    "files": {
+      "i.yaml": "identifier: X\n"
+    },
+    "env": {
+      "DATABASE_URL": "postgres://invalid/x"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: import-findings over DATABASE_URL is not supported; set DINGODOCS_API_URL and DINGODOCS_API_KEY so drafts go through /api/v1 (audit + RBAC).\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "import missing fields",
+    "args": [
+      "import-findings",
+      "--file",
+      "i.yaml"
+    ],
+    "files": {
+      "i.yaml": "identifier: X\ntitle: T\n"
+    },
+    "env": {
+      "DINGODOCS_API_URL": "@API@/",
+      "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: each finding needs engagementId, identifier, title, and severity\n",
+    "written": {},
+    "requests": []
+  },
+  {
+    "name": "import http",
+    "args": [
+      "import-findings",
+      "--file",
+      "i.yaml"
+    ],
+    "files": {
+      "i.yaml": "id: ignored\nstatus: published\nremediation: Fix\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-1\ntitle: \"A: b\"\nseverity: high\ncwe: CWE-79\nimpact: \n---\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: REJECT\ntitle: Rejected\nseverity: low"
+    },
+    "env": {
+      "DINGODOCS_API_URL": "@API@/",
+      "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
+    },
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "error: HTTP 400 findings: Request validation failed\n",
+    "written": {},
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/api/v1/findings",
+        "auth": "Bearer dd_pat_cli_cli_cli_cli_cli",
+        "accept": "application/json",
+        "contentType": "application/json",
+        "body": "{\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"WEB-1\",\"title\":\"A: b\",\"severity\":\"high\",\"remediation\":\"Fix\",\"cwe\":\"CWE-79\"}",
+        "status": 201,
+        "response": "{\"data\":{\"id\":\"new\"}}"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/findings",
+        "auth": "Bearer dd_pat_cli_cli_cli_cli_cli",
+        "accept": "application/json",
+        "contentType": "application/json",
+        "body": "{\"engagementId\":\"00000000-0000-4000-8000-0000000000aa\",\"identifier\":\"REJECT\",\"title\":\"Rejected\",\"severity\":\"low\"}",
+        "status": 400,
+        "response": "{\"error\":{\"code\":\"validation_error\",\"message\":\"Request validation failed\"}}"
+      }
+    ]
+  }
+]

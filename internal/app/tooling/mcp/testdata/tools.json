@@ -1,0 +1,1433 @@
+[
+  {
+    "name": "list_engagements",
+    "title": "List engagements",
+    "description": "List the engagements accessible to this scoped DingoDocs credential.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "engagements:read"
+    ]
+  },
+  {
+    "name": "get_engagement",
+    "title": "Get an engagement",
+    "description": "Read one engagement by id, including current status and dates.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "engagementId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "engagements:read"
+    ]
+  },
+  {
+    "name": "list_findings",
+    "title": "List findings",
+    "description": "List findings, optionally limited to one engagement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:read"
+    ]
+  },
+  {
+    "name": "get_finding",
+    "title": "Get a finding",
+    "description": "Read one finding write-up by id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "findingId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "findingId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:read"
+    ]
+  },
+  {
+    "name": "create_finding_write_up",
+    "title": "Create a finding write-up",
+    "description": "Create an auditable draft finding from the current testing work. It never publishes or approves a finding.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "identifier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "informational",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "likelihood": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "impact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "cvssVector": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "cvssScore": {
+          "type": "string",
+          "pattern": "^\\d{1,2}(\\.\\d)?$"
+        },
+        "executiveSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "technicalDetail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "reproductionSteps": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "proofOfConcept": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "businessImpact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "technicalImpact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "remediation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "verificationGuidance": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "references": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 2000,
+            "format": "uri"
+          }
+        },
+        "mappings": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "framework": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "reference": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              }
+            },
+            "required": [
+              "framework",
+              "reference"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "clientOwner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "dueAt": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        },
+        "assetIds": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        }
+      },
+      "required": [
+        "engagementId",
+        "identifier",
+        "title",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:write"
+    ]
+  },
+  {
+    "name": "update_finding_write_up",
+    "title": "Update a finding write-up",
+    "description": "Apply a partial write-up update to a draft or in-progress finding and record a required change summary.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "informational",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "likelihood": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "impact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "cvssVector": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "cvssScore": {
+          "type": "string",
+          "pattern": "^\\d{1,2}(\\.\\d)?$"
+        },
+        "executiveSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "technicalDetail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "reproductionSteps": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "proofOfConcept": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "businessImpact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "technicalImpact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "remediation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "verificationGuidance": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "references": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 2000,
+            "format": "uri"
+          }
+        },
+        "mappings": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "framework": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "reference": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              }
+            },
+            "required": [
+              "framework",
+              "reference"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "clientOwner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "dueAt": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        },
+        "findingId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "changeSummary": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "findingId",
+        "changeSummary"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:write"
+    ]
+  },
+  {
+    "name": "add_testing_note",
+    "title": "Add a testing note",
+    "description": "Record a live testing-journal note against an engagement. Notes are team-visible by default and never published to the client portal.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "note",
+            "testing_journal"
+          ]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": [
+            "private",
+            "team",
+            "client"
+          ]
+        },
+        "assetIds": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        }
+      },
+      "required": [
+        "engagementId",
+        "title",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "notes:write"
+    ]
+  },
+  {
+    "name": "list_notes",
+    "title": "List testing notes",
+    "description": "List notes and testing-journal entries for an engagement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "engagementId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "engagements:read"
+    ]
+  },
+  {
+    "name": "add_timeline_entry",
+    "title": "Add a timeline entry",
+    "description": "Record what happened during testing. Timeline entries default to internal and are not client-visible.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "phase": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "commands": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "clientVisible": {
+          "type": "boolean"
+        },
+        "attackMappings": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "engagementId",
+        "phase",
+        "description"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "notes:write"
+    ]
+  },
+  {
+    "name": "list_timeline",
+    "title": "List timeline entries",
+    "description": "List testing timeline events for an engagement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "engagementId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "engagements:read"
+    ]
+  },
+  {
+    "name": "list_assets",
+    "title": "List assets",
+    "description": "List assets discovered or recorded on an engagement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "engagementId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "engagements:read"
+    ]
+  },
+  {
+    "name": "create_asset",
+    "title": "Create an asset",
+    "description": "Record a host, application, or other asset on an engagement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "identifier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "environment": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "criticality": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "engagementId",
+        "name",
+        "type",
+        "identifier"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "engagements:write"
+    ]
+  },
+  {
+    "name": "list_scope",
+    "title": "List approved scope",
+    "description": "Read the current scope version and items for an engagement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "engagementId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "engagements:read"
+    ]
+  },
+  {
+    "name": "ingest_scanner_results",
+    "title": "Ingest scanner results",
+    "description": "Parse Nuclei, Nmap, Nessus, OpenVAS, ZAP, Burp, CSV, or JSON output, create draft findings and assets for new records, and write a testing-journal note plus timeline entry. Findings stay draft and are never auto-published. Provide exactly one of content or filePath.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "adapter": {
+          "type": "string",
+          "enum": [
+            "nmap",
+            "nessus",
+            "openvas",
+            "zap",
+            "burp",
+            "nuclei",
+            "csv",
+            "json"
+          ]
+        },
+        "attemptId": {
+          "description": "Reuse this UUID when retrying the same import attempt",
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000000
+        },
+        "filePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "engagementId",
+        "adapter"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "imports:write"
+    ]
+  },
+  {
+    "name": "preview_scanner_import",
+    "title": "Preview scanner import",
+    "description": "Parse scanner output and return the preview without creating findings. Provide exactly one of content or filePath.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "adapter": {
+          "type": "string",
+          "enum": [
+            "nmap",
+            "nessus",
+            "openvas",
+            "zap",
+            "burp",
+            "nuclei",
+            "csv",
+            "json"
+          ]
+        },
+        "attemptId": {
+          "description": "Reuse this UUID when retrying the same import attempt",
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000000
+        },
+        "filePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "engagementId",
+        "adapter"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "imports:write"
+    ]
+  },
+  {
+    "name": "capture_evidence",
+    "title": "Capture CLI evidence",
+    "description": "Store terminal output or one local file as evidence through DingoDocs' validated evidence pipeline. Provide exactly one of content or filePath.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "classification": {
+          "default": "restricted",
+          "type": "string",
+          "enum": [
+            "internal",
+            "restricted",
+            "client_visible"
+          ]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000000
+        },
+        "filePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "restrictionReason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "engagementId",
+        "classification"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "evidence:write"
+    ]
+  },
+  {
+    "name": "attach_evidence_to_finding",
+    "title": "Attach evidence to a finding",
+    "description": "Link existing evidence to a finding in the same engagement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "findingId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "evidenceIds": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        }
+      },
+      "required": [
+        "findingId",
+        "evidenceIds"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:write"
+    ]
+  },
+  {
+    "name": "list_templates",
+    "title": "List finding templates",
+    "description": "List finding templates in the organisation library. Read-only; does not create or approve templates.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "approvedOnly": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:read"
+    ]
+  },
+  {
+    "name": "get_template",
+    "title": "Get a finding template",
+    "description": "Read one finding template by id from the organisation library.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "templateId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "templateId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:read"
+    ]
+  },
+  {
+    "name": "create_finding_from_template",
+    "title": "Create a finding from a template",
+    "description": "Create a draft finding from an approved template. Does not publish or approve the finding.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "templateId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "identifier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "assetIds": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        }
+      },
+      "required": [
+        "engagementId",
+        "templateId",
+        "identifier"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:write"
+    ]
+  },
+  {
+    "name": "create_report",
+    "title": "Create a report",
+    "description": "Create a draft report for an engagement from a report template. Does not publish or approve the report.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "templateId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "engagementId",
+        "title",
+        "templateId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:write"
+    ]
+  },
+  {
+    "name": "transition_report",
+    "title": "Transition a report",
+    "description": "Move a report between authoring states: back to draft, or submit it for internal review. Review outcomes, approval and publication are human decisions made in the DingoDocs UI and are rejected here.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "internal_review"
+          ]
+        }
+      },
+      "required": [
+        "reportId",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:write"
+    ]
+  },
+  {
+    "name": "export_report",
+    "title": "Export a report",
+    "description": "Return export metadata for a report format (render status, media type, download path). Queues generation when the export is missing. Needs a personal key whose owner holds data:export; service-account keys are denied. Does not return file bytes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "pdf",
+            "docx",
+            "html",
+            "markdown",
+            "json"
+          ]
+        }
+      },
+      "required": [
+        "reportId",
+        "format"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:write"
+    ]
+  },
+  {
+    "name": "list_tasks",
+    "title": "List tasks",
+    "description": "List engagement tasks, optionally limited to one engagement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "tasks:read"
+    ]
+  },
+  {
+    "name": "create_task",
+    "title": "Create a task",
+    "description": "Create an engagement task for tracking work. Does not complete or cancel existing tasks.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "low",
+            "normal",
+            "high",
+            "urgent"
+          ]
+        },
+        "assigneeId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "dueAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "assetIds": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        }
+      },
+      "required": [
+        "engagementId",
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "tasks:write"
+    ]
+  },
+  {
+    "name": "transition_finding",
+    "title": "Transition a finding",
+    "description": "Move a finding between authoring states with an optional reason: draft, in progress, ready for review, remediation in progress or ready for retest. Review outcomes, approval, publication and closure are human decisions made in the DingoDocs UI and are rejected here. Does not delete findings.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "findingId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "in_progress",
+            "ready_for_review",
+            "remediation_in_progress",
+            "ready_for_retest"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "findingId",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:write"
+    ]
+  },
+  {
+    "name": "request_retest",
+    "title": "Request a retest",
+    "description": "Open a retest attempt against a finding with optional notes. Does not complete or schedule the retest.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "findingId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 10000
+        }
+      },
+      "required": [
+        "findingId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "findings:write"
+    ]
+  },
+  {
+    "name": "complete_runbook_step",
+    "title": "Complete a runbook step",
+    "description": "Update an engagement runbook step status (defaults to completed) with optional notes and links. Does not delete runbooks.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "stepId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "not_started",
+            "in_progress",
+            "completed",
+            "blocked",
+            "not_applicable"
+          ]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "findingId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidenceId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "taskId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "engagementId",
+        "stepId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "engagements:write"
+    ]
+  },
+  {
+    "name": "log_time",
+    "title": "Log time",
+    "description": "Record a billable or non-billable time entry against an engagement. Does not edit or delete prior entries.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "hours": {
+          "type": "string",
+          "pattern": "^\\d{1,2}(\\.\\d{1,2})?$"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "billable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "engagementId",
+        "category",
+        "hours",
+        "startedAt"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "engagements:write"
+    ]
+  }
+]

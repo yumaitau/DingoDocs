@@ -1,0 +1,318 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"dingodocs/internal/app/tooling/jsonv"
+)
+
+// Ports src/mcp/protocol.test.ts, src/mcp/client.test.ts and checks the
+// catalog against testdata/tools.json (dumped from src/mcp/tools.ts).
+
+const testUUID = "00000000-0000-4000-8000-000000000009"
+
+// fakeAPI records calls; unimplemented methods fail the test.
+type fakeAPI struct {
+	API
+	ingested    []*jsonv.Object
+	modes       []string
+	transitions []string
+	reports     []string
+}
+
+func (f *fakeAPI) ListEngagements(context.Context) (any, error) {
+	return []any{jsonv.NewObject("id", "eng-1")}, nil
+}
+
+func (f *fakeAPI) IngestScannerResults(_ context.Context, in *jsonv.Object, mode string) (any, error) {
+	f.ingested = append(f.ingested, in)
+	f.modes = append(f.modes, mode)
+	return jsonv.NewObject("mode", mode, "publication", "draft"), nil
+}
+
+func (f *fakeAPI) TransitionFinding(_ context.Context, id, status string, reason any) (any, error) {
+	f.transitions = append(f.transitions, id+"|"+status+"|"+jsonv.JSString(reason))
+	return jsonv.NewObject("ok", true), nil
+}
+
+func (f *fakeAPI) TransitionReport(_ context.Context, id, status string) (any, error) {
+	f.reports = append(f.reports, id+"|"+status)
+	return jsonv.NewObject("ok", true), nil
+}
+
+func rpcCall(t *testing.T, text string, api API, scopes []string, opts Options) *jsonv.Object {
+	t.Helper()
+	req, err := jsonv.Decode([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := Handle(context.Background(), req, api, Principal{Scopes: scopes}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func toolNames(res *jsonv.Object) []string {
+	result, _ := res.Get("result")
+	tools, _ := result.(*jsonv.Object).Get("tools")
+	var names []string
+	for _, t := range tools.([]any) {
+		n, _ := t.(*jsonv.Object).Get("name")
+		names = append(names, n.(string))
+	}
+	return names
+}
+
+func resultIsError(t *testing.T, res *jsonv.Object) bool {
+	t.Helper()
+	result, ok := res.Get("result")
+	if !ok {
+		t.Fatalf("no result: %s", jsonv.Stringify(res, ""))
+	}
+	v, _ := result.(*jsonv.Object).Get("isError")
+	return v == true
+}
+
+func TestListsLiveTestingToolCatalog(t *testing.T) {
+	res := rpcCall(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, &fakeAPI{},
+		[]string{"engagements:read", "engagements:write", "findings:write", "notes:write", "imports:write"}, Options{})
+	names := toolNames(res)
+	for _, want := range []string{"ingest_scanner_results", "add_testing_note", "add_timeline_entry"} {
+		if !contains(names, want) {
+			t.Errorf("missing %s in %v", want, names)
+		}
+	}
+	limited := toolNames(rpcCall(t, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, &fakeAPI{}, []string{"engagements:read"}, Options{}))
+	if !contains(limited, "list_engagements") || contains(limited, "ingest_scanner_results") {
+		t.Errorf("limited catalog wrong: %v", limited)
+	}
+	if len(Tools) != 29 {
+		t.Fatalf("catalog has %d tools, want 29", len(Tools))
+	}
+}
+
+func TestInitializesAndEnforcesScopesWithoutPublishing(t *testing.T) {
+	api := &fakeAPI{}
+	init := rpcCall(t, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, api, nil, Options{})
+	result, _ := init.Get("result")
+	if v, _ := result.(*jsonv.Object).Get("protocolVersion"); v != ProtocolVersion {
+		t.Fatalf("protocolVersion %v", v)
+	}
+	info, _ := result.(*jsonv.Object).Get("serverInfo")
+	if n, _ := info.(*jsonv.Object).Get("name"); n != "dingodocs" {
+		t.Fatalf("serverInfo %v", n)
+	}
+	denied := rpcCall(t, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ingest_scanner_results","arguments":{"engagementId":"00000000-0000-4000-8000-000000000001","adapter":"nuclei","content":"{}"}}}`,
+		api, []string{"findings:write"}, Options{})
+	if !resultIsError(t, denied) {
+		t.Fatal("scope denial must be a tool error")
+	}
+	allowed := rpcCall(t, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ingest_scanner_results","arguments":{"engagementId":"00000000-0000-4000-8000-000000000001","adapter":"nuclei","content":"{\"info\":{\"name\":\"x\",\"severity\":\"low\"}}"}}}`,
+		api, []string{"imports:write"}, Options{AllowFilePath: false})
+	if resultIsError(t, allowed) {
+		t.Fatalf("allowed call failed: %s", jsonv.Stringify(allowed, ""))
+	}
+	if len(api.modes) != 1 || api.modes[0] != "ingest" {
+		t.Fatalf("ingest mode %v", api.modes)
+	}
+}
+
+func TestRejectsServerSideFilePathOnHTTP(t *testing.T) {
+	res := rpcCall(t, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ingest_scanner_results","arguments":{"engagementId":"00000000-0000-4000-8000-000000000001","adapter":"nuclei","filePath":"/etc/passwd"}}}`,
+		&fakeAPI{}, []string{"imports:write"}, Options{AllowFilePath: false})
+	if !resultIsError(t, res) || !strings.Contains(jsonv.Stringify(res, ""), "filePath is only supported") {
+		t.Fatalf("got %s", jsonv.Stringify(res, ""))
+	}
+}
+
+// findingTransitionPermission / reportTransitionPermission copied from
+// src/server/services/findings.ts and src/lib/reports/transition-permission.ts
+// (owned by findings / reports) to keep the invariant tested here.
+var (
+	findingStatuses = []string{"draft", "in_progress", "ready_for_review", "changes_requested", "peer_reviewed", "qa_approved", "published", "remediation_in_progress", "ready_for_retest", "retested", "resolved", "risk_accepted", "closed"}
+	reportStatuses  = []string{"draft", "internal_review", "changes_requested", "qa_approved", "client_review", "approved", "published", "superseded", "archived"}
+)
+
+func findingTransitionPermission(status string) string {
+	if contains([]string{"changes_requested", "peer_reviewed", "qa_approved", "published", "retested", "resolved", "risk_accepted", "closed"}, status) {
+		return "finding:approve"
+	}
+	return "finding:create"
+}
+
+func reportTransitionPermission(status string) string {
+	switch {
+	case contains([]string{"published", "superseded", "archived"}, status):
+		return "report:publish"
+	case contains([]string{"changes_requested", "qa_approved", "client_review", "approved"}, status):
+		return "finding:approve"
+	}
+	return "finding:create"
+}
+
+func schemaStatusEnum(t *testing.T, tool string) []any {
+	t.Helper()
+	s := GetTool(tool).InputSchema.JSONSchema(SchemaHTTP)
+	props, _ := s.Get("properties")
+	status, _ := props.(*jsonv.Object).Get("status")
+	enum, _ := status.(*jsonv.Object).Get("enum")
+	return enum.([]any)
+}
+
+func TestOnlyOffersAgentsAuthoringTransitionTargets(t *testing.T) {
+	for _, s := range AgentFindingTransitionTargets {
+		if findingTransitionPermission(s) != "finding:create" {
+			t.Errorf("finding target %s is not an authoring state", s)
+		}
+	}
+	for _, s := range findingStatuses {
+		if findingTransitionPermission(s) == "finding:create" && !contains(AgentFindingTransitionTargets, s) {
+			t.Errorf("authoring finding state %s missing", s)
+		}
+	}
+	for _, s := range AgentReportTransitionTargets {
+		if reportTransitionPermission(s) != "finding:create" {
+			t.Errorf("report target %s is not an authoring state", s)
+		}
+	}
+	for _, s := range reportStatuses {
+		if reportTransitionPermission(s) == "finding:create" && !contains(AgentReportTransitionTargets, s) {
+			t.Errorf("authoring report state %s missing", s)
+		}
+	}
+	if got := jsonv.Stringify(schemaStatusEnum(t, "transition_finding"), ""); got != jsonv.Stringify(toAny(AgentFindingTransitionTargets), "") {
+		t.Errorf("finding enum %s", got)
+	}
+	if got := jsonv.Stringify(schemaStatusEnum(t, "transition_report"), ""); got != jsonv.Stringify(toAny(AgentReportTransitionTargets), "") {
+		t.Errorf("report enum %s", got)
+	}
+}
+
+func toAny(s []string) []any {
+	out := make([]any, len(s))
+	for i, v := range s {
+		out[i] = v
+	}
+	return out
+}
+
+func TestRejectsHumanDecisionsForAnyKeyType(t *testing.T) {
+	cases := []struct{ name, args string }{
+		{"transition_finding", `{"findingId":"` + testUUID + `","status":"published"}`},
+		{"transition_finding", `{"findingId":"` + testUUID + `","status":"closed"}`},
+		{"transition_finding", `{"findingId":"` + testUUID + `","status":"qa_approved"}`},
+		{"transition_report", `{"reportId":"` + testUUID + `","status":"published"}`},
+		{"transition_report", `{"reportId":"` + testUUID + `","status":"approved"}`},
+		{"transition_report", `{"reportId":"` + testUUID + `","status":"qa_approved"}`},
+	}
+	for _, c := range cases {
+		api := &fakeAPI{}
+		res := rpcCall(t, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"`+c.name+`","arguments":`+c.args+`}}`,
+			api, []string{"findings:write"}, Options{})
+		if !resultIsError(t, res) || !strings.Contains(jsonv.Stringify(res, ""), HumanDecisionMessage) {
+			t.Errorf("%s %s: %s", c.name, c.args, jsonv.Stringify(res, ""))
+		}
+		if len(api.transitions)+len(api.reports) != 0 {
+			t.Errorf("%s reached the API", c.name)
+		}
+	}
+}
+
+func TestPassesAuthoringTransitionsToREST(t *testing.T) {
+	api := &fakeAPI{}
+	res := rpcCall(t, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"transition_finding","arguments":{"findingId":"`+testUUID+`","status":"ready_for_review"}}}`,
+		api, []string{"findings:write"}, Options{})
+	if resultIsError(t, res) {
+		t.Fatal(jsonv.Stringify(res, ""))
+	}
+	if len(api.transitions) != 1 || api.transitions[0] != testUUID+"|ready_for_review|undefined" {
+		t.Fatalf("transitions %v", api.transitions)
+	}
+}
+
+func TestStdioToolHandlerRejectsHumanDecisions(t *testing.T) {
+	api := &fakeAPI{}
+	_, err := GetTool("transition_report").Call(context.Background(), api, jsonv.NewObject("reportId", testUUID, "status", "published"))
+	var human *HumanDecisionRequiredError
+	if !errors.As(err, &human) || !strings.Contains(err.Error(), "Approval and publication are human decisions") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(api.reports) != 0 {
+		t.Fatal("transitionReport must not be called")
+	}
+}
+
+// client.test.ts
+func TestInternalLoopbackOrigin(t *testing.T) {
+	cases := []struct{ url, port, want string }{
+		{"https://attacker.example/api/mcp", "", "http://127.0.0.1:3000"},
+		{"http://169.254.169.254/api/mcp", "4000", "http://127.0.0.1:4000"},
+		{"http://127.0.0.1:3107/api/mcp", "", "http://127.0.0.1:3107"},
+		{"http://localhost:3005/api/mcp", "", "http://127.0.0.1:3005"},
+		{"http://[::1]:3006/api/mcp", "", "http://127.0.0.1:3006"},
+		{"https://app.example/api/mcp", "bad", "http://127.0.0.1:3000"},
+		{"http://localhost/api/mcp", "4100", "http://127.0.0.1:4100"},
+		{"::not a url", "4200", "http://127.0.0.1:4200"},
+	}
+	for _, c := range cases {
+		if got := InternalLoopbackOrigin(c.url, c.port); got != c.want {
+			t.Errorf("InternalLoopbackOrigin(%q, %q) = %q, want %q", c.url, c.port, got, c.want)
+		}
+	}
+}
+
+func TestFromEnvironmentAcceptsEitherURLVariable(t *testing.T) {
+	env := map[string]string{"DINGODOCS_API_URL": "https://dingodocs.example/", "DINGODOCS_API_KEY": "dd_pat_test"}
+	c, err := FromEnvironment(func(k string) string { return env[k] })
+	if err != nil || c.BaseURL != "https://dingodocs.example" {
+		t.Fatalf("client %+v err %v", c, err)
+	}
+	env = map[string]string{"DINGODOCS_URL": "https://a.example//", "DINGODOCS_API_URL": "https://b.example", "DINGODOCS_API_KEY": "k"}
+	if c, _ := FromEnvironment(func(k string) string { return env[k] }); c.BaseURL != "https://a.example" {
+		t.Fatalf("DINGODOCS_URL must win, got %s", c.BaseURL)
+	}
+	if _, err := FromEnvironment(func(string) string { return "" }); err != ErrMissingURL {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := FromEnvironment(func(k string) string { return map[string]string{"DINGODOCS_URL": "x"}[k] }); err != ErrMissingKey {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// The Go JSON Schemas must equal z.toJSONSchema output (testdata/tools.json,
+// dumped by testdata/dump-tools.ts) including key order, plus titles,
+// descriptions, annotations and scopes.
+func TestCatalogMatchesTypeScriptDump(t *testing.T) {
+	raw, err := os.ReadFile("testdata/tools.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := jsonv.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := decoded.([]any)
+	if len(list) != len(Tools) {
+		t.Fatalf("TS has %d tools, Go %d", len(list), len(Tools))
+	}
+	for i, item := range list {
+		want := item.(*jsonv.Object)
+		tool := Tools[i]
+		got := jsonv.NewObject(
+			"name", tool.Name,
+			"title", tool.Title,
+			"description", tool.Description,
+			"inputSchema", tool.InputSchema.JSONSchema(SchemaHTTP),
+			"annotations", tool.Annotations.object(),
+			"requiredScopes", toAny(tool.RequiredScopes),
+		)
+		if g, w := jsonv.Stringify(got, "  "), jsonv.Stringify(want, "  "); g != w {
+			t.Errorf("tool %d (%s) differs\n got: %s\nwant: %s", i, tool.Name, g, w)
+		}
+	}
+}

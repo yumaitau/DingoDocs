@@ -1,0 +1,462 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"dingodocs/internal/app/tooling/jsonv"
+)
+
+// Port of src/mcp/client.ts: DingoDocsApiClient, a thin /api/v1 client used
+// by both MCP transports. Responses keep the REST body's key order because
+// tool results are JSON.stringify(data, null, 2) of the `data` field.
+
+// API is what the tool catalog calls. *Client implements it; tests use fakes.
+type API interface {
+	ListEngagements(ctx context.Context) (any, error)
+	GetEngagement(ctx context.Context, engagementID string) (any, error)
+	ListFindings(ctx context.Context, engagementID string) (any, error)
+	GetFinding(ctx context.Context, findingID string) (any, error)
+	CreateFinding(ctx context.Context, input *jsonv.Object) (any, error)
+	UpdateFinding(ctx context.Context, findingID string, patch *jsonv.Object) (any, error)
+	ListNotes(ctx context.Context, engagementID string) (any, error)
+	AddNote(ctx context.Context, input *jsonv.Object) (any, error)
+	ListTimeline(ctx context.Context, engagementID string) (any, error)
+	AddTimelineEntry(ctx context.Context, input *jsonv.Object) (any, error)
+	ListAssets(ctx context.Context, engagementID string) (any, error)
+	CreateAsset(ctx context.Context, input *jsonv.Object) (any, error)
+	ListScope(ctx context.Context, engagementID string) (any, error)
+	IngestScannerResults(ctx context.Context, input *jsonv.Object, mode string) (any, error)
+	CaptureEvidence(ctx context.Context, input *jsonv.Object) (any, error)
+	LinkEvidence(ctx context.Context, findingID string, evidenceIDs []any) (any, error)
+	ListTemplates(ctx context.Context, q string, approvedOnly bool) (any, error)
+	GetTemplate(ctx context.Context, templateID string) (any, error)
+	CreateFindingFromTemplate(ctx context.Context, input *jsonv.Object) (any, error)
+	CreateReport(ctx context.Context, input *jsonv.Object) (any, error)
+	TransitionReport(ctx context.Context, reportID, status string) (any, error)
+	ExportReport(ctx context.Context, reportID, format string) (any, error)
+	ListTasks(ctx context.Context, engagementID string) (any, error)
+	CreateTask(ctx context.Context, input *jsonv.Object) (any, error)
+	TransitionFinding(ctx context.Context, findingID, status string, reason any) (any, error)
+	RequestRetest(ctx context.Context, findingID, notes string) (any, error)
+	CompleteRunbookStep(ctx context.Context, input *jsonv.Object) (any, error)
+	LogTime(ctx context.Context, input *jsonv.Object) (any, error)
+}
+
+// Client is DingoDocsApiClient.
+type Client struct {
+	BaseURL string
+	APIKey  string
+	HTTP    *http.Client
+	// ReadFile reads local files for filePath arguments (stdio only).
+	ReadFile func(path string) ([]byte, error)
+}
+
+var _ API = (*Client)(nil)
+
+var loopbackHosts = map[string]bool{"127.0.0.1": true, "localhost": true, "::1": true, "[::1]": true}
+
+var digitsOnly = regexp.MustCompile(`^\d+$`)
+
+// InternalLoopbackOrigin mirrors internalLoopbackOrigin(requestUrl, envPort):
+// the trusted origin for in-process /api/mcp -> /api/v1 forwarding. It never
+// trusts an external Host header (SSRF / bearer-token forwarding).
+func InternalLoopbackOrigin(requestURL, envPort string) string {
+	port := "3000"
+	if envPort != "" && digitsOnly.MatchString(envPort) {
+		port = envPort
+	}
+	if parsed, err := url.Parse(requestURL); err == nil && parsed.Scheme != "" {
+		if loopbackHosts[strings.ToLower(parsed.Hostname())] && parsed.Port() != "" && digitsOnly.MatchString(parsed.Port()) {
+			port = parsed.Port()
+		}
+	}
+	return "http://127.0.0.1:" + port
+}
+
+// ErrMissingURL / ErrMissingKey mirror fromEnvironment's errors.
+var (
+	ErrMissingURL = errors.New("DINGODOCS_URL (or DINGODOCS_API_URL) is required")
+	ErrMissingKey = errors.New("DINGODOCS_API_KEY is required")
+)
+
+var trailingSlashes = regexp.MustCompile(`/+$`)
+
+// FromEnvironment mirrors DingoDocsApiClient.fromEnvironment().
+func FromEnvironment(getenv func(string) string) (*Client, error) {
+	base := getenv("DINGODOCS_URL")
+	if base == "" {
+		base = getenv("DINGODOCS_API_URL")
+	}
+	base = trailingSlashes.ReplaceAllString(base, "")
+	key := getenv("DINGODOCS_API_KEY")
+	if base == "" {
+		return nil, ErrMissingURL
+	}
+	if key == "" {
+		return nil, ErrMissingKey
+	}
+	return NewClient(base, key), nil
+}
+
+// NewClient builds a client with a 30 s per-request timeout
+// (AbortSignal.timeout(30_000)).
+func NewClient(baseURL, apiKey string) *Client {
+	return &Client{BaseURL: baseURL, APIKey: apiKey, HTTP: &http.Client{Timeout: 30 * time.Second}, ReadFile: os.ReadFile}
+}
+
+func withoutKey(o *jsonv.Object, keys ...string) *jsonv.Object {
+	out := &jsonv.Object{}
+	for _, m := range o.Members {
+		skip := false
+		for _, k := range keys {
+			if m.Key == k {
+				skip = true
+			}
+		}
+		if !skip {
+			out.Members = append(out.Members, m)
+		}
+	}
+	return out
+}
+
+func str(o *jsonv.Object, key string) string {
+	v, _ := o.Get(key)
+	s, _ := v.(string)
+	return s
+}
+
+func (c *Client) ListEngagements(ctx context.Context) (any, error) {
+	return c.request(ctx, "engagements?pageSize=100", "GET", nil, "")
+}
+
+func (c *Client) GetEngagement(ctx context.Context, id string) (any, error) {
+	return c.request(ctx, "engagements/"+id, "GET", nil, "")
+}
+
+func listQuery(engagementID string) string {
+	q := "pageSize=100"
+	if engagementID != "" {
+		q += "&engagementId=" + url.QueryEscape(engagementID)
+	}
+	return q
+}
+
+func (c *Client) ListFindings(ctx context.Context, engagementID string) (any, error) {
+	return c.request(ctx, "findings?"+listQuery(engagementID), "GET", nil, "")
+}
+
+func (c *Client) GetFinding(ctx context.Context, id string) (any, error) {
+	return c.request(ctx, "findings/"+id, "GET", nil, "")
+}
+
+func (c *Client) CreateFinding(ctx context.Context, input *jsonv.Object) (any, error) {
+	return c.jsonRequest(ctx, "findings", "POST", input)
+}
+
+func (c *Client) UpdateFinding(ctx context.Context, id string, patch *jsonv.Object) (any, error) {
+	return c.jsonRequest(ctx, "findings/"+id, "PATCH", patch)
+}
+
+func (c *Client) ListNotes(ctx context.Context, engagementID string) (any, error) {
+	return c.request(ctx, "engagements/"+engagementID+"/notes", "GET", nil, "")
+}
+
+// AddNote sends {kind:"testing_journal", visibility:"team", ...body}.
+func (c *Client) AddNote(ctx context.Context, input *jsonv.Object) (any, error) {
+	body := jsonv.NewObject("kind", "testing_journal", "visibility", "team")
+	for _, m := range withoutKey(input, "engagementId").Members {
+		body.Set(m.Key, m.Value)
+	}
+	return c.jsonRequest(ctx, "engagements/"+str(input, "engagementId")+"/notes", "POST", body)
+}
+
+func (c *Client) ListTimeline(ctx context.Context, engagementID string) (any, error) {
+	return c.request(ctx, "engagements/"+engagementID+"/timeline", "GET", nil, "")
+}
+
+func (c *Client) AddTimelineEntry(ctx context.Context, input *jsonv.Object) (any, error) {
+	return c.jsonRequest(ctx, "engagements/"+str(input, "engagementId")+"/timeline", "POST", withoutKey(input, "engagementId"))
+}
+
+func (c *Client) ListAssets(ctx context.Context, engagementID string) (any, error) {
+	return c.request(ctx, "engagements/"+engagementID+"/assets", "GET", nil, "")
+}
+
+func (c *Client) CreateAsset(ctx context.Context, input *jsonv.Object) (any, error) {
+	return c.jsonRequest(ctx, "engagements/"+str(input, "engagementId")+"/assets", "POST", withoutKey(input, "engagementId"))
+}
+
+func (c *Client) ListScope(ctx context.Context, engagementID string) (any, error) {
+	return c.request(ctx, "engagements/"+engagementID+"/scope", "GET", nil, "")
+}
+
+// errExactlyOne mirrors "Provide exactly one of content or filePath".
+var errExactlyOne = errors.New("Provide exactly one of content or filePath")
+
+func (c *Client) readLocal(path string) ([]byte, error) {
+	read := c.ReadFile
+	if read == nil {
+		read = os.ReadFile
+	}
+	data, err := read(path)
+	if err != nil {
+		// Node: "ENOENT: no such file or directory, open '<path>'".
+		var pe *os.PathError
+		if errors.As(err, &pe) {
+			return nil, fmt.Errorf("%s, open '%s'", nodeErrno(pe.Err), path)
+		}
+		return nil, err
+	}
+	return data, nil
+}
+
+func nodeErrno(err error) string {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "ENOENT: no such file or directory"
+	case errors.Is(err, os.ErrPermission):
+		return "EACCES: permission denied"
+	}
+	if strings.Contains(err.Error(), "is a directory") {
+		return "EISDIR: illegal operation on a directory"
+	}
+	return err.Error()
+}
+
+// IngestScannerResults mirrors ingestScannerResults({...input, mode}).
+func (c *Client) IngestScannerResults(ctx context.Context, input *jsonv.Object, mode string) (any, error) {
+	content, filePath := str(input, "content"), str(input, "filePath")
+	if (content != "") == (filePath != "") {
+		return nil, errExactlyOne
+	}
+	if filePath != "" {
+		data, err := c.readLocal(filePath)
+		if err != nil {
+			return nil, err
+		}
+		content = strings.ToValidUTF8(string(data), "�")
+	}
+	filename := str(input, "filename")
+	if _, has := input.Get("filename"); !has {
+		if filePath != "" {
+			filename = filepath.Base(filePath)
+		} else {
+			filename = "scanner-output.txt"
+		}
+	}
+	if mode == "" {
+		mode = "ingest"
+	}
+	attempt, _ := input.Get("attemptId")
+	if attempt == nil {
+		attempt = jsonv.Undefined
+	}
+	body := jsonv.NewObject(
+		"adapter", str(input, "adapter"),
+		"attemptId", attempt,
+		"filename", filename,
+		"content", content,
+		"mode", mode,
+	)
+	return c.jsonRequest(ctx, "engagements/"+str(input, "engagementId")+"/imports", "POST", body)
+}
+
+// CaptureEvidence uploads one file as multipart `files`.
+func (c *Client) CaptureEvidence(ctx context.Context, input *jsonv.Object) (any, error) {
+	content, filePath := str(input, "content"), str(input, "filePath")
+	if (content != "") == (filePath != "") {
+		return nil, errExactlyOne
+	}
+	filename := str(input, "filename")
+	if _, has := input.Get("filename"); !has {
+		if filePath != "" {
+			filename = filepath.Base(filePath)
+		} else {
+			filename = "terminal-output.txt"
+		}
+	}
+	mediaType := str(input, "mediaType")
+	if _, has := input.Get("mediaType"); !has {
+		mediaType = "text/plain"
+	}
+	data := []byte(content)
+	if filePath != "" {
+		var err error
+		if data, err = c.readLocal(filePath); err != nil {
+			return nil, err
+		}
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="files"; filename=%q`, filename))
+	header.Set("Content-Type", mediaType)
+	part, err := mw.CreatePart(header)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := part.Write(data); err != nil {
+		return nil, err
+	}
+	_ = mw.WriteField("classification", str(input, "classification"))
+	if reason := str(input, "restrictionReason"); reason != "" {
+		_ = mw.WriteField("restrictionReason", reason)
+	}
+	if err := mw.Close(); err != nil {
+		return nil, err
+	}
+	return c.request(ctx, "engagements/"+str(input, "engagementId")+"/evidence", "POST", buf.Bytes(), mw.FormDataContentType())
+}
+
+func (c *Client) LinkEvidence(ctx context.Context, findingID string, evidenceIDs []any) (any, error) {
+	return c.jsonRequest(ctx, "findings/"+findingID+"/evidence", "POST", jsonv.NewObject("evidenceIds", evidenceIDs))
+}
+
+func (c *Client) ListTemplates(ctx context.Context, q string, approvedOnly bool) (any, error) {
+	var parts []string
+	if q != "" {
+		parts = append(parts, "q="+formEscape(q))
+	}
+	if approvedOnly {
+		parts = append(parts, "approvedOnly=true")
+	}
+	suffix := ""
+	if len(parts) > 0 {
+		suffix = "?" + strings.Join(parts, "&")
+	}
+	return c.request(ctx, "templates"+suffix, "GET", nil, "")
+}
+
+// formEscape mirrors URLSearchParams serialisation (application/x-www-form-urlencoded).
+func formEscape(s string) string { return url.QueryEscape(s) }
+
+func (c *Client) GetTemplate(ctx context.Context, id string) (any, error) {
+	return c.request(ctx, "templates/"+id, "GET", nil, "")
+}
+
+func (c *Client) CreateFindingFromTemplate(ctx context.Context, input *jsonv.Object) (any, error) {
+	return c.jsonRequest(ctx, "findings/from-template", "POST", input)
+}
+
+func (c *Client) CreateReport(ctx context.Context, input *jsonv.Object) (any, error) {
+	return c.jsonRequest(ctx, "reports", "POST", input)
+}
+
+func (c *Client) TransitionReport(ctx context.Context, id, status string) (any, error) {
+	return c.jsonRequest(ctx, "reports/"+id+"/transition", "POST", jsonv.NewObject("status", status))
+}
+
+func (c *Client) ExportReport(ctx context.Context, id, format string) (any, error) {
+	return c.jsonRequest(ctx, "reports/"+id+"/export", "POST", jsonv.NewObject("format", format))
+}
+
+func (c *Client) ListTasks(ctx context.Context, engagementID string) (any, error) {
+	return c.request(ctx, "tasks?"+listQuery(engagementID), "GET", nil, "")
+}
+
+func (c *Client) CreateTask(ctx context.Context, input *jsonv.Object) (any, error) {
+	return c.jsonRequest(ctx, "tasks", "POST", input)
+}
+
+// TransitionFinding sends {status, reason}; reason may be jsonv.Undefined
+// (omitted, like JSON.stringify of undefined).
+func (c *Client) TransitionFinding(ctx context.Context, id, status string, reason any) (any, error) {
+	if reason == nil {
+		reason = jsonv.Undefined
+	}
+	return c.jsonRequest(ctx, "findings/"+id+"/transition", "POST", jsonv.NewObject("status", status, "reason", reason))
+}
+
+func (c *Client) RequestRetest(ctx context.Context, id, notes string) (any, error) {
+	body := &jsonv.Object{}
+	if notes != "" {
+		body.Set("notes", notes)
+	}
+	return c.jsonRequest(ctx, "findings/"+id+"/retest", "POST", body)
+}
+
+func (c *Client) CompleteRunbookStep(ctx context.Context, input *jsonv.Object) (any, error) {
+	path := "engagements/" + str(input, "engagementId") + "/runbook-steps/" + str(input, "stepId")
+	return c.jsonRequest(ctx, path, "POST", withoutKey(input, "engagementId", "stepId"))
+}
+
+func (c *Client) LogTime(ctx context.Context, input *jsonv.Object) (any, error) {
+	return c.jsonRequest(ctx, "engagements/"+str(input, "engagementId")+"/time", "POST", withoutKey(input, "engagementId"))
+}
+
+func (c *Client) jsonRequest(ctx context.Context, path, method string, body *jsonv.Object) (any, error) {
+	return c.request(ctx, path, method, []byte(jsonv.Stringify(body, "")), "application/json")
+}
+
+func (c *Client) request(ctx context.Context, path, method string, body []byte, contentType string) (any, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+"/api/v1/"+path, reader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	req.Header.Set("X-DingoDocs-Source", "mcp")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	client := c.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) && ue.Timeout() {
+			return nil, errors.New("The operation was aborted due to timeout")
+		}
+		return nil, errors.New("fetch failed")
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		return nil, errors.New("fetch failed")
+	}
+	parsed, perr := jsonv.Decode(raw)
+	if perr != nil {
+		parsed = nil
+	}
+	ok := res.StatusCode >= 200 && res.StatusCode < 300
+	obj, isObj := parsed.(*jsonv.Object)
+	if !ok {
+		if isObj {
+			if e, has := obj.Get("error"); has {
+				if eo, isEO := e.(*jsonv.Object); isEO {
+					if msg, _ := eo.Get("message"); jsonv.Truthy(msg) {
+						return nil, errors.New(jsonv.JSString(msg))
+					}
+				}
+			}
+		}
+		return nil, fmt.Errorf("DingoDocs API request failed with %d", res.StatusCode)
+	}
+	if !isObj {
+		return nil, errors.New("DingoDocs API returned an invalid response")
+	}
+	data, has := obj.Get("data")
+	if !has {
+		return nil, errors.New("DingoDocs API returned an invalid response")
+	}
+	return data, nil
+}

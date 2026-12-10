@@ -12,13 +12,15 @@ import (
 	"dingodocs/internal/app"
 )
 
-// Register installs this domain's routes and cross-domain ports. It is
-// called once at startup by internal/server (domains.go) after shared deps
-// exist. Register full paths on r.Root (/api/v1, /api/portal, ...) or r.App
-// (/api/app/tooling/... JSON endpoints that replace server actions).
+// Register installs this domain's routes: GET/POST /api/mcp (HTTP JSON-RPC
+// MCP, src/app/api/mcp/route.ts). The tooling domain has no pages and no
+// /api/app/tooling endpoints (it had no server actions).
 func Register(r app.Router, d *app.Deps) error {
-	_ = r
-	_ = d
+	h := newMCPHandler(d)
+	r.Root.Get("/api/mcp", mcpGet)
+	r.Root.Head("/api/mcp", mcpGet)
+	r.Root.Options("/api/mcp", mcpOptions)
+	r.Root.Post("/api/mcp", h.post)
 	return nil
 }
 
@@ -30,6 +32,16 @@ type Command struct {
 }
 
 // Commands lists tooling subcommands (export-findings, import-findings,
-// export-templates, gate, seed, mcp). cmd/dingodocs dispatches to these;
-// names must match scripts/dingodocs.mjs.
-func Commands() []Command { return nil }
+// export-templates, gate, seed, seed-testerarmy, mcp). cmd/dingodocs
+// dispatches to these; the first four match scripts/dingodocs.mjs.
+func Commands() []Command {
+	return []Command{
+		{Name: "export-findings", Summary: "Export an engagement's findings as YAML documents", Run: cliCommand(exportFindings)},
+		{Name: "import-findings", Summary: "Create draft findings from YAML documents over /api/v1", Run: cliCommand(importFindings)},
+		{Name: "export-templates", Summary: "Export the finding template library as YAML documents", Run: cliCommand(exportTemplates)},
+		{Name: "gate", Summary: "Fail when a YAML findings file has findings above a severity", Run: cliCommand(gate)},
+		{Name: "seed", Summary: "Seed the demo organisation (admin@dingodocs.local)", Run: runSeed},
+		{Name: "seed-testerarmy", Summary: "Seed Tester Army identities into a disposable _e2e database", Run: runSeedTesterArmy},
+		{Name: "mcp", Summary: "Serve MCP over stdio (DINGODOCS_URL + DINGODOCS_API_KEY)", Run: runStdioMCP},
+	}
+}
