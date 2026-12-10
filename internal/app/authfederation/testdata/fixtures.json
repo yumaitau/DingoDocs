@@ -1,0 +1,18 @@
+{
+  "secret": "fixture-secret-fixture-secret-0123456789",
+  "encrypted": "e913a2c3e8e6b958be27c55e4b18a71882e6eec862a34b7f864cef5837424352941ebeff412abff3777c1fd8305089d38e3f417b17",
+  "plaintext": "hello {\"s\":1}",
+  "purposeKey": "a5b9fc224f390d2676bf9060a1ed0c6107544b71846f9f9e2bfb0ac3c5d7de73",
+  "purposeEncrypted": "b43c18ec79509954b66366488ce6b0bea771658fde0acadc3b2db65f4e4f152a494e11c1956cc3f72af6ecca2b2072e0e69238def1",
+  "accountKeys": [
+    "accountId",
+    "providerId",
+    "userId",
+    "createdAt",
+    "updatedAt",
+    "id",
+    "scopes"
+  ],
+  "hashedIdentifier": "EkkrEWZW0rvALVBHDysmVukBQiqCTM73s6rpxCFJWyc",
+  "relaySig": "Tm6xZJQ0ihaY6HQy_j8wu9bk7Vk3caUe"
+}
