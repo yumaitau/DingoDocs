@@ -6,14 +6,179 @@
 // docs/rewrite/parity/auth-core.md.
 package authcore
 
-import "dingodocs/internal/app"
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
 
-// Register installs this domain's routes and cross-domain ports. It is
-// called once at startup by internal/server (domains.go) after shared deps
-// exist. Register full paths on r.Root (/api/v1, /api/portal, ...) or r.App
-// (/api/app/authcore/... JSON endpoints that replace server actions).
+	"dingodocs/internal/app"
+)
+
+// NewEngine builds the Better Auth engine from deps (exported for tests).
+func NewEngine(d *app.Deps) (*Engine, error) {
+	mode, err := ParseSignUpMode(d.Config.Get("SIGN_UP_MODE"))
+	if err != nil {
+		return nil, err
+	}
+	origin := d.Config.AuthOrigin()
+	rpID := "localhost"
+	if u, err := url.Parse(d.Config.AuthURL); err == nil && u.Hostname() != "" {
+		rpID = u.Hostname()
+	}
+	trusted := []string{origin}
+	for _, o := range d.Config.TrustedOrigins {
+		trusted = append(trusted, strings.TrimRight(o, "/"))
+	}
+	if extra := d.Config.Get("BETTER_AUTH_TRUSTED_ORIGINS"); extra != "" {
+		trusted = append(trusted, strings.Split(extra, ",")...)
+	}
+	admins := map[string]bool{}
+	for _, id := range strings.Split(d.Config.Get("BETTER_AUTH_ADMIN_USER_IDS"), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			admins[id] = true
+		}
+	}
+	env := d.Config.Env
+	e := &Engine{
+		d:                        d,
+		secret:                   d.Config.AuthSecret,
+		names:                    d.Sessions.Names,
+		production:               d.Config.Production,
+		localIPFallback:          env == "development" || env == "dev" || env == "test" || d.Config.Get("TEST") == "true" || env == "",
+		origin:                   origin,
+		authBaseURL:              origin + "/api/auth",
+		trustedOrigins:           trusted,
+		requireEmailVerification: d.Config.Get("REQUIRE_EMAIL_VERIFICATION") != "false",
+		signUpMode:               mode,
+		adminUserIDs:             admins,
+		rpID:                     rpID,
+		limiter:                  newRateLimiter(),
+		now:                      time.Now,
+		isPasswordCompromised:    pwnedPasswords,
+	}
+	e.registerEndpoints()
+	return e, nil
+}
+
+func (e *Engine) add(path string, methods []string, h func(*rc) (any, error), opts ...func(*endpoint)) {
+	ep := &endpoint{path: path, methods: methods, handle: h}
+	for _, o := range opts {
+		o(ep)
+	}
+	e.endpoints = append(e.endpoints, ep)
+}
+
+var (
+	get     = []string{http.MethodGet}
+	post    = []string{http.MethodPost}
+	getPost = []string{http.MethodGet, http.MethodPost}
+)
+
+func formMedia(ep *endpoint) {
+	ep.mediaTypes = []string{"application/x-www-form-urlencoded", "application/json"}
+}
+func noBody(ep *endpoint) { ep.disableBody = true }
+
+func (e *Engine) registerEndpoints() {
+	e.add("/sign-in/email", post, e.signInEmail, formMedia)
+	e.add("/sign-up/email", post, e.signUpEmail, formMedia)
+	e.add("/sign-out", post, e.signOut)
+	e.add("/get-session", getPost, e.getSession, noBody)
+	e.add("/list-sessions", get, e.listSessions)
+	e.add("/revoke-session", post, e.revokeSession)
+	e.add("/revoke-sessions", post, e.revokeSessions)
+	e.add("/revoke-other-sessions", post, e.revokeOtherSessions)
+	e.add("/update-session", post, e.updateSession)
+	e.add("/update-user", post, e.updateUser)
+	e.add("/change-password", post, e.changePassword)
+	e.add("/verify-password", post, e.verifyPassword)
+	e.add("/change-email", post, e.changeEmail)
+	e.add("/delete-user", post, e.deleteUser)
+	e.add("/delete-user/callback", get, e.deleteUserCallback)
+	e.add("/request-password-reset", post, e.requestPasswordReset)
+	e.add("/reset-password/:token", get, e.requestPasswordResetCallback)
+	e.add("/reset-password", post, e.resetPassword)
+	e.add("/send-verification-email", post, e.sendVerificationEmail)
+	e.add("/verify-email", get, e.verifyEmail)
+	e.add("/sign-in/magic-link", post, e.signInMagicLink)
+	e.add("/magic-link/verify", get, e.magicLinkVerify)
+	e.add("/ok", get, e.ok)
+	e.add("/error", get, e.errorPage)
+	// twoFactor plugin
+	e.add("/two-factor/enable", post, e.twoFactorEnable)
+	e.add("/two-factor/disable", post, e.twoFactorDisable)
+	e.add("/two-factor/get-totp-uri", post, e.twoFactorGetTOTPURI)
+	e.add("/two-factor/verify-totp", post, e.twoFactorVerifyTOTP)
+	e.add("/two-factor/verify-backup-code", post, e.twoFactorVerifyBackupCode)
+	e.add("/two-factor/generate-backup-codes", post, e.twoFactorGenerateBackupCodes)
+	e.add("/two-factor/send-otp", post, e.twoFactorSendOTP)
+	e.add("/two-factor/verify-otp", post, e.twoFactorVerifyOTP)
+	// passkey plugin
+	e.add("/passkey/generate-register-options", get, e.passkeyRegisterOptions)
+	e.add("/passkey/generate-authenticate-options", get, e.passkeyAuthenticateOptions)
+	e.add("/passkey/verify-registration", post, e.passkeyVerifyRegistration)
+	e.add("/passkey/verify-authentication", post, e.passkeyVerifyAuthentication)
+	e.add("/passkey/list-user-passkeys", get, e.passkeyList)
+	e.add("/passkey/delete-passkey", post, e.passkeyDelete)
+	e.add("/passkey/update-passkey", post, e.passkeyUpdate)
+	// admin plugin
+	e.add("/admin/set-role", post, e.adminSetRole)
+	e.add("/admin/get-user", get, e.adminGetUser)
+	e.add("/admin/create-user", post, e.adminCreateUser)
+	e.add("/admin/update-user", post, e.adminUpdateUser)
+	e.add("/admin/list-users", get, e.adminListUsers)
+	e.add("/admin/list-user-sessions", post, e.adminListUserSessions)
+	e.add("/admin/unban-user", post, e.adminUnbanUser)
+	e.add("/admin/ban-user", post, e.adminBanUser)
+	e.add("/admin/impersonate-user", post, e.adminImpersonate)
+	e.add("/admin/stop-impersonating", post, e.adminStopImpersonating)
+	e.add("/admin/revoke-user-session", post, e.adminRevokeUserSession)
+	e.add("/admin/revoke-user-sessions", post, e.adminRevokeUserSessions)
+	e.add("/admin/remove-user", post, e.adminRemoveUser)
+	e.add("/admin/set-user-password", post, e.adminSetUserPassword)
+	e.add("/admin/has-permission", post, e.adminHasPermission)
+}
+
+// chiPattern converts a Better Auth route template to a chi pattern
+// (":token" -> "{token}").
+func chiPattern(tpl string) string {
+	parts := strings.Split(tpl, "/")
+	for i, p := range parts {
+		if strings.HasPrefix(p, ":") {
+			parts[i] = "{" + p[1:] + "}"
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+// Register installs this domain's routes and cross-domain ports.
 func Register(r app.Router, d *app.Deps) error {
-	_ = r
-	_ = d
+	engine, err := NewEngine(d)
+	if err != nil {
+		return err
+	}
+	security := &AccountSecurity{d: d}
+	d.Services.SetAccountSecurity(security)
+	seen := map[string]bool{}
+	for _, ep := range engine.endpoints {
+		p := "/api/auth" + chiPattern(ep.path)
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		// Every method: unsupported ones get Better Auth's bare 404.
+		r.Root.Handle(p, engine)
+		r.Root.Handle(p+"/", engine)
+	}
+	a := &appAPI{d: d, engine: engine, security: security}
+	r.App.Get("/api/app/session", a.session)
+	r.App.Get("/api/app/authcore/account-security", a.accountSecurity)
+	r.App.Post("/api/app/authcore/revoke-own-session", a.revokeOwnSession)
+	r.App.Get("/api/app/authcore/onboarding", a.onboarding)
+	r.App.Post("/api/app/authcore/create-organisation", a.createOrganisation)
+	r.App.Get("/api/app/authcore/invite/{token}", a.invitation)
+	r.App.Post("/api/app/authcore/invite/{token}/accept", a.acceptInvitation)
+	r.App.Get("/api/app/authcore/auth-config", a.authConfig)
 	return nil
 }

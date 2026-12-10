@@ -1,0 +1,489 @@
+package authcore
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"dingodocs/internal/db"
+	"dingodocs/internal/logx"
+)
+
+// Ports @better-auth/passkey 1.7.25 (simplewebauthn on the server) with
+// go-webauthn's protocol package for attestation/assertion verification.
+// Stored values stay compatible: credential_id = base64url(rawId),
+// public_key = base64(COSE key), aaguid = UUID string.
+
+const passkeyChallengeMaxAge = 300
+
+func (e *Engine) passkeyCookieName() string { return e.cookieName("better-auth-passkey") }
+
+type passkeyRow struct {
+	ID           string  `json:"-"`
+	Name         *string `json:"name"`
+	PublicKey    string  `json:"publicKey"`
+	UserID       string  `json:"userId"`
+	CredentialID string  `json:"credentialID"`
+	Counter      int64   `json:"counter"`
+	DeviceType   *string `json:"deviceType"`
+	BackedUp     bool    `json:"backedUp"`
+	Transports   *string `json:"transports"`
+	CreatedAt    db.Time `json:"createdAt"`
+	AAGUID       *string `json:"aaguid"`
+}
+
+// passkeyOut appends id last (adapter transformOutput order).
+type passkeyOut struct {
+	passkeyRow
+	IDOut string `json:"id"`
+}
+
+func (p passkeyRow) out() passkeyOut { return passkeyOut{p, p.ID} }
+
+const passkeyColumns = `id, name, public_key, user_id, credential_id, counter, device_type, backed_up, transports, created_at, aaguid`
+
+func scanPasskeys(rows pgx.Rows) ([]passkeyRow, error) {
+	defer rows.Close()
+	out := []passkeyRow{}
+	for rows.Next() {
+		var p passkeyRow
+		if err := rows.Scan(&p.ID, &p.Name, &p.PublicKey, &p.UserID, &p.CredentialID, &p.Counter, &p.DeviceType, &p.BackedUp, &p.Transports, &p.CreatedAt.Time, &p.AAGUID); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (e *Engine) userPasskeys(ctx context.Context, userID string) ([]passkeyRow, error) {
+	rows, err := e.q(ctx).Query(ctx, `select `+passkeyColumns+` from passkeys where user_id = $1`, userID)
+	if err != nil {
+		return nil, err
+	}
+	return scanPasskeys(rows)
+}
+
+type credDescriptor struct {
+	ID         string   `json:"id"`
+	Transports []string `json:"transports,omitempty"`
+	Type       string   `json:"type"`
+}
+
+func descriptors(list []passkeyRow) []credDescriptor {
+	out := []credDescriptor{}
+	for _, p := range list {
+		d := credDescriptor{ID: strings.TrimRight(p.CredentialID, "="), Type: "public-key"}
+		if p.Transports != nil {
+			d.Transports = strings.Split(*p.Transports, ",")
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func newChallenge() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func (c *rc) setPasskeyChallenge(value string) (string, error) {
+	token := randomFrom(32, alphaDefault)
+	max := passkeyChallengeMaxAge
+	c.setSignedCookie(c.e.passkeyCookieName(), token, c.e.authCookieOptions(&max))
+	return token, c.e.createVerification(c.ctx, token, value, c.e.now().Add(passkeyChallengeMaxAge*time.Second))
+}
+
+func (e *Engine) passkeyRegisterOptions(c *rc) (any, error) {
+	if _, err := c.requireSession(); err != nil {
+		return nil, err
+	}
+	s, err := c.requireFreshSession()
+	if err != nil {
+		return nil, err
+	}
+	name := s.User.Email
+	if name == "" {
+		name = s.User.ID
+	}
+	existing, err := e.userPasskeys(c.ctx, s.User.ID)
+	if err != nil {
+		return nil, err
+	}
+	userName := name
+	if q := c.query.Get("name"); q != "" {
+		userName = q
+	}
+	selection := map[string]any{"residentKey": "preferred", "userVerification": "preferred"}
+	type sel struct {
+		ResidentKey             string `json:"residentKey"`
+		UserVerification        string `json:"userVerification"`
+		AuthenticatorAttachment string `json:"authenticatorAttachment,omitempty"`
+		RequireResidentKey      bool   `json:"requireResidentKey"`
+	}
+	_ = selection
+	att := c.query.Get("authenticatorAttachment")
+	if att != "" && att != "platform" && att != "cross-platform" {
+		return nil, apiErr(400, "VALIDATION_ERROR", `[query.authenticatorAttachment] Invalid option: expected one of "platform"|"cross-platform"`)
+	}
+	challenge := newChallenge()
+	userID := base64.RawURLEncoding.EncodeToString([]byte(randomFrom(32, alphaLower+alphaDigits)))
+	options := struct {
+		Challenge string `json:"challenge"`
+		RP        struct {
+			Name string `json:"name"`
+			ID   string `json:"id"`
+		} `json:"rp"`
+		User struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			DisplayName string `json:"displayName"`
+		} `json:"user"`
+		PubKeyCredParams []struct {
+			Alg  int    `json:"alg"`
+			Type string `json:"type"`
+		} `json:"pubKeyCredParams"`
+		Timeout                int              `json:"timeout"`
+		Attestation            string           `json:"attestation"`
+		ExcludeCredentials     []credDescriptor `json:"excludeCredentials"`
+		AuthenticatorSelection sel              `json:"authenticatorSelection"`
+		Extensions             struct {
+			CredProps bool `json:"credProps"`
+		} `json:"extensions"`
+		Hints []string `json:"hints"`
+	}{Challenge: challenge, Timeout: 60000, Attestation: "none", ExcludeCredentials: descriptors(existing), Hints: []string{}}
+	options.RP.Name, options.RP.ID = "DingoDocs", e.rpID
+	options.User.ID, options.User.Name, options.User.DisplayName = userID, userName, name
+	for _, alg := range []int{-8, -7, -257} {
+		options.PubKeyCredParams = append(options.PubKeyCredParams, struct {
+			Alg  int    `json:"alg"`
+			Type string `json:"type"`
+		}{alg, "public-key"})
+	}
+	options.AuthenticatorSelection = sel{ResidentKey: "preferred", UserVerification: "preferred", AuthenticatorAttachment: att}
+	options.Extensions.CredProps = true
+	var ctxValue any
+	if v := c.query.Get("context"); v != "" {
+		ctxValue = v
+	}
+	value, _ := json.Marshal(struct {
+		Type              string `json:"type"`
+		ExpectedChallenge string `json:"expectedChallenge"`
+		UserData          struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			DisplayName string `json:"displayName"`
+		} `json:"userData"`
+		Context any `json:"context"`
+	}{Type: "registration", ExpectedChallenge: challenge, UserData: struct {
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		DisplayName string `json:"displayName"`
+	}{s.User.ID, name, name}, Context: ctxValue})
+	if _, err := c.setPasskeyChallenge(string(value)); err != nil {
+		return nil, err
+	}
+	return options, nil
+}
+
+func (e *Engine) passkeyAuthenticateOptions(c *rc) (any, error) {
+	s, err := c.currentSession()
+	if err != nil {
+		return nil, err
+	}
+	var allow []credDescriptor
+	userID := ""
+	if s != nil {
+		userID = s.User.ID
+		list, err := e.userPasskeys(c.ctx, s.User.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(list) > 0 {
+			allow = descriptors(list)
+		}
+	}
+	challenge := newChallenge()
+	options := struct {
+		RPID             string           `json:"rpId"`
+		Challenge        string           `json:"challenge"`
+		AllowCredentials []credDescriptor `json:"allowCredentials,omitempty"`
+		Timeout          int              `json:"timeout"`
+		UserVerification string           `json:"userVerification"`
+	}{e.rpID, challenge, allow, 60000, "preferred"}
+	value, _ := json.Marshal(map[string]any{"type": "authentication", "expectedChallenge": challenge, "userData": map[string]string{"id": userID}})
+	if _, err := c.setPasskeyChallenge(string(value)); err != nil {
+		return nil, err
+	}
+	return options, nil
+}
+
+func (e *Engine) consumePasskeyChallenge(c *rc) (map[string]any, error) {
+	token, ok := c.signedCookie(e.passkeyCookieName())
+	if !ok {
+		return nil, errPasskeyChallenge()
+	}
+	v, err := e.consumeVerification(c.ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if v == nil {
+		return nil, errPasskeyChallenge()
+	}
+	var data map[string]any
+	if err := json.Unmarshal([]byte(v.Value), &data); err != nil {
+		return nil, errPasskeyChallenge()
+	}
+	return data, nil
+}
+
+var credParams = []protocol.CredentialParameter{
+	{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgEdDSA},
+	{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgES256},
+	{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgRS256},
+}
+
+var attestationPolicy = protocol.AttestationPolicy{
+	AndroidKey: protocol.AndroidKeyPolicy{AuthorizationScope: protocol.AndroidKeyAuthorizationScopeTEEEnforced},
+	Compound:   protocol.CompoundPolicy{SubStatementScope: protocol.CompoundSubStatementScopeAll},
+}
+var signaturePolicy = protocol.SignaturePolicy{ECDSAEncoding: protocol.ECDSASignatureEncodingDER}
+
+func (e *Engine) passkeyVerifyRegistration(c *rc) (any, error) {
+	if _, err := c.requireSession(); err != nil {
+		return nil, err
+	}
+	s, err := c.requireFreshSession()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.requireObject(); err != nil {
+		return nil, err
+	}
+	resp, ok := c.body["response"]
+	if !ok {
+		return nil, validationError("response", "Invalid input")
+	}
+	name, _, err := c.str("name", false)
+	if err != nil {
+		return nil, err
+	}
+	data, err := e.consumePasskeyChallenge(c)
+	if err != nil {
+		return nil, err
+	}
+	if data["type"] != "registration" {
+		return nil, errPasskeyChallenge()
+	}
+	userData, _ := data["userData"].(map[string]any)
+	if uid, _ := userData["id"].(string); uid != s.User.ID {
+		return nil, errPasskeyNotAllowed()
+	}
+	challenge, _ := data["expectedChallenge"].(string)
+	raw, _ := json.Marshal(resp)
+	parsed, err := protocol.ParseCredentialCreationResponseBytes(raw)
+	if err != nil {
+		logx.Warn("passkey.registration.parse_failed", map[string]any{"error": err.Error()})
+		return nil, errPasskeyRegFailed()
+	}
+	if _, err := parsed.Verify(challenge, e.rpID, []string{e.origin}, nil, nil, protocol.TopOriginDefaultVerificationMode, false, false, true, nil, credParams, attestationPolicy, signaturePolicy); err != nil {
+		logx.Warn("passkey.registration.verify_failed", map[string]any{"error": err.Error()})
+		return nil, errPasskeyRegFailed()
+	}
+	authData := parsed.Response.AttestationObject.AuthData
+	flags := authData.Flags
+	if !flags.HasBackupEligible() && flags.HasBackupState() {
+		return nil, errPasskeyRegFailed()
+	}
+	deviceType := "singleDevice"
+	if flags.HasBackupEligible() {
+		deviceType = "multiDevice"
+	}
+	transports := make([]string, 0, len(parsed.Response.Transports))
+	for _, t := range parsed.Response.Transports {
+		transports = append(transports, string(t))
+	}
+	joined := strings.Join(transports, ",")
+	var aaguid *string
+	if id, err := uuid.FromBytes(authData.AttData.AAGUID); err == nil {
+		v := id.String()
+		aaguid = &v
+	}
+	p := passkeyRow{
+		UserID: s.User.ID, CredentialID: base64.RawURLEncoding.EncodeToString(authData.AttData.CredentialID),
+		PublicKey: base64.StdEncoding.EncodeToString(authData.AttData.CredentialPublicKey),
+		Counter: int64(authData.Counter), DeviceType: &deviceType, BackedUp: flags.HasBackupState(),
+		Transports: &joined, AAGUID: aaguid, CreatedAt: db.Time{Time: e.now()},
+	}
+	if name != "" {
+		p.Name = &name
+	}
+	err = e.q(c.ctx).QueryRow(c.ctx, `insert into passkeys (user_id, name, public_key, credential_id, counter, device_type, backed_up, transports, aaguid, created_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`, p.UserID, p.Name, p.PublicKey, p.CredentialID, p.Counter, p.DeviceType, p.BackedUp, p.Transports, p.AAGUID, p.CreatedAt.Time).Scan(&p.ID)
+	if err != nil {
+		if db.IsUniqueViolation(err) {
+			return nil, apiErr(500, "FAILED_TO_VERIFY_REGISTRATION", "Failed to verify registration")
+		}
+		return nil, err
+	}
+	return p.out(), nil
+}
+
+func (e *Engine) passkeyVerifyAuthentication(c *rc) (any, error) {
+	if err := c.requireObject(); err != nil {
+		return nil, err
+	}
+	resp, ok := c.body["response"].(map[string]any)
+	if !ok {
+		return nil, validationError("response", "Invalid input: expected record, received "+describe(c.body["response"]))
+	}
+	data, err := e.consumePasskeyChallenge(c)
+	if err != nil {
+		return nil, err
+	}
+	if data["type"] != "authentication" {
+		return nil, errPasskeyChallenge()
+	}
+	challenge, _ := data["expectedChallenge"].(string)
+	credID, _ := resp["id"].(string)
+	rows, err := e.q(c.ctx).Query(c.ctx, `select `+passkeyColumns+` from passkeys where credential_id = $1 limit 1`, credID)
+	if err != nil {
+		return nil, err
+	}
+	list, err := scanPasskeys(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, errPasskeyNotFound()
+	}
+	pk := list[0]
+	raw, _ := json.Marshal(resp)
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(raw)
+	if err != nil {
+		return nil, errPasskeyAuthFailed()
+	}
+	key, err := base64.StdEncoding.DecodeString(pk.PublicKey)
+	if err != nil {
+		return nil, errPasskeyAuthFailed()
+	}
+	if err := parsed.Verify(challenge, e.rpID, "", []string{e.origin}, nil, nil, protocol.TopOriginDefaultVerificationMode, false, false, true, key, signaturePolicy); err != nil {
+		logx.Warn("passkey.authentication.verify_failed", map[string]any{"error": err.Error()})
+		return nil, errPasskeyAuthFailed()
+	}
+	newCounter := int64(parsed.Response.AuthenticatorData.Counter)
+	if (newCounter > 0 || pk.Counter > 0) && newCounter <= pk.Counter {
+		return nil, errPasskeyAuthFailed()
+	}
+	if _, err := e.q(c.ctx).Exec(c.ctx, `update passkeys set counter = $2 where id = $1`, pk.ID, newCounter); err != nil {
+		return nil, err
+	}
+	s, err := e.createSession(c, pk.UserID, createSessionOpts{})
+	if err != nil {
+		return nil, err
+	}
+	user, err := e.findUserByID(c.ctx, pk.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, messageOnly(500, "User not found")
+	}
+	c.setSessionCookie(s.Token, nil)
+	return struct {
+		Session sessionOut `json:"session"`
+		User    userOut    `json:"user"`
+	}{s.out(), user.out()}, nil
+}
+
+func (e *Engine) passkeyList(c *rc) (any, error) {
+	s, err := c.requireSession()
+	if err != nil {
+		return nil, err
+	}
+	list, err := e.userPasskeys(c.ctx, s.User.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]passkeyOut, 0, len(list))
+	for _, p := range list {
+		out = append(out, p.out())
+	}
+	return out, nil
+}
+
+func (e *Engine) ownedPasskey(c *rc, forbidden func() *baError) (*passkeyRow, error) {
+	s, err := c.requireSession()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.requireObject(); err != nil {
+		return nil, err
+	}
+	id, _, err := c.str("id", true)
+	if err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return nil, messageOnly(400, "Missing required parameter: id")
+	}
+	if !db.IsUUID(id) {
+		return nil, apiErr(404, "PASSKEY_NOT_FOUND", "Passkey not found")
+	}
+	rows, err := e.q(c.ctx).Query(c.ctx, `select `+passkeyColumns+` from passkeys where id = $1`, id)
+	if err != nil {
+		return nil, err
+	}
+	list, err := scanPasskeys(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, apiErr(404, "PASSKEY_NOT_FOUND", "Passkey not found")
+	}
+	if list[0].UserID != s.User.ID {
+		if forbidden != nil {
+			return nil, forbidden()
+		}
+		return nil, statusOnly(401)
+	}
+	return &list[0], nil
+}
+
+func (e *Engine) passkeyDelete(c *rc) (any, error) {
+	p, err := e.ownedPasskey(c, nil)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := e.q(c.ctx).Exec(c.ctx, `delete from passkeys where id = $1`, p.ID); err != nil {
+		return nil, err
+	}
+	return statusResponse{true}, nil
+}
+
+func (e *Engine) passkeyUpdate(c *rc) (any, error) {
+	p, err := e.ownedPasskey(c, errPasskeyNotAllowed)
+	if err != nil {
+		return nil, err
+	}
+	name, _, err := c.str("name", true)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := e.q(c.ctx).Exec(c.ctx, `update passkeys set name = $2 where id = $1`, p.ID, name); err != nil {
+		return nil, apiErr(500, "FAILED_TO_UPDATE_PASSKEY", "Failed to update passkey")
+	}
+	p.Name = &name
+	return struct {
+		Passkey passkeyOut `json:"passkey"`
+	}{p.out()}, nil
+}
+
