@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"dingodocs/internal/app"
@@ -152,12 +153,23 @@ func chiPattern(tpl string) string {
 	return strings.Join(parts, "/")
 }
 
+// engines maps Deps to the engine built for them (test hooks).
+var engines sync.Map
+
+func engineFor(d *app.Deps) *Engine {
+	if v, ok := engines.Load(d); ok {
+		return v.(*Engine)
+	}
+	return nil
+}
+
 // Register installs this domain's routes and cross-domain ports.
 func Register(r app.Router, d *app.Deps) error {
 	engine, err := NewEngine(d)
 	if err != nil {
 		return err
 	}
+	engines.Store(d, engine)
 	security := &AccountSecurity{d: d}
 	d.Services.SetAccountSecurity(security)
 	seen := map[string]bool{}

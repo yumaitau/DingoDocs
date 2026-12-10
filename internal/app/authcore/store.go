@@ -174,7 +174,7 @@ where email = $1 and token_hash = $2 and accepted_at is null and revoked_at is n
 func (e *Engine) linkCredential(ctx context.Context, userID, hash string) error {
 	now := e.now()
 	_, err := e.q(ctx).Exec(ctx, `insert into accounts (user_id, account_id, provider_id, password, created_at, updated_at)
-values ($1, $1::text, 'credential', $2, $3, $3)`, userID, hash, now)
+values ($1::uuid, $1::text, 'credential', $2, $3, $3)`, userID, hash, now)
 	return err
 }
 

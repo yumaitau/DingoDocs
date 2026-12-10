@@ -1,0 +1,27 @@
+{
+  "secret": "fixture-secret-0123456789abcdefghijklmnopqrstuvwxyz",
+  "totpSecret": "AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+  "encryptedTotpSecret": "39b7617fec939d0acb5f1f5a8b4c0b7785e2ef7c080be98b59edf6d9a6b2ed8dd4cf83305f1ed175bf49028ade97adccc28c8ef089b4639eb14e9fa125016f180cddc902ea451d7a",
+  "encryptedBackupCodes": "6763ac7d987355eac61c87afc5893b5e8865185dbb0fa78cca6a6629bb7a8ad369b60a171862f2e01338c903f10bac803cc3611556ae28c847e4ec6ac2163ed939e5a6b8d6",
+  "totpURI": "otpauth://totp/DingoDocs:admin%40dingodocs.local?secret=IFREGZCFMZDWQSLKJNWE23SPOBIXEU3UKV3FO6CZPIYDCMRTGQ2Q&issuer=DingoDocs&digits=6&period=30",
+  "hotp": [
+    {
+      "counter": 0,
+      "code": "250361"
+    },
+    {
+      "counter": 1,
+      "code": "071304"
+    },
+    {
+      "counter": 59,
+      "code": "316611"
+    },
+    {
+      "counter": 1234567,
+      "code": "702285"
+    }
+  ],
+  "trustHmac": "mOnRaSyRoZVaVzodKFTYGutuMnS0W9VJSNSv7EhVvy8",
+  "verifyToken": "eyJhbGciOiJIUzI1NiJ9.eyJlbWFpbCI6InBlcnNvbkBleGFtcGxlLmNvbSIsInVzZXJJZCI6InUxIiwiaWF0IjoxNzk2OTIxNzk4LCJleHAiOjE3OTY5MjUzOTh9.FpuEWIj_82tc8DqpDYrzgQUykitxlngChiXIUomiAXs"
+}
