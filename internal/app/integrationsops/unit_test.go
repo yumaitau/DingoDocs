@@ -176,7 +176,8 @@ func TestJSONParseErrorMatchesV8(t *testing.T) {
 		"{\"a\":1} x":           "Unexpected non-whitespace character after JSON at position 8 (line 1 column 9)",
 		"123abc":                "Unexpected non-whitespace character after JSON at position 3 (line 1 column 4)",
 	} {
-		if got := userFacingError(jsonParseError([]byte(in)), "fallback"); got != want {
+		var v any
+		if got := userFacingError(responseJSON([]byte(in), &v), "fallback"); got != want {
 			t.Errorf("%q:\n got %s\nwant %s", in, got, want)
 		}
 	}
@@ -192,5 +193,12 @@ func TestFetchErrorsUseUndiciMessages(t *testing.T) {
 	blocked := &outbound.URLError{Message: "Redirects are not permitted"}
 	if got := userFacingError(fetchError(fmt.Errorf("Post: %w", blocked)), "fb"); got != "Redirects are not permitted" {
 		t.Fatalf("blocked: %q", got)
+	}
+}
+
+func TestResponseJSONStripsBOMLikeResponseJSON(t *testing.T) {
+	var v map[string]any
+	if err := responseJSON([]byte("\ufeff{\"a\":1}"), &v); err != nil || v["a"] != float64(1) {
+		t.Fatalf("%v %v", v, err)
 	}
 }

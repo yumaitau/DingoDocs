@@ -265,11 +265,8 @@ func checkedJSON(r fetchResult, into any) error {
 	if !ok2xx(r.Status) {
 		return apperr.Domain(fmt.Sprintf("AI provider returned HTTP %d", r.Status))
 	}
-	if err := json.Unmarshal(r.Body, into); err != nil {
-		// response.json() threw a SyntaxError whose message reached the UI.
-		return jsonParseError(r.Body)
-	}
-	return nil
+	// response.json() threw a SyntaxError whose message reached the UI.
+	return responseJSON(r.Body, into)
 }
 
 func (s *Service) callProvider(ctx context.Context, provider, baseURL, model, apiKey, prompt string, image *aiImage) (string, error) {

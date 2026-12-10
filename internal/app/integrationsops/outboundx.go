@@ -1,6 +1,7 @@
 package integrationsops
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -186,7 +187,9 @@ func encodeURIComponent(s string) string {
 
 // responseJSON mirrors `await response.json()` on a 2xx reply: a body that
 // is not JSON throws the SyntaxError whose message the action showed.
+// Like Response.json(), a leading UTF-8 BOM is stripped first.
 func responseJSON(body []byte, into any) error {
+	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
 	if err := json.Unmarshal(body, into); err != nil {
 		var typeErr *json.UnmarshalTypeError
 		if errors.As(err, &typeErr) {
