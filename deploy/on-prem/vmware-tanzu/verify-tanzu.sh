@@ -35,7 +35,7 @@ fi
 
 POD="$(kubectl -n "$NAMESPACE" get pod -l app.kubernetes.io/name=dingodocs,app.kubernetes.io/component=web -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo '')"
 if [[ -n "$POD" ]]; then
-  READY_JSON="$(kubectl -n "$NAMESPACE" exec "$POD" -- node -e "fetch('http://127.0.0.1:3000/api/ready').then(r=>r.text()).then(t=>console.log(t))" 2>/dev/null || echo '')"
+  READY_JSON="$(kubectl -n "$NAMESPACE" exec "$POD" -- dingodocs healthcheck /api/ready 2>/dev/null && echo '{"status":"ready"}' || echo '')"
   if printf '%s' "$READY_JSON" | grep -q '"status":"ready"'; then
     ok "In-pod GET /api/ready returned status=ready (DB + Storage + Jobs healthy)"
   else

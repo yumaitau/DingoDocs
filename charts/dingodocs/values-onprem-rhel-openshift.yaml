@@ -29,10 +29,8 @@ securityContext:
 
 env:
   NODE_ENV: production
-  NEXT_TELEMETRY_DISABLED: "1"
   APP_URL: https://dingodocs.apps.ocp.corp.internal
   BETTER_AUTH_URL: https://dingodocs.apps.ocp.corp.internal
-  NEXT_PUBLIC_BETTER_AUTH_URL: https://dingodocs.apps.ocp.corp.internal
   TRUSTED_ORIGINS: https://dingodocs.apps.ocp.corp.internal
   REQUIRE_EMAIL_VERIFICATION: "true"
   SIGN_UP_MODE: invite

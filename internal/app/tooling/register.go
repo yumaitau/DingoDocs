@@ -32,7 +32,7 @@ type Command struct {
 }
 
 // Commands lists tooling subcommands (export-findings, import-findings,
-// export-templates, gate, seed, seed-testerarmy, mcp). cmd/dingodocs
+// export-templates, gate, seed, seed-testerarmy, mcp, healthcheck). cmd/dingodocs
 // dispatches to these; the first four match scripts/dingodocs.mjs.
 func Commands() []Command {
 	return []Command{
@@ -43,5 +43,6 @@ func Commands() []Command {
 		{Name: "seed", Summary: "Seed the demo organisation (admin@dingodocs.local)", Run: runSeed},
 		{Name: "seed-testerarmy", Summary: "Seed Tester Army identities into a disposable _e2e database", Run: runSeedTesterArmy},
 		{Name: "mcp", Summary: "Serve MCP over stdio (DINGODOCS_URL + DINGODOCS_API_KEY)", Run: runStdioMCP},
+		{Name: "healthcheck", Summary: "Exit 0 when GET 127.0.0.1:$PORT/api/health (or the given path) is 2xx", Run: runHealthcheck},
 	}
 }

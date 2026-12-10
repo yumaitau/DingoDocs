@@ -4,8 +4,8 @@ import {
   type APIResponse,
   type Page,
 } from "@playwright/test";
-import { approvedE2EBaseURL } from "../../../src/test/e2e-origin";
-import { ipRateLimitCooldownSeconds } from "../../../src/test/e2e-rate-limit";
+import { approvedE2EBaseURL } from "./e2e-origin";
+import { ipRateLimitCooldownSeconds } from "./rate-limit";
 
 export const adminCredentials = {
   email: process.env.E2E_ADMIN_EMAIL ?? "admin@dingodocs.local",

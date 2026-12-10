@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
-import { approvedE2EBaseURL } from "./src/test/e2e-origin";
+import { approvedE2EBaseURL } from "./tests/e2e/support/e2e-origin";
+import { goWebServer } from "./tests/e2e/support/go-server";
 
 const port = process.env.PLAYWRIGHT_PORT ?? "3000";
 const externalBaseURL = approvedE2EBaseURL(process.env.PLAYWRIGHT_BASE_URL);
@@ -20,12 +21,5 @@ export default defineConfig({
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
     { name: "mobile-chrome", use: { ...devices["Pixel 7"] } },
   ],
-  webServer: externalBaseURL
-    ? undefined
-    : {
-        command: `pnpm dev --hostname 127.0.0.1 --port ${port}`,
-        url: `${baseURL}/api/health`,
-        reuseExistingServer: !process.env.CI,
-        timeout: 120_000,
-      },
+  webServer: externalBaseURL ? undefined : goWebServer(port, baseURL),
 });

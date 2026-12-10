@@ -38,8 +38,8 @@ const env = {
   REQUIRE_EMAIL_VERIFICATION: "false",
 };
 
-async function run(args) {
-  const child = spawn(process.execPath, args, { env, stdio: "inherit" });
+async function run(executable, args) {
+  const child = spawn(executable, args, { env, stdio: "inherit" });
   const forward = (signal) => child.kill(signal);
   const interrupt = () => forward("SIGINT");
   const terminate = () => forward("SIGTERM");
@@ -57,16 +57,17 @@ async function run(args) {
   }
 }
 
-await run(["node_modules/drizzle-kit/bin.cjs", "migrate"]);
-await run(["node_modules/tsx/dist/cli.mjs", "src/db/seeds/index.ts"]);
-await run([
-  "node_modules/tsx/dist/cli.mjs",
-  "tests/testerarmy/support/seed.ts",
-]);
+// The Go binary (cmd/dingodocs) is the server, migrator and seeder. Build it
+// (with the SPA embedded) unless --reuse-build says bin/dingodocs is current.
 const args = process.argv.slice(2);
-if (!args.includes("--reuse-build"))
-  await run(["node_modules/next/dist/bin/next", "build"]);
-await run([
+if (!args.includes("--reuse-build")) {
+  await run("sh", ["scripts/build-web.sh"]);
+  await run("go", ["build", "-o", "bin/dingodocs", "./cmd/dingodocs"]);
+}
+await run("bin/dingodocs", ["migrate"]);
+await run("bin/dingodocs", ["seed"]);
+await run("bin/dingodocs", ["seed-testerarmy"]);
+await run(process.execPath, [
   "node_modules/e2e/dist/cli/bin.js",
   "run",
   ...args.filter((arg) => arg !== "--reuse-build"),

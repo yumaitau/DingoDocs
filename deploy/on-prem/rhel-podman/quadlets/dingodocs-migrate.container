@@ -7,7 +7,7 @@ Requires=dingodocs-postgres.service
 ContainerName=dingodocs-migrate
 Image=ghcr.io/yumaitau/dingodocs:1.0.0
 Network=dingodocs.network
-Exec=node dist/migrate.cjs
+Exec=migrate
 Environment=NODE_ENV=production
 Secret=dingodocs_database_url,type=env,target=DATABASE_URL
 Volume=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:/etc/ssl/certs/corp-ca-bundle.pem:ro,z
