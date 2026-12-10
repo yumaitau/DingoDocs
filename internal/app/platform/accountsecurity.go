@@ -1,0 +1,362 @@
+package platform
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"strings"
+	"time"
+
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
+	"dingodocs/internal/email"
+	"dingodocs/internal/events"
+)
+
+// Local copies of the src/server/services/account-security.ts functions the
+// settings/team pages and security actions call. That file is owned by
+// auth-core; only RevokeOrganisationUserSessions is a port
+// (app.AccountSecurity), and it is used when auth-core installed it. The
+// rest are copied here per ARCHITECTURE.md §4 (the integrator dedupes).
+// organisation_members, organisation_invitations, sessions, users and
+// audit_events have no RLS, so these run on the system path like the TS.
+
+// SecurityActor mirrors SecurityActor.
+type SecurityActor struct{ OrganisationID, UserID string }
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func (h *handler) requireActorRole(ctx context.Context, actor SecurityActor) (authz.Role, error) {
+	var role string
+	err := h.d.DB.Q(ctx).QueryRow(ctx, `select role from organisation_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, actor.OrganisationID, actor.UserID).Scan(&role)
+	if db.IsNoRows(err) {
+		return "", apperr.Domain("User is not an active organisation member")
+	}
+	return authz.Role(role), err
+}
+
+// auditDirect mirrors the TS `db.insert(auditEvents).values(...)` calls: a
+// plain insert (no request metadata, no redaction, no SIEM forwarding,
+// unlike recordAudit). Runs on Q(ctx) so it commits with the caller.
+func (h *handler) auditDirect(ctx context.Context, e audit.Event) error {
+	metadata := e.Metadata
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	var prev, next any
+	if e.PreviousValues != nil {
+		prev = rawJSON(e.PreviousValues)
+	}
+	if e.NewValues != nil {
+		next = rawJSON(e.NewValues)
+	}
+	_, err := h.d.DB.Q(ctx).Exec(ctx, `insert into audit_events
+(organisation_id, actor_id, action, target_type, target_id, metadata, previous_values, new_values)
+values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		nullIfEmpty(e.OrganisationID), nullIfEmpty(e.ActorID), e.Action, e.TargetType, nullIfEmpty(e.TargetID),
+		rawJSON(metadata), prev, next)
+	return err
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// RevokeOrganisationUserSessions mirrors revokeOrganisationUserSessions.
+func (h *handler) RevokeOrganisationUserSessions(ctx context.Context, actor SecurityActor, targetUserID string) (int, error) {
+	actorRole, err := h.requireActorRole(ctx, actor)
+	if err != nil {
+		return 0, err
+	}
+	q := h.d.DB.Q(ctx)
+	var memberID, memberRole string
+	err = q.QueryRow(ctx, `select id, role from organisation_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, actor.OrganisationID, targetUserID).Scan(&memberID, &memberRole)
+	if db.IsNoRows(err) {
+		return 0, apperr.Domain("User is not an active organisation member")
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !authz.CanGrantRole(actorRole, authz.Role(memberRole)) {
+		return 0, apperr.Domain("Cannot revoke sessions for a more privileged member")
+	}
+	revokedAt := time.Now()
+	var revoked int
+	if err := q.QueryRow(ctx, `select count(*)::int from sessions
+where user_id = $1 and created_at <= $2 and expires_at > $2`, targetUserID, revokedAt).Scan(&revoked); err != nil {
+		return 0, err
+	}
+	if _, err := q.Exec(ctx, `update organisation_members set sessions_revoked_at = $2 where id = $1`, memberID, revokedAt); err != nil {
+		return 0, err
+	}
+	err = h.auditDirect(ctx, audit.Event{
+		OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+		Action: "authentication.sessions.admin_revoked", TargetType: "user", TargetID: targetUserID,
+		Metadata: map[string]any{"sessionCount": revoked, "scope": "organisation"},
+	})
+	return revoked, err
+}
+
+type orgUser struct {
+	UserID         string `json:"userId"`
+	Name           string `json:"name"`
+	Email          string `json:"email"`
+	Role           string `json:"role"`
+	ActiveSessions int    `json:"activeSessions"`
+}
+
+// ListOrganisationUsers mirrors listOrganisationUsers.
+func (h *handler) ListOrganisationUsers(ctx context.Context, organisationID string) ([]orgUser, error) {
+	q := h.d.DB.Q(ctx)
+	rows, err := q.Query(ctx, `select u.id, u.name, u.email, m.role::text, m.sessions_revoked_at,
+  coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id), '{}')
+from organisation_members m inner join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.deleted_at is null`, organisationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []orgUser{}
+	for rows.Next() {
+		var u orgUser
+		var revokedAt *time.Time
+		var sessions []time.Time
+		if err := rows.Scan(&u.UserID, &u.Name, &u.Email, &u.Role, &revokedAt, &sessions); err != nil {
+			return nil, err
+		}
+		for _, created := range sessions {
+			if !authz.SessionRevokedForMembership(created, revokedAt) {
+				u.ActiveSessions++
+			}
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// CreateSecureInvitation mirrors createSecureInvitation.
+func (h *handler) CreateSecureInvitation(ctx context.Context, actor SecurityActor, emailAddress, role string) (string, error) {
+	actorRole, err := h.requireActorRole(ctx, actor)
+	if err != nil {
+		return "", err
+	}
+	if !authz.CanGrantRole(actorRole, authz.Role(role)) {
+		return "", apperr.Domain("Cannot invite a more privileged role")
+	}
+	addr := strings.ToLower(strings.TrimSpace(emailAddress))
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	expiresAt := time.Now().Add(72 * time.Hour)
+	var id string
+	if err := h.d.DB.Q(ctx).QueryRow(ctx, `insert into organisation_invitations
+(organisation_id, email, role, token_hash, invited_by, expires_at) values ($1, $2, $3, $4, $5, $6) returning id`,
+		actor.OrganisationID, addr, role, hashToken(token), actor.UserID, expiresAt).Scan(&id); err != nil {
+		return "", err
+	}
+	domain := ""
+	if parts := strings.Split(addr, "@"); len(parts) > 1 {
+		domain = parts[1]
+	}
+	if err := h.auditDirect(ctx, audit.Event{
+		OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+		Action: "invitation.created", TargetType: "invitation", TargetID: id,
+		Metadata: map[string]any{"emailDomain": domain, "role": role},
+	}); err != nil {
+		return "", err
+	}
+	base := h.d.Config.AuthURL
+	if base == "" {
+		base = "http://localhost:3000"
+	}
+	if err := h.d.Email.SendAuthentication(ctx, addr, base+"/invite/"+token, email.PurposeInvitation); err != nil {
+		return "", err
+	}
+	h.d.Events.Emit(ctx, events.Event{
+		OrganisationID: actor.OrganisationID, ActorUserID: actor.UserID,
+		EventType: "invitation.sent", Title: "Invitation sent", ActionURL: "/team",
+		Payload: map[string]any{"invitationId": id, "role": role},
+	})
+	return id, nil
+}
+
+type pendingInvitation struct {
+	ID        string  `json:"id"`
+	Email     string  `json:"email"`
+	Role      string  `json:"role"`
+	ExpiresAt db.Time `json:"expiresAt"`
+	// ExpiresAtLabel is formatDateTime(expiresAt, context.timeZone).
+	ExpiresAtLabel string `json:"expiresAtLabel"`
+}
+
+// ListPendingInvitations mirrors listPendingInvitations.
+func (h *handler) ListPendingInvitations(ctx context.Context, organisationID, timeZone string) ([]pendingInvitation, error) {
+	rows, err := h.d.DB.Q(ctx).Query(ctx, `select id, email, role::text, expires_at from organisation_invitations
+where organisation_id = $1 and accepted_at is null and revoked_at is null order by created_at desc`, organisationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []pendingInvitation{}
+	for rows.Next() {
+		var p pendingInvitation
+		if err := rows.Scan(&p.ID, &p.Email, &p.Role, &p.ExpiresAt.Time); err != nil {
+			return nil, err
+		}
+		p.ExpiresAtLabel = FormatDateTime(&p.ExpiresAt.Time, timeZone)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+const invalidInvitation = "Invitation is invalid, expired, or belongs to another user"
+
+// AcceptSecureInvitation mirrors acceptSecureInvitation (one transaction).
+func (h *handler) AcceptSecureInvitation(ctx context.Context, userID, userEmail, token string) (string, error) {
+	var organisationID string
+	err := h.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		now := time.Now()
+		var id, role string
+		var invitedBy *string
+		err := q.QueryRow(ctx, `update organisation_invitations set accepted_at = $1
+where token_hash = $2 and email = $3 and accepted_at is null and revoked_at is null and expires_at > $1
+returning id, organisation_id, role::text, invited_by`,
+			now, hashToken(token), strings.ToLower(strings.TrimSpace(userEmail))).Scan(&id, &organisationID, &role, &invitedBy)
+		if db.IsNoRows(err) {
+			return apperr.Domain(invalidInvitation)
+		}
+		if err != nil {
+			return err
+		}
+		if invitedBy != nil {
+			var inviterRole string
+			err := q.QueryRow(ctx, `select role from organisation_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, organisationID, *invitedBy).Scan(&inviterRole)
+			if db.IsNoRows(err) || (err == nil && !authz.CanGrantRole(authz.Role(inviterRole), authz.Role(role))) {
+				return apperr.Domain(invalidInvitation)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		var deletedAt *time.Time
+		err = q.QueryRow(ctx, `select deleted_at from organisation_members
+where organisation_id = $1 and user_id = $2 limit 1`, organisationID, userID).Scan(&deletedAt)
+		if err == nil && deletedAt == nil {
+			return apperr.Domain("User is already a member of this organisation")
+		}
+		if err != nil && !db.IsNoRows(err) {
+			return err
+		}
+		if _, err := q.Exec(ctx, `insert into organisation_members (organisation_id, user_id, role, invited_by, joined_at)
+values ($1, $2, $3, $4, $5)
+on conflict (organisation_id, user_id) do update set role = $3, joined_at = $5, deleted_at = null`,
+			organisationID, userID, role, invitedBy, now); err != nil {
+			return err
+		}
+		return h.auditDirect(ctx, audit.Event{
+			OrganisationID: organisationID, ActorID: userID,
+			Action: "invitation.accepted", TargetType: "invitation", TargetID: id,
+			Metadata: map[string]any{"role": role},
+		})
+	})
+	if err != nil {
+		return "", err
+	}
+	return organisationID, nil
+}
+
+// RevokeSecureInvitation mirrors revokeSecureInvitation.
+func (h *handler) RevokeSecureInvitation(ctx context.Context, actor SecurityActor, invitationID string) error {
+	var id string
+	err := h.d.DB.Q(ctx).QueryRow(ctx, `update organisation_invitations set revoked_at = now()
+where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null returning id`,
+		invitationID, actor.OrganisationID).Scan(&id)
+	if db.IsNoRows(err) {
+		return apperr.Domain("Active invitation was not found")
+	}
+	if err != nil {
+		return err
+	}
+	return h.auditDirect(ctx, audit.Event{
+		OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+		Action: "invitation.revoked", TargetType: "invitation", TargetID: id,
+	})
+}
+
+// UpdateOrganisationMemberRole mirrors updateOrganisationMemberRole.
+func (h *handler) UpdateOrganisationMemberRole(ctx context.Context, actor SecurityActor, userID, role string) error {
+	actorRole, err := h.requireActorRole(ctx, actor)
+	if err != nil {
+		return err
+	}
+	if userID == actor.UserID {
+		return apperr.Domain("Cannot change your own role")
+	}
+	if !authz.CanGrantRole(actorRole, authz.Role(role)) {
+		return apperr.Domain("Cannot assign a more privileged role")
+	}
+	q := h.d.DB.Q(ctx)
+	var memberID, memberRole string
+	err = q.QueryRow(ctx, `select id, role::text from organisation_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, actor.OrganisationID, userID).Scan(&memberID, &memberRole)
+	if db.IsNoRows(err) {
+		return apperr.Domain("User is not an active organisation member")
+	}
+	if err != nil {
+		return err
+	}
+	if !authz.CanGrantRole(actorRole, authz.Role(memberRole)) {
+		return apperr.Domain("Cannot change a more privileged member")
+	}
+	if memberRole == "organisation_owner" && role != "organisation_owner" {
+		var owners int
+		if err := q.QueryRow(ctx, `select count(*)::int from organisation_members
+where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null`, actor.OrganisationID).Scan(&owners); err != nil {
+			return err
+		}
+		if owners <= 1 {
+			return apperr.Domain("Cannot demote the last organisation owner")
+		}
+	}
+	if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1`, memberID, role); err != nil {
+		return err
+	}
+	return h.auditDirect(ctx, audit.Event{
+		OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+		Action: "organisation.member.role_changed", TargetType: "user", TargetID: userID,
+		Metadata: map[string]any{"from": memberRole, "to": role},
+	})
+}
+
+// RevokeOwnSession mirrors revokeOwnSession.
+func (h *handler) RevokeOwnSession(ctx context.Context, actor SecurityActor, sessionID string) error {
+	var id string
+	err := h.d.DB.Q(ctx).QueryRow(ctx, `delete from sessions where id = $1 and user_id = $2 returning id`, sessionID, actor.UserID).Scan(&id)
+	if db.IsNoRows(err) {
+		return apperr.Domain("Session was not found")
+	}
+	if err != nil {
+		return err
+	}
+	return h.auditDirect(ctx, audit.Event{
+		OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+		Action: "authentication.session.revoked", TargetType: "session", TargetID: id,
+		Metadata: map[string]any{"initiatedBy": "user"},
+	})
+}

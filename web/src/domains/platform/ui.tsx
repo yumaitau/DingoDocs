@@ -1,0 +1,148 @@
+// Small shared pieces for platform pages (local copies; the integrator may
+// promote them). Action helpers wrap the /api/app/platform/* endpoints that
+// replace the Next server actions.
+import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { action, ApiError, formObject } from "@/lib/api";
+
+export const field =
+  "h-10 w-full rounded-md border bg-paper px-3 text-sm outline-none focus:border-[var(--harbour-500)]";
+
+export type ActionState = { secret?: string; message?: string; error?: string };
+
+export function titleCase(value: string) {
+  return value
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+export function severityTone(value: string) {
+  return value === "critical"
+    ? ("danger" as const)
+    : value === "high" || value === "medium"
+      ? ("warning" as const)
+      : value === "low"
+        ? ("info" as const)
+        : ("neutral" as const);
+}
+
+/** Page data loader: throws to the route error boundary like a server component. */
+export function usePageData<T>(key: QueryKey, path: string) {
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => import("@/lib/api").then(({ api }) => api<T>(path)),
+    placeholderData: (previous) => previous,
+  });
+  if (query.isError) throw query.error;
+  return query;
+}
+
+function messageOf(error: unknown) {
+  if (error instanceof ApiError) return error.message;
+  return "The action could not be completed";
+}
+
+/**
+ * A plain server-action form: POST formObject(form) and refresh the page
+ * data. Failures render inline (role="alert").
+ */
+export function useFormAction(path: string, invalidate: QueryKey) {
+  const client = useQueryClient();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setPending(true);
+    setError(null);
+    try {
+      await action(path, formObject(form));
+      form.reset();
+      await client.invalidateQueries({ queryKey: invalidate });
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setPending(false);
+    }
+  }
+  return { onSubmit, pending, error };
+}
+
+/** useActionState replacement: the endpoint returns the state as `data`. */
+export function useStateAction(path: string, invalidate?: QueryKey) {
+  const client = useQueryClient();
+  const [state, setState] = useState<ActionState>({});
+  const [pending, setPending] = useState(false);
+  async function run(body: Record<string, unknown>) {
+    setPending(true);
+    try {
+      const result = await action<ActionState>(path, body);
+      setState(result.data ?? {});
+      if (invalidate) await client.invalidateQueries({ queryKey: invalidate });
+    } catch (err) {
+      setState({ error: messageOf(err) });
+    } finally {
+      setPending(false);
+    }
+  }
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void run(formObject(event.currentTarget));
+  }
+  return { state, pending, onSubmit, run };
+}
+
+export function InlineError({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <p role="alert" className="mt-2 text-sm text-red-700">
+      {message}
+    </p>
+  );
+}
+
+export function Result({ state }: { state: ActionState }) {
+  if (!state.error && !state.message && !state.secret) return null;
+  return (
+    <div
+      role={state.error ? "alert" : "status"}
+      className={`mt-3 rounded-md border p-3 text-sm ${state.error ? "border-red-200 bg-red-50 text-red-800" : "border-amber-200 bg-amber-50 text-slate-800"}`}
+    >
+      <p>{state.error ?? state.message}</p>
+      {state.secret ? (
+        <textarea
+          readOnly
+          aria-label="One-time secret"
+          className="mt-2 w-full rounded border bg-white p-2 font-mono text-xs"
+          rows={3}
+          value={state.secret}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+export function Filter({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-xs font-medium text-slate-600">
+        {label}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+export function PageLoading() {
+  return (
+    <div role="status" aria-live="polite" className="sr-only">
+      Loading
+    </div>
+  );
+}
