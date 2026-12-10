@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,6 +225,17 @@ func TestUUIDV7(t *testing.T) {
 	a, b := uuidV7(), uuidV7()
 	if !isZodUUID(a) || a[14] != '7' || !(a < b) {
 		t.Fatal(a, b)
+	}
+	// A burst far above 4096 ids (the 12-bit sequence) inside the same few
+	// milliseconds must stay strictly increasing: the sequence overflow
+	// carries into the timestamp instead of wrapping.
+	prev := uuidV7()
+	for i := 0; i < 20_000; i++ {
+		next := uuidV7()
+		if next <= prev || next[14] != '7' || !strings.ContainsAny(next[19:20], "89ab") {
+			t.Fatalf("id %d not monotonic or not v7/RFC variant: %s after %s", i, next, prev)
+		}
+		prev = next
 	}
 }
 

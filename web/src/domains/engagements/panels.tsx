@@ -1,7 +1,8 @@
 // Port of src/features/engagements/engagement-panels.tsx (owned by
-// engagements per OWNERSHIP.md). ARCHITECTURE.md §9.2 also lists these as
-// exports of reports/findings/platform workspace.tsx; owners may re-export
-// these components (same props) — see docs/rewrite/parity/engagements.md.
+// engagements per OWNERSHIP.md, as is engagement-panels.ts). The engagement
+// page renders these directly for the Reports, QA and Audit History tabs;
+// ARCHITECTURE.md §9.2 also asked reports/findings/platform to export
+// same-named sections, which the integrator can drop or re-point here.
 import { CircleAlert } from "lucide-react";
 import { Link } from "react-router";
 import { StatusPill } from "@/components/ui/status-pill";

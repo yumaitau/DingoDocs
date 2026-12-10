@@ -7,12 +7,10 @@
 package engagements
 
 import (
-	"crypto/rand"
-	"encoding/binary"
 	"fmt"
 	"regexp"
-	"sync"
-	"time"
+
+	"github.com/google/uuid"
 
 	"dingodocs/internal/app"
 )
@@ -56,32 +54,18 @@ func Register(r app.Router, d *app.Deps) error {
 
 func mustRegexp(pattern string) *regexp.Regexp { return regexp.MustCompile(pattern) }
 
-var v7mu sync.Mutex
-var v7last int64
-var v7seq uint16
-
-// uuidV7 mirrors `uuid`'s v7() (monotonic within a millisecond). The TS
-// actions generated engagement/client ids with uuidv7 so they sort by
-// creation time; keep that.
+// uuidV7 mirrors `uuid`'s v7() (src/server/actions/{clients,engagements,
+// planning}.ts): ids sort by creation time. github.com/google/uuid keeps a
+// process-wide (ms<<12 | seq) counter and, when the clock stalls, goes
+// backwards or more than 4096 ids are minted in one millisecond, carries the
+// overflow into the timestamp, so ids stay strictly monotonic (like the npm
+// package's v7 state handling). ARCHITECTURE.md §3 allows this dependency.
 func uuidV7() string {
-	v7mu.Lock()
-	ms := time.Now().UnixMilli()
-	if ms <= v7last {
-		ms = v7last
-		v7seq++
-	} else {
-		v7last = ms
-		var b [2]byte
-		_, _ = rand.Read(b[:])
-		v7seq = binary.BigEndian.Uint16(b[:]) & 0x0fff >> 1
+	id, err := uuid.NewV7()
+	if err != nil {
+		// Only fails when crypto/rand fails; never fall back to a
+		// non-random id.
+		panic(fmt.Sprintf("uuidv7: %v", err))
 	}
-	seq := v7seq & 0x0fff
-	v7mu.Unlock()
-	var b [16]byte
-	_, _ = rand.Read(b[8:])
-	b[0], b[1], b[2], b[3], b[4], b[5] = byte(ms>>40), byte(ms>>32), byte(ms>>24), byte(ms>>16), byte(ms>>8), byte(ms)
-	b[6] = 0x70 | byte(seq>>8)
-	b[7] = byte(seq)
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	return id.String()
 }

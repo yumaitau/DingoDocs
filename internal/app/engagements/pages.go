@@ -45,6 +45,30 @@ func (h *handlers) registerPages(r appRouter) {
 	g.Get(pagePrefix+"/sla-policies", h.listSLAPoliciesEndpoint)
 }
 
+// appContext is the guard for every page-data endpoint. The pages sat under
+// src/app/(app)/layout.tsx, which redirected client_user and
+// client_administrator to /portal before any page ran, so a client-role
+// session never reached requireOrganisationContext's data. Refusing client
+// roles here (requireInternalOrganisationContext semantics: 403
+// permission_denied) keeps that boundary on the server instead of relying
+// on the SPA GroupGuard redirect.
+func (h *handlers) appContext(w http.ResponseWriter, r *http.Request) (authz.Actor, error) {
+	return h.d.Auth.InternalContext(w, r)
+}
+
+// appPermission is appContext plus requirePermission(p) (pages that called
+// requirePermission inside the (app) layout).
+func (h *handlers) appPermission(w http.ResponseWriter, r *http.Request, p authz.Permission) (authz.Actor, error) {
+	actor, err := h.appContext(w, r)
+	if err != nil {
+		return actor, err
+	}
+	if _, err := h.d.Checker.RequireActorPermission(r.Context(), actor.UserID, actor.OrganisationID, p, ""); err != nil {
+		return actor, err
+	}
+	return actor, nil
+}
+
 func (h *handlers) pageError(w http.ResponseWriter, r *http.Request, err error) {
 	httpx.NoStore(w)
 	httpx.WriteError(w, r, err)
@@ -164,7 +188,7 @@ and deleted_at is null`, actor.OrganisationID, id).Scan(&p.EngagementCount); err
 }
 
 func (h *handlers) pageNewClient(w http.ResponseWriter, r *http.Request) {
-	if _, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, ""); err != nil {
+	if _, err := h.appPermission(w, r, authz.ClientManage); err != nil {
 		h.pageError(w, r, err)
 		return
 	}
@@ -191,7 +215,7 @@ func (h *handlers) listEngagements(ctx context.Context, actor authz.Actor) ([]En
 }
 
 func (h *handlers) pageEngagements(w http.ResponseWriter, r *http.Request) {
-	actor, err := h.d.Auth.OrganisationContext(w, r)
+	actor, err := h.appContext(w, r)
 	if err != nil {
 		h.pageError(w, r, err)
 		return
@@ -266,7 +290,7 @@ func scanIDName(row pgx.Row) (idName, error) {
 }
 
 func (h *handlers) pageNewEngagement(w http.ResponseWriter, r *http.Request) {
-	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementCreate, "")
+	actor, err := h.appPermission(w, r, authz.EngagementCreate)
 	if err != nil {
 		h.pageError(w, r, err)
 		return
@@ -305,7 +329,7 @@ type engagementPage struct {
 
 func (h *handlers) pageEngagement(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	actor, err := h.d.Auth.OrganisationContext(w, r)
+	actor, err := h.appContext(w, r)
 	if err != nil {
 		h.pageError(w, r, err)
 		return
@@ -502,7 +526,7 @@ order by name asc`, org, cur.ID)
 
 func (h *handlers) engagementID(w http.ResponseWriter, r *http.Request) (authz.Actor, string, bool) {
 	id := chi.URLParam(r, "id")
-	actor, err := h.d.Auth.OrganisationContext(w, r)
+	actor, err := h.appContext(w, r)
 	if err != nil {
 		h.pageError(w, r, err)
 		return actor, "", false
@@ -921,7 +945,7 @@ type tasksPage struct {
 }
 
 func (h *handlers) pageTasks(w http.ResponseWriter, r *http.Request) {
-	actor, err := h.d.Auth.OrganisationContext(w, r)
+	actor, err := h.appContext(w, r)
 	if err != nil {
 		h.pageError(w, r, err)
 		return
@@ -968,7 +992,7 @@ func (h *handlers) pageTasks(w http.ResponseWriter, r *http.Request) {
 // listViewsEndpoint mirrors listViews(resource) (a server function called
 // by the tasks and analytics pages).
 func (h *handlers) listViewsEndpoint(w http.ResponseWriter, r *http.Request) {
-	actor, err := h.d.Auth.OrganisationContext(w, r)
+	actor, err := h.appContext(w, r)
 	if err != nil {
 		h.pageError(w, r, err)
 		return
@@ -1000,7 +1024,7 @@ type slaPolicyRow struct {
 
 // listSLAPoliciesEndpoint mirrors listSlaPolicies.
 func (h *handlers) listSLAPoliciesEndpoint(w http.ResponseWriter, r *http.Request) {
-	actor, err := h.d.Auth.OrganisationContext(w, r)
+	actor, err := h.appContext(w, r)
 	if err != nil {
 		h.pageError(w, r, err)
 		return

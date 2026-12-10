@@ -1,13 +1,18 @@
 // Port of src/features/engagements/workspace-sections.tsx (sections owned by
-// engagements) and attack-chain.tsx. Sections owned by other domains are
-// lazily imported from web/src/domains/<owner>/workspace.tsx
-// (ARCHITECTURE.md §9.2).
+// engagements) and attack-chain.tsx. Reports, QA and Audit History render
+// engagements' own port of engagement-panels.tsx (./panels): OWNERSHIP.md
+// assigns both that component and src/server/services/engagement-panels.ts
+// to engagements, and the data endpoints are tested here. Findings and
+// Evidence (findings) and Retesting and Client Portal (portal, whose
+// client-portal.ts actions and services back those forms) are lazily
+// imported from web/src/domains/<owner>/workspace.tsx (ARCHITECTURE.md §9.2).
 import { CheckCircle2, Clock3, Plus } from "lucide-react";
 import { lazy, Suspense, type ComponentType } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { AttackChain } from "./attack-chain";
+import { EngagementAuditSection, EngagementQaSection, EngagementReportsSection } from "./panels";
 import type { EngagementRunbook, LinkOption, RunbookTemplate, Workspace } from "./types";
 import {
   ActionDetails,
@@ -39,17 +44,17 @@ function lazySection(
 
 const FindingsSection = lazySection(() => import("@/domains/findings/workspace"), "FindingsSection");
 const EvidenceSection = lazySection(() => import("@/domains/findings/workspace"), "EvidenceSection");
-const EngagementQaSection = lazySection(() => import("@/domains/findings/workspace"), "EngagementQaSection");
 const RetestingSection = lazySection(() => import("@/domains/portal/workspace"), "RetestingSection");
 const ClientPortalSection = lazySection(() => import("@/domains/portal/workspace"), "ClientPortalSection");
-const EngagementReportsSection = lazySection(() => import("@/domains/reports/workspace"), "EngagementReportsSection");
-const EngagementAuditSection = lazySection(() => import("@/domains/platform/workspace"), "EngagementAuditSection");
 
-const external: Record<string, ComponentType<WorkspaceSectionProps>> = {
+export const external: Record<string, ComponentType<WorkspaceSectionProps>> = {
   Findings: FindingsSection,
   Evidence: EvidenceSection,
   Retesting: RetestingSection,
   "Client Portal": ClientPortalSection,
+};
+
+export const panels: Record<string, ComponentType<WorkspaceSectionProps>> = {
   Reports: EngagementReportsSection,
   QA: EngagementQaSection,
   "Audit History": EngagementAuditSection,
@@ -78,6 +83,8 @@ export function EngagementWorkspaceSection({
   title,
   ...props
 }: WorkspaceSectionProps & { title: string }) {
+  const Panel = panels[title];
+  if (Panel) return <Panel {...props} />;
   const External = external[title];
   if (External)
     return (
