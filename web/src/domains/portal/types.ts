@@ -67,8 +67,6 @@ export type PortalComment = {
   targetId: string;
   body: string;
   parentId: string | null;
-  mentions: string[];
-  authorId: string | null;
   createdAt: string;
   editedAt: string | null;
 };
@@ -82,6 +80,18 @@ export type RemediationUpdate = {
   createdAt: string;
 };
 
+/** Client-safe retest attempt (no snapshots, comparison, notes or assignee). */
+export type PortalRetestAttempt = {
+  id: string;
+  findingId: string;
+  status: string;
+  outcome: string | null;
+  scheduledFor: string | null;
+  requestedAt: string;
+  completedAt: string | null;
+};
+
+/** Internal (workspace) retest attempt. */
 export type RetestAttempt = {
   id: string;
   findingId: string;
@@ -125,7 +135,7 @@ export type PortalEngagementData = {
   }>;
   comments: PortalComment[];
   remediationUpdates: RemediationUpdate[];
-  retestAttempts: RetestAttempt[];
+  retestAttempts: PortalRetestAttempt[];
   retestNotes: RetestNote[];
   analytics: {
     openBySeverity: Record<string, number>;

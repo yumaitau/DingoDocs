@@ -214,7 +214,8 @@ func (h *handlers) revokeOwnSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err == nil {
-		err = h.d.Audit.Record(db.WithoutScope(r.Context()), directInsert, audit.Event{
+		// account-security.ts revokeOwnSession: direct insert, no tenant scope.
+		err = h.svc.insertAudit(db.WithoutScope(r.Context()), audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "authentication.session.revoked",
 			TargetType: "session", TargetID: revoked, Metadata: map[string]any{"initiatedBy": "user"},
 		})
@@ -304,7 +305,7 @@ func (h *handlers) submitRemediation(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		_, evs, err := h.svc.SubmitRemediation(ctx, directInsert, actorOf(a), RemediationInput{FindingID: findingID, Status: status, Owner: owner, Note: note})
+		_, evs, err := h.svc.SubmitRemediation(ctx, actorOf(a), RemediationInput{FindingID: findingID, Status: status, Owner: owner, Note: note})
 		return evs, err
 	})
 }
@@ -320,7 +321,7 @@ func (h *handlers) requestRetest(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		_, evs, err := h.svc.RequestRetest(ctx, directInsert, actorOf(a), findingID, note)
+		_, evs, err := h.svc.RequestRetest(ctx, actorOf(a), findingID, note)
 		return evs, err
 	})
 }
@@ -343,7 +344,7 @@ func (h *handlers) approveReport(w http.ResponseWriter, r *http.Request) {
 		if _, err := checkText("revision", revision, 1, 100); err != nil {
 			return nil, err
 		}
-		_, err = h.svc.ApproveReport(ctx, directInsert, actorOf(a), reportID, ApproveExpected{EngagementID: engagementID, VersionID: versionID, Revision: revision})
+		_, err = h.svc.ApproveReport(ctx, actorOf(a), reportID, ApproveExpected{EngagementID: engagementID, VersionID: versionID, Revision: revision})
 		return nil, err
 	})
 }
@@ -448,13 +449,14 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, serverActionBodyLimit)
-	if err := r.ParseMultipartForm(serverActionBodyLimit); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			httpx.WriteActionError(w, r, apperr.PayloadTooLarge(serverActionBodyLimit), actionFallback)
-			return
-		}
-		httpx.WriteActionError(w, r, apperr.Validation(apperr.Issue{Code: "custom", Path: []any{"file"}, Message: "Input not instance of File"}), actionFallback)
+	// The body must be read to reach the bound findingId; only the size
+	// limit fails here (Next rejected oversized action bodies up front). A
+	// malformed body is reported as a missing file AFTER the grant/finding
+	// checks, in the order uploadRemediationEvidenceAction validated.
+	parseErr := r.ParseMultipartForm(serverActionBodyLimit)
+	var tooLarge *http.MaxBytesError
+	if errors.As(parseErr, &tooLarge) {
+		httpx.WriteActionError(w, r, apperr.PayloadTooLarge(serverActionBodyLimit), actionFallback)
 		return
 	}
 	findingID, err := requireUUIDValue("findingId", r.FormValue("findingId"))
@@ -462,12 +464,6 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		httpx.WriteActionError(w, r, apperr.Validation(apperr.Issue{Code: "custom", Path: []any{"file"}, Message: "Input not instance of File"}), actionFallback)
-		return
-	}
-	defer file.Close()
 	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 		return h.requirePortalFinding(ctx, a, engagementID, findingID)
 	})
@@ -475,6 +471,17 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}
+	notFile := apperr.Validation(apperr.Issue{Code: "custom", Path: []any{}, Message: "Input not instance of File"})
+	if parseErr != nil {
+		httpx.WriteActionError(w, r, notFile, actionFallback)
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		httpx.WriteActionError(w, r, notFile, actionFallback)
+		return
+	}
+	defer file.Close()
 	evidence := h.d.Services.Evidence()
 	if evidence == nil {
 		// TODO(findings): the Evidence port is not implemented yet.
@@ -649,27 +656,49 @@ func (h *handlers) attachRetestEvidence(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *handlers) completeRetest(w http.ResponseWriter, r *http.Request) {
-	h.internalRetestAction(w, r, func(ctx context.Context, a authz.Actor, f form) ([]events.Event, error) {
-		attemptID, err := f.uuid("attemptId")
-		if err != nil {
-			return nil, err
-		}
-		outcome, err := f.enum("outcome", RetestOutcomes)
-		if err != nil {
-			return nil, err
-		}
-		notes, err := f.optionalText("notes", 5_000)
-		if err != nil {
-			return nil, err
-		}
-		summary, err := f.text("comparison", 5_000)
-		if err != nil {
-			return nil, err
-		}
-		_, evs, err := h.svc.CompleteRetest(ctx, a, CompleteInput{AttemptID: attemptID, Outcome: outcome, Notes: notes,
-			Comparison: map[string]any{"summary": summary}})
-		return evs, err
-	})
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	if _, err := f.uuid("engagementId"); err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	a, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	attemptID, err := f.uuid("attemptId")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	outcome, err := f.enum("outcome", RetestOutcomes)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	notes, err := f.optionalText("notes", 5_000)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	summary, err := f.text("comparison", 5_000)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	// Completion commits (and its event is emitted) before the report
+	// revision runs, exactly like completeRetest; a revision failure is
+	// reported but does not undo the completion.
+	if _, _, err := h.svc.CompleteRetestFlow(r.Context(), a, CompleteInput{AttemptID: attemptID, Outcome: outcome, Notes: notes,
+		Comparison: map[string]any{"summary": summary}}); err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	writeOK(w, nil)
 }
 
 // adminAction: grant/revoke/visibility actions guarded by requirePermission.
@@ -944,7 +973,10 @@ func (h *handlers) previewReport(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+	// Content-Security-Policy is NOT set here: the route handler's own CSP
+	// lost to next.config.ts headers() in TS, so the browser received
+	// httpx.CSPReportPreview (with frame-ancestors 'none'), which the global
+	// SecurityHeaders middleware already set for this path.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(body)
 }

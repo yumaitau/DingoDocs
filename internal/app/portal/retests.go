@@ -18,11 +18,6 @@ import (
 	"dingodocs/internal/events"
 )
 
-// directInsert: the TS service inserted audit rows with db.insert(auditEvents)
-// (no ip/user agent/request id), so the Go port records them without request
-// metadata to keep the stored columns identical.
-var directInsert = audit.RequestMeta{}
-
 // findingTransitions is a copy of src/features/findings/workflow.ts (owned
 // by findings). TODO(findings): dedupe at integration.
 var findingTransitions = map[string][]string{
@@ -252,14 +247,16 @@ type CompleteInput struct {
 	Comparison map[string]any
 }
 
-// CompleteRetest mirrors completeRetest. The report revision (when a
-// published report exists and the actor may publish) goes through the
-// Reports port; events are returned for emission after commit.
-func (s *Service) CompleteRetest(ctx context.Context, a authz.Actor, in CompleteInput) (InternalRetest, []events.Event, error) {
+// CompleteRetest is the first half of completeRetest: the completion
+// transaction (attempt, finding version, transitions, audit row). The caller
+// must commit it, emit the returned retest.completed event, and only then
+// call ReviseReportAfterRetest in a NEW tenant scope: in TS the completion
+// stayed committed even when createReportRevision failed afterwards.
+func (s *Service) CompleteRetest(ctx context.Context, a authz.Actor, in CompleteInput) (RetestFinding, []events.Event, error) {
 	pa := actorOf(a)
 	current, err := s.requireInternalRetest(ctx, pa, in.AttemptID)
 	if err != nil {
-		return InternalRetest{}, nil, err
+		return RetestFinding{}, nil, err
 	}
 	next := "retested"
 	switch in.Outcome {
@@ -320,7 +317,7 @@ values ($1, $2, $3, $4, $5, $6, $7)`, pa.OrganisationID, f.ID, from, to, pa.User
 			}
 			from = to
 		}
-		return s.D.Audit.Record(ctx, directInsert, audit.Event{
+		return s.insertAudit(ctx, audit.Event{
 			OrganisationID: pa.OrganisationID, ActorID: pa.UserID, Action: "retest.completed",
 			TargetType: "retest_attempt", TargetID: in.AttemptID,
 			Metadata: map[string]any{"findingId": f.ID, "originalFindingVersion": locked.attempt.OriginalFindingVersion,
@@ -328,45 +325,83 @@ values ($1, $2, $3, $4, $5, $6, $7)`, pa.OrganisationID, f.ID, from, to, pa.User
 		})
 	})
 	if err != nil {
-		return InternalRetest{}, nil, err
+		return RetestFinding{}, nil, err
 	}
 	f := current.Finding
-	evs := []events.Event{events.WithClientAudience(events.Event{
+	return f, []events.Event{events.WithClientAudience(events.Event{
 		OrganisationID: pa.OrganisationID, ActorUserID: pa.UserID, EventType: "retest.completed",
 		Title: "Retest completed for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings",
 		EngagementID: f.EngagementID,
 		Payload:      map[string]any{"attemptId": in.AttemptID, "findingId": f.ID, "identifier": f.Identifier, "outcome": in.Outcome},
-	})}
+	})}, nil
+}
 
+// ReviseReportAfterRetest is the second half of completeRetest, run after
+// the completion committed and its event was emitted: when the engagement
+// has a published report and the actor holds report:publish, create a
+// report revision (reports' createReportRevision via the Reports port) and
+// link it to the attempt. A PermissionDeniedError is swallowed (no
+// revision); any other error is returned, but the completion stays
+// committed. Returns requireInternalRetest(attemptId).
+func (s *Service) ReviseReportAfterRetest(ctx context.Context, a authz.Actor, attemptID, engagementID string) (InternalRetest, error) {
+	pa := actorOf(a)
 	var publishedID string
-	err = s.q(ctx).QueryRow(ctx, `select id from reports where organisation_id = $1 and engagement_id = $2 and status = 'published'
-order by updated_at desc limit 1`, pa.OrganisationID, f.EngagementID).Scan(&publishedID)
+	err := s.q(ctx).QueryRow(ctx, `select id from reports where organisation_id = $1 and engagement_id = $2 and status = 'published'
+order by updated_at desc limit 1`, pa.OrganisationID, engagementID).Scan(&publishedID)
 	if err != nil && !db.IsNoRows(err) {
-		return InternalRetest{}, nil, err
+		return InternalRetest{}, err
 	}
 	if publishedID != "" {
-		_, permErr := s.D.Checker.RequireActorPermission(ctx, pa.UserID, pa.OrganisationID, authz.ReportPublish, f.EngagementID)
+		_, permErr := s.D.Checker.RequireActorPermission(ctx, pa.UserID, pa.OrganisationID, authz.ReportPublish, engagementID)
 		var ae *apperr.Error
 		switch {
 		case permErr == nil:
 			reports := s.D.Services.Reports()
 			if reports == nil {
-				return InternalRetest{}, nil, apperr.Domain("Report service is not available")
+				return InternalRetest{}, apperr.Domain("Report service is not available")
 			}
 			revisionID, err := reports.CreateRevision(ctx, a, publishedID)
 			if err != nil {
-				return InternalRetest{}, nil, err
+				var pe *apperr.Error
+				if errors.As(err, &pe) && pe.Code == "permission_denied" {
+					break
+				}
+				return InternalRetest{}, err
 			}
-			if _, err := s.q(ctx).Exec(ctx, `update retest_attempts set updated_report_version_id = $1 where id = $2`, revisionID, in.AttemptID); err != nil {
-				return InternalRetest{}, nil, err
+			if _, err := s.q(ctx).Exec(ctx, `update retest_attempts set updated_report_version_id = $1 where id = $2`, revisionID, attemptID); err != nil {
+				return InternalRetest{}, err
 			}
 		case errors.As(permErr, &ae) && ae.Code == "permission_denied":
 			// Not allowed to publish: keep the completed retest without a revision.
 		default:
-			return InternalRetest{}, nil, permErr
+			return InternalRetest{}, permErr
 		}
 	}
-	result, err := s.requireInternalRetest(ctx, pa, in.AttemptID)
+	return s.requireInternalRetest(ctx, pa, attemptID)
+}
+
+// CompleteRetestFlow runs both halves of completeRetest with TS's commit
+// boundaries: completion in its own tenant transaction, event emission,
+// then the revision in a second tenant transaction. Used by the HTTP
+// handler and the DB tests.
+func (s *Service) CompleteRetestFlow(ctx context.Context, a authz.Actor, in CompleteInput) (InternalRetest, []events.Event, error) {
+	var finding RetestFinding
+	var evs []events.Event
+	err := s.D.Auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
+		var err error
+		finding, evs, err = s.CompleteRetest(ctx, a, in)
+		return err
+	})
+	if err != nil {
+		return InternalRetest{}, nil, err
+	}
+	emitAll(ctx, s.D, evs)
+	var result InternalRetest
+	err = s.D.Auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
+		var err error
+		result, err = s.ReviseReportAfterRetest(ctx, a, in.AttemptID, finding.EngagementID)
+		return err
+	})
 	return result, evs, err
 }
 
@@ -667,7 +702,7 @@ values ($1, $2, $3, $4) on conflict (engagement_id, contact_id) do update set ac
 	if err != nil {
 		return g, err
 	}
-	return g, s.D.Audit.Record(ctx, directInsert, audit.Event{
+	return g, s.insertAudit(ctx, audit.Event{
 		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.access_granted",
 		TargetType: "engagement", TargetID: engagementID,
 		Metadata: map[string]any{"contactId": contactID, "accessLevel": accessLevel},
@@ -684,7 +719,7 @@ returning `+grantColumns, grantID, engagementID, a.OrganisationID))
 	if err != nil {
 		return g, err
 	}
-	return g, s.D.Audit.Record(ctx, directInsert, audit.Event{
+	return g, s.insertAudit(ctx, audit.Event{
 		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.access_revoked",
 		TargetType: "engagement", TargetID: g.EngagementID,
 		Metadata: map[string]any{"contactId": g.ContactID},
@@ -709,7 +744,7 @@ and deleted_at is null limit 1`, findingID, a.OrganisationID, engagementID).Scan
 	if visible {
 		action = "portal.finding_shared"
 	}
-	return s.D.Audit.Record(ctx, directInsert, audit.Event{
+	return s.insertAudit(ctx, audit.Event{
 		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "finding", TargetID: findingID,
 		Metadata: map[string]any{"engagementId": engagementID},
 	})
@@ -734,7 +769,7 @@ where rv.id = $1 and rv.organisation_id = $2 and r.engagement_id = $3 limit 1`, 
 	if visible {
 		action = "portal.report_shared"
 	}
-	return s.D.Audit.Record(ctx, directInsert, audit.Event{
+	return s.insertAudit(ctx, audit.Event{
 		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "report_version", TargetID: versionID,
 		Metadata: map[string]any{"engagementId": engagementID},
 	})

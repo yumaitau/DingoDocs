@@ -20,10 +20,13 @@ import (
 )
 
 type httpFixture struct {
-	ids    map[string]string
-	d      *app.Deps
-	h      http.Handler
-	cookie map[string]string // role -> Cookie header
+	ids      map[string]string
+	d        *app.Deps
+	h        http.Handler
+	cookie   map[string]string // role -> Cookie header
+	fx       *portal.Fixture
+	evidence *portal.FakeEvidence
+	secret   string
 }
 
 func setupHTTP(t *testing.T) *httpFixture {
@@ -39,23 +42,32 @@ func setupHTTP(t *testing.T) *httpFixture {
 	deps := server.NewDeps(context.Background(), cfg, f.DB())
 	deps.Events = f.Recorder
 	f.UseDeps(deps)
+	evidence := &portal.FakeEvidence{D: deps}
 	h, err := server.New(deps, []server.Domain{
 		{Name: "reportsstub", Register: func(_ app.Router, d *app.Deps) error { d.Services.SetReports(portal.FakeReports(d)); return nil }},
+		{Name: "evidencestub", Register: func(_ app.Router, d *app.Deps) error { d.Services.SetEvidence(evidence); return nil }},
 		{Name: "portal", Register: portal.Register},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hf := &httpFixture{ids: f.IDs, d: deps, h: h, cookie: map[string]string{}}
+	hf := &httpFixture{ids: f.IDs, d: deps, h: h, cookie: map[string]string{}, fx: f, evidence: evidence, secret: cfg.AuthSecret}
 	for role, user := range map[string]string{"client": f.IDs["clientUser"], "tester": f.IDs["tester"]} {
-		s, err := deps.Sessions.Create(context.Background(), user, "127.0.0.1", "go-test", false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		hf.cookie[role] = deps.Sessions.Names.SessionToken + "=" + session.SignCookieValue(s.Token, cfg.AuthSecret) +
-			"; dingodocs_active_organisation=" + f.IDs["orgA"]
+		hf.signIn(t, role, user)
 	}
 	return hf
+}
+
+// signIn creates a session for user and stores its cookie under role.
+func (hf *httpFixture) signIn(t *testing.T, role, user string) string {
+	t.Helper()
+	s, err := hf.d.Sessions.Create(context.Background(), user, "127.0.0.1", "go-test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hf.cookie[role] = hf.d.Sessions.Names.SessionToken + "=" + session.SignCookieValue(s.Token, hf.secret) +
+		"; dingodocs_active_organisation=" + hf.ids["orgA"]
+	return s.ID
 }
 
 func (hf *httpFixture) do(role, method, path, body string, action bool) *httptest.ResponseRecorder {
@@ -134,7 +146,7 @@ func TestPortalHTTP(t *testing.T) {
 
 	t.Run("report preview and export", func(t *testing.T) {
 		rec := hf.do("client", "GET", "/api/portal/reports/"+ids["reportPublishedVersion"]+"/preview", "", false)
-		if rec.Code != 200 || rec.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" ||
+		if rec.Code != 200 || rec.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; sandbox" ||
 			rec.Header().Get("Content-Type") != "text/html; charset=utf-8" {
 			t.Fatal(rec.Code, rec.Header())
 		}

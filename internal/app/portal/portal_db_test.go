@@ -38,6 +38,9 @@ type fixture struct {
 	ids      map[string]string
 	client   authz.Actor
 	tester   authz.Actor
+	// users created by individual tests; deleted after the audit purge
+	// (audit_events is append-only and references actor ids).
+	users []string
 }
 
 func newID() string {
@@ -224,7 +227,7 @@ func (f *fixture) cleanup() {
 	}
 	_, err = f.d.DB.System().Exec(ctx, `delete from organisations where id = any($1::uuid[])`, orgs)
 	must(err)
-	_, err = f.d.DB.System().Exec(ctx, `delete from users where id = any($1::uuid[])`, []string{f.ids["clientUser"], f.ids["tester"], f.ids["outsider"]})
+	_, err = f.d.DB.System().Exec(ctx, `delete from users where id = any($1::uuid[])`, append([]string{f.ids["clientUser"], f.ids["tester"], f.ids["outsider"]}, f.users...))
 	must(err)
 }
 
@@ -341,7 +344,7 @@ func TestPortalLifecycle(t *testing.T) {
 			}
 		}
 		err := f.in(f.client, func(ctx context.Context) error {
-			_, _, err := f.svc.SubmitRemediation(ctx, audit.RequestMeta{}, actorOf(f.client), RemediationInput{FindingID: ids["findingHidden"], Status: "in_progress"})
+			_, _, err := f.svc.SubmitRemediation(ctx, actorOf(f.client), RemediationInput{FindingID: ids["findingHidden"], Status: "in_progress"})
 			return err
 		})
 		requireName(t, err, "PortalNotFoundError")
@@ -385,15 +388,15 @@ values ($1, $2, 'Client key must not bypass portal policy', 'personal', $3, $4, 
 				return err
 			},
 			func(ctx context.Context) error {
-				_, _, err := f.svc.SubmitRemediation(ctx, audit.RequestMeta{}, ca, RemediationInput{FindingID: ids["findingVisible"], Status: "risk_accepted"})
+				_, _, err := f.svc.SubmitRemediation(ctx, ca, RemediationInput{FindingID: ids["findingVisible"], Status: "risk_accepted"})
 				return err
 			},
 			func(ctx context.Context) error {
-				_, _, err := f.svc.RequestRetest(ctx, audit.RequestMeta{}, ca, ids["findingVisible"], "")
+				_, _, err := f.svc.RequestRetest(ctx, ca, ids["findingVisible"], "")
 				return err
 			},
 			func(ctx context.Context) error {
-				_, err := f.svc.ApproveReport(ctx, audit.RequestMeta{}, ca, ids["reportReview"], ApproveExpected{EngagementID: ids["engagementA"], VersionID: ids["reportReviewVersion"], Revision: "initial"})
+				_, err := f.svc.ApproveReport(ctx, ca, ids["reportReview"], ApproveExpected{EngagementID: ids["engagementA"], VersionID: ids["reportReviewVersion"], Revision: "initial"})
 				return err
 			},
 		}
@@ -454,10 +457,16 @@ values ($1, $2, 'Client key must not bypass portal policy', 'personal', $3, $4, 
 			} else if len(evs) != 1 || evs[0].EventType != "comment.created" || evs[0].Title != "Comment on F-001" {
 				t.Fatalf("events = %+v", evs)
 			}
-			if _, _, err := f.svc.SubmitRemediation(ctx, audit.RequestMeta{}, ca, RemediationInput{FindingID: ids["findingVisible"], Status: "partially_remediated", Owner: "Security Engineering", Note: "Primary endpoint fixed; legacy endpoint remains."}); err != nil {
-				return err
-			}
-			_, evs, err := f.svc.SubmitRemediation(ctx, audit.RequestMeta{}, ca, RemediationInput{FindingID: ids["findingVisible"], Status: "remediated", Owner: "Security Engineering", Note: "Legacy endpoint removed."})
+			_, _, err := f.svc.SubmitRemediation(ctx, ca, RemediationInput{FindingID: ids["findingVisible"], Status: "partially_remediated", Owner: "Security Engineering", Note: "Primary endpoint fixed; legacy endpoint remains."})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Separate request/transaction, as in TS: created_at = now() is the
+		// transaction timestamp, so two updates in one tx would tie.
+		err = f.in(f.client, func(ctx context.Context) error {
+			_, evs, err := f.svc.SubmitRemediation(ctx, ca, RemediationInput{FindingID: ids["findingVisible"], Status: "remediated", Owner: "Security Engineering", Note: "Legacy endpoint removed."})
 			if err == nil && (len(evs) != 1 || evs[0].EventType != "remediation.submitted") {
 				t.Fatalf("events = %+v", evs)
 			}
@@ -468,7 +477,7 @@ values ($1, $2, 'Client key must not bypass portal policy', 'personal', $3, $4, 
 		}
 		var attempt RetestAttempt
 		if err := f.in(f.client, func(ctx context.Context) (err error) {
-			attempt, _, err = f.svc.RequestRetest(ctx, audit.RequestMeta{}, ca, ids["findingVisible"], "Please verify both endpoints.")
+			attempt, _, err = f.svc.RequestRetest(ctx, ca, ids["findingVisible"], "Please verify both endpoints.")
 			return
 		}); err != nil {
 			t.Fatal(err)
@@ -488,7 +497,7 @@ values ($1, $2, 'Client key must not bypass portal policy', 'personal', $3, $4, 
 			{EngagementID: ids["engagementA"], VersionID: ids["reportReviewVersion"], Revision: newID()},
 		} {
 			err := f.in(f.client, func(ctx context.Context) error {
-				_, err := f.svc.ApproveReport(ctx, audit.RequestMeta{}, ca, ids["reportReview"], stale)
+				_, err := f.svc.ApproveReport(ctx, ca, ids["reportReview"], stale)
 				return err
 			})
 			if err == nil || !strings.Contains(err.Error(), "Report changed") {
@@ -497,7 +506,7 @@ values ($1, $2, 'Client key must not bypass portal policy', 'personal', $3, $4, 
 		}
 		var approved ApprovedVersion
 		if err := f.in(f.client, func(ctx context.Context) (err error) {
-			approved, err = f.svc.ApproveReport(ctx, audit.RequestMeta{}, ca, ids["reportReview"], ApproveExpected{EngagementID: ids["engagementA"], VersionID: ids["reportReviewVersion"], Revision: "initial"})
+			approved, err = f.svc.ApproveReport(ctx, ca, ids["reportReview"], ApproveExpected{EngagementID: ids["engagementA"], VersionID: ids["reportReviewVersion"], Revision: "initial"})
 			return
 		}); err != nil {
 			t.Fatal(err)
@@ -536,13 +545,13 @@ values ($1, $2, 'Client key must not bypass portal policy', 'personal', $3, $4, 
 		if err != nil {
 			t.Fatal(err)
 		}
-		var completed InternalRetest
-		if err := f.in(f.tester, func(ctx context.Context) (err error) {
-			completed, _, err = f.svc.CompleteRetest(ctx, f.tester, CompleteInput{AttemptID: attemptID, Outcome: "partially_remediated",
-				Notes: "The legacy path is fixed; one alternate path remains.", Comparison: map[string]any{"original": "Both paths vulnerable", "current": "One alternate path remains"}})
-			return
-		}); err != nil {
+		completed, evs, err := f.svc.CompleteRetestFlow(f.ctx, f.tester, CompleteInput{AttemptID: attemptID, Outcome: "partially_remediated",
+			Notes: "The legacy path is fixed; one alternate path remains.", Comparison: map[string]any{"original": "Both paths vulnerable", "current": "One alternate path remains"}})
+		if err != nil {
 			t.Fatal(err)
+		}
+		if len(evs) != 1 || evs[0].EventType != "retest.completed" {
+			t.Fatalf("events = %+v", evs)
 		}
 		if completed.Attempt.Status != "completed" || completed.Attempt.Outcome == nil || *completed.Attempt.Outcome != "partially_remediated" || completed.Attempt.OriginalFindingVersion != 1 {
 			t.Fatalf("attempt = %+v", completed.Attempt)
@@ -586,10 +595,7 @@ values ($1, $2, 'Client key must not bypass portal policy', 'personal', $3, $4, 
 			t.Skip("depends on previous case")
 		}
 		ta := actorOf(f.tester)
-		err := f.in(f.tester, func(ctx context.Context) error {
-			_, _, err := f.svc.CompleteRetest(ctx, f.tester, CompleteInput{AttemptID: attemptID, Outcome: "fixed"})
-			return err
-		})
+		_, _, err := f.svc.CompleteRetestFlow(f.ctx, f.tester, CompleteInput{AttemptID: attemptID, Outcome: "fixed"})
 		requireName(t, err, "WorkspaceTransitionError")
 		err = f.in(f.tester, func(ctx context.Context) error {
 			_, _, err := f.svc.ScheduleRetest(ctx, ta, ScheduleInput{AttemptID: attemptID, AssignedTo: ids["tester"], ScheduledFor: time.Now()})
@@ -602,10 +608,7 @@ values ($1, $2, 'Client key must not bypass portal policy', 'personal', $3, $4, 
 values ($1, $2, $3, 'F-CLOSED', 'Closed finding', 'closed', 'low', true, now())`, closedID, ids["orgA"], ids["engagementA"])
 		var closedAttempt string
 		_ = f.d.DB.System().QueryRow(f.ctx, `insert into retest_attempts (organisation_id, finding_id, requested_by) values ($1, $2, $3) returning id`, ids["orgA"], closedID, ids["clientUser"]).Scan(&closedAttempt)
-		err = f.in(f.tester, func(ctx context.Context) error {
-			_, _, err := f.svc.CompleteRetest(ctx, f.tester, CompleteInput{AttemptID: closedAttempt, Outcome: "not_remediated"})
-			return err
-		})
+		_, _, err = f.svc.CompleteRetestFlow(f.ctx, f.tester, CompleteInput{AttemptID: closedAttempt, Outcome: "not_remediated"})
 		if err == nil || !strings.Contains(err.Error(), "closed finding") {
 			t.Fatalf("closed err = %v", err)
 		}
@@ -634,10 +637,7 @@ values ($1, $2, $3, 'F-RACE', 'Raced retest finding', 'ready_for_retest', 'mediu
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				errs[i] = f.in(f.tester, func(ctx context.Context) error {
-					_, _, err := f.svc.CompleteRetest(ctx, f.tester, CompleteInput{AttemptID: raceAttempt, Outcome: "fixed"})
-					return err
-				})
+				_, _, errs[i] = f.svc.CompleteRetestFlow(f.ctx, f.tester, CompleteInput{AttemptID: raceAttempt, Outcome: "fixed"})
 			}(i)
 		}
 		wg.Wait()
@@ -687,11 +687,8 @@ values ($1, $2, $3, 'F-RACE', 'Raced retest finding', 'ready_for_retest', 'mediu
 values ($1, $2, $3, $4, $5, $6, 'medium', true, now())`, findingID, ids["orgA"], ids["engagementA"], "F-"+strings.ToUpper(tc.from), "Retest from "+tc.from, tc.from)
 			var attempt string
 			_ = f.d.DB.System().QueryRow(f.ctx, `insert into retest_attempts (organisation_id, finding_id, requested_by) values ($1, $2, $3) returning id`, ids["orgA"], findingID, ids["clientUser"]).Scan(&attempt)
-			var completed InternalRetest
-			if err := f.in(f.tester, func(ctx context.Context) (err error) {
-				completed, _, err = f.svc.CompleteRetest(ctx, f.tester, CompleteInput{AttemptID: attempt, Outcome: tc.outcome})
-				return
-			}); err != nil {
+			completed, _, err := f.svc.CompleteRetestFlow(f.ctx, f.tester, CompleteInput{AttemptID: attempt, Outcome: tc.outcome})
+			if err != nil {
 				t.Fatal(err)
 			}
 			if completed.Attempt.Status != "completed" || *completed.Attempt.Outcome != tc.outcome || completed.Finding.Status != tc.to || completed.Finding.Version != 2 {
@@ -722,7 +719,7 @@ values ($1, $2, $3, $4, $5, $6, 'medium', true, now())`, findingID, ids["orgA"],
 		})
 		requireName(t, err, "EngagementReadOnlyError")
 		err = f.in(f.client, func(ctx context.Context) error {
-			_, _, err := f.svc.SubmitRemediation(ctx, audit.RequestMeta{}, ca, RemediationInput{FindingID: ids["findingVisible"], Status: "in_progress"})
+			_, _, err := f.svc.SubmitRemediation(ctx, ca, RemediationInput{FindingID: ids["findingVisible"], Status: "in_progress"})
 			return err
 		})
 		requireName(t, err, "EngagementReadOnlyError")
@@ -742,6 +739,431 @@ values ($1, $2, $3, $4, $5, $6, 'medium', true, now())`, findingID, ids["orgA"],
 		if !slices.Contains(visible, ids["evidenceVisible"]) || !slices.Contains(visible, own) ||
 			slices.Contains(visible, named) || slices.Contains(visible, pending) || slices.Contains(visible, infected) {
 			t.Fatalf("visible = %v", visible)
+		}
+	})
+}
+
+// failingReports fails CreateRevision (stand-in for any reports error).
+type failingReports struct{ err error }
+
+func (f failingReports) CreateRevision(context.Context, authz.Actor, string) (string, error) {
+	return "", f.err
+}
+
+func (failingReports) RenderClientVersion(context.Context, string, []byte, string) ([]byte, string, error) {
+	return nil, "", errors.New("unused")
+}
+
+// swapReports replaces the Reports port for one test (the registry
+// refuses a second Set, so swap the whole Services value).
+func (f *fixture) swapReports(t *testing.T, r app.Reports) {
+	t.Helper()
+	old := f.d.Services
+	f.d.Services = &app.Services{}
+	if r != nil {
+		f.d.Services.SetReports(r)
+	}
+	t.Cleanup(func() { f.d.Services = old })
+}
+
+func (f *fixture) newRetest(identifier, status string) (findingID, attemptID string) {
+	f.t.Helper()
+	findingID = newID()
+	f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, technical_detail, proof_of_concept,
+reproduction_steps, source_provenance, author_id, reviewer_id, client_visible, published_at)
+values ($1, $2, $3, $4, 'Snapshot finding', $5, 'high', 'INTERNAL-TECH-DETAIL', 'INTERNAL-POC', 'INTERNAL-REPRO',
+'{"jiraKey":"SEC-INTERNAL"}'::jsonb, $6, $6, true, now())`,
+		findingID, f.ids["orgA"], f.ids["engagementA"], identifier, status, f.ids["tester"])
+	if err := f.d.DB.System().QueryRow(f.ctx, `insert into retest_attempts (organisation_id, finding_id, requested_by) values ($1, $2, $3) returning id`,
+		f.ids["orgA"], findingID, f.ids["clientUser"]).Scan(&attemptID); err != nil {
+		f.t.Fatal(err)
+	}
+	return findingID, attemptID
+}
+
+func TestPortalPageDataIsClientSafe(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	ca := actorOf(f.client)
+	// A client retest request stores the full finding (technical detail,
+	// provenance, author/reviewer ids) in original_snapshot; the tester then
+	// adds internal notes, a comparison, an assignee and an internal note.
+	f.exec(`update findings set proof_of_concept = 'INTERNAL-POC', reproduction_steps = 'INTERNAL-REPRO',
+source_provenance = '{"jiraKey":"SEC-INTERNAL"}'::jsonb, reviewer_id = $2 where id = $1`, ids["findingVisible"], ids["tester"])
+	var attempt RetestAttempt
+	if err := f.in(f.client, func(ctx context.Context) (err error) {
+		attempt, _, err = f.svc.RequestRetest(ctx, ca, ids["findingVisible"], "please")
+		return
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(attempt.OriginalSnapshot), "Internal exploit detail") {
+		t.Fatal("fixture: the stored snapshot should carry the technical detail")
+	}
+	if err := f.in(f.tester, func(ctx context.Context) error {
+		_, _, err := f.svc.ScheduleRetest(ctx, actorOf(f.tester), ScheduleInput{AttemptID: attempt.ID, AssignedTo: ids["tester"], ScheduledFor: time.Now().Add(time.Hour)})
+		if err != nil {
+			return err
+		}
+		if _, err := f.svc.AddRetestNote(ctx, actorOf(f.tester), attempt.ID, "INTERNAL-RETEST-NOTE", "internal"); err != nil {
+			return err
+		}
+		_, err = f.svc.AddRetestNote(ctx, actorOf(f.tester), attempt.ID, "Shared retest note", "client")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`update retest_attempts set notes = 'INTERNAL-COMPLETION-NOTES', comparison = '{"summary":"INTERNAL-COMPARISON"}'::jsonb where id = $1`, attempt.ID)
+	// A client-visible comment that mentions an internal member.
+	f.exec(`insert into comments (organisation_id, target_type, target_id, body, visibility, author_id, mentions) values
+($1, 'finding', $2, 'Ping @tester', 'client', $3, $4)`, ids["orgA"], ids["findingVisible"], ids["tester"], []string{ids["tester"] + "@test.invalid"})
+	f.exec(`insert into remediation_updates (organisation_id, finding_id, submitted_by, status) values ($1, $2, $3, 'in_progress')`,
+		ids["orgA"], ids["findingVisible"], ids["clientUser"])
+
+	p := f.mustPortal(f.client, ids["engagementA"])
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	for _, forbidden := range []string{
+		// finding snapshot content and keys
+		"Internal exploit detail", "INTERNAL-POC", "INTERNAL-REPRO", "SEC-INTERNAL",
+		"technicalDetail", "proofOfConcept", "reproductionSteps", "technicalImpact", "templateSnapshot", "sourceProvenance",
+		"originalSnapshot", "remediationSnapshot", "comparison", "INTERNAL-COMPARISON",
+		// tester-only attempt fields and notes
+		"assignedTo", "requestedBy", "INTERNAL-COMPLETION-NOTES", "INTERNAL-RETEST-NOTE", "updatedReportVersionId",
+		// internal user ids / emails
+		"authorId", "reviewerId", "mentions", "submittedBy", "createdBy", "approvedBy",
+		ids["tester"],
+	} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("portal payload exposes %q", forbidden)
+		}
+	}
+	if len(p.RetestAttempts) != 1 || p.RetestAttempts[0].Status != "scheduled" || p.RetestAttempts[0].ScheduledFor == nil {
+		t.Fatalf("attempts = %+v", p.RetestAttempts)
+	}
+	if len(p.RetestNotes) != 1 || p.RetestNotes[0].Body != "Shared retest note" {
+		t.Fatalf("notes = %+v", p.RetestNotes)
+	}
+	if p.ApprovedScope == nil || p.ApprovedScope.Version != 1 || p.ApprovedScope.ApprovedAt == nil {
+		t.Fatalf("approvedScope = %+v", p.ApprovedScope)
+	}
+	if len(p.RemediationUpdates) != 1 || p.RemediationUpdates[0].Status != "in_progress" {
+		t.Fatalf("updates = %+v", p.RemediationUpdates)
+	}
+}
+
+// Ports review-guards.integration.test.ts "authorises retest work against
+// the attempt's engagement" and "keeps client remediation updates inside the
+// finding workflow" (portal service functions tested in a findings file).
+func TestReviewGuards(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	// member: consultant org-wide; lead_consultant on engagement A
+	// (finding:approve), consultant on engagement C (no finding:approve).
+	member := newID()
+	engagementC := newID()
+	f.exec(`insert into users (id, name, email, email_verified) values ($1, 'Guard Member', $2, true)`, member, member+"@test.invalid")
+	f.users = append(f.users, member)
+	f.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'consultant')`, ids["orgA"], member)
+	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1, $2, $3, 'Guard engagement C', $4, 'Web application')`,
+		engagementC, ids["orgA"], ids["clientA"], "CPC-"+engagementC[:8])
+	f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'lead_consultant'), ($1, $4, $3, 'consultant')`,
+		ids["orgA"], ids["engagementA"], member, engagementC)
+	findingC := newID()
+	f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, client_visible, published_at)
+values ($1, $2, $3, 'F-C1', 'Retest on C', 'ready_for_retest', 'medium', true, now())`, findingC, ids["orgA"], engagementC)
+	var attemptC string
+	if err := f.d.DB.System().QueryRow(f.ctx, `insert into retest_attempts (organisation_id, finding_id, requested_by) values ($1, $2, $3) returning id`,
+		ids["orgA"], findingC, ids["tester"]).Scan(&attemptC); err != nil {
+		t.Fatal(err)
+	}
+	memberActor := authz.Actor{OrganisationID: ids["orgA"], UserID: member, Role: "consultant", TimeZone: "UTC"}
+	ma := actorOf(memberActor)
+
+	t.Run("authorises retest work against the attempt's engagement", func(t *testing.T) {
+		err := f.in(memberActor, func(ctx context.Context) error {
+			_, _, err := f.svc.ScheduleRetest(ctx, ma, ScheduleInput{AttemptID: attemptC, AssignedTo: member, ScheduledFor: time.Now()})
+			return err
+		})
+		requireName(t, err, "PermissionDeniedError")
+		err = f.in(memberActor, func(ctx context.Context) error {
+			_, err := f.svc.AddRetestNote(ctx, ma, attemptC, "Cross-engagement note", "internal")
+			return err
+		})
+		requireName(t, err, "PermissionDeniedError")
+		err = f.in(memberActor, func(ctx context.Context) error {
+			return f.svc.AttachRetestEvidence(ctx, ma, attemptC, ids["evidenceVisible"])
+		})
+		requireName(t, err, "PermissionDeniedError")
+		_, _, err = f.svc.CompleteRetestFlow(f.ctx, memberActor, CompleteInput{AttemptID: attemptC, Outcome: "fixed"})
+		requireName(t, err, "PermissionDeniedError")
+		var status string
+		_ = f.d.DB.System().QueryRow(f.ctx, `select status from retest_attempts where id = $1`, attemptC).Scan(&status)
+		if status != "requested" {
+			t.Fatalf("cross-engagement attempt changed: %s", status)
+		}
+		// Same engagement: allowed.
+		_, attemptA := f.newRetest("F-GA1", "ready_for_retest")
+		var note RetestNote
+		if err := f.in(memberActor, func(ctx context.Context) (err error) {
+			note, err = f.svc.AddRetestNote(ctx, ma, attemptA, "Same-engagement note", "internal")
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if note.RetestAttemptID != attemptA {
+			t.Fatalf("note = %+v", note)
+		}
+	})
+
+	t.Run("keeps client remediation updates inside the finding workflow", func(t *testing.T) {
+		for _, closedStatus := range []string{"closed", "resolved"} {
+			closedID := newID()
+			f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, client_visible, published_at)
+values ($1, $2, $3, $4, 'Closed finding', $5, 'low', true, now())`, closedID, ids["orgA"], ids["engagementA"], "F-"+strings.ToUpper(closedStatus), closedStatus)
+			err := f.in(f.client, func(ctx context.Context) error {
+				_, _, err := f.svc.SubmitRemediation(ctx, actorOf(f.client), RemediationInput{FindingID: closedID, Status: "in_progress"})
+				return err
+			})
+			if err == nil || !strings.Contains(err.Error(), "cannot be reopened from the portal") {
+				t.Fatalf("%s: err = %v", closedStatus, err)
+			}
+			var status string
+			var updates int
+			_ = f.d.DB.System().QueryRow(f.ctx, `select status::text, (select count(*) from remediation_updates where finding_id = $1) from findings where id = $1`, closedID).Scan(&status, &updates)
+			if status != closedStatus || updates != 0 {
+				t.Fatalf("%s finding changed: %s, %d updates", closedStatus, status, updates)
+			}
+			// "open" keeps the status, so it is still recorded.
+			if err := f.in(f.client, func(ctx context.Context) error {
+				_, _, err := f.svc.SubmitRemediation(ctx, actorOf(f.client), RemediationInput{FindingID: closedID, Status: "open"})
+				return err
+			}); err != nil {
+				t.Fatalf("%s open update: %v", closedStatus, err)
+			}
+		}
+	})
+}
+
+func TestCompleteRetestRevisionBoundary(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+
+	t.Run("a failing report revision keeps the completion committed and emitted", func(t *testing.T) {
+		f.swapReports(t, failingReports{err: apperr.Domain("Report revision failed")})
+		findingID, attemptID := f.newRetest("F-REV1", "ready_for_retest")
+		f.recorder.Events = nil
+		_, _, err := f.svc.CompleteRetestFlow(f.ctx, f.tester, CompleteInput{AttemptID: attemptID, Outcome: "fixed"})
+		if err == nil || err.Error() != "Report revision failed" {
+			t.Fatalf("err = %v", err)
+		}
+		var attemptStatus, findingStatus string
+		var version, audits int
+		if err := f.d.DB.System().QueryRow(f.ctx, `select ra.status, f.status::text, f.version,
+(select count(*)::int from audit_events where action = 'retest.completed' and target_id = ra.id::text)
+from retest_attempts ra join findings f on f.id = ra.finding_id where ra.id = $1`, attemptID).Scan(&attemptStatus, &findingStatus, &version, &audits); err != nil {
+			t.Fatal(err)
+		}
+		if attemptStatus != "completed" || findingStatus != "resolved" || version != 2 || audits != 1 {
+			t.Fatalf("completion rolled back: %s %s v%d audits=%d", attemptStatus, findingStatus, version, audits)
+		}
+		var emitted bool
+		for _, e := range f.recorder.Events {
+			if e.EventType == "retest.completed" && e.Payload["findingId"] == findingID {
+				emitted = true
+			}
+		}
+		if !emitted {
+			t.Fatalf("retest.completed not emitted: %+v", f.recorder.Events)
+		}
+	})
+
+	t.Run("an unregistered Reports port still keeps the completion", func(t *testing.T) {
+		f.swapReports(t, nil)
+		_, attemptID := f.newRetest("F-REV2", "ready_for_retest")
+		_, _, err := f.svc.CompleteRetestFlow(f.ctx, f.tester, CompleteInput{AttemptID: attemptID, Outcome: "not_remediated"})
+		if err == nil || err.Error() != "Report service is not available" {
+			t.Fatalf("err = %v", err)
+		}
+		var status string
+		_ = f.d.DB.System().QueryRow(f.ctx, `select status from retest_attempts where id = $1`, attemptID).Scan(&status)
+		if status != "completed" {
+			t.Fatalf("status = %s", status)
+		}
+	})
+
+	t.Run("a permission-denied revision is swallowed", func(t *testing.T) {
+		f.swapReports(t, failingReports{err: apperr.PermissionDenied("report:publish", "denied by reports")})
+		_, attemptID := f.newRetest("F-REV3", "ready_for_retest")
+		result, _, err := f.svc.CompleteRetestFlow(f.ctx, f.tester, CompleteInput{AttemptID: attemptID, Outcome: "fixed"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Attempt.Status != "completed" || result.Attempt.UpdatedReportVersionID != nil {
+			t.Fatalf("attempt = %+v", result.Attempt)
+		}
+	})
+
+	t.Run("no revision without report:publish", func(t *testing.T) {
+		// lead_consultant holds finding:approve but not report:publish.
+		lead := newID()
+		f.exec(`insert into users (id, name, email, email_verified) values ($1, 'Lead', $2, true)`, lead, lead+"@test.invalid")
+		f.users = append(f.users, lead)
+		f.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'consultant')`, ids["orgA"], lead)
+		f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'lead_consultant')`, ids["orgA"], ids["engagementA"], lead)
+		f.swapReports(t, failingReports{err: errors.New("must not be called")})
+		_, attemptID := f.newRetest("F-REV4", "ready_for_retest")
+		leadActor := authz.Actor{OrganisationID: ids["orgA"], UserID: lead, Role: "consultant", TimeZone: "UTC"}
+		result, _, err := f.svc.CompleteRetestFlow(f.ctx, leadActor, CompleteInput{AttemptID: attemptID, Outcome: "fixed"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Attempt.UpdatedReportVersionID != nil {
+			t.Fatal("revision created without report:publish")
+		}
+	})
+}
+
+func TestPortalAuditRowsAreDirectInserts(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	// A SIEM URL that would fail if contacted: direct inserts must not forward.
+	f.d.Audit = &audit.Logger{DB: f.d.DB, SIEMWebhookURL: "https://siem.invalid/hook"}
+	if err := f.in(f.client, func(ctx context.Context) error {
+		return f.svc.recordJiraIssue(ctx, actorOf(f.client), jiraFinding{ID: ids["findingVisible"]}, "SEC-42")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var metadata, provenance []byte
+	var ip, ua, rid *string
+	if err := f.d.DB.System().QueryRow(f.ctx, `select metadata, ip_address, user_agent, request_id from audit_events
+where organisation_id = $1 and action = 'integration.jira.issue_created'`, ids["orgA"]).Scan(&metadata, &ip, &ua, &rid); err != nil {
+		t.Fatal(err)
+	}
+	if string(metadata) != `{"jiraKey": "SEC-42"}` || ip != nil || ua != nil || rid != nil {
+		t.Fatalf("metadata = %s ip=%v ua=%v rid=%v", metadata, ip, ua, rid)
+	}
+	_ = f.d.DB.System().QueryRow(f.ctx, `select source_provenance from findings where id = $1`, ids["findingVisible"]).Scan(&provenance)
+	if !strings.Contains(string(provenance), `"jiraKey": "SEC-42"`) {
+		t.Fatalf("provenance = %s", provenance)
+	}
+	// previous/new values are stored unredacted too (e.g. clientOwner).
+	if err := f.in(f.client, func(ctx context.Context) error {
+		_, _, err := f.svc.SubmitRemediation(ctx, actorOf(f.client), RemediationInput{FindingID: ids["findingVisible"], Status: "in_progress", Owner: "Token Team"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var newValues []byte
+	_ = f.d.DB.System().QueryRow(f.ctx, `select new_values from audit_events where organisation_id = $1 and action = 'portal.remediation_updated'`, ids["orgA"]).Scan(&newValues)
+	var nv map[string]any
+	_ = json.Unmarshal(newValues, &nv)
+	if nv["clientOwner"] != "Token Team" || nv["remediationStatus"] != "in_progress" {
+		t.Fatalf("new_values = %s", newValues)
+	}
+}
+
+// Ports the replyComment behaviour exercised through addPortalComment
+// (src/server/services/comments.ts): replies attach to the thread root,
+// must stay on the same target, and only client threads fan out to clients.
+func TestPortalCommentReplies(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	ca := actorOf(f.client)
+	var root CommentRecord
+	if err := f.in(f.client, func(ctx context.Context) (err error) {
+		root, _, err = f.svc.AddComment(ctx, ca, CommentInput{TargetType: "finding", TargetID: ids["findingVisible"], Body: "Root question @" + ids["tester"] + "@test.invalid"})
+		return
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if root.Visibility != "client" || len(root.Mentions) != 1 || root.Mentions[0] != ids["tester"]+"@test.invalid" {
+		t.Fatalf("root = %+v", root)
+	}
+
+	var reply, nested CommentRecord
+	var evs []events.Event
+	if err := f.in(f.client, func(ctx context.Context) (err error) {
+		reply, evs, err = f.svc.AddComment(ctx, ca, CommentInput{TargetType: "finding", TargetID: ids["findingVisible"], Body: "  First reply  ", ParentID: root.ID})
+		return
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reply.ParentID == nil || *reply.ParentID != root.ID || reply.Body != "First reply" || reply.Visibility != "client" {
+		t.Fatalf("reply = %+v", reply)
+	}
+	if len(evs) != 2 || evs[0].EventType != "comment.created" || evs[1].EventType != "comment.replied" ||
+		evs[1].ClientSafe == nil || !*evs[1].ClientSafe || evs[1].Title != "Comment on F-001" ||
+		evs[1].Payload["parentId"] != root.ID || evs[1].EngagementID != ids["engagementA"] {
+		t.Fatalf("events = %+v", evs)
+	}
+	// Replying to a reply attaches to the thread root.
+	if err := f.in(f.client, func(ctx context.Context) (err error) {
+		nested, _, err = f.svc.AddComment(ctx, ca, CommentInput{TargetType: "finding", TargetID: ids["findingVisible"], Body: "Nested", ParentID: reply.ID})
+		return
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if nested.ParentID == nil || *nested.ParentID != root.ID {
+		t.Fatalf("nested parent = %v, want root %s", nested.ParentID, root.ID)
+	}
+	p := f.mustPortal(f.client, ids["engagementA"])
+	var replies int
+	for _, c := range p.Comments {
+		if c.ParentID != nil && *c.ParentID == root.ID {
+			replies++
+		}
+	}
+	if replies != 2 {
+		t.Fatalf("portal replies = %d", replies)
+	}
+
+	t.Run("a reply on another target or an unknown parent is a portal not-found", func(t *testing.T) {
+		for _, in := range []CommentInput{
+			{TargetType: "report", TargetID: ids["reportReview"], Body: "Wrong target", ParentID: root.ID},
+			{TargetType: "finding", TargetID: ids["findingVisible"], Body: "Missing parent", ParentID: newID()},
+		} {
+			err := f.in(f.client, func(ctx context.Context) error {
+				_, _, err := f.svc.AddComment(ctx, ca, in)
+				return err
+			})
+			requireName(t, err, "PortalNotFoundError")
+		}
+		var n int
+		_ = f.d.DB.System().QueryRow(f.ctx, `select count(*)::int from comments where body in ('Wrong target', 'Missing parent')`).Scan(&n)
+		if n != 0 {
+			t.Fatal("rejected reply was stored")
+		}
+	})
+
+	t.Run("replies to a team thread are never client-safe", func(t *testing.T) {
+		c := &Comments{D: f.d}
+		var teamRoot string
+		if err := f.d.DB.System().QueryRow(f.ctx, `select id from comments where body = 'Internal QA comment'`).Scan(&teamRoot); err != nil {
+			t.Fatal(err)
+		}
+		var evs []events.Event
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			_, evs, err = c.ReplyComment(ctx, actorOf(f.tester), ReplyInput{ParentID: teamRoot, Body: "Team reply"})
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(evs) != 2 || evs[1].ClientSafe == nil || *evs[1].ClientSafe {
+			t.Fatalf("events = %+v", evs)
+		}
+		// Private replies are author-only: no events at all.
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			_, evs, err = c.ReplyComment(ctx, actorOf(f.tester), ReplyInput{ParentID: teamRoot, Body: "Private reply", Visibility: "private"})
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(evs) != 0 {
+			t.Fatalf("private reply events = %+v", evs)
 		}
 	})
 }

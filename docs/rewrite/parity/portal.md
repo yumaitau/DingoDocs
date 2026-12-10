@@ -225,10 +225,34 @@ checklist progress and notes BELOW it.
 ## Notes and progress
 
 Branch `rewrite/portal`. Go: `internal/app/portal`. Web: `web/src/routes/portal.tsx`,
-`web/src/domains/portal/`. Ticked = implemented **and** exercised by a test
-(Go DB test `portal_db_test.go`, HTTP test `http_db_test.go`, unit test
-`unit_test.go`, web vitest `portal.test.tsx`) or a manual request against the
-running Go binary (API-level replay of `tests/testerarmy/portal.e2e.ts`).
+`web/src/domains/portal/`. Ticked = implemented **and** exercised by a test:
+Go DB tests `portal_db_test.go`, HTTP tests `http_db_test.go` +
+`http_actions_db_test.go` (real server assembly, session cookie, SameOrigin),
+unit tests `unit_test.go`, web vitest `portal.test.tsx`, `workspace.test.tsx`,
+`security-controls.test.tsx`. DB/HTTP tests need `TEST_DATABASE_URL` (a
+migrated `_e2e` database).
+
+### Client-safe page data (security)
+
+TS rendered `/portal/engagements/[id]` in a server component, so nothing it
+selected reached the browser unless the JSX printed it. In the SPA the JSON
+**is** the browser payload, so `GET /api/app/portal/engagements/{id}` returns
+projections limited to what the page rendered:
+
+- `retestAttempts[]`: `id, findingId, status, outcome, scheduledFor,
+  requestedAt, completedAt` only. Never `originalSnapshot` (the full findings
+  row incl. technicalDetail/proofOfConcept/reproductionSteps/templateSnapshot/
+  sourceProvenance/authorId/reviewerId), `remediationSnapshot`, `comparison`,
+  `notes` (tester completion notes), `assignedTo`, `requestedBy`,
+  `updatedReportVersionId`. The SQL never selects those columns.
+- `comments[]`: no `mentions` (internal member emails) or `authorId`.
+- `approvedScope`: `id, version, approvedAt` (no createdBy/approvedBy/changeSummary).
+- `remediationUpdates[]`: no `submittedBy`/`organisationId`.
+- `retestNotes[]`: client notes only, no `authorId`.
+- Tests: `TestPortalPageDataIsClientSafe` (DB; scans the whole marshalled
+  payload for snapshot keys/content, internal notes, comparison, user ids and
+  mention emails) and the HTTP case "page data never ships internal retest or
+  comment fields".
 
 ### HTTP routes (`/api/portal/*`, Root)
 
@@ -238,128 +262,166 @@ running Go binary (API-level replay of `tests/testerarmy/portal.e2e.ts`).
   no-store`, `x-content-type-options: nosniff`; non-UUID id or bad format →
   400 `validation_error`; no session → 401 envelope; internal role or
   unknown/cross-tenant engagement → 404 `{"error":"Engagement was not found"}`.
-  Rows: identifier,title,severity,status,clientOwner,dueAt (ISO),retestStatus,
-  remediationStatus (latest update, default `open`). (HTTP test + smoke)
-- [x] `GET /api/portal/reports/{versionId}/export?format=pdf|docx` — filename
+  (HTTP test + API-level smoke)
+- [~] `GET /api/portal/reports/{versionId}/export?format=pdf|docx` — filename
   `<safeName(title)>-v<version>.<fmt>`; non-client / hidden / archived → 404
-  `{"error":"Report was not found"}`. Rendering via `Services.Reports().RenderClientVersion`
-  (exercised with a fake Reports port; real rendering is reports' TODO).
-- [x] `GET /api/portal/reports/{versionId}/preview` — `text/html`, CSP
-  `default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox`,
-  same 404 shape. (HTTP test with fake Reports port)
+  `{"error":"Report was not found"}`. Rendering + `presentClientReport`
+  filtering is `Services.Reports().RenderClientVersion`, which **reports
+  implements on `rewrite/reports`** (`internal/app/reports/register.go` port,
+  `PresentClientReport` + `Render`). Not registered on this branch, so here it
+  returns 500 until integration; tested only with a fake Reports port.
+- [~] `GET /api/portal/reports/{versionId}/preview` — `text/html`. The browser
+  receives `httpx.CSPReportPreview` (`default-src 'none'; style-src
+  'unsafe-inline'; img-src data:; frame-ancestors 'none'; sandbox`) from the
+  global middleware: in TS `next.config.ts` headers() beat the route's own CSP,
+  so the handler no longer overwrites it (HTTP test asserts the full value).
+  Rendering: same Reports-port caveat as export.
 
 ### Page data (`/api/app/portal/*`, GET)
 
-- [x] `GET /api/app/portal/engagements?q=` → `{query, engagements[], results[]}`
-  (listPortalEngagements ordered by name + clientSearch when `q` ≥ 2 chars).
-  Internal roles → 403.
-- [x] `GET /api/app/portal/engagements/{id}` → getPortalEngagement shape
-  (engagement, approvedScope, scope, findings (no technicalDetail), reports,
-  evidence (evidenceAccessCondition client view), comments (client), remediationUpdates,
-  retestAttempts, retestNotes (client), analytics with JS insertion-ordered
-  count objects). 404 `PortalNotFoundError` for random/cross-client/cross-org.
-- [x] `GET /api/app/portal/security` → `{devices, currentSessionId}` (listUserDevices).
-- [x] `GET /api/app/portal/engagements/{id}/retests` (getEngagementRetests +
-  engagement members for the assignee select) — internal only.
-- [x] `GET /api/app/portal/engagements/{id}/administration` (getPortalAdministration
-  + `availableMemberCount`) — internal only, engagement access asserted.
+- [x] `GET /api/app/portal/engagements?q=` → `{query, engagements[], results[]}`. Internal roles → 403.
+- [x] `GET /api/app/portal/engagements/{id}` → client-safe projection (above);
+  analytics with JS insertion-ordered count objects; 404 `PortalNotFoundError`
+  for random/cross-client/cross-org and after a grant is revoked (HTTP test).
+- [x] `GET /api/app/portal/security` → `{devices, currentSessionId}`.
+- [x] `GET /api/app/portal/engagements/{id}/retests`, `/administration` — internal only.
 
 ### Server actions → `POST /api/app/portal/...` (App: SameOrigin + X-DingoDocs-Action)
 
-Bound args beyond the engagement id travel in the JSON body (chi param names are fixed).
+Bound args beyond the engagement id travel in the JSON body. Every route
+below is hit over HTTP in `http_db_test.go` / `http_actions_db_test.go`.
 
-- [x] `addPortalCommentAction` → `engagements/{id}/add-comment` `{targetType,targetId,body,parentId?}`
-- [x] `pushFindingToJiraAction` → `engagements/{id}/push-finding-to-jira` `{findingId}`;
-  returns `{"ok":true,"data":"Jira is not connected"}` when not configured
-  (verified). Real Jira issue creation is ported (copy of jira.ts) but **not exercised**.
-- [x] `submitRemediationAction` → `engagements/{id}/submit-remediation` `{findingId,status,owner?,note?}` (HTTP test + smoke for all 6 statuses)
-- [x] `requestRetestAction` → `engagements/{id}/request-retest` `{findingId,note?}`
-- [x] `approvePortalReportAction` → `engagements/{id}/approve-report` `{reportId,versionId,revision}` (service-level DB test; HTTP route not hit)
-- [ ] `uploadRemediationEvidenceAction` → `engagements/{id}/upload-remediation-evidence`
-  multipart `{findingId,file}` — implemented against the `Evidence` port; the
-  port is not implemented yet (findings), so it returns 422
-  "Evidence service is not available". Not exercised.
-- [x] `scheduleRetestAction` → `schedule-retest` `{engagementId,attemptId,assignedTo,scheduledFor}` (datetime-local in actor time zone)
-- [x] `addRetestNoteAction` → `add-retest-note`
-- [x] `attachRetestEvidenceAction` → `attach-retest-evidence`
-- [x] `completeRetestAction` → `complete-retest` `{..., outcome, comparison, notes?}` (service DB tests; HTTP not hit)
-- [x] `grantPortalAccessAction` → `engagements/{id}/grant-access` (client:manage)
-- [x] `revokePortalAccessAction` → `engagements/{id}/revoke-access` `{grantId}`
-- [x] `setFindingPortalVisibilityAction` → `engagements/{id}/set-finding-visibility` `{findingId,visible}` (finding:approve; client → 403; unpublished share → 404)
-- [x] `setReportPortalVisibilityAction` → `engagements/{id}/set-report-visibility` `{reportVersionId,visible}` (implemented; only service path tested indirectly)
-- [x] portal security revoke (`revokeOwnSessionAction` replica) → `security/revoke-session` `{sessionId}` — TODO(auth-core) dedupe.
+- [x] `addPortalCommentAction` → `engagements/{id}/add-comment` `{targetType,targetId,body,parentId?}` (replies: `TestPortalCommentReplies`)
+- [x] `pushFindingToJiraAction` → `engagements/{id}/push-finding-to-jira` `{findingId}`.
+  Real outbound issue creation exercised against an httptest Jira
+  (`TestPortalJiraPush`: request body/description/issue type/basic auth,
+  `source_provenance.jiraKey`, unredacted audit `jiraKey`). Config parsed like
+  `jiraConfigSchema` (url, email, token ≥8, projectKey trim 1..32, issueType
+  trim 1..64) and the first zod issue message is shown; `Jira projectKey is
+  required to create issues`, `Jira create issue failed (HTTP n): <200 chars>`,
+  `Jira did not return an issue key`, `Finding was not found` all reach the
+  user as 422 messages (they were `errors.New` before and collapsed to the
+  fallback). Disabled/missing connection → `{"ok":true,"data":"Jira is not connected"}`.
+- [x] `submitRemediationAction` → `engagements/{id}/submit-remediation` (CSRF, 400, client-only)
+- [x] `requestRetestAction` → `engagements/{id}/request-retest`
+- [x] `approvePortalReportAction` → `engagements/{id}/approve-report` `{reportId,versionId,revision}` (CSRF, client-only, 400 missing revision, 409 stale revision, success)
+- [~] `uploadRemediationEvidenceAction` → `engagements/{id}/upload-remediation-evidence`
+  multipart `{findingId,file}`. Validation order now matches TS: client actor →
+  engagement id → findingId → grant (write) + finding visible → **then** the
+  file (`Input not instance of File`). HTTP-tested with a fake Evidence port:
+  hidden finding → 422 before the file check, missing file → 400, read-only
+  grant → 404 and nothing uploaded, internal user → 422, success uploads
+  `client_visible` and inserts `evidence_findings`. Real upload depends on the
+  findings `Evidence` port (implemented on `rewrite/findings`, not registered
+  on this branch → 422 "Evidence service is not available" here).
+- [x] `scheduleRetestAction` → `schedule-retest` (engagementId validated first; client 403; bad datetime 422; datetime-local in the user's zone; CSRF)
+- [x] `addRetestNoteAction` → `add-retest-note` (trimmed body, visibility enum)
+- [x] `attachRetestEvidenceAction` → `attach-retest-evidence` (unknown evidence 404)
+- [x] `completeRetestAction` → `complete-retest` (comparison required; client 403; success links the revision; second completion 409)
+- [x] `grantPortalAccessAction` / `revokePortalAccessAction` (client:manage; CSRF; sibling-client contact 404; revoke removes portal reads; grant restores)
+- [x] `setFindingPortalVisibilityAction` (finding:approve; unpublished share 404)
+- [x] `setReportPortalVisibilityAction` (finding:approve; internal_review share 404; hide/share + `portal.report_hidden` audit)
+- [x] portal `revokeOwnSessionAction` replica → `security/revoke-session` (other user's session → "Session was not found"; CSRF; revoked cookie → 401; audit `{initiatedBy:"user"}`). TODO(auth-core) dedupe.
 
-Errors: typed 4xx use the envelope (PortalNotFound 404, EngagementReadOnly /
-WorkspaceTransition 409, validation 400, CSRF 403); domain errors → 422
-`action_failed` with the TS message (e.g. "Client portal access is required").
+### completeRetest commit boundaries
+
+`CompleteRetestFlow` (used by the handler) reproduces TS: the completion
+(attempt, finding version, transitions, `retest.completed` audit) commits in
+its own tenant transaction, the `retest.completed` event is emitted, and only
+then `ReviseReportAfterRetest` runs in a second tenant transaction (published
+report + `report:publish` → `Reports.CreateRevision`, link
+`updated_report_version_id`; `PermissionDeniedError` swallowed). A revision
+failure (including an unregistered Reports port) returns an error but the
+completion stays committed and emitted (`TestCompleteRetestRevisionBoundary`).
+The real `createReportRevision` is reports' (`rewrite/reports`
+`Service.CreateRevision`); portal tests use a fake that supersedes the
+published version and inserts draft v+1.
 
 ### Permissions / guards
 
 - [x] client actions require client role (`Client portal access is required`).
-- [x] read-only grants refuse every mutation with PortalNotFound (DB test).
-- [x] cancelled engagement → EngagementReadOnlyError (DB test).
-- [x] client-owned API keys rejected `403 client_portal_required` (foundation authz; DB test).
-- [x] internal retest actions authorise `finding:approve` against the attempt's engagement; assignees must be active internal members.
-- [x] SPA group guard (foundation) sends internal roles to /dashboard.
+- [x] read-only grants refuse every mutation incl. upload and Jira push.
+- [x] cancelled engagement → EngagementReadOnlyError.
+- [x] client-owned API keys rejected `403 client_portal_required`.
+- [x] retest work authorises `finding:approve` against the **attempt's**
+  engagement: a lead on A / consultant on C gets PermissionDenied for
+  schedule/note/attach/complete on C, succeeds on A (`TestReviewGuards`, port
+  of review-guards.integration.test.ts).
+- [x] closed/resolved findings cannot be reopened from the portal; no
+  remediation_updates row is written; `open` (no status change) still records
+  (`TestReviewGuards`).
+- [x] report revision only with `report:publish` (lead_consultant completes without a revision).
 
 ### Audit / domain events
 
-- [x] audit: `portal.remediation_updated`, `portal.retest_requested`,
-  `portal.report_approved`, `retest.completed`, `portal.access_granted|revoked`,
-  `portal.finding_shared|hidden`, `portal.report_shared|hidden`,
-  `authentication.session.revoked`, `integration.jira.issue_created`.
-- [x] events (emitted after commit via `d.Events`): `comment.created`,
-  `comment.replied` (clientSafe only for client threads), `remediation.submitted`,
+- [x] Every portal audit row is written by `Service.insertAudit`, a direct
+  insert matching TS `db.insert(auditEvents)`: **no redaction** (the shared
+  regex matched `jiraKey` and stored `[REDACTED]`), **no SIEM forwarding**, no
+  ip/user-agent/request-id. Covers `portal.remediation_updated`,
+  `portal.retest_requested`, `portal.report_approved`, `retest.completed`,
+  `portal.access_granted|revoked`, `portal.finding_shared|hidden`,
+  `portal.report_shared|hidden`, `authentication.session.revoked`,
+  `integration.jira.issue_created` (`TestPortalAuditRowsAreDirectInserts`).
+- [x] events after commit: `comment.created`, `comment.replied` (clientSafe
+  only for client threads; none for private replies), `remediation.submitted`,
   `retest.requested`, `retest.scheduled`, `retest.completed` (client audience).
 
 ### Pages (React)
 
-- [x] `/portal` — "Client portal", h1 "Your engagements", search label
-  "Search shared records", button "Search", "Search results", "No shared records
-  match “q”.", empty state "No engagements have been shared". (vitest)
-- [x] `/portal/engagements/:id` — every section/label/button of the TS page
-  (Approved scope, Engagement analytics, Published findings, Download CSV/XLSX
-  links, per-finding `article` with Status/Owner/Update note + "Save update",
-  Remediation evidence, Request retest, Add comment / Post comment, Jira, Reports
-  with "Approve this report?" ConfirmButton, View report/PDF/DOCX, Shared evidence,
-  Client discussion/Reply). 404 → NotFound. (vitest)
-- [~] `/portal/security` — h1 "Account security", devices with "Sign out this
-  device?" confirm. **Missing**: auth-core's `SecurityControls` (passkey/MFA/
-  password) is not rendered (TODO(auth-core): needs an export from
-  `web/src/domains/authcore`).
-- [x] workspace sections `RetestingSection`, `ClientPortalSection` in
-  `web/src/domains/portal/workspace.tsx` (heading "Client portal" used by
-  screens.e2e). Typechecked/built, not rendered in a test.
+- [x] `/portal` (vitest).
+- [x] `/portal/engagements/:id` (vitest; types now match the client-safe payload).
+- [x] `/portal/security` — h1 "Account security", `SecurityControls`
+  (Password / Passkeys / Multi-factor authentication / recovery codes /
+  "Finish authenticator setup"), devices with "Sign out this device?".
+  `web/src/domains/portal/security-controls.tsx` is a port of
+  `security-controls.tsx` that calls the Better Auth wire endpoints directly
+  (`/api/auth/change-password`, `/passkey/generate-register-options`,
+  `/passkey/verify-registration`, `/two-factor/enable|verify-totp|generate-backup-codes`)
+  with the same bodies and messages, because the SPA has no Better Auth
+  client. Vitest covers each flow with mocked endpoints (incl. WebAuthn
+  encoding and the cancelled-ceremony message). TODO(auth-core): switch to
+  auth-core's shared component when it exists; the Go `/api/auth/*`
+  endpoints are auth-core's and are stubs on this branch.
+- [x] workspace sections `RetestingSection`, `ClientPortalSection`
+  (`workspace.test.tsx`): headings "Retesting" / "Client portal", every
+  action posts the right path and fields, disabled Share for unpublished /
+  non-shareable versions, revoke confirm dialog, action error alert, and the
+  `<details> select` schema the screens.e2e `checkSelectOptions` walk reads.
+  `rewrite/engagements` lazily mounts both from `@/domains/portal/workspace`.
 
 ### Ported tests
 
-- [x] portal-sheet: formula neutralisation, leading CR quoted, commas/quotes (unit_test.go)
-- [x] client-portal.integration: 11 cases + 2 workflow-path cases in `portal_db_test.go`, with deviations:
-  - "withdraws all portal reads when retention archives" archives the report
-    directly (Go retention job belongs to platform; TODO(platform)).
-  - "enforces read-only grants": evidence upload/annotation half not ported (findings' Evidence port).
-  - "revokes evidence access for both client roles": asserts portal reads
-    disappear/return with the grant instead of getEvidenceForAccess (findings).
-  - report revision uses a fake Reports port (real createReportRevision is reports').
+- [x] portal-sheet (unit_test.go).
+- [x] client-portal.integration: 11 cases + 2 workflow-path cases, deviations:
+  - retention: the report is archived directly (Go retention job is platform's).
+  - read-only grants: upload half now covered over HTTP with a fake Evidence
+    port; annotation (`createEvidenceAnnotation`) is findings' and not ported here.
+  - evidence revocation: asserted as portal reads disappearing/returning
+    (getEvidenceForAccess is findings').
+- [x] review-guards.integration: the two portal-service cases (above).
 
 ### Acceptance
 
-- [x] `tests/testerarmy/portal.e2e.ts` behaviour replayed at API level against
-  the Go binary (seeded with `pnpm db:seed` + Tester Army seed): all 6
-  remediation statuses persisted with owner, CSV contains the finding, XLSX starts
-  `PK`. **The Tester Army / Playwright browser runners were not run** (the
-  shell, auth endpoints and session endpoint are other domains' and are still
-  stubs on this branch, so a browser sign-in cannot work yet).
+- [x] `tests/testerarmy/portal.e2e.ts` replayed at API level against the Go
+  binary (earlier run; not re-run for this change set).
+- [ ] **Browser suites not run**: Tester Army (`portal.e2e.ts`,
+  `screens.e2e.ts` portal + Client Portal tab, `filters-auth.e2e.ts` portal
+  search, `shell.e2e.ts` portal navigation/sign-out) and Playwright
+  (`platform.spec.ts`, `lightpanda/smoke.spec.ts`). Blocked on this branch:
+  `/api/auth/*`, `/api/app/session` and the shells are auth-core/platform
+  stubs, so a browser cannot sign in. Must run after integration.
 
 ### Known gaps / TODOs for integration
 
-- TODO(findings): `Evidence` port (upload + AccessCondition); portal carries a
-  copy of `evidenceAccessCondition` and `findingTransitions`.
-- TODO(reports): `Reports.CreateRevision` / `RenderClientVersion` real impls.
-- TODO(integrations-ops): Jira port; portal has a copy of pushFindingToJira.
-- TODO(platform): /api/search client branch duplicates `ClientSearch`; retention archiving.
-- TODO(auth-core): SecurityControls component; `revokeOwnSession` duplicate.
-- Every portal audit row matches TS `db.insert(auditEvents)`: no
-  ip/user-agent/request id columns (TS never used recordAudit here).
-- `ParseDateTimeInTimeZone` uses Go's tzdata, which accepts some legacy
-  aliases that `Intl.supportedValuesOf` rejects.
+- TODO(findings): register the `Evidence` port; portal still carries copies of
+  `evidenceAccessCondition` and `findingTransitions`.
+- TODO(reports): register the `Reports` port (exists on `rewrite/reports`);
+  re-run portal tests against the real `CreateRevision` / `RenderClientVersion`.
+- TODO(integrations-ops): Jira port; portal keeps its copy of pushFindingToJira.
+- TODO(platform): /api/search client branch duplicates `ClientSearch`;
+  retention archiving; `ParseDateTimeInTimeZone` should use platform's
+  `IsSupportedTimeZone` (Go tzdata accepts legacy aliases that
+  `Intl.supportedValuesOf` rejects).
+- TODO(auth-core): shared SecurityControls; `revokeOwnSession` duplicate.
+- `canParseURL` approximates WHATWG `URL.canParse` with Go's `url.Parse`
+  (absolute URL with a scheme; special schemes need a host); exotic inputs may differ.

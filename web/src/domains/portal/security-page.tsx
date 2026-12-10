@@ -6,6 +6,7 @@ import { action, api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { sessionQueryKey, useSession } from "@/lib/session";
 import { formatDateTime } from "./format";
+import { SecurityControls } from "./security-controls";
 import type { Device } from "./types";
 
 const securityKey = ["portal", "security"] as const;
@@ -58,9 +59,7 @@ export default function PortalSecurityPage() {
           devices.
         </p>
       </div>
-      {/* TODO(auth-core): render auth-core's SecurityControls (passkey,
-          MFA enrolment, recovery codes, password change) here once it is
-          exported from web/src/domains/authcore. */}
+      <SecurityControls />
       <section className="rounded-xl border bg-paper">
         <div className="border-b p-5">
           <h2 className="font-semibold">Signed-in devices</h2>

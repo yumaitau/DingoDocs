@@ -67,18 +67,12 @@ func viewOf(g authz.PortalGrant) EngagementView {
 	}
 }
 
-// ScopeVersion is a scope_versions row.
-type ScopeVersion struct {
-	ID             string   `json:"id"`
-	OrganisationID string   `json:"organisationId"`
-	EngagementID   string   `json:"engagementId"`
-	Version        int      `json:"version"`
-	Status         string   `json:"status"`
-	ChangeSummary  *string  `json:"changeSummary"`
-	ApprovedBy     *string  `json:"approvedBy"`
-	ApprovedAt     *db.Time `json:"approvedAt"`
-	CreatedBy      string   `json:"createdBy"`
-	CreatedAt      db.Time  `json:"createdAt"`
+// PortalScopeVersion is the approved scope version as the portal page
+// rendered it (version and approval date only; no internal user ids).
+type PortalScopeVersion struct {
+	ID         string   `json:"id"`
+	Version    int      `json:"version"`
+	ApprovedAt *db.Time `json:"approvedAt"`
 }
 
 // ScopeItem is the client-safe scope item projection.
@@ -136,15 +130,15 @@ type PortalEvidence struct {
 	CreatedAt        db.Time `json:"createdAt"`
 }
 
-// PortalComment is a client-visible comment.
+// PortalComment is a client-visible comment. Mentions (resolved internal
+// member emails) and the author id are not sent: the TS page rendered only
+// body/createdAt/editedAt and never shipped them to the browser.
 type PortalComment struct {
 	ID         string   `json:"id"`
 	TargetType string   `json:"targetType"`
 	TargetID   string   `json:"targetId"`
 	Body       string   `json:"body"`
 	ParentID   *string  `json:"parentId"`
-	Mentions   []string `json:"mentions"`
-	AuthorID   *string  `json:"authorId"`
 	CreatedAt  db.Time  `json:"createdAt"`
 	EditedAt   *db.Time `json:"editedAt"`
 }
@@ -167,6 +161,40 @@ func scanRemediation(row interface{ Scan(...any) error }) (RemediationUpdate, er
 	var u RemediationUpdate
 	err := row.Scan(&u.ID, &u.OrganisationID, &u.FindingID, &u.SubmittedBy, &u.Status, &u.Owner, &u.Note, &u.CreatedAt)
 	return u, err
+}
+
+// PortalRemediationUpdate is the client-safe remediation update (no
+// submitter id): what the portal page rendered.
+type PortalRemediationUpdate struct {
+	ID        string  `json:"id"`
+	FindingID string  `json:"findingId"`
+	Status    string  `json:"status"`
+	Owner     *string `json:"owner"`
+	Note      *string `json:"note"`
+	CreatedAt db.Time `json:"createdAt"`
+}
+
+// PortalRetestAttempt is the client-safe retest attempt. The stored
+// attempt also holds the full finding snapshot (technical detail, proof of
+// concept, provenance, author/reviewer ids), the tester's comparison and
+// completion notes, and the assignee: none of it may reach a client.
+type PortalRetestAttempt struct {
+	ID           string   `json:"id"`
+	FindingID    string   `json:"findingId"`
+	Status       string   `json:"status"`
+	Outcome      *string  `json:"outcome"`
+	ScheduledFor *db.Time `json:"scheduledFor"`
+	RequestedAt  db.Time  `json:"requestedAt"`
+	CompletedAt  *db.Time `json:"completedAt"`
+}
+
+// PortalRetestNote is a client-visible retest note (no author id).
+type PortalRetestNote struct {
+	ID              string  `json:"id"`
+	RetestAttemptID string  `json:"retestAttemptId"`
+	Visibility      string  `json:"visibility"`
+	Body            string  `json:"body"`
+	CreatedAt       db.Time `json:"createdAt"`
 }
 
 // RetestAttempt is a retest_attempts row (drizzle key order).
@@ -272,19 +300,22 @@ type Analytics struct {
 	OpenCount               int     `json:"openCount"`
 }
 
-// EngagementData mirrors getPortalEngagement's result.
+// EngagementData is getPortalEngagement's result reduced to what the TS
+// portal page rendered. TS computed it in a server component, so internal
+// columns never reached the browser; here the JSON is the browser payload,
+// so every list is a client-safe projection.
 type EngagementData struct {
-	Engagement         EngagementView      `json:"engagement"`
-	ApprovedScope      *ScopeVersion       `json:"approvedScope"`
-	Scope              []ScopeItem         `json:"scope"`
-	Findings           []PortalFinding     `json:"findings"`
-	Reports            []PortalReport      `json:"reports"`
-	Evidence           []PortalEvidence    `json:"evidence"`
-	Comments           []PortalComment     `json:"comments"`
-	RemediationUpdates []RemediationUpdate `json:"remediationUpdates"`
-	RetestAttempts     []RetestAttempt     `json:"retestAttempts"`
-	RetestNotes        []RetestNote        `json:"retestNotes"`
-	Analytics          Analytics           `json:"analytics"`
+	Engagement         EngagementView            `json:"engagement"`
+	ApprovedScope      *PortalScopeVersion       `json:"approvedScope"`
+	Scope              []ScopeItem               `json:"scope"`
+	Findings           []PortalFinding           `json:"findings"`
+	Reports            []PortalReport            `json:"reports"`
+	Evidence           []PortalEvidence          `json:"evidence"`
+	Comments           []PortalComment           `json:"comments"`
+	RemediationUpdates []PortalRemediationUpdate `json:"remediationUpdates"`
+	RetestAttempts     []PortalRetestAttempt     `json:"retestAttempts"`
+	RetestNotes        []PortalRetestNote        `json:"retestNotes"`
+	Analytics          Analytics                 `json:"analytics"`
 }
 
 // findingRow is the subset of the findings row portal mutations need.

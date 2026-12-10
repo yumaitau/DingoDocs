@@ -101,12 +101,12 @@ func TestBuildAnalytics(t *testing.T) {
 		{ID: "c", Severity: "low", Status: "resolved", DueAt: past},
 		{ID: "d", Severity: "critical", Status: "ready_for_retest"},
 	}
-	updates := []RemediationUpdate{
+	updates := []PortalRemediationUpdate{
 		{FindingID: "a", Status: "remediated", CreatedAt: db.Time{Time: now.Add(-time.Minute)}},
 		{FindingID: "a", Status: "in_progress", CreatedAt: db.Time{Time: now.Add(-2 * time.Minute)}},
 		{FindingID: "b", Status: "in_progress", CreatedAt: db.Time{Time: now}},
 	}
-	attempts := []RetestAttempt{{FindingID: "c", Outcome: ptr("fixed")}, {FindingID: "d"}}
+	attempts := []PortalRetestAttempt{{FindingID: "c", Outcome: ptr("fixed")}, {FindingID: "d"}}
 	got := BuildAnalytics(findings, updates, attempts, now)
 	b, _ := json.Marshal(got)
 	want := `{"openBySeverity":{"high":2,"critical":1},"remediationStatusCounts":{"remediated":1,"in_progress":1,"open":2},"retestOutcomeCounts":{"fixed":1},"overdueCount":1,"openCount":3}`

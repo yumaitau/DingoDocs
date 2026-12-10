@@ -92,15 +92,14 @@ func (s *Service) GetEngagement(ctx context.Context, a Actor, engagementID strin
 	q := s.q(ctx)
 	out := &EngagementData{
 		Engagement: viewOf(grant), Scope: []ScopeItem{}, Findings: []PortalFinding{}, Reports: []PortalReport{},
-		Evidence: []PortalEvidence{}, Comments: []PortalComment{}, RemediationUpdates: []RemediationUpdate{},
-		RetestAttempts: []RetestAttempt{}, RetestNotes: []RetestNote{},
+		Evidence: []PortalEvidence{}, Comments: []PortalComment{}, RemediationUpdates: []PortalRemediationUpdate{},
+		RetestAttempts: []PortalRetestAttempt{}, RetestNotes: []PortalRetestNote{},
 	}
 
-	var sv ScopeVersion
-	err = q.QueryRow(ctx, `select id, organisation_id, engagement_id, version, status, change_summary, approved_by, approved_at, created_by, created_at
+	var sv PortalScopeVersion
+	err = q.QueryRow(ctx, `select id, version, approved_at
 from scope_versions where organisation_id = $1 and engagement_id = $2 and status = 'approved'
-order by version desc limit 1`, a.OrganisationID, engagementID).Scan(&sv.ID, &sv.OrganisationID, &sv.EngagementID, &sv.Version,
-		&sv.Status, &sv.ChangeSummary, &sv.ApprovedBy, &sv.ApprovedAt, &sv.CreatedBy, &sv.CreatedAt)
+order by version desc limit 1`, a.OrganisationID, engagementID).Scan(&sv.ID, &sv.Version, &sv.ApprovedAt)
 	if err != nil && !db.IsNoRows(err) {
 		return nil, err
 	}
@@ -208,7 +207,7 @@ order by ev.created_at desc`, args.Values()...)
 		}
 	}
 	if len(targetIDs) > 0 {
-		rows, err = q.Query(ctx, `select id, target_type, target_id, body, parent_id, mentions, author_id, created_at, edited_at
+		rows, err = q.Query(ctx, `select id, target_type, target_id, body, parent_id, created_at, edited_at
 from comments where organisation_id = $1 and visibility = 'client' and target_id = any($2::uuid[]) and deleted_at is null
 order by created_at asc`, a.OrganisationID, targetIDs)
 		if err != nil {
@@ -216,12 +215,9 @@ order by created_at asc`, a.OrganisationID, targetIDs)
 		}
 		for rows.Next() {
 			var c PortalComment
-			if err := rows.Scan(&c.ID, &c.TargetType, &c.TargetID, &c.Body, &c.ParentID, &c.Mentions, &c.AuthorID, &c.CreatedAt, &c.EditedAt); err != nil {
+			if err := rows.Scan(&c.ID, &c.TargetType, &c.TargetID, &c.Body, &c.ParentID, &c.CreatedAt, &c.EditedAt); err != nil {
 				rows.Close()
 				return nil, err
-			}
-			if c.Mentions == nil {
-				c.Mentions = []string{}
 			}
 			out.Comments = append(out.Comments, c)
 		}
@@ -231,14 +227,14 @@ order by created_at asc`, a.OrganisationID, targetIDs)
 		}
 	}
 	if len(findingIDs) > 0 {
-		rows, err = q.Query(ctx, `select `+remediationColumns+` from remediation_updates
+		rows, err = q.Query(ctx, `select id, finding_id, status, owner, note, created_at from remediation_updates
 where organisation_id = $1 and finding_id = any($2::uuid[]) order by created_at asc`, a.OrganisationID, findingIDs)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			u, err := scanRemediation(rows)
-			if err != nil {
+			var u PortalRemediationUpdate
+			if err := rows.Scan(&u.ID, &u.FindingID, &u.Status, &u.Owner, &u.Note, &u.CreatedAt); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -248,14 +244,16 @@ where organisation_id = $1 and finding_id = any($2::uuid[]) order by created_at 
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		rows, err = q.Query(ctx, `select `+attemptColumns("")+` from retest_attempts
+		// Never select the snapshots, comparison, notes or assignee: this
+		// payload goes to the client browser.
+		rows, err = q.Query(ctx, `select id, finding_id, status, outcome, scheduled_for, requested_at, completed_at from retest_attempts
 where organisation_id = $1 and finding_id = any($2::uuid[]) order by requested_at desc`, a.OrganisationID, findingIDs)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			var at RetestAttempt
-			if err := rows.Scan(at.dest()...); err != nil {
+			var at PortalRetestAttempt
+			if err := rows.Scan(&at.ID, &at.FindingID, &at.Status, &at.Outcome, &at.ScheduledFor, &at.RequestedAt, &at.CompletedAt); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -271,14 +269,14 @@ where organisation_id = $1 and finding_id = any($2::uuid[]) order by requested_a
 		for _, at := range out.RetestAttempts {
 			ids = append(ids, at.ID)
 		}
-		rows, err = q.Query(ctx, `select `+retestNoteColumns+` from retest_notes
+		rows, err = q.Query(ctx, `select id, retest_attempt_id, visibility, body, created_at from retest_notes
 where organisation_id = $1 and retest_attempt_id = any($2::uuid[]) and visibility = 'client' order by created_at asc`, a.OrganisationID, ids)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			n, err := scanRetestNote(rows)
-			if err != nil {
+			var n PortalRetestNote
+			if err := rows.Scan(&n.ID, &n.RetestAttemptID, &n.Visibility, &n.Body, &n.CreatedAt); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -294,7 +292,7 @@ where organisation_id = $1 and retest_attempt_id = any($2::uuid[]) and visibilit
 }
 
 // BuildAnalytics mirrors buildPortalAnalytics.
-func BuildAnalytics(findings []PortalFinding, updates []RemediationUpdate, attempts []RetestAttempt, now time.Time) Analytics {
+func BuildAnalytics(findings []PortalFinding, updates []PortalRemediationUpdate, attempts []PortalRetestAttempt, now time.Time) Analytics {
 	closed := map[string]bool{"resolved": true, "closed": true, "risk_accepted": true}
 	out := Analytics{OpenBySeverity: newCounts(), RemediationStatusCounts: newCounts(), RetestOutcomeCounts: newCounts()}
 	for _, f := range findings {
@@ -327,8 +325,8 @@ func BuildAnalytics(findings []PortalFinding, updates []RemediationUpdate, attem
 
 // LatestRemediation maps finding id -> latest remediation status (stable
 // sort by createdAt ascending, last wins).
-func LatestRemediation(updates []RemediationUpdate) map[string]string {
-	sorted := append([]RemediationUpdate(nil), updates...)
+func LatestRemediation(updates []PortalRemediationUpdate) map[string]string {
+	sorted := append([]PortalRemediationUpdate(nil), updates...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].CreatedAt.Before(sorted[j].CreatedAt.Time) })
 	latest := map[string]string{}
 	for _, u := range sorted {
@@ -439,7 +437,7 @@ type RemediationInput struct {
 }
 
 // SubmitRemediation mirrors submitRemediationUpdate.
-func (s *Service) SubmitRemediation(ctx context.Context, meta audit.RequestMeta, a Actor, in RemediationInput) (RemediationUpdate, []events.Event, error) {
+func (s *Service) SubmitRemediation(ctx context.Context, a Actor, in RemediationInput) (RemediationUpdate, []events.Event, error) {
 	f, err := s.requireVisibleFinding(ctx, a, in.FindingID)
 	if err != nil {
 		return RemediationUpdate{}, nil, err
@@ -498,7 +496,7 @@ values ($1, $2, $3, $4, $5, $6, $7, 'Client remediation update')`,
 		if in.Owner != "" {
 			newValues["clientOwner"] = in.Owner
 		}
-		return s.D.Audit.Record(ctx, meta, audit.Event{
+		return s.insertAudit(ctx, audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.remediation_updated",
 			TargetType: "finding", TargetID: f.ID,
 			PreviousValues: map[string]any{"status": f.Status, "clientOwner": f.ClientOwner},
@@ -518,7 +516,7 @@ values ($1, $2, $3, $4, $5, $6, $7, 'Client remediation update')`,
 }
 
 // RequestRetest mirrors requestRetest.
-func (s *Service) RequestRetest(ctx context.Context, meta audit.RequestMeta, a Actor, findingID, note string) (RetestAttempt, []events.Event, error) {
+func (s *Service) RequestRetest(ctx context.Context, a Actor, findingID, note string) (RetestAttempt, []events.Event, error) {
 	f, err := s.requireVisibleFinding(ctx, a, findingID)
 	if err != nil {
 		return RetestAttempt{}, nil, err
@@ -534,7 +532,7 @@ returning `+attemptColumns(""), a.OrganisationID, findingID, a.UserID, nullableS
 	if err != nil {
 		return RetestAttempt{}, nil, err
 	}
-	if err := s.D.Audit.Record(ctx, meta, audit.Event{
+	if err := s.insertAudit(ctx, audit.Event{
 		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.retest_requested",
 		TargetType: "retest_attempt", TargetID: attempt.ID,
 		Metadata: map[string]any{"findingId": findingID, "findingVersion": f.Version},
@@ -571,7 +569,7 @@ const staleReport = "Report changed since review. Reload and review the current 
 
 // ApproveReport mirrors approvePortalReport (runs in its own tenant tx in TS;
 // here inside the caller's scope, as a savepoint).
-func (s *Service) ApproveReport(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string, exp ApproveExpected) (ApprovedVersion, error) {
+func (s *Service) ApproveReport(ctx context.Context, a Actor, reportID string, exp ApproveExpected) (ApprovedVersion, error) {
 	var out ApprovedVersion
 	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
@@ -622,7 +620,7 @@ values ($1, $2, $3, 'client_approved')`, a.OrganisationID, out.ID, a.UserID); er
 values ($1, $2, $3, 'client_review', 'approved', $4, 'Approved in the client portal')`, a.OrganisationID, reportID, out.ID, a.UserID); err != nil {
 			return err
 		}
-		return s.D.Audit.Record(ctx, meta, audit.Event{
+		return s.insertAudit(ctx, audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.report_approved",
 			TargetType: "report", TargetID: reportID,
 			Metadata: map[string]any{"reportVersionId": out.ID, "revision": exp.Revision},

@@ -14,11 +14,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/mail"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/audit"
 	"dingodocs/internal/db"
 	"dingodocs/internal/integrationcrypto"
@@ -26,15 +27,19 @@ import (
 )
 
 type jiraConfig struct {
-	BaseURL    string  `json:"baseUrl"`
-	Email      string  `json:"email"`
-	APIToken   string  `json:"apiToken"`
-	ProjectKey *string `json:"projectKey"`
-	IssueType  *string `json:"issueType"`
+	BaseURL    string
+	Email      string
+	APIToken   string
+	ProjectKey string // trimmed; "" = absent
+	IssueType  string // trimmed; "" = absent
 }
 
 // errJiraNotConfigured mirrors "Jira integration is not configured".
-var errJiraNotConfigured = errors.New("Jira integration is not configured")
+var errJiraNotConfigured = apperr.Domain("Jira integration is not configured")
+
+// jiraOutbound is the outbound policy for Jira calls (tests relax it to
+// reach an httptest server on loopback over http).
+var jiraOutbound = outbound.Options{}
 
 type jiraFinding struct {
 	ID, Title, Identifier, Severity, Status        string
@@ -42,7 +47,123 @@ type jiraFinding struct {
 	SourceProvenance                               json.RawMessage
 }
 
-// loadJira reads the connection (tenant scope) and the finding.
+// zodEmail is zod v4's z.string().email() pattern.
+var zodEmail = regexp.MustCompile(`^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$`)
+
+var urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+
+var specialSchemes = map[string]bool{"http": true, "https": true, "ws": true, "wss": true, "ftp": true, "file": true}
+
+// canParseURL approximates WHATWG URL.canParse (zod v4 z.string().url()):
+// an absolute URL with a scheme; special schemes need a host.
+func canParseURL(value string) bool {
+	v := strings.TrimSpace(value)
+	if !urlScheme.MatchString(v) {
+		return false
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		return false
+	}
+	if specialSchemes[strings.ToLower(u.Scheme)] && u.Host == "" && strings.ToLower(u.Scheme) != "file" {
+		return false
+	}
+	return true
+}
+
+// zodTypeName mirrors zod's parsed type names for invalid_type messages.
+func zodTypeName(v any, present bool) string {
+	if !present {
+		return "undefined"
+	}
+	switch v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "string"
+	case float64, json.Number:
+		return "number"
+	case bool:
+		return "boolean"
+	case []any:
+		return "array"
+	default:
+		return "object"
+	}
+}
+
+// parseJiraConfig mirrors jiraConfigSchema.parse(JSON.parse(plain)) and
+// returns the first zod issue's message as the error (userFacingError on a
+// ZodError).
+func parseJiraConfig(plain string) (jiraConfig, error) {
+	var cfg jiraConfig
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(plain), &raw); err != nil {
+		return cfg, apperr.Domain("Jira configuration is invalid").WithCause(err)
+	}
+	str := func(name string, optional bool) (string, bool, error) {
+		v, present := raw[name]
+		if optional && !present {
+			return "", false, nil
+		}
+		s, ok := v.(string)
+		if !ok {
+			return "", false, apperr.Domain("Invalid input: expected string, received " + zodTypeName(v, present))
+		}
+		return s, true, nil
+	}
+	var err error
+	if cfg.BaseURL, _, err = str("baseUrl", false); err != nil {
+		return cfg, err
+	}
+	if !canParseURL(cfg.BaseURL) {
+		return cfg, apperr.Domain("Invalid URL")
+	}
+	if cfg.Email, _, err = str("email", false); err != nil {
+		return cfg, err
+	}
+	if !zodEmail.MatchString(cfg.Email) {
+		return cfg, apperr.Domain("Invalid email address")
+	}
+	if cfg.APIToken, _, err = str("apiToken", false); err != nil {
+		return cfg, err
+	}
+	if _, err := checkJiraText(cfg.APIToken, 8, 0); err != nil {
+		return cfg, err
+	}
+	for _, f := range []struct {
+		name string
+		max  int
+		dst  *string
+	}{{"projectKey", 32, &cfg.ProjectKey}, {"issueType", 64, &cfg.IssueType}} {
+		v, present, err := str(f.name, true)
+		if err != nil {
+			return cfg, err
+		}
+		if !present {
+			continue
+		}
+		if *f.dst, err = checkJiraText(strings.TrimSpace(v), 1, f.max); err != nil {
+			return cfg, err
+		}
+	}
+	return cfg, nil
+}
+
+func checkJiraText(v string, min, max int) (string, error) {
+	n := utf16Len(v)
+	if n < min {
+		return "", apperr.Domain(fmt.Sprintf("Too small: expected string to have >=%d characters", min))
+	}
+	if max > 0 && n > max {
+		return "", apperr.Domain(fmt.Sprintf("Too big: expected string to have <=%d characters", max))
+	}
+	return v, nil
+}
+
+// loadJira reads the connection (tenant scope) and the finding. Errors are
+// apperr.Domain with the TS message so the action shows it
+// (userFacingError semantics).
 func (s *Service) loadJira(ctx context.Context, a Actor, findingID string) (jiraConfig, jiraFinding, error) {
 	var cfg jiraConfig
 	var f jiraFinding
@@ -58,28 +179,22 @@ where organisation_id = $1 and provider = 'jira' limit 1`, a.OrganisationID).Sca
 	}
 	plain, err := integrationcrypto.Decrypt(encrypted)
 	if err != nil {
+		return cfg, f, apperr.Domain("Encrypted integration value is invalid").WithCause(err)
+	}
+	if cfg, err = parseJiraConfig(plain); err != nil {
 		return cfg, f, err
-	}
-	if err := json.Unmarshal([]byte(plain), &cfg); err != nil {
-		return cfg, f, err
-	}
-	if u, err := url.Parse(cfg.BaseURL); err != nil || u.Scheme == "" || u.Host == "" {
-		return cfg, f, errors.New("Jira configuration is invalid")
-	}
-	if _, err := mail.ParseAddress(cfg.Email); err != nil || len(cfg.APIToken) < 8 {
-		return cfg, f, errors.New("Jira configuration is invalid")
 	}
 	err = s.q(ctx).QueryRow(ctx, `select id, title, identifier, severity::text, status::text, executive_summary, technical_detail, remediation, source_provenance
 from findings where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, findingID, a.OrganisationID).
 		Scan(&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remediation, &f.SourceProvenance)
 	if db.IsNoRows(err) {
-		return cfg, f, errors.New("Finding was not found")
+		return cfg, f, apperr.Domain("Finding was not found")
 	}
 	if err != nil {
 		return cfg, f, err
 	}
-	if cfg.ProjectKey == nil || strings.TrimSpace(*cfg.ProjectKey) == "" {
-		return cfg, f, errors.New("Jira projectKey is required to create issues")
+	if cfg.ProjectKey == "" {
+		return cfg, f, apperr.Domain("Jira projectKey is required to create issues")
 	}
 	return cfg, f, nil
 }
@@ -120,11 +235,11 @@ func createJiraIssue(ctx context.Context, cfg jiraConfig, f jiraFinding) (string
 	}
 	description := strings.Join(parts, "\n")
 	issueType := "Task"
-	if cfg.IssueType != nil && *cfg.IssueType != "" {
-		issueType = *cfg.IssueType
+	if cfg.IssueType != "" {
+		issueType = cfg.IssueType
 	}
 	body, _ := json.Marshal(map[string]any{"fields": map[string]any{
-		"project": map[string]any{"key": *cfg.ProjectKey},
+		"project": map[string]any{"key": cfg.ProjectKey},
 		"summary": sliceUTF16(f.Identifier+": "+f.Title, 255),
 		"description": map[string]any{"type": "doc", "version": 1, "content": []any{
 			map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": sliceUTF16(description, 30_000)}}},
@@ -132,19 +247,21 @@ func createJiraIssue(ctx context.Context, cfg jiraConfig, f jiraFinding) (string
 		"issuetype": map[string]any{"name": issueType},
 	}})
 	endpoint := cfg.BaseURL + "/rest/api/3/issue"
-	if _, err := outbound.AssertPublicHTTPURL(ctx, endpoint, outbound.Options{}); err != nil {
-		return "", "", err
+	if _, err := outbound.AssertPublicHTTPURL(ctx, endpoint, jiraOutbound); err != nil {
+		return "", "", outboundError(err)
 	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", "", err
+		return "", "", apperr.Domain("fetch failed").WithCause(err)
 	}
 	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(cfg.Email+":"+cfg.APIToken)))
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
-	res, err := outbound.Client(outbound.Options{}, 15*time.Second).Do(req)
+	res, err := outbound.Client(jiraOutbound, 15*time.Second).Do(req)
 	if err != nil {
-		return "", "", err
+		return "", "", outboundError(err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
@@ -153,7 +270,7 @@ func createJiraIssue(ctx context.Context, cfg jiraConfig, f jiraFinding) (string
 		if len(raw) > 0 {
 			detail = ": " + sliceUTF16(string(raw), 200)
 		}
-		return "", "", fmt.Errorf("Jira create issue failed (HTTP %d)%s", res.StatusCode, detail)
+		return "", "", apperr.Domain(fmt.Sprintf("Jira create issue failed (HTTP %d)%s", res.StatusCode, detail))
 	}
 	var created struct {
 		Key string `json:"key"`
@@ -161,9 +278,24 @@ func createJiraIssue(ctx context.Context, cfg jiraConfig, f jiraFinding) (string
 	}
 	_ = json.Unmarshal(raw, &created)
 	if created.Key == "" {
-		return "", "", errors.New("Jira did not return an issue key")
+		return "", "", apperr.Domain("Jira did not return an issue key")
 	}
 	return created.Key, created.ID, nil
+}
+
+// outboundError mirrors what TS surfaced from outboundFetch: an
+// OutboundUrlError's own message, AbortSignal.timeout's DOMException
+// message, or undici's generic "fetch failed" (never the dial detail).
+func outboundError(err error) error {
+	var blocked *outbound.URLError
+	switch {
+	case errors.As(err, &blocked):
+		return apperr.Domain(blocked.Message).WithCause(err)
+	case errors.Is(err, context.DeadlineExceeded):
+		return apperr.Domain("The operation was aborted due to timeout").WithCause(err)
+	default:
+		return apperr.Domain("fetch failed").WithCause(err)
+	}
 }
 
 // recordJiraIssue stores the key and audit row (tenant scope).
@@ -172,7 +304,7 @@ func (s *Service) recordJiraIssue(ctx context.Context, a Actor, f jiraFinding, k
 updated_at = now() where id = $2 and organisation_id = $3`, key, f.ID, a.OrganisationID); err != nil {
 		return err
 	}
-	return s.D.Audit.Record(ctx, audit.RequestMeta{}, audit.Event{
+	return s.insertAudit(ctx, audit.Event{
 		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "integration.jira.issue_created",
 		TargetType: "finding", TargetID: f.ID, Metadata: map[string]any{"jiraKey": key},
 	})
