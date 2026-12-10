@@ -56,7 +56,7 @@ func NewEngine(d *app.Deps) (*Engine, error) {
 		rpID:                     rpID,
 		limiter:                  newRateLimiter(),
 		now:                      time.Now,
-		isPasswordCompromised:    pwnedPasswords,
+		isPasswordCompromised:    pwnedPasswordsWith(hibpClient(d.Config.Get("NODE_EXTRA_CA_CERTS"))),
 	}
 	e.registerEndpoints()
 	return e, nil

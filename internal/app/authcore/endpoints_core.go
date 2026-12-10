@@ -3,6 +3,8 @@ package authcore
 import (
 	"context"
 	"crypto/sha1"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -61,8 +64,35 @@ func (c *rc) hashPassword(password string) (string, error) {
 	return session.HashPassword(password)
 }
 
+// hibpClient builds the HTTP client for the Pwned Passwords API. The TS app
+// ran on Node, which also trusts NODE_EXTRA_CA_CERTS (corporate TLS
+// proxies); append that bundle to the system roots so deployments that
+// relied on it keep working. Verification is never disabled.
+func hibpClient(extraCAFile string) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if extraCAFile != "" {
+		if pem, err := os.ReadFile(extraCAFile); err == nil {
+			pool, err := x509.SystemCertPool()
+			if err != nil || pool == nil {
+				pool = x509.NewCertPool()
+			}
+			if pool.AppendCertsFromPEM(pem) {
+				transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+			}
+		}
+	}
+	return &http.Client{Timeout: 10 * time.Second, Transport: transport}
+}
+
+// pwnedPasswordsWith returns the isPasswordCompromised implementation.
+func pwnedPasswordsWith(client *http.Client) func(ctx context.Context, password string) (bool, error) {
+	return func(ctx context.Context, password string) (bool, error) {
+		return pwnedPasswords(ctx, client, password)
+	}
+}
+
 // pwnedPasswords mirrors isPasswordCompromised (k-anonymity range API).
-func pwnedPasswords(ctx context.Context, password string) (bool, error) {
+func pwnedPasswords(ctx context.Context, client *http.Client, password string) (bool, error) {
 	sum := sha1.Sum([]byte(password))
 	hash := strings.ToUpper(hex.EncodeToString(sum[:]))
 	prefix, suffix := hash[:5], hash[5:]
@@ -72,9 +102,9 @@ func pwnedPasswords(ctx context.Context, password string) (bool, error) {
 	}
 	req.Header.Set("Add-Padding", "true")
 	req.Header.Set("User-Agent", "BetterAuth Password Checker")
-	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
+		logx.Warn("auth.hibp.unavailable", map[string]any{"error": err.Error()})
 		return false, messageOnly(500, "Failed to check password. Please try again later.")
 	}
 	defer resp.Body.Close()
