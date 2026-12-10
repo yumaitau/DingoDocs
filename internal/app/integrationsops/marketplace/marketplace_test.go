@@ -187,3 +187,79 @@ func TestStartupRetriesTransientFailures(t *testing.T) {
 		t.Fatalf("lease %v attempts %d slept %d", lease, attempts, slept)
 	}
 }
+
+// slowCheckIn records a check-in only after a delay, like a real
+// CheckInLicense round trip.
+type slowCheckIn struct {
+	fakeClient
+	done chan struct{}
+}
+
+func (s *slowCheckIn) CheckInLicense(ctx context.Context, token, region string) error {
+	time.Sleep(50 * time.Millisecond)
+	err := s.fakeClient.CheckInLicense(ctx, token, region)
+	close(s.done)
+	return err
+}
+
+// The TS shutdown handler awaited lease.checkIn() before process.exit.
+// Release must block until CheckInLicense has finished, and cancelling the
+// revalidation context must not check in on its own (no race with exit).
+func TestReleaseWaitsForCheckInBeforeReturning(t *testing.T) {
+	client := &slowCheckIn{done: make(chan struct{})}
+	d := Deps{Distribution: DistributionMarketplace, Identity: &identity, Getenv: region, Client: client,
+		Exit: func(int) { t.Fatal("exited") }}
+	lease := Enforce(context.Background(), d)
+	ctx, cancel := context.WithCancel(context.Background())
+	StartRevalidation(ctx, d, lease)
+	cancel()
+	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-client.done:
+		t.Fatal("revalidation goroutine checked in on its own")
+	default:
+	}
+	lease.Release()
+	select {
+	case <-client.done:
+	default:
+		t.Fatal("Release returned before CheckInLicense completed")
+	}
+	if !reflect.DeepEqual(client.checkIns, []string{"consumption-token@ap-southeast-2"}) {
+		t.Fatalf("check-ins %v", client.checkIns)
+	}
+	lease.Release() // idempotent
+	var none *Lease
+	none.Release()
+}
+
+func TestFatalRevalidationChecksInThenExits(t *testing.T) {
+	healthy := true
+	var mu sync.Mutex
+	client := &fakeClient{checkout: func(in CheckoutInput) (Checkout, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if healthy {
+			return Checkout{Names: []string{in.Entitlements[0].Name}, LicenseConsumptionToken: "consumption-token"}, nil
+		}
+		return Checkout{}, &NamedError{"CustomerNotEntitledException", "revoked"}
+	}}
+	exited := make(chan int, 1)
+	d := Deps{Distribution: DistributionMarketplace, Identity: &identity, Getenv: region, Client: client,
+		RevalidateEvery: 10 * time.Millisecond, Exit: func(code int) { exited <- code }}
+	lease := Enforce(context.Background(), d)
+	mu.Lock()
+	healthy = false
+	mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	StartRevalidation(ctx, d, lease)
+	select {
+	case code := <-exited:
+		if code != 1 || len(client.checkIns) != 1 {
+			t.Fatalf("exit %d check-ins %v", code, client.checkIns)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no exit after revocation")
+	}
+}

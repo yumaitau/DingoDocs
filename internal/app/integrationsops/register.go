@@ -127,16 +127,64 @@ func Register(r app.Router, d *app.Deps) error {
 	return nil
 }
 
-// Start runs the startup work that instrumentation.ts did, in-process:
-// AWS Marketplace licence enforcement (exits the process when a Marketplace
-// build is not entitled), OTEL exporter setup, the background job
-// dispatcher (every job type, no Node callback) and the daily retention
-// enqueue. It returns promptly; background work stops when ctx is done.
+// Licence is the AWS Marketplace licence held by this process (nil-safe;
+// nil outside Marketplace builds).
+type Licence struct {
+	deps  marketplace.Deps
+	lease *marketplace.Lease
+}
+
+// LicenceGated reports whether a cmd/dingodocs subcommand runs behind the
+// licence check. The Node image's entrypoint checked the licence before
+// `exec "$@"`, so every container command (server, migrate, CLI) was gated.
+// Help/usage and `healthcheck` are not: Docker HEALTHCHECK commands never
+// went through the entrypoint, and a check-out per probe would consume a
+// contract seat every 30 seconds.
+func LicenceGated(command string) bool {
+	switch command {
+	case "", "help", "-h", "--help", "healthcheck":
+		return false
+	}
+	return true
+}
+
+// EnforceLicence mirrors enforceAwsMarketplaceLicenseOrExit: on a
+// Marketplace build it checks the entitlement out (retrying transient
+// failures) or exits the process with status 1; other builds return
+// without any AWS call. cmd/dingodocs calls it before a gated command does
+// anything else (in particular before migrations), and calls Release
+// before exiting.
+func EnforceLicence(ctx context.Context, getenv func(string) string) *Licence {
+	d := marketplace.Deps{Getenv: getenv}
+	lease := marketplace.Enforce(ctx, d)
+	if lease == nil {
+		return nil
+	}
+	return &Licence{deps: d, lease: lease}
+}
+
+// StartRevalidation starts the 15-minute heartbeat (serve only, like
+// instrumentation.ts's startRevalidation: true).
+func (l *Licence) StartRevalidation(ctx context.Context) {
+	if l != nil {
+		marketplace.StartRevalidation(ctx, l.deps, l.lease)
+	}
+}
+
+// Release checks the consumed seat back in and waits for it.
+func (l *Licence) Release() {
+	if l != nil {
+		l.lease.Release()
+	}
+}
+
+// Start runs the startup work that instrumentation.ts did, in-process: OTEL
+// exporter setup, the background job dispatcher (every job type, no Node
+// callback) and the daily retention enqueue. Marketplace licence
+// enforcement runs earlier, in cmd/dingodocs (EnforceLicence). It returns
+// promptly; background work stops when ctx is done.
 func Start(ctx context.Context, d *app.Deps) error {
 	st := getState(d)
-	licenceDeps := marketplace.Deps{Getenv: d.Config.Get}
-	lease := marketplace.Enforce(ctx, licenceDeps)
-	marketplace.StartRevalidation(ctx, licenceDeps, lease)
 
 	shutdown, err := telemetry.Setup(ctx, d.Config.Get, d.Config.GetDefault("APP_VERSION", "dev"))
 	if err != nil {

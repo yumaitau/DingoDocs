@@ -115,6 +115,8 @@ type Deps struct {
 	State           *RevalidationState
 	Check           string // consume | heartbeat
 	ClientToken     func() string
+	// RevalidateEvery overrides RevalidateInterval (tests).
+	RevalidateEvery time.Duration
 }
 
 // RevalidationState mirrors RevalidationState.
@@ -384,9 +386,27 @@ func RevalidationTick(ctx context.Context, d Deps, state *RevalidationState) str
 	return "retry"
 }
 
+// Release returns the consumed seat and waits for the check-in (bounded
+// to 10s). Call it before the process exits: the TS SIGTERM/SIGINT handler
+// awaited lease.checkIn() before process.exit, so the seat is free for the
+// next start instead of relying on the not_entitled -> heartbeat fallback.
+func (l *Lease) Release() {
+	if l == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := l.CheckIn(ctx); err != nil {
+		logx.Warn("marketplace.license.checkin_failed", map[string]any{
+			"message": "AWS Marketplace license check-in failed during shutdown",
+		})
+	}
+}
+
 // StartRevalidation runs a heartbeat every 15 minutes until ctx ends; a
 // fatal outcome checks the seat in and exits 1 (startMarketplaceRevalidation).
-// On ctx cancellation (shutdown) the seat is checked in.
+// Shutdown check-in is not done here: the caller calls lease.Release()
+// synchronously after the server stops, so the process cannot exit first.
 func StartRevalidation(ctx context.Context, d Deps, lease *Lease) {
 	if lease == nil {
 		return
@@ -395,19 +415,16 @@ func StartRevalidation(ctx context.Context, d Deps, lease *Lease) {
 	if exit == nil {
 		exit = os.Exit
 	}
+	interval := d.RevalidateEvery
+	if interval <= 0 {
+		interval = RevalidateInterval
+	}
 	go func() {
-		ticker := time.NewTicker(RevalidateInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
-				checkInCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				if err := lease.CheckIn(checkInCtx); err != nil {
-					logx.Warn("marketplace.license.checkin_failed", map[string]any{
-						"message": "AWS Marketplace license check-in failed during shutdown",
-					})
-				}
-				cancel()
 				return
 			case <-ticker.C:
 				if RevalidationTick(ctx, lease.deps, lease.state) == "fatal" {
