@@ -235,7 +235,7 @@ func (h *handlers) createEngagementV1(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		e, err := scanEngagement(q.QueryRow(ctx, `insert into engagements e
+		e, err := scanEngagement(q.QueryRow(ctx, `insert into engagements as e
 (organisation_id, client_id, name, reference, type, start_date, end_date, objectives)
 values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+engagementColumns,
 			actor.OrganisationID, *clientID, *name, *reference, *typ, start, end, objectives))

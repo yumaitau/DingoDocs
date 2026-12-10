@@ -633,12 +633,12 @@ func (s *Service) ListEngagementAuditEvents(ctx context.Context, organisationID,
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select a.id, a.created_at, a.action, a.target_type, u.name
 from audit_events a left join users u on u.id = a.actor_id
 where a.organisation_id = $1 and (
-  a.target_id = $2::text
-  or (a.target_type = 'finding' and a.target_id in (select id::text from findings where organisation_id = $1 and engagement_id = $2))
-  or (a.target_type = 'report' and a.target_id in (select id::text from reports where organisation_id = $1 and engagement_id = $2))
-  or (a.target_type = 'evidence' and a.target_id in (select id::text from evidence where organisation_id = $1 and engagement_id = $2))
-  or (a.target_type = 'task' and a.target_id in (select id::text from tasks where organisation_id = $1 and engagement_id = $2))
-  or (a.target_type = 'asset' and a.target_id in (select id::text from assets where organisation_id = $1 and engagement_id = $2))
+  a.target_id = $2::uuid::text
+  or (a.target_type = 'finding' and a.target_id in (select id::text from findings where organisation_id = $1::uuid and engagement_id = $2::uuid))
+  or (a.target_type = 'report' and a.target_id in (select id::text from reports where organisation_id = $1::uuid and engagement_id = $2::uuid))
+  or (a.target_type = 'evidence' and a.target_id in (select id::text from evidence where organisation_id = $1::uuid and engagement_id = $2::uuid))
+  or (a.target_type = 'task' and a.target_id in (select id::text from tasks where organisation_id = $1::uuid and engagement_id = $2::uuid))
+  or (a.target_type = 'asset' and a.target_id in (select id::text from assets where organisation_id = $1::uuid and engagement_id = $2::uuid))
 ) order by a.created_at desc limit 100`, organisationID, engagementID)
 	return collect(rows, err, func(row pgx.Row) (auditRow, error) {
 		var x auditRow
