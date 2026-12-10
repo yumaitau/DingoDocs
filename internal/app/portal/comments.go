@@ -1,0 +1,342 @@
+package portal
+
+// Port of src/server/services/comments.ts. Also implements the app.Comments
+// port consumed by findings and reports.
+
+import (
+	"context"
+	"regexp"
+	"strings"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
+	"dingodocs/internal/events"
+)
+
+// CommentError mirrors CommentError.
+type CommentError struct{ Message string }
+
+func (e *CommentError) Error() string { return e.Message }
+
+// CommentRecord mirrors CommentRecord.
+type CommentRecord struct {
+	ID             string   `json:"id"`
+	OrganisationID string   `json:"organisationId"`
+	TargetType     string   `json:"targetType"`
+	TargetID       string   `json:"targetId"`
+	Body           string   `json:"body"`
+	Visibility     string   `json:"visibility"`
+	ParentID       *string  `json:"parentId"`
+	Mentions       []string `json:"mentions"`
+	AuthorID       *string  `json:"authorId"`
+	CreatedAt      db.Time  `json:"createdAt"`
+	EditedAt       *db.Time `json:"editedAt"`
+}
+
+// ThreadedComment mirrors ThreadedComment.
+type ThreadedComment struct {
+	CommentRecord
+	Replies []CommentRecord `json:"replies"`
+}
+
+const commentColumns = `id, organisation_id, target_type, target_id, body, visibility, parent_id, mentions, author_id, created_at, edited_at`
+
+func scanComment(row interface{ Scan(...any) error }) (CommentRecord, error) {
+	var c CommentRecord
+	err := row.Scan(&c.ID, &c.OrganisationID, &c.TargetType, &c.TargetID, &c.Body, &c.Visibility, &c.ParentID, &c.Mentions, &c.AuthorID, &c.CreatedAt, &c.EditedAt)
+	if c.Mentions == nil {
+		c.Mentions = []string{}
+	}
+	return c, err
+}
+
+var mentionPattern = regexp.MustCompile(`@([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})`)
+
+// ParseMentionEmails mirrors parseMentionEmails (unique, lower-case, in
+// first-seen order).
+func ParseMentionEmails(body string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, m := range mentionPattern.FindAllStringSubmatch(body, -1) {
+		email := strings.ToLower(strings.TrimSpace(m[1]))
+		if email != "" && !seen[email] {
+			seen[email] = true
+			out = append(out, email)
+		}
+	}
+	return out
+}
+
+// Comments is the comment-thread service.
+type Comments struct{ D *app.Deps }
+
+func (c *Comments) q(ctx context.Context) db.Querier { return c.D.DB.Q(ctx) }
+
+func (c *Comments) resolveMentions(ctx context.Context, organisationID, body string) ([]string, error) {
+	emails := ParseMentionEmails(body)
+	if len(emails) == 0 {
+		return []string{}, nil
+	}
+	// organisation_members/users: no RLS.
+	rows, err := c.q(ctx).Query(ctx, `select u.email from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.deleted_at is null and lower(u.email) = any($2)`, organisationID, emails)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var email string
+		if err := rows.Scan(&email); err != nil {
+			return nil, err
+		}
+		e := strings.ToLower(strings.TrimSpace(email))
+		if e != "" && !seen[e] {
+			seen[e] = true
+			out = append(out, e)
+		}
+	}
+	return out, rows.Err()
+}
+
+func (c *Comments) targetEngagementID(ctx context.Context, organisationID, targetType, targetID string) (string, error) {
+	table := ""
+	switch targetType {
+	case "finding":
+		table = "findings"
+	case "report":
+		table = "reports"
+	default:
+		return "", nil
+	}
+	var id string
+	err := c.q(ctx).QueryRow(ctx, `select engagement_id from `+table+` where id = $1 and organisation_id = $2 limit 1`, targetID, organisationID).Scan(&id)
+	if db.IsNoRows(err) {
+		return "", nil
+	}
+	return id, err
+}
+
+func (c *Comments) requireComment(ctx context.Context, organisationID, commentID string) (CommentRecord, error) {
+	rec, err := scanComment(c.q(ctx).QueryRow(ctx, `select `+commentColumns+` from comments
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, commentID, organisationID))
+	if db.IsNoRows(err) {
+		return rec, &CommentError{"Comment was not found"}
+	}
+	return rec, err
+}
+
+// CreateInput mirrors createComment input.
+type CreateInput struct {
+	TargetType, TargetID, Body, Visibility, Title, ActionURL string
+}
+
+func truncate160(s string) string {
+	r := []rune(s)
+	if len(r) > 160 {
+		return string(r[:160])
+	}
+	return s
+}
+
+// CreateComment mirrors createComment; the returned events are emitted by
+// the caller after commit.
+func (c *Comments) CreateComment(ctx context.Context, a Actor, in CreateInput) (CommentRecord, []events.Event, error) {
+	body := strings.TrimSpace(in.Body)
+	if body == "" {
+		return CommentRecord{}, nil, &CommentError{"Comment body is required"}
+	}
+	mentions, err := c.resolveMentions(ctx, a.OrganisationID, body)
+	if err != nil {
+		return CommentRecord{}, nil, err
+	}
+	rec, err := scanComment(c.q(ctx).QueryRow(ctx, `insert into comments (organisation_id, target_type, target_id, body, visibility, mentions, author_id)
+values ($1, $2, $3, $4, $5, $6, $7) returning `+commentColumns, a.OrganisationID, in.TargetType, in.TargetID, body, in.Visibility, mentions, a.UserID))
+	if err != nil {
+		return CommentRecord{}, nil, err
+	}
+	var evs []events.Event
+	if in.Visibility != "private" {
+		engagementID, err := c.targetEngagementID(ctx, a.OrganisationID, in.TargetType, in.TargetID)
+		if err != nil {
+			return CommentRecord{}, nil, err
+		}
+		title := in.Title
+		if title == "" {
+			title = "Comment added"
+		}
+		evs = append(evs, events.Event{
+			OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "comment.created",
+			Title: truncate160(title), ActionURL: in.ActionURL, EngagementID: engagementID,
+			Payload: map[string]any{"commentId": rec.ID, "targetType": in.TargetType, "targetId": in.TargetID, "visibility": in.Visibility},
+		})
+	}
+	return rec, evs, nil
+}
+
+// ReplyInput mirrors replyComment input.
+type ReplyInput struct {
+	ParentID, Body, TargetType, TargetID, Visibility, Title, ActionURL string
+}
+
+// ReplyComment mirrors replyComment.
+func (c *Comments) ReplyComment(ctx context.Context, a Actor, in ReplyInput) (CommentRecord, []events.Event, error) {
+	body := strings.TrimSpace(in.Body)
+	if body == "" {
+		return CommentRecord{}, nil, &CommentError{"Comment body is required"}
+	}
+	parent, err := c.requireComment(ctx, a.OrganisationID, in.ParentID)
+	if err != nil {
+		return CommentRecord{}, nil, err
+	}
+	rootParentID := parent.ID
+	root := parent
+	if parent.ParentID != nil {
+		rootParentID = *parent.ParentID
+		if root, err = c.requireComment(ctx, a.OrganisationID, *parent.ParentID); err != nil {
+			return CommentRecord{}, nil, err
+		}
+	}
+	if (in.TargetType != "" && root.TargetType != in.TargetType) || (in.TargetID != "" && root.TargetID != in.TargetID) {
+		return CommentRecord{}, nil, &CommentError{"Reply parent must belong to the same target"}
+	}
+	visibility := in.Visibility
+	if visibility == "" {
+		visibility = root.Visibility
+	}
+	mentions, err := c.resolveMentions(ctx, a.OrganisationID, body)
+	if err != nil {
+		return CommentRecord{}, nil, err
+	}
+	rec, err := scanComment(c.q(ctx).QueryRow(ctx, `insert into comments (organisation_id, target_type, target_id, body, visibility, parent_id, mentions, author_id)
+values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+commentColumns,
+		a.OrganisationID, root.TargetType, root.TargetID, body, visibility, rootParentID, mentions, a.UserID))
+	if err != nil {
+		return CommentRecord{}, nil, err
+	}
+	title := in.Title
+	if title == "" {
+		title = "Comment reply"
+	}
+	title = truncate160(title)
+	// Private replies are author-only; never fan them out.
+	if visibility == "private" {
+		return rec, nil, nil
+	}
+	engagementID, err := c.targetEngagementID(ctx, a.OrganisationID, root.TargetType, root.TargetID)
+	if err != nil {
+		return CommentRecord{}, nil, err
+	}
+	payload := func() map[string]any {
+		return map[string]any{"commentId": rec.ID, "parentId": rootParentID, "targetType": root.TargetType, "targetId": root.TargetID, "visibility": visibility}
+	}
+	clientSafe := root.Visibility == "client" && visibility == "client"
+	return rec, []events.Event{
+		{OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "comment.created", Title: title,
+			ActionURL: in.ActionURL, EngagementID: engagementID, Payload: payload()},
+		// Only client-visible threads may reach portal users.
+		{OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "comment.replied", Title: title,
+			ActionURL: in.ActionURL, EngagementID: engagementID, ClientSafe: &clientSafe, Payload: payload()},
+	}, nil
+}
+
+// EditComment mirrors editComment.
+func (c *Comments) EditComment(ctx context.Context, a Actor, commentID, body string) (CommentRecord, error) {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return CommentRecord{}, &CommentError{"Comment body is required"}
+	}
+	current, err := c.requireComment(ctx, a.OrganisationID, commentID)
+	if err != nil {
+		return CommentRecord{}, err
+	}
+	if current.AuthorID == nil || *current.AuthorID != a.UserID {
+		return CommentRecord{}, &CommentError{"Only the author can edit this comment"}
+	}
+	mentions, err := c.resolveMentions(ctx, a.OrganisationID, body)
+	if err != nil {
+		return CommentRecord{}, err
+	}
+	if _, err := c.q(ctx).Exec(ctx, `insert into comment_revisions (organisation_id, comment_id, body, edited_by) values ($1, $2, $3, $4)`,
+		a.OrganisationID, current.ID, current.Body, a.UserID); err != nil {
+		return CommentRecord{}, err
+	}
+	rec, err := scanComment(c.q(ctx).QueryRow(ctx, `update comments set body = $1, mentions = $2, edited_at = now()
+where id = $3 and organisation_id = $4 returning `+commentColumns, body, mentions, current.ID, a.OrganisationID))
+	if db.IsNoRows(err) {
+		return rec, &CommentError{"Comment could not be updated"}
+	}
+	return rec, err
+}
+
+// ListComments mirrors listComments (roots with replies, oldest first).
+func (c *Comments) ListComments(ctx context.Context, a Actor, targetType, targetID string, visibility []string) ([]ThreadedComment, error) {
+	sql := `select ` + commentColumns + ` from comments where organisation_id = $1 and target_type = $2 and target_id = $3 and deleted_at is null`
+	args := []any{a.OrganisationID, targetType, targetID}
+	if len(visibility) > 0 {
+		sql += ` and visibility = any($4)`
+		args = append(args, visibility)
+	}
+	rows, err := c.q(ctx).Query(ctx, sql+` order by created_at asc`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []CommentRecord
+	for rows.Next() {
+		rec, err := scanComment(rows)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := []ThreadedComment{}
+	for _, root := range all {
+		if root.ParentID != nil {
+			continue
+		}
+		t := ThreadedComment{CommentRecord: root, Replies: []CommentRecord{}}
+		for _, r := range all {
+			if r.ParentID != nil && *r.ParentID == root.ID {
+				t.Replies = append(t.Replies, r)
+			}
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// commentsPort adapts Comments to app.Comments. It emits events after the
+// call returns; callers inside a transaction should prefer the domain
+// methods (CreateComment/ReplyComment) and emit after commit themselves.
+type commentsPort struct{ c *Comments }
+
+func (p commentsPort) Create(ctx context.Context, a authz.Actor, in app.CommentInput) (string, error) {
+	rec, evs, err := p.c.CreateComment(ctx, actorOf(a), CreateInput{TargetType: in.TargetType, TargetID: in.TargetID,
+		Body: in.Body, Visibility: in.Visibility, Title: in.Title, ActionURL: in.ActionURL})
+	if err != nil {
+		return "", err
+	}
+	emitAll(ctx, p.c.D, evs)
+	return rec.ID, nil
+}
+
+func (p commentsPort) Reply(ctx context.Context, a authz.Actor, parentID, body string) (string, error) {
+	rec, evs, err := p.c.ReplyComment(ctx, actorOf(a), ReplyInput{ParentID: parentID, Body: body})
+	if err != nil {
+		return "", err
+	}
+	emitAll(ctx, p.c.D, evs)
+	return rec.ID, nil
+}
+
+func emitAll(ctx context.Context, d *app.Deps, evs []events.Event) {
+	for _, e := range evs {
+		d.Events.Emit(db.WithoutScope(ctx), e)
+	}
+}

@@ -1,0 +1,103 @@
+// Port of src/app/(portal)/portal/security/page.tsx.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { ConfirmButton } from "@/components/ui/confirm-button";
+import { action, api, ApiError } from "@/lib/api";
+import { usePageTitle } from "@/lib/head";
+import { sessionQueryKey, useSession } from "@/lib/session";
+import { formatDateTime } from "./format";
+import { SecurityControls } from "./security-controls";
+import type { Device } from "./types";
+
+const securityKey = ["portal", "security"] as const;
+
+export default function PortalSecurityPage() {
+  usePageTitle(null);
+  const session = useSession().data;
+  const timeZone =
+    session?.organisation?.timeZone ?? session?.user.timeZone ?? "UTC";
+  const client = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const query = useQuery({
+    queryKey: securityKey,
+    queryFn: () =>
+      api<{ devices: Device[]; currentSessionId: string }>(
+        "/api/app/portal/security",
+      ),
+  });
+  if (query.isError) throw query.error;
+
+  async function revoke(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const sessionId = String(
+      new FormData(event.currentTarget).get("sessionId"),
+    );
+    setError(null);
+    try {
+      await action("/api/app/portal/security/revoke-session", { sessionId });
+      await client.invalidateQueries({ queryKey: securityKey });
+      // Revoking this device ends the session; the guard then redirects.
+      if (sessionId === query.data?.currentSessionId)
+        await client.invalidateQueries({ queryKey: sessionQueryKey });
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : "The device could not be signed out",
+      );
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-3xl font-semibold tracking-tight">
+          Account security
+        </h1>
+        <p className="mt-2 text-sm text-slate-600">
+          Manage your password, passkeys, multi-factor recovery, and signed-in
+          devices.
+        </p>
+      </div>
+      <SecurityControls />
+      <section className="rounded-xl border bg-paper">
+        <div className="border-b p-5">
+          <h2 className="font-semibold">Signed-in devices</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Sessions can be revoked immediately.
+          </p>
+        </div>
+        {error ? (
+          <p role="alert" className="px-5 pt-4 text-sm text-red-700">
+            {error}
+          </p>
+        ) : null}
+        <ul className="divide-y">
+          {(query.data?.devices ?? []).map((device) => (
+            <li key={device.id} className="flex items-center gap-4 p-5">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium">
+                  {device.userAgent || "Unknown browser"}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {device.ipAddress || "Unknown network"} · expires{" "}
+                  {formatDateTime(device.expiresAt, timeZone)}
+                </p>
+              </div>
+              <form onSubmit={revoke}>
+                <input type="hidden" name="sessionId" value={device.id} />
+                <ConfirmButton
+                  title="Sign out this device?"
+                  description="This session ends immediately. If it is the device you are using now, you will be signed out."
+                  confirmLabel="Sign out device"
+                >
+                  Revoke
+                </ConfirmButton>
+              </form>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}

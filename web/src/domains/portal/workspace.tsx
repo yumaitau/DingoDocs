@@ -1,11 +1,557 @@
 // OWNED BY portal. Engagement workspace sections exported to the engagements
-// page (ARCHITECTURE.md §9.2). Replace the stubs; keep the export names.
+// page (ARCHITECTURE.md §9.2). Ports RetestingSection and
+// ClientPortalAdministrationSection from
+// src/features/engagements/workspace-sections.tsx.
+import { useQuery } from "@tanstack/react-query";
+import { CircleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
+import { StatusPill } from "@/components/ui/status-pill";
+import { api } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
+import { formatDateTime, humanise } from "./format";
+import type { EngagementRetests, PortalAdministration } from "./types";
+import { usePortalAction } from "./use-action";
 
-export function RetestingSection(_props: WorkspaceSectionProps) {
-  return <p className="text-sm text-slate-600">Not yet ported (portal).</p>;
+const field =
+  "min-h-11 w-full rounded-md border bg-paper px-3 text-sm outline-none focus:border-[var(--harbour-500)]";
+const area = `${field} py-2`;
+
+const retestsKey = (id: string) => ["portal", "retests", id] as const;
+const adminKey = (id: string) => ["portal", "administration", id] as const;
+
+export function RetestingSection({
+  engagementId,
+  timeZone,
+}: WorkspaceSectionProps) {
+  const query = useQuery({
+    queryKey: retestsKey(engagementId),
+    queryFn: () =>
+      api<EngagementRetests>(
+        `/api/app/portal/engagements/${engagementId}/retests`,
+      ),
+  });
+  if (query.isError) throw query.error;
+  if (!query.data) return <Loading />;
+  const retests = query.data;
+  return (
+    <Stack>
+      <SectionHeader
+        title="Retesting"
+        description="Schedule client requests, preserve evidence and notes, compare results, and generate a new report revision."
+        state={`${retests.attempts.length} attempts`}
+      />
+      <RecordList empty="No retest requests have been submitted.">
+        {retests.attempts.map(({ attempt, finding }) => (
+          <RetestAttempt
+            key={attempt.id}
+            attempt={attempt}
+            finding={finding}
+            retests={retests}
+            engagementId={engagementId}
+            timeZone={timeZone}
+          />
+        ))}
+      </RecordList>
+    </Stack>
+  );
 }
 
-export function ClientPortalSection(_props: WorkspaceSectionProps) {
-  return <p className="text-sm text-slate-600">Not yet ported (portal).</p>;
+function RetestAttempt({
+  attempt,
+  finding,
+  retests,
+  engagementId,
+  timeZone,
+}: EngagementRetests["attempts"][number] & {
+  retests: EngagementRetests;
+  engagementId: string;
+  timeZone: string;
+}) {
+  const keys = [[...retestsKey(engagementId)]];
+  const schedule = usePortalAction(keys);
+  const note = usePortalAction(keys);
+  const attach = usePortalAction(keys);
+  const complete = usePortalAction(keys);
+  const notes = retests.notes.filter(
+    (item) => item.retestAttemptId === attempt.id,
+  );
+  const attachments = retests.attachments.filter(
+    (item) => item.retestAttemptId === attempt.id,
+  );
+  const hidden = { attemptId: attempt.id, engagementId };
+  return (
+    <article className="border-b p-5 last:border-b-0">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            {finding.identifier} · original version{" "}
+            {attempt.originalFindingVersion}
+          </p>
+          <h3 className="mt-1 font-semibold">{finding.title}</h3>
+          <p className="mt-1 text-xs text-slate-500">
+            Requested {formatDateTime(attempt.requestedAt, timeZone)}
+            {attempt.scheduledFor
+              ? ` · scheduled ${formatDateTime(attempt.scheduledFor, timeZone)}`
+              : ""}
+          </p>
+        </div>
+        <StatusPill tone={attempt.status === "completed" ? "success" : "info"}>
+          {attempt.outcome ? humanise(attempt.outcome) : attempt.status}
+        </StatusPill>
+      </div>
+      {attempt.notes ? (
+        <p className="mt-3 text-sm text-slate-600">{attempt.notes}</p>
+      ) : null}
+      <details
+        className="mt-4 rounded-lg border p-4"
+        open={attempt.status !== "completed"}
+      >
+        <summary className="cursor-pointer text-sm font-semibold">
+          Retest controls
+        </summary>
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          {attempt.status !== "completed" ? (
+            <form
+              onSubmit={schedule.submit(
+                "/api/app/portal/schedule-retest",
+                hidden,
+              )}
+              className="space-y-3 rounded-lg bg-muted p-4"
+            >
+              <h4 className="text-sm font-semibold">Schedule and assign</h4>
+              <Field label="Assignee">
+                <select
+                  className={field}
+                  name="assignedTo"
+                  required
+                  defaultValue={attempt.assignedTo ?? ""}
+                >
+                  <option value="">Select tester</option>
+                  {retests.members.map((member) => (
+                    <option key={member.userId} value={member.userId}>
+                      {member.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Scheduled for">
+                <input
+                  className={field}
+                  type="datetime-local"
+                  name="scheduledFor"
+                  required
+                />
+              </Field>
+              <ActionError error={schedule.error} />
+              <Button type="submit" variant="secondary">
+                Save schedule
+              </Button>
+            </form>
+          ) : null}
+          <form
+            onSubmit={note.submit("/api/app/portal/add-retest-note", hidden)}
+            className="space-y-3 rounded-lg bg-muted p-4"
+          >
+            <h4 className="text-sm font-semibold">Add note</h4>
+            <Field label="Visibility">
+              <select
+                className={field}
+                name="visibility"
+                defaultValue="internal"
+              >
+                <option value="internal">Internal only</option>
+                <option value="client">Shared with client</option>
+              </select>
+            </Field>
+            <Field label="Note">
+              <textarea className={area} name="body" required rows={3} />
+            </Field>
+            <ActionError error={note.error} />
+            <Button type="submit" variant="secondary">
+              Add note
+            </Button>
+          </form>
+          <form
+            onSubmit={attach.submit(
+              "/api/app/portal/attach-retest-evidence",
+              hidden,
+            )}
+            className="space-y-3 rounded-lg bg-muted p-4"
+          >
+            <h4 className="text-sm font-semibold">Attach evidence</h4>
+            <Field label="Evidence">
+              <select className={field} name="evidenceId" required>
+                <option value="">Select evidence</option>
+                {retests.availableEvidence.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.filename}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <ActionError error={attach.error} />
+            <Button type="submit" variant="secondary">
+              Attach
+            </Button>
+          </form>
+          {attempt.status !== "completed" ? (
+            <form
+              onSubmit={complete.submit(
+                "/api/app/portal/complete-retest",
+                hidden,
+              )}
+              className="space-y-3 rounded-lg bg-muted p-4"
+            >
+              <h4 className="text-sm font-semibold">Complete retest</h4>
+              <Field label="Outcome">
+                <select className={field} name="outcome" required>
+                  <option value="fixed">Fixed</option>
+                  <option value="partially_remediated">
+                    Partially remediated
+                  </option>
+                  <option value="not_remediated">Not remediated</option>
+                  <option value="risk_accepted">Risk accepted</option>
+                  <option value="unable_to_verify">Unable to verify</option>
+                </select>
+              </Field>
+              <Field label="Comparison with original finding">
+                <textarea
+                  className={area}
+                  name="comparison"
+                  required
+                  rows={3}
+                />
+              </Field>
+              <Field label="Outcome notes">
+                <textarea className={area} name="notes" rows={2} />
+              </Field>
+              <ActionError error={complete.error} />
+              <Button type="submit">Complete and create report revision</Button>
+            </form>
+          ) : null}
+        </div>
+      </details>
+      {attachments.length || notes.length ? (
+        <div className="mt-4 grid gap-4 text-xs text-slate-600 sm:grid-cols-2">
+          <div>
+            <h4 className="font-semibold text-slate-800">Evidence</h4>
+            <ul className="mt-1 space-y-1">
+              {attachments.map((item) => (
+                <li key={item.evidenceId}>
+                  {item.filename} · {item.classification}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h4 className="font-semibold text-slate-800">Notes</h4>
+            <ul className="mt-1 space-y-1">
+              {notes.map((item) => (
+                <li key={item.id}>
+                  <span className="font-medium">{item.visibility}</span> ·{" "}
+                  {item.body}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
+  const query = useQuery({
+    queryKey: adminKey(engagementId),
+    queryFn: () =>
+      api<PortalAdministration>(
+        `/api/app/portal/engagements/${engagementId}/administration`,
+      ),
+  });
+  const keys = [[...adminKey(engagementId)]];
+  const grant = usePortalAction(keys);
+  const revoke = usePortalAction(keys);
+  const share = usePortalAction(keys);
+  if (query.isError) throw query.error;
+  if (!query.data) return <Loading />;
+  const portal = query.data;
+  const base = `/api/app/portal/engagements/${engagementId}`;
+  return (
+    <Stack>
+      <SectionHeader
+        title="Client portal"
+        description="Grant named contacts access, then explicitly share only published findings and permitted report versions."
+        state={`${portal.grants.length} contacts`}
+      />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <ActionDetails label="Grant contact access" open>
+          <form
+            onSubmit={grant.submit(`${base}/grant-access`)}
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            <Field label="Client contact">
+              <select className={field} name="contactId" required>
+                <option value="">Select linked user</option>
+                {portal.contacts.map((contact) => (
+                  <option key={contact.id} value={contact.id}>
+                    {contact.name} ({contact.email})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Access level">
+              <select
+                className={field}
+                name="accessLevel"
+                defaultValue="standard"
+              >
+                <option value="standard">Standard</option>
+                <option value="administrator">Administrator</option>
+                <option value="read_only">Read only</option>
+              </select>
+            </Field>
+            <Button type="submit">Grant access</Button>
+            <ActionError error={grant.error} />
+          </form>
+        </ActionDetails>
+        <div className="rounded-xl border bg-paper">
+          <div className="border-b p-4">
+            <h3 className="font-semibold">Authorised contacts</h3>
+          </div>
+          <ActionError error={revoke.error} />
+          {portal.grants.length ? (
+            <ul className="divide-y">
+              {portal.grants.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex items-center justify-between gap-3 p-4"
+                >
+                  <div>
+                    <p className="text-sm font-medium">{item.name}</p>
+                    <p className="text-xs text-slate-500">
+                      {item.email} · {item.accessLevel}
+                    </p>
+                  </div>
+                  <form
+                    onSubmit={revoke.submit(`${base}/revoke-access`, {
+                      grantId: item.id,
+                    })}
+                  >
+                    <ConfirmButton
+                      title="Revoke portal access?"
+                      description={`${item.name} (${item.email}) will no longer see this engagement in the client portal.`}
+                      confirmLabel="Revoke access"
+                    >
+                      Revoke
+                    </ConfirmButton>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="p-4 text-sm text-slate-500">
+              No contacts can access this engagement.
+            </p>
+          )}
+        </div>
+      </div>
+      <ActionError error={share.error} />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <div className="rounded-xl border bg-paper">
+          <div className="border-b p-4">
+            <h3 className="font-semibold">Finding publication</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Draft and unpublished findings cannot be shared.
+            </p>
+          </div>
+          <ul className="divide-y">
+            {portal.findings.map((finding) => (
+              <li
+                key={finding.id}
+                className="flex items-center justify-between gap-3 p-4"
+              >
+                <div>
+                  <p className="text-sm font-medium">
+                    {finding.identifier} · {finding.title}
+                  </p>
+                  <p className="text-xs capitalize text-slate-500">
+                    {humanise(finding.status)}
+                  </p>
+                </div>
+                <form
+                  onSubmit={share.submit(`${base}/set-finding-visibility`, {
+                    findingId: finding.id,
+                  })}
+                >
+                  <input
+                    type="hidden"
+                    name="visible"
+                    value={finding.clientVisible ? "false" : "true"}
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant={finding.clientVisible ? "secondary" : "primary"}
+                    disabled={!finding.publishedAt && !finding.clientVisible}
+                  >
+                    {finding.clientVisible ? "Hide" : "Share"}
+                  </Button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="rounded-xl border bg-paper">
+          <div className="border-b p-4">
+            <h3 className="font-semibold">Report publication</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Only client review, approved, or published versions can be shared.
+            </p>
+          </div>
+          <ul className="divide-y">
+            {portal.reports.map((report) => {
+              const shareable = [
+                "client_review",
+                "approved",
+                "published",
+                "superseded",
+              ].includes(report.versionStatus);
+              return (
+                <li
+                  key={report.versionId}
+                  className="flex items-center justify-between gap-3 p-4"
+                >
+                  <div>
+                    <p className="text-sm font-medium">
+                      {report.title} · v{report.version}
+                    </p>
+                    <p className="text-xs capitalize text-slate-500">
+                      {humanise(report.versionStatus)}
+                    </p>
+                  </div>
+                  <form
+                    onSubmit={share.submit(`${base}/set-report-visibility`, {
+                      reportVersionId: report.versionId,
+                    })}
+                  >
+                    <input
+                      type="hidden"
+                      name="visible"
+                      value={report.clientVisible ? "false" : "true"}
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant={report.clientVisible ? "secondary" : "primary"}
+                      disabled={!shareable && !report.clientVisible}
+                    >
+                      {report.clientVisible ? "Hide" : "Share"}
+                    </Button>
+                  </form>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+      {!portal.availableMemberCount ? (
+        <p className="text-xs text-slate-500">
+          Client contacts are managed from the client record and must be linked
+          to a user account before access can be granted.
+        </p>
+      ) : null}
+    </Stack>
+  );
+}
+
+function ActionError({ error }: { error: string | null }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className="text-xs text-red-700">
+      {error}
+    </p>
+  );
+}
+
+function Loading() {
+  return (
+    <div role="status" aria-live="polite" className="sr-only">
+      Loading
+    </div>
+  );
+}
+
+function SectionHeader({
+  title,
+  description,
+  state,
+}: {
+  title: string;
+  description: string;
+  state: string;
+}) {
+  return (
+    <header className="flex flex-wrap items-start justify-between gap-3 rounded-xl border bg-paper p-5">
+      <div>
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="mt-1 text-sm text-slate-500">{description}</p>
+      </div>
+      <StatusPill tone="info">{state}</StatusPill>
+    </header>
+  );
+}
+
+function Stack({ children }: { children: ReactNode }) {
+  return <div className="space-y-5">{children}</div>;
+}
+
+function ActionDetails({
+  label,
+  children,
+  open = false,
+}: {
+  label: string;
+  children: ReactNode;
+  open?: boolean;
+}) {
+  return (
+    <details className="rounded-xl border bg-paper" open={open}>
+      <summary className="cursor-pointer px-5 py-4 text-sm font-semibold focus-visible:outline-offset-[-3px]">
+        {label}
+      </summary>
+      <div className="border-t p-5">{children}</div>
+    </details>
+  );
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="block text-xs font-medium text-slate-600">
+      <span className="mb-1.5 block">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function RecordList({
+  children,
+  empty,
+}: {
+  children: ReactNode[];
+  empty: string;
+}) {
+  return (
+    <section className="overflow-hidden rounded-xl border bg-paper">
+      {children.length ? (
+        children
+      ) : (
+        <div className="p-10 text-center">
+          <CircleAlert className="mx-auto size-5 text-slate-400" />
+          <p className="mt-2 text-sm text-slate-500">{empty}</p>
+        </div>
+      )}
+    </section>
+  );
 }

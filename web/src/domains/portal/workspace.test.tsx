@@ -1,0 +1,387 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { EngagementRetests, PortalAdministration } from "./types";
+import { ClientPortalSection, RetestingSection } from "./workspace";
+
+const engagementId = "0197f30f-122c-7000-8000-000000000004";
+const props = {
+  engagementId,
+  organisationId: "o",
+  userId: "u",
+  timeZone: "UTC",
+};
+
+const retests: EngagementRetests = {
+  attempts: [
+    {
+      attempt: {
+        id: "a1",
+        findingId: "f1",
+        assignedTo: null,
+        status: "requested",
+        outcome: null,
+        notes: "Client asked for a retest",
+        scheduledFor: null,
+        originalFindingVersion: 1,
+        requestedAt: "2026-01-01T00:00:00.000Z",
+        completedAt: null,
+      },
+      finding: {
+        id: "f1",
+        identifier: "F-001",
+        title: "Broken object level authorisation",
+      },
+    },
+    {
+      attempt: {
+        id: "a2",
+        findingId: "f2",
+        assignedTo: "m1",
+        status: "completed",
+        outcome: "partially_remediated",
+        notes: null,
+        scheduledFor: "2026-01-02T00:00:00.000Z",
+        originalFindingVersion: 2,
+        requestedAt: "2026-01-01T00:00:00.000Z",
+        completedAt: "2026-01-03T00:00:00.000Z",
+      },
+      finding: { id: "f2", identifier: "F-002", title: "Weak session timeout" },
+    },
+  ],
+  notes: [
+    {
+      id: "n1",
+      retestAttemptId: "a2",
+      visibility: "client",
+      body: "Retest is scheduled",
+      createdAt: "2026-01-02T00:00:00.000Z",
+    },
+  ],
+  attachments: [
+    {
+      retestAttemptId: "a2",
+      evidenceId: "e1",
+      filename: "retest.png",
+      classification: "internal",
+    },
+  ],
+  availableEvidence: [{ id: "e1", filename: "retest.png" }],
+  members: [{ userId: "m1", name: "Retest Consultant" }],
+};
+
+const administration: PortalAdministration = {
+  clientId: "c",
+  contacts: [{ id: "k1", name: "Portal Client", email: "client@example.com" }],
+  grants: [
+    {
+      id: "g1",
+      contactId: "k1",
+      accessLevel: "standard",
+      name: "Portal Client",
+      email: "client@example.com",
+    },
+  ],
+  findings: [
+    {
+      id: "f1",
+      identifier: "F-001",
+      title: "Shared finding",
+      status: "published",
+      publishedAt: "2026-01-01T00:00:00.000Z",
+      clientVisible: true,
+    },
+    {
+      id: "f3",
+      identifier: "F-003",
+      title: "Draft finding",
+      status: "draft",
+      publishedAt: null,
+      clientVisible: false,
+    },
+  ],
+  reports: [
+    {
+      reportId: "r1",
+      title: "Final report",
+      version: 1,
+      versionId: "rv1",
+      versionStatus: "published",
+      clientVisible: false,
+    },
+    {
+      reportId: "r2",
+      title: "Internal report",
+      version: 1,
+      versionId: "rv2",
+      versionStatus: "internal_review",
+      clientVisible: false,
+    },
+  ],
+  availableMemberCount: 3,
+};
+
+function mockFetch(data: unknown) {
+  const calls: Array<{ url: URL; init: RequestInit }> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input, "http://localhost");
+      calls.push({ url, init });
+      const body = init.method === "POST" ? { ok: true } : data;
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }),
+  );
+  return calls;
+}
+
+function renderSection(node: React.ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>{node}</QueryClientProvider>,
+  );
+}
+
+const posts = (calls: Array<{ url: URL; init: RequestInit }>) =>
+  calls.filter((c) => c.init.method === "POST");
+
+// The screens.e2e checkSelectOptions walk reads every select inside <details>.
+function selectSchema(container: HTMLElement) {
+  return Array.from(container.querySelectorAll("details select")).map(
+    (select) => [
+      (select as HTMLSelectElement).name,
+      Array.from((select as HTMLSelectElement).options).map((o) => o.value),
+    ],
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("RetestingSection", () => {
+  it("renders attempts, notes and evidence, and posts every retest action", async () => {
+    const calls = mockFetch(retests);
+    const { container } = renderSection(<RetestingSection {...props} />);
+    expect(
+      await screen.findByRole("heading", { name: "Retesting" }),
+    ).toBeVisible();
+    expect(screen.getByText("2 attempts")).toBeVisible();
+    expect(calls[0].url.pathname).toBe(
+      `/api/app/portal/engagements/${engagementId}/retests`,
+    );
+    const open = screen
+      .getByRole("heading", { name: "Broken object level authorisation" })
+      .closest("article")!;
+    const done = screen
+      .getByRole("heading", { name: "Weak session timeout" })
+      .closest("article")!;
+    expect(
+      within(done).getByText("Retest is scheduled", { exact: false }),
+    ).toBeVisible();
+    expect(within(done).getByText("retest.png · internal")).toBeVisible();
+    // Completed attempts only offer notes and evidence.
+    expect(
+      within(done).queryByRole("button", { name: "Save schedule" }),
+    ).toBeNull();
+    expect(
+      within(done).queryByRole("button", {
+        name: "Complete and create report revision",
+      }),
+    ).toBeNull();
+
+    expect(selectSchema(container)).toEqual([
+      ["assignedTo", ["", "m1"]],
+      ["visibility", ["internal", "client"]],
+      ["evidenceId", ["", "e1"]],
+      [
+        "outcome",
+        [
+          "fixed",
+          "partially_remediated",
+          "not_remediated",
+          "risk_accepted",
+          "unable_to_verify",
+        ],
+      ],
+      ["visibility", ["internal", "client"]],
+      ["evidenceId", ["", "e1"]],
+    ]);
+
+    const form = within(open);
+    fireEvent.change(form.getByLabelText("Assignee"), {
+      target: { value: "m1" },
+    });
+    fireEvent.change(form.getByLabelText("Scheduled for"), {
+      target: { value: "2026-08-01T10:00" },
+    });
+    fireEvent.click(form.getByRole("button", { name: "Save schedule" }));
+    fireEvent.change(form.getByLabelText("Note"), {
+      target: { value: "Use the regression account" },
+    });
+    fireEvent.click(form.getByRole("button", { name: "Add note" }));
+    fireEvent.change(form.getByLabelText("Evidence"), {
+      target: { value: "e1" },
+    });
+    fireEvent.click(form.getByRole("button", { name: "Attach" }));
+    fireEvent.change(form.getByLabelText("Outcome"), {
+      target: { value: "not_remediated" },
+    });
+    fireEvent.change(form.getByLabelText("Comparison with original finding"), {
+      target: { value: "Still vulnerable" },
+    });
+    fireEvent.click(
+      form.getByRole("button", { name: "Complete and create report revision" }),
+    );
+    await waitFor(() => expect(posts(calls)).toHaveLength(4));
+    const sent = Object.fromEntries(
+      posts(calls).map((c) => [
+        c.url.pathname,
+        JSON.parse(String(c.init.body)),
+      ]),
+    );
+    const hidden = { attemptId: "a1", engagementId };
+    expect(sent["/api/app/portal/schedule-retest"]).toEqual({
+      ...hidden,
+      assignedTo: "m1",
+      scheduledFor: "2026-08-01T10:00",
+    });
+    expect(sent["/api/app/portal/add-retest-note"]).toEqual({
+      ...hidden,
+      visibility: "internal",
+      body: "Use the regression account",
+    });
+    expect(sent["/api/app/portal/attach-retest-evidence"]).toEqual({
+      ...hidden,
+      evidenceId: "e1",
+    });
+    expect(sent["/api/app/portal/complete-retest"]).toEqual({
+      ...hidden,
+      outcome: "not_remediated",
+      comparison: "Still vulnerable",
+      notes: "",
+    });
+    for (const c of posts(calls))
+      expect(new Headers(c.init.headers).get("X-DingoDocs-Action")).toBe("1");
+  });
+
+  it("shows the empty state", async () => {
+    mockFetch({ ...retests, attempts: [], notes: [], attachments: [] });
+    renderSection(<RetestingSection {...props} />);
+    expect(
+      await screen.findByText("No retest requests have been submitted."),
+    ).toBeVisible();
+  });
+});
+
+describe("ClientPortalSection", () => {
+  it("renders the 'Client portal' heading and posts grant, revoke, share and hide", async () => {
+    const calls = mockFetch(administration);
+    const { container } = renderSection(<ClientPortalSection {...props} />);
+    expect(
+      await screen.findByRole("heading", { name: "Client portal" }),
+    ).toBeVisible();
+    expect(calls[0].url.pathname).toBe(
+      `/api/app/portal/engagements/${engagementId}/administration`,
+    );
+    expect(selectSchema(container)).toEqual([
+      ["contactId", ["", "k1"]],
+      ["accessLevel", ["standard", "administrator", "read_only"]],
+    ]);
+    const base = `/api/app/portal/engagements/${engagementId}`;
+
+    fireEvent.change(screen.getByLabelText("Client contact"), {
+      target: { value: "k1" },
+    });
+    fireEvent.change(screen.getByLabelText("Access level"), {
+      target: { value: "read_only" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Grant access" }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0].url.pathname).toBe(`${base}/grant-access`);
+    expect(JSON.parse(String(posts(calls)[0].init.body))).toEqual({
+      contactId: "k1",
+      accessLevel: "read_only",
+    });
+
+    // Unpublished findings and non-shareable report versions cannot be shared.
+    const draft = screen.getByText("F-003 · Draft finding").closest("li")!;
+    expect(within(draft).getByRole("button", { name: "Share" })).toBeDisabled();
+    const internal = screen.getByText("Internal report · v1").closest("li")!;
+    expect(
+      within(internal).getByRole("button", { name: "Share" }),
+    ).toBeDisabled();
+
+    const shared = screen.getByText("F-001 · Shared finding").closest("li")!;
+    fireEvent.click(within(shared).getByRole("button", { name: "Hide" }));
+    const report = screen.getByText("Final report · v1").closest("li")!;
+    fireEvent.click(within(report).getByRole("button", { name: "Share" }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(3));
+    expect(posts(calls)[1].url.pathname).toBe(`${base}/set-finding-visibility`);
+    expect(JSON.parse(String(posts(calls)[1].init.body))).toEqual({
+      visible: "false",
+      findingId: "f1",
+    });
+    expect(posts(calls)[2].url.pathname).toBe(`${base}/set-report-visibility`);
+    expect(JSON.parse(String(posts(calls)[2].init.body))).toEqual({
+      visible: "true",
+      reportVersionId: "rv1",
+    });
+
+    const grant = screen
+      .getByText("client@example.com · standard")
+      .closest("li")!;
+    fireEvent.click(within(grant).getByRole("button", { name: "Revoke" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Revoke portal access?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Revoke access" }),
+    );
+    await waitFor(() => expect(posts(calls)).toHaveLength(4));
+    expect(posts(calls)[3].url.pathname).toBe(`${base}/revoke-access`);
+    expect(JSON.parse(String(posts(calls)[3].init.body))).toEqual({
+      grantId: "g1",
+    });
+  });
+
+  it("surfaces the action error message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string, init: RequestInit = {}) =>
+        init.method === "POST"
+          ? new Response(
+              JSON.stringify({
+                error: {
+                  code: "not_found",
+                  message: "The requested portal resource was not found",
+                },
+              }),
+              { status: 404 },
+            )
+          : new Response(JSON.stringify(administration), { status: 200 }),
+      ),
+    );
+    renderSection(<ClientPortalSection {...props} />);
+    fireEvent.change(await screen.findByLabelText("Client contact"), {
+      target: { value: "k1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Grant access" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The requested portal resource was not found",
+    );
+  });
+});
