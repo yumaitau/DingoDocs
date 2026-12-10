@@ -56,8 +56,8 @@ func newHTTPFixture(t *testing.T) *httpFixture {
 	rec := &events.Recorder{}
 	deps := &app.Deps{
 		Config: cfg, DB: database, Sessions: sessions, Checker: checker,
-		Auth:   &authz.Resolver{DB: database, Sessions: sessions, Checker: checker},
-		Audit:  &audit.Logger{DB: database}, Events: rec, Services: &app.Services{},
+		Auth:  &authz.Resolver{DB: database, Sessions: sessions, Checker: checker},
+		Audit: &audit.Logger{DB: database}, Events: rec, Services: &app.Services{},
 	}
 	root := chi.NewRouter()
 	root.Use(httpx.RequestIDMiddleware, authz.CacheMiddleware)
