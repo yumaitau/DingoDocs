@@ -34,10 +34,8 @@ podLabels:
 
 env:
   NODE_ENV: production
-  NEXT_TELEMETRY_DISABLED: "1"
   APP_URL: https://dingodocs.example.com
   BETTER_AUTH_URL: https://dingodocs.example.com
-  NEXT_PUBLIC_BETTER_AUTH_URL: https://dingodocs.example.com
   TRUSTED_ORIGINS: https://dingodocs.example.com
   REQUIRE_EMAIL_VERIFICATION: "true"
   SIGN_UP_MODE: invite

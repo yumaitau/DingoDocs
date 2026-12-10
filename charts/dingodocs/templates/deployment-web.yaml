@@ -45,7 +45,7 @@ spec:
         - name: migration
           image: "{{ required "image.repository is required" .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["node", "dist/migrate.cjs"]
+          args: ["migrate"]
           envFrom:
             - configMapRef:
                 name: {{ include "dingodocs.fullname" . }}-config
@@ -131,14 +131,12 @@ spec:
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           {{- if or .Values.securityContext.readOnlyRootFilesystem .Values.persistence.enabled .Values.extraVolumeMounts }}
-          # The image runs the standalone Next.js server as a non-root user, so every path it
-          # writes to needs its own writable mount once the root is read-only.
+          # The image runs the Go server as a non-root user, so every path it writes
+          # to needs its own writable mount once the root is read-only.
           volumeMounts:
             {{- if .Values.securityContext.readOnlyRootFilesystem }}
             - name: tmp
               mountPath: /tmp
-            - name: next-cache
-              mountPath: /app/.next/cache
             {{- end }}
             {{- if .Values.persistence.enabled }}
             - name: app-storage
@@ -152,8 +150,6 @@ spec:
       volumes:
         {{- if .Values.securityContext.readOnlyRootFilesystem }}
         - name: tmp
-          emptyDir: {}
-        - name: next-cache
           emptyDir: {}
         {{- end }}
         {{- if .Values.persistence.enabled }}

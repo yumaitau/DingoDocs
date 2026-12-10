@@ -35,8 +35,8 @@ One container image executes both runtime roles:
 
 | Runtime role | Command | Network / Health | Responsibility |
 |---|---|---|---|
-| **Web & Background Worker (`app` / `web`)** | `node server.js` | HTTP port `3000`; liveness `GET /api/health`; readiness `GET /api/ready` | Serves the Next.js 16 UI, Client Portal (`/portal`), Server Actions, Better Auth 1.7 / OIDC / Per-Org SAML 2.0 / SCIM 2.0, REST API (`/api/v1`), HTTP MCP (`/api/mcp`), and the embedded Go job dispatcher (`delivery` lane: 16 goroutines; `node` lane: 2 goroutines) |
-| **Database Migration (`migrate`)** | `node dist/migrate.cjs` | One-shot job; no inbound port; must exit `0` before web starts | Applies idempotent Drizzle SQL migrations (`src/db/migrations/`) and creates the PostgreSQL row-level security role `dingodocs_tenant` |
+| **Web & Background Worker (`app` / `web`)** | `dingodocs serve` (image default; legacy `node server.js` is mapped to it) | HTTP port `3000`; liveness `GET /api/health`; readiness `GET /api/ready` | Single Go binary serving the embedded React UI, Client Portal (`/portal`), Server Actions, Better Auth 1.7 / OIDC / Per-Org SAML 2.0 / SCIM 2.0, REST API (`/api/v1`), HTTP MCP (`/api/mcp`), and the in-process Go job dispatcher |
+| **Database Migration (`migrate`)** | `dingodocs migrate` (legacy `node dist/migrate.cjs` is mapped to it) | One-shot job; no inbound port; must exit `0` before web starts | Applies the embedded, drizzle-compatible SQL migrations and creates the PostgreSQL row-level security role `dingodocs_tenant` |
 
 DingoDocs **never requires Redis** (background job queues use PostgreSQL `FOR UPDATE SKIP LOCKED` with fenced leases), **never phones home** to a vendor control plane, and supports **100% air-gapped operation**.
 

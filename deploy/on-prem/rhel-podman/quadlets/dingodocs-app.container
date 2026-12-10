@@ -22,10 +22,9 @@ Secret=dingodocs_minio_password,type=env,target=S3_SECRET_ACCESS_KEY
 Volume=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:/etc/ssl/certs/corp-ca-bundle.pem:ro,z
 ReadOnly=true
 Tmpfs=/tmp:rw,nosuid,size=256m
-Tmpfs=/app/.next/cache:rw,nosuid,size=256m
 NoNewPrivileges=true
 DropCapability=ALL
-HealthCmd=node -e "fetch('http://127.0.0.1:3000/api/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HealthCmd=dingodocs healthcheck /api/ready
 HealthInterval=30s
 HealthTimeout=5s
 HealthRetries=3

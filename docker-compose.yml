@@ -9,7 +9,6 @@ services:
       DATABASE_URL: postgres://dingodocs:${POSTGRES_PASSWORD:-dingodocs}@postgres:5432/dingodocs
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
-      NEXT_PUBLIC_BETTER_AUTH_URL: ${NEXT_PUBLIC_BETTER_AUTH_URL:-http://localhost:3000}
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-http://localhost:3000}
       REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-true}
       SIGN_UP_MODE: ${SIGN_UP_MODE:-open}
@@ -55,7 +54,7 @@ services:
 
   migrate:
     build: *app-build
-    command: ["node", "dist/migrate.cjs"]
+    command: ["migrate"]
     environment:
       DATABASE_URL: postgres://dingodocs:${POSTGRES_PASSWORD:-dingodocs}@postgres:5432/dingodocs
     depends_on:

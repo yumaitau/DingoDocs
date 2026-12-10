@@ -1,0 +1,137 @@
+{
+  "node": "v26.13.1",
+  "utf8": [
+    {
+      "hex": "41",
+      "text": "A"
+    },
+    {
+      "hex": "ff",
+      "text": "�"
+    },
+    {
+      "hex": "ffff",
+      "text": "��"
+    },
+    {
+      "hex": "e282",
+      "text": "�"
+    },
+    {
+      "hex": "e28241",
+      "text": "�A"
+    },
+    {
+      "hex": "f09f98",
+      "text": "�"
+    },
+    {
+      "hex": "f09f9841",
+      "text": "�A"
+    },
+    {
+      "hex": "c0af",
+      "text": "��"
+    },
+    {
+      "hex": "eda080",
+      "text": "���"
+    },
+    {
+      "hex": "f4908080",
+      "text": "����"
+    },
+    {
+      "hex": "80bf",
+      "text": "��"
+    },
+    {
+      "hex": "e2828241",
+      "text": "₂A"
+    },
+    {
+      "hex": "efbbbf41",
+      "text": "﻿A"
+    },
+    {
+      "hex": "f8888080",
+      "text": "����"
+    },
+    {
+      "hex": "c3",
+      "text": "�"
+    },
+    {
+      "hex": "41c3",
+      "text": "A�"
+    },
+    {
+      "hex": "edbfbf",
+      "text": "���"
+    },
+    {
+      "hex": "f0908080",
+      "text": "𐀀"
+    },
+    {
+      "hex": "e0a0",
+      "text": "�"
+    },
+    {
+      "hex": "e080",
+      "text": "��"
+    },
+    {
+      "hex": "f08f",
+      "text": "��"
+    },
+    {
+      "hex": "c2c2",
+      "text": "��"
+    },
+    {
+      "hex": "ffe282ac",
+      "text": "�€"
+    },
+    {
+      "hex": "6f6bfffe0a",
+      "text": "ok��\n"
+    },
+    {
+      "hex": "e2ff82",
+      "text": "���"
+    }
+  ],
+  "multipart": [
+    {
+      "filename": "out.log",
+      "type": "text/plain",
+      "body": "--BOUNDARY\r\nContent-Disposition: form-data; name=\"files\"; filename=\"out.log\"\r\nContent-Type: text/plain\r\n\r\nbody\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"classification\"\r\n\r\nrestricted\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"restrictionReason\"\r\n\r\nline1\r\nline2\r\nline3\r\nline4 \"q\"\r\n--BOUNDARY--\r\n"
+    },
+    {
+      "filename": "a\"b\\c\r\ndé.log",
+      "type": "Text/PLAIN; Charset=UTF-8",
+      "body": "--BOUNDARY\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a%22b\\c%0D%0Adé.log\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nbody\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"classification\"\r\n\r\nrestricted\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"restrictionReason\"\r\n\r\nline1\r\nline2\r\nline3\r\nline4 \"q\"\r\n--BOUNDARY--\r\n"
+    },
+    {
+      "filename": "tab\there",
+      "type": "text/pléin",
+      "body": "--BOUNDARY\r\nContent-Disposition: form-data; name=\"files\"; filename=\"tab\there\"\r\nContent-Type: application/octet-stream\r\n\r\nbody\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"classification\"\r\n\r\nrestricted\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"restrictionReason\"\r\n\r\nline1\r\nline2\r\nline3\r\nline4 \"q\"\r\n--BOUNDARY--\r\n"
+    },
+    {
+      "filename": "x",
+      "type": "a\tb",
+      "body": "--BOUNDARY\r\nContent-Disposition: form-data; name=\"files\"; filename=\"x\"\r\nContent-Type: application/octet-stream\r\n\r\nbody\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"classification\"\r\n\r\nrestricted\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"restrictionReason\"\r\n\r\nline1\r\nline2\r\nline3\r\nline4 \"q\"\r\n--BOUNDARY--\r\n"
+    },
+    {
+      "filename": "y",
+      "type": "image/PNG",
+      "body": "--BOUNDARY\r\nContent-Disposition: form-data; name=\"files\"; filename=\"y\"\r\nContent-Type: image/png\r\n\r\nbody\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"classification\"\r\n\r\nrestricted\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"restrictionReason\"\r\n\r\nline1\r\nline2\r\nline3\r\nline4 \"q\"\r\n--BOUNDARY--\r\n"
+    },
+    {
+      "filename": "z",
+      "type": "xy",
+      "body": "--BOUNDARY\r\nContent-Disposition: form-data; name=\"files\"; filename=\"z\"\r\nContent-Type: application/octet-stream\r\n\r\nbody\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"classification\"\r\n\r\nrestricted\r\n--BOUNDARY\r\nContent-Disposition: form-data; name=\"restrictionReason\"\r\n\r\nline1\r\nline2\r\nline3\r\nline4 \"q\"\r\n--BOUNDARY--\r\n"
+    }
+  ]
+}

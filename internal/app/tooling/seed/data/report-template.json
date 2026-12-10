@@ -1,0 +1,161 @@
+{
+  "sections": [
+    {
+      "id": "cover",
+      "type": "cover"
+    },
+    {
+      "id": "document-control",
+      "type": "document_control",
+      "title": "Document control"
+    },
+    {
+      "id": "confidentiality",
+      "type": "confidentiality",
+      "title": "Confidentiality and distribution",
+      "content": "This report is confidential and intended solely for the named client. It may contain information that could assist an attacker if disclosed. Recipients must store, transmit, and destroy the document according to the classification marked on every page.\n\nDo not forward this report, screenshots, or extracts outside the authorised distribution list without written approval from the assessing organisation. Findings remain valid only for the tested systems, the approved scope, and the testing window recorded in this document.\n\nNothing in this report constitutes a warranty that the environment is free of vulnerabilities. Testing is time-boxed, risk-based, and constrained by the Rules of Engagement."
+    },
+    {
+      "id": "toc",
+      "type": "table_of_contents",
+      "title": "Table of contents",
+      "options": {
+        "pageBreakBefore": true
+      }
+    },
+    {
+      "id": "executive-summary",
+      "type": "executive_summary",
+      "title": "Executive summary",
+      "content": "This report presents the outcomes of {{engagement.name}} ({{engagement.reference}}) performed for {{client.name}} between {{engagement.startDate}} and {{engagement.endDate}}."
+    },
+    {
+      "id": "severity-ratings",
+      "type": "severity_ratings",
+      "title": "Severity classification"
+    },
+    {
+      "id": "severity-chart",
+      "type": "chart",
+      "title": "Finding severity overview",
+      "condition": {
+        "field": "hasFindings",
+        "operator": "truthy"
+      }
+    },
+    {
+      "id": "scope",
+      "type": "scope",
+      "title": "Project scope"
+    },
+    {
+      "id": "exclusions",
+      "type": "prose",
+      "title": "Exclusions and constraints",
+      "content": "{{engagement.constraints}}\n\nTesting was limited to the approved scope, methods, and window. Out-of-scope systems were not assessed."
+    },
+    {
+      "id": "methodology",
+      "type": "methodology",
+      "title": "Assessment methodology",
+      "reusableKey": "methodology"
+    },
+    {
+      "id": "findings",
+      "type": "findings",
+      "title": "Technical findings",
+      "options": {
+        "pageBreakBefore": true
+      }
+    },
+    {
+      "id": "recommendations",
+      "type": "recommendations",
+      "title": "Prioritised recommendations"
+    },
+    {
+      "id": "assets",
+      "type": "assets",
+      "title": "Assessed assets"
+    },
+    {
+      "id": "evidence",
+      "type": "evidence",
+      "title": "Evidence register",
+      "condition": {
+        "field": "hasEvidence",
+        "operator": "truthy"
+      }
+    },
+    {
+      "id": "glossary",
+      "type": "glossary",
+      "title": "Appendix A — Glossary",
+      "options": {
+        "pageBreakBefore": true
+      }
+    },
+    {
+      "id": "contacts",
+      "type": "contacts",
+      "title": "Appendix B — Contacts"
+    },
+    {
+      "id": "appendix",
+      "type": "appendix",
+      "title": "Appendix C — Report controls",
+      "content": "This document is controlled according to the classification shown in its header and footer. Published versions are immutable. Subsequent corrections are issued as a new numbered revision."
+    }
+  ],
+  "reusableContent": {
+    "methodology": "Testing followed a risk-based methodology aligned with the Penetration Testing Execution Standard and, where applicable, OWASP application testing guidance. Work was constrained by the approved Rules of Engagement.\n\n1. Pre-engagement and scoping — confirm in-scope assets, exclusions, testing windows, authorised methods, and emergency contacts.\n2. Reconnaissance and discovery — identify exposed services, application surfaces, identities, and trust boundaries using approved tooling.\n3. Vulnerability analysis — combine automated scanners with manual verification. Scanner output is treated as untrusted until a consultant confirms impact.\n4. Exploitation and proof — demonstrate practical risk only where authorised. Proof of concept is limited to the minimum evidence required.\n5. Post-exploitation and impact — assess blast radius, data exposure, and privilege pathways without unnecessary persistence.\n6. Reporting and verification guidance — document each confirmed finding with business impact, reproduction, and remediation that a client engineer can action.\n\nAutomated scanners and MCP-connected tools may contribute notes, evidence, and draft findings throughout the engagement. Those drafts are not client-visible until they complete the assessing organisation's review and publication workflow."
+  },
+  "variables": {},
+  "branding": {
+    "primaryColour": "#174b6b",
+    "accentColour": "#d59b2d",
+    "whiteLabel": true,
+    "tagline": "Confidential security assessment",
+    "organisationName": "Dingo Security"
+  },
+  "typography": {
+    "bodyFont": "Arial",
+    "headingFont": "Arial",
+    "bodySize": 11
+  },
+  "header": {
+    "left": "{{organisation.name}}",
+    "right": "{{report.classification}}",
+    "showRule": true
+  },
+  "footer": {
+    "left": "{{engagement.reference}}",
+    "showPageNumbers": true
+  },
+  "watermark": "CONFIDENTIAL",
+  "classification": "Confidential",
+  "approvals": [
+    {
+      "role": "peer_reviewer",
+      "required": true
+    },
+    {
+      "role": "quality_assurance",
+      "required": true
+    }
+  ],
+  "signatures": [
+    {
+      "label": "Prepared by",
+      "role": "Lead consultant"
+    },
+    {
+      "label": "Approved by",
+      "role": "Quality assurance"
+    },
+    {
+      "label": "Accepted by",
+      "role": "Client representative"
+    }
+  ]
+}

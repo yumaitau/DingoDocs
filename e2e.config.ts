@@ -17,21 +17,24 @@ if (
 const port = process.env.TESTERARMY_PORT ?? "3107";
 if (!/^\d+$/.test(port)) throw new Error("TESTERARMY_PORT must be numeric");
 const url = `http://127.0.0.1:${port}`;
+// The Go server (cmd/dingodocs serve) with the SPA embedded. Built by
+// scripts/run-testerarmy-tests.mjs (scripts/build-web.sh + go build).
 const app = {
   url,
   environment: "test" as const,
   readyUrl: `${url}/api/ready`,
   command: {
-    executable: process.execPath,
+    executable: "bin/dingodocs",
     env: {
       EMAIL_PROVIDER: "none",
       REQUIRE_EMAIL_VERIFICATION: "false",
       SMTP_HOST: "",
+      HOSTNAME: "127.0.0.1",
+      PORT: port,
     },
     inheritEnv: [
       "DATABASE_URL",
       "BETTER_AUTH_URL",
-      "NEXT_PUBLIC_BETTER_AUTH_URL",
       "APP_URL",
       "BETTER_AUTH_SECRET",
       "INTEGRATION_ENCRYPTION_KEY",
@@ -39,14 +42,7 @@ const app = {
       "STORAGE_PROVIDER",
       "AI_ENABLED",
     ],
-    args: [
-      "node_modules/next/dist/bin/next",
-      "start",
-      "--hostname",
-      "127.0.0.1",
-      "--port",
-      port,
-    ],
+    args: ["serve"],
     startupTimeout: 180_000,
     log: ".e2e/logs/app.log",
     reuseExisting: false,

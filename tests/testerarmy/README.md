@@ -1,12 +1,12 @@
 # Tester Army end-to-end suite
 
-Uses [`e2e`](https://tester.army/e2e) and `@e2e-dev/web` against the real Next.js app, PostgreSQL, server actions, storage and browser. No mocked application responses or AI model are needed. Existing Playwright tests remain available as `pnpm test:e2e`.
+Uses [`e2e`](https://tester.army/e2e) and `@e2e-dev/web` against the real Go server (`bin/dingodocs serve` with the React SPA embedded), PostgreSQL, storage and browser. No mocked application responses or AI model are needed. Existing Playwright tests remain available as `pnpm test:e2e`.
 
 See [local verification results](./VERIFICATION.md) for recorded runs and validation details.
 
 ## Run
 
-Requires Node 22.22.3+ on the Node 22 line, or Node 24.8+, pnpm 10.33.0, and a **disposable local PostgreSQL database whose name ends in `_e2e`**. The runner refuses remote database hosts. It migrates and seeds that database; it never resets or drops it. Repeated runs add uniquely named synthetic records, so periodically replace the disposable database yourself.
+Requires Go 1.27, Node 22.22.3+ on the Node 22 line, or Node 24.8+ (for the SPA build and the runner), pnpm 10.33.0, and a **disposable local PostgreSQL database whose name ends in `_e2e`**. The runner refuses remote database hosts. It migrates and seeds that database with the Go binary (`bin/dingodocs migrate`, `seed`, `seed-testerarmy`); it never resets or drops it. Repeated runs add uniquely named synthetic records, so periodically replace the disposable database yourself.
 
 ```sh
 createdb dingodocs_e2e
@@ -22,7 +22,7 @@ TEST_DATABASE_URL=postgres://localhost/dingodocs_e2e pnpm test:e2e:army tests/te
 TEST_DATABASE_URL=postgres://localhost/dingodocs_e2e pnpm test:e2e:army --reuse-build tests/testerarmy/imports.e2e.ts --target desktop
 ```
 
-The runner builds the app, then starts its own loopback production app on port 3107 (override `TESTERARMY_PORT`), creates random local test credentials and encryption keys, disables outbound email and AI calls, and shuts down its app when the run ends. Database server lifecycle remains yours. It does not reuse another running app. Invoke through `test:e2e:army`, which supplies the test environment, rather than invoking `e2e run` directly. Use a fresh database if the demo owner's credentials have changed.
+The runner builds the SPA (`scripts/build-web.sh`) and `bin/dingodocs` (`--reuse-build` skips both), then starts its own loopback server on port 3107 (override `TESTERARMY_PORT`), creates random local test credentials and encryption keys, disables outbound email and AI calls, and shuts down its app when the run ends. Database server lifecycle remains yours. It does not reuse another running app. Invoke through `test:e2e:army`, which supplies the test environment, rather than invoking `e2e run` directly. Use a fresh database if the demo owner's credentials have changed.
 
 ## Coverage
 

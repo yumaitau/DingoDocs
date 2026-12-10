@@ -34,7 +34,6 @@ securityContext:
 
 env:
   NODE_ENV: production
-  NEXT_TELEMETRY_DISABLED: "1"
   APP_URL: https://dingodocs.example.com
   BETTER_AUTH_URL: https://dingodocs.example.com
   TRUSTED_ORIGINS: https://dingodocs.example.com
