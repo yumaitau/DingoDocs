@@ -56,3 +56,46 @@ func TestKeyMaterial(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestEncryptRoundTripsAndUsesFreshIV(t *testing.T) {
+	k := KeyFromMaterial("integration-test-key")
+	a, err := EncryptWithKey(k, "whsec_vector-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := EncryptWithKey(k, "whsec_vector-secret")
+	if a == b || !strings.HasPrefix(a, "v1.") || len(strings.Split(a, ".")) != 4 {
+		t.Fatalf("ciphertexts %q %q", a, b)
+	}
+	if got, err := DecryptWithKey(k, a); err != nil || got != "whsec_vector-secret" {
+		t.Fatalf("round trip %q %v", got, err)
+	}
+	if strings.Contains(a, "whsec") {
+		t.Fatal("plaintext leaked")
+	}
+}
+
+// crypto.test.ts "uses development fallbacks and warns once" / "prefers
+// INTEGRATION_ENCRYPTION_KEY outside production".
+func TestKeyMaterialWarnsOnce(t *testing.T) {
+	warnedMissingKey.Store(false)
+	var warnings []string
+	previous := Warn
+	Warn = func(m string) { warnings = append(warnings, m) }
+	t.Cleanup(func() { Warn = previous })
+	env := func(values map[string]string) func(string) string {
+		return func(name string) string { return values[name] }
+	}
+	if got, _ := KeyMaterial(env(map[string]string{"NODE_ENV": "development", "INTEGRATION_ENCRYPTION_KEY": "integration-key", "BETTER_AUTH_SECRET": "auth"})); got != "integration-key" || len(warnings) != 0 {
+		t.Fatalf("got %q warnings %v", got, warnings)
+	}
+	if got, _ := KeyMaterial(env(map[string]string{"NODE_ENV": "development", "BETTER_AUTH_SECRET": "auth-secret"})); got != "auth-secret" {
+		t.Fatalf("got %q", got)
+	}
+	if got, _ := KeyMaterial(env(map[string]string{"NODE_ENV": "development"})); got != "development-integration-key" {
+		t.Fatalf("got %q", got)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "INTEGRATION_ENCRYPTION_KEY") {
+		t.Fatalf("warnings %v", warnings)
+	}
+}

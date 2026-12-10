@@ -18,7 +18,9 @@ import (
 
 // Job is a claimed background_jobs row.
 type Job struct {
-	ID          string
+	ID string
+	// OrganisationID is background_jobs.organisation_id ("" when null).
+	OrganisationID string
 	Type        string
 	Payload     map[string]any
 	Attempts    int
@@ -81,7 +83,7 @@ func Claim(ctx context.Context, pool *pgxpool.Pool, filter TypeFilter, limit int
 		  for update skip locked
 		  limit $3
 		)
-		returning id::text, type, payload, attempts, max_attempts, locked_at::text`,
+		returning id::text, coalesce(organisation_id::text, ''), type, payload, attempts, max_attempts, locked_at::text`,
 		filter.Types, lease, limit)
 	if err != nil {
 		return nil, err
@@ -89,7 +91,7 @@ func Claim(ctx context.Context, pool *pgxpool.Pool, filter TypeFilter, limit int
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Job, error) {
 		var job Job
 		var payload []byte
-		if err := row.Scan(&job.ID, &job.Type, &payload, &job.Attempts, &job.MaxAttempts, &job.LockToken); err != nil {
+		if err := row.Scan(&job.ID, &job.OrganisationID, &job.Type, &payload, &job.Attempts, &job.MaxAttempts, &job.LockToken); err != nil {
 			return job, err
 		}
 		if err := json.Unmarshal(payload, &job.Payload); err != nil || job.Payload == nil {

@@ -1,0 +1,349 @@
+package objstore
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/service"
+
+	"dingodocs/internal/storage"
+)
+
+// --- s3.test.ts -----------------------------------------------------------
+
+func TestServesOnlyPassiveImageTypes(t *testing.T) {
+	if DownloadContentType("image/png") != "image/png" || DownloadContentType("IMAGE/JPEG; charset=binary") != "image/jpeg" {
+		t.Fatal("passive types not preserved")
+	}
+	for _, typ := range []string{"application/pdf", "text/html", "image/svg+xml", "application/xml", ""} {
+		if got := DownloadContentType(typ); got != "application/octet-stream" {
+			t.Fatalf("%q -> %q", typ, got)
+		}
+	}
+}
+
+func TestEncodesFilenamesSoTheyCannotBreakTheHeader(t *testing.T) {
+	cases := map[string]string{
+		AttachmentDisposition(""):                   "attachment",
+		AttachmentDisposition("a\"b\r\nx.png"):      `attachment; filename="a_b_x.png"; filename*=UTF-8''a%22b%0D%0Ax.png`,
+		AttachmentDisposition("résumé (1).pdf"):     `attachment; filename="r_sum_ (1).pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%281%29.pdf`,
+		InlineDisposition("shot\"1\r\n.png"):        `inline; filename="shot_1_.png"; filename*=UTF-8''shot%221%0D%0A.png`,
+		AttachmentDisposition("report.pdf"):         `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf`,
+		AttachmentDisposition("a/b\\c.txt"):         `attachment; filename="a_b_c.txt"; filename*=UTF-8''a%2Fb%5Cc.txt`,
+		AttachmentDisposition("   日本  "): `attachment; filename="_"; filename*=UTF-8''%E6%97%A5%E6%9C%AC`,
+	}
+	for got, want := range cases {
+		if got != want {
+			t.Fatalf("got %q want %q", got, want)
+		}
+	}
+}
+
+type fakeS3 struct {
+	S3API
+	calls   []any
+	replies []func() (any, error)
+}
+
+func (f *fakeS3) next(input any) (any, error) {
+	f.calls = append(f.calls, input)
+	if len(f.replies) == 0 {
+		return nil, errors.New("unexpected call")
+	}
+	reply := f.replies[0]
+	f.replies = f.replies[1:]
+	return reply()
+}
+
+func (f *fakeS3) DeleteObject(_ context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	out, err := f.next(in)
+	if err != nil {
+		return nil, err
+	}
+	return out.(*s3.DeleteObjectOutput), nil
+}
+
+func (f *fakeS3) ListObjectVersions(_ context.Context, in *s3.ListObjectVersionsInput, _ ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error) {
+	out, err := f.next(in)
+	if err != nil {
+		return nil, err
+	}
+	return out.(*s3.ListObjectVersionsOutput), nil
+}
+
+func version(key, id string) types.ObjectVersion {
+	return types.ObjectVersion{Key: aws.String(key), VersionId: aws.String(id)}
+}
+
+func TestRemovesEveryVersionOfExactKeyBeforeMarkers(t *testing.T) {
+	key := "org/evidence"
+	del := func(out *s3.DeleteObjectOutput) func() (any, error) { return func() (any, error) { return out, nil } }
+	list := func(out *s3.ListObjectVersionsOutput) func() (any, error) {
+		return func() (any, error) { return out, nil }
+	}
+	fake := &fakeS3{replies: []func() (any, error){
+		del(&s3.DeleteObjectOutput{DeleteMarker: aws.Bool(true), VersionId: aws.String("marker")}),
+		list(&s3.ListObjectVersionsOutput{Versions: []types.ObjectVersion{version(key, "v1")}, IsTruncated: aws.Bool(true), NextKeyMarker: aws.String(key), NextVersionIdMarker: aws.String("v1")}),
+		list(&s3.ListObjectVersionsOutput{
+			Versions:      []types.ObjectVersion{version(key, "v2"), version(key+"-other", "sibling")},
+			DeleteMarkers: []types.DeleteMarkerEntry{{Key: aws.String(key), VersionId: aws.String("marker")}},
+		}),
+		del(&s3.DeleteObjectOutput{}), del(&s3.DeleteObjectOutput{}), del(&s3.DeleteObjectOutput{}),
+		list(&s3.ListObjectVersionsOutput{Versions: []types.ObjectVersion{version(key+"-other", "sibling")}}),
+	}}
+	if err := NewS3WithClient("s3", "evidence-test", fake, nil).Destroy(context.Background(), key); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.calls) != 7 {
+		t.Fatalf("calls %d", len(fake.calls))
+	}
+	first := fake.calls[0].(*s3.DeleteObjectInput)
+	if aws.ToString(first.Bucket) != "evidence-test" || aws.ToString(first.Key) != key || first.VersionId != nil {
+		t.Fatalf("first %+v", first)
+	}
+	second := fake.calls[2].(*s3.ListObjectVersionsInput)
+	if aws.ToString(second.KeyMarker) != key || aws.ToString(second.VersionIdMarker) != "v1" {
+		t.Fatalf("pagination %+v", second)
+	}
+	for i, want := range []string{"v1", "v2", "marker"} {
+		in := fake.calls[3+i].(*s3.DeleteObjectInput)
+		if aws.ToString(in.VersionId) != want || aws.ToString(in.Key) != key {
+			t.Fatalf("delete %d %+v", i, in)
+		}
+	}
+}
+
+func TestKeepsDestructionPendingWhenVersionListingIsDenied(t *testing.T) {
+	fake := &fakeS3{replies: []func() (any, error){
+		func() (any, error) { return &s3.DeleteObjectOutput{DeleteMarker: aws.Bool(true)}, nil },
+		func() (any, error) { return nil, errors.New("AccessDenied") },
+	}}
+	err := NewS3WithClient("s3", "evidence-test", fake, nil).Destroy(context.Background(), "org/evidence")
+	if err == nil || !strings.Contains(err.Error(), "AccessDenied") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPresignsDownloadsAsAttachmentsWithSafeContentType(t *testing.T) {
+	client := s3.New(s3.Options{
+		Region:      "ap-southeast-2",
+		Credentials: credentials.NewStaticCredentialsProvider("AKIAEXAMPLE", "example-secret", ""),
+	})
+	p := NewS3WithClient("s3", "evidence-test", client, s3.NewPresignClient(client))
+	signed, err := p.CreateDownloadURL(context.Background(), "org/evidence/1", 120*time.Second, storage.DownloadURLOptions{Filename: "report.pdf", ContentType: "application/pdf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := queryValue(signed, "response-content-disposition"); got != `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf` {
+		t.Fatalf("disposition %q", got)
+	}
+	if got := queryValue(signed, "response-content-type"); got != "application/octet-stream" {
+		t.Fatalf("type %q", got)
+	}
+	if got := queryValue(signed, "X-Amz-Expires"); got != "120" {
+		t.Fatalf("expires %q", got)
+	}
+}
+
+// --- azure-blob.test.ts ---------------------------------------------------
+
+var demoAccountKey = base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+
+func TestAzureRequiresContainerAndAccount(t *testing.T) {
+	env := func(values map[string]string) func(string) string { return func(k string) string { return values[k] } }
+	if _, err := NewAzure("azure", env(nil)); err == nil || err.Error() != "AZURE_STORAGE_CONTAINER is required" {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := NewAzure("azure", env(map[string]string{"AZURE_STORAGE_CONTAINER": "dingodocs-evidence"})); err == nil || !strings.Contains(err.Error(), "AZURE_STORAGE_ACCOUNT") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestAzureSharedKeySASUsesSafeContentTypeAndAttachment(t *testing.T) {
+	p, err := NewAzure("azure", func(k string) string {
+		return map[string]string{
+			"AZURE_STORAGE_CONTAINER":   "dingodocs-evidence",
+			"AZURE_STORAGE_ACCOUNT":     "stdingodocsprod",
+			"AZURE_STORAGE_ACCOUNT_KEY": demoAccountKey,
+		}[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := p.CreateDownloadURL(context.Background(), "org-1/evidence/report.pdf", 120*time.Second, storage.DownloadURLOptions{Filename: "report.pdf", ContentType: "application/pdf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(signed, "https://stdingodocsprod.blob.core.windows.net/dingodocs-evidence/org-1/evidence/report.pdf?") {
+		t.Fatalf("url %s", signed)
+	}
+	for key, want := range map[string]string{
+		"sp": "r", "spr": "https",
+		"rscd": `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf`,
+		"rsct": "application/octet-stream",
+	} {
+		if got := queryValue(signed, key); got != want {
+			t.Fatalf("%s = %q want %q", key, got, want)
+		}
+	}
+	if queryValue(signed, "sig") == "" {
+		t.Fatal("unsigned")
+	}
+}
+
+type fakeAzure struct {
+	AzureBackend
+	delegations int
+	uploads     [][]byte
+	deletes     []string
+	listings    [][]BlobItem
+	properties  int
+}
+
+func (f *fakeAzure) BlobURL(key string) string {
+	return "https://stdingodocsmi.blob.core.windows.net/dingodocs-evidence/" + key
+}
+
+func (f *fakeAzure) UserDelegationCredential(_ context.Context, start, expiry time.Time) (*service.UserDelegationCredential, error) {
+	f.delegations++
+	return userDelegationCredentialForTest(start, expiry), nil
+}
+
+func (f *fakeAzure) Upload(_ context.Context, _ string, body io.Reader, _ string) error {
+	b, err := io.ReadAll(body)
+	f.uploads = append(f.uploads, b)
+	return err
+}
+
+func (f *fakeAzure) DeleteIfExists(_ context.Context, key, versionID, snapshot string) error {
+	f.deletes = append(f.deletes, key+"|"+versionID+"|"+snapshot)
+	return nil
+}
+
+func (f *fakeAzure) ListVersions(context.Context, string) ([]BlobItem, error) {
+	out := f.listings[0]
+	f.listings = f.listings[1:]
+	return out, nil
+}
+
+func (f *fakeAzure) ContainerProperties(context.Context) error { f.properties++; return nil }
+
+func TestAzureUserDelegationSASKeepsPassiveImageTypeAndClampsTTL(t *testing.T) {
+	fake := &fakeAzure{}
+	p, _ := NewAzureWithBackend("azure", "dingodocs-evidence", fake, AzureAuth{Mode: "managed-identity", AccountName: "stdingodocsmi"}, "")
+	signed, err := p.CreateDownloadURL(context.Background(), "org-1/shot.png", time.Hour, storage.DownloadURLOptions{Filename: "shot.png", ContentType: "image/png"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.delegations != 1 {
+		t.Fatalf("delegations %d", fake.delegations)
+	}
+	if queryValue(signed, "skoid") != "11111111-2222-3333-4444-555555555555" || queryValue(signed, "rsct") != "image/png" ||
+		queryValue(signed, "rscd") != `attachment; filename="shot.png"; filename*=UTF-8''shot.png` {
+		t.Fatalf("url %s", signed)
+	}
+	expires, err := time.Parse(time.RFC3339, queryValue(signed, "se"))
+	if err != nil || time.Until(expires) > 905*time.Second {
+		t.Fatalf("expiry %v %v", expires, err)
+	}
+}
+
+func TestAzureMetersPutAndDeletesOnSizeMismatch(t *testing.T) {
+	payload := []byte("dingodocs evidence payload")
+	fake := &fakeAzure{}
+	p, _ := NewAzureWithBackend("azure", "c", fake, AzureAuth{Mode: "managed-identity"}, "")
+	stored, err := p.Put(context.Background(), storage.PutInput{Key: "org-1/e1", Body: bytes.NewReader(payload), MediaType: "text/plain", ExpectedSize: int64(len(payload))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(payload)
+	if stored.Size != int64(len(payload)) || stored.SHA256 != hex.EncodeToString(sum[:]) || stored.EncryptionMetadata["sse"] != "AzureStorageServiceEncryption" {
+		t.Fatalf("stored %+v", stored)
+	}
+	_, err = p.Put(context.Background(), storage.PutInput{Key: "org-1/e2", Body: bytes.NewReader(payload), MediaType: "text/plain", ExpectedSize: int64(len(payload) + 10)})
+	if !errors.Is(err, ErrSizeMismatch) || len(fake.deletes) != 1 || fake.deletes[0] != "org-1/e2||" {
+		t.Fatalf("err %v deletes %v", err, fake.deletes)
+	}
+}
+
+func TestAzurePurgesEveryVersionAndSnapshotOfExactKey(t *testing.T) {
+	key := "org/evidence"
+	fake := &fakeAzure{listings: [][]BlobItem{
+		{{Name: key, VersionID: "2026-12-01T00:00:00Z"}, {Name: key, Snapshot: "2026-12-02T00:00:00Z"}, {Name: key + "-other", VersionID: "sibling-v1"}},
+		{{Name: key + "-other", VersionID: "sibling-v1"}},
+	}}
+	p, _ := NewAzureWithBackend("azure", "c", fake, AzureAuth{Mode: "managed-identity"}, "")
+	if err := p.Destroy(context.Background(), key); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{key + "||", key + "|2026-12-01T00:00:00Z|", key + "||2026-12-02T00:00:00Z"}
+	if strings.Join(fake.deletes, ",") != strings.Join(want, ",") {
+		t.Fatalf("deletes %v", fake.deletes)
+	}
+}
+
+func TestAzureHealthCheckReadsContainerProperties(t *testing.T) {
+	fake := &fakeAzure{}
+	p, _ := NewAzureWithBackend("azure", "c", fake, AzureAuth{Mode: "managed-identity"}, "")
+	if err := p.HealthCheck(context.Background()); err != nil || fake.properties != 1 {
+		t.Fatalf("%v %d", err, fake.properties)
+	}
+}
+
+// --- local provider -------------------------------------------------------
+
+func TestLocalProviderRoundTripAndKeyGuards(t *testing.T) {
+	p, err := NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	stored, err := p.Put(ctx, storage.PutInput{Key: "org/ev/1", Body: strings.NewReader("bytes"), MediaType: "text/plain", ExpectedSize: 5})
+	if err != nil || stored.Size != 5 {
+		t.Fatalf("%+v %v", stored, err)
+	}
+	if _, err := p.Put(ctx, storage.PutInput{Key: "org/ev/1", Body: strings.NewReader("x"), ExpectedSize: -1}); err == nil {
+		t.Fatal("overwrote an existing object")
+	}
+	r, err := p.Get(ctx, "org/ev/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(r)
+	r.Close()
+	if string(body) != "bytes" {
+		t.Fatalf("body %q", body)
+	}
+	for _, key := range []string{"", "/abs", "a/../b", "a//b", "a b"} {
+		if _, err := p.Get(ctx, key); err == nil || err.Error() != "Invalid storage key" {
+			t.Fatalf("%q accepted: %v", key, err)
+		}
+	}
+	if _, err := p.Put(ctx, storage.PutInput{Key: "org/ev/2", Body: strings.NewReader("abc"), ExpectedSize: 9}); !errors.Is(err, ErrSizeMismatch) {
+		t.Fatalf("got %v", err)
+	}
+	if ok, _ := p.Exists(ctx, "org/ev/2"); ok {
+		t.Fatal("mismatched upload kept")
+	}
+	if err := p.Delete(ctx, "org/ev/1"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := p.Exists(ctx, "org/ev/1"); ok {
+		t.Fatal("not deleted")
+	}
+	if err := p.Delete(ctx, "org/ev/1"); err != nil {
+		t.Fatal("delete of missing key must be a no-op")
+	}
+}
