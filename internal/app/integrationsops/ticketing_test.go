@@ -334,7 +334,9 @@ func TestAzureDevOpsGitHubServiceNowRequests(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.reply = func(captured) (int, string) { return 200, `{"id":77,"url":"https://dev.azure.com/x/_apis/wit/workItems/77"}` }
+	s.reply = func(captured) (int, string) {
+		return 200, `{"id":77,"url":"https://dev.azure.com/x/_apis/wit/workItems/77"}`
+	}
 	err := run(func(ctx context.Context) error {
 		var err error
 		adoOut, err = f.svc.CreateAzureDevOpsIssue(ctx, a, strings.Repeat("T", 300), "Body")
@@ -385,7 +387,11 @@ func TestAzureDevOpsGitHubServiceNowRequests(t *testing.T) {
 		return 201, `{"number":12,"html_url":"https://github.com/acme/web/issues/12","id":9001}`
 	}
 	var gh map[string]any
-	if err := run(func(ctx context.Context) error { var err error; gh, err = f.svc.CreateGitHubIssue(ctx, a, "Title", "Body"); return err }); err != nil {
+	if err := run(func(ctx context.Context) error {
+		var err error
+		gh, err = f.svc.CreateGitHubIssue(ctx, a, "Title", "Body")
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	req = s.last(t)
@@ -441,7 +447,10 @@ func TestAzureDevOpsGitHubServiceNowRequests(t *testing.T) {
 		t.Fatalf("servicenow audit %+v", got)
 	}
 	s.reply = func(captured) (int, string) { return 500, `` }
-	if err := run(func(ctx context.Context) error { _, err := f.svc.CreateServiceNowIncident(ctx, a, "s", "d"); return err }); errText(err) != "ServiceNow create failed (HTTP 500)" {
+	if err := run(func(ctx context.Context) error {
+		_, err := f.svc.CreateServiceNowIncident(ctx, a, "s", "d")
+		return err
+	}); errText(err) != "ServiceNow create failed (HTTP 500)" {
 		t.Fatalf("servicenow 500: %v", err)
 	}
 }
