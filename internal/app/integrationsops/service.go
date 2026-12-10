@@ -31,6 +31,10 @@ type Service struct {
 	// PlainHTTPClient is used for the operator-trusted Ollama origin.
 	PlainHTTPClient *http.Client
 	Now             func() time.Time
+	// AllowLoopbackHTTPForTests lets other domains' tests (via ServiceFor)
+	// point Jira and friends at an httptest server on http://127.0.0.1.
+	// Never set in production code.
+	AllowLoopbackHTTPForTests bool
 
 	keyOnce sync.Once
 	key     []byte

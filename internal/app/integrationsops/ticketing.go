@@ -78,34 +78,45 @@ type JiraConfig struct {
 	IssueType  string `json:"issueType,omitempty"`
 }
 
-func validateJira(c JiraConfig) (JiraConfig, error) {
-	var err error
-	if c.BaseURL, err = checkString([]any{"baseUrl"}, c.BaseURL, true, strRule{format: "url"}); err != nil {
-		return c, err
+// parseJiraConfig mirrors jiraConfigSchema.parse(raw): raw is the decoded
+// JSON object, so a stored `"projectKey": null` fails like zod does
+// (.optional() accepts only undefined) instead of reading as absent.
+func parseJiraConfig(raw map[string]any) (JiraConfig, error) {
+	var v validator
+	var c JiraConfig
+	get := func(k string) (any, bool) { x, ok := raw[k]; return x, ok }
+	x, ok := get("baseUrl")
+	c.BaseURL, _ = v.str([]any{"baseUrl"}, x, ok, strRule{format: "url"})
+	x, ok = get("email")
+	c.Email, _ = v.str([]any{"email"}, x, ok, strRule{format: "email"})
+	x, ok = get("apiToken")
+	c.APIToken, _ = v.str([]any{"apiToken"}, x, ok, strRule{min: 8})
+	if x, ok := get("projectKey"); ok {
+		c.ProjectKey, _ = v.str([]any{"projectKey"}, x, true, strRule{trim: true, min: 1, max: 32})
 	}
-	if c.Email, err = checkString([]any{"email"}, c.Email, true, strRule{format: "email"}); err != nil {
-		return c, err
+	if x, ok := get("issueType"); ok {
+		c.IssueType, _ = v.str([]any{"issueType"}, x, true, strRule{trim: true, min: 1, max: 64})
 	}
-	if c.APIToken, err = checkString([]any{"apiToken"}, c.APIToken, true, strRule{min: 8}); err != nil {
-		return c, err
-	}
+	return c, v.err()
+}
+
+// jiraInput is the object saveJiraConnection passed to the schema
+// (undefined optional fields are left out).
+func jiraInput(c JiraConfig) map[string]any {
+	m := map[string]any{"baseUrl": c.BaseURL, "email": c.Email, "apiToken": c.APIToken}
 	if c.ProjectKey != "" {
-		if c.ProjectKey, err = checkString([]any{"projectKey"}, c.ProjectKey, true, strRule{trim: true, min: 1, max: 32}); err != nil {
-			return c, err
-		}
+		m["projectKey"] = c.ProjectKey
 	}
 	if c.IssueType != "" {
-		if c.IssueType, err = checkString([]any{"issueType"}, c.IssueType, true, strRule{trim: true, min: 1, max: 64}); err != nil {
-			return c, err
-		}
+		m["issueType"] = c.IssueType
 	}
-	return c, nil
+	return m
 }
 
 // SaveJiraConnection mirrors saveJiraConnection.
 func (s *Service) SaveJiraConnection(ctx context.Context, a authz.Actor, in JiraConfig, enabled *bool) error {
 	in.BaseURL = trailingSlashes.ReplaceAllString(in.BaseURL, "")
-	config, err := validateJira(in)
+	config, err := parseJiraConfig(jiraInput(in))
 	if err != nil {
 		return err
 	}
@@ -120,11 +131,11 @@ func (s *Service) SaveJiraConnection(ctx context.Context, a authz.Actor, in Jira
 }
 
 func (s *Service) loadJira(ctx context.Context, organisationID string) (JiraConfig, error) {
-	var c JiraConfig
-	if err := s.loadConnection(ctx, organisationID, "jira", "Jira integration is not configured", &c); err != nil {
-		return c, err
+	var raw map[string]any
+	if err := s.loadConnection(ctx, organisationID, "jira", "Jira integration is not configured", &raw); err != nil {
+		return JiraConfig{}, err
 	}
-	return validateJira(c)
+	return parseJiraConfig(raw)
 }
 
 // JiraTestResult mirrors testJiraConnection's result.

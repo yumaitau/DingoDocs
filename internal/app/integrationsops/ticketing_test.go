@@ -142,6 +142,14 @@ func TestJiraSaveTestPushPull(t *testing.T) {
 			t.Fatalf("%+v: %q want %q", c.in, errText(err), c.want)
 		}
 	}
+	// A stored "projectKey": null fails jiraConfigSchema (.optional() only
+	// accepts undefined) instead of reading as absent.
+	nullKey, _ := f.svc.encrypt(`{"baseUrl":"https://acme.atlassian.net","email":"a@b.co","apiToken":"12345678","projectKey":null}`)
+	f.exec(`insert into integration_connections (organisation_id, provider, configuration_encrypted) values ($1, 'jira', $2)`, f.org, nullKey)
+	if _, err := f.svc.TestJiraConnection(ctx, a); errText(err) != "Invalid input: expected string, received null" {
+		t.Fatalf("null projectKey: %v", err)
+	}
+	f.exec(`delete from integration_connections where organisation_id = $1`, f.org)
 	// Save (trailing slashes trimmed) then overwrite in place (one row).
 	save := JiraConfig{BaseURL: "https://acme.atlassian.net///", Email: "bot@acme.io", APIToken: "jira-token-123", IssueType: " Bug "}
 	for range 2 {

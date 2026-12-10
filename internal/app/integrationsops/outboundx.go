@@ -56,6 +56,14 @@ func (s *Service) outboundOptions() outbound.Options {
 	if s.Lookup != nil {
 		o.Lookup = s.Lookup
 	}
+	return s.relax(o)
+}
+
+// relax applies AllowLoopbackHTTPForTests.
+func (s *Service) relax(o outbound.Options) outbound.Options {
+	if s.AllowLoopbackHTTPForTests {
+		o.AllowHTTP, o.AllowLoopback = true, true
+	}
 	return o
 }
 
@@ -66,7 +74,7 @@ func (s *Service) strictOutbound() outbound.Options {
 	if s.Lookup != nil {
 		o.Lookup = s.Lookup
 	}
-	return o
+	return s.relax(o)
 }
 
 // fetch is outboundFetch: validate, then send through the DNS-pinned,
