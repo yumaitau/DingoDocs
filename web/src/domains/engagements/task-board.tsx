@@ -1,0 +1,252 @@
+// Port of src/components/task-board.tsx.
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  closestCorners,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState, useTransition } from "react";
+import { StatusPill } from "@/components/ui/status-pill";
+import { action } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+const columns = ["backlog", "todo", "in_progress", "blocked", "done"] as const;
+type BoardStatus = (typeof columns)[number];
+
+export type BoardTask = {
+  id: string;
+  title: string;
+  description: string | null;
+  status: string;
+  priority: string;
+  dueLabel: string;
+};
+
+function isBoardStatus(value: string): value is BoardStatus {
+  return (columns as readonly string[]).includes(value);
+}
+
+export function updateTaskStatus(taskId: string, status: string) {
+  return action("/api/app/engagements/update-task-status", { taskId, status });
+}
+
+export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
+  const client = useQueryClient();
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [pending, startTransition] = useTransition();
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const grouped = useMemo(() => {
+    const map = Object.fromEntries(
+      columns.map((status) => [status, [] as BoardTask[]]),
+    ) as Record<BoardStatus, BoardTask[]>;
+    for (const task of tasks) if (isBoardStatus(task.status)) map[task.status].push(task);
+    return map;
+  }, [tasks]);
+  const activeTask = tasks.find((task) => task.id === activeId) ?? null;
+
+  function onDragStart(event: DragStartEvent) {
+    setActiveId(String(event.active.id));
+    setError("");
+  }
+
+  function onDragEnd(event: DragEndEvent) {
+    setActiveId(null);
+    const taskId = String(event.active.id);
+    const overId = event.over ? String(event.over.id) : null;
+    if (!overId) return;
+    const nextStatus = overId.startsWith("column:")
+      ? overId.slice("column:".length)
+      : tasks.find((task) => task.id === overId)?.status;
+    if (!nextStatus || !isBoardStatus(nextStatus)) return;
+    const current = tasks.find((task) => task.id === taskId);
+    if (!current || current.status === nextStatus) return;
+    startTransition(async () => {
+      try {
+        await updateTaskStatus(taskId, nextStatus);
+        await client.invalidateQueries({ queryKey: ["engagements"] });
+      } catch {
+        setError("Could not update task status. You may lack permission for this task.");
+      }
+    });
+  }
+
+  return (
+    <DndContext
+      id="task-board"
+      sensors={sensors}
+      collisionDetection={closestCorners}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+    >
+      {error ? (
+        <p
+          role="alert"
+          className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+        >
+          {error}
+        </p>
+      ) : null}
+      <div
+        className={cn(
+          "grid gap-4 overflow-x-auto pb-2 md:grid-cols-2 xl:grid-cols-5",
+          pending && "opacity-70",
+        )}
+      >
+        {columns.map((status) => (
+          <BoardColumn key={status} status={status} tasks={grouped[status]} />
+        ))}
+      </div>
+      <DragOverlay>{activeTask ? <TaskCard task={activeTask} dragging /> : null}</DragOverlay>
+    </DndContext>
+  );
+}
+
+function BoardColumn({ status, tasks }: { status: BoardStatus; tasks: BoardTask[] }) {
+  const { setNodeRef, isOver } = useDroppable({ id: `column:${status}` });
+  return (
+    <section
+      ref={setNodeRef}
+      className={cn(
+        "min-h-64 rounded-xl border bg-paper p-3",
+        isOver && "border-[var(--harbour-500)] bg-[var(--harbour-50)]",
+      )}
+    >
+      <header className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">{titleCase(status)}</h2>
+        <span className="text-xs tabular-nums text-slate-500">{tasks.length}</span>
+      </header>
+      <SortableContext items={tasks.map((task) => task.id)} strategy={verticalListSortingStrategy}>
+        <ul className="space-y-2">
+          {tasks.map((task) => (
+            <li key={task.id}>
+              <SortableTask task={task} />
+            </li>
+          ))}
+        </ul>
+      </SortableContext>
+    </section>
+  );
+}
+
+function SortableTask({ task }: { task: BoardTask }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
+    useSortable({ id: task.id });
+  const style = {
+    transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
+    transition,
+  };
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn(isDragging && "opacity-40")}
+      {...listeners}
+      {...attributes}
+    >
+      <TaskCard task={task} />
+    </div>
+  );
+}
+
+function priorityTone(priority: string) {
+  return priority === "urgent"
+    ? ("danger" as const)
+    : priority === "high"
+      ? ("warning" as const)
+      : ("neutral" as const);
+}
+
+function TaskCard({ task, dragging = false }: { task: BoardTask; dragging?: boolean }) {
+  return (
+    <article
+      className={cn(
+        "rounded-lg border bg-[var(--mist)] p-3 text-left shadow-sm",
+        dragging && "shadow-lg",
+      )}
+    >
+      <p className="text-sm font-medium">{task.title}</p>
+      <p className="mt-1 line-clamp-2 text-xs text-slate-500">
+        {task.description ?? "No description"}
+      </p>
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <StatusPill tone={priorityTone(task.priority)}>{task.priority}</StatusPill>
+        <span className="text-[11px] text-slate-500">{task.dueLabel}</span>
+      </div>
+    </article>
+  );
+}
+
+export function TaskStatusSelect({
+  taskId,
+  status,
+  statuses,
+}: {
+  taskId: string;
+  status: string;
+  statuses: readonly string[];
+}) {
+  const client = useQueryClient();
+  const [pendingStatus, setPendingStatus] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [pending, startTransition] = useTransition();
+  const value = pendingStatus ?? status;
+  return (
+    <div className="min-w-0">
+      <label className="block min-w-0">
+        <span className="sr-only">Status</span>
+        <select
+          className="h-9 w-full rounded-md border bg-paper px-2.5 text-sm outline-none focus:border-[var(--harbour-500)]"
+          value={value}
+          disabled={pending}
+          onChange={(event) => {
+            const nextStatus = event.target.value;
+            setPendingStatus(nextStatus);
+            setError("");
+            startTransition(async () => {
+              try {
+                await updateTaskStatus(taskId, nextStatus);
+                await client.invalidateQueries({ queryKey: ["engagements"] });
+              } catch {
+                setError("Could not update status.");
+              } finally {
+                setPendingStatus(null);
+              }
+            });
+          }}
+        >
+          {statuses.map((option) => (
+            <option key={option} value={option}>
+              {option.replaceAll("_", " ")}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error ? (
+        <p role="alert" className="mt-1 text-xs text-red-700">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function titleCase(value: string) {
+  return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
