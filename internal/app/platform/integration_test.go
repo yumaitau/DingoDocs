@@ -208,7 +208,7 @@ func (m *memStorage) Delete(_ context.Context, key string) error {
 	return nil
 }
 func (m *memStorage) Exists(context.Context, string) (bool, error) { return true, nil }
-func (m *memStorage) HealthCheck(context.Context) error           { return nil }
+func (m *memStorage) HealthCheck(context.Context) error            { return nil }
 
 func TestSecurityAndRetentionWithPostgres(t *testing.T) {
 	f := newFixture(t)

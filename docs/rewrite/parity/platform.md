@@ -422,157 +422,260 @@ checklist progress and notes BELOW it.
 
 ## Notes and progress (platform agent, branch `rewrite/platform`)
 
-Legend: `[x]` implemented **and** exercised by a Go test, web vitest or a
-browser run against the Go handler; `[~]` implemented but not exercised;
-`[ ]` not done. "Browser" = Playwright (chromium + Pixel 7) against the real
-`server.New` handler with the embedded SPA, seeded by `pnpm db:seed` into
-`dingodocs_platform_e2e`, using a hand-minted Better Auth session cookie and
-a stand-in `GET /api/app/session` (auth-core's endpoint is not on this
-branch). The temporary harness and spec were not committed.
+Legend: `[x]` implemented **and** exercised by a Go test, a web vitest or a
+browser run against the Go handler; `[~]` implemented but not exercised end
+to end; `[ ]` not done. "Browser" means Playwright against the real Go
+binary (`dingodocs serve`, embedded SPA) on `dingodocs_platform_e2e`.
 
 ### Where things live
 
 - Go: `internal/app/platform/`: `register.go` (routes), `notifications.go`,
   `search.go`, `dashboard.go`, `analytics.go`, `audit.go`, `pages.go`
-  (landing/team/settings/preferences data + time-zone action),
-  `security_actions.go` (all `security.ts` actions), `accountsecurity.go`
-  (local copies of auth-core's `account-security.ts`), `retention.go`,
-  `timezone.go` + generated `timezones_gen.go` (Intl en-AU zone names),
-  `openapi.go` + `openapi/openapi.json`, `crypto.go`, `ordered.go`.
+  (landing/team/settings/preferences + time-zone action),
+  `security_actions.go` (every `security.ts` action), `accountsecurity.go`
+  (local fallback copies of auth-core's `account-security.ts`),
+  `accountsecurity_port.go` (delegation to auth-core's port), `retention.go`,
+  `jscompat.go` (URLSearchParams, zod email/url, WHATWG URL host, ICU
+  collation, UTF-16 slicing, V8 `JSON.parse` messages, X.509 negative
+  serials), `timezone.go` + generated `timezones_gen.go`, `openapi.go` +
+  `openapi/openapi.json`, `crypto.go`, `ordered.go`.
+- Tests: `unit_test.go`, `jscompat_test.go` (Node-recorded expectations),
+  `integration_test.go`, `gaps_integration_test.go`; fixtures in
+  `testdata/` (`format-date-time.json` from `gen-time-zone-fixture.mjs`,
+  `negative-serial.pem` public test certificate).
 - Web: `web/src/routes/platform.tsx`, `web/src/domains/platform/*`
-  (`shells.tsx`, `i18n.ts`, `locale-switch.tsx`, `page-header.tsx`,
-  `*-page.tsx`, `analytics-charts.tsx`, `workspace.tsx`, `ui.tsx`).
+  (`shells.tsx`, `i18n.ts`, `*-page.tsx`, `analytics-charts.tsx`,
+  `workspace.tsx`, `ui.tsx`); tests `shells.test.tsx`,
+  `preferences-page.test.tsx`.
 
 ### HTTP routes
 
-- [x] `GET /api/openapi`: byte-for-byte the TS document (generated with
-  `npx tsx` from `src/app/api/openapi/route.ts`, embedded). Public. Tests:
-  `TestOpenAPIDocument`, e2e "deployment health ... API documentation".
-- [x] `GET /api/notifications`: `{notifications[≤20], unreadCount}`, key order
-  id,title,eventType,actionUrl,readAt,createdAt; `cache-control: private,
-  no-store`; 401 envelope when signed out; tenant scoped.
-- [x] `POST /api/notifications`: strict `{id}` / `{all:true}` (unknown keys,
-  bad uuid, `all:false`, `{}` → 400 validation_error); returns refreshed inbox.
-- [x] `GET /api/search?q=`: `{results:[{type,id,title,subtitle,href,rank}]}`;
-  q > 200 chars → 400; < 2 chars → `[]`; internal SQL (12 unions, role
-  visibility, restricted-evidence rules) and client-portal SQL (6 unions)
-  copied verbatim; limit 30. `evidenceAccessCondition` copied from findings'
-  `evidence.ts` per §4.
-- [x] `GET /api/exports/audit?format=csv`: `audit:view`; 400 text/plain
-  `format=csv is required`; CSV header + CRLF + formula guard + headers.
-- [x] `/api/health`, `/api/ready`, security headers (CSP `frame-ancestors
-  'none'`, nosniff, X-Request-Id echo): foundation-owned; verified here by
-  `tests/e2e/platform.spec.ts` "deployment health ..." against Go.
-- [ ] `GET /api/v1/clients`: **owned by engagements** in
-  `internal/server/ownership.go`; not registrable here. The e2e "tenant
-  resources reject unauthenticated" check fails (404) until engagements and
-  findings ship their `/api/v1/*` routes.
+- [x] `GET /api/openapi`: byte-for-byte the TS document. Public. Go test +
+  browser (`platform.spec.ts` "deployment health ...").
+- [x] `GET /api/notifications`, `POST /api/notifications`: shapes, key order,
+  `private, no-store`, strict body (`{"id":null}` now gives zod's
+  `Invalid input: expected string, received null`).
+- [x] `GET /api/search?q=`: internal (12 unions) and client-portal (6 unions)
+  SQL; length rules in UTF-16 units like TS (a lone astral character is a
+  2-unit query). Go tests now cover: publication + tenant restrictions,
+  SQL-injection string, restricted evidence (owner vs consultant vs portal),
+  private notes, runbook results per tenant, and retention-archived reports
+  withdrawn from portal search (ports of data-exchange:343,
+  engagement-workspace:281, runbooks:95, client-portal:388).
+- [x] `GET /api/exports/audit?format=csv`.
+- [ ] `GET /api/v1/{clients,engagements,findings,tasks}` 401: **not platform's
+  routes** (`internal/server/ownership.go`: engagements + findings). On this
+  branch Go returns 404, so `platform.spec.ts` "tenant resources reject
+  unauthenticated browser clients" fails here (observed in the browser run
+  below). rewrite/engagements and rewrite/findings register these routes and
+  test the 401 (`engagements/http_integration_test.go` "unauthenticated tenant
+  resources are 401"); it can only pass on the merged build.
 
 ### Page data (`GET /api/app/platform/*`)
 
-- [x] `landing` → `{signUpOpen}` (SIGN_UP_MODE, public).
-- [x] `dashboard` → greeting (user tz), 4 metrics, upcoming (≤ 30 days),
-  5 recent findings, 5 open tasks, all with `engagementVisibility`; formatted
-  labels computed in Go.
-- [x] `analytics?period&severity&status&clientId` → `getRiskAnalytics` + saved
-  views (`href`) + SLA policies; `requireInternalOrganisationContext`.
-- [x] `audit?q&action&targetType&format` → filters, `csvHref`, ≤ 200 rows.
-- [x] `team` → members (internal roles only).
-- [x] `settings` → members + active sessions, pending invitations, retention
-  preview + bytes label, active holds, data region, MFA policy, Jira defaults
-  (token never returned), SCIM domains, SAML SP URLs, SSO view; `user:manage`.
-- [x] `preferences` → tz, 418 zones (Intl list + UTC), current display, isClient.
-- [~] `engagements/{id}/audit` → "Audit History" data with visibility check
-  (engagement page is engagements'; not browser-tested).
+- [x] `landing`, `dashboard`, `analytics`, `audit`, `team`, `settings`,
+  `preferences`: Go HTTP tests.
+- [x] `dashboard` now uses `InternalContext`: client roles get 403
+  `permission_denied` (the `(app)` layout kept them away from this data).
+  Go test `TestDashboardRefusesClientRolesWithPostgres`.
+- [x] `engagements/{id}/audit` ("Audit History"). **Fixed blocker:** the
+  query reused `$2` as text and uuid (`uuid = text`, SQLSTATE 42883, every
+  call 500). It now binds the id twice (`$2` text for `target_id`, `$3` for
+  the uuid subqueries). `TestEngagementAuditEventsWithPostgres` covers the
+  service query and the HTTP endpoint (engagement + finding/report/evidence/
+  task/asset events, other engagements and tenants excluded, 404 for
+  malformed, unknown and invisible engagements). It fails with the old SQL
+  (verified: 500).
 
 ### Server actions (`POST /api/app/platform/<name>`)
 
-- [x] `update-time-zone`: state `{message|error}`, IANA check, audit
-  `user.time_zone.updated` (previous/new). Go HTTP + browser persistence.
-- [x] `save-mfa-policy`: zod messages incl. 0–30 range; keeps other policy keys
-  (ordered jsonb); audit `organisation.mfa_policy.updated`. Go HTTP + browser.
-- [x] `update-data-region`: default `ap-southeast-2`, 2–64 chars, audit
-  `organisation.data_region.updated`. Go HTTP + browser.
-- [x] `update-member-role`: own-role refusal, rank checks, last-owner guard,
-  audit `organisation.member.role_changed`. Go HTTP.
-- [x] `create-invitation`, `revoke-invitation`, `invitations/{token}/accept`
-  (redirect `/dashboard`): hashed single-use tokens, 72 h expiry, escalation
-  guard, `invitation.sent` event, email via `d.Email`. Ported integration cases.
-  TODO(auth-core): the `/invite/:token` page must call the accept endpoint.
-- [x] `revoke-user-sessions`: prefers `Services.AccountSecurity()` (auth-core),
-  else local copy (org-scoped `sessions_revoked_at`, audit
-  `authentication.sessions.admin_revoked`). Go DB test.
-- [~] `revoke-own-session`: implemented; UI is auth-core's.
-- [x] `place-legal-hold`, `release-legal-hold`, `purge-retention`: retention
-  service ported (`previewRetention`, holds, `PURGE n` confirmation,
-  `finishEvidenceDeletion`, `applyRetention`). HTTP purge needs `d.Storage`
-  (integrations-ops), otherwise "Storage is not available".
-- [x] `save-jira-connection` (byte-compatible `encryptIntegrationSecret` copy,
-  SSRF check); [~] `test-jira-connection` (needs a public Jira).
-- [x] `create-scim-token`, `add-scim-domain`, `remove-scim-domain`;
-  [~] `verify-scim-domain` (DNS TXT lookup not exercised).
-- [x] `save-sso-policy`: OIDC/SAML validation, certificate parsing, group-role
-  JSON rules, keeps existing secret/cert, audit summary + `changed`.
-- [ ] `saveViewAction`, `upsertSlaPolicyAction` (analytics forms) belong to
-  engagements (`planning.ts`). The SPA posts to
-  `/api/app/engagements/save-view` and `/api/app/engagements/upsert-sla-policy`
-  (TODO(engagements): confirm names).
+Every action now has a Go HTTP test (`TestPlatformHTTPWithPostgres`,
+`TestSettingsActionsOverHTTPWithPostgres`):
 
-### Pages and UI (visible text, roles, names kept identical)
+- [x] `update-time-zone`, `save-mfa-policy`, `update-data-region`,
+  `update-member-role`, `add/remove-scim-domain`, `create-scim-token`,
+  `save-sso-policy` (existing tests).
+- [x] `create-invitation` (zod email; stored lower-cased; listed on settings),
+  `revoke-invitation` (twice → "Active invitation was not found"; bad id →
+  400 "Invalid UUID").
+- [x] `invitations/{token}/accept`: short token → 400; success →
+  `{"ok":true,"redirect":"/dashboard"}`; reuse → "Invitation is invalid,
+  ..."; signed out → 401. See "Invitation flow" below.
+- [x] `revoke-user-sessions`: sets `sessions_revoked_at`, the member's
+  existing session is then refused (401), unknown member message.
+- [x] `revoke-own-session`: deletes the session, second call → "Session was
+  not found", audit rows checked.
+- [x] `place-legal-hold` (trimmed reason, min 4), `release-legal-hold`
+  (twice → "Active legal hold was not found").
+- [x] `purge-retention`: **ordering fixed**: a wrong confirmation now gives
+  "Type PURGE n to confirm irreversible destruction" even without storage
+  (TS order). With the right confirmation and no `d.Storage`, the action
+  refuses with "Storage is not available" **before** claiming anything, so no
+  evidence is left `deletion_pending`. With a storage provider, it destroys
+  and audits.
+- [x] `save-jira-connection` (SSRF refusal, zod URL, `//` trimmed, encrypted
+  config byte-checked, upsert keeps one row, API token never in settings),
+  `test-jira-connection` (not configured, `Jira OK: <displayName>`, HTTP 401
+  message, and a non-JSON 2xx body now surfaces V8's `JSON.parse` message as
+  TS did). The test uses a local TLS server; only DNS and the final dial are
+  substituted, and `AssertPublicHTTPURL` still runs.
+- [x] `verify-scim-domain`: missing TXT message, verification with a
+  whitespace-padded TXT value and a mixed-case trailing-dot input, and
+  refusal when another organisation already verified the domain. DNS is
+  faked through `txtLookup`; a real resolver lookup is not exercised.
+- [x] `save-sso-policy`: SAML entry point uses WHATWG parsing
+  (`https:idp.example/sso` is accepted like `new URL`); certificates with a
+  negative serial number are accepted like Node's `X509Certificate`
+  (re-parsed with a positive serial so every other check still applies).
+- [x] Analytics "Save view" / "Save SLA" post to
+  `/api/app/engagements/save-view` and `/upsert-sla-policy`. Checked on
+  rewrite/engagements: both routes exist and read `name/resource/filtersJson`
+  and `severity/days/clientId`, the field names these forms send. [~] Not
+  exercised across branches (merged build only).
 
-- [x] `/` landing: `landing.spec.ts` passes on Go (chromium + mobile).
-- [x] `/dashboard`, `/analytics` (filters, saved views, SLA, recharts charts,
-  client risk, time rollups, findings table), `/audit` (filters, Export CSV,
-  `?format=csv` redirect), `/team`, `/settings` (every section/label, confirm
-  dialogs), `/account/preferences` (bare route, shell by role). Browser.
-- [x] AppShell: 13 Primary + 5 Administration links with `aria-current`,
-  "Search or jump to", drawer dialog "Navigation" (Open/Close navigation),
-  "Open command palette", bell ("Notifications[, n unread]", "Mark all read",
-  "No notifications"), "Sign out <name>" (POST `/api/auth/sign-out`,
-  auth-core). vitest + browser (desktop and Pixel 7).
-- [x] Command palette (cmdk): dialog "Command palette", placeholder, 18
-  destinations + "Create engagement", server results (forceMount), "No
-  matching commands", Escape, Ctrl/⌘+K. vitest + browser.
-- [x] i18n en/de/fr/es, `dingodocs.locale` key, survives reload. vitest + browser.
-- [x] ClientPortalShell ("Client portal" nav, footer). vitest only.
-- [~] `EngagementAuditSection` in `workspace.tsx`. Type-checked only.
+### Invitation flow
 
-### Tests ported
+- auth-core (rewrite/auth-core `b6044b6`) ships `/invite/:token`
+  (`InvitationPage`). It calls its own `GET /api/app/authcore/invite/{token}`
+  and `POST /api/app/authcore/invite/{token}/accept`, not platform's
+  endpoint. Both endpoints have the same contract (session, token min 20,
+  redirect `/dashboard`).
+- Platform's `invitations/{token}/accept`, `create/revoke-invitation`,
+  `update-member-role`, `revoke-user-sessions` and `revoke-own-session` now
+  **delegate to auth-core's `AccountSecurity` implementation** whenever it is
+  registered and implements the extended methods (`accountsecurity_port.go`,
+  a structural interface matching `authcore.AccountSecurityPort`). The local
+  copies in `accountsecurity.go` run only when auth-core is absent (domain
+  branch tests). That removes the drift risk for writes. The settings list
+  helpers stay local and read-only (auth-core's row types belong to its
+  package).
+- Integrator: keep one accept endpoint. Either drop
+  `POST /api/app/platform/invitations/{token}/accept` or point the invite
+  page at it. Portal's `/api/app/portal/security/revoke-session` and
+  auth-core's `/api/app/authcore/revoke-own-session` duplicate
+  `revoke-own-session`; all three now share auth-core's implementation when
+  it is registered.
 
-- `src/lib/time-zone.test.ts` (5) → `unit_test.go` (exact Intl strings for 12
-  zone/instant pairs). [x]
-- `analytics.test.ts` (2) → `TestStartOfUTCMonthsAgo`. [x]
-- `analytics.integration.test.ts` (3) → `TestParseRiskAnalyticsFiltersNormalises`,
-  `TestRiskAnalyticsWithPostgres`. [x]
-- `security-retention.integration.test.ts` (5) → `TestSecurityAndRetentionWithPostgres`
-  (the "revoked before consumption" case revokes first instead of spying on
-  `db.transaction`; same single conditional UPDATE guarantee). [x]
-- Extra: `TestPlatformHTTPWithPostgres`, web `shells.test.tsx` (7 cases).
+### MFA on `/account/preferences`
+
+- [x] The SPA preferences page reproduces `guardOrganisationMfa`'s redirect:
+  if `session.mfa.blocked`, or the page data returns 403 `mfa_required`, it
+  navigates to `/account/security` instead of throwing to the error boundary.
+  (The route stays in the `bare` group because the page picks its own shell.)
+  Tests: vitest `preferences-page.test.tsx` (blocked session → redirect
+  without fetching; 403 `mfa_required` → redirect, no error page) and Go
+  `TestPreferencesDataRefusesMFABlockedUsersWithPostgres`.
+
+### Retention
+
+- [x] `security-retention.integration.test.ts` (5 cases) →
+  `TestSecurityAndRetentionWithPostgres`.
+- [x] `delivery-retention.integration.test.ts:135` "rechecks the hold after
+  waiting for a concurrent hold transaction" →
+  `TestRetentionPurgeOrderingWithPostgres`: a second connection locks the
+  evidence row and inserts a hold; the scheduled purge is observed blocked on
+  it via `pg_blocking_pids`, then sees the committed hold. Result: `{1, 0}`,
+  storage untouched, evidence stays `active`.
+- [x] `:196` "retries a failed storage deletion before recording destruction":
+  storage fails and reads the committed status (`deletion_pending`); a
+  `retention.delete` job is queued; a late hold is refused; the retry
+  finishes once (`true`), then `false`, and calls delete once; one audit row
+  with a null actor.
+- [x] "does not grant membership when an invitation is revoked before
+  consumption" now also has a real race test
+  (`TestInvitationRevokedDuringAcceptanceWithPostgres`): a concurrent
+  transaction revokes and holds the row lock while acceptance starts (observed
+  blocked), then commits; the conditional UPDATE re-checks and refuses. This
+  replaces the TS `db.transaction` spy, which has no Go equivalent.
+- [x] `retention.process` / `retention.delete` job handlers:
+  `TestRetentionJobHandlersWithPostgres` registers them through a fake Jobs
+  port and runs them (payload validation, applyRetention + scheduled purge,
+  idempotent delete). [~] The integrations-ops dispatcher → handler path is
+  not run here (the dispatcher lives on rewrite/integrations-ops).
+
+### Pages and UI
+
+- [x] `/` landing, `/dashboard`, `/analytics`, `/audit`, `/team`,
+  `/settings`, `/account/preferences`: visible text and labels match the TS
+  pages (unchanged by this pass).
+- [x] AppShell, command palette, i18n, notifications: vitest.
+- [x] `EngagementAuditSection` (`workspace.tsx`): vitest renders the "Audit
+  History" heading, count and events from the endpoint. rewrite/engagements
+  currently renders its own copy from `panels.tsx`
+  (`/api/app/engagements/engagements/{id}/audit`); the integrator should pick
+  one.
+
+### Formatting and validation parity (Node-recorded expectations)
+
+- `formEncode` matches `URLSearchParams` (`*` kept, `~` → `%7E`); used by
+  `csvHref` and analytics saved-view hrefs.
+- Client risk ties and top CWEs sort with `golang.org/x/text/collate`
+  (en-US), matching `localeCompare` on a 16-name probe (accents, case,
+  punctuation, digits).
+- `isEmail` is zod v4's regex (non-ASCII local parts refused); `isURL` and
+  SAML entry points use a WHATWG-style host parse. Known gaps: no IDNA
+  punycoding of non-ASCII hosts, no IPv4 shorthand (`0x7f.1`) normalisation.
+  Neither affects acceptance or rejection for zod `.url()`; only the audit
+  `entryPointHost` text could differ.
+- `formatDateTime`: `TestFormatDateTimeMatchesNodeFixture` checks all 419
+  zones × 5 instants against Node 26.13 / ICU 79.1. The one mismatch is
+  America/Havana from Nov 2026: Go 1.27.4 ships tz 2026c, Node's ICU ships tz
+  2026e, and Cuba's DST rule differs between those releases. This is a data
+  version difference, not a formatter bug. It is logged, not failed; it
+  clears when the Go toolchain ships tzdata ≥ 2026e. Regenerate the fixture
+  (`node internal/app/platform/testdata/gen-time-zone-fixture.mjs`) and
+  `timezones_gen.go` when ICU changes.
 
 ### Acceptance suites against Go on this branch
 
-- `landing.spec.ts` [x]; `platform.spec.ts`: health/readiness/openapi [x],
-  preferences redirect [x], unauthenticated `/api/v1/*` [ ] (other domains),
-  every-workspace walk [ ] (needs auth-core sign-in + other domains),
-  time-zone persistence [~] (see deviation 1), runbook [ ] (engagements).
-- Tester Army `shell.e2e.ts`, `filters-auth.e2e.ts` (analytics), `screens.e2e.ts`:
-  not run (runner + auth-core sign-in unavailable); equivalent flows passed in
-  the temporary browser spec.
+Ran `tests/e2e/landing.spec.ts` and the sign-in-free cases of
+`tests/e2e/platform.spec.ts` with `PLAYWRIGHT_BASE_URL` pointing at
+`bin/dingodocs serve` (embedded SPA, chromium + mobile): 5 passed (landing ×2,
+deployment health, preferences redirect ×2), 1 failed ("tenant resources
+reject unauthenticated", 404 because `/api/v1/*` belong to engagements and
+findings), 2 skipped by the spec on mobile.
+
+Not run (need auth-core sign-in plus other domains on one build):
+`platform.spec.ts` "owner can reach every workspace", "user time zone
+preference persists", runbook; Tester Army `shell`, `filters-auth`
+(analytics), `screens`, `workflows` "audit filtering exports exactly filtered
+events", `accounts` preferences; `auth.spec.ts` "administrators can open
+retention controls"; `lightpanda/smoke.spec.ts` analytics.
 
 ### Deviations and notes for the integrator
 
-1. `platform.spec.ts` "user time zone preference persists" waits for a POST to
-   pathname `/account/preferences` (the Next server action). The SPA posts to
-   `/api/app/platform/update-time-zone`; domains may only register `/api/*`.
-   The integrator should adjust the predicate or add an alias.
-2. Date labels (`formatDateTime`, en-AU short zone names) are computed in Go
-   (`*Label` fields). `timezones_gen.go` is generated from Node Intl; regenerate
-   when ICU changes.
-3. The time rollup tables no longer use `@tanstack/react-table` (same markup).
-4. Account-security functions are copied from auth-core; dedupe at integration.
-5. `retention.delete` / `retention.process` job handlers register through
-   `Services.Jobs()` only when integrations-ops provides it.
-6. Plain actions: domain errors → 422 `action_failed` with the message;
-   `useActionState` actions → 200 `{ok, data:{message|error|secret}}`.
-7. Node 26's experimental global `localStorage` shadows jsdom's in vitest;
-   `shells.test.tsx` installs an in-memory Storage locally.
+1. **`platform.spec.ts` "user time zone preference persists"** waits for a
+   POST whose pathname is `/account/preferences`. Domains may only register
+   `/api/*` (`internal/server/ownership.go`), and acceptance specs are
+   integrator-owned (ARCHITECTURE.md §2), so platform cannot fix this alone.
+   Pick one:
+   - change the predicate to
+     `pathname === "/api/app/platform/update-time-zone"` (smallest change;
+     the persistence assertions are unchanged), or
+   - have foundation route `POST /account/preferences` (SameOrigin +
+     `X-DingoDocs-Action`) to `platform.updateTimeZone`. The SPA would also
+     need to post there, which is not REST-like.
+   The Tester Army `accounts.e2e.ts` preference loop waits on the visible
+   `Time zone saved: <zone>` status, which the SPA renders, so it needs no
+   change.
+2. Date labels are computed in Go (`*Label` fields) from `timezones_gen.go`.
+3. The time rollup tables don't use `@tanstack/react-table` (same markup);
+   `recharts` and `cmdk` were added to `web/package.json`.
+4. Account-security writes delegate to auth-core when registered (see
+   "Invitation flow"). Jira: integrations-ops' `Port.SaveJiraConnection` /
+   `TestJiraConnection` duplicate platform's Jira code. Platform's copy is
+   tested here and keeps TS's JSON-parse message (integrations-ops ignores a
+   non-JSON body). Dedupe at integration and keep one implementation; keep
+   that message behaviour.
+5. `purge-retention` needs `d.Storage` (integrations-ops `Provide` sets it);
+   without it, it refuses after the confirmation check and claims nothing.
+6. Plain actions: domain errors → 422 `action_failed`; zod-style validation →
+   400 `validation_error` envelope; `useActionState` actions → 200
+   `{ok, data:{message|error|secret}}`.
+7. Node 26's global `localStorage` shadows jsdom's; `shells.test.tsx`
+   installs an in-memory Storage.
+8. Scope notes: clients pages/actions, organisations actions, markdown-field
+   and `src/lib/permissions` are assigned to engagements/auth-core/findings/
+   foundation by OWNERSHIP.md and were not ported here.
+9. Seen once, not reproduced in this pass, not platform's package:
+   `internal/jobs` `TestEnqueue` flake (`go test ./...` passed twice here).

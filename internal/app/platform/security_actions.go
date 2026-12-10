@@ -10,9 +10,9 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -80,7 +80,7 @@ func (h *handler) revokeOwnSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.runAction(w, r, actor, "", func(ctx context.Context) error {
-		return h.RevokeOwnSession(ctx, secActor(actor), sessionID)
+		return h.revokeOwnSessionVia(ctx, actor, sessionID)
 	})
 }
 
@@ -99,17 +99,8 @@ func (h *handler) revokeUserSessions(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteActionError(w, r, err, "")
 		return
 	}
-	if port := h.d.Services.AccountSecurity(); port != nil {
-		if err := port.RevokeOrganisationUserSessions(r.Context(), actor, userID); err != nil {
-			httpx.WriteActionError(w, r, err, "")
-			return
-		}
-		writeOK(w, nil)
-		return
-	}
 	h.runAction(w, r, actor, "", func(ctx context.Context) error {
-		_, err := h.RevokeOrganisationUserSessions(ctx, secActor(actor), userID)
-		return err
+		return h.revokeUserSessionsVia(ctx, actor, userID)
 	})
 }
 
@@ -139,7 +130,7 @@ func (h *handler) createInvitation(w http.ResponseWriter, r *http.Request) {
 	}
 	// Email delivery is network I/O: commit the invitation first (the TS
 	// action had no surrounding transaction either).
-	if _, err := h.CreateSecureInvitation(db.WithoutScope(r.Context()), secActor(actor), address, role); err != nil {
+	if err := h.createInvitationVia(db.WithoutScope(r.Context()), actor, address, role); err != nil {
 		httpx.WriteActionError(w, r, err, "")
 		return
 	}
@@ -167,7 +158,7 @@ func (h *handler) updateMemberRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.runAction(w, r, actor, "", func(ctx context.Context) error {
-		return h.UpdateOrganisationMemberRole(ctx, secActor(actor), userID, role)
+		return h.updateMemberRoleVia(ctx, actor, userID, role)
 	})
 }
 
@@ -187,12 +178,15 @@ func (h *handler) revokeInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.runAction(w, r, actor, "", func(ctx context.Context) error {
-		return h.RevokeSecureInvitation(ctx, secActor(actor), id)
+		return h.revokeInvitationVia(ctx, actor, id)
 	})
 }
 
 // acceptInvitation mirrors acceptInvitationAction(token): session only,
-// then redirect("/dashboard"). auth-core's /invite/:token page calls it.
+// then redirect("/dashboard"). auth-core's /invite/:token page posts to its
+// own POST /api/app/authcore/invite/{token}/accept (same contract); this
+// endpoint stays as the platform-owned equivalent and delegates to the same
+// AccountSecurity implementation when auth-core is registered.
 func (h *handler) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 	s, err := h.d.Auth.RequireSession(w, r)
 	if err != nil {
@@ -204,7 +198,7 @@ func (h *handler) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteActionError(w, r, tooSmall("token", 20), "")
 		return
 	}
-	if _, err := h.AcceptSecureInvitation(r.Context(), s.User.ID, s.User.Email, token); err != nil {
+	if err := h.acceptInvitationVia(r.Context(), s.User.ID, s.User.Email, token); err != nil {
 		httpx.WriteActionError(w, r, err, "")
 		return
 	}
@@ -277,12 +271,10 @@ func (h *handler) purgeRetention(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteActionError(w, r, err, "")
 		return
 	}
-	if h.d.Storage == nil {
-		httpx.WriteActionError(w, r, apperr.Domain("Storage is not available"), "")
-		return
-	}
 	// Each claim/finish commits separately and storage deletion runs outside
 	// any transaction, so this runs per statement in the tenant scope.
+	// PurgeExpiredEvidence checks the "PURGE n" confirmation before it needs
+	// storage, like TS (the expected-count check precedes storage()).
 	_, err = h.PurgeExpiredEvidence(r.Context(), actor.OrganisationID, PurgeOptions{ActorID: actor.UserID, Confirmation: &confirmation, Provider: h.d.Storage})
 	if err != nil {
 		httpx.WriteActionError(w, r, err, "")
@@ -419,6 +411,16 @@ func coerceGraceDays(raw string) (int, string) {
 
 // ---- Jira (src/server/services/jira.ts save/test) ----
 
+// jiraOutboundConfig is the SSRF policy and HTTP client for Jira calls
+// (assertPublicHttpUrl + outboundFetch). Tests swap DNS and the dialer; the
+// URL and address checks always run.
+type jiraOutboundConfig struct {
+	options outbound.Options
+	client  func(outbound.Options, time.Duration) *http.Client
+}
+
+var jiraOutbound = jiraOutboundConfig{client: outbound.Client}
+
 func (h *handler) saveJiraConnection(w http.ResponseWriter, r *http.Request) {
 	state := func() stateResult {
 		const fallback = "Could not save Jira connection"
@@ -475,7 +477,7 @@ func (h *handler) saveJiraConnection(w http.ResponseWriter, r *http.Request) {
 		if issueType != nil && *issueType == "" {
 			return stateResult{Error: "Too small: expected string to have >=1 characters"}
 		}
-		if _, err := outbound.AssertPublicHTTPURL(r.Context(), base, outbound.Options{}); err != nil {
+		if _, err := outbound.AssertPublicHTTPURL(r.Context(), base, jiraOutbound.options); err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
 		}
 		config := orderedObject{}
@@ -548,7 +550,7 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 			return stateResult{Error: fallback}
 		}
 		target := config.BaseURL + "/rest/api/3/myself"
-		if _, err := outbound.AssertPublicHTTPURL(r.Context(), target, outbound.Options{}); err != nil {
+		if _, err := outbound.AssertPublicHTTPURL(r.Context(), target, jiraOutbound.options); err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
 		}
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
@@ -557,7 +559,7 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 		}
 		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(config.Email+":"+config.APIToken)))
 		req.Header.Set("Accept", "application/json")
-		resp, err := outbound.Client(outbound.Options{}, 10*time.Second).Do(req)
+		resp, err := jiraOutbound.client(jiraOutbound.options, 10*time.Second).Do(req)
 		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
 		}
@@ -565,10 +567,19 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
 			return stateResult{Error: fmt.Sprintf("Jira connection test failed (HTTP %d)", resp.StatusCode)}
 		}
+		// response.json(): a non-JSON 2xx body is a SyntaxError whose message
+		// userFacingError surfaces.
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return stateResult{Error: userFacing(err, fallback)}
+		}
+		if err := jsonParseError(raw); err != nil {
+			return stateResult{Error: err.Error()}
+		}
 		var body struct {
 			DisplayName string `json:"displayName"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&body)
+		_ = json.Unmarshal(raw, &body)
 		msg := "Jira OK"
 		if body.DisplayName != "" {
 			msg += ": " + body.DisplayName
@@ -910,7 +921,12 @@ func assertCertificate(p string) error {
 		return apperr.Domain("The SAML IdP certificate isn't a valid PEM or base64 X.509 certificate")
 	}
 	if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-		return apperr.Domain("The SAML IdP certificate isn't a valid PEM or base64 X.509 certificate")
+		// Node's X509Certificate accepts negative serial numbers (some legacy
+		// IdP certificates have them); Go 1.23+ refuses them. Accept a
+		// certificate whose only defect is that, like TS did.
+		if !strings.Contains(err.Error(), "negative serial number") || !parsesWithNegativeSerial(block.Bytes) {
+			return apperr.Domain("The SAML IdP certificate isn't a valid PEM or base64 X.509 certificate")
+		}
 	}
 	return nil
 }
@@ -959,7 +975,7 @@ func ssoAuditSummary(p securityPolicy) orderedObject {
 	}
 	var entryPointHost any
 	if ep := sso.GetString("entryPoint"); ep != "" {
-		if u, err := url.Parse(ep); err == nil && u.Scheme != "" && u.Host != "" {
+		if u, ok := parseWHATWGURL(ep); ok {
 			entryPointHost = u.Host
 		} else {
 			entryPointHost = "(invalid URL)"
@@ -1056,8 +1072,8 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		jit, idpInit, idpMFA := f.checkbox("jitProvisioning"), f.checkbox("allowIdpInitiated"), f.checkbox("idpEnforcesMfa")
 		if protocol == "saml" && entryPoint != "" {
-			u, err := url.Parse(entryPoint)
-			if err != nil || u.Scheme != "https" || u.Host == "" {
+			// new URL(entryPoint).protocol === "https:" (WHATWG parsing).
+			if u, ok := parseWHATWGURL(entryPoint); !ok || u.Protocol != "https:" {
 				return stateResult{Error: "SAML entry point must be an https:// URL"}
 			}
 		}

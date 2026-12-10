@@ -556,12 +556,13 @@ group by date_trunc('month', f.created_at) order by date_trunc('month', f.create
 	for cwe, n := range cwes {
 		out.Metrics.TopCWEs = append(out.Metrics.TopCWEs, cweCount{cwe, n})
 	}
+	compare := newLocaleCompare()
 	sort.SliceStable(out.Metrics.TopCWEs, func(i, j int) bool {
 		l, r := out.Metrics.TopCWEs[i], out.Metrics.TopCWEs[j]
 		if l.Count != r.Count {
 			return l.Count > r.Count
 		}
-		return l.CWE < r.CWE
+		return compare(l.CWE, r.CWE) < 0
 	})
 	if len(out.Metrics.TopCWEs) > 10 {
 		out.Metrics.TopCWEs = out.Metrics.TopCWEs[:10]
@@ -603,7 +604,7 @@ group by date_trunc('month', f.created_at) order by date_trunc('month', f.create
 		if l.PastDue != r.PastDue {
 			return l.PastDue > r.PastDue
 		}
-		return strings.ToLower(l.Name) < strings.ToLower(r.Name)
+		return compare(l.Name, r.Name) < 0
 	})
 
 	for _, f := range findings {
@@ -705,9 +706,6 @@ func viewQuery(raw json.RawMessage) string {
 	}
 	return strings.Join(parts, "&")
 }
-
-// formEncode mirrors URLSearchParams serialisation (application/x-www-form-urlencoded).
-func formEncode(s string) string { return url.QueryEscape(s) }
 
 func (h *handler) analytics(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.d.Auth.InternalContext(w, r)

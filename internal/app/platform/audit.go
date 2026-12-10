@@ -236,17 +236,20 @@ type engagementAuditEvent struct {
 
 // listEngagementAuditEvents mirrors listEngagementAuditEvents.
 func listEngagementAuditEvents(ctx context.Context, q db.Querier, organisationID, engagementID, timeZone string) ([]engagementAuditEvent, error) {
+	// $2 is the engagement id as text (audit_events.target_id is text) and
+	// $3 the same id as uuid for the per-table subqueries; one parameter
+	// cannot be both (Postgres infers text, then uuid = text fails).
 	rows, err := q.Query(ctx, `select a.id, a.created_at, a.action, a.target_type, u.name
 from audit_events a left join users u on u.id = a.actor_id
 where a.organisation_id = $1 and (
-  a.target_id = $2::text
-  or (a.target_type = 'finding' and a.target_id in (select id::text from findings where organisation_id = $1 and engagement_id = $2))
-  or (a.target_type = 'report' and a.target_id in (select id::text from reports where organisation_id = $1 and engagement_id = $2))
-  or (a.target_type = 'evidence' and a.target_id in (select id::text from evidence where organisation_id = $1 and engagement_id = $2))
-  or (a.target_type = 'task' and a.target_id in (select id::text from tasks where organisation_id = $1 and engagement_id = $2))
-  or (a.target_type = 'asset' and a.target_id in (select id::text from assets where organisation_id = $1 and engagement_id = $2))
+  a.target_id = $2
+  or (a.target_type = 'finding' and a.target_id in (select id::text from findings where organisation_id = $1 and engagement_id = $3))
+  or (a.target_type = 'report' and a.target_id in (select id::text from reports where organisation_id = $1 and engagement_id = $3))
+  or (a.target_type = 'evidence' and a.target_id in (select id::text from evidence where organisation_id = $1 and engagement_id = $3))
+  or (a.target_type = 'task' and a.target_id in (select id::text from tasks where organisation_id = $1 and engagement_id = $3))
+  or (a.target_type = 'asset' and a.target_id in (select id::text from assets where organisation_id = $1 and engagement_id = $3))
 )
-order by a.created_at desc limit 100`, organisationID, engagementID)
+order by a.created_at desc limit 100`, organisationID, engagementID, engagementID)
 	if err != nil {
 		return nil, err
 	}

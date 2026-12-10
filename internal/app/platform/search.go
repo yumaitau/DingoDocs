@@ -3,7 +3,6 @@ package platform
 import (
 	"context"
 	"net/http"
-	"strings"
 
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
@@ -53,11 +52,9 @@ func evidenceAccessCondition(userID string, canViewRestricted, clientVisibleOnly
 // GlobalSearch mirrors globalSearch(actor, rawQuery, limit). Call inside the
 // actor's tenant scope.
 func (h *handler) GlobalSearch(ctx context.Context, actor authz.Actor, rawQuery string, limit int) ([]SearchResult, error) {
-	query := []rune(strings.TrimSpace(rawQuery))
-	if len(query) > 200 {
-		query = query[:200]
-	}
-	if len(query) < 2 {
+	// rawQuery.trim().slice(0, 200) and query.length: UTF-16 code units.
+	query := sliceUTF16(trimJS(rawQuery), 200)
+	if utf16Len(query) < 2 {
 		return []SearchResult{}, nil
 	}
 	if limit < 1 {
@@ -67,7 +64,7 @@ func (h *handler) GlobalSearch(ctx context.Context, actor authz.Actor, rawQuery 
 		limit = 100
 	}
 	if authz.IsClientRole(actor.Role) {
-		return h.clientSearch(ctx, actor, string(query), limit)
+		return h.clientSearch(ctx, actor, query, limit)
 	}
 	role := authz.Role(actor.Role)
 	canViewRestricted := authz.HasPermission(role, authz.EvidenceViewRestricted)
@@ -75,7 +72,7 @@ func (h *handler) GlobalSearch(ctx context.Context, actor authz.Actor, rawQuery 
 	canListClients := seeAll || authz.HasPermission(role, authz.ClientManage) || authz.HasPermission(role, authz.EngagementCreate)
 
 	var a db.Args
-	qp := a.Add(string(query))
+	qp := a.Add(query)
 	org := a.Add(actor.OrganisationID)
 	user := a.Add(actor.UserID)
 	clientScope := "true"

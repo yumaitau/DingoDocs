@@ -89,8 +89,10 @@ func parseMarkBody(raw map[string]json.RawMessage) (markBody, error) {
 		switch key {
 		case "id":
 			var s string
-			if json.Unmarshal(value, &s) != nil {
-				issues = append(issues, apperr.Issue{Code: "invalid_type", Path: []any{"id"}, Message: "Invalid input: expected string"})
+			// json.Unmarshal treats null as a no-op; zod's .optional() only
+			// accepts undefined, so null is an invalid_type like a number.
+			if zodTypeName(value) != "string" || json.Unmarshal(value, &s) != nil {
+				issues = append(issues, apperr.Issue{Code: "invalid_type", Path: []any{"id"}, Message: "Invalid input: expected string, received " + zodTypeName(value)})
 			} else if !db.IsUUID(s) {
 				issues = append(issues, apperr.Issue{Code: "invalid_format", Path: []any{"id"}, Message: "Invalid UUID"})
 			} else {

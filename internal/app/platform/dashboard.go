@@ -195,8 +195,12 @@ func dateOrNil(t *time.Time) *db.Date {
 }
 
 // dashboard is the page data for /dashboard (requireOrganisationContext).
+// dashboard is the /dashboard page data. The page called
+// requireOrganisationContext, but it sat under the (app) layout, which sent
+// client roles to /portal before the page ran; InternalContext keeps client
+// accounts away from this data the same way.
 func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
-	actor, err := h.d.Auth.OrganisationContext(w, r)
+	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

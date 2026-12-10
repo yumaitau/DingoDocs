@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/mail"
-	"net/url"
 	"strconv"
 	"strings"
 	"unicode"
@@ -149,20 +147,6 @@ func enumField(f form, field string, values []string) (string, error) {
 	return "", fieldErr(field, "Invalid option: expected one of "+strings.Join(quoted, "|"))
 }
 
-// isEmail approximates zod's email check (single @, dotted domain, no spaces).
-func isEmail(v string) bool {
-	if strings.ContainsAny(v, " \t\r\n") || strings.Count(v, "@") != 1 {
-		return false
-	}
-	addr, err := mail.ParseAddress(v)
-	if err != nil || addr.Address != v {
-		return false
-	}
-	at := strings.LastIndex(v, "@")
-	domain := v[at+1:]
-	return strings.Contains(domain, ".") && !strings.HasPrefix(domain, ".") && !strings.HasSuffix(domain, ".") && at > 0
-}
-
 func emailField(f form, field string) (string, error) {
 	v, err := requireString(f, field)
 	if err != nil {
@@ -172,12 +156,6 @@ func emailField(f form, field string) (string, error) {
 		return "", fieldErr(field, "Invalid email address")
 	}
 	return v, nil
-}
-
-// isURL mirrors z.string().url() (WHATWG URL parse with a scheme and host).
-func isURL(v string) bool {
-	u, err := url.Parse(v)
-	return err == nil && u.Scheme != "" && (u.Host != "" || u.Opaque != "")
 }
 
 // ok writes the server-action success envelope {"ok":true,"data"?:...}.

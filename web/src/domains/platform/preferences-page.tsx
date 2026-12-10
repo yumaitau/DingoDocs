@@ -1,16 +1,20 @@
 // Port of src/app/account/preferences/page.tsx + time-zone-form.tsx. The
 // route is in the "bare" group: like the Next page it picks the portal
-// shell for client roles and the app shell otherwise.
-import { useQueryClient } from "@tanstack/react-query";
+// shell for client roles and the app shell otherwise. The "bare" guard only
+// checks for a session, so this page also reproduces the
+// requireOrganisationContext -> guardOrganisationMfa redirect: an
+// MFA-blocked user is sent to /account/security instead of an error page.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3 } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { Navigate } from "react-router";
 import { Button } from "@/components/ui/button";
-import { action, ApiError, formObject } from "@/lib/api";
+import { action, api, ApiError, formObject } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { sessionQueryKey, useSession } from "@/lib/session";
 import { PageHeader } from "./page-header";
 import { AppShell, ClientPortalShell } from "./shells";
-import { PageLoading, usePageData, type ActionState } from "./ui";
+import { PageLoading, type ActionState } from "./ui";
 
 type PreferencesData = {
   timeZone: string;
@@ -21,13 +25,34 @@ type PreferencesData = {
 
 const queryKey = ["platform", "preferences"];
 
+export const MFA_REDIRECT = "/account/security";
+
+/** guardOrganisationMfa: blocked users go to /account/security. */
+export function preferencesRedirect(
+  session: { mfa: { blocked: boolean } } | null,
+  error: unknown,
+): string | null {
+  if (session?.mfa.blocked) return MFA_REDIRECT;
+  if (error instanceof ApiError && error.code === "mfa_required")
+    return MFA_REDIRECT;
+  return null;
+}
+
 export default function PreferencesPage() {
   usePageTitle(null);
   const session = useSession().data;
-  const { data } = usePageData<PreferencesData>(
+  const blocked = Boolean(session?.mfa.blocked);
+  const query = useQuery({
     queryKey,
-    "/api/app/platform/preferences",
-  );
+    queryFn: () => api<PreferencesData>("/api/app/platform/preferences"),
+    enabled: !blocked,
+    retry: false,
+  });
+  const redirect = preferencesRedirect(session, query.error);
+  if (redirect) return <Navigate to={redirect} replace />;
+  // Like a server component: other failures go to the route error boundary.
+  if (query.isError) throw query.error;
+  const data = query.data;
   if (!data || !session) return <PageLoading />;
   const content = (
     <>

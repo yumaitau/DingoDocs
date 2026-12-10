@@ -1,0 +1,2946 @@
+{
+ "node": "v26.13.1",
+ "icu": "79.1",
+ "instants": [
+  "2026-01-15T03:04:05.000Z",
+  "2026-04-05T15:59:00.000Z",
+  "2026-07-01T00:00:00.000Z",
+  "2026-10-04T16:30:00.000Z",
+  "2026-12-31T23:59:59.999Z"
+ ],
+ "cases": {
+  "UTC": [
+   "15 Jan 2026, 3:04 am UTC",
+   "5 Apr 2026, 3:59 pm UTC",
+   "1 Jul 2026, 12:00 am UTC",
+   "4 Oct 2026, 4:30 pm UTC",
+   "31 Dec 2026, 11:59 pm UTC"
+  ],
+  "Africa/Abidjan": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Accra": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Addis_Ababa": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Africa/Algiers": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Asmera": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Africa/Bamako": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Bangui": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Banjul": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Bissau": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Blantyre": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Brazzaville": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Bujumbura": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Cairo": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Casablanca": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 4:30 pm GMT+0",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Africa/Ceuta": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Conakry": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Dakar": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Dar_es_Salaam": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Africa/Djibouti": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Africa/Douala": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/El_Aaiun": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 4:30 pm GMT+0",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Africa/Freetown": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Gaborone": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Harare": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Johannesburg": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Juba": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Kampala": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Africa/Khartoum": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Kigali": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Kinshasa": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Lagos": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Libreville": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Lome": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Luanda": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Lubumbashi": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Lusaka": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Malabo": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Maputo": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Maseru": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Mbabane": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Mogadishu": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Africa/Monrovia": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Nairobi": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Africa/Ndjamena": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Niamey": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Nouakchott": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Ouagadougou": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Porto-Novo": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Sao_Tome": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Africa/Tripoli": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Africa/Tunis": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Africa/Windhoek": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "America/Adak": [
+   "14 Jan 2026, 5:04 pm GMT-10",
+   "5 Apr 2026, 6:59 am GMT-9",
+   "30 Jun 2026, 3:00 pm GMT-9",
+   "4 Oct 2026, 7:30 am GMT-9",
+   "31 Dec 2026, 1:59 pm GMT-10"
+  ],
+  "America/Anchorage": [
+   "14 Jan 2026, 6:04 pm GMT-9",
+   "5 Apr 2026, 7:59 am GMT-8",
+   "30 Jun 2026, 4:00 pm GMT-8",
+   "4 Oct 2026, 8:30 am GMT-8",
+   "31 Dec 2026, 2:59 pm GMT-9"
+  ],
+  "America/Anguilla": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Antigua": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Araguaina": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Argentina/La_Rioja": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Argentina/Rio_Gallegos": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Argentina/Salta": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Argentina/San_Juan": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Argentina/San_Luis": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Argentina/Tucuman": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Argentina/Ushuaia": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Aruba": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Asuncion": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Bahia": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Bahia_Banderas": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Barbados": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Belem": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Belize": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Blanc-Sablon": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Boa_Vista": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Bogota": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Boise": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Buenos_Aires": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Cambridge_Bay": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Campo_Grande": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Cancun": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Caracas": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Catamarca": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Cayenne": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Cayman": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Chicago": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Chihuahua": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Ciudad_Juarez": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Coral_Harbour": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Cordoba": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Costa_Rica": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Coyhaique": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Creston": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Cuiaba": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Curacao": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Danmarkshavn": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "America/Dawson": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Dawson_Creek": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Denver": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Detroit": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Dominica": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Edmonton": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Eirunepe": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/El_Salvador": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Fort_Nelson": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Fortaleza": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Glace_Bay": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Godthab": [
+   "15 Jan 2026, 1:04 am GMT-2",
+   "5 Apr 2026, 2:59 pm GMT-1",
+   "30 Jun 2026, 11:00 pm GMT-1",
+   "4 Oct 2026, 3:30 pm GMT-1",
+   "31 Dec 2026, 9:59 pm GMT-2"
+  ],
+  "America/Goose_Bay": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Grand_Turk": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Grenada": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Guadeloupe": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Guatemala": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Guayaquil": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Guyana": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Halifax": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Havana": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Hermosillo": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Indiana/Knox": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Indiana/Marengo": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Indiana/Petersburg": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Indiana/Tell_City": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Indiana/Vevay": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Indiana/Vincennes": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Indiana/Winamac": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Indianapolis": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Inuvik": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Iqaluit": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Jamaica": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Jujuy": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Juneau": [
+   "14 Jan 2026, 6:04 pm GMT-9",
+   "5 Apr 2026, 7:59 am GMT-8",
+   "30 Jun 2026, 4:00 pm GMT-8",
+   "4 Oct 2026, 8:30 am GMT-8",
+   "31 Dec 2026, 2:59 pm GMT-9"
+  ],
+  "America/Kentucky/Monticello": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Kralendijk": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/La_Paz": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Lima": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Los_Angeles": [
+   "14 Jan 2026, 7:04 pm GMT-8",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 3:59 pm GMT-8"
+  ],
+  "America/Louisville": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Lower_Princes": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Maceio": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Managua": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Manaus": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Marigot": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Martinique": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Matamoros": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Mazatlan": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Mendoza": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Menominee": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Merida": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Metlakatla": [
+   "14 Jan 2026, 6:04 pm GMT-9",
+   "5 Apr 2026, 7:59 am GMT-8",
+   "30 Jun 2026, 4:00 pm GMT-8",
+   "4 Oct 2026, 8:30 am GMT-8",
+   "31 Dec 2026, 2:59 pm GMT-9"
+  ],
+  "America/Mexico_City": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Miquelon": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 1:59 pm GMT-2",
+   "30 Jun 2026, 10:00 pm GMT-2",
+   "4 Oct 2026, 2:30 pm GMT-2",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Moncton": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Monterrey": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Montevideo": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Montserrat": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Nassau": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/New_York": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Nome": [
+   "14 Jan 2026, 6:04 pm GMT-9",
+   "5 Apr 2026, 7:59 am GMT-8",
+   "30 Jun 2026, 4:00 pm GMT-8",
+   "4 Oct 2026, 8:30 am GMT-8",
+   "31 Dec 2026, 2:59 pm GMT-9"
+  ],
+  "America/Noronha": [
+   "15 Jan 2026, 1:04 am GMT-2",
+   "5 Apr 2026, 1:59 pm GMT-2",
+   "30 Jun 2026, 10:00 pm GMT-2",
+   "4 Oct 2026, 2:30 pm GMT-2",
+   "31 Dec 2026, 9:59 pm GMT-2"
+  ],
+  "America/North_Dakota/Beulah": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/North_Dakota/Center": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/North_Dakota/New_Salem": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Ojinaga": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Panama": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Paramaribo": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Phoenix": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Port-au-Prince": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Port_of_Spain": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Porto_Velho": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Puerto_Rico": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Punta_Arenas": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Rankin_Inlet": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Recife": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Regina": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Resolute": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Rio_Branco": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Santarem": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Santiago": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Santo_Domingo": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Sao_Paulo": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "America/Scoresbysund": [
+   "15 Jan 2026, 1:04 am GMT-2",
+   "5 Apr 2026, 2:59 pm GMT-1",
+   "30 Jun 2026, 11:00 pm GMT-1",
+   "4 Oct 2026, 3:30 pm GMT-1",
+   "31 Dec 2026, 9:59 pm GMT-2"
+  ],
+  "America/Sitka": [
+   "14 Jan 2026, 6:04 pm GMT-9",
+   "5 Apr 2026, 7:59 am GMT-8",
+   "30 Jun 2026, 4:00 pm GMT-8",
+   "4 Oct 2026, 8:30 am GMT-8",
+   "31 Dec 2026, 2:59 pm GMT-9"
+  ],
+  "America/St_Barthelemy": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/St_Johns": [
+   "14 Jan 2026, 11:34 pm GMT-3:30",
+   "5 Apr 2026, 1:29 pm GMT-2:30",
+   "30 Jun 2026, 9:30 pm GMT-2:30",
+   "4 Oct 2026, 2:00 pm GMT-2:30",
+   "31 Dec 2026, 8:29 pm GMT-3:30"
+  ],
+  "America/St_Kitts": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/St_Lucia": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/St_Thomas": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/St_Vincent": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Swift_Current": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Tegucigalpa": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "America/Thule": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Tijuana": [
+   "14 Jan 2026, 7:04 pm GMT-8",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 3:59 pm GMT-8"
+  ],
+  "America/Toronto": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Tortola": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 11:59 am GMT-4",
+   "30 Jun 2026, 8:00 pm GMT-4",
+   "4 Oct 2026, 12:30 pm GMT-4",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "America/Vancouver": [
+   "14 Jan 2026, 7:04 pm GMT-8",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Whitehorse": [
+   "14 Jan 2026, 8:04 pm GMT-7",
+   "5 Apr 2026, 8:59 am GMT-7",
+   "30 Jun 2026, 5:00 pm GMT-7",
+   "4 Oct 2026, 9:30 am GMT-7",
+   "31 Dec 2026, 4:59 pm GMT-7"
+  ],
+  "America/Winnipeg": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 10:59 am GMT-5",
+   "30 Jun 2026, 7:00 pm GMT-5",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "America/Yakutat": [
+   "14 Jan 2026, 6:04 pm GMT-9",
+   "5 Apr 2026, 7:59 am GMT-8",
+   "30 Jun 2026, 4:00 pm GMT-8",
+   "4 Oct 2026, 8:30 am GMT-8",
+   "31 Dec 2026, 2:59 pm GMT-9"
+  ],
+  "Antarctica/Casey": [
+   "15 Jan 2026, 11:04 am AWST",
+   "5 Apr 2026, 11:59 pm AWST",
+   "1 Jul 2026, 8:00 am AWST",
+   "5 Oct 2026, 12:30 am AWST",
+   "1 Jan 2027, 7:59 am AWST"
+  ],
+  "Antarctica/Davis": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Antarctica/DumontDUrville": [
+   "15 Jan 2026, 1:04 pm GMT+10",
+   "6 Apr 2026, 1:59 am GMT+10",
+   "1 Jul 2026, 10:00 am GMT+10",
+   "5 Oct 2026, 2:30 am GMT+10",
+   "1 Jan 2027, 9:59 am GMT+10"
+  ],
+  "Antarctica/Macquarie": [
+   "15 Jan 2026, 2:04 pm AEDT",
+   "6 Apr 2026, 1:59 am AEST",
+   "1 Jul 2026, 10:00 am AEST",
+   "5 Oct 2026, 3:30 am AEDT",
+   "1 Jan 2027, 10:59 am AEDT"
+  ],
+  "Antarctica/Mawson": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Antarctica/McMurdo": [
+   "15 Jan 2026, 4:04 pm NZDT",
+   "6 Apr 2026, 3:59 am NZST",
+   "1 Jul 2026, 12:00 pm NZST",
+   "5 Oct 2026, 5:30 am NZDT",
+   "1 Jan 2027, 12:59 pm NZDT"
+  ],
+  "Antarctica/Palmer": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "Antarctica/Rothera": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "Antarctica/Syowa": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Antarctica/Troll": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Antarctica/Vostok": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Arctic/Longyearbyen": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Asia/Aden": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Asia/Almaty": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Amman": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Asia/Anadyr": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 3:59 am GMT+12",
+   "1 Jul 2026, 12:00 pm GMT+12",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ],
+  "Asia/Aqtau": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Aqtobe": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Ashgabat": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Atyrau": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Baghdad": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Asia/Bahrain": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Asia/Baku": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Asia/Bangkok": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Barnaul": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Beirut": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Asia/Bishkek": [
+   "15 Jan 2026, 9:04 am GMT+6",
+   "5 Apr 2026, 9:59 pm GMT+6",
+   "1 Jul 2026, 6:00 am GMT+6",
+   "4 Oct 2026, 10:30 pm GMT+6",
+   "1 Jan 2027, 5:59 am GMT+6"
+  ],
+  "Asia/Brunei": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Calcutta": [
+   "15 Jan 2026, 8:34 am GMT+5:30",
+   "5 Apr 2026, 9:29 pm GMT+5:30",
+   "1 Jul 2026, 5:30 am GMT+5:30",
+   "4 Oct 2026, 10:00 pm GMT+5:30",
+   "1 Jan 2027, 5:29 am GMT+5:30"
+  ],
+  "Asia/Chita": [
+   "15 Jan 2026, 12:04 pm GMT+9",
+   "6 Apr 2026, 12:59 am GMT+9",
+   "1 Jul 2026, 9:00 am GMT+9",
+   "5 Oct 2026, 1:30 am GMT+9",
+   "1 Jan 2027, 8:59 am GMT+9"
+  ],
+  "Asia/Colombo": [
+   "15 Jan 2026, 8:34 am GMT+5:30",
+   "5 Apr 2026, 9:29 pm GMT+5:30",
+   "1 Jul 2026, 5:30 am GMT+5:30",
+   "4 Oct 2026, 10:00 pm GMT+5:30",
+   "1 Jan 2027, 5:29 am GMT+5:30"
+  ],
+  "Asia/Damascus": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Asia/Dhaka": [
+   "15 Jan 2026, 9:04 am GMT+6",
+   "5 Apr 2026, 9:59 pm GMT+6",
+   "1 Jul 2026, 6:00 am GMT+6",
+   "4 Oct 2026, 10:30 pm GMT+6",
+   "1 Jan 2027, 5:59 am GMT+6"
+  ],
+  "Asia/Dili": [
+   "15 Jan 2026, 12:04 pm GMT+9",
+   "6 Apr 2026, 12:59 am GMT+9",
+   "1 Jul 2026, 9:00 am GMT+9",
+   "5 Oct 2026, 1:30 am GMT+9",
+   "1 Jan 2027, 8:59 am GMT+9"
+  ],
+  "Asia/Dubai": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Asia/Dushanbe": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Famagusta": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Asia/Gaza": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Asia/Hebron": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Asia/Hong_Kong": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Hovd": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Irkutsk": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Jakarta": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Jayapura": [
+   "15 Jan 2026, 12:04 pm GMT+9",
+   "6 Apr 2026, 12:59 am GMT+9",
+   "1 Jul 2026, 9:00 am GMT+9",
+   "5 Oct 2026, 1:30 am GMT+9",
+   "1 Jan 2027, 8:59 am GMT+9"
+  ],
+  "Asia/Jerusalem": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Asia/Kabul": [
+   "15 Jan 2026, 7:34 am GMT+4:30",
+   "5 Apr 2026, 8:29 pm GMT+4:30",
+   "1 Jul 2026, 4:30 am GMT+4:30",
+   "4 Oct 2026, 9:00 pm GMT+4:30",
+   "1 Jan 2027, 4:29 am GMT+4:30"
+  ],
+  "Asia/Kamchatka": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 3:59 am GMT+12",
+   "1 Jul 2026, 12:00 pm GMT+12",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ],
+  "Asia/Karachi": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Katmandu": [
+   "15 Jan 2026, 8:49 am GMT+5:45",
+   "5 Apr 2026, 9:44 pm GMT+5:45",
+   "1 Jul 2026, 5:45 am GMT+5:45",
+   "4 Oct 2026, 10:15 pm GMT+5:45",
+   "1 Jan 2027, 5:44 am GMT+5:45"
+  ],
+  "Asia/Khandyga": [
+   "15 Jan 2026, 12:04 pm GMT+9",
+   "6 Apr 2026, 12:59 am GMT+9",
+   "1 Jul 2026, 9:00 am GMT+9",
+   "5 Oct 2026, 1:30 am GMT+9",
+   "1 Jan 2027, 8:59 am GMT+9"
+  ],
+  "Asia/Krasnoyarsk": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Kuala_Lumpur": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Kuching": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Kuwait": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Asia/Macau": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Magadan": [
+   "15 Jan 2026, 2:04 pm GMT+11",
+   "6 Apr 2026, 2:59 am GMT+11",
+   "1 Jul 2026, 11:00 am GMT+11",
+   "5 Oct 2026, 3:30 am GMT+11",
+   "1 Jan 2027, 10:59 am GMT+11"
+  ],
+  "Asia/Makassar": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Manila": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Muscat": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Asia/Nicosia": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Asia/Novokuznetsk": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Novosibirsk": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Omsk": [
+   "15 Jan 2026, 9:04 am GMT+6",
+   "5 Apr 2026, 9:59 pm GMT+6",
+   "1 Jul 2026, 6:00 am GMT+6",
+   "4 Oct 2026, 10:30 pm GMT+6",
+   "1 Jan 2027, 5:59 am GMT+6"
+  ],
+  "Asia/Oral": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Phnom_Penh": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Pontianak": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Pyongyang": [
+   "15 Jan 2026, 12:04 pm GMT+9",
+   "6 Apr 2026, 12:59 am GMT+9",
+   "1 Jul 2026, 9:00 am GMT+9",
+   "5 Oct 2026, 1:30 am GMT+9",
+   "1 Jan 2027, 8:59 am GMT+9"
+  ],
+  "Asia/Qatar": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Asia/Qostanay": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Qyzylorda": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Rangoon": [
+   "15 Jan 2026, 9:34 am GMT+6:30",
+   "5 Apr 2026, 10:29 pm GMT+6:30",
+   "1 Jul 2026, 6:30 am GMT+6:30",
+   "4 Oct 2026, 11:00 pm GMT+6:30",
+   "1 Jan 2027, 6:29 am GMT+6:30"
+  ],
+  "Asia/Riyadh": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Asia/Saigon": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Sakhalin": [
+   "15 Jan 2026, 2:04 pm GMT+11",
+   "6 Apr 2026, 2:59 am GMT+11",
+   "1 Jul 2026, 11:00 am GMT+11",
+   "5 Oct 2026, 3:30 am GMT+11",
+   "1 Jan 2027, 10:59 am GMT+11"
+  ],
+  "Asia/Samarkand": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Seoul": [
+   "15 Jan 2026, 12:04 pm GMT+9",
+   "6 Apr 2026, 12:59 am GMT+9",
+   "1 Jul 2026, 9:00 am GMT+9",
+   "5 Oct 2026, 1:30 am GMT+9",
+   "1 Jan 2027, 8:59 am GMT+9"
+  ],
+  "Asia/Shanghai": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Singapore": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Srednekolymsk": [
+   "15 Jan 2026, 2:04 pm GMT+11",
+   "6 Apr 2026, 2:59 am GMT+11",
+   "1 Jul 2026, 11:00 am GMT+11",
+   "5 Oct 2026, 3:30 am GMT+11",
+   "1 Jan 2027, 10:59 am GMT+11"
+  ],
+  "Asia/Taipei": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Tashkent": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Tbilisi": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Asia/Tehran": [
+   "15 Jan 2026, 6:34 am GMT+3:30",
+   "5 Apr 2026, 7:29 pm GMT+3:30",
+   "1 Jul 2026, 3:30 am GMT+3:30",
+   "4 Oct 2026, 8:00 pm GMT+3:30",
+   "1 Jan 2027, 3:29 am GMT+3:30"
+  ],
+  "Asia/Thimphu": [
+   "15 Jan 2026, 9:04 am GMT+6",
+   "5 Apr 2026, 9:59 pm GMT+6",
+   "1 Jul 2026, 6:00 am GMT+6",
+   "4 Oct 2026, 10:30 pm GMT+6",
+   "1 Jan 2027, 5:59 am GMT+6"
+  ],
+  "Asia/Tokyo": [
+   "15 Jan 2026, 12:04 pm GMT+9",
+   "6 Apr 2026, 12:59 am GMT+9",
+   "1 Jul 2026, 9:00 am GMT+9",
+   "5 Oct 2026, 1:30 am GMT+9",
+   "1 Jan 2027, 8:59 am GMT+9"
+  ],
+  "Asia/Tomsk": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Ulaanbaatar": [
+   "15 Jan 2026, 11:04 am GMT+8",
+   "5 Apr 2026, 11:59 pm GMT+8",
+   "1 Jul 2026, 8:00 am GMT+8",
+   "5 Oct 2026, 12:30 am GMT+8",
+   "1 Jan 2027, 7:59 am GMT+8"
+  ],
+  "Asia/Urumqi": [
+   "15 Jan 2026, 9:04 am GMT+6",
+   "5 Apr 2026, 9:59 pm GMT+6",
+   "1 Jul 2026, 6:00 am GMT+6",
+   "4 Oct 2026, 10:30 pm GMT+6",
+   "1 Jan 2027, 5:59 am GMT+6"
+  ],
+  "Asia/Ust-Nera": [
+   "15 Jan 2026, 1:04 pm GMT+10",
+   "6 Apr 2026, 1:59 am GMT+10",
+   "1 Jul 2026, 10:00 am GMT+10",
+   "5 Oct 2026, 2:30 am GMT+10",
+   "1 Jan 2027, 9:59 am GMT+10"
+  ],
+  "Asia/Vientiane": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Asia/Vladivostok": [
+   "15 Jan 2026, 1:04 pm GMT+10",
+   "6 Apr 2026, 1:59 am GMT+10",
+   "1 Jul 2026, 10:00 am GMT+10",
+   "5 Oct 2026, 2:30 am GMT+10",
+   "1 Jan 2027, 9:59 am GMT+10"
+  ],
+  "Asia/Yakutsk": [
+   "15 Jan 2026, 12:04 pm GMT+9",
+   "6 Apr 2026, 12:59 am GMT+9",
+   "1 Jul 2026, 9:00 am GMT+9",
+   "5 Oct 2026, 1:30 am GMT+9",
+   "1 Jan 2027, 8:59 am GMT+9"
+  ],
+  "Asia/Yekaterinburg": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Asia/Yerevan": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Atlantic/Azores": [
+   "15 Jan 2026, 2:04 am GMT-1",
+   "5 Apr 2026, 3:59 pm GMT+0",
+   "1 Jul 2026, 12:00 am GMT+0",
+   "4 Oct 2026, 4:30 pm GMT+0",
+   "31 Dec 2026, 10:59 pm GMT-1"
+  ],
+  "Atlantic/Bermuda": [
+   "14 Jan 2026, 11:04 pm GMT-4",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 7:59 pm GMT-4"
+  ],
+  "Atlantic/Canary": [
+   "15 Jan 2026, 3:04 am GMT+0",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Atlantic/Cape_Verde": [
+   "15 Jan 2026, 2:04 am GMT-1",
+   "5 Apr 2026, 2:59 pm GMT-1",
+   "30 Jun 2026, 11:00 pm GMT-1",
+   "4 Oct 2026, 3:30 pm GMT-1",
+   "31 Dec 2026, 10:59 pm GMT-1"
+  ],
+  "Atlantic/Faeroe": [
+   "15 Jan 2026, 3:04 am GMT+0",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Atlantic/Madeira": [
+   "15 Jan 2026, 3:04 am GMT+0",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Atlantic/Reykjavik": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Atlantic/South_Georgia": [
+   "15 Jan 2026, 1:04 am GMT-2",
+   "5 Apr 2026, 1:59 pm GMT-2",
+   "30 Jun 2026, 10:00 pm GMT-2",
+   "4 Oct 2026, 2:30 pm GMT-2",
+   "31 Dec 2026, 9:59 pm GMT-2"
+  ],
+  "Atlantic/St_Helena": [
+   "15 Jan 2026, 3:04 am GMT",
+   "5 Apr 2026, 3:59 pm GMT",
+   "1 Jul 2026, 12:00 am GMT",
+   "4 Oct 2026, 4:30 pm GMT",
+   "31 Dec 2026, 11:59 pm GMT"
+  ],
+  "Atlantic/Stanley": [
+   "15 Jan 2026, 12:04 am GMT-3",
+   "5 Apr 2026, 12:59 pm GMT-3",
+   "30 Jun 2026, 9:00 pm GMT-3",
+   "4 Oct 2026, 1:30 pm GMT-3",
+   "31 Dec 2026, 8:59 pm GMT-3"
+  ],
+  "Australia/Adelaide": [
+   "15 Jan 2026, 1:34 pm ACDT",
+   "6 Apr 2026, 1:29 am ACST",
+   "1 Jul 2026, 9:30 am ACST",
+   "5 Oct 2026, 3:00 am ACDT",
+   "1 Jan 2027, 10:29 am ACDT"
+  ],
+  "Australia/Brisbane": [
+   "15 Jan 2026, 1:04 pm AEST",
+   "6 Apr 2026, 1:59 am AEST",
+   "1 Jul 2026, 10:00 am AEST",
+   "5 Oct 2026, 2:30 am AEST",
+   "1 Jan 2027, 9:59 am AEST"
+  ],
+  "Australia/Broken_Hill": [
+   "15 Jan 2026, 1:34 pm ACDT",
+   "6 Apr 2026, 1:29 am ACST",
+   "1 Jul 2026, 9:30 am ACST",
+   "5 Oct 2026, 3:00 am ACDT",
+   "1 Jan 2027, 10:29 am ACDT"
+  ],
+  "Australia/Darwin": [
+   "15 Jan 2026, 12:34 pm ACST",
+   "6 Apr 2026, 1:29 am ACST",
+   "1 Jul 2026, 9:30 am ACST",
+   "5 Oct 2026, 2:00 am ACST",
+   "1 Jan 2027, 9:29 am ACST"
+  ],
+  "Australia/Eucla": [
+   "15 Jan 2026, 11:49 am ACWST",
+   "6 Apr 2026, 12:44 am ACWST",
+   "1 Jul 2026, 8:45 am ACWST",
+   "5 Oct 2026, 1:15 am ACWST",
+   "1 Jan 2027, 8:44 am ACWST"
+  ],
+  "Australia/Hobart": [
+   "15 Jan 2026, 2:04 pm AEDT",
+   "6 Apr 2026, 1:59 am AEST",
+   "1 Jul 2026, 10:00 am AEST",
+   "5 Oct 2026, 3:30 am AEDT",
+   "1 Jan 2027, 10:59 am AEDT"
+  ],
+  "Australia/Lindeman": [
+   "15 Jan 2026, 1:04 pm AEST",
+   "6 Apr 2026, 1:59 am AEST",
+   "1 Jul 2026, 10:00 am AEST",
+   "5 Oct 2026, 2:30 am AEST",
+   "1 Jan 2027, 9:59 am AEST"
+  ],
+  "Australia/Lord_Howe": [
+   "15 Jan 2026, 2:04 pm LHDT",
+   "6 Apr 2026, 2:29 am LHST",
+   "1 Jul 2026, 10:30 am LHST",
+   "5 Oct 2026, 3:30 am LHDT",
+   "1 Jan 2027, 10:59 am LHDT"
+  ],
+  "Australia/Melbourne": [
+   "15 Jan 2026, 2:04 pm AEDT",
+   "6 Apr 2026, 1:59 am AEST",
+   "1 Jul 2026, 10:00 am AEST",
+   "5 Oct 2026, 3:30 am AEDT",
+   "1 Jan 2027, 10:59 am AEDT"
+  ],
+  "Australia/Perth": [
+   "15 Jan 2026, 11:04 am AWST",
+   "5 Apr 2026, 11:59 pm AWST",
+   "1 Jul 2026, 8:00 am AWST",
+   "5 Oct 2026, 12:30 am AWST",
+   "1 Jan 2027, 7:59 am AWST"
+  ],
+  "Australia/Sydney": [
+   "15 Jan 2026, 2:04 pm AEDT",
+   "6 Apr 2026, 1:59 am AEST",
+   "1 Jul 2026, 10:00 am AEST",
+   "5 Oct 2026, 3:30 am AEDT",
+   "1 Jan 2027, 10:59 am AEDT"
+  ],
+  "Europe/Amsterdam": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Andorra": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Astrakhan": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Europe/Athens": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Belgrade": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Berlin": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Bratislava": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Brussels": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Bucharest": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Budapest": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Busingen": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Chisinau": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Copenhagen": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Dublin": [
+   "15 Jan 2026, 3:04 am GMT+0",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Europe/Gibraltar": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Guernsey": [
+   "15 Jan 2026, 3:04 am GMT+0",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Europe/Helsinki": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Isle_of_Man": [
+   "15 Jan 2026, 3:04 am GMT+0",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Europe/Istanbul": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Europe/Jersey": [
+   "15 Jan 2026, 3:04 am GMT+0",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Europe/Kaliningrad": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Kiev": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Kirov": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Europe/Lisbon": [
+   "15 Jan 2026, 3:04 am GMT+0",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Europe/Ljubljana": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/London": [
+   "15 Jan 2026, 3:04 am GMT+0",
+   "5 Apr 2026, 4:59 pm GMT+1",
+   "1 Jul 2026, 1:00 am GMT+1",
+   "4 Oct 2026, 5:30 pm GMT+1",
+   "31 Dec 2026, 11:59 pm GMT+0"
+  ],
+  "Europe/Luxembourg": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Madrid": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Malta": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Mariehamn": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Minsk": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Europe/Monaco": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Moscow": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Europe/Oslo": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Paris": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Podgorica": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Prague": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Riga": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Rome": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Samara": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Europe/San_Marino": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Sarajevo": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Saratov": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Europe/Simferopol": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Europe/Skopje": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Sofia": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Stockholm": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Tallinn": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Tirane": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Ulyanovsk": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Europe/Vaduz": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Vatican": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Vienna": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Vilnius": [
+   "15 Jan 2026, 5:04 am GMT+2",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 1:59 am GMT+2"
+  ],
+  "Europe/Volgograd": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Europe/Warsaw": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Zagreb": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Europe/Zurich": [
+   "15 Jan 2026, 4:04 am GMT+1",
+   "5 Apr 2026, 5:59 pm GMT+2",
+   "1 Jul 2026, 2:00 am GMT+2",
+   "4 Oct 2026, 6:30 pm GMT+2",
+   "1 Jan 2027, 12:59 am GMT+1"
+  ],
+  "Indian/Antananarivo": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Indian/Chagos": [
+   "15 Jan 2026, 9:04 am GMT+6",
+   "5 Apr 2026, 9:59 pm GMT+6",
+   "1 Jul 2026, 6:00 am GMT+6",
+   "4 Oct 2026, 10:30 pm GMT+6",
+   "1 Jan 2027, 5:59 am GMT+6"
+  ],
+  "Indian/Christmas": [
+   "15 Jan 2026, 10:04 am GMT+7",
+   "5 Apr 2026, 10:59 pm GMT+7",
+   "1 Jul 2026, 7:00 am GMT+7",
+   "4 Oct 2026, 11:30 pm GMT+7",
+   "1 Jan 2027, 6:59 am GMT+7"
+  ],
+  "Indian/Cocos": [
+   "15 Jan 2026, 9:34 am GMT+6:30",
+   "5 Apr 2026, 10:29 pm GMT+6:30",
+   "1 Jul 2026, 6:30 am GMT+6:30",
+   "4 Oct 2026, 11:00 pm GMT+6:30",
+   "1 Jan 2027, 6:29 am GMT+6:30"
+  ],
+  "Indian/Comoro": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Indian/Kerguelen": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Indian/Mahe": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Indian/Maldives": [
+   "15 Jan 2026, 8:04 am GMT+5",
+   "5 Apr 2026, 8:59 pm GMT+5",
+   "1 Jul 2026, 5:00 am GMT+5",
+   "4 Oct 2026, 9:30 pm GMT+5",
+   "1 Jan 2027, 4:59 am GMT+5"
+  ],
+  "Indian/Mauritius": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Indian/Mayotte": [
+   "15 Jan 2026, 6:04 am GMT+3",
+   "5 Apr 2026, 6:59 pm GMT+3",
+   "1 Jul 2026, 3:00 am GMT+3",
+   "4 Oct 2026, 7:30 pm GMT+3",
+   "1 Jan 2027, 2:59 am GMT+3"
+  ],
+  "Indian/Reunion": [
+   "15 Jan 2026, 7:04 am GMT+4",
+   "5 Apr 2026, 7:59 pm GMT+4",
+   "1 Jul 2026, 4:00 am GMT+4",
+   "4 Oct 2026, 8:30 pm GMT+4",
+   "1 Jan 2027, 3:59 am GMT+4"
+  ],
+  "Pacific/Apia": [
+   "15 Jan 2026, 4:04 pm GMT+13",
+   "6 Apr 2026, 4:59 am GMT+13",
+   "1 Jul 2026, 1:00 pm GMT+13",
+   "5 Oct 2026, 5:30 am GMT+13",
+   "1 Jan 2027, 12:59 pm GMT+13"
+  ],
+  "Pacific/Auckland": [
+   "15 Jan 2026, 4:04 pm NZDT",
+   "6 Apr 2026, 3:59 am NZST",
+   "1 Jul 2026, 12:00 pm NZST",
+   "5 Oct 2026, 5:30 am NZDT",
+   "1 Jan 2027, 12:59 pm NZDT"
+  ],
+  "Pacific/Bougainville": [
+   "15 Jan 2026, 2:04 pm GMT+11",
+   "6 Apr 2026, 2:59 am GMT+11",
+   "1 Jul 2026, 11:00 am GMT+11",
+   "5 Oct 2026, 3:30 am GMT+11",
+   "1 Jan 2027, 10:59 am GMT+11"
+  ],
+  "Pacific/Chatham": [
+   "15 Jan 2026, 4:49 pm GMT+13:45",
+   "6 Apr 2026, 4:44 am GMT+12:45",
+   "1 Jul 2026, 12:45 pm GMT+12:45",
+   "5 Oct 2026, 6:15 am GMT+13:45",
+   "1 Jan 2027, 1:44 pm GMT+13:45"
+  ],
+  "Pacific/Easter": [
+   "14 Jan 2026, 10:04 pm GMT-5",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 11:30 am GMT-5",
+   "31 Dec 2026, 6:59 pm GMT-5"
+  ],
+  "Pacific/Efate": [
+   "15 Jan 2026, 2:04 pm GMT+11",
+   "6 Apr 2026, 2:59 am GMT+11",
+   "1 Jul 2026, 11:00 am GMT+11",
+   "5 Oct 2026, 3:30 am GMT+11",
+   "1 Jan 2027, 10:59 am GMT+11"
+  ],
+  "Pacific/Enderbury": [
+   "15 Jan 2026, 4:04 pm GMT+13",
+   "6 Apr 2026, 4:59 am GMT+13",
+   "1 Jul 2026, 1:00 pm GMT+13",
+   "5 Oct 2026, 5:30 am GMT+13",
+   "1 Jan 2027, 12:59 pm GMT+13"
+  ],
+  "Pacific/Fakaofo": [
+   "15 Jan 2026, 4:04 pm GMT+13",
+   "6 Apr 2026, 4:59 am GMT+13",
+   "1 Jul 2026, 1:00 pm GMT+13",
+   "5 Oct 2026, 5:30 am GMT+13",
+   "1 Jan 2027, 12:59 pm GMT+13"
+  ],
+  "Pacific/Fiji": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 3:59 am GMT+12",
+   "1 Jul 2026, 12:00 pm GMT+12",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ],
+  "Pacific/Funafuti": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 3:59 am GMT+12",
+   "1 Jul 2026, 12:00 pm GMT+12",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ],
+  "Pacific/Galapagos": [
+   "14 Jan 2026, 9:04 pm GMT-6",
+   "5 Apr 2026, 9:59 am GMT-6",
+   "30 Jun 2026, 6:00 pm GMT-6",
+   "4 Oct 2026, 10:30 am GMT-6",
+   "31 Dec 2026, 5:59 pm GMT-6"
+  ],
+  "Pacific/Gambier": [
+   "14 Jan 2026, 6:04 pm GMT-9",
+   "5 Apr 2026, 6:59 am GMT-9",
+   "30 Jun 2026, 3:00 pm GMT-9",
+   "4 Oct 2026, 7:30 am GMT-9",
+   "31 Dec 2026, 2:59 pm GMT-9"
+  ],
+  "Pacific/Guadalcanal": [
+   "15 Jan 2026, 2:04 pm GMT+11",
+   "6 Apr 2026, 2:59 am GMT+11",
+   "1 Jul 2026, 11:00 am GMT+11",
+   "5 Oct 2026, 3:30 am GMT+11",
+   "1 Jan 2027, 10:59 am GMT+11"
+  ],
+  "Pacific/Guam": [
+   "15 Jan 2026, 1:04 pm GMT+10",
+   "6 Apr 2026, 1:59 am GMT+10",
+   "1 Jul 2026, 10:00 am GMT+10",
+   "5 Oct 2026, 2:30 am GMT+10",
+   "1 Jan 2027, 9:59 am GMT+10"
+  ],
+  "Pacific/Honolulu": [
+   "14 Jan 2026, 5:04 pm GMT-10",
+   "5 Apr 2026, 5:59 am GMT-10",
+   "30 Jun 2026, 2:00 pm GMT-10",
+   "4 Oct 2026, 6:30 am GMT-10",
+   "31 Dec 2026, 1:59 pm GMT-10"
+  ],
+  "Pacific/Kiritimati": [
+   "15 Jan 2026, 5:04 pm GMT+14",
+   "6 Apr 2026, 5:59 am GMT+14",
+   "1 Jul 2026, 2:00 pm GMT+14",
+   "5 Oct 2026, 6:30 am GMT+14",
+   "1 Jan 2027, 1:59 pm GMT+14"
+  ],
+  "Pacific/Kosrae": [
+   "15 Jan 2026, 2:04 pm GMT+11",
+   "6 Apr 2026, 2:59 am GMT+11",
+   "1 Jul 2026, 11:00 am GMT+11",
+   "5 Oct 2026, 3:30 am GMT+11",
+   "1 Jan 2027, 10:59 am GMT+11"
+  ],
+  "Pacific/Kwajalein": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 3:59 am GMT+12",
+   "1 Jul 2026, 12:00 pm GMT+12",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ],
+  "Pacific/Majuro": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 3:59 am GMT+12",
+   "1 Jul 2026, 12:00 pm GMT+12",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ],
+  "Pacific/Marquesas": [
+   "14 Jan 2026, 5:34 pm GMT-9:30",
+   "5 Apr 2026, 6:29 am GMT-9:30",
+   "30 Jun 2026, 2:30 pm GMT-9:30",
+   "4 Oct 2026, 7:00 am GMT-9:30",
+   "31 Dec 2026, 2:29 pm GMT-9:30"
+  ],
+  "Pacific/Midway": [
+   "14 Jan 2026, 4:04 pm GMT-11",
+   "5 Apr 2026, 4:59 am GMT-11",
+   "30 Jun 2026, 1:00 pm GMT-11",
+   "4 Oct 2026, 5:30 am GMT-11",
+   "31 Dec 2026, 12:59 pm GMT-11"
+  ],
+  "Pacific/Nauru": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 3:59 am GMT+12",
+   "1 Jul 2026, 12:00 pm GMT+12",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ],
+  "Pacific/Niue": [
+   "14 Jan 2026, 4:04 pm GMT-11",
+   "5 Apr 2026, 4:59 am GMT-11",
+   "30 Jun 2026, 1:00 pm GMT-11",
+   "4 Oct 2026, 5:30 am GMT-11",
+   "31 Dec 2026, 12:59 pm GMT-11"
+  ],
+  "Pacific/Norfolk": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 2:59 am GMT+11",
+   "1 Jul 2026, 11:00 am GMT+11",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ],
+  "Pacific/Noumea": [
+   "15 Jan 2026, 2:04 pm GMT+11",
+   "6 Apr 2026, 2:59 am GMT+11",
+   "1 Jul 2026, 11:00 am GMT+11",
+   "5 Oct 2026, 3:30 am GMT+11",
+   "1 Jan 2027, 10:59 am GMT+11"
+  ],
+  "Pacific/Pago_Pago": [
+   "14 Jan 2026, 4:04 pm GMT-11",
+   "5 Apr 2026, 4:59 am GMT-11",
+   "30 Jun 2026, 1:00 pm GMT-11",
+   "4 Oct 2026, 5:30 am GMT-11",
+   "31 Dec 2026, 12:59 pm GMT-11"
+  ],
+  "Pacific/Palau": [
+   "15 Jan 2026, 12:04 pm GMT+9",
+   "6 Apr 2026, 12:59 am GMT+9",
+   "1 Jul 2026, 9:00 am GMT+9",
+   "5 Oct 2026, 1:30 am GMT+9",
+   "1 Jan 2027, 8:59 am GMT+9"
+  ],
+  "Pacific/Pitcairn": [
+   "14 Jan 2026, 7:04 pm GMT-8",
+   "5 Apr 2026, 7:59 am GMT-8",
+   "30 Jun 2026, 4:00 pm GMT-8",
+   "4 Oct 2026, 8:30 am GMT-8",
+   "31 Dec 2026, 3:59 pm GMT-8"
+  ],
+  "Pacific/Ponape": [
+   "15 Jan 2026, 2:04 pm GMT+11",
+   "6 Apr 2026, 2:59 am GMT+11",
+   "1 Jul 2026, 11:00 am GMT+11",
+   "5 Oct 2026, 3:30 am GMT+11",
+   "1 Jan 2027, 10:59 am GMT+11"
+  ],
+  "Pacific/Port_Moresby": [
+   "15 Jan 2026, 1:04 pm GMT+10",
+   "6 Apr 2026, 1:59 am GMT+10",
+   "1 Jul 2026, 10:00 am GMT+10",
+   "5 Oct 2026, 2:30 am GMT+10",
+   "1 Jan 2027, 9:59 am GMT+10"
+  ],
+  "Pacific/Rarotonga": [
+   "14 Jan 2026, 5:04 pm GMT-10",
+   "5 Apr 2026, 5:59 am GMT-10",
+   "30 Jun 2026, 2:00 pm GMT-10",
+   "4 Oct 2026, 6:30 am GMT-10",
+   "31 Dec 2026, 1:59 pm GMT-10"
+  ],
+  "Pacific/Saipan": [
+   "15 Jan 2026, 1:04 pm GMT+10",
+   "6 Apr 2026, 1:59 am GMT+10",
+   "1 Jul 2026, 10:00 am GMT+10",
+   "5 Oct 2026, 2:30 am GMT+10",
+   "1 Jan 2027, 9:59 am GMT+10"
+  ],
+  "Pacific/Tahiti": [
+   "14 Jan 2026, 5:04 pm GMT-10",
+   "5 Apr 2026, 5:59 am GMT-10",
+   "30 Jun 2026, 2:00 pm GMT-10",
+   "4 Oct 2026, 6:30 am GMT-10",
+   "31 Dec 2026, 1:59 pm GMT-10"
+  ],
+  "Pacific/Tarawa": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 3:59 am GMT+12",
+   "1 Jul 2026, 12:00 pm GMT+12",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ],
+  "Pacific/Tongatapu": [
+   "15 Jan 2026, 4:04 pm GMT+13",
+   "6 Apr 2026, 4:59 am GMT+13",
+   "1 Jul 2026, 1:00 pm GMT+13",
+   "5 Oct 2026, 5:30 am GMT+13",
+   "1 Jan 2027, 12:59 pm GMT+13"
+  ],
+  "Pacific/Truk": [
+   "15 Jan 2026, 1:04 pm GMT+10",
+   "6 Apr 2026, 1:59 am GMT+10",
+   "1 Jul 2026, 10:00 am GMT+10",
+   "5 Oct 2026, 2:30 am GMT+10",
+   "1 Jan 2027, 9:59 am GMT+10"
+  ],
+  "Pacific/Wake": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 3:59 am GMT+12",
+   "1 Jul 2026, 12:00 pm GMT+12",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ],
+  "Pacific/Wallis": [
+   "15 Jan 2026, 3:04 pm GMT+12",
+   "6 Apr 2026, 3:59 am GMT+12",
+   "1 Jul 2026, 12:00 pm GMT+12",
+   "5 Oct 2026, 4:30 am GMT+12",
+   "1 Jan 2027, 11:59 am GMT+12"
+  ]
+ }
+}
