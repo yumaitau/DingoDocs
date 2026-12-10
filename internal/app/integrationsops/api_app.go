@@ -33,8 +33,8 @@ func userFacingError(err error, fallback string) string {
 		return fallback
 	}
 	if e, ok := apperr.As(err); ok {
-		if issues, ok := e.Details.([]apperr.Issue); ok && e.Code == "validation_error" {
-			if len(issues) > 0 {
+		if e.Code == "validation_error" {
+			if issues := issuesOf(err); len(issues) > 0 {
 				return issues[0].Message
 			}
 			return fallback

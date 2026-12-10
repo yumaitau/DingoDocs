@@ -113,7 +113,7 @@ func TestZodCompatibleValidationMessages(t *testing.T) {
 		t.Fatalf("literal: %v", err)
 	}
 	for _, ok := range []string{"https://example.com", "http://localhost:3000/x", "mailto:a@b.c"} {
-		if !isZodURL(ok) {
+		if !canParseURL(ok) {
 			t.Fatalf("%q rejected", ok)
 		}
 	}

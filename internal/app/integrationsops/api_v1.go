@@ -42,7 +42,9 @@ func decodeObject(r *http.Request) (map[string]any, error) {
 	}
 	obj, ok := raw.(map[string]any)
 	if !ok {
-		return nil, fieldError([]any{}, "invalid_type", "Invalid input: expected object, received "+typeName(raw, true))
+		var v validator
+		v.invalidType([]any{}, "object", raw, true)
+		return nil, v.err()
 	}
 	return obj, nil
 }
@@ -91,36 +93,22 @@ from webhooks where organisation_id = $1 order by created_at desc`, a.Organisati
 	h.write(w, r, http.StatusOK, out)
 }
 
-// parseWebhookBody mirrors the route's createSchema.
+// parseWebhookBody mirrors the route's createSchema.parse: every field
+// reports its issues (zod object semantics).
 func parseWebhookBody(body map[string]any) (WebhookInput, error) {
-	name, present := body["name"]
-	n, err := checkString([]any{"name"}, name, present, strRule{trim: true, min: 2, max: 100})
-	if err != nil {
+	var v validator
+	raw, present := body["name"]
+	name, _ := v.str([]any{"name"}, raw, present, strRule{trim: true, min: 2, max: 100})
+	raw, present = body["url"]
+	target, _ := v.str([]any{"url"}, raw, present, strRule{format: "url"})
+	raw, present = body["events"]
+	events, _ := v.strArray([]any{"events"}, raw, present, 1, 50, func(path []any, item any) (string, bool) {
+		return v.str(path, item, true, strRule{trim: true, min: 1, max: 80})
+	})
+	if err := v.err(); err != nil {
 		return WebhookInput{}, err
 	}
-	target, present := body["url"]
-	u, err := checkString([]any{"url"}, target, present, strRule{format: "url"})
-	if err != nil {
-		return WebhookInput{}, err
-	}
-	rawEvents, present := body["events"]
-	list, ok := rawEvents.([]any)
-	if !ok || !present {
-		return WebhookInput{}, fieldError([]any{"events"}, "invalid_type", "Invalid input: expected array, received "+typeName(rawEvents, present))
-	}
-	if len(list) < 1 {
-		return WebhookInput{}, fieldError([]any{"events"}, "too_small", "Too small: expected array to have >=1 items")
-	}
-	if len(list) > 50 {
-		return WebhookInput{}, fieldError([]any{"events"}, "too_big", "Too big: expected array to have <=50 items")
-	}
-	events := make([]string, len(list))
-	for i, e := range list {
-		if events[i], err = checkString([]any{"events", i}, e, true, strRule{trim: true, min: 1, max: 80}); err != nil {
-			return WebhookInput{}, err
-		}
-	}
-	return WebhookInput{Name: n, URL: u, Events: events}, nil
+	return WebhookInput{Name: name, URL: target, Events: events}, nil
 }
 
 func (h v1Handlers) createWebhook(w http.ResponseWriter, r *http.Request) {
@@ -152,8 +140,8 @@ func (h v1Handlers) createWebhook(w http.ResponseWriter, r *http.Request) {
 
 func (h v1Handlers) rotateWebhook(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if !uuidPattern.MatchString(id) {
-		httpx.WriteError(w, r, fieldError([]any{}, "invalid_format", "Invalid UUID"))
+	if _, err := checkString([]any{}, id, true, strRule{format: "uuid"}); err != nil {
+		httpx.WriteError(w, r, err)
 		return
 	}
 	a, err := h.s.D.Auth.APIWrite(w, r, "webhooks:manage", authz.IntegrationConfigure, "")
@@ -215,53 +203,43 @@ from notification_channels where organisation_id = $1 order by created_at desc`,
 	h.write(w, r, http.StatusOK, out)
 }
 
-// parseChannelBody mirrors the route's createSchema + superRefine (all
-// issues collected, like zod).
+// parseChannelBody mirrors the route's createSchema + superRefine. zod 4
+// runs the refinement unless an aborting issue (invalid_type /
+// invalid_value) was recorded, so length and format issues are reported
+// together with the "requires" issue.
 func parseChannelBody(body map[string]any) (ChannelInput, error) {
-	var issues []apperr.Issue
-	add := func(err error) {
-		if e, ok := apperr.As(err); ok {
-			if list, ok := e.Details.([]apperr.Issue); ok {
-				issues = append(issues, list...)
-			}
-		}
-	}
-	name, present := body["name"]
-	n, err := checkString([]any{"name"}, name, present, strRule{trim: true, min: 2, max: 100})
-	add(err)
-	p, present := body["provider"]
-	provider, err := checkEnum([]any{"provider"}, p, present, NotificationProviders)
-	add(err)
+	var v validator
+	raw, present := body["name"]
+	name, _ := v.str([]any{"name"}, raw, present, strRule{trim: true, min: 2, max: 100})
+	raw, present = body["provider"]
+	provider, _ := v.enum([]any{"provider"}, raw, present, NotificationProviders)
 	var cfg ChannelConfiguration
 	optional := func(key string, rule strRule) string {
-		v, present := body[key]
-		if !present || v == nil {
-			if present {
-				add(fieldError([]any{key}, "invalid_type", "Invalid input: expected string, received null"))
-			}
+		raw, present := body[key]
+		if !present {
 			return ""
 		}
-		s, err := checkString([]any{key}, v, true, rule)
-		add(err)
+		s, _ := v.str([]any{key}, raw, true, rule)
 		return s
 	}
 	cfg.UserID = optional("userId", strRule{format: "uuid"})
 	cfg.To = optional("to", strRule{format: "email"})
 	cfg.URL = optional("url", strRule{format: "url"})
-	if len(issues) == 0 {
-		switch {
-		case provider == "in_app" && cfg.UserID == "":
-			issues = append(issues, apperr.Issue{Code: "custom", Path: []any{"userId"}, Message: "in_app channels require userId"})
-		case provider == "smtp" && cfg.To == "":
-			issues = append(issues, apperr.Issue{Code: "custom", Path: []any{"to"}, Message: "smtp channels require to"})
-		case provider != "in_app" && provider != "smtp" && cfg.URL == "":
-			issues = append(issues, apperr.Issue{Code: "custom", Path: []any{"url"}, Message: "this provider requires url"})
+	if !v.aborted {
+		if provider == "in_app" && cfg.UserID == "" {
+			v.add(zodIssue{Code: "custom", Path: []any{"userId"}, Message: "in_app channels require userId"}, false)
+		}
+		if provider == "smtp" && cfg.To == "" {
+			v.add(zodIssue{Code: "custom", Path: []any{"to"}, Message: "smtp channels require to"}, false)
+		}
+		if provider != "in_app" && provider != "smtp" && cfg.URL == "" {
+			v.add(zodIssue{Code: "custom", Path: []any{"url"}, Message: "this provider requires url"}, false)
 		}
 	}
-	if len(issues) > 0 {
-		return ChannelInput{}, apperr.Validation(issues...)
+	if err := v.err(); err != nil {
+		return ChannelInput{}, err
 	}
-	return ChannelInput{Name: n, Provider: provider, Configuration: cfg}, nil
+	return ChannelInput{Name: name, Provider: provider, Configuration: cfg}, nil
 }
 
 func (h v1Handlers) createChannel(w http.ResponseWriter, r *http.Request) {
