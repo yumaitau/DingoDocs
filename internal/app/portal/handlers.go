@@ -304,7 +304,7 @@ func (h *handlers) submitRemediation(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		_, evs, err := h.svc.SubmitRemediation(ctx, audit.MetaFrom(r), actorOf(a), RemediationInput{FindingID: findingID, Status: status, Owner: owner, Note: note})
+		_, evs, err := h.svc.SubmitRemediation(ctx, directInsert, actorOf(a), RemediationInput{FindingID: findingID, Status: status, Owner: owner, Note: note})
 		return evs, err
 	})
 }
@@ -320,7 +320,7 @@ func (h *handlers) requestRetest(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		_, evs, err := h.svc.RequestRetest(ctx, audit.MetaFrom(r), actorOf(a), findingID, note)
+		_, evs, err := h.svc.RequestRetest(ctx, directInsert, actorOf(a), findingID, note)
 		return evs, err
 	})
 }
@@ -343,7 +343,7 @@ func (h *handlers) approveReport(w http.ResponseWriter, r *http.Request) {
 		if _, err := checkText("revision", revision, 1, 100); err != nil {
 			return nil, err
 		}
-		_, err = h.svc.ApproveReport(ctx, audit.MetaFrom(r), actorOf(a), reportID, ApproveExpected{EngagementID: engagementID, VersionID: versionID, Revision: revision})
+		_, err = h.svc.ApproveReport(ctx, directInsert, actorOf(a), reportID, ApproveExpected{EngagementID: engagementID, VersionID: versionID, Revision: revision})
 		return nil, err
 	})
 }
