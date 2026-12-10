@@ -5,3 +5,7 @@ pnpm-lock.yaml
 
 # Helm templates contain Go template syntax, not plain YAML.
 charts/**/templates/**
+
+# Pandoc HTML template ($if(...)$ / $var$ syntax), not plain HTML. Prettier
+# reflows text inside template conditionals. Used by tools/docs/build-doc.sh.
+docs/design/template.html

@@ -4,13 +4,13 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 ## Document control
 
-| Item | Value |
-|---|---|
-| Version | 1.0 |
-| Date | 10-12-2026 |
-| Owner | DingoDocs platform administrator |
+| Item       | Value                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------- |
+| Version    | 1.0                                                                                                     |
+| Date       | 10-12-2026                                                                                              |
+| Owner      | DingoDocs platform administrator                                                                        |
 | Applies to | DingoDocs v1.0+ across Azure (`deploy/azure/`, `charts/dingodocs/`) and On-Premises (`deploy/on-prem/`) |
-| Review | Quarterly (SOP-05 DR drill, SOP-02 key review) and annually for full manual |
+| Review     | Quarterly (SOP-05 DR drill, SOP-02 key review) and annually for full manual                             |
 
 ## Contents
 
@@ -57,13 +57,13 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 ### Impact matrix by secret
 
-| Secret | Rotation impact | Coordinated action required |
-|---|---|---|
-| `BETTER_AUTH_SECRET` | Immediately invalidates all active browser sessions (users must re-sign in) | Rotate during a maintenance window; update Key Vault / `podman secret` / K8s Secret and roll replicas |
-| `DATABASE_URL` password | Brief connection reset unless dual-user or staggered | Create new password on DB user, update secret store, trigger rolling restart, confirm `/api/ready` |
-| `ENTRA_CLIENT_SECRET` / `OIDC_CLIENT_SECRET` | Zero downtime if second Entra secret is added first | Create new client secret in Entra ID → update DingoDocs secret → restart pods → verify SSO → delete old Entra secret |
-| `SMTP_PASSWORD` / `S3_SECRET_ACCESS_KEY` | Zero downtime with dual keypair | Provision new key → update secret → roll replicas → test email/evidence → revoke old key |
-| `INTEGRATION_ENCRYPTION_KEY` | **Decrypts stored integration credentials (webhooks, SAML IdP secrets, AI keys)** | **Never overwrite blindly.** Back up PostgreSQL first, re-encrypt stored integration records during a controlled maintenance window, or re-save integration credentials immediately after rotation |
+| Secret                                       | Rotation impact                                                                   | Coordinated action required                                                                                                                                                                        |
+| -------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`                         | Immediately invalidates all active browser sessions (users must re-sign in)       | Rotate during a maintenance window; update Key Vault / `podman secret` / K8s Secret and roll replicas                                                                                              |
+| `DATABASE_URL` password                      | Brief connection reset unless dual-user or staggered                              | Create new password on DB user, update secret store, trigger rolling restart, confirm `/api/ready`                                                                                                 |
+| `ENTRA_CLIENT_SECRET` / `OIDC_CLIENT_SECRET` | Zero downtime if second Entra secret is added first                               | Create new client secret in Entra ID → update DingoDocs secret → restart pods → verify SSO → delete old Entra secret                                                                               |
+| `SMTP_PASSWORD` / `S3_SECRET_ACCESS_KEY`     | Zero downtime with dual keypair                                                   | Provision new key → update secret → roll replicas → test email/evidence → revoke old key                                                                                                           |
+| `INTEGRATION_ENCRYPTION_KEY`                 | **Decrypts stored integration credentials (webhooks, SAML IdP secrets, AI keys)** | **Never overwrite blindly.** Back up PostgreSQL first, re-encrypt stored integration records during a controlled maintenance window, or re-save integration credentials immediately after rotation |
 
 ::: warning
 **Never print or commit secrets.** On RHEL Podman, rotate a secret by creating a versioned secret name (for example `dingodocs_better_auth_secret_v2`), updating the Quadlet `Secret=` line, running `systemctl --user daemon-reload && systemctl --user restart dingodocs-app.service`, and removing the old secret with `podman secret rm`.
@@ -268,10 +268,10 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 ### Key thresholds and scaling actions
 
-| Metric | Warning threshold | Action |
-|---|---|---|
-| **App CPU / Memory** | > 75% sustained 15m | ACA/AKS/Tanzu HPA auto-scales `2 -> 6` replicas; verify `web.resources.limits` (`2Gi`–`4Gi` for heavy PDF workloads) |
+| Metric                     | Warning threshold          | Action                                                                                                                                                                                                                                   |
+| -------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **App CPU / Memory**       | > 75% sustained 15m        | ACA/AKS/Tanzu HPA auto-scales `2 -> 6` replicas; verify `web.resources.limits` (`2Gi`–`4Gi` for heavy PDF workloads)                                                                                                                     |
 | **PostgreSQL connections** | > 70% of `max_connections` | Each replica opens up to `20` Node connections + `JOB_DATABASE_POOL_MAX` (`8`) Go connections (`28` per replica). Size PostgreSQL SKU or enable PgBouncer transaction pooling (`prepare: false` is already enabled in `src/db/index.ts`) |
-| **PostgreSQL storage** | > 75% allocated | Azure auto-grow expands automatically; on-prem expand vSphere CSI PVC or RHEL XFS volume before 85% |
-| **Slow queries / bloat** | p95 API latency > 500ms | Review `pg_stat_statements`, verify `autovacuum` is healthy on `background_jobs` and `audit_events`, and check missing index scans |
-| **Object Storage growth** | > 80% quota / budget | Review per-org evidence retention policies (SOP-09) and verify Blob/S3 lifecycle policies |
+| **PostgreSQL storage**     | > 75% allocated            | Azure auto-grow expands automatically; on-prem expand vSphere CSI PVC or RHEL XFS volume before 85%                                                                                                                                      |
+| **Slow queries / bloat**   | p95 API latency > 500ms    | Review `pg_stat_statements`, verify `autovacuum` is healthy on `background_jobs` and `audit_events`, and check missing index scans                                                                                                       |
+| **Object Storage growth**  | > 80% quota / budget       | Review per-org evidence retention policies (SOP-09) and verify Blob/S3 lifecycle policies                                                                                                                                                |
