@@ -1,7 +1,12 @@
 // Ports src/lib/auth/two-factor.test.ts and src/lib/auth/client.test.ts,
 // plus the sign-in page's error mapping.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { authClient, base64urlToBuffer, bufferToBase64url } from "./auth-client";
+import {
+  authClient,
+  base64urlToBuffer,
+  bufferToBase64url,
+  signOut,
+} from "./auth-client";
 import { initialSignInError } from "./sign-in-page";
 import {
   formatTotpSecret,
@@ -142,5 +147,43 @@ describe("auth client", () => {
   it("round trips base64url buffers", () => {
     const value = "AQIDBAUGBwgJ_-8";
     expect(bufferToBase64url(base64urlToBuffer(value))).toBe(value);
+  });
+
+  it("follows a provider logout URL returned by sign-out (redirectPlugin)", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          success: true,
+          url: "https://idp.example/logout?id_token_hint=x",
+          redirect: true,
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const location = { href: "http://localhost/dashboard" };
+    vi.stubGlobal("location", location);
+    const original = window.location;
+    Object.defineProperty(window, "location", { value: location, configurable: true });
+    try {
+      const result = await signOut({ callbackURL: "/sign-in" });
+      expect(result.error).toBeNull();
+      expect(location.href).toBe("https://idp.example/logout?id_token_hint=x");
+      const [url, options] = fetch.mock.calls[0];
+      expect(String(url)).toMatch(/\/api\/auth\/sign-out$/);
+      expect(JSON.parse(options.body)).toEqual({ callbackURL: "/sign-in" });
+    } finally {
+      Object.defineProperty(window, "location", { value: original, configurable: true });
+    }
+  });
+
+  it("does not navigate when sign-out returns no provider URL", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true }))),
+    );
+    const before = window.location.href;
+    const result = await signOut();
+    expect(result.data).toEqual({ success: true });
+    expect(window.location.href).toBe(before);
   });
 });

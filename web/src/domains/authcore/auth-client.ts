@@ -158,8 +158,21 @@ export const authClient = {
       });
     },
   },
-  signOut() {
-    return authFetch<{ success: boolean }>("/sign-out", { body: {} });
+  /**
+   * POST /sign-out. For OIDC/Entra accounts the server returns
+   * `{ success, url, redirect: true }` (RP-initiated logout) and the browser
+   * goes to the identity provider, like better-auth's redirectPlugin.
+   */
+  async signOut(
+    body: { callbackURL?: string; disableRedirect?: boolean; state?: string } = {},
+  ) {
+    const result = await authFetch<{
+      success: boolean;
+      url?: string;
+      redirect?: boolean;
+    }>("/sign-out", { body });
+    if (result.data) followRedirect(result.data);
+    return result;
   },
   requestPasswordReset(body: { email: string; redirectTo?: string }) {
     return authFetch<{ status: boolean }>("/request-password-reset", { body });
@@ -241,7 +254,10 @@ export const authClient = {
   },
 };
 
-export const { signIn, signUp, signOut } = authClient;
+export const { signIn, signUp } = authClient;
+export const signOut = (
+  ...args: Parameters<typeof authClient.signOut>
+) => authClient.signOut(...args);
 
 
 // ---- WebAuthn JSON <-> binary (what @simplewebauthn/browser did) ----

@@ -42,6 +42,11 @@ type Engine struct {
 	limiter *rateLimiter
 	now     func() time.Time
 
+	// providers mirrors authProviderConfiguration; endSession resolves the
+	// genericOAuth end_session_endpoint for RP-initiated logout.
+	providers  providerConfiguration
+	endSession *endSessionResolver
+
 	// isPasswordCompromised is the HIBP check (injectable for tests).
 	isPasswordCompromised func(ctx context.Context, password string) (bool, error)
 
@@ -422,15 +427,21 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 	writeResponse(w, status, h, body)
 }
 
+// authBodyLimit bounds /api/auth POST bodies. route.ts set no cap of its
+// own; 16 MiB matches the deployment's Next body limits
+// (proxyClientMaxBodySize / serverActions.bodySizeLimit in next.config.ts)
+// and keeps a memory guard. Better Auth bodies are a few hundred bytes.
+const authBodyLimit = 16 << 20
+
 func readLimited(r *http.Request) ([]byte, error) {
 	if r.Body == nil {
 		return nil, nil
 	}
-	b, err := io.ReadAll(io.LimitReader(r.Body, httpx.DefaultJSONBodyLimit+1))
+	b, err := io.ReadAll(io.LimitReader(r.Body, authBodyLimit+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(b)) > httpx.DefaultJSONBodyLimit {
+	if int64(len(b)) > authBodyLimit {
 		return nil, errors.New("body too large")
 	}
 	return b, nil
@@ -484,12 +495,7 @@ func (e *Engine) route(r *http.Request, raw []byte) (int, http.Header, []byte) {
 		return 404, h, nil
 	}
 	// onRequest: rate limit (normalised path without trailing slash).
-	rlPath := strings.TrimRight(path, "/")
-	if rlPath == "" {
-		rlPath = "/"
-	}
-	key := rateLimitIP(r.Header.Get("X-Forwarded-For"), !e.localIPFallback) + "|" + rlPath
-	if ok, retry := e.limiter.consume(key, ruleFor(rlPath)); !ok {
+	if ok, retry := e.rateLimit(r, path); !ok {
 		h.Set("Content-Type", "application/json")
 		h.Set("X-Retry-After", strconv.Itoa(retry))
 		return 429, h, []byte(`{"message":"Too many requests. Please try again later."}`)
@@ -628,27 +634,12 @@ func (c *rc) parseBody(allowed []string) error {
 // ---- origin checks (api/middlewares/origin-check.ts) ----
 
 func (e *Engine) isTrustedOrigin(u string, allowRelative bool) bool {
-	if strings.HasPrefix(u, "/") {
-		return allowRelative && isSafeRelativeURL(u)
-	}
-	o := originOf(u)
-	if o == "" {
-		return false
-	}
 	for _, t := range e.trustedOrigins {
-		if t == o {
+		if matchesOriginPattern(u, t, allowRelative) {
 			return true
 		}
 	}
 	return false
-}
-
-func originOf(u string) string {
-	p, err := url.Parse(u)
-	if err != nil || p.Scheme == "" || p.Host == "" {
-		return ""
-	}
-	return strings.ToLower(p.Scheme) + "://" + strings.ToLower(p.Host)
 }
 
 func isSafeRelativeURL(v string) bool {
@@ -691,10 +682,12 @@ func (e *Engine) validateOrigin(c *rc, force bool) error {
 	if toValidate == "" || toValidate == "null" {
 		return errMissingOrigin()
 	}
-	if !e.isTrustedOrigin(toValidate, false) {
-		return errInvalidOrigin()
+	for _, t := range e.trustedOrigins {
+		if matchesOriginPattern(toValidate, t, false) {
+			return nil
+		}
 	}
-	return nil
+	return errInvalidOrigin()
 }
 
 func (e *Engine) originCheckMiddleware(c *rc) error {

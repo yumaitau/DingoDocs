@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { action, api } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
-import { sessionQueryKey } from "@/lib/session";
+import { sessionQueryKey, useSession } from "@/lib/session";
 import { authClient } from "./auth-client";
 import {
   formatTotpSecret,
@@ -155,11 +155,20 @@ type Enrolment = { totpURI: string; secret: string | null };
 
 const textField = "h-10 min-w-0 flex-1 rounded-md border px-3 text-sm";
 
+/**
+ * Change password, passkeys, authenticator-app MFA and recovery codes.
+ * `twoFactorEnabled` is optional like the Next component: without it the
+ * current session's user decides (the portal security page renders
+ * `<SecurityControls />` with no props).
+ */
 export function SecurityControls({
-  twoFactorEnabled,
+  twoFactorEnabled: twoFactorEnabledProp,
 }: {
-  twoFactorEnabled: boolean;
-}) {
+  twoFactorEnabled?: boolean;
+} = {}) {
+  const session = useSession();
+  const twoFactorEnabled =
+    twoFactorEnabledProp ?? session.data?.user.twoFactorEnabled === true;
   const queryClient = useQueryClient();
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);

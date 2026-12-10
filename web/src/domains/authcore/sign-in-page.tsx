@@ -39,7 +39,10 @@ export default function SignInPage() {
   usePageTitle("Sign in");
   const [search] = useSearchParams();
   const config = useAuthConfig();
-  const mode = config.data?.signUpMode ?? "open";
+  // SIGN_UP_MODE is read server-side in the Next page, so never guess it:
+  // the sign-up prompt and provider buttons wait for /auth-config (the
+  // email form itself renders immediately).
+  const mode = config.data?.signUpMode;
   const next = search.get("next");
   const nextPath = typeof next === "string" ? safeInternalPath(next, "") : "";
   const signUpHref = nextPath
@@ -63,7 +66,7 @@ export default function SignInPage() {
         Sign in to continue to your organisation.
       </p>
       <SignInForm providers={config.data?.providers ?? []} />
-      {mode === "closed" ? null : (
+      {mode === undefined || mode === "closed" ? null : (
         <p className="mt-6 text-center text-sm text-slate-500">
           {mode === "invite" ? "Invited to DingoDocs?" : "New to DingoDocs?"}{" "}
           <Link

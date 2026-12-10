@@ -20,38 +20,25 @@ import (
 )
 
 // AccountSecurity ports src/server/services/account-security.ts and
-// implements app.AccountSecurity (plus the extended methods below, which
-// platform/portal can reach through a type assertion on AccountSecurityPort).
+// implements the full app.AccountSecurity port (internal/app/services.go),
+// so platform and portal call it through d.Services.AccountSecurity()
+// without importing this package.
 type AccountSecurity struct {
 	d *app.Deps
 }
 
-// AccountSecurityPort is the extended port (ARCHITECTURE.md §4 "an owner may
-// add methods to its port interface").
-type AccountSecurityPort interface {
-	app.AccountSecurity
-	ListUserDevices(ctx context.Context, userID string) ([]Device, error)
-	RevokeOwnSession(ctx context.Context, a authz.Actor, sessionID string) error
-	RevokeOrganisationUserSessionsCount(ctx context.Context, a authz.Actor, userID string) (int, error)
-	ListOrganisationUsers(ctx context.Context, organisationID string) ([]OrganisationUser, error)
-	CreateSecureInvitation(ctx context.Context, a authz.Actor, emailAddr, role string) (string, error)
-	ListPendingInvitations(ctx context.Context, organisationID string) ([]PendingInvitation, error)
-	AcceptSecureInvitation(ctx context.Context, userID, userEmail, token string) (string, error)
-	RevokeSecureInvitation(ctx context.Context, a authz.Actor, invitationID string) error
-	UpdateOrganisationMemberRole(ctx context.Context, a authz.Actor, userID, role string) (string, error)
-}
+// AccountSecurityPort is kept as an alias of the shared port for callers
+// that type-asserted the earlier extended interface.
+type AccountSecurityPort = app.AccountSecurity
 
-var _ AccountSecurityPort = (*AccountSecurity)(nil)
+var _ app.AccountSecurity = (*AccountSecurity)(nil)
 
-// Device mirrors listUserDevices rows.
-type Device struct {
-	ID        string  `json:"id"`
-	UserAgent *string `json:"userAgent"`
-	IPAddress *string `json:"ipAddress"`
-	CreatedAt db.Time `json:"createdAt"`
-	UpdatedAt db.Time `json:"updatedAt"`
-	ExpiresAt db.Time `json:"expiresAt"`
-}
+// Device, OrganisationUser and PendingInvitation are the port row types.
+type (
+	Device            = app.SecurityDevice
+	OrganisationUser  = app.OrganisationUser
+	PendingInvitation = app.PendingInvitation
+)
 
 // ListUserDevices mirrors listUserDevices (sessions: no RLS).
 func (s *AccountSecurity) ListUserDevices(ctx context.Context, userID string) ([]Device, error) {
@@ -137,15 +124,6 @@ func (s *AccountSecurity) RevokeOrganisationUserSessionsCount(ctx context.Contex
 	return count, err
 }
 
-// OrganisationUser mirrors listOrganisationUsers rows.
-type OrganisationUser struct {
-	UserID         string `json:"userId"`
-	Name           string `json:"name"`
-	Email          string `json:"email"`
-	Role           string `json:"role"`
-	ActiveSessions int    `json:"activeSessions"`
-}
-
 // ListOrganisationUsers mirrors listOrganisationUsers.
 func (s *AccountSecurity) ListOrganisationUsers(ctx context.Context, organisationID string) ([]OrganisationUser, error) {
 	rows, err := s.d.DB.System().Query(ctx, `select u.id, u.name, u.email, m.role, m.sessions_revoked_at,
@@ -209,14 +187,6 @@ values ($1, $2, $3, $4, $5, $6) returning id`, a.OrganisationID, emailAddr, role
 	s.d.Events.Emit(ctx, events.Event{OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "invitation.sent",
 		Title: "Invitation sent", ActionURL: "/team", Payload: map[string]any{"invitationId": id, "role": role}})
 	return id, nil
-}
-
-// PendingInvitation mirrors listPendingInvitations rows.
-type PendingInvitation struct {
-	ID        string  `json:"id"`
-	Email     string  `json:"email"`
-	Role      string  `json:"role"`
-	ExpiresAt db.Time `json:"expiresAt"`
 }
 
 // ListPendingInvitations mirrors listPendingInvitations.

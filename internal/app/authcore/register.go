@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/email"
+	"dingodocs/internal/logx"
 )
 
 // NewEngine builds the Better Auth engine from deps (exported for tests).
@@ -22,17 +24,27 @@ func NewEngine(d *app.Deps) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	providers, err := authProviderConfiguration(d.Config.Get)
+	if err != nil {
+		return nil, err
+	}
 	origin := d.Config.AuthOrigin()
 	rpID := "localhost"
 	if u, err := url.Parse(d.Config.AuthURL); err == nil && u.Hostname() != "" {
 		rpID = u.Hostname()
 	}
+	// getTrustedOrigins: baseURL origin, options.trustedOrigins (auth.ts
+	// trims TRUSTED_ORIGINS entries), then BETTER_AUTH_TRUSTED_ORIGINS split
+	// on "," without trimming (better-auth does not trim them either), with
+	// empty entries dropped. Entries may be wildcard patterns.
 	trusted := []string{origin}
-	for _, o := range d.Config.TrustedOrigins {
-		trusted = append(trusted, strings.TrimRight(o, "/"))
-	}
+	trusted = append(trusted, d.Config.TrustedOrigins...)
 	if extra := d.Config.Get("BETTER_AUTH_TRUSTED_ORIGINS"); extra != "" {
-		trusted = append(trusted, strings.Split(extra, ",")...)
+		for _, o := range strings.Split(extra, ",") {
+			if o != "" {
+				trusted = append(trusted, o)
+			}
+		}
 	}
 	admins := map[string]bool{}
 	for _, id := range strings.Split(d.Config.Get("BETTER_AUTH_ADMIN_USER_IDS"), ",") {
@@ -57,6 +69,8 @@ func NewEngine(d *app.Deps) (*Engine, error) {
 		limiter:                  newRateLimiter(),
 		now:                      time.Now,
 		isPasswordCompromised:    pwnedPasswordsWith(hibpClient(d.Config.Get("NODE_EXTRA_CA_CERTS"))),
+		providers:                providers,
+		endSession:               newEndSessionResolver(hibpClient(d.Config.Get("NODE_EXTRA_CA_CERTS"))),
 	}
 	e.registerEndpoints()
 	return e, nil
@@ -170,8 +184,15 @@ func Register(r app.Router, d *app.Deps) error {
 		return err
 	}
 	engines.Store(d, engine)
+	if _, noop := d.Email.(email.Noop); noop && engine.requireEmailVerification {
+		// integrations-ops.Provide installs the real sender before Register;
+		// a Noop here means verification, reset, magic-link and invitation
+		// mail is dropped while sign-in still requires a verified email.
+		logx.Warn("auth.email.noop_sender", map[string]any{"requireEmailVerification": true})
+	}
 	security := &AccountSecurity{d: d}
 	d.Services.SetAccountSecurity(security)
+	d.Services.SetAuthSessions(authSessions{engine})
 	seen := map[string]bool{}
 	for _, ep := range engine.endpoints {
 		p := "/api/auth" + chiPattern(ep.path)
@@ -183,6 +204,10 @@ func Register(r app.Router, d *app.Deps) error {
 		r.Root.Handle(p, engine)
 		r.Root.Handle(p+"/", engine)
 	}
+	// Every other /api/auth/* path reaches the engine too, so it is rate
+	// limited and answered with better-call's bare 404 (not the JSON 404
+	// envelope). auth-federation's more specific routes still win in chi.
+	r.Root.Handle("/api/auth/*", engine)
 	a := &appAPI{d: d, engine: engine, security: security}
 	r.App.Get("/api/app/session", a.session)
 	r.App.Get("/api/app/authcore/account-security", a.accountSecurity)

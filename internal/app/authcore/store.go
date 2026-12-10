@@ -192,27 +192,19 @@ type createSessionOpts struct {
 	expiresAt      *time.Time
 }
 
-// createSession mirrors internalAdapter.createSession with the
-// session.create hooks of auth.ts and the admin plugin: second-factor guard,
-// ban check, then the authentication.session.created audit.
+// createSession mirrors internalAdapter.createSession for an endpoint
+// context (see createSessionFor).
 func (e *Engine) createSession(c *rc, userID string, o createSessionOpts) (*sessionRow, error) {
-	ctx := c.ctx
-	// before: second-factor guard (auth.ts databaseHooks).
-	decision, err := DecideSecondFactorSession(&SessionCreateContext{Path: c.path, TrustsIdPMFA: nil}, func() (bool, error) {
-		var enabled bool
-		err := e.q(ctx).QueryRow(ctx, `select two_factor_enabled from users where id = $1`, userID).Scan(&enabled)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		return enabled, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	if decision == SecondFactorBlock {
-		return nil, redirectErr(SecondFactorRequiredURL(e.origin))
-	}
-	// before: admin plugin ban check.
+	return e.createSessionFor(c.ctx, c.r, userID, c.path, nil, o)
+}
+
+// createSessionFor mirrors internalAdapter.createSession with the
+// session.create hooks in Better Auth order (runPluginInit registers plugin
+// databaseHooks before the user's): admin plugin ban check, then the
+// auth.ts second-factor guard, insert, then the
+// authentication.session.created audit. path "" = trusted server code.
+func (e *Engine) createSessionFor(ctx context.Context, r *http.Request, userID, path string, trustsIdPMFA func() (bool, error), o createSessionOpts) (*sessionRow, error) {
+	// before (plugin:admin): ban check.
 	u, err := e.findUserByID(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -226,9 +218,31 @@ func (e *Engine) createSession(c *rc, userID string, o createSessionOpts) (*sess
 			return nil, apiErr(403, "BANNED_USER", BannedUserMessage)
 		}
 	}
+	// before (user): second-factor guard (auth.ts databaseHooks).
+	var guardCtx *SessionCreateContext
+	if path != "" {
+		guardCtx = &SessionCreateContext{Path: path, TrustsIdPMFA: trustsIdPMFA}
+	}
+	decision, err := DecideSecondFactorSession(guardCtx, func() (bool, error) {
+		var enabled bool
+		err := e.q(ctx).QueryRow(ctx, `select two_factor_enabled from users where id = $1`, userID).Scan(&enabled)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return enabled, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if decision == SecondFactorBlock {
+		return nil, redirectErr(SecondFactorRequiredURL(e.origin))
+	}
 	now := e.now()
-	ip := rateLimitIPOrEmpty(c.r, e)
-	ua := c.r.Header.Get("User-Agent")
+	ip, ua := "", ""
+	if r != nil {
+		ip = rateLimitIPOrEmpty(r, e)
+		ua = r.Header.Get("User-Agent")
+	}
 	s := sessionRow{UserID: userID, Token: session.GenerateID(32), CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(session.ExpiresIn)}
 	if o.dontRemember {
 		s.ExpiresAt = now.Add(24 * time.Hour)
@@ -249,7 +263,7 @@ values ($1, $2, $3, $4, $5, $6, $7, $7) returning id`, userID, s.Token, s.Expire
 	if err != nil {
 		return nil, err
 	}
-	e.auditSession(ctx, c.r, "authentication.session.created", s)
+	e.auditSession(ctx, r, "authentication.session.created", s)
 	return &s, nil
 }
 
@@ -262,7 +276,10 @@ func rateLimitIPOrEmpty(r *http.Request, e *Engine) string {
 }
 
 func (e *Engine) auditSession(ctx context.Context, r *http.Request, action string, s sessionRow) {
-	meta := audit.RequestMeta{RequestID: httpx.IncomingRequestID(r)}
+	meta := audit.RequestMeta{}
+	if r != nil {
+		meta.RequestID = httpx.IncomingRequestID(r)
+	}
 	if s.IPAddress != nil {
 		meta.IPAddress = *s.IPAddress
 	}

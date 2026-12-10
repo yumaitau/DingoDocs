@@ -2,6 +2,7 @@ package authcore
 
 import (
 	"context"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -183,14 +184,44 @@ func (e *Engine) adminCreateUser(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	userData := map[string]any{}
+	if raw, ok := c.body["data"]; ok && raw != nil {
+		m, isMap := raw.(map[string]any)
+		if !isMap {
+			return nil, validationError("data", "Invalid input: expected record, received "+describe(raw))
+		}
+		for k, v := range m {
+			userData[k] = v
+		}
+	}
+	dataRole, hasDataRole := userData["role"]
+	delete(userData, "role")
+	requested, hasRequested := c.body["role"]
+	if !hasRequested || requested == nil {
+		requested, hasRequested = dataRole, hasDataRole && dataRole != nil
+	}
 	role := "user"
-	if v, ok := c.body["role"]; ok && v != nil {
+	if hasRequested {
 		if !e.hasAdminPermission(s.User.ID, s.User.Role, map[string][]string{"user": {"set-role"}}) {
 			return nil, apiErr(403, "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE", "You are not allowed to change users role")
 		}
-		if role, err = roleValue(v); err != nil {
+		if role, err = roleList(requested); err != nil {
 			return nil, err
 		}
+	}
+	for _, key := range []string{"banned", "banReason", "banExpires"} {
+		if _, ok := userData[key]; ok {
+			if !e.hasAdminPermission(s.User.ID, s.User.Role, map[string][]string{"user": {"ban"}}) {
+				return nil, apiErr(403, "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS", "You are not allowed to ban users")
+			}
+			break
+		}
+	}
+	// The core fields come from the body (createUser spreads ...userData
+	// first, then email/name/role), and the adapter keeps only schema
+	// fields; id/createdAt/updatedAt are not client-settable here.
+	for _, key := range []string{"email", "name", "role", "id", "createdAt", "updatedAt"} {
+		delete(userData, key)
 	}
 	emailAddr = strings.ToLower(emailAddr)
 	if !isEmail(emailAddr) {
@@ -218,10 +249,14 @@ func (e *Engine) adminCreateUser(c *rc) (any, error) {
 		if err != nil {
 			return err
 		}
-		if _, err := e.q(ctx).Exec(ctx, `update users set role = $2 where id = $1`, u.ID, role); err != nil {
+		userData["role"] = role
+		sets, args := userAssignments(userData, []any{u.ID})
+		if _, err := e.q(ctx).Exec(ctx, `update users set `+strings.Join(sets, ", ")+` where id = $1`, args...); err != nil {
 			return err
 		}
-		u.Role = &role
+		if u, err = scanUser(e.q(ctx).QueryRow(ctx, `select `+userColumns+` from users where id = $1`, u.ID)); err != nil {
+			return err
+		}
 		created = u
 		if hash != "" {
 			return e.linkCredential(ctx, u.ID, hash)
@@ -256,17 +291,37 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 	if _, ok := data["id"]; ok {
 		return nil, apiErr(400, "USER_ID_CANNOT_BE_UPDATED", "User id cannot be updated")
 	}
-	cols := map[string]string{"name": "name", "email": "email", "emailVerified": "email_verified", "image": "image",
-		"role": "role", "banned": "banned", "banReason": "ban_reason", "banExpires": "ban_expires", "timeZone": "time_zone"}
-	if v, ok := data["role"]; ok {
-		r, err := roleValue(v)
+	has := func(key string) bool { _, ok := data[key]; return ok }
+	can := func(action string) bool {
+		return e.hasAdminPermission(actor.ID, actor.Role, map[string][]string{"user": {action}})
+	}
+	if has("role") {
+		if !can("set-role") {
+			return nil, apiErr(403, "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE", "You are not allowed to change users role")
+		}
+		r, err := roleList(data["role"])
 		if err != nil {
 			return nil, err
 		}
 		data["role"] = r
 	}
-	if _, ok := data["banned"]; ok && data["banned"] == true && id == actor.ID {
-		return nil, apiErr(400, "YOU_CANNOT_BAN_YOURSELF", "You cannot ban yourself")
+	if has("banned") || has("banReason") || has("banExpires") {
+		if !can("ban") {
+			return nil, apiErr(403, "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS", "You are not allowed to ban users")
+		}
+		if data["banned"] == true && id == actor.ID {
+			return nil, apiErr(400, "YOU_CANNOT_BAN_YOURSELF", "You cannot ban yourself")
+		}
+	}
+	if has("email") || has("emailVerified") {
+		if !can("set-email") {
+			return nil, apiErr(403, "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_EMAIL", "You are not allowed to update users email")
+		}
+	}
+	if has("phoneNumber") || has("phoneNumberVerified") {
+		if !can("set-phone") {
+			return nil, apiErr(403, "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_PHONE_NUMBER", "You are not allowed to update users phone number")
+		}
 	}
 	if v, ok := data["email"]; ok {
 		emailAddr := strings.ToLower(toString(v))
@@ -283,20 +338,7 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 	if _, err := e.adminTarget(c, id); err != nil {
 		return nil, err
 	}
-	sets, args := []string{}, []any{id}
-	for key, val := range data {
-		col, ok := cols[key]
-		if !ok {
-			continue
-		}
-		if key == "banExpires" && val != nil {
-			if t, err := time.Parse(time.RFC3339Nano, toString(val)); err == nil {
-				val = t
-			}
-		}
-		args = append(args, val)
-		sets = append(sets, col+" = $"+strconv.Itoa(len(args)))
-	}
+	sets, args := userAssignments(data, []any{id})
 	args = append(args, e.now())
 	sets = append(sets, "updated_at = $"+strconv.Itoa(len(args)))
 	if _, err := e.q(c.ctx).Exec(c.ctx, `update users set `+strings.Join(sets, ", ")+` where id = $1`, args...); err != nil {
@@ -312,6 +354,55 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 		return nil, err
 	}
 	return u.out(), nil
+}
+
+// adminUserColumns are the users fields the admin plugin may write (core,
+// twoFactor, admin and additionalFields.timeZone); other keys are dropped
+// like the adapter's transformInput does.
+var adminUserColumns = map[string]string{"name": "name", "email": "email", "emailVerified": "email_verified", "image": "image",
+	"role": "role", "banned": "banned", "banReason": "ban_reason", "banExpires": "ban_expires", "timeZone": "time_zone",
+	"twoFactorEnabled": "two_factor_enabled"}
+
+// userAssignments builds "col = $n" assignments (sorted for determinism)
+// from admin-supplied user data, appending values to args.
+func userAssignments(data map[string]any, args []any) ([]string, []any) {
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		if _, ok := adminUserColumns[k]; ok {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	sets := []string{}
+	for _, key := range keys {
+		val := data[key]
+		if key == "banExpires" && val != nil {
+			if t, err := time.Parse(time.RFC3339Nano, toString(val)); err == nil {
+				val = t
+			}
+		}
+		args = append(args, val)
+		sets = append(sets, adminUserColumns[key]+" = $"+strconv.Itoa(len(args)))
+	}
+	return sets, args
+}
+
+// roleList mirrors the role checks of createUser/adminUpdateUser: every
+// role must be a string (INVALID_ROLE_TYPE), then parseRoles joins them.
+func roleList(v any) (string, error) {
+	list, isList := v.([]any)
+	if !isList {
+		list = []any{v}
+	}
+	parts := []string{}
+	for _, p := range list {
+		s, ok := p.(string)
+		if !ok {
+			return "", apiErr(400, "INVALID_ROLE_TYPE", "Invalid role type")
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, ","), nil
 }
 
 func toString(v any) string {

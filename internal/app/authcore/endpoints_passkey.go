@@ -245,6 +245,13 @@ func (e *Engine) consumePasskeyChallenge(c *rc) (map[string]any, error) {
 	return data, nil
 }
 
+// expectedOrigins mirrors getExpectedOrigins(options, ctx, clientDataJSON).
+// auth.ts configures passkey({ origin: new URL(baseURL).origin }), so
+// better-auth returns [options.origin] from its first branch and never
+// consults trustedOrigins or the reported clientData origin: a ceremony
+// from another trusted origin is rejected by the Node app as well.
+func (e *Engine) expectedOrigins() []string { return []string{e.origin} }
+
 var credParams = []protocol.CredentialParameter{
 	{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgEdDSA},
 	{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgES256},
@@ -294,7 +301,7 @@ func (e *Engine) passkeyVerifyRegistration(c *rc) (any, error) {
 		logx.Warn("passkey.registration.parse_failed", map[string]any{"error": err.Error()})
 		return nil, errPasskeyRegFailed()
 	}
-	if _, err := parsed.Verify(challenge, e.rpID, []string{e.origin}, nil, nil, protocol.TopOriginDefaultVerificationMode, false, false, true, nil, credParams, attestationPolicy, signaturePolicy); err != nil {
+	if _, err := parsed.Verify(challenge, e.rpID, e.expectedOrigins(), nil, nil, protocol.TopOriginDefaultVerificationMode, false, false, true, nil, credParams, attestationPolicy, signaturePolicy); err != nil {
 		logx.Warn("passkey.registration.verify_failed", map[string]any{"error": err.Error()})
 		return nil, errPasskeyRegFailed()
 	}
@@ -375,7 +382,7 @@ func (e *Engine) passkeyVerifyAuthentication(c *rc) (any, error) {
 	if err != nil {
 		return nil, errPasskeyAuthFailed()
 	}
-	if err := parsed.Verify(challenge, e.rpID, "", []string{e.origin}, nil, nil, protocol.TopOriginDefaultVerificationMode, false, false, true, key, signaturePolicy); err != nil {
+	if err := parsed.Verify(challenge, e.rpID, "", e.expectedOrigins(), nil, nil, protocol.TopOriginDefaultVerificationMode, false, false, true, key, signaturePolicy); err != nil {
 		logx.Warn("passkey.authentication.verify_failed", map[string]any{"error": err.Error()})
 		return nil, errPasskeyAuthFailed()
 	}

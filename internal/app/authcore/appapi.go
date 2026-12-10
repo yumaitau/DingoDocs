@@ -353,46 +353,11 @@ func (a *appAPI) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 
 // ---- public auth page configuration ----
 
-type publicProvider struct {
-	ID       string `json:"id"`
-	Label    string `json:"label"`
-	Protocol string `json:"protocol"`
-}
-
 // authConfig returns what the sign-in/sign-up server components read from
 // the environment: SIGN_UP_MODE and publicAuthProviders().
 func (a *appAPI) authConfig(w http.ResponseWriter, r *http.Request) {
 	httpx.NoStore(w)
-	cfg := a.d.Config
-	complete := func(names ...string) bool {
-		for _, n := range names {
-			if cfg.Get(n) == "" {
-				return false
-			}
-		}
-		return true
-	}
-	providers := []publicProvider{}
-	if complete("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET") {
-		providers = append(providers, publicProvider{"google", "Google", "social"})
-	}
-	if complete("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET") {
-		providers = append(providers, publicProvider{"github", "GitHub", "social"})
-	}
-	if complete("ENTRA_CLIENT_ID", "ENTRA_CLIENT_SECRET", "ENTRA_TENANT_ID") {
-		providers = append(providers, publicProvider{"microsoft-entra-id", "Microsoft Entra ID", "oauth2"})
-	}
-	if complete("OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_DISCOVERY_URL") {
-		id := strings.TrimSpace(cfg.Get("OIDC_PROVIDER_ID"))
-		if id == "" {
-			id = "oidc"
-		}
-		label := strings.TrimSpace(cfg.Get("OIDC_PROVIDER_LABEL"))
-		if label == "" {
-			label = "Single sign-on"
-		}
-		providers = append(providers, publicProvider{id, label, "oauth2"})
-	}
+	providers := a.engine.providers.public
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		SignUpMode SignUpMode       `json:"signUpMode"`
 		Providers  []publicProvider `json:"providers"`

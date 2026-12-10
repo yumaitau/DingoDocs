@@ -58,6 +58,12 @@ type harness struct {
 
 func newHarness(t *testing.T, env map[string]string) *harness {
 	t.Helper()
+	return newHarnessWith(t, env, func(context.Context, string) (bool, error) { return false, nil })
+}
+
+// newHarnessWith lets a test replace the HIBP check.
+func newHarnessWith(t *testing.T, env map[string]string, pwned func(context.Context, string) (bool, error)) *harness {
+	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
@@ -86,7 +92,7 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 		if err := authcore.Register(r, d); err != nil {
 			return err
 		}
-		authcore.SetPasswordCheckForTests(r, d, func(context.Context, string) (bool, error) { return false, nil })
+		authcore.SetPasswordCheckForTests(r, d, pwned)
 		return nil
 	}}})
 	if err != nil {

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -167,6 +166,8 @@ func (c *rc) validatePassword(userID, password string) (bool, error) {
 	return ok, err
 }
 
+// sendAuthEmail mirrors runInBackgroundOrAwait(sendVerificationEmail /
+// sendResetPassword): awaited, failures logged and swallowed.
 func (c *rc) sendAuthEmail(to, link string, purpose email.Purpose) {
 	if err := c.e.d.Email.SendAuthentication(c.ctx, to, link, purpose); err != nil {
 		logx.Error("auth.email.failed", map[string]any{"purpose": string(purpose), "error": err.Error()})
@@ -336,7 +337,12 @@ func (e *Engine) signUpEmail(c *rc) (any, error) {
 	}
 	if existing != nil {
 		if generic {
-			_, _ = c.hashPassword(password)
+			// ctx.context.password.hash(password) is wrapped by haveIBeenPwned,
+			// so a breached password (or an HIBP outage) fails the same way
+			// for an existing email as for a new one: no enumeration.
+			if _, err := c.hashPassword(password); err != nil {
+				return nil, err
+			}
 			return synthetic()
 		}
 		return nil, errUserExists()
@@ -397,16 +403,52 @@ func truthy(v any) bool {
 	return true
 }
 
+type signOutResponse struct {
+	Success  bool    `json:"success"`
+	URL      *string `json:"url,omitempty"`
+	Redirect *bool   `json:"redirect,omitempty"`
+}
+
+// signOut mirrors sign-out.mjs: delete the session, clear cookies, then
+// RP-initiated logout for genericOAuth (Entra/OIDC) accounts.
 func (e *Engine) signOut(c *rc) (any, error) {
-	if token, ok := c.signedCookie(e.names.SessionToken); ok {
+	if c.bodyAny != nil && c.body == nil {
+		return nil, apiErr(400, "VALIDATION_ERROR", "[body] Invalid input: expected object, received "+describe(c.bodyAny))
+	}
+	callbackURL, _, err := c.str("callbackURL", false)
+	if err != nil {
+		return nil, err
+	}
+	disableRedirect, _, err := c.boolean("disableRedirect")
+	if err != nil {
+		return nil, err
+	}
+	state, _, err := c.str("state", false)
+	if err != nil {
+		return nil, err
+	}
+	var current *sessionRow
+	token, ok := c.signedCookie(e.names.SessionToken)
+	if ok {
+		if current, err = e.findSessionByToken(c.ctx, token); err != nil {
+			logx.Error("auth.sign_out.read_failed", map[string]any{"error": err.Error()})
+			current = nil
+		}
 		if err := e.deleteSession(c.ctx, c.r, token); err != nil {
 			logx.Error("auth.sign_out.delete_failed", map[string]any{"error": err.Error()})
 		}
 	}
 	c.deleteSessionCookie(false)
-	return struct {
-		Success bool `json:"success"`
-	}{true}, nil
+	if current != nil {
+		if u := e.providerLogoutURL(c.ctx, current.UserID, callbackURL, state); u != "" {
+			redirect := !disableRedirect
+			if redirect {
+				c.headers.Set("Location", u)
+			}
+			return signOutResponse{Success: true, URL: &u, Redirect: &redirect}, nil
+		}
+	}
+	return signOutResponse{Success: true}, nil
 }
 
 // ---------------- sessions ----------------
@@ -1021,7 +1063,12 @@ func (e *Engine) signInMagicLink(c *rc) (any, error) {
 	if errorCB != "" {
 		ordered += "&errorCallbackURL=" + formEncode(errorCB)
 	}
-	c.sendAuthEmail(emailAddr, e.origin+"/api/auth/magic-link/verify?"+ordered, email.PurposeSignIn)
+	// sendMagicLink is awaited without runInBackgroundOrAwait, so a delivery
+	// failure fails the request (500) instead of reporting success.
+	if err := e.d.Email.SendAuthentication(c.ctx, emailAddr, e.origin+"/api/auth/magic-link/verify?"+ordered, email.PurposeSignIn); err != nil {
+		logx.Error("auth.email.failed", map[string]any{"purpose": string(email.PurposeSignIn), "error": err.Error()})
+		return nil, err
+	}
 	return statusResponse{true}, nil
 }
 
@@ -1142,25 +1189,49 @@ func (e *Engine) ok(c *rc) (any, error) {
 
 var safeErrorCode = regexp.MustCompile(`^['A-Za-z0-9_-]+$`)
 
+var sanitizeAmp = regexp.MustCompile(`&(amp;|lt;|gt;|quot;|#39;|#x[0-9a-fA-F]+;|#[0-9]+;)?`)
+
+// sanitizeHTML mirrors error.mjs sanitize(): escape < > " ' and then every
+// "&" that does not already start a known entity.
+func sanitizeHTML(s string) string {
+	s = strings.NewReplacer("<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;").Replace(s)
+	return sanitizeAmp.ReplaceAllStringFunc(s, func(m string) string {
+		if m == "&" {
+			return "&amp;"
+		}
+		return m
+	})
+}
+
+// renderErrorPage mirrors html(options, safeCode, safeDescription) with
+// default options (better-auth's development error page).
+func renderErrorPage(code, description string) string {
+	desc := "We encountered an unexpected error. Please try again or return to the home page. If you're a developer, you can find <a href='https://better-auth.com/docs/reference/errors/" +
+		encodeURIComponent(code) + "' target='_blank' rel=\"noopener noreferrer\" style='color: var(--foreground); text-decoration: underline;'>more information about the error</a>."
+	if description != "" {
+		desc = sanitizeHTML(description)
+	}
+	return strings.NewReplacer(
+		"{{CODE}}", sanitizeHTML(code),
+		"{{DESCRIPTION}}", desc,
+		"{{ASKAI}}", encodeURIComponent(code)+"?askai="+encodeURIComponent("What does the error code "+code+" mean?"),
+	).Replace(betterAuthErrorPage)
+}
+
 func (e *Engine) errorPage(c *rc) (any, error) {
 	code := c.query.Get("error")
 	if code == "" || !safeErrorCode.MatchString(code) {
 		code = "UNKNOWN"
 	}
 	description := c.query.Get("error_description")
-	params := url.Values{}
-	params.Set("error", code)
+	// URLSearchParams serialisation (insertion order, form encoding).
+	params := "error=" + formEncode(code)
 	if description != "" {
-		params.Set("error_description", description)
+		params += "&error_description=" + formEncode(description)
 	}
 	if e.production {
-		return rawResponse{status: 302, header: http.Header{"Location": {"/?" + params.Encode()}}}, nil
+		return rawResponse{status: 302, header: http.Header{"Location": {"/?" + params}}}, nil
 	}
-	body := "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Error</title></head><body><h1>Error</h1><p>" +
-		html.EscapeString(code) + "</p>"
-	if description != "" {
-		body += "<p>" + html.EscapeString(description) + "</p>"
-	}
-	body += "</body></html>"
+	body := renderErrorPage(code, description)
 	return rawResponse{status: 200, header: http.Header{"Content-Type": {"text/html"}}, body: []byte(body)}, nil
 }
