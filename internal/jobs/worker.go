@@ -46,6 +46,8 @@ var GoJobTypes = []string{"health.noop", "webhook.deliver", "notification.delive
 type Registry struct {
 	mu       sync.RWMutex
 	handlers map[string]Handler
+	// Around, when set, wraps every handled job (the "job.process" span).
+	Around func(ctx context.Context, job Job, run func(ctx context.Context) error) error
 }
 
 // NewRegistry returns an empty registry with health.noop installed.
@@ -73,11 +75,17 @@ func (r *Registry) Lookup(jobType string) (Handler, bool) {
 // Handle runs a job, failing it (like runJob's final throw) when no
 // handler is registered for its type.
 func (r *Registry) Handle(ctx context.Context, job Job) error {
-	h, ok := r.Lookup(job.Type)
-	if !ok {
-		return fmt.Errorf("No handler registered for job type %s", job.Type)
+	run := func(ctx context.Context) error {
+		h, ok := r.Lookup(job.Type)
+		if !ok {
+			return fmt.Errorf("No handler registered for job type %s", job.Type)
+		}
+		return h(ctx, job)
 	}
-	return h(ctx, job)
+	if r.Around != nil {
+		return r.Around(ctx, job, run)
+	}
+	return run(ctx)
 }
 
 // RuntimeOptions configure the in-process dispatcher (JOB_* env vars).

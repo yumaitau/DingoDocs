@@ -8,7 +8,6 @@ package integrationsops
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
 
@@ -53,6 +52,7 @@ func getState(d *app.Deps) *state {
 
 func newState(d *app.Deps) *state {
 	st := &state{service: NewService(d), registry: jobs.NewRegistry()}
+	st.registry.Around = jobSpan
 	var pool *pgxpool.Pool
 	if d.DB != nil { // route-only tests build Deps without a database
 		pool = d.DB.Pool
@@ -66,6 +66,16 @@ func newState(d *app.Deps) *state {
 	st.delivery.SendMail = jobs.NewDelivery(pool).SendMail
 	st.delivery.Install(st.registry)
 	return st
+}
+
+// jobSpan mirrors processJob/runNodeJob's withSpan("job.process", ...):
+// every job (including "no handler" failures, which ran inside runJob)
+// runs in a span with job.type and job.attempt. job.runtime is "go" (TS
+// set "node" on the Node callback lane, which no longer exists).
+func jobSpan(ctx context.Context, job jobs.Job, run func(ctx context.Context) error) error {
+	return telemetry.WithSpan(ctx, "job.process", map[string]any{
+		"job.type": job.Type, "job.attempt": job.Attempts, "job.runtime": "go",
+	}, run)
 }
 
 // newStorageForRegion mirrors storageForRegion.
@@ -178,25 +188,13 @@ func (l *Licence) Release() {
 	}
 }
 
-// Start runs the startup work that instrumentation.ts did, in-process: OTEL
-// exporter setup, the background job dispatcher (every job type, no Node
+// Start runs the startup work that instrumentation.ts did, in-process: the
+// background job dispatcher (every job type, no Node
 // callback) and the daily retention enqueue. Marketplace licence
 // enforcement runs earlier, in cmd/dingodocs (EnforceLicence). It returns
 // promptly; background work stops when ctx is done.
 func Start(ctx context.Context, d *app.Deps) error {
 	st := getState(d)
-
-	shutdown, err := telemetry.Setup(ctx, d.Config.Get, d.Config.GetDefault("APP_VERSION", "dev"))
-	if err != nil {
-		logx.Warn("telemetry.setup_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
-	} else {
-		go func() {
-			<-ctx.Done()
-			c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = shutdown(c)
-		}()
-	}
 
 	if d.Config.Get("JOB_RUNTIME") == "disabled" {
 		logx.Warn("job.worker_disabled", map[string]any{"reason": "JOB_RUNTIME=disabled"})
