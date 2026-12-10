@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"sync"
 	"time"
 
+	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
 )
 
 // Cross-domain calls go through these small interfaces ("ports"), never by
@@ -167,8 +170,116 @@ type JobHandler func(ctx context.Context, organisationID string, payload map[str
 
 // AccountSecurity is owned by auth-core (account-security.ts).
 // Consumers: platform (settings/team pages), portal (portal security page).
+// Errors for refused operations are apperr.Domain with the TS messages
+// ("Cannot invite a more privileged role", "Cannot change your own role",
+// "Cannot demote the last organisation owner", ...).
 type AccountSecurity interface {
 	RevokeOrganisationUserSessions(ctx context.Context, a authz.Actor, userID string) error
+	// revokeOrganisationUserSessions (returns the revoked session count)
+	RevokeOrganisationUserSessionsCount(ctx context.Context, a authz.Actor, userID string) (int, error)
+	// listUserDevices (sessions not created by impersonation, newest first)
+	ListUserDevices(ctx context.Context, userID string) ([]SecurityDevice, error)
+	// revokeOwnSession
+	RevokeOwnSession(ctx context.Context, a authz.Actor, sessionID string) error
+	// listOrganisationUsers
+	ListOrganisationUsers(ctx context.Context, organisationID string) ([]OrganisationUser, error)
+	// createSecureInvitation (returns the invitation id)
+	CreateSecureInvitation(ctx context.Context, a authz.Actor, email, role string) (string, error)
+	// listPendingInvitations
+	ListPendingInvitations(ctx context.Context, organisationID string) ([]PendingInvitation, error)
+	// acceptSecureInvitation (returns the organisation id)
+	AcceptSecureInvitation(ctx context.Context, userID, userEmail, token string) (string, error)
+	// revokeSecureInvitation
+	RevokeSecureInvitation(ctx context.Context, a authz.Actor, invitationID string) error
+	// updateOrganisationMemberRole (returns the new role)
+	UpdateOrganisationMemberRole(ctx context.Context, a authz.Actor, userID, role string) (string, error)
+}
+
+// SecurityDevice mirrors listUserDevices rows.
+type SecurityDevice struct {
+	ID        string  `json:"id"`
+	UserAgent *string `json:"userAgent"`
+	IPAddress *string `json:"ipAddress"`
+	CreatedAt db.Time `json:"createdAt"`
+	UpdatedAt db.Time `json:"updatedAt"`
+	ExpiresAt db.Time `json:"expiresAt"`
+}
+
+// OrganisationUser mirrors listOrganisationUsers rows.
+type OrganisationUser struct {
+	UserID         string `json:"userId"`
+	Name           string `json:"name"`
+	Email          string `json:"email"`
+	Role           string `json:"role"`
+	ActiveSessions int    `json:"activeSessions"`
+}
+
+// PendingInvitation mirrors listPendingInvitations rows.
+type PendingInvitation struct {
+	ID        string  `json:"id"`
+	Email     string  `json:"email"`
+	Role      string  `json:"role"`
+	ExpiresAt db.Time `json:"expiresAt"`
+}
+
+// AuthSessions is owned by auth-core: the Better Auth database hooks and
+// router guards of src/lib/auth/auth.ts, for /api/auth/* endpoints that
+// another domain serves. Consumer: auth-federation (OAuth callbacks,
+// sign-in/social, SAML ACS, /sso/*).
+type AuthSessions interface {
+	// CreateSession mirrors internalAdapter.createSession with the
+	// session.create hooks in Better Auth order: admin ban check (plugin
+	// hook), second-factor guard (auth.ts hook, incl. trustsIdpMfa for the
+	// SAML ACS), insert, then the authentication.session.created audit.
+	// Refusals are *AuthHookError (403 BANNED_USER, or a 302 to
+	// /sign-in?error=two_factor_required).
+	CreateSession(ctx context.Context, r *http.Request, in AuthSessionCreate) (*session.Session, error)
+	// DeleteSessionByToken deletes a session and writes the
+	// authentication.session.ended audit (session.delete.after hook).
+	DeleteSessionByToken(ctx context.Context, r *http.Request, token string) error
+	// CheckSignUp mirrors databaseHooks.user.create.before (SIGN_UP_MODE +
+	// x-dingodocs-invitation lookup). path is the Better Auth route
+	// template ("/callback/:id", "/sso/saml/:orgSlug/acs", ...). nil =
+	// allowed; refusal = *AuthHookError 403 SIGN_UP_DISABLED.
+	CheckSignUp(ctx context.Context, r *http.Request, path, email string) error
+	// RateLimit consumes the shared Better Auth memory limiter for a path
+	// relative to /api/auth (e.g. "/sso/saml/acme/acs"). On refusal the
+	// caller answers 429 {"message":"Too many requests. Please try again
+	// later."} with X-Retry-After and Retry-After = retryAfter.
+	RateLimit(r *http.Request, path string) (allowed bool, retryAfter int)
+	// RevokedSessionGuard mirrors the hooks.before revoked-session guard
+	// (nil when allowed; *AuthHookError 401 SESSION_REVOKED otherwise).
+	RevokedSessionGuard(ctx context.Context, r *http.Request, path string) error
+	// IsTrustedOrigin mirrors ctx.context.isTrustedOrigin (wildcard
+	// trustedOrigins patterns included).
+	IsTrustedOrigin(url string, allowRelativePaths bool) bool
+}
+
+// AuthSessionCreate is the input of AuthSessions.CreateSession.
+type AuthSessionCreate struct {
+	UserID string
+	// Path is the Better Auth route template of the endpoint creating the
+	// session; "" = trusted server code (no second-factor guard).
+	Path         string
+	DontRemember bool
+	// TrustsIdPMFA decides the SAML ACS exception (nil = not trusted).
+	TrustsIdPMFA func(ctx context.Context) (bool, error)
+}
+
+// AuthHookError is a Better Auth APIError raised by a hook: write
+// {"message","code"} with Status, or a bare 302 to Location when set.
+type AuthHookError struct {
+	Status   int
+	Code     string
+	Message  string
+	Location string
+}
+
+func (e *AuthHookError) Error() string {
+	if e.Location != "" {
+		return "redirect: " + e.Location
+	}
+	return e.Code + ": " + e.Message
 }
 
 // Services is the port registry.
@@ -182,6 +293,7 @@ type Services struct {
 	comments            Comments
 	jobs                Jobs
 	accountSecurity     AccountSecurity
+	authSessions        AuthSessions
 }
 
 func set[T any](s *Services, dst *T, v T, name string) {
@@ -220,3 +332,5 @@ func (s *Services) SetAccountSecurity(v AccountSecurity) {
 	set(s, &s.accountSecurity, v, "AccountSecurity")
 }
 func (s *Services) AccountSecurity() AccountSecurity { return get(s, &s.accountSecurity) }
+func (s *Services) SetAuthSessions(v AuthSessions)   { set(s, &s.authSessions, v, "AuthSessions") }
+func (s *Services) AuthSessions() AuthSessions       { return get(s, &s.authSessions) }

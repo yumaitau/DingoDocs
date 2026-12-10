@@ -1,0 +1,159 @@
+// Ports src/app/onboarding/page.tsx and src/app/invite/[token]/page.tsx.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { Navigate, useNavigate, useParams } from "react-router";
+import { Button } from "@/components/ui/button";
+import { action, api, ApiError, formObject } from "@/lib/api";
+import { usePageTitle } from "@/lib/head";
+import { sessionQueryKey } from "@/lib/session";
+
+function errorMessage(error: unknown, fallback: string) {
+  return error instanceof ApiError ? error.message : fallback;
+}
+
+export function OnboardingPage() {
+  usePageTitle(null);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const state = useQuery({
+    queryKey: ["authcore", "onboarding"],
+    queryFn: () =>
+      api<{ redirect: string | null }>("/api/app/authcore/onboarding"),
+  });
+  if (state.data?.redirect) return <Navigate to={state.data.redirect} replace />;
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPending(true);
+    setError("");
+    try {
+      const result = await action(
+        "/api/app/authcore/create-organisation",
+        formObject(event.currentTarget),
+      );
+      await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+      navigate(result.redirect ?? "/dashboard");
+    } catch (caught) {
+      setError(errorMessage(caught, "Could not create the organisation"));
+      setPending(false);
+    }
+  }
+
+  return (
+    <main className="grid min-h-screen place-items-center bg-background px-5 py-10">
+      <div className="w-full max-w-lg rounded-xl border bg-paper p-6 shadow-[0_16px_50px_rgba(28,45,65,0.08)] sm:p-8">
+        <img
+          src="/brand/dingodocs-logo-mark.png"
+          alt="DingoDocs"
+          width={40}
+          height={40}
+          className="size-10 object-contain"
+        />
+        <p className="mt-7 text-sm font-medium text-[var(--harbour-700)]">
+          Set up your workspace
+        </p>
+        <h1 className="mt-2 text-2xl font-semibold tracking-[-0.02em]">
+          Create an organisation
+        </h1>
+        <p className="mt-2 max-w-[55ch] text-sm leading-6 text-slate-600">
+          Organisation boundaries isolate clients, engagements, evidence,
+          reports, and team access.
+        </p>
+        <form onSubmit={submit} className="mt-7">
+          <label>
+            <span className="mb-1.5 block text-sm font-medium">
+              Organisation name
+            </span>
+            <input
+              name="name"
+              required
+              minLength={2}
+              maxLength={100}
+              autoFocus
+              className="h-11 w-full rounded-md border bg-paper px-3 text-sm shadow-sm outline-none focus:border-[var(--harbour-500)]"
+              placeholder="Example Security Consulting"
+            />
+          </label>
+          {error ? (
+            <p
+              role="alert"
+              className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+            >
+              {error}
+            </p>
+          ) : null}
+          <Button size="lg" className="mt-5 w-full" disabled={pending}>
+            Create organisation
+          </Button>
+        </form>
+      </div>
+    </main>
+  );
+}
+
+export function InvitationPage() {
+  usePageTitle(null);
+  const { token = "" } = useParams();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const invitation = useQuery({
+    queryKey: ["authcore", "invite", token],
+    queryFn: () =>
+      api<{ email: string }>(
+        `/api/app/authcore/invite/${encodeURIComponent(token)}`,
+      ),
+    retry: false,
+  });
+  if (invitation.error instanceof ApiError && invitation.error.status === 401)
+    return (
+      <Navigate
+        to={`/sign-in?next=${encodeURIComponent(`/invite/${token}`)}`}
+        replace
+      />
+    );
+
+  async function accept(event: FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setError("");
+    try {
+      const result = await action(
+        `/api/app/authcore/invite/${encodeURIComponent(token)}/accept`,
+      );
+      await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+      navigate(result.redirect ?? "/dashboard");
+    } catch (caught) {
+      setError(errorMessage(caught, "Could not accept the invitation"));
+      setPending(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto grid min-h-screen max-w-lg place-items-center p-6">
+      <section className="w-full rounded-xl border bg-paper p-8 text-center shadow-sm">
+        <h1 className="text-2xl font-semibold">Organisation invitation</h1>
+        <p className="mt-3 text-sm text-slate-600">
+          Accept this invitation as {invitation.data?.email ?? ""}. Invitations
+          expire after 72 hours and can only be used once.
+        </p>
+        <form onSubmit={accept} className="mt-6">
+          {error ? (
+            <p
+              role="alert"
+              className="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+            >
+              {error}
+            </p>
+          ) : null}
+          <Button size="lg" disabled={pending || !invitation.data}>
+            Accept invitation
+          </Button>
+        </form>
+      </section>
+    </main>
+  );
+}

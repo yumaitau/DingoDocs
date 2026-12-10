@@ -1,45 +1,72 @@
 // auth-core routes. OWNED BY auth-core: only that agent edits this file and
 // web/src/domains/authcore/**.
-import { placeholder } from "./placeholder";
 import type { DomainRoutes } from "./types";
 
-const owner = "auth-core";
-
 export const routes: DomainRoutes = [
-  { path: "/sign-in", group: "auth", lazy: placeholder("Sign in", owner) },
+  {
+    path: "/sign-in",
+    group: "auth",
+    lazy: () =>
+      import("@/domains/authcore/sign-in-page").then((m) => ({
+        Component: m.default,
+      })),
+  },
   {
     path: "/sign-in/two-factor",
     group: "auth",
-    lazy: placeholder("Two-factor verification", owner),
+    lazy: () =>
+      import("@/domains/authcore/two-factor-page").then((m) => ({
+        Component: m.default,
+      })),
   },
   {
     path: "/sign-up",
     group: "auth",
-    lazy: placeholder("Create account", owner),
+    lazy: () =>
+      import("@/domains/authcore/sign-up-page").then((m) => ({
+        Component: m.default,
+      })),
   },
   {
     path: "/forgot-password",
     group: "auth",
-    lazy: placeholder("Forgot password", owner),
+    lazy: () =>
+      import("@/domains/authcore/password-pages").then((m) => ({
+        Component: m.ForgotPasswordPage,
+      })),
   },
   {
     path: "/reset-password",
     group: "auth",
-    lazy: placeholder("Reset password", owner),
+    lazy: () =>
+      import("@/domains/authcore/password-pages").then((m) => ({
+        Component: m.ResetPasswordPage,
+      })),
   },
   {
     path: "/account/security",
     group: "app",
-    lazy: placeholder("Account security", owner),
+    lazy: () =>
+      import("@/domains/authcore/account-security-page").then((m) => ({
+        Component: m.default,
+      })),
   },
   {
     path: "/onboarding",
     group: "bare",
-    lazy: placeholder("Create an organisation", owner),
+    lazy: () =>
+      import("@/domains/authcore/onboarding-invite").then((m) => ({
+        Component: m.OnboardingPage,
+      })),
   },
   {
+    // The Next page redirected to sign-in itself (no layout guard), so it is
+    // public here and InvitationPage redirects on 401.
     path: "/invite/:token",
     group: "public",
-    lazy: placeholder("Organisation invitation", owner),
+    lazy: () =>
+      import("@/domains/authcore/onboarding-invite").then((m) => ({
+        Component: m.InvitationPage,
+      })),
   },
 ];
