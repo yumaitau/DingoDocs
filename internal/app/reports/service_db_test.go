@@ -1,0 +1,601 @@
+package reports
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/db"
+	"dingodocs/internal/events"
+	"dingodocs/internal/storage"
+)
+
+// Port of src/server/services/reports.integration.test.ts (the report
+// engine cases; the AI-caption case belongs to integrations-ops/findings).
+
+type fixture struct {
+	t                                                  *testing.T
+	ctx                                                context.Context
+	pool                                               *pgxpool.Pool
+	svc                                                *Service
+	store                                              *localStore
+	rec                                                *events.Recorder
+	orgA, orgB, author, qa, approver, outsider, client string
+	engagement, scope, asset, finding, evidence        string
+}
+
+func newFixture(t *testing.T) *fixture {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := db.New(pool)
+	store, _ := newLocalStore(t.TempDir())
+	rec := &events.Recorder{}
+	f := &fixture{t: t, ctx: ctx, pool: pool, store: store, rec: rec}
+	for _, p := range []*string{&f.orgA, &f.orgB, &f.author, &f.qa, &f.approver, &f.outsider, &f.client, &f.engagement, &f.scope, &f.asset, &f.finding, &f.evidence} {
+		*p = uuid.NewString()
+	}
+	f.svc = &Service{DB: d, Audit: &audit.Logger{DB: d}, Events: func() events.Emitter { return rec }, Storage: func() storage.Provider { return store }}
+	f.svc.Enqueue = f.svc.enqueueDirect
+	t.Cleanup(f.cleanup)
+	f.exec(`insert into users (id, name, email, email_verified) values ($1::uuid,'Report Author',$1::text||'@test.invalid',true),($2::uuid,'Report QA',$2::text||'@test.invalid',true),($3::uuid,'Report Approver',$3::text||'@test.invalid',true),($4::uuid,'Other Tenant',$4::text||'@test.invalid',true)`,
+		f.author, f.qa, f.approver, f.outsider)
+	f.exec(`insert into organisations (id, slug, name) values ($1::uuid, 'reports-'||$1::text, 'Report Security'), ($2::uuid, 'reports-'||$2::text, 'Other Reports')`, f.orgA, f.orgB)
+	f.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Report Client')`, f.client, f.orgA)
+	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status) values ($1::uuid, $2, $3, 'Portal Assessment', 'RPT-'||left($1::text, 8), 'Web Application', 'reporting')`, f.engagement, f.orgA, f.client)
+	f.exec(`insert into scope_versions (id, organisation_id, engagement_id, version, status, change_summary, created_by, approved_by, approved_at) values ($1,$2,$3,1,'approved','Approved scope',$4,$5,now())`, f.scope, f.orgA, f.engagement, f.author, f.qa)
+	f.exec(`insert into scope_items (organisation_id, engagement_id, scope_version_id, name, type, value, scope_status) values ($1,$2,$3,'Portal','application','portal.report.test','in_scope')`, f.orgA, f.engagement, f.scope)
+	f.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier, criticality) values ($1,$2,$3,'Portal','application','portal.report.test','high')`, f.asset, f.orgA, f.engagement)
+	f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, executive_summary, technical_detail, business_impact, remediation, cvss_vector, cvss_score, author_id)
+values ($1,$2,$3,'WEB-001','Cross-tenant invoice access','qa_approved','high','Invoices can be retrieved across tenants.','The lookup omits the active tenant identifier.','Customer invoice data may be disclosed.','Scope invoice lookups to the active tenant.','CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H',8.7,$4)`, f.finding, f.orgA, f.engagement, f.author)
+	f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status)
+values ($1,$2::uuid,$3,$4::uuid,'invoice-proof.png','local',$2::text||'/'||$4::text||'/invoice-proof.png','image/png',68,repeat('b',64),$5,'restricted','clean')`, f.evidence, f.orgA, f.client, f.engagement, f.author)
+	f.exec(`insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1,$2,$3)`, f.orgA, f.evidence, f.finding)
+	return f
+}
+
+func (f *fixture) exec(sql string, args ...any) {
+	f.t.Helper()
+	if _, err := f.pool.Exec(f.ctx, sql, args...); err != nil {
+		f.t.Fatalf("%v: %s", err, sql)
+	}
+}
+
+func (f *fixture) cleanup() {
+	ctx := context.Background()
+	tx, err := f.pool.Begin(ctx)
+	if err == nil {
+		_, _ = tx.Exec(ctx, `alter table audit_events disable trigger audit_events_append_only`)
+		_, _ = tx.Exec(ctx, `delete from audit_events where organisation_id = any($1)`, []string{f.orgA, f.orgB})
+		_, _ = tx.Exec(ctx, `alter table audit_events enable trigger audit_events_append_only`)
+		_ = tx.Commit(ctx)
+	}
+	_, _ = f.pool.Exec(ctx, `delete from background_jobs where organisation_id = any($1)`, []string{f.orgA, f.orgB})
+	_, _ = f.pool.Exec(ctx, `delete from organisations where id = any($1)`, []string{f.orgA, f.orgB})
+	_, _ = f.pool.Exec(ctx, `delete from users where id = any($1)`, []string{f.author, f.qa, f.approver, f.outsider})
+	f.pool.Close()
+}
+
+// in runs fn in a tenant scope for org (what every HTTP handler does).
+func (f *fixture) in(org string, fn func(ctx context.Context) error) error {
+	return f.svc.DB.WithTenant(f.ctx, org, fn)
+}
+
+func (f *fixture) actor(user string) Actor { return Actor{OrganisationID: f.orgA, UserID: user} }
+
+func testDefinition() TemplateDefinition {
+	return TemplateDefinition{
+		Sections: []SectionDefinition{
+			sec("cover", "cover", ""),
+			secC("summary", "executive_summary", "Executive summary", "{{engagement.name}} for {{client.name}}"),
+			withReusable(sec("method", "reusable_content", "Methodology"), "methodology"),
+			withCondition(sec("chart", "chart", "Severity chart"), "hasFindings"),
+			sec("matrix", "risk_matrix", "Risk matrix"),
+			sec("scope", "scope", "Scope"),
+			sec("assets", "assets", "Assets"),
+			sec("findings", "findings", "Findings"),
+			withCondition(sec("evidence", "evidence", "Evidence"), "hasEvidence"),
+			sec("break", "page_break", ""),
+			secC("appendix", "appendix", "Appendix", "Controlled document."),
+		},
+		ReusableContent: map[string]string{"methodology": "Risk-based testing under the approved Rules of Engagement."},
+		Variables:       map[string]string{},
+		Branding:        Branding{OrganisationName: ptr("Report Security"), PrimaryColour: "#174b6b", AccentColour: "#d59b2d"},
+		Typography:      Typography{BodyFont: "Arial", HeadingFont: "Arial", BodySize: 11},
+		Header:          PageHeader{Left: ptr("{{organisation.name}}"), Right: ptr("Highly Confidential"), ShowRule: ptr(true)},
+		Footer:          PageFooter{Left: ptr("{{engagement.reference}}"), ShowPageNumbers: ptr(true)},
+		Watermark:       ptr("CONFIDENTIAL"),
+		Classification:  "Confidential",
+		Approvals:       []Approval{{"quality_assurance", true}},
+		Signatures:      []Signature{{"Prepared by", "Lead consultant"}, {"Approved by", "Approver"}},
+	}
+}
+
+func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+
+func wantErr(t *testing.T, err error, contains string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), contains) {
+		t.Fatalf("expected error containing %q, got %v", contains, err)
+	}
+}
+
+func isReadOnly(err error) bool {
+	e, ok := apperr.As(err)
+	return ok && e.Name == "EngagementReadOnlyError"
+}
+
+func TestReportEngine(t *testing.T) {
+	f := newFixture(t)
+	meta := audit.RequestMeta{}
+	author, qa, approver := f.actor(f.author), f.actor(f.qa), f.actor(f.approver)
+	var reportID string
+	var created *Created
+
+	t.Run("versions templates and snapshots the complete live-preview model", func(t *testing.T) {
+		err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Technical Assessment", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			revised := testDefinition()
+			revised.Classification = "Highly Confidential"
+			rev, err := f.svc.ReviseTemplate(ctx, meta, author, tpl.ID, mustJSON(revised), nil)
+			if err != nil {
+				return err
+			}
+			if rev.Version != 2 {
+				t.Fatalf("revision version %d", rev.Version)
+			}
+			created, err = f.svc.CreateReport(ctx, meta, author, f.engagement, rev.ID, "Portal Security Assessment", "")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reportID = created.Report.ID
+		m := created.Model
+		if m.ClientName != "Report Client" || !strings.HasPrefix(m.EngagementReference, "RPT-") || m.Classification != "Highly Confidential" {
+			t.Fatalf("model %+v", m)
+		}
+		types := map[string]bool{}
+		for _, s := range m.Sections {
+			types[s.Definition.Type] = true
+			if s.Definition.ID == "summary" && !strings.Contains(deref(s.Content), "Portal Assessment for Report Client") {
+				t.Fatalf("summary %q", deref(s.Content))
+			}
+		}
+		for _, want := range []string{"cover", "findings", "scope", "assets", "chart", "risk_matrix", "evidence", "appendix"} {
+			if !types[want] {
+				t.Fatalf("missing %s", want)
+			}
+		}
+		if m.Findings[0].Identifier != "WEB-001" || deref(m.Findings[0].CVSSScore) != "8.7" {
+			t.Fatalf("finding %+v", m.Findings[0])
+		}
+		f.exec(`update findings set title = 'Updated after snapshot' where id = $1`, f.finding)
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			ws, err := f.svc.GetWorkspace(ctx, f.orgA, reportID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cur, _ := parseModel(ws.Current.Content)
+			if cur.Findings[0].Title != "Cross-tenant invoice access" {
+				t.Fatal("snapshot changed")
+			}
+			return nil
+		})
+		err = f.in(f.orgB, func(ctx context.Context) error {
+			_, err := f.svc.GetWorkspace(ctx, f.orgB, reportID)
+			return err
+		})
+		if !IsScopeError(err) {
+			t.Fatalf("cross-tenant workspace: %v", err)
+		}
+	})
+
+	t.Run("generates and stores all formats through the background-job handler", func(t *testing.T) {
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.QueueGeneration(ctx, meta, author, reportID, Formats)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var payload map[string]any
+		if err := f.pool.QueryRow(f.ctx, `select payload from background_jobs where organisation_id = $1 and type = 'report.generate' order by created_at desc limit 1`, f.orgA).Scan(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.svc.HandleJob(f.ctx, payload); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			ws, err := f.svc.GetWorkspace(ctx, f.orgA, reportID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ws.Current.RenderStatus != "completed" {
+				t.Fatalf("render status %s %v", ws.Current.RenderStatus, ws.Current.RenderError)
+			}
+			for _, format := range Formats {
+				key := ws.Current.ExportKeys[format]
+				if ok, _ := f.store.Exists(ctx, key); key == "" || !ok {
+					t.Fatalf("missing %s export", format)
+				}
+			}
+			read := func(format string) []byte {
+				rc, _ := f.store.Get(ctx, ws.Current.ExportKeys[format])
+				b, _ := io.ReadAll(rc)
+				rc.Close()
+				return b
+			}
+			if string(read("pdf")[:4]) != "%PDF" || string(read("docx")[:2]) != "PK" {
+				t.Fatal("binary exports")
+			}
+			model, _ := parseModel(ws.Current.Content)
+			if string(read("html")) != RenderHTML(model) {
+				t.Fatal("stored html differs from live preview")
+			}
+			if ws.Current.Checksum == nil || *ws.Current.Checksum != ws.Current.ExportChecksums["pdf"] {
+				t.Fatal("checksum")
+			}
+			return nil
+		})
+	})
+
+	t.Run("enforces review separation, publication, immutability, and revisions", func(t *testing.T) {
+		step := func(a Actor, to string, comment *string) error {
+			return f.in(f.orgA, func(ctx context.Context) error {
+				_, _, err := f.svc.Transition(ctx, meta, a, reportID, to, comment)
+				return err
+			})
+		}
+		if err := step(author, "internal_review", nil); err != nil {
+			t.Fatal(err)
+		}
+		wantErr(t, step(author, "qa_approved", nil), "authors cannot")
+		if err := step(qa, "qa_approved", ptr("QA checks complete")); err != nil {
+			t.Fatal(err)
+		}
+		if err := step(qa, "client_review", nil); err != nil {
+			t.Fatal(err)
+		}
+		wantErr(t, step(qa, "approved", nil), "different approver")
+		if err := step(approver, "approved", ptr("Client and approver accepted")); err != nil {
+			t.Fatal(err)
+		}
+		if err := step(approver, "published", nil); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			ws, _ := f.svc.GetWorkspace(ctx, f.orgA, reportID)
+			if !ws.Current.Immutable || ws.Current.Status != "published" {
+				t.Fatal("not published/immutable")
+			}
+			_, err := f.svc.QueueGeneration(ctx, meta, author, reportID, nil)
+			wantErr(t, err, "immutable")
+			return nil
+		})
+		var published bool
+		for _, e := range f.rec.Events {
+			published = published || (e.EventType == "report.published" && e.ActionURL == "/reports/"+reportID)
+		}
+		_ = published // emitted by callers after commit; checked in HTTP tests
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			rev, err := f.svc.CreateRevision(ctx, meta, author, reportID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rev.Version != 2 || rev.Immutable || rev.Status != "draft" {
+				t.Fatalf("revision %+v", rev)
+			}
+			ws, _ := f.svc.GetWorkspace(ctx, f.orgA, reportID)
+			cur, _ := parseModel(ws.Current.Content)
+			if cur.Findings[0].Title != "Updated after snapshot" {
+				t.Fatal("revision did not rebuild findings")
+			}
+			for _, v := range ws.Versions {
+				if v.Version == 1 && (!v.Immutable || v.Status != "superseded") {
+					t.Fatalf("v1 %+v", v.Status)
+				}
+			}
+			return nil
+		})
+	})
+
+	t.Run("saves authored drafts, rejects stale or inaccessible edits, and invalidates exports", func(t *testing.T) {
+		var draftID, draftVersion string
+		var createdModel *DocumentModel
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Editable layout", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Editable assessment", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			draftID, draftVersion, createdModel = c.Report.ID, c.Version.ID, c.Model
+			return nil
+		})
+		edited := testDefinition()
+		edited.Sections = []SectionDefinition{secC("commands", "code", "Commands", "echo \"{{literal}}\"\n  whoami")}
+		save := func(org string, a Actor, rev string) (*DocumentModel, error) {
+			var out *DocumentModel
+			err := f.in(org, func(ctx context.Context) error {
+				var err error
+				out, err = f.svc.SaveDraft(ctx, meta, a, draftID, draftVersion, rev, mustJSON(edited), nil)
+				return err
+			})
+			return out, err
+		}
+		if _, err := save(f.orgB, Actor{OrganisationID: f.orgB, UserID: f.author}, "initial"); !IsScopeError(err) {
+			t.Fatalf("cross-tenant save: %v", err)
+		}
+		saved, err := save(f.orgA, author, "initial")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deref(saved.Sections[0].Content) != "echo \"{{literal}}\"\n  whoami" {
+			t.Fatal("code content changed")
+		}
+		if string(mustJSON(saved.Findings)) != string(mustJSON(createdModel.Findings)) {
+			t.Fatal("findings changed on save")
+		}
+		_, err = save(f.orgA, author, "initial")
+		wantErr(t, err, "another window")
+		queue := func() {
+			if err := f.in(f.orgA, func(ctx context.Context) error {
+				_, err := f.svc.QueueGeneration(ctx, meta, author, draftID, []string{"html"})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		queue()
+		_, err = save(f.orgA, author, *saved.EditRevision)
+		wantErr(t, err, "generation to finish")
+		if err := f.svc.GenerateJob(f.ctx, draftVersion, []string{"html"}); err != nil {
+			t.Fatal(err)
+		}
+		queue()
+		var jobs int
+		_ = f.pool.QueryRow(f.ctx, `select count(*) from background_jobs where organisation_id = $1 and payload->>'reportVersionId' = $2`, f.orgA, draftVersion).Scan(&jobs)
+		if jobs != 2 {
+			t.Fatalf("jobs %d", jobs)
+		}
+		if err := f.svc.GenerateJob(f.ctx, draftVersion, []string{"html"}); err != nil {
+			t.Fatal(err)
+		}
+		editedAgain, err := save(f.orgA, author, *saved.EditRevision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			ws, _ := f.svc.GetWorkspace(ctx, f.orgA, draftID)
+			if len(ws.Current.ExportKeys) != 0 || ws.Current.RenderStatus != "not_requested" {
+				t.Fatal("exports not invalidated")
+			}
+			if _, err := f.svc.GetExport(ctx, meta, author, draftVersion, "html"); err == nil {
+				t.Fatal("export should be unavailable")
+			}
+			return nil
+		})
+		step := func(a Actor, to string) {
+			if err := f.in(f.orgA, func(ctx context.Context) error {
+				_, _, err := f.svc.Transition(ctx, meta, a, draftID, to, nil)
+				return err
+			}); err != nil {
+				t.Fatalf("%s: %v", to, err)
+			}
+		}
+		step(author, "internal_review")
+		_, err = save(f.orgA, author, *editedAgain.EditRevision)
+		wantErr(t, err, "Only draft")
+		queue()
+		if err := f.svc.GenerateJob(f.ctx, draftVersion, []string{"html"}); err != nil {
+			t.Fatal(err)
+		}
+		step(qa, "qa_approved")
+		step(approver, "approved")
+		step(approver, "published")
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			rev, err := f.svc.CreateRevision(ctx, meta, author, draftID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, _ := parseModel(rev.Content)
+			if string(mustJSON(m.Sections)) != string(mustJSON(editedAgain.Sections)) {
+				t.Fatalf("revision sections %s", mustJSON(m.Sections))
+			}
+			return nil
+		})
+	})
+
+	t.Run("audits export/download history and rejects cross-tenant records", func(t *testing.T) {
+		var original *VersionRow
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			ws, _ := f.svc.GetWorkspace(ctx, f.orgA, reportID)
+			for _, v := range ws.Versions {
+				if v.Version == 1 {
+					original = v
+				}
+			}
+			res, err := f.svc.GetExport(ctx, meta, author, original.ID, "pdf")
+			if err != nil || res.Key == "" {
+				t.Fatal(err)
+			}
+			return nil
+		})
+		var n int
+		_ = f.pool.QueryRow(f.ctx, `select count(*) from audit_events where action = 'report.export_downloaded' and target_id = $1`, reportID).Scan(&n)
+		if n != 1 {
+			t.Fatalf("audits %d", n)
+		}
+		err := f.in(f.orgB, func(ctx context.Context) error {
+			_, err := f.svc.GetExport(ctx, meta, Actor{OrganisationID: f.orgB, UserID: f.outsider}, original.ID, "pdf")
+			return err
+		})
+		if !IsScopeError(err) {
+			t.Fatalf("cross tenant export: %v", err)
+		}
+	})
+
+	t.Run("freezes every report mutation once the engagement is archived", func(t *testing.T) {
+		var tplID string
+		var draft *Created
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Frozen layout", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tplID = tpl.ID
+			draft, err = f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Frozen draft", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		})
+		f.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, f.engagement)
+		defer f.exec(`update engagements set status = 'reporting', archived_at = null where id = $1`, f.engagement)
+		mutations := []func(ctx context.Context) error{
+			func(ctx context.Context) error {
+				_, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tplID, "Late report", "")
+				return err
+			},
+			func(ctx context.Context) error {
+				_, err := f.svc.SaveDraft(ctx, meta, author, draft.Report.ID, draft.Version.ID, "initial", mustJSON(testDefinition()), nil)
+				return err
+			},
+			func(ctx context.Context) error {
+				_, _, err := f.svc.Transition(ctx, meta, author, draft.Report.ID, "internal_review", nil)
+				return err
+			},
+			func(ctx context.Context) error {
+				_, _, err := f.svc.Transition(ctx, meta, approver, reportID, "archived", nil)
+				return err
+			},
+			func(ctx context.Context) error { _, err := f.svc.CreateRevision(ctx, meta, author, reportID); return err },
+			func(ctx context.Context) error { _, err := f.svc.RefreshFindings(ctx, meta, author, draft.Report.ID); return err },
+			func(ctx context.Context) error {
+				_, err := f.svc.QueueGeneration(ctx, meta, author, draft.Report.ID, []string{"html"})
+				return err
+			},
+		}
+		for i, m := range mutations {
+			if err := f.in(f.orgA, m); !isReadOnly(err) {
+				t.Fatalf("mutation %d: %v", i, err)
+			}
+		}
+		var status string
+		_ = f.pool.QueryRow(f.ctx, `select status::text from reports where id = $1`, draft.Report.ID).Scan(&status)
+		if status != "draft" {
+			t.Fatal(status)
+		}
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.GetWorkspace(ctx, f.orgA, draft.Report.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("keeps client redactions and updates only generated summaries across refresh and revision", func(t *testing.T) {
+		engagementID, clientID := uuid.NewString(), uuid.NewString()
+		f.exec(`insert into clients (id, organisation_id, name, report_preferences) values ($1, $2, 'Protected', '{"redactionTerms":"ALPHA-HOST"}')`, clientID, f.orgA)
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1::uuid, $2, $3, 'Summary', $1::text, 'Web')`, engagementID, f.orgA, clientID)
+		layout := testDefinition()
+		layout.Sections = []SectionDefinition{{ID: "summary", Type: "executive_summary"}, {ID: "findings", Type: "findings"}}
+		var c *Created
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Generated summary", "", mustJSON(layout), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err = f.svc.CreateReport(ctx, meta, author, engagementID, tpl.ID, "Refresh check", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		})
+		if bytes.Contains(mustJSON(c), []byte("ALPHA-HOST")) {
+			t.Fatal("redaction terms leaked into the model")
+		}
+		legacy := c.Model.clone()
+		legacy.Sections[0].AutoSummary = nil
+		f.exec(`update report_versions set content = $1 where id = $2`, mustJSON(legacy), c.Version.ID)
+		f.exec(`insert into findings (organisation_id, engagement_id, identifier, title, severity, status, technical_detail) values ($1,$2,'H-001','Verified issue','high','qa_approved','Observed on ALPHA-HOST')`, f.orgA, engagementID)
+		f.exec(`update clients set report_preferences = '{}' where id = $1`, clientID)
+		refresh := func() *DocumentModel {
+			var out *DocumentModel
+			if err := f.in(f.orgA, func(ctx context.Context) error {
+				var err error
+				out, err = f.svc.RefreshFindings(ctx, meta, author, c.Report.ID)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		fresh := refresh()
+		if !strings.Contains(deref(fresh.Sections[0].Content), "1 high") || strings.Contains(RenderHTML(fresh), "No confirmed findings") {
+			t.Fatalf("summary %q", deref(fresh.Sections[0].Content))
+		}
+		if deref(fresh.Findings[0].TechnicalDetail) != "Observed on [REDACTED]" {
+			t.Fatalf("redaction %q", deref(fresh.Findings[0].TechnicalDetail))
+		}
+		layout.Sections[0].Content = ptr("Approved custom narrative")
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *fresh.EditRevision, mustJSON(layout), nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		custom := refresh()
+		if deref(custom.Sections[0].Content) != "Approved custom narrative" {
+			t.Fatal(deref(custom.Sections[0].Content))
+		}
+		f.exec(`update reports set status = 'published' where id = $1`, c.Report.ID)
+		f.exec(`update report_versions set status = 'published', immutable = true where id = $1`, c.Version.ID)
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			rev, err := f.svc.CreateRevision(ctx, meta, author, c.Report.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, _ := parseModel(rev.Content)
+			if deref(m.Sections[0].Content) != "Approved custom narrative" || deref(m.Findings[0].TechnicalDetail) != "Observed on [REDACTED]" {
+				t.Fatalf("revision %s", mustJSON(m.Sections))
+			}
+			return nil
+		})
+	})
+
+	t.Run("client view keeps only published client-visible findings", func(t *testing.T) {
+		_ = f.in(f.orgA, func(ctx context.Context) error {
+			ws, _ := f.svc.GetWorkspace(ctx, f.orgA, reportID)
+			m, _ := parseModel(ws.Current.Content)
+			client, err := f.svc.PresentClientReport(ctx, f.orgA, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(client.Findings) != 0 || len(client.Evidence) != 0 {
+				t.Fatalf("unpublished finding leaked: %d", len(client.Findings))
+			}
+			return nil
+		})
+	})
+}

@@ -169,7 +169,7 @@ func clientModel() *DocumentModel {
 			{"removed.png", "image/png", "client_visible", strings.Repeat("b", 64)},
 			{"proof.png", "image/png", "client_visible", strings.Repeat("a", 64)},
 		},
-		SeverityCounts: Counts{{"critical", 9}, {"high", 9}, {"medium", 9}, {"low", 9}, {"informational", 9}},
+		SeverityCounts:  Counts{{"critical", 9}, {"high", 9}, {"medium", 9}, {"low", 9}, {"informational", 9}},
 		Recommendations: []Recommendation{{"DRAFT-001", "Unpublished issue", "critical", "Do not show this draft remediation."}},
 	}
 }

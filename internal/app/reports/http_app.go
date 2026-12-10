@@ -1,0 +1,788 @@
+package reports
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
+	"dingodocs/internal/httpx"
+)
+
+// /api/app/reports/** — server-action replacements and page data for the
+// SPA pages /reports, /reports/:id, /reports/:id/edit, /templates,
+// /templates/new and /templates/:id (ARCHITECTURE.md §8).
+
+// actionBodyLimit mirrors next.config.ts serverActions.bodySizeLimit
+// ("16mb"); layouts carry inline screenshots.
+const actionBodyLimit int64 = 16 << 20
+
+const actionFallback = "Could not save. Check the highlighted settings and try again; your edits remain in the editor."
+
+type actionOK struct {
+	OK       bool   `json:"ok"`
+	Redirect string `json:"redirect,omitempty"`
+	Data     any    `json:"data,omitempty"`
+}
+
+func writeOK(w http.ResponseWriter, redirect string, data any) {
+	httpx.WriteJSON(w, http.StatusOK, actionOK{OK: true, Redirect: redirect, Data: data})
+}
+
+// formFields decodes the SPA's formObject(form) JSON: values are strings or
+// arrays of strings.
+type formFields map[string]any
+
+func (f formFields) str(name string) (string, bool) {
+	v, ok := f[name]
+	if !ok {
+		return "", false
+	}
+	switch x := v.(type) {
+	case string:
+		return x, true
+	case []any:
+		if len(x) > 0 {
+			s, _ := x[len(x)-1].(string)
+			return s, true
+		}
+	}
+	return "", true
+}
+
+func (f formFields) all(name string) []string {
+	switch x := f[name].(type) {
+	case string:
+		return []string{x}
+	case []any:
+		out := []string{}
+		for _, v := range x {
+			if s, ok := v.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func decodeForm(r *http.Request, limit int64) (formFields, error) {
+	var f formFields
+	if err := httpx.DecodeJSON(r, limit, &f); err != nil {
+		return nil, err
+	}
+	if f == nil {
+		f = formFields{}
+	}
+	return f, nil
+}
+
+func issue(field, message string) error {
+	return apperr.Validation(apperr.Issue{Code: "custom", Path: []any{field}, Message: message})
+}
+
+func (h *handlers) actionError(w http.ResponseWriter, r *http.Request, err error) {
+	httpx.WriteActionError(w, r, err, actionFallback)
+}
+
+// internalWorkspaceEngagement mirrors the action preamble:
+// requireInternalOrganisationContext + getReportWorkspace (owner pool in TS;
+// tenant scope here, same rows for the active organisation).
+func (h *handlers) reportEngagement(w http.ResponseWriter, r *http.Request, reportID string) (authz.Actor, *Workspace, error) {
+	if err := zodUUID("reportId", reportID); err != nil {
+		return authz.Actor{}, nil, err
+	}
+	org, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		return authz.Actor{}, nil, err
+	}
+	var ws *Workspace
+	err = h.d.Auth.RunInOrganisation(r.Context(), org, func(ctx context.Context) error {
+		ws, err = h.svc.GetWorkspace(ctx, org.OrganisationID, reportID)
+		return err
+	})
+	return org, ws, err
+}
+
+// ---- actions --------------------------------------------------------------
+
+// POST /api/app/reports/create-report-template
+func (h *handlers) createTemplateAction(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	f, err := decodeForm(r, actionBodyLimit)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	name, _ := f.str("name")
+	name = strings.TrimSpace(name)
+	clientID, _ := f.str("clientId")
+	definition, _ := f.str("definition")
+	css, hasCSS := f.str("customCss")
+	switch {
+	case utf16Len(name) < 2:
+		err = issue("name", "Too small: expected string to have >=2 characters")
+	case utf16Len(name) > 200:
+		err = issue("name", "Too big: expected string to have <=200 characters")
+	case clientID != "" && !db.IsUUID(clientID):
+		err = issue("clientId", "Invalid UUID")
+	case len(definition) < 2:
+		err = issue("definition", "Too small: expected string to have >=2 characters")
+	case hasCSS && utf16Len(css) > 50_000:
+		err = issue("customCss", "Too big: expected string to have <=50000 characters")
+	}
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	var cssPtr *string
+	if hasCSS {
+		cssPtr = &css
+	}
+	var row *TemplateRow
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		row, err = h.svc.CreateTemplate(ctx, audit.MetaFrom(r), actorOf(actor), name, clientID, []byte(definition), cssPtr)
+		return err
+	})
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	writeOK(w, "/templates/"+row.ID, nil)
+}
+
+// POST /api/app/reports/templates/{id}/revise
+func (h *handlers) reviseTemplateAction(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if err := zodUUID("templateId", id); err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	f, err := decodeForm(r, actionBodyLimit)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	definition, _ := f.str("definition")
+	css, hasCSS := f.str("customCss")
+	if len(definition) < 2 {
+		h.actionError(w, r, issue("definition", "Too small: expected string to have >=2 characters"))
+		return
+	}
+	if hasCSS && utf16Len(css) > 50_000 {
+		h.actionError(w, r, issue("customCss", "Too big: expected string to have <=50000 characters"))
+		return
+	}
+	var cssPtr *string
+	if hasCSS {
+		cssPtr = &css
+	}
+	var row *TemplateRow
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		row, err = h.svc.ReviseTemplate(ctx, audit.MetaFrom(r), actorOf(actor), id, []byte(definition), cssPtr)
+		return err
+	})
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	writeOK(w, "/templates/"+row.ID, nil)
+}
+
+// POST /api/app/reports/create-report
+func (h *handlers) createReportAction(w http.ResponseWriter, r *http.Request) {
+	f, err := decodeForm(r, httpx.DefaultJSONBodyLimit)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	engagementID, _ := f.str("engagementId")
+	templateID, _ := f.str("templateId")
+	title, _ := f.str("title")
+	title = strings.TrimSpace(title)
+	kind, hasKind := f.str("kind")
+	switch {
+	case !db.IsUUID(engagementID):
+		err = issue("engagementId", "Invalid UUID")
+	case !db.IsUUID(templateID):
+		err = issue("templateId", "Invalid UUID")
+	case utf16Len(title) < 2:
+		err = issue("title", "Too small: expected string to have >=2 characters")
+	case utf16Len(title) > 240:
+		err = issue("title", "Too big: expected string to have <=240 characters")
+	case hasKind && !contains(Kinds, kind):
+		err = issue("kind", "Invalid option")
+	}
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		_, err := h.svc.CreateReport(ctx, audit.MetaFrom(r), actorOf(actor), engagementID, templateID, title, kind)
+		return err
+	})
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	writeOK(w, "", nil)
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// withReportPermission runs fn for a report-bound action after the
+// workspace lookup and requirePermission(permission, {engagementId}).
+func (h *handlers) withReportPermission(w http.ResponseWriter, r *http.Request, permission func(f formFields) (authz.Permission, error), limit int64,
+	fn func(ctx context.Context, actor authz.Actor, ws *Workspace, f formFields) (redirect string, data any, after func(context.Context), err error)) {
+	id := chi.URLParam(r, "id")
+	f := formFields{}
+	if r.ContentLength != 0 {
+		var err error
+		if f, err = decodeForm(r, limit); err != nil {
+			h.actionError(w, r, err)
+			return
+		}
+	}
+	p, err := permission(f)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	_, ws, err := h.reportEngagement(w, r, id)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, p, ws.Report.EngagementID)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	var redirect string
+	var data any
+	var after func(context.Context)
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		redirect, data, after, err = fn(ctx, actor, ws, f)
+		return err
+	})
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	if after != nil {
+		after(r.Context())
+	}
+	writeOK(w, redirect, data)
+}
+
+func fixed(p authz.Permission) func(formFields) (authz.Permission, error) {
+	return func(formFields) (authz.Permission, error) { return p, nil }
+}
+
+// POST /api/app/reports/reports/{id}/refresh-findings
+func (h *handlers) refreshFindingsAction(w http.ResponseWriter, r *http.Request) {
+	h.withReportPermission(w, r, fixed(authz.FindingCreate), httpx.DefaultJSONBodyLimit,
+		func(ctx context.Context, a authz.Actor, ws *Workspace, _ formFields) (string, any, func(context.Context), error) {
+			_, err := h.svc.RefreshFindings(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID)
+			return "", nil, nil, err
+		})
+}
+
+// POST /api/app/reports/reports/{id}/transition
+func (h *handlers) transitionAction(w http.ResponseWriter, r *http.Request) {
+	var toStatus string
+	var comment *string
+	permission := func(f formFields) (authz.Permission, error) {
+		toStatus, _ = f.str("toStatus")
+		if !IsStatus(toStatus) {
+			return "", issue("toStatus", "Invalid option")
+		}
+		if c, ok := f.str("comment"); ok {
+			c = strings.TrimSpace(c)
+			if utf16Len(c) > 4000 {
+				return "", issue("comment", "Too big: expected string to have <=4000 characters")
+			}
+			comment = &c
+		}
+		return TransitionPermission(toStatus), nil
+	}
+	h.withReportPermission(w, r, permission, httpx.DefaultJSONBodyLimit,
+		func(ctx context.Context, a authz.Actor, ws *Workspace, _ formFields) (string, any, func(context.Context), error) {
+			_, emit, err := h.svc.Transition(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, toStatus, comment)
+			return "", nil, emit, err
+		})
+}
+
+// POST /api/app/reports/reports/{id}/queue-generation
+func (h *handlers) queueGenerationAction(w http.ResponseWriter, r *http.Request) {
+	h.withReportPermission(w, r, fixed(authz.DataExport), httpx.DefaultJSONBodyLimit,
+		func(ctx context.Context, a authz.Actor, ws *Workspace, f formFields) (string, any, func(context.Context), error) {
+			formats := []string{}
+			for _, v := range f.all("formats") {
+				if IsFormat(v) {
+					formats = append(formats, v)
+				}
+			}
+			v, err := h.svc.QueueGeneration(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, formats)
+			if err != nil {
+				return "", nil, nil, err
+			}
+			id := v.ID
+			return "", nil, func(context.Context) { h.afterQueue(id) }, nil
+		})
+}
+
+// POST /api/app/reports/reports/{id}/create-revision
+func (h *handlers) createRevisionAction(w http.ResponseWriter, r *http.Request) {
+	h.withReportPermission(w, r, fixed(authz.ReportPublish), httpx.DefaultJSONBodyLimit,
+		func(ctx context.Context, a authz.Actor, ws *Workspace, _ formFields) (string, any, func(context.Context), error) {
+			_, err := h.svc.CreateRevision(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID)
+			return "", nil, nil, err
+		})
+}
+
+// POST /api/app/reports/reports/{id}/save-draft
+func (h *handlers) saveDraftAction(w http.ResponseWriter, r *http.Request) {
+	h.withReportPermission(w, r, fixed(authz.FindingCreate), actionBodyLimit,
+		func(ctx context.Context, a authz.Actor, ws *Workspace, f formFields) (string, any, func(context.Context), error) {
+			versionID, _ := f.str("versionId")
+			expected, _ := f.str("expectedRevision")
+			definition, hasDef := f.str("definition")
+			css, hasCSS := f.str("customCss")
+			switch {
+			case !db.IsUUID(versionID):
+				return "", nil, nil, issue("versionId", "Invalid UUID")
+			case utf16Len(expected) > 100:
+				return "", nil, nil, issue("expectedRevision", "Too big: expected string to have <=100 characters")
+			case !hasDef:
+				return "", nil, nil, issue("definition", "Invalid input: expected string, received undefined")
+			case hasCSS && utf16Len(css) > 50_000:
+				return "", nil, nil, issue("customCss", "Too big: expected string to have <=50000 characters")
+			}
+			var cssPtr *string
+			if hasCSS {
+				cssPtr = &css
+			}
+			_, err := h.svc.SaveDraft(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, versionID, expected, []byte(definition), cssPtr)
+			return "", nil, nil, err
+		})
+}
+
+// ---- page data -------------------------------------------------------------
+
+type optionRow struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type templateOption struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+}
+
+type listPage struct {
+	TimeZone    string           `json:"timeZone"`
+	Reports     []listReport     `json:"reports"`
+	Engagements []optionRow      `json:"engagements"`
+	Templates   []templateOption `json:"templates"`
+}
+
+type listReport struct {
+	ID             string  `json:"id"`
+	Title          string  `json:"title"`
+	Status         string  `json:"status"`
+	CurrentVersion int     `json:"currentVersion"`
+	UpdatedAt      db.Time `json:"updatedAt"`
+}
+
+// GET /api/app/reports/reports (ReportsPage)
+func (h *handlers) listPageData(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.d.Auth.OrganisationContext(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	out := listPage{TimeZone: actor.TimeZone, Reports: []listReport{}, Engagements: []optionRow{}, Templates: []templateOption{}}
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		var a db.Args
+		where := db.And("organisation_id = "+a.Add(actor.OrganisationID), authz.EngagementVisibility(actor, "reports.engagement_id", &a))
+		rows, err := q.Query(ctx, `select id::text, title, status::text, current_version, updated_at from reports where `+where+` order by updated_at desc limit 100`, a.Values()...)
+		if err != nil {
+			return err
+		}
+		if out.Reports, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (listReport, error) {
+			var x listReport
+			return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CurrentVersion, &x.UpdatedAt)
+		}); err != nil {
+			return err
+		}
+		var b db.Args
+		where = db.And("organisation_id = "+b.Add(actor.OrganisationID), "deleted_at is null", authz.EngagementVisibility(actor, "engagements.id", &b))
+		rows, err = q.Query(ctx, `select id::text, name from engagements where `+where+` order by created_at desc`, b.Values()...)
+		if err != nil {
+			return err
+		}
+		if out.Engagements, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (optionRow, error) {
+			var x optionRow
+			return x, row.Scan(&x.ID, &x.Name)
+		}); err != nil {
+			return err
+		}
+		rows, err = q.Query(ctx, `select id::text, name, version from report_templates where organisation_id = $1 and superseded_at is null order by version desc`, actor.OrganisationID)
+		if err != nil {
+			return err
+		}
+		out.Templates, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (templateOption, error) {
+			var x templateOption
+			return x, row.Scan(&x.ID, &x.Name, &x.Version)
+		})
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	out.Reports, out.Engagements, out.Templates = emptyList(out.Reports), emptyList(out.Engagements), emptyList(out.Templates)
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+type versionSummary struct {
+	ID           string            `json:"id"`
+	Version      int               `json:"version"`
+	Status       string            `json:"status"`
+	Immutable    bool              `json:"immutable"`
+	RenderStatus string            `json:"renderStatus"`
+	RenderError  *string           `json:"renderError"`
+	RenderedAt   *db.Time          `json:"renderedAt"`
+	Checksum     *string           `json:"checksum"`
+	ApprovedAt   *db.Time          `json:"approvedAt"`
+	CreatedAt    db.Time           `json:"createdAt"`
+	ExportKeys   map[string]string `json:"exportFormats"`
+}
+
+func summarise(v *VersionRow) versionSummary {
+	formats := map[string]string{}
+	for k := range v.ExportKeys {
+		formats[k] = "available" // never hand storage keys to the browser
+	}
+	return versionSummary{ID: v.ID, Version: v.Version, Status: v.Status, Immutable: v.Immutable, RenderStatus: v.RenderStatus,
+		RenderError: v.RenderError, RenderedAt: v.RenderedAt, Checksum: v.Checksum, ApprovedAt: v.ApprovedAt, CreatedAt: v.CreatedAt, ExportKeys: formats}
+}
+
+type reportPage struct {
+	TimeZone    string           `json:"timeZone"`
+	Report      *ReportRow       `json:"report"`
+	Current     versionSummary   `json:"current"`
+	Versions    []versionSummary `json:"versions"`
+	Transitions []TransitionRow  `json:"transitions"`
+	Diff        *VersionDiff     `json:"diff"`
+	Exam        *ReportExam      `json:"exam"`
+	ExamIssues  []string         `json:"examIssues"`
+	ExamStem    string           `json:"examStem"`
+	GuideURL    string           `json:"guideUrl"`
+	Formats     []string         `json:"formats"`
+	Statuses    []string         `json:"statuses"`
+}
+
+// GET /api/app/reports/reports/{id} (ReportPage)
+func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	actor, err := h.d.Auth.OrganisationContext(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if !db.IsUUID(id) {
+		httpx.WriteError(w, r, apperr.NotFound("Report is unavailable in the active organisation"))
+		return
+	}
+	var ws *Workspace
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		ws, err = h.svc.GetWorkspace(ctx, actor.OrganisationID, id)
+		if err != nil {
+			return err
+		}
+		_, err = h.d.Checker.AssertEngagementAccess(ctx, actor.UserID, actor.OrganisationID, ws.Report.EngagementID)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	model, err := parseModel(ws.Current.Content)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	out := reportPage{TimeZone: actor.TimeZone, Report: ws.Report, Current: summarise(ws.Current), Versions: []versionSummary{},
+		Transitions: ws.Transitions, Exam: model.Exam, ExamIssues: []string{}, ExamStem: "OSAI-OS-XXXXX-Exam-Report",
+		GuideURL: OSAIGuideURL, Formats: Formats, Statuses: Statuses}
+	for _, v := range ws.Versions {
+		out.Versions = append(out.Versions, summarise(v))
+		if v.Version == ws.Current.Version-1 {
+			if prev, err := parseModel(v.Content); err == nil {
+				d := DiffReportVersions(prev, model)
+				out.Diff = &d
+			}
+		}
+	}
+	if model.Exam != nil {
+		sections := []SectionDefinition{}
+		for _, s := range model.Sections {
+			d := s.Definition
+			d.Content = s.Content
+			sections = append(sections, d)
+		}
+		out.ExamIssues = OSAIReadiness(sections, model.Exam.OSID)
+		if stem, err := OSAIFileStem(model.Exam.OSID); err == nil {
+			out.ExamStem = stem
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+type editPage struct {
+	Report           *ReportRow          `json:"report"`
+	VersionID        string              `json:"versionId"`
+	ExpectedRevision string              `json:"expectedRevision"`
+	Editable         bool                `json:"editable"`
+	Definition       *TemplateDefinition `json:"definition"`
+	CustomCSS        string              `json:"customCss"`
+}
+
+// GET /api/app/reports/reports/{id}/edit (EditReportPage)
+func (h *handlers) editPageData(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !db.IsUUID(id) {
+		httpx.WriteError(w, r, apperr.NotFound("Report is unavailable in the active organisation"))
+		return
+	}
+	_, ws, err := h.reportEngagement(w, r, id)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if _, _, err := h.d.Auth.RequirePermission(w, r, authz.FindingCreate, ws.Report.EngagementID); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	model, err := parseModel(ws.Current.Content)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	layout := LayoutFromReport(model)
+	httpx.WriteJSON(w, http.StatusOK, editPage{
+		Report: ws.Report, VersionID: ws.Current.ID, ExpectedRevision: or(model.EditRevision, "initial"),
+		Editable:   !ws.Current.Immutable && (ws.Current.Status == "draft" || ws.Current.Status == "changes_requested"),
+		Definition: &layout, CustomCSS: deref(model.Theme.CustomCSS),
+	})
+}
+
+type templateCard struct {
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Version      int        `json:"version"`
+	ClientID     *string    `json:"clientId"`
+	SupersededAt *db.Time   `json:"supersededAt"`
+	Sections     []idAndTyp `json:"sections"`
+}
+
+type idAndTyp struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+}
+
+// GET /api/app/reports/templates (TemplatesPage)
+func (h *handlers) templatesPageData(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	cards := []templateCard{}
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+templateCols+` from report_templates where organisation_id = $1 order by created_at desc`, actor.OrganisationID)
+		if err != nil {
+			return err
+		}
+		list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*TemplateRow, error) { return scanTemplate(row) })
+		if err != nil {
+			return err
+		}
+		for _, t := range list {
+			c := templateCard{ID: t.ID, Name: t.Name, Version: t.Version, ClientID: t.ClientID, SupersededAt: t.SupersededAt, Sections: []idAndTyp{}}
+			var def struct {
+				Sections []idAndTyp `json:"sections"`
+			}
+			_ = json.Unmarshal(t.Definition, &def)
+			c.Sections = emptyList(def.Sections)
+			cards = append(cards, c)
+		}
+		return nil
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Templates []templateCard `json:"templates"`
+	}{cards})
+}
+
+type newTemplatePage struct {
+	Clients    []optionRow                   `json:"clients"`
+	Source     *TemplateRow                  `json:"source"`
+	Definition json.RawMessage               `json:"definition"`
+	Starters   map[string]TemplateDefinition `json:"starters"`
+}
+
+// GET /api/app/reports/templates/new?copy= (NewTemplatePage)
+func (h *handlers) newTemplatePageData(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	copyID := r.URL.Query().Get("copy")
+	out := newTemplatePage{Clients: []optionRow{}, Starters: Starters()}
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select id::text, name from clients where organisation_id = $1 and deleted_at is null order by name`, actor.OrganisationID)
+		if err != nil {
+			return err
+		}
+		if out.Clients, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (optionRow, error) {
+			var x optionRow
+			return x, row.Scan(&x.ID, &x.Name)
+		}); err != nil {
+			return err
+		}
+		if copyID == "" {
+			return nil
+		}
+		if !db.IsUUID(copyID) {
+			return apperr.NotFound("")
+		}
+		t, err := scanTemplate(h.d.DB.Q(ctx).QueryRow(ctx, `select `+templateCols+` from report_templates where id = $1 and organisation_id = $2 limit 1`, copyID, actor.OrganisationID))
+		if db.IsNoRows(err) {
+			return apperr.NotFound("")
+		}
+		out.Source = t
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	out.Clients = emptyList(out.Clients)
+	if out.Source != nil {
+		out.Definition = out.Source.Definition
+	} else {
+		out.Definition, _ = json.Marshal(ProfessionalPentestTemplate())
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+// GET /api/app/reports/templates/{id} (TemplatePage)
+func (h *handlers) templatePageData(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if !db.IsUUID(id) {
+		httpx.WriteError(w, r, apperr.NotFound(""))
+		return
+	}
+	var t *TemplateRow
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		t, err = scanTemplate(h.d.DB.Q(ctx).QueryRow(ctx, `select `+templateCols+` from report_templates where id = $1 and organisation_id = $2 limit 1`, id, actor.OrganisationID))
+		if db.IsNoRows(err) {
+			return apperr.NotFound("")
+		}
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Template *TemplateRow `json:"template"`
+	}{t})
+}
+
+type engagementReport struct {
+	ID        string  `json:"id"`
+	Title     string  `json:"title"`
+	Status    string  `json:"status"`
+	CreatedAt db.Time `json:"createdAt"`
+	UpdatedAt db.Time `json:"updatedAt"`
+}
+
+// GET /api/app/reports/engagements/{id}/reports (EngagementReportsSection)
+func (h *handlers) engagementReportsData(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if !db.IsUUID(id) {
+		httpx.WriteError(w, r, apperr.EngagementAccess())
+		return
+	}
+	out := []engagementReport{}
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
+			return err
+		}
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select id::text, title, status::text, created_at, updated_at from reports
+where organisation_id = $1 and engagement_id = $2 order by updated_at desc`, actor.OrganisationID, id)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (engagementReport, error) {
+			var x engagementReport
+			return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CreatedAt, &x.UpdatedAt)
+		})
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Reports []engagementReport `json:"reports"`
+	}{emptyList(out)})
+}

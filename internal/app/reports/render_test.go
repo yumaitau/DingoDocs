@@ -45,9 +45,9 @@ func fixtureModel() *DocumentModel {
 			Remediation:      ptr("Scope every lookup to the active account."),
 			CVSSScore:        ptr("8.7"), CVSSVector: ptr("CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H"),
 		}},
-		Scope:    []ScopeRow{{"Customer portal", "portal.northstar.test", "in_scope"}},
-		Assets:   []AssetRow{{"Portal", "application", "portal.northstar.test", ptr("high")}},
-		Evidence: []EvidenceRow{{"proof.png", "image/png", "restricted", strings.Repeat("a", 64)}},
+		Scope:          []ScopeRow{{"Customer portal", "portal.northstar.test", "in_scope"}},
+		Assets:         []AssetRow{{"Portal", "application", "portal.northstar.test", ptr("high")}},
+		Evidence:       []EvidenceRow{{"proof.png", "image/png", "restricted", strings.Repeat("a", 64)}},
 		SeverityCounts: Counts{{"critical", 0}, {"high", 1}, {"medium", 0}, {"low", 0}, {"informational", 0}},
 		Signatures:     []Signature{{"Prepared by", "Lead consultant"}, {"Approved by", "Quality assurance"}},
 	}

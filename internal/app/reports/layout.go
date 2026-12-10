@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
 )
 
@@ -96,14 +97,11 @@ func decodeDataURI(uri string) []byte {
 	return b
 }
 
-// ValidationError is a zod-style failure raised while validating a layout.
-// Its message is shown in the editor (the server action surfaced it).
-type ValidationError struct{ Message string }
-
-func (e *ValidationError) Error() string { return e.Message }
-
+// invalid is a layout validation failure. Like the TS ZodError/Error thrown
+// by validateReportTemplate inside a server action, its message is shown
+// in the editor (userFacingError), so it is a domain error.
 func invalid(format string, a ...any) error {
-	return &ValidationError{Message: fmt.Sprintf(format, a...)}
+	return apperr.Domain(fmt.Sprintf(format, a...))
 }
 
 // ParseReportSections mirrors parseReportSections (zod sectionSchema).
