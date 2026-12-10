@@ -8,3 +8,5 @@ playwright-report
 storage/data
 .env*
 !.env.example
+web/node_modules
+web/dist

@@ -1,5 +1,6 @@
 packages:
   - .
+  - web
 
 # Allow the Oct 14, 2026 security fixes through Dependabot's release-age gate.
 # Keep exceptions version-specific so future releases still observe the delay.

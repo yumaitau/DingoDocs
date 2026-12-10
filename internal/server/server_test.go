@@ -1,0 +1,220 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/config"
+	"dingodocs/internal/db"
+)
+
+func testDeps(t *testing.T, env map[string]string) *app.Deps {
+	t.Helper()
+	cfg, err := config.FromEnv(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var database *db.DB
+	if url := os.Getenv("TEST_DATABASE_URL"); url != "" {
+		pool, err := pgxpool.New(context.Background(), url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		database = db.New(pool)
+	}
+	return NewDeps(context.Background(), cfg, database)
+}
+
+func newHandler(t *testing.T, deps *app.Deps, domains []Domain) http.Handler {
+	t.Helper()
+	h, err := New(deps, domains)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestHealthAndSecurityHeaders(t *testing.T) {
+	h := newHandler(t, testDeps(t, nil), Domains)
+	req := httptest.NewRequest("GET", "/api/health", nil)
+	req.Header.Set("X-Request-Id", "req-123")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	var body map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if body["status"] != "ok" || body["service"] != "dingodocs" || !strings.HasSuffix(body["timestamp"], "Z") {
+		t.Fatal(body)
+	}
+	for k, want := range map[string]string{
+		"X-Request-Id":              "req-123",
+		"X-Content-Type-Options":    "nosniff",
+		"X-Frame-Options":           "DENY",
+		"Referrer-Policy":           "strict-origin-when-cross-origin",
+		"Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
+	} {
+		if got := rec.Header().Get(k); got != want {
+			t.Fatalf("%s = %q", k, got)
+		}
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe-eval") {
+		t.Fatal(csp)
+	}
+}
+
+func TestPreviewCSPOverrides(t *testing.T) {
+	h := newHandler(t, testDeps(t, nil), Domains)
+	for path, want := range map[string]string{
+		"/api/v1/evidence/abc/preview":    "default-src 'none'; img-src 'self' data:; media-src 'self'",
+		"/api/portal/reports/abc/preview": "sandbox",
+		"/api/v1/reports/abc/preview":     "sandbox",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if !strings.Contains(rec.Header().Get("Content-Security-Policy"), want) {
+			t.Fatalf("%s: %s", path, rec.Header().Get("Content-Security-Policy"))
+		}
+	}
+}
+
+func TestUnknownAPIIsJSON404(t *testing.T) {
+	h := newHandler(t, testDeps(t, nil), Domains)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/nope", nil))
+	if rec.Code != 404 || !strings.Contains(rec.Body.String(), `"code":"not_found"`) || !strings.Contains(rec.Body.String(), `"requestId"`) {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+}
+
+func TestSPARedirectsProtectedPathsLikeProxy(t *testing.T) {
+	h := newHandler(t, testDeps(t, nil), Domains)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/account/preferences", nil))
+	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "/sign-in?next=%2Faccount%2Fpreferences" {
+		t.Fatal(rec.Code, rec.Header().Get("Location"))
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/engagements?status=active", nil))
+	if rec.Header().Get("Location") != "/sign-in?next=%2Fengagements%3Fstatus%3Dactive" {
+		t.Fatal(rec.Header().Get("Location"))
+	}
+	for _, p := range []string{"/", "/sign-in", "/sign-up", "/invite/abc", "/reset-password"} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("%s => %d", p, rec.Code)
+		}
+	}
+	req := httptest.NewRequest("GET", "/dashboard", nil)
+	req.Header.Set("Cookie", "__Secure-better-auth.session_token=x.y")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatal("cookie present => SPA shell", rec.Code)
+	}
+}
+
+func TestOwnershipEnforced(t *testing.T) {
+	bad := []Domain{{"portal", func(r app.Router, d *app.Deps) error {
+		r.Root.Get("/api/v1/findings", func(http.ResponseWriter, *http.Request) {})
+		return nil
+	}}}
+	if _, err := New(testDeps(t, nil), bad); err == nil || !strings.Contains(err.Error(), "owned by findings") {
+		t.Fatalf("expected ownership error, got %v", err)
+	}
+	wrongApp := []Domain{{"platform", func(r app.Router, d *app.Deps) error {
+		r.App.Get("/api/search", func(http.ResponseWriter, *http.Request) {})
+		return nil
+	}}}
+	if _, err := New(testDeps(t, nil), wrongApp); err == nil {
+		t.Fatal("App router must only carry /api/app/*")
+	}
+	ok := []Domain{{"engagements", func(r app.Router, d *app.Deps) error {
+		r.Root.Get("/api/v1/engagements/{id}/notes", func(http.ResponseWriter, *http.Request) {})
+		r.App.Post("/api/app/engagements/clients", func(http.ResponseWriter, *http.Request) {})
+		return nil
+	}}}
+	if _, err := New(testDeps(t, nil), ok); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"/api/auth/sign-in/email":               "authcore",
+		"/api/auth/sso/saml/{orgSlug}/acs":      "authfederation",
+		"/api/v1/engagements/{id}/evidence":     "findings",
+		"/api/v1/engagements/{id}/imports":      "importsexchange",
+		"/api/v1/reports/{id}/exports/{format}": "reports",
+		"/api/scim/v2/Users/{id}":               "authfederation",
+		"/api/app/session":                      "authcore",
+	}
+	for p, want := range cases {
+		if got := OwnerOf(p); got != want {
+			t.Fatalf("%s owned by %s, want %s", p, got, want)
+		}
+	}
+}
+
+func TestSameOriginGuardOnAppRoutes(t *testing.T) {
+	domains := []Domain{{"platform", func(r app.Router, d *app.Deps) error {
+		r.App.Post("/api/app/platform/ping", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+		return nil
+	}}}
+	h := newHandler(t, testDeps(t, map[string]string{"BETTER_AUTH_URL": "http://localhost:3000"}), domains)
+	post := func(origin, action string) int {
+		req := httptest.NewRequest("POST", "http://localhost:3000/api/app/platform/ping", nil)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if action != "" {
+			req.Header.Set("X-DingoDocs-Action", action)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if post("http://localhost:3000", "1") != 204 {
+		t.Fatal("same origin + header allowed")
+	}
+	if post("https://evil.example", "1") != 403 {
+		t.Fatal("foreign origin refused")
+	}
+	if post("http://localhost:3000", "") != 403 {
+		t.Fatal("missing action header refused")
+	}
+}
+
+func TestReadyAgainstDatabase(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	dir := t.TempDir()
+	h := newHandler(t, testDeps(t, map[string]string{"LOCAL_STORAGE_ROOT": dir}), Domains)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/ready", nil))
+	if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Status, Database, Storage string
+		Jobs                      map[string]int
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if body.Status != "ready" || body.Database != "ok" || body.Storage != "ok" {
+		t.Fatal(rec.Body.String())
+	}
+	for _, k := range []string{"queued", "running", "retrying", "deadLetter"} {
+		if _, ok := body.Jobs[k]; !ok {
+			t.Fatal("missing jobs." + k)
+		}
+	}
+}

@@ -1,0 +1,88 @@
+{
+  "secret": "fixture-secret-0123456789abcdefghijklmnopqrstuvwxyz",
+  "passwords": [
+    {
+      "password": "correct horse battery staple",
+      "hash": "78723b17a4a83ce7465867d5b52a6019:baf580fe50687f1d1855060e5f9083aa8e88a150bd8667e8f4e3c75cb57a282d6709328f9a2e336eeb86228fe2c4ace1d48e1d301c03ffb7d9e431ebef07c9ca",
+      "verifies": true
+    },
+    {
+      "password": "Pässwörd-ｆｕｌｌ-width-14+",
+      "hash": "c6169f94880845d85976c13976067323:851869e8c5c9731cf6d9f8c0bc7873d8567a08ee9bc5cce641d2847052f32ffa14770b14f267d8f838a791ada6e2542cb091d31f347e5e6b84996d03f53f0c04",
+      "verifies": true
+    },
+    {
+      "password": "DingoDocs-Demo-2026!",
+      "hash": "abeb45aca6bc280f9414136c4cb093c5:1652a7a2a2c7e2095a744018cd3bf19c5c39f75da3c72759429dde2f7436990c223d51193ef4d8ac5b7af3fbb4eb31594b0a2a868a1f169e706c713cc1bd1385",
+      "verifies": true
+    }
+  ],
+  "cookies": [
+    {
+      "baseURL": "http://localhost:3000",
+      "cookieName": "better-auth.session_token",
+      "dontRememberName": "better-auth.dont_remember",
+      "sessionDataName": "better-auth.session_data",
+      "token": "Q2xhVd7Nn3k8fYp4b1sJm0uRtEo9WcZi",
+      "setCookie": "better-auth.session_token=Q2xhVd7Nn3k8fYp4b1sJm0uRtEo9WcZi.9kNL0yB3pdpagyDO51vljz7ldiL9P18e2IeC1x%2Fh%2BV4%3D; Max-Age=28800; Path=/; HttpOnly; SameSite=Lax",
+      "cookieValue": "Q2xhVd7Nn3k8fYp4b1sJm0uRtEo9WcZi.9kNL0yB3pdpagyDO51vljz7ldiL9P18e2IeC1x%2Fh%2BV4%3D",
+      "decodedValue": "Q2xhVd7Nn3k8fYp4b1sJm0uRtEo9WcZi.9kNL0yB3pdpagyDO51vljz7ldiL9P18e2IeC1x/h+V4=",
+      "getSessionCookie": "Q2xhVd7Nn3k8fYp4b1sJm0uRtEo9WcZi.9kNL0yB3pdpagyDO51vljz7ldiL9P18e2IeC1x/h+V4="
+    },
+    {
+      "baseURL": "http://localhost:3000",
+      "cookieName": "better-auth.session_token",
+      "dontRememberName": "better-auth.dont_remember",
+      "sessionDataName": "better-auth.session_data",
+      "token": "XivLIuAJsdlTA0ROSu2w3YxnGONXUEY4",
+      "setCookie": "better-auth.session_token=XivLIuAJsdlTA0ROSu2w3YxnGONXUEY4.eGa6QsfaZP1uxF278o6O%2FsHBRoEykAvg7o3hEF3Wa8g%3D; Max-Age=28800; Path=/; HttpOnly; SameSite=Lax",
+      "cookieValue": "XivLIuAJsdlTA0ROSu2w3YxnGONXUEY4.eGa6QsfaZP1uxF278o6O%2FsHBRoEykAvg7o3hEF3Wa8g%3D",
+      "decodedValue": "XivLIuAJsdlTA0ROSu2w3YxnGONXUEY4.eGa6QsfaZP1uxF278o6O/sHBRoEykAvg7o3hEF3Wa8g=",
+      "getSessionCookie": "XivLIuAJsdlTA0ROSu2w3YxnGONXUEY4.eGa6QsfaZP1uxF278o6O/sHBRoEykAvg7o3hEF3Wa8g="
+    },
+    {
+      "baseURL": "http://localhost:3000",
+      "cookieName": "better-auth.session_token",
+      "dontRememberName": "better-auth.dont_remember",
+      "sessionDataName": "better-auth.session_data",
+      "token": "a",
+      "setCookie": "better-auth.session_token=a.f%2BdfwFQNSMjqeJQra8RthDOngCCdTz%2BrsOXG%2B%2BHdPnM%3D; Max-Age=28800; Path=/; HttpOnly; SameSite=Lax",
+      "cookieValue": "a.f%2BdfwFQNSMjqeJQra8RthDOngCCdTz%2BrsOXG%2B%2BHdPnM%3D",
+      "decodedValue": "a.f+dfwFQNSMjqeJQra8RthDOngCCdTz+rsOXG++HdPnM=",
+      "getSessionCookie": "a.f+dfwFQNSMjqeJQra8RthDOngCCdTz+rsOXG++HdPnM="
+    },
+    {
+      "baseURL": "https://dingodocs.example.com",
+      "cookieName": "__Secure-better-auth.session_token",
+      "dontRememberName": "__Secure-better-auth.dont_remember",
+      "sessionDataName": "__Secure-better-auth.session_data",
+      "token": "Q2xhVd7Nn3k8fYp4b1sJm0uRtEo9WcZi",
+      "setCookie": "__Secure-better-auth.session_token=Q2xhVd7Nn3k8fYp4b1sJm0uRtEo9WcZi.9kNL0yB3pdpagyDO51vljz7ldiL9P18e2IeC1x%2Fh%2BV4%3D; Max-Age=28800; Path=/; HttpOnly; Secure; SameSite=Lax",
+      "cookieValue": "Q2xhVd7Nn3k8fYp4b1sJm0uRtEo9WcZi.9kNL0yB3pdpagyDO51vljz7ldiL9P18e2IeC1x%2Fh%2BV4%3D",
+      "decodedValue": "Q2xhVd7Nn3k8fYp4b1sJm0uRtEo9WcZi.9kNL0yB3pdpagyDO51vljz7ldiL9P18e2IeC1x/h+V4=",
+      "getSessionCookie": "Q2xhVd7Nn3k8fYp4b1sJm0uRtEo9WcZi.9kNL0yB3pdpagyDO51vljz7ldiL9P18e2IeC1x/h+V4="
+    },
+    {
+      "baseURL": "https://dingodocs.example.com",
+      "cookieName": "__Secure-better-auth.session_token",
+      "dontRememberName": "__Secure-better-auth.dont_remember",
+      "sessionDataName": "__Secure-better-auth.session_data",
+      "token": "XivLIuAJsdlTA0ROSu2w3YxnGONXUEY4",
+      "setCookie": "__Secure-better-auth.session_token=XivLIuAJsdlTA0ROSu2w3YxnGONXUEY4.eGa6QsfaZP1uxF278o6O%2FsHBRoEykAvg7o3hEF3Wa8g%3D; Max-Age=28800; Path=/; HttpOnly; Secure; SameSite=Lax",
+      "cookieValue": "XivLIuAJsdlTA0ROSu2w3YxnGONXUEY4.eGa6QsfaZP1uxF278o6O%2FsHBRoEykAvg7o3hEF3Wa8g%3D",
+      "decodedValue": "XivLIuAJsdlTA0ROSu2w3YxnGONXUEY4.eGa6QsfaZP1uxF278o6O/sHBRoEykAvg7o3hEF3Wa8g=",
+      "getSessionCookie": "XivLIuAJsdlTA0ROSu2w3YxnGONXUEY4.eGa6QsfaZP1uxF278o6O/sHBRoEykAvg7o3hEF3Wa8g="
+    },
+    {
+      "baseURL": "https://dingodocs.example.com",
+      "cookieName": "__Secure-better-auth.session_token",
+      "dontRememberName": "__Secure-better-auth.dont_remember",
+      "sessionDataName": "__Secure-better-auth.session_data",
+      "token": "a",
+      "setCookie": "__Secure-better-auth.session_token=a.f%2BdfwFQNSMjqeJQra8RthDOngCCdTz%2BrsOXG%2B%2BHdPnM%3D; Max-Age=28800; Path=/; HttpOnly; Secure; SameSite=Lax",
+      "cookieValue": "a.f%2BdfwFQNSMjqeJQra8RthDOngCCdTz%2BrsOXG%2B%2BHdPnM%3D",
+      "decodedValue": "a.f+dfwFQNSMjqeJQra8RthDOngCCdTz+rsOXG++HdPnM=",
+      "getSessionCookie": "a.f+dfwFQNSMjqeJQra8RthDOngCCdTz+rsOXG++HdPnM="
+    }
+  ]
+}

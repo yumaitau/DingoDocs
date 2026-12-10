@@ -1,0 +1,157 @@
+// Command dingodocs is the single binary: HTTP server, migrations and CLI.
+//
+//	dingodocs serve            # HTTP server (PORT, HOSTNAME); DINGODOCS_MIGRATE_ON_SERVE=true migrates first
+//	dingodocs migrate          # apply embedded migrations (drizzle-compatible)
+//	dingodocs migrate status   # list pending migrations
+//	dingodocs <tooling cmd>    # export-findings | import-findings | export-templates | gate | seed | mcp
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"dingodocs/internal/app/integrationsops"
+	"dingodocs/internal/app/tooling"
+	"dingodocs/internal/config"
+	"dingodocs/internal/db"
+	"dingodocs/internal/db/migrate"
+	"dingodocs/internal/db/migrations"
+	"dingodocs/internal/logx"
+	"dingodocs/internal/server"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func usage() error {
+	names := "serve, migrate"
+	for _, c := range tooling.Commands() {
+		names += ", " + c.Name
+	}
+	return fmt.Errorf("usage: dingodocs <command> [args]\ncommands: %s", names)
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return usage()
+	}
+	switch args[0] {
+	case "serve":
+		return serve(ctx)
+	case "migrate":
+		return runMigrate(ctx, args[1:])
+	case "-h", "--help", "help":
+		return usage()
+	}
+	for _, c := range tooling.Commands() {
+		if c.Name == args[0] {
+			return c.Run(ctx, args[1:])
+		}
+	}
+	return usage()
+}
+
+func runMigrate(ctx context.Context, args []string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.DatabaseURL == "" {
+		return errors.New("DATABASE_URL is not set")
+	}
+	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	if len(args) > 0 && args[0] == "status" {
+		pending, err := migrate.Pending(ctx, database.Pool, migrations.FS)
+		if err != nil {
+			return err
+		}
+		if len(pending) == 0 {
+			fmt.Println("Database is up to date")
+		}
+		for _, tag := range pending {
+			fmt.Println("pending", tag)
+		}
+		return nil
+	}
+	result, err := migrate.Run(ctx, database.Pool, migrations.FS)
+	if err != nil {
+		return err
+	}
+	// Same final line as scripts/run-migrations.ts.
+	logx.Info("db.migrations.applied", map[string]any{"applied": len(result.Applied)})
+	fmt.Println("Database migrations applied")
+	return nil
+}
+
+func serve(ctx context.Context) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if err := cfg.ValidateForServe(); err != nil {
+		return err
+	}
+	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	if cfg.MigrateOnServe {
+		if _, err := migrate.Run(ctx, database.Pool, migrations.FS); err != nil {
+			return fmt.Errorf("migrate on serve: %w", err)
+		}
+	}
+	deps := server.NewDeps(ctx, cfg, database)
+	if err := server.Provide(deps); err != nil {
+		return err
+	}
+	handler, err := server.New(deps, server.Domains)
+	if err != nil {
+		return err
+	}
+	addr := net.JoinHostPort(cfg.Host, cfg.Port)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	logx.Info("server.listening", map[string]any{"address": addr})
+	if err := integrationsops.Start(ctx, deps); err != nil {
+		return err
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Serve(listener) }()
+	select {
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdown)
+	}
+}

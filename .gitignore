@@ -15,3 +15,10 @@ test-results
 storage/data
 *.tsbuildinfo
 .DS_Store
+
+# Go rewrite: built SPA (scripts/build-web.sh copies web/dist here). Only
+# .gitkeep is tracked.
+/internal/webui/static/*
+!/internal/webui/static/.gitkeep
+/web/dist
+/bin

@@ -1,0 +1,141 @@
+/**
+ * The single fetch wrapper for the SPA. Every request goes to the same
+ * origin with cookies. Mutations carry `X-DingoDocs-Action: 1` (the Go
+ * SameOrigin middleware requires it on /api/app/* and /api/auth/* writes),
+ * and errors are surfaced as ApiError with the server's envelope:
+ *   {"error":{"code","message","details?"},"requestId"}
+ * Better Auth endpoints (/api/auth/*) return {"code","message"} or
+ * {"message"} bodies instead; ApiError normalises both.
+ */
+
+export const ACTION_HEADER = "X-DingoDocs-Action";
+
+export type ApiErrorBody = {
+  error?: { code?: string; message?: string; details?: unknown };
+  code?: string;
+  message?: string;
+  requestId?: string;
+};
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: unknown;
+  readonly requestId?: string;
+  readonly retryAfter?: number;
+
+  constructor(status: number, body: ApiErrorBody | null, retryAfter?: number) {
+    const message =
+      body?.error?.message ?? body?.message ?? `Request failed (${status})`;
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = body?.error?.code ?? body?.code ?? "http_error";
+    this.details = body?.error?.details;
+    this.requestId = body?.requestId;
+    this.retryAfter = retryAfter;
+  }
+}
+
+type Json = Record<string, unknown> | unknown[];
+
+export type RequestOptions = Omit<RequestInit, "body"> & {
+  /** JSON body (serialised) or FormData (sent as multipart). */
+  body?: Json | FormData;
+  /** Query string parameters; undefined/null/"" values are dropped. */
+  query?: Record<string, string | number | boolean | null | undefined>;
+};
+
+const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
+
+export function buildUrl(path: string, query?: RequestOptions["query"]) {
+  if (!query) return path;
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query))
+    if (value !== undefined && value !== null && value !== "")
+      params.set(key, String(value));
+  const qs = params.toString();
+  return qs ? `${path}${path.includes("?") ? "&" : "?"}${qs}` : path;
+}
+
+export async function apiFetch(path: string, options: RequestOptions = {}) {
+  const { body, query, headers, ...rest } = options;
+  const method = (rest.method ?? (body ? "POST" : "GET")).toUpperCase();
+  const finalHeaders = new Headers(headers);
+  finalHeaders.set("Accept", "application/json");
+  if (!SAFE.has(method)) finalHeaders.set(ACTION_HEADER, "1");
+  let payload: BodyInit | undefined;
+  if (body instanceof FormData) payload = body;
+  else if (body !== undefined) {
+    finalHeaders.set("Content-Type", "application/json");
+    payload = JSON.stringify(body);
+  }
+  const response = await fetch(buildUrl(path, query), {
+    ...rest,
+    method,
+    headers: finalHeaders,
+    body: payload,
+    credentials: "same-origin",
+  });
+  if (!response.ok) {
+    let parsed: ApiErrorBody | null = null;
+    try {
+      parsed = (await response.json()) as ApiErrorBody;
+    } catch {
+      parsed = null;
+    }
+    const retry = Number(response.headers.get("retry-after"));
+    throw new ApiError(
+      response.status,
+      parsed,
+      Number.isFinite(retry) && retry > 0 ? retry : undefined,
+    );
+  }
+  return response;
+}
+
+/** JSON request helper; resolves to the parsed body (null for 204). */
+export async function api<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  const response = await apiFetch(path, options);
+  if (response.status === 204) return null as T;
+  const text = await response.text();
+  return (text ? JSON.parse(text) : null) as T;
+}
+
+/**
+ * Server-action replacement: POST a JSON/FormData payload to
+ * /api/app/<domain>/<action>. The response contract is
+ *   { ok: true, redirect?: string, data?: T }
+ * and the caller navigates to `redirect` when present (what `redirect()`
+ * did inside a server action).
+ */
+export type ActionResult<T = unknown> = {
+  ok: true;
+  redirect?: string;
+  data?: T;
+};
+
+export function action<T = unknown>(
+  path: string,
+  body?: Json | FormData,
+): Promise<ActionResult<T>> {
+  return api<ActionResult<T>>(path, { method: "POST", body: body ?? {} });
+}
+
+/** FormData -> plain object (Object.fromEntries(formData) in the TS actions). */
+export function formObject(form: HTMLFormElement | FormData) {
+  const data = form instanceof FormData ? form : new FormData(form);
+  const out: Record<string, FormDataEntryValue | FormDataEntryValue[]> = {};
+  for (const [key, value] of data.entries()) {
+    const existing = out[key];
+    if (existing === undefined) out[key] = value;
+    else
+      out[key] = Array.isArray(existing)
+        ? [...existing, value]
+        : [existing, value];
+  }
+  return out;
+}

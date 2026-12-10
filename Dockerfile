@@ -16,6 +16,8 @@ RUN apk upgrade --no-cache \
 FROM base AS deps
 WORKDIR /app
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml ./
+# pnpm workspace member (Go rewrite SPA); needed for --frozen-lockfile.
+COPY web/package.json ./web/package.json
 COPY patches ./patches
 RUN pnpm install --frozen-lockfile
 

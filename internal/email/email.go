@@ -1,0 +1,40 @@
+// Package email defines the outbound email contract (ports
+// src/lib/email/send.ts). integrations-ops implements smtp/ses/preview/none
+// selection from EMAIL_PROVIDER, SMTP_*, SES_REGION, EMAIL_FROM exactly like
+// sendAuthenticationEmail; auth-core calls SendAuthentication.
+package email
+
+import "context"
+
+// Purpose mirrors the AuthenticationEmail purpose union.
+type Purpose string
+
+const (
+	PurposeSignIn        Purpose = "sign-in"
+	PurposeVerifyEmail   Purpose = "verify-email"
+	PurposeResetPassword Purpose = "reset-password"
+	PurposeInvitation    Purpose = "invitation"
+)
+
+// Subjects mirrors the subject table in sendAuthenticationEmail.
+var Subjects = map[Purpose]string{
+	PurposeSignIn:        "Your DingoDocs sign-in link",
+	PurposeVerifyEmail:   "Verify your DingoDocs email",
+	PurposeResetPassword: "Reset your DingoDocs password",
+	PurposeInvitation:    "You have been invited to DingoDocs",
+}
+
+// Message is a plain-text email.
+type Message struct {
+	From, To, Subject, Text string
+}
+
+// Sender delivers authentication email.
+type Sender interface {
+	SendAuthentication(ctx context.Context, to, url string, purpose Purpose) error
+}
+
+// Noop drops mail (until integrations-ops wires the real sender).
+type Noop struct{}
+
+func (Noop) SendAuthentication(context.Context, string, string, Purpose) error { return nil }
