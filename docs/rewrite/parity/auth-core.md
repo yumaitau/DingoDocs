@@ -605,4 +605,156 @@ checklist progress and notes BELOW it.
 
 ## Notes and progress
 
-_Domain agent: record decisions, deviations and verification here._
+Branch `rewrite/auth-core`. Legend: `[x]` implemented **and** exercised by
+a test or a recorded run; `[~]` implemented but not exercised; `[ ]` not
+done. Evidence: **U** Go unit test, **I** Go DB integration test
+(`internal/app/authcore/integration_test.go`, full HTTP stack through
+`server.New`, against `dingodocs_authcore_e2e`), **W** web vitest, **E**
+Playwright spec against the Go binary (TS-seeded DB), **M** manual curl.
+
+The generated skeleton above repeats its sections three times (a generator
+bug in `tools/rewrite/ownership.py`, foundation-owned). This section is the
+source of truth for auth-core progress; the checkboxes above are not ticked.
+
+### Architecture (as built)
+
+- `internal/app/authcore/engine.go`: Better Auth router equivalent. Rate
+  limit (memory store, key `ip|path`, getIP semantics) → route match (bare
+  404 like better-call, trailing-slash parity) → body parsing (media-type
+  allow-list, 415 `UNSUPPORTED_MEDIA_TYPE`, "Invalid JSON in request body")
+  → `originCheckMiddleware` (cookie-gated origin check + callbackURL /
+  redirectTo / errorCallbackURL / newUserCallbackURL) → revoked-session
+  before-hook → endpoint. Errors are `{"message","code"}` with better-auth
+  statuses; redirects are 302 with no body.
+- `route.ts` wrapper (`servePost`): sign-in identifier extraction
+  (JSON/urlencoded/multipart; 400 "Send the sign-in email as JSON or form
+  data."), 5-failure/15-minute lockout (429 `retry-after: 900`),
+  `login_attempts` rows (successes and 400/401 only), audit
+  `authentication.succeeded|failed|rejected|locked_out` and
+  `authentication.mfa.<last segment>` (session user resolved before the
+  request rotates it), `X-Retry-After` → `Retry-After`.
+- Session create/delete hooks: second-factor guard (302 to
+  `<origin>/sign-in?error=two_factor_required`), admin-plugin ban check,
+  `authentication.session.created|ended` audit per active membership. Every
+  delete path (sign-out, revoke*, reset, change-password, 2FA rotation,
+  admin ban/remove) emits `session.ended`.
+- Hashes, cookies and session lookup use foundation `internal/auth/session`,
+  so absolute expiry and the inactive-user rule also apply to
+  `/api/auth/get-session`.
+- Verification values use `storeIdentifier: "hashed"`
+  (base64url(SHA-256(identifier))) with the plain fallback, so rows written
+  by the Node app stay readable.
+- TOTP secrets and backup codes: `symmetricEncrypt` (XChaCha20-Poly1305, key
+  SHA-256(secret), hex nonce‖ct), verified both ways against real
+  better-auth 1.7.25 (`testdata/fixtures.json` from
+  `testdata/gen-fixtures.mjs`; `TestSymmetricEncryptRoundTripAndJS` shells
+  out to node to decrypt a Go ciphertext; set `AUTHCORE_NODE_ROOT` when
+  running from a worktree without node_modules). HOTP codes, otpauth URI
+  and trust-device HMAC also match the JS fixtures.
+- Passkeys: options JSON shaped like @simplewebauthn/server 13; challenge
+  stored as a verification value (`type: registration|authentication`)
+  behind the signed `better-auth-passkey` cookie (300s); attestation and
+  assertion verified with go-webauthn v0.18.2 `protocol`. Stored as
+  credential_id = base64url, public_key = base64(COSE), aaguid UUID,
+  counter (regression check).
+- HIBP wraps hashing on `/sign-up/email`, `/change-password`,
+  `/reset-password`, `/admin/create-user`, `/admin/set-user-password` with
+  the custom message. The Go client also trusts `NODE_EXTRA_CA_CERTS` (what
+  Node did). Without it, the TLS-intercepting egress proxy on this host made
+  every password change fail with 500. Verification is never disabled.
+- Port: `d.Services.SetAccountSecurity(*AccountSecurity)`. The extended
+  interface `authcore.AccountSecurityPort` (type-assert) exposes all of
+  account-security.ts for platform/portal: ListUserDevices,
+  RevokeOwnSession, RevokeOrganisationUserSessionsCount,
+  ListOrganisationUsers, Create/List/Accept/RevokeSecureInvitation and
+  UpdateOrganisationMemberRole.
+
+### `/api/app` endpoints (auth-core)
+
+| Endpoint | Replaces | Evidence |
+| --- | --- | --- |
+| `GET /api/app/session` | layout session/org/MFA resolution | I, E |
+| `GET /api/app/authcore/account-security` | AccountSecurityPage data (allowed for MFA-blocked users) | I, E |
+| `POST /api/app/authcore/revoke-own-session` `{sessionId}` | revokeOwnSessionAction | I, E |
+| `GET /api/app/authcore/onboarding` → `{redirect}` | OnboardingPage redirects | I, E |
+| `POST /api/app/authcore/create-organisation` `{name}` | createOrganisation (cookie + redirect) | I, E |
+| `GET /api/app/authcore/invite/{token}` → `{email}` | InvitationPage data | I |
+| `POST /api/app/authcore/invite/{token}/accept` | acceptInvitationAction | I |
+| `GET /api/app/authcore/auth-config` → `{signUpMode, providers}` | SIGN_UP_MODE + publicAuthProviders() | ~ |
+
+### Better Auth endpoints
+
+- [x] `POST /sign-in/email` (JSON + urlencoded, formCsrf, rememberMe, callbackURL Location, twoFactorRedirect) — I, E, M
+- [x] `POST /sign-up/email` (sign-up policy, generic duplicate response when verification is required, 422 otherwise, verification email) — I, E
+- [x] `POST /sign-out` — I
+- [x] `GET /get-session` (no-store, `null` when signed out; POST → 405 since deferSessionRefresh is off) — I
+- [x] `POST /change-password` (revokeOtherSessions rotation, HIBP) — I, E, M
+- [x] `POST /request-password-reset`, `GET /reset-password/:token`, `POST /reset-password` — I
+- [x] `GET /verify-email` (auto sign-in + second-factor guard) — I
+- [x] `POST /sign-in/magic-link`, `GET /magic-link/verify` — I
+- [x] `POST /two-factor/enable|verify-totp|verify-backup-code|generate-backup-codes|disable` (attempt counter, 10-failure lock, trust device) — I, E
+- [~] `POST /two-factor/get-totp-uri`, `/two-factor/send-otp` (400 OTP_NOT_CONFIGURED: no sendOTP in auth.ts), `/two-factor/verify-otp`
+- [x] `GET /passkey/generate-register-options` (fresh session, revoked guard) — I
+- [~] `POST /passkey/verify-registration`, `GET /passkey/generate-authenticate-options`, `POST /passkey/verify-authentication`, `GET /passkey/list-user-passkeys`, `POST /passkey/delete-passkey|update-passkey` (no authenticator test yet)
+- [~] `GET /list-sessions`, `POST /revoke-session|revoke-sessions|revoke-other-sessions|update-session|update-user|verify-password`
+- [~] `POST /change-email` (400 CHANGE_EMAIL_DISABLED), `/delete-user` (404), `GET /delete-user/callback` (404): disabled in auth.ts
+- [x] `GET /ok` — I; [~] `GET /error` (production 302 matches; dev HTML simplified)
+- [~] Admin plugin: get-user, list-users, create-user, update-user, set-role, ban/unban, impersonate/stop, list-user-sessions, revoke-user-session(s), remove-user, set-user-password, has-permission (default roles + BETTER_AUTH_ADMIN_USER_IDS). Not covered by any test.
+
+### Cross-cutting behaviours
+
+- [x] scrypt hash compatibility (the TS seed password signs in on Go) — E, M
+- [x] Signed session cookie, 8h Max-Age, attributes — I (`__Secure-` naming is covered by foundation tests)
+- [x] Rate limits: global 30/60; `/sign-in/*` 30/60; `/sign-up`, `/change-password` 3/10; `/two-factor/*` 3/10; magic link 5/60; reset and verification-email 5/300; `/sso/` 60/60; 429 + `X-Retry-After` + `Retry-After` — U, I
+- [x] Lockout 5/15 min, 429 `retry-after: 900`, no enumeration — I, E
+- [x] CSRF / trusted origins (INVALID_ORIGIN, cross-site navigate block, callbackURL validation) — I, E
+- [x] Revoked-session guard (401 SESSION_REVOKED) — I
+- [x] Second-factor session guard for magic link and verify-email — I. The SAML/OAuth decisions run through the exported `DecideSecondFactorSession` — U (callers are in auth-federation)
+- [x] Membership session revocation, other tenants keep working, absolute expiry — I
+- [x] MFA policy in `/api/app/session`; blocked users can load account security and use `/api/auth/*`; `/api/app` actions get 403 `mfa_required` — I
+- [x] Sign-up policy open/invite/closed + `x-dingodocs-invitation` — U, I
+- [x] Authentication audit rows per membership — I
+- [x] Active organisation cookie on create-organisation — I
+
+### Pages (SPA)
+
+- [x] `/sign-in` — E (keyboard access, two_factor_required alert), W
+- [x] `/sign-in/two-factor` — E (scratch MFA run, see below)
+- [x] `/sign-up` → `/onboarding` → `/dashboard` — E (scratch journey spec, deleted after the run)
+- [x] `/forgot-password`, `/reset-password` — E (scratch)
+- [x] `/account/security` — E
+- [x] `/onboarding` — E (scratch)
+- [~] `/invite/:token` (page untested; the accept backend is I)
+- The `(auth)` layout is ported in `AuthLayout`, with the banner bundled from `web/src/domains/authcore/assets/`.
+- `web/src/domains/authcore/auth-client.ts` replaces `src/lib/auth/client.ts` (`authClient`, `signIn`, `signUp`, `signOut`, twoFactor, passkey via `navigator.credentials`, `$fetch`). It is exported from `@/domains/authcore`.
+
+### Ported tests
+
+- rate-limit-headers (4) → `TestWithStandardRetryAfter`
+- revoked-session-guard (1) → `TestIsAllowedForRevokedSession` + I `TestSessionRevocation`
+- second-factor-session-guard (6) → `TestSecondFactorGuard`
+- second-factor-session.integration (4 of 6: magic link ×2, verify-email ×2) → `TestSecondFactorSessionBlocks`. The two OAuth-callback cases belong to auth-federation.
+- session-revocation.integration (4) → `TestSessionRevocation`, `TestSignInSessionAndSignOut`
+- sign-in-identifier (6) → `TestEmailIdentifier`
+- sign-up-policy (8) → `TestSignUpPolicy`; sign-up-policy.integration (3) → `TestSignUpPolicyModes`
+- two-factor (4) → web `authcore.test.ts` + Go `TestTwoFactorHelpers`
+- client.test.ts → web `authcore.test.ts`
+- e2e-rate-limit (5): harness code used by tests/e2e/support (tooling). Not re-ported; the Go server emits the headers it reads.
+
+### E2E runs (Go `dingodocs serve`, embedded SPA, TS-seeded `dingodocs_authcore_e2e`, PLAYWRIGHT_BASE_URL=http://127.0.0.1:3311)
+
+- `account-security.spec.ts` (chromium): 2/2 pass.
+- `mfa.spec.ts` (chromium): "sign-in explains…" passes. "admin enrols TOTP…" fails only at the shell's `Sign out` button (platform placeholder). It passed in a scratch copy that replaced that click with `POST /api/auth/sign-out`.
+- `auth.spec.ts` (chromium): the 3 auth-core tests pass (keyboard access, lockout, CSRF). The other 7 fail on pages owned by other domains (dashboard, imports, settings, integrations, engagements, reports).
+- mobile-chrome: the 5 auth-core tests pass.
+- Tester Army `accounts.e2e.ts` was **not** run (its harness still starts Next; tooling owns the wiring). A scratch Playwright copy of its auth-core part (sign-up → onboarding → dashboard) passed. The time-zone steps belong to platform.
+
+### Gaps / follow-ups
+
+- Passkey ceremonies are not exercised end to end (needs a CDP virtual-authenticator test).
+- Admin plugin, list/revoke-session, update-user and verify-password endpoints have no tests.
+- The `/error` dev HTML is simplified.
+- The rate limiter is per process, like Better Auth's memory store.
+- The SAML ACS `trustsIdpMfa` callback is wired in auth-federation, via `DecideSecondFactorSession`.
+- Email goes through `d.Email`, a Noop until integrations-ops provides a sender.
+- Platform must render `Sign out` (call `signOut()` from `@/domains/authcore`, then navigate to `/sign-in`) for mfa.spec, and must port `/account/preferences`.
