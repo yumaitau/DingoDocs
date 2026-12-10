@@ -1,0 +1,169 @@
+package integrationsops
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"strings"
+	"time"
+
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/authz"
+)
+
+// APIScopes mirrors apiScopes (src/lib/api/scopes.ts), in order.
+var APIScopes = []string{
+	"engagements:read", "engagements:write", "clients:read", "findings:read",
+	"findings:write", "reports:read", "tasks:read", "tasks:write",
+	"evidence:write", "notes:write", "imports:write", "webhooks:manage",
+	"notifications:manage",
+}
+
+// Key lifetime (src/lib/api/key-lifetime.ts).
+const (
+	MaxAPIKeyLifetimeDays     = 365
+	DefaultAPIKeyLifetimeDays = 90
+	day                       = 24 * time.Hour
+)
+
+// AssertAPIKeyExpiry mirrors assertApiKeyExpiry.
+func AssertAPIKeyExpiry(expiresAt, now time.Time) error {
+	if expiresAt.IsZero() {
+		return apperr.Domain("API key expiry is not a valid date")
+	}
+	if !expiresAt.After(now) {
+		return apperr.Domain("API key expiry must be in the future")
+	}
+	if expiresAt.After(now.Add(MaxAPIKeyLifetimeDays * day)) {
+		return apperr.Domain(fmt.Sprintf("API key expiry must be within %d days", MaxAPIKeyLifetimeDays))
+	}
+	return nil
+}
+
+// APIKeyDateBounds mirrors apiKeyDateBounds (UTC dates).
+func APIKeyDateBounds(now time.Time) (minDate, maxDate, defaultValue string) {
+	d := func(offset int) string { return now.Add(time.Duration(offset) * day).UTC().Format("2006-01-02") }
+	return d(0), d(MaxAPIKeyLifetimeDays), d(DefaultAPIKeyLifetimeDays)
+}
+
+// APIKeyExpiryFromDate mirrors apiKeyExpiryFromDate: end of the chosen UTC
+// day, capped at the maximum lifetime; "" means the default lifetime.
+func APIKeyExpiryFromDate(date string, now time.Time) (time.Time, error) {
+	if date == "" {
+		return now.Add(DefaultAPIKeyLifetimeDays * day), nil
+	}
+	maxTime := now.Add(MaxAPIKeyLifetimeDays * day)
+	if _, maxDate, _ := APIKeyDateBounds(now); date > maxDate {
+		return time.Time{}, apperr.Domain(fmt.Sprintf("API key expiry must be within %d days", MaxAPIKeyLifetimeDays))
+	}
+	endOfDay, err := time.Parse(time.RFC3339Nano, date+"T23:59:59.999Z")
+	if err != nil {
+		return time.Time{}, apperr.Domain("API key expiry is not a valid date")
+	}
+	expires := endOfDay
+	if maxTime.Before(expires) {
+		expires = maxTime
+	}
+	if err := AssertAPIKeyExpiry(expires, now); err != nil {
+		return time.Time{}, err
+	}
+	return expires, nil
+}
+
+// CredentialInput mirrors createApiCredential's input.
+type CredentialInput struct {
+	Name               string
+	Kind               string // personal | service
+	Scopes             []string
+	ServiceAccountName string
+	ExpiresAt          time.Time
+}
+
+// Credential is createApiCredential's result.
+type Credential struct {
+	ID        string
+	KeyPrefix string
+	Plaintext string
+}
+
+func randomToken(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func uniqueStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, v := range in {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// CreateAPICredential mirrors createApiCredential. api_keys and
+// service_accounts have no RLS; the TS code used a plain db.transaction.
+func (s *Service) CreateAPICredential(ctx context.Context, a authz.Actor, in CredentialInput) (Credential, error) {
+	if err := AssertAPIKeyExpiry(in.ExpiresAt, s.now()); err != nil {
+		return Credential{}, err
+	}
+	prefix := "dd_svc"
+	if in.Kind == "personal" {
+		prefix = "dd_pat"
+	}
+	plaintext := prefix + "_" + randomToken(32)
+	keyPrefix := prefix + "_" + plaintext[len(prefix)+1:len(prefix)+9]
+	var out Credential
+	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.D.DB.Q(ctx)
+		var serviceAccountID, userID any
+		if in.Kind == "service" {
+			name := strings.TrimSpace(in.ServiceAccountName)
+			if name == "" {
+				return apperr.Domain("Service account name is required")
+			}
+			var id string
+			if err := q.QueryRow(ctx, `insert into service_accounts (organisation_id, name, created_by)
+values ($1, $2, $3) returning id::text`, a.OrganisationID, name, a.UserID).Scan(&id); err != nil {
+				return err
+			}
+			serviceAccountID = id
+		} else {
+			userID = a.UserID
+		}
+		if err := q.QueryRow(ctx, `insert into api_keys
+(organisation_id, name, kind, user_id, service_account_id, key_prefix, key_hash, scopes, created_by, expires_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id::text, key_prefix`,
+			a.OrganisationID, strings.TrimSpace(in.Name), in.Kind, userID, serviceAccountID,
+			keyPrefix, authz.TokenHash(plaintext), uniqueStrings(in.Scopes), a.UserID, in.ExpiresAt,
+		).Scan(&out.ID, &out.KeyPrefix); err != nil {
+			return err
+		}
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "api_key.created", "api_key", out.ID,
+			map[string]any{"kind": in.Kind, "scopes": in.Scopes})
+	})
+	if err != nil {
+		return Credential{}, err
+	}
+	out.Plaintext = plaintext
+	return out, nil
+}
+
+// RevokeAPICredential mirrors revokeApiCredential.
+func (s *Service) RevokeAPICredential(ctx context.Context, a authz.Actor, apiKeyID string) error {
+	// api_keys: no RLS (bearer lookup is pre-organisation).
+	var id string
+	err := s.D.DB.Q(ctx).QueryRow(ctx, `update api_keys set revoked_at = now()
+where id = $1 and organisation_id = $2 and revoked_at is null returning id::text`, apiKeyID, a.OrganisationID).Scan(&id)
+	if err != nil {
+		if isNoRows(err) {
+			return apperr.Domain("Active API key was not found")
+		}
+		return err
+	}
+	return s.auditRaw(ctx, a.OrganisationID, a.UserID, "api_key.revoked", "api_key", id, nil)
+}

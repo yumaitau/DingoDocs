@@ -1,28 +1,16 @@
 package jobs
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"os"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// GoJobTypes are delivered natively in Go. Every other type is handed to the
-// Node.js callback (report rendering, evidence scanning and retention need
-// JavaScript libraries).
-var GoJobTypes = []string{"health.noop", "webhook.deliver", "notification.deliver"}
 
 // Handler runs one claimed job.
 type Handler func(ctx context.Context, job Job) error
@@ -179,57 +167,10 @@ func EnqueueScheduledRetention(ctx context.Context, pool *pgxpool.Pool, asOf tim
 	return err
 }
 
-// NodeCallback hands a claimed job to the Node.js runtime over the app's own
-// loopback HTTP endpoint. The request is authenticated with a token derived
-// from the auth secret, which both processes read from their environment.
-type NodeCallback struct {
-	URL    string
-	Token  string
-	Client *http.Client
-}
-
-// InternalJobToken derives the shared token; must match internal-token.ts.
+// InternalJobToken derives the token internal-token.ts used for the
+// Go<->Node job routes (kept for /api/internal/jobs/* compatibility).
 func InternalJobToken(secret string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte("dingodocs:internal-jobs:v1"))
 	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// Handle posts the job and treats any non-2xx reply as a job failure.
-func (n *NodeCallback) Handle(ctx context.Context, job Job) error {
-	body, err := json.Marshal(map[string]any{"id": job.ID, "type": job.Type, "payload": job.Payload, "attempt": job.Attempts})
-	if err != nil {
-		return err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, n.URL, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	request.Header.Set("content-type", "application/json")
-	request.Header.Set("authorization", "Bearer "+n.Token)
-	response, err := n.Client.Do(request)
-	if err != nil {
-		return fmt.Errorf("Node job handler is unreachable: %w", err)
-	}
-	defer response.Body.Close()
-	reply, _ := io.ReadAll(io.LimitReader(response.Body, 8<<10))
-	if response.StatusCode >= 200 && response.StatusCode < 300 {
-		return nil
-	}
-	var failure struct {
-		Error string `json:"error"`
-	}
-	if json.Unmarshal(reply, &failure) == nil && failure.Error != "" {
-		return errors.New(failure.Error)
-	}
-	return fmt.Errorf("Node job handler returned HTTP %d", response.StatusCode)
-}
-
-// EnvInt reads a positive integer setting with a default.
-func EnvInt(name string, fallback int) int {
-	value, err := strconv.Atoi(os.Getenv(name))
-	if err != nil || value <= 0 {
-		return fallback
-	}
-	return value
 }

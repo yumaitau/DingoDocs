@@ -44,13 +44,33 @@ func usage() error {
 	return fmt.Errorf("usage: dingodocs <command> [args]\ncommands: %s", names)
 }
 
+func known(command string) bool {
+	if command == "serve" || command == "migrate" {
+		return true
+	}
+	for _, c := range tooling.Commands() {
+		if c.Name == command {
+			return true
+		}
+	}
+	return false
+}
+
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return usage()
 	}
+	// AWS Marketplace builds check the entitlement before any gated command
+	// does anything (the Node image's entrypoint ran the enforcer before
+	// `exec "$@"`), and return the seat before exiting. No-op otherwise.
+	var licence *integrationsops.Licence
+	if known(args[0]) && integrationsops.LicenceGated(args[0]) {
+		licence = integrationsops.EnforceLicence(ctx, os.Getenv)
+		defer licence.Release()
+	}
 	switch args[0] {
 	case "serve":
-		return serve(ctx)
+		return serve(ctx, licence)
 	case "migrate":
 		return runMigrate(ctx, args[1:])
 	case "-h", "--help", "help":
@@ -100,7 +120,7 @@ func runMigrate(ctx context.Context, args []string) error {
 	return nil
 }
 
-func serve(ctx context.Context) error {
+func serve(ctx context.Context, licence *integrationsops.Licence) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -138,6 +158,7 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	logx.Info("server.listening", map[string]any{"address": addr})
+	licence.StartRevalidation(ctx)
 	if err := integrationsops.Start(ctx, deps); err != nil {
 		return err
 	}
