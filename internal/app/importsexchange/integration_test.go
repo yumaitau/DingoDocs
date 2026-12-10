@@ -63,8 +63,8 @@ func newFixture(t *testing.T) *fixture {
 	recorder := &events.Recorder{}
 	deps := &app.Deps{
 		Config: cfg, DB: database, Checker: checker,
-		Auth:   &authz.Resolver{DB: database, Checker: checker},
-		Audit:  &audit.Logger{DB: database}, Events: recorder, Services: &app.Services{},
+		Auth:  &authz.Resolver{DB: database, Checker: checker},
+		Audit: &audit.Logger{DB: database}, Events: recorder, Services: &app.Services{},
 	}
 	f := &fixture{t: t, ctx: ctx, pool: pool, deps: deps, svc: &service{d: deps}, events: recorder}
 	t.Cleanup(f.cleanup)
@@ -104,7 +104,7 @@ func (f *fixture) user(orgID, role string) string {
 
 func (f *fixture) engagement(orgID string) (clientID, engagementID string) {
 	clientID, engagementID = newUUID(), newUUID()
-	f.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Client')`, clientID, orgID)
+	f.exec(`insert into clients (id, organisation_id, name) values ($1, $2, $3)`, clientID, orgID, "Client "+clientID[:8])
 	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1, $2, $3, 'Engagement', $4, 'Web')`,
 		engagementID, orgID, clientID, "ENG-"+engagementID[:8])
 	return clientID, engagementID
