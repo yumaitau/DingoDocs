@@ -38,7 +38,11 @@ describe("ipRateLimitCooldownSeconds (harness copy)", () => {
     expect(ipRateLimitCooldownSeconds(429, {})).toBe(60);
     expect(ipRateLimitCooldownSeconds(429, { "Retry-After": "12.2" })).toBe(13);
     expect(ipRateLimitCooldownSeconds(429, { "x-retry-after": "0" })).toBe(1);
-    expect(ipRateLimitCooldownSeconds(429, { "retry-after": "900" })).toBeNull();
-    expect(ipRateLimitCooldownSeconds(429, { "retry-after": "soon" })).toBeNull();
+    expect(
+      ipRateLimitCooldownSeconds(429, { "retry-after": "900" }),
+    ).toBeNull();
+    expect(
+      ipRateLimitCooldownSeconds(429, { "retry-after": "soon" }),
+    ).toBeNull();
   });
 });

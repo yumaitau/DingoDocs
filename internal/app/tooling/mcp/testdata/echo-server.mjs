@@ -10,11 +10,17 @@ import { createServer } from "node:http";
 
 const failures = {
   // engagementId -> [status, body text]
-  "00000000-0000-4000-8000-0000000000e1": [404, '{"error":{"code":"not_found","message":"The requested engagement was not found"},"requestId":"r"}'],
+  "00000000-0000-4000-8000-0000000000e1": [
+    404,
+    '{"error":{"code":"not_found","message":"The requested engagement was not found"},"requestId":"r"}',
+  ],
   "00000000-0000-4000-8000-0000000000e2": [500, "<html>oops</html>"],
   "00000000-0000-4000-8000-0000000000e3": [200, '{"items":[]}'],
   "00000000-0000-4000-8000-0000000000e4": [200, "not json"],
-  "00000000-0000-4000-8000-0000000000e5": [403, '{"error":{"code":"insufficient_scope","message":""}}'],
+  "00000000-0000-4000-8000-0000000000e5": [
+    403,
+    '{"error":{"code":"insufficient_scope","message":""}}',
+  ],
 };
 
 function parseMultipart(buffer, contentType) {

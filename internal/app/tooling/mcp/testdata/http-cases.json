@@ -30,9 +30,7 @@
   {
     "name": "list read only",
     "request": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}",
-    "scopes": [
-      "engagements:read"
-    ],
+    "scopes": ["engagements:read"],
     "response": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[{\"name\":\"list_engagements\",\"title\":\"List engagements\",\"description\":\"List the engagements accessible to this scoped DingoDocs credential.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"get_engagement\",\"title\":\"Get an engagement\",\"description\":\"Read one engagement by id, including current status and dates.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"list_notes\",\"title\":\"List testing notes\",\"description\":\"List notes and testing-journal entries for an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"list_timeline\",\"title\":\"List timeline entries\",\"description\":\"List testing timeline events for an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"list_assets\",\"title\":\"List assets\",\"description\":\"List assets discovered or recorded on an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"list_scope\",\"title\":\"List approved scope\",\"description\":\"Read the current scope version and items for an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}]}}"
   },
   {
@@ -184,17 +182,13 @@
   {
     "name": "scope denied",
     "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"nuclei\",\"content\":\"{}\"}}}",
-    "scopes": [
-      "findings:write"
-    ],
+    "scopes": ["findings:write"],
     "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"API key does not grant imports:write\"}],\"isError\":true}}"
   },
   {
     "name": "scope denied multi",
     "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_engagements\",\"arguments\":{}}}",
-    "scopes": [
-      "findings:read"
-    ],
+    "scopes": ["findings:read"],
     "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"API key does not grant engagements:read\"}],\"isError\":true}}"
   },
   {

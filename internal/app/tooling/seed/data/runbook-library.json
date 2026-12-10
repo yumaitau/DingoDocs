@@ -2,14 +2,8 @@
   {
     "name": "OWASP WSTG Web Assessment",
     "description": "Reusable web testing checklist inspired by WSTG themes, written for DingoDocs engagements.",
-    "assessmentTypes": [
-      "Web Application Assessment"
-    ],
-    "tags": [
-      "owasp",
-      "wstg",
-      "web"
-    ],
+    "assessmentTypes": ["Web Application Assessment"],
+    "tags": ["owasp", "wstg", "web"],
     "steps": [
       {
         "title": "Confirm scope and test accounts",
@@ -64,14 +58,8 @@
   {
     "name": "OWASP MASTG Mobile Assessment",
     "description": "Mobile application checklist covering Android and iOS platform risks.",
-    "assessmentTypes": [
-      "Mobile Application Assessment"
-    ],
-    "tags": [
-      "owasp",
-      "mastg",
-      "mobile"
-    ],
+    "assessmentTypes": ["Mobile Application Assessment"],
+    "tags": ["owasp", "mastg", "mobile"],
     "steps": [
       {
         "title": "Identify platform and build type",
@@ -118,14 +106,8 @@
   {
     "name": "OWASP ASVS Application Verification",
     "description": "Verification-oriented checklist aligned to ASVS control themes for application reviews.",
-    "assessmentTypes": [
-      "Web Application Assessment",
-      "API Assessment"
-    ],
-    "tags": [
-      "owasp",
-      "asvs"
-    ],
+    "assessmentTypes": ["Web Application Assessment", "API Assessment"],
+    "tags": ["owasp", "asvs"],
     "steps": [
       {
         "title": "Architecture and threat model",
@@ -185,10 +167,7 @@
       "Network Assessment",
       "Active Directory Assessment"
     ],
-    "tags": [
-      "ptes",
-      "methodology"
-    ],
+    "tags": ["ptes", "methodology"],
     "steps": [
       {
         "title": "Pre-engagement interactions",
@@ -235,14 +214,8 @@
   {
     "name": "OSSTMM Security Testing",
     "description": "Operational security testing checklist emphasising controls visibility and trust metrics.",
-    "assessmentTypes": [
-      "Network Assessment",
-      "Web Application Assessment"
-    ],
-    "tags": [
-      "osstmm",
-      "methodology"
-    ],
+    "assessmentTypes": ["Network Assessment", "Web Application Assessment"],
+    "tags": ["osstmm", "methodology"],
     "steps": [
       {
         "title": "Define security scope channels",
@@ -285,13 +258,8 @@
   {
     "name": "AWS Cloud Security Review",
     "description": "Cloud review checklist for common AWS account and workload risks.",
-    "assessmentTypes": [
-      "Cloud Assessment"
-    ],
-    "tags": [
-      "aws",
-      "cloud"
-    ],
+    "assessmentTypes": ["Cloud Assessment"],
+    "tags": ["aws", "cloud"],
     "steps": [
       {
         "title": "Account identity baseline",
@@ -342,13 +310,8 @@
   {
     "name": "Azure Cloud Security Review",
     "description": "Checklist for Microsoft Azure identity, network, and data plane reviews.",
-    "assessmentTypes": [
-      "Cloud Assessment"
-    ],
-    "tags": [
-      "azure",
-      "cloud"
-    ],
+    "assessmentTypes": ["Cloud Assessment"],
+    "tags": ["azure", "cloud"],
     "steps": [
       {
         "title": "Entra ID privileged roles",
@@ -395,13 +358,8 @@
   {
     "name": "GCP Cloud Security Review",
     "description": "Checklist for Google Cloud organisation and project security baselines.",
-    "assessmentTypes": [
-      "Cloud Assessment"
-    ],
-    "tags": [
-      "gcp",
-      "cloud"
-    ],
+    "assessmentTypes": ["Cloud Assessment"],
+    "tags": ["gcp", "cloud"],
     "steps": [
       {
         "title": "Organisation policy review",
@@ -448,13 +406,8 @@
   {
     "name": "Active Directory Security Assessment",
     "description": "Domain security checklist covering common privilege escalation paths.",
-    "assessmentTypes": [
-      "Active Directory Assessment"
-    ],
-    "tags": [
-      "active-directory",
-      "ad"
-    ],
+    "assessmentTypes": ["Active Directory Assessment"],
+    "tags": ["active-directory", "ad"],
     "steps": [
       {
         "title": "Domain inventory",
@@ -505,14 +458,8 @@
   {
     "name": "API Security Assessment",
     "description": "Focused API testing checklist for REST and GraphQL services.",
-    "assessmentTypes": [
-      "API Assessment"
-    ],
-    "tags": [
-      "api",
-      "rest",
-      "graphql"
-    ],
+    "assessmentTypes": ["API Assessment"],
+    "tags": ["api", "rest", "graphql"],
     "steps": [
       {
         "title": "Inventory endpoints",
@@ -563,13 +510,8 @@
   {
     "name": "Thick Client Assessment",
     "description": "Checklist for desktop thick-client binary and protocol testing.",
-    "assessmentTypes": [
-      "Thick Client Assessment"
-    ],
-    "tags": [
-      "thick-client",
-      "desktop"
-    ],
+    "assessmentTypes": ["Thick Client Assessment"],
+    "tags": ["thick-client", "desktop"],
     "steps": [
       {
         "title": "Installation and privilege review",
@@ -616,15 +558,8 @@
   {
     "name": "OT and ICS Security Assessment",
     "description": "Operational technology checklist emphasising safety and passive-first techniques.",
-    "assessmentTypes": [
-      "OT Assessment",
-      "Network Assessment"
-    ],
-    "tags": [
-      "ot",
-      "ics",
-      "scada"
-    ],
+    "assessmentTypes": ["OT Assessment", "Network Assessment"],
+    "tags": ["ot", "ics", "scada"],
     "steps": [
       {
         "title": "Safety and ROE confirmation",

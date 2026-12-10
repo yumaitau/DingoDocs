@@ -13,7 +13,10 @@ import postgres from "postgres";
 const [a, b] = process.argv.slice(2);
 for (const url of [a, b]) {
   const parsed = new URL(url ?? "postgres://invalid/invalid");
-  if (!parsed.pathname.endsWith("_e2e") || !["127.0.0.1", "localhost"].includes(parsed.hostname))
+  if (
+    !parsed.pathname.endsWith("_e2e") ||
+    !["127.0.0.1", "localhost"].includes(parsed.hostname)
+  )
     throw new Error("compare-seed needs two loopback _e2e database URLs");
 }
 
@@ -42,26 +45,43 @@ const tables = {
   engagement_contacts: "access_level",
 };
 const volatile = new Set([
-  "created_at", "updated_at", "joined_at", "approved_at", "published_at", "last_used_at", "read_at", "assigned_at",
+  "created_at",
+  "updated_at",
+  "joined_at",
+  "approved_at",
+  "published_at",
+  "last_used_at",
+  "read_at",
+  "assigned_at",
 ]);
 const fixedId = /^0197f30f-122c-7000-8000-0000000001?\d\d$/;
 const password = "DingoDocs-Demo-2026!";
 
 function verify(hash) {
   const [salt, key] = String(hash).split(":");
-  const derived = scryptSync(password.normalize("NFKC"), salt, 64, { N: 16384, r: 16, p: 1, maxmem: 128 * 16384 * 16 * 2 });
+  const derived = scryptSync(password.normalize("NFKC"), salt, 64, {
+    N: 16384,
+    r: 16,
+    p: 1,
+    maxmem: 128 * 16384 * 16 * 2,
+  });
   return timingSafeEqual(derived, Buffer.from(key, "hex"));
 }
 
 async function snapshot(url) {
-  const sql = postgres(url, { max: 1, prepare: false, onnotice: () => undefined });
+  const sql = postgres(url, {
+    max: 1,
+    prepare: false,
+    onnotice: () => undefined,
+  });
   try {
     const idNames = new Map();
     // Name generated ids after their natural key so both sides agree.
     for (const [table, order] of Object.entries(tables)) {
       const rows = await sql.unsafe(`select * from ${table} order by ${order}`);
       rows.forEach((row, i) => {
-        if (row.id && !fixedId.test(row.id)) idNames.set(row.id, `<${table}#${i}>`);
+        if (row.id && !fixedId.test(row.id))
+          idNames.set(row.id, `<${table}#${i}>`);
       });
     }
     const out = {};
@@ -71,9 +91,19 @@ async function snapshot(url) {
         const clean = {};
         for (const [k, v] of Object.entries(row)) {
           if (volatile.has(k)) clean[k] = v === null ? null : "<ts>";
-          else if (k === "password" && v) clean[k] = verify(v) ? "<demo-password>" : `<other:${String(v).length}>`;
-          else if (typeof v === "string" && idNames.has(v)) clean[k] = idNames.get(v);
-          else if (k === "content" && v && typeof v === "object" && "generatedAt" in v) clean[k] = { ...v, generatedAt: "<ts>" };
+          else if (k === "password" && v)
+            clean[k] = verify(v)
+              ? "<demo-password>"
+              : `<other:${String(v).length}>`;
+          else if (typeof v === "string" && idNames.has(v))
+            clean[k] = idNames.get(v);
+          else if (
+            k === "content" &&
+            v &&
+            typeof v === "object" &&
+            "generatedAt" in v
+          )
+            clean[k] = { ...v, generatedAt: "<ts>" };
           else clean[k] = v;
         }
         return clean;
@@ -92,7 +122,9 @@ for (const table of Object.keys(tables)) {
   const r = JSON.stringify(right[table], null, 1);
   if (l !== r) {
     differences += 1;
-    console.log(`DIFF ${table}: ${left[table].length} vs ${right[table].length} rows`);
+    console.log(
+      `DIFF ${table}: ${left[table].length} vs ${right[table].length} rows`,
+    );
     const ll = l.split("\n");
     const rl = r.split("\n");
     for (let i = 0; i < Math.max(ll.length, rl.length); i += 1)

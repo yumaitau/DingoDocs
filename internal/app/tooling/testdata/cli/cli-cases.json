@@ -10,9 +10,7 @@
   },
   {
     "name": "help",
-    "args": [
-      "--help"
-    ],
+    "args": ["--help"],
     "exitCode": 0,
     "stdout": "",
     "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
@@ -21,10 +19,7 @@
   },
   {
     "name": "help with command",
-    "args": [
-      "gate",
-      "--help"
-    ],
+    "args": ["gate", "--help"],
     "exitCode": 1,
     "stdout": "",
     "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
@@ -33,9 +28,7 @@
   },
   {
     "name": "unknown command",
-    "args": [
-      "bogus"
-    ],
+    "args": ["bogus"],
     "exitCode": 1,
     "stdout": "",
     "stderr": "error: unknown command \"bogus\"\n",
@@ -44,9 +37,7 @@
   },
   {
     "name": "gate missing args",
-    "args": [
-      "gate"
-    ],
+    "args": ["gate"],
     "exitCode": 1,
     "stdout": "",
     "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
@@ -55,13 +46,7 @@
   },
   {
     "name": "gate unknown max",
-    "args": [
-      "gate",
-      "--file",
-      "f.yaml",
-      "--max-severity",
-      "Severe"
-    ],
+    "args": ["gate", "--file", "f.yaml", "--max-severity", "Severe"],
     "files": {
       "f.yaml": "severity: low\n"
     },
@@ -73,13 +58,7 @@
   },
   {
     "name": "gate pass",
-    "args": [
-      "gate",
-      "--file",
-      "f.yaml",
-      "--max-severity",
-      "CRITICAL"
-    ],
+    "args": ["gate", "--file", "f.yaml", "--max-severity", "CRITICAL"],
     "files": {
       "f.yaml": "identifier: A-1\ntitle: Low thing\nseverity: low\n---\n# comment line\nidentifier: \"A-2\"\ntitle: 'It''s high'\nseverity: HIGH\n  ---  \nid: only-id\nseverity: critical\ntitle: \"Colon: \\\"quoted\\\"\"\n---\n---\nnocolon line\ntitle: no identifier\nseverity: medium"
     },
@@ -91,13 +70,7 @@
   },
   {
     "name": "gate fail",
-    "args": [
-      "gate",
-      "--file",
-      "f.yaml",
-      "--max-severity",
-      "low"
-    ],
+    "args": ["gate", "--file", "f.yaml", "--max-severity", "low"],
     "files": {
       "f.yaml": "identifier: A-1\ntitle: Low thing\nseverity: low\n---\n# comment line\nidentifier: \"A-2\"\ntitle: 'It''s high'\nseverity: HIGH\n  ---  \nid: only-id\nseverity: critical\ntitle: \"Colon: \\\"quoted\\\"\"\n---\n---\nnocolon line\ntitle: no identifier\nseverity: medium"
     },
@@ -109,13 +82,7 @@
   },
   {
     "name": "gate unknown severity",
-    "args": [
-      "gate",
-      "--file",
-      "f.yaml",
-      "--max-severity",
-      "high"
-    ],
+    "args": ["gate", "--file", "f.yaml", "--max-severity", "high"],
     "files": {
       "f.yaml": "title: X\nseverity: urgent\n---\nidentifier: Y\n"
     },
@@ -127,13 +94,7 @@
   },
   {
     "name": "gate missing severity",
-    "args": [
-      "gate",
-      "--file",
-      "f.yaml",
-      "--max-severity",
-      "high"
-    ],
+    "args": ["gate", "--file", "f.yaml", "--max-severity", "high"],
     "files": {
       "f.yaml": "identifier: Z\n"
     },
@@ -145,13 +106,7 @@
   },
   {
     "name": "gate empty file",
-    "args": [
-      "gate",
-      "--file",
-      "f.yaml",
-      "--max-severity",
-      "high"
-    ],
+    "args": ["gate", "--file", "f.yaml", "--max-severity", "high"],
     "files": {
       "f.yaml": ""
     },
@@ -163,13 +118,7 @@
   },
   {
     "name": "gate crlf",
-    "args": [
-      "gate",
-      "--file",
-      "f.yaml",
-      "--max-severity",
-      "medium"
-    ],
+    "args": ["gate", "--file", "f.yaml", "--max-severity", "medium"],
     "files": {
       "f.yaml": "identifier: C\r\nseverity: high\r\ntitle: CRLF\r\n---\r\nseverity: low\r\n"
     },
@@ -181,13 +130,7 @@
   },
   {
     "name": "gate missing file",
-    "args": [
-      "gate",
-      "--file",
-      "missing.yaml",
-      "--max-severity",
-      "high"
-    ],
+    "args": ["gate", "--file", "missing.yaml", "--max-severity", "high"],
     "exitCode": 1,
     "stdout": "",
     "stderr": "error: ENOENT: no such file or directory, open '@DIR@/missing.yaml'\n",
@@ -196,12 +139,7 @@
   },
   {
     "name": "gate flag without value",
-    "args": [
-      "gate",
-      "--file",
-      "--max-severity",
-      "high"
-    ],
+    "args": ["gate", "--file", "--max-severity", "high"],
     "exitCode": 1,
     "stdout": "",
     "stderr": "error: The \"paths[0]\" argument must be of type string. Received type boolean (true)\n",
@@ -280,13 +218,7 @@
   },
   {
     "name": "export findings no total",
-    "args": [
-      "export-findings",
-      "--engagement",
-      "nototal",
-      "--out",
-      "o.yaml"
-    ],
+    "args": ["export-findings", "--engagement", "nototal", "--out", "o.yaml"],
     "env": {
       "DINGODOCS_API_URL": "@API@/",
       "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
@@ -312,13 +244,7 @@
   },
   {
     "name": "export findings 403",
-    "args": [
-      "export-findings",
-      "--engagement",
-      "fail",
-      "--out",
-      "o.yaml"
-    ],
+    "args": ["export-findings", "--engagement", "fail", "--out", "o.yaml"],
     "env": {
       "DINGODOCS_API_URL": "@API@/",
       "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
@@ -342,13 +268,7 @@
   },
   {
     "name": "export findings 502 text",
-    "args": [
-      "export-findings",
-      "--engagement",
-      "plain",
-      "--out",
-      "o.yaml"
-    ],
+    "args": ["export-findings", "--engagement", "plain", "--out", "o.yaml"],
     "env": {
       "DINGODOCS_API_URL": "@API@/",
       "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
@@ -372,13 +292,7 @@
   },
   {
     "name": "export findings 500 empty",
-    "args": [
-      "export-findings",
-      "--engagement",
-      "empty",
-      "--out",
-      "o.yaml"
-    ],
+    "args": ["export-findings", "--engagement", "empty", "--out", "o.yaml"],
     "env": {
       "DINGODOCS_API_URL": "@API@/",
       "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
@@ -402,13 +316,7 @@
   },
   {
     "name": "export findings 400 message",
-    "args": [
-      "export-findings",
-      "--engagement",
-      "msg",
-      "--out",
-      "o.yaml"
-    ],
+    "args": ["export-findings", "--engagement", "msg", "--out", "o.yaml"],
     "env": {
       "DINGODOCS_API_URL": "@API@/",
       "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
@@ -432,11 +340,7 @@
   },
   {
     "name": "export templates http",
-    "args": [
-      "export-templates",
-      "--out",
-      "t.yaml"
-    ],
+    "args": ["export-templates", "--out", "t.yaml"],
     "env": {
       "DINGODOCS_URL": "@API@",
       "DINGODOCS_API_KEY": "dd_pat_cli_cli_cli_cli_cli"
@@ -462,9 +366,7 @@
   },
   {
     "name": "export templates usage",
-    "args": [
-      "export-templates"
-    ],
+    "args": ["export-templates"],
     "exitCode": 1,
     "stdout": "",
     "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
@@ -473,9 +375,7 @@
   },
   {
     "name": "import usage",
-    "args": [
-      "import-findings"
-    ],
+    "args": ["import-findings"],
     "exitCode": 1,
     "stdout": "",
     "stderr": "dingodocs — findings YAML tooling for CI and agents\n\nUsage:\n  dingodocs export-findings --engagement <id> --out <file.yaml>\n  dingodocs import-findings --file <file.yaml>\n  dingodocs export-templates --out <file.yaml>\n  dingodocs gate --file <file.yaml> --max-severity <level>\n\nSeverity order: informational < low < medium < high < critical\n\nTransport (pick one):\n  DINGODOCS_API_URL + DINGODOCS_API_KEY  → HTTP /api/v1 (preferred)\n  DATABASE_URL                          → direct postgres\n",
@@ -484,11 +384,7 @@
   },
   {
     "name": "import empty",
-    "args": [
-      "import-findings",
-      "--file",
-      "i.yaml"
-    ],
+    "args": ["import-findings", "--file", "i.yaml"],
     "files": {
       "i.yaml": "# nothing\n"
     },
@@ -504,11 +400,7 @@
   },
   {
     "name": "import db refused",
-    "args": [
-      "import-findings",
-      "--file",
-      "i.yaml"
-    ],
+    "args": ["import-findings", "--file", "i.yaml"],
     "files": {
       "i.yaml": "identifier: X\n"
     },
@@ -523,11 +415,7 @@
   },
   {
     "name": "import missing fields",
-    "args": [
-      "import-findings",
-      "--file",
-      "i.yaml"
-    ],
+    "args": ["import-findings", "--file", "i.yaml"],
     "files": {
       "i.yaml": "identifier: X\ntitle: T\n"
     },
@@ -543,11 +431,7 @@
   },
   {
     "name": "import http",
-    "args": [
-      "import-findings",
-      "--file",
-      "i.yaml"
-    ],
+    "args": ["import-findings", "--file", "i.yaml"],
     "files": {
       "i.yaml": "id: ignored\nstatus: published\nremediation: Fix\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: WEB-1\ntitle: \"A: b\"\nseverity: high\ncwe: CWE-79\nimpact: \n---\nengagementId: 00000000-0000-4000-8000-0000000000aa\nidentifier: REJECT\ntitle: Rejected\nseverity: low"
     },

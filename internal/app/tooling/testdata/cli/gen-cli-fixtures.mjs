@@ -8,7 +8,14 @@
 // and records request bodies. The output (exit code, stdout, stderr, files
 // written, recorded requests) is saved to cli-cases.json.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,7 +38,10 @@ try {
     const result = await new Promise((resolvePromise) => {
       // spawnSync would block the in-process fake API; use async spawn.
       import("node:child_process").then(({ spawn }) => {
-        const child = spawn(process.execPath, [script, ...c.args], { cwd: dir, env });
+        const child = spawn(process.execPath, [script, ...c.args], {
+          cwd: dir,
+          env,
+        });
         let stdout = "";
         let stderr = "";
         child.stdout.on("data", (d) => (stdout += d));
@@ -41,7 +51,8 @@ try {
     });
     const written = {};
     for (const name of readdirSync(dir))
-      if (!(name in (c.files ?? {}))) written[name] = readFileSync(join(dir, name), "utf8");
+      if (!(name in (c.files ?? {})))
+        written[name] = readFileSync(join(dir, name), "utf8");
     rmSync(dir, { recursive: true, force: true });
     out.push({
       ...c,
@@ -56,4 +67,7 @@ try {
   server.close();
 }
 void spawnSync;
-writeFileSync(join(here, "cli-cases.json"), `${JSON.stringify(out, null, 2)}\n`);
+writeFileSync(
+  join(here, "cli-cases.json"),
+  `${JSON.stringify(out, null, 2)}\n`,
+);

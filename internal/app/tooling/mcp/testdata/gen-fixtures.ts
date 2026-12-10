@@ -48,7 +48,10 @@ async function main() {
       }
       http.push({ ...c, response: unsubstitute(output) });
     }
-    writeFileSync(join(here, "http-cases.json"), `${JSON.stringify(http, null, 2)}\n`);
+    writeFileSync(
+      join(here, "http-cases.json"),
+      `${JSON.stringify(http, null, 2)}\n`,
+    );
 
     const child = spawn("node_modules/.bin/tsx", ["src/mcp/server.ts"], {
       env: { ...process.env, DINGODOCS_URL: `${url}/`, DINGODOCS_API_KEY: key },
@@ -65,13 +68,10 @@ async function main() {
     await new Promise((r) => setTimeout(r, 3000));
     for (const line of stdioLines) child.stdin.write(`${substitute(line)}\n`);
     last = Date.now();
-    while (Date.now() - last < 3000) await new Promise((r) => setTimeout(r, 200));
+    while (Date.now() - last < 3000)
+      await new Promise((r) => setTimeout(r, 200));
     child.kill();
-    const responses = out
-      .split("\n")
-      .filter(Boolean)
-      .map(unsubstitute)
-      .sort();
+    const responses = out.split("\n").filter(Boolean).map(unsubstitute).sort();
     writeFileSync(
       join(here, "stdio-cases.json"),
       `${JSON.stringify({ input: stdioLines, responses }, null, 2)}\n`,

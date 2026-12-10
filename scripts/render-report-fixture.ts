@@ -31,8 +31,7 @@ async function signIn() {
       password: process.env.E2E_ADMIN_PASSWORD ?? "DingoDocs-Demo-2026!",
     }),
   });
-  if (!response.ok)
-    throw new Error(`Sign-in failed with ${response.status}`);
+  if (!response.ok) throw new Error(`Sign-in failed with ${response.status}`);
   const cookies = response.headers
     .getSetCookie()
     .map((cookie) => cookie.split(";")[0])
