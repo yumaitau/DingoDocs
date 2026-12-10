@@ -489,8 +489,14 @@ func TestReportEngine(t *testing.T) {
 				_, _, err := f.svc.Transition(ctx, meta, approver, reportID, "archived", nil)
 				return err
 			},
-			func(ctx context.Context) error { _, err := f.svc.CreateRevision(ctx, meta, author, reportID); return err },
-			func(ctx context.Context) error { _, err := f.svc.RefreshFindings(ctx, meta, author, draft.Report.ID); return err },
+			func(ctx context.Context) error {
+				_, err := f.svc.CreateRevision(ctx, meta, author, reportID)
+				return err
+			},
+			func(ctx context.Context) error {
+				_, err := f.svc.RefreshFindings(ctx, meta, author, draft.Report.ID)
+				return err
+			},
 			func(ctx context.Context) error {
 				_, err := f.svc.QueueGeneration(ctx, meta, author, draft.Report.ID, []string{"html"})
 				return err

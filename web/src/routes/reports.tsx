@@ -1,26 +1,39 @@
 // reports routes. OWNED BY reports.
-import { placeholder } from "./placeholder";
 import type { DomainRoutes } from "./types";
 
-const owner = "reports";
+const reportsPages = () => import("@/domains/reports/reports-pages");
+const templatesPages = () => import("@/domains/reports/templates-pages");
 
 export const routes: DomainRoutes = [
-  { path: "/reports", group: "app", lazy: placeholder("Reports", owner) },
-  { path: "/reports/:id", group: "app", lazy: placeholder("Report", owner) },
+  {
+    path: "/reports",
+    group: "app",
+    lazy: () => reportsPages().then((m) => ({ Component: m.ReportsPage })),
+  },
+  {
+    path: "/reports/:id",
+    group: "app",
+    lazy: () => reportsPages().then((m) => ({ Component: m.ReportPage })),
+  },
   {
     path: "/reports/:id/edit",
     group: "app",
-    lazy: placeholder("Edit report layout", owner),
+    lazy: () => reportsPages().then((m) => ({ Component: m.EditReportPage })),
   },
-  { path: "/templates", group: "app", lazy: placeholder("Templates", owner) },
+  {
+    path: "/templates",
+    group: "app",
+    lazy: () => templatesPages().then((m) => ({ Component: m.TemplatesPage })),
+  },
   {
     path: "/templates/new",
     group: "app",
-    lazy: placeholder("New template", owner),
+    lazy: () =>
+      templatesPages().then((m) => ({ Component: m.NewTemplatePage })),
   },
   {
     path: "/templates/:id",
     group: "app",
-    lazy: placeholder("Template", owner),
+    lazy: () => templatesPages().then((m) => ({ Component: m.TemplatePage })),
   },
 ];
