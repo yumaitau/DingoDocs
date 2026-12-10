@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -134,20 +133,20 @@ func (h *handlers) createTemplateAction(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	name, _ := f.str("name")
-	name = strings.TrimSpace(name)
+	name = jsTrim(name)
 	clientID, _ := f.str("clientId")
 	definition, _ := f.str("definition")
 	css, hasCSS := f.str("customCss")
 	switch {
-	case utf16Len(name) < 2:
+	case zodLen(name) < 2:
 		err = issue("name", "Too small: expected string to have >=2 characters")
-	case utf16Len(name) > 200:
+	case zodLen(name) > 200:
 		err = issue("name", "Too big: expected string to have <=200 characters")
-	case clientID != "" && !db.IsUUID(clientID):
+	case clientID != "" && !zodUUIDPattern.MatchString(clientID):
 		err = issue("clientId", "Invalid UUID")
 	case len(definition) < 2:
 		err = issue("definition", "Too small: expected string to have >=2 characters")
-	case hasCSS && utf16Len(css) > 50_000:
+	case hasCSS && zodLen(css) > 50_000:
 		err = issue("customCss", "Too big: expected string to have <=50000 characters")
 	}
 	if err != nil {
@@ -193,7 +192,7 @@ func (h *handlers) reviseTemplateAction(w http.ResponseWriter, r *http.Request) 
 		h.actionError(w, r, issue("definition", "Too small: expected string to have >=2 characters"))
 		return
 	}
-	if hasCSS && utf16Len(css) > 50_000 {
+	if hasCSS && zodLen(css) > 50_000 {
 		h.actionError(w, r, issue("customCss", "Too big: expected string to have <=50000 characters"))
 		return
 	}
@@ -223,16 +222,16 @@ func (h *handlers) createReportAction(w http.ResponseWriter, r *http.Request) {
 	engagementID, _ := f.str("engagementId")
 	templateID, _ := f.str("templateId")
 	title, _ := f.str("title")
-	title = strings.TrimSpace(title)
+	title = jsTrim(title)
 	kind, hasKind := f.str("kind")
 	switch {
-	case !db.IsUUID(engagementID):
+	case !zodUUIDPattern.MatchString(engagementID):
 		err = issue("engagementId", "Invalid UUID")
-	case !db.IsUUID(templateID):
+	case !zodUUIDPattern.MatchString(templateID):
 		err = issue("templateId", "Invalid UUID")
-	case utf16Len(title) < 2:
+	case zodLen(title) < 2:
 		err = issue("title", "Too small: expected string to have >=2 characters")
-	case utf16Len(title) > 240:
+	case zodLen(title) > 240:
 		err = issue("title", "Too big: expected string to have <=240 characters")
 	case hasKind && !contains(Kinds, kind):
 		err = issue("kind", "Invalid option")
@@ -334,8 +333,8 @@ func (h *handlers) transitionAction(w http.ResponseWriter, r *http.Request) {
 			return "", issue("toStatus", "Invalid option")
 		}
 		if c, ok := f.str("comment"); ok {
-			c = strings.TrimSpace(c)
-			if utf16Len(c) > 4000 {
+			c = jsTrim(c)
+			if zodLen(c) > 4000 {
 				return "", issue("comment", "Too big: expected string to have <=4000 characters")
 			}
 			comment = &c
@@ -386,13 +385,13 @@ func (h *handlers) saveDraftAction(w http.ResponseWriter, r *http.Request) {
 			definition, hasDef := f.str("definition")
 			css, hasCSS := f.str("customCss")
 			switch {
-			case !db.IsUUID(versionID):
+			case !zodUUIDPattern.MatchString(versionID):
 				return "", nil, nil, issue("versionId", "Invalid UUID")
-			case utf16Len(expected) > 100:
+			case zodLen(expected) > 100:
 				return "", nil, nil, issue("expectedRevision", "Too big: expected string to have <=100 characters")
 			case !hasDef:
 				return "", nil, nil, issue("definition", "Invalid input: expected string, received undefined")
-			case hasCSS && utf16Len(css) > 50_000:
+			case hasCSS && zodLen(css) > 50_000:
 				return "", nil, nil, issue("customCss", "Too big: expected string to have <=50000 characters")
 			}
 			var cssPtr *string
@@ -530,8 +529,11 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	if !db.IsUUID(id) {
-		httpx.WriteError(w, r, apperr.NotFound("Report is unavailable in the active organisation"))
+	if !zodUUIDPattern.MatchString(id) {
+		// TS: getReportWorkspace hit Postgres with a non-uuid id and threw
+		// a DB error → (app)/error.tsx, not notFound(). Any non-404 error
+		// renders the SPA route error ("Something went wrong").
+		httpx.WriteError(w, r, zodUUID("id", id))
 		return
 	}
 	var ws *Workspace
@@ -591,8 +593,9 @@ type editPage struct {
 // GET /api/app/reports/reports/{id}/edit (EditReportPage)
 func (h *handlers) editPageData(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if !db.IsUUID(id) {
-		httpx.WriteError(w, r, apperr.NotFound("Report is unavailable in the active organisation"))
+	if err := zodUUID("id", id); err != nil {
+		// TS: z.uuid().parse(id) threw a ZodError → (app)/error.tsx.
+		httpx.WriteError(w, r, err)
 		return
 	}
 	_, ws, err := h.reportEngagement(w, r, id)
@@ -698,7 +701,7 @@ func (h *handlers) newTemplatePageData(w http.ResponseWriter, r *http.Request) {
 		if copyID == "" {
 			return nil
 		}
-		if !db.IsUUID(copyID) {
+		if !zodUUIDPattern.MatchString(copyID) {
 			return apperr.NotFound("")
 		}
 		t, err := scanTemplate(h.d.DB.Q(ctx).QueryRow(ctx, `select `+templateCols+` from report_templates where id = $1 and organisation_id = $2 limit 1`, copyID, actor.OrganisationID))
@@ -729,7 +732,7 @@ func (h *handlers) templatePageData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if !db.IsUUID(id) {
+	if !zodUUIDPattern.MatchString(id) {
 		httpx.WriteError(w, r, apperr.NotFound(""))
 		return
 	}

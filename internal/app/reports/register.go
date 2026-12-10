@@ -8,13 +8,9 @@ package reports
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"dingodocs/internal/app"
-	"dingodocs/internal/audit"
-	"dingodocs/internal/authz"
-	"dingodocs/internal/db"
 	"dingodocs/internal/events"
 )
 
@@ -93,51 +89,4 @@ func NewService(d *app.Deps) *Service {
 		return s.enqueueDirect(ctx, organisationID, jobType, payload, key)
 	}
 	return s
-}
-
-// port implements app.Reports for portal.
-type port struct {
-	svc *Service
-	d   *app.Deps
-}
-
-func (p *port) scoped(ctx context.Context, organisationID string, fn func(ctx context.Context) error) error {
-	if db.CurrentOrganisationID(ctx) == organisationID {
-		return fn(ctx)
-	}
-	return p.d.DB.WithTenant(ctx, organisationID, fn)
-}
-
-// CreateRevision mirrors createReportRevision for portal retests.
-func (p *port) CreateRevision(ctx context.Context, a authz.Actor, reportID string) (string, error) {
-	var id string
-	err := p.scoped(ctx, a.OrganisationID, func(ctx context.Context) error {
-		v, err := p.svc.CreateRevision(ctx, audit.RequestMeta{}, actorOf(a), reportID)
-		if err == nil {
-			id = v.ID
-		}
-		return err
-	})
-	return id, err
-}
-
-// RenderClientVersion mirrors presentClientReport + renderReport.
-func (p *port) RenderClientVersion(ctx context.Context, organisationID string, content []byte, format string) ([]byte, string, error) {
-	if !IsFormat(format) {
-		return nil, "", errors.New("unsupported report format")
-	}
-	model, err := parseModel(content)
-	if err != nil {
-		return nil, "", err
-	}
-	var client *DocumentModel
-	err = p.scoped(ctx, organisationID, func(ctx context.Context) error {
-		client, err = p.svc.PresentClientReport(ctx, organisationID, model)
-		return err
-	})
-	if err != nil {
-		return nil, "", err
-	}
-	out, err := Render(client, format)
-	return out, MediaTypes[format], err
 }

@@ -2,6 +2,7 @@ package reports
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -31,9 +32,11 @@ type handlers struct {
 
 func actorOf(a authz.Actor) Actor { return Actor{OrganisationID: a.OrganisationID, UserID: a.UserID} }
 
-func zodUUID(field, value string) error {
-	if !db.IsUUID(value) {
-		return apperr.Validation(apperr.Issue{Code: "invalid_format", Path: []any{field}, Message: "Invalid UUID"})
+// zodUUID mirrors a bare z.string().uuid().parse(value) (route params and
+// action ids): the issue path is empty. field is documentation only.
+func zodUUID(_ string, value string) error {
+	if !zodUUIDPattern.MatchString(value) {
+		return apperr.Validation(apperr.Issue{Code: "invalid_format", Path: []any{}, Message: "Invalid UUID"})
 	}
 	return nil
 }
@@ -48,16 +51,48 @@ type listResponse struct {
 	RequestID any `json:"requestId"`
 }
 
-func intParam(r *http.Request, name string, def, minV, maxV int) (int, error) {
-	raw, ok := r.URL.Query()[name]
-	if !ok {
-		return def, nil
+// lastQuery mirrors Object.fromEntries(searchParams): the last value of a
+// repeated key wins.
+func lastQuery(r *http.Request, name string) (string, bool) {
+	values, ok := r.URL.Query()[name]
+	if !ok || len(values) == 0 {
+		return "", false
 	}
-	n, err := strconv.ParseFloat(strings.TrimSpace(raw[0]), 64)
-	if err != nil || n != float64(int(n)) || int(n) < minV || (maxV > 0 && int(n) > maxV) {
-		return 0, apperr.Validation(apperr.Issue{Code: "invalid_type", Path: []any{name}, Message: "Invalid " + name})
+	return values[len(values)-1], true
+}
+
+// listQuery mirrors querySchema.parse (all issues, in schema key order).
+func listQuery(r *http.Request) (page, size int, engagementID, status string, err error) {
+	page, size = 1, 25
+	var issues []apperr.Issue
+	if raw, ok := lastQuery(r, "page"); ok {
+		var bad []apperr.Issue
+		if page, bad = zodCoerceInt("page", raw, 1, 0); bad != nil {
+			issues = append(issues, bad...)
+		}
 	}
-	return int(n), nil
+	if raw, ok := lastQuery(r, "pageSize"); ok {
+		var bad []apperr.Issue
+		if size, bad = zodCoerceInt("pageSize", raw, 1, 100); bad != nil {
+			issues = append(issues, bad...)
+		}
+	}
+	if raw, ok := lastQuery(r, "engagementId"); ok {
+		engagementID = raw
+		if !zodUUIDPattern.MatchString(raw) {
+			issues = append(issues, apperr.Issue{Code: "invalid_format", Path: []any{"engagementId"}, Message: "Invalid UUID"})
+		}
+	}
+	if raw, ok := lastQuery(r, "status"); ok {
+		status = raw
+		if !IsStatus(raw) {
+			issues = append(issues, apperr.Issue{Code: "invalid_value", Path: []any{"status"}, Message: "Invalid option: expected one of " + strings.Join(quoteAll(Statuses), "|")})
+		}
+	}
+	if len(issues) > 0 {
+		return 0, 0, "", "", apperr.Validation(issues...)
+	}
+	return page, size, engagementID, status, nil
 }
 
 // GET /api/v1/reports
@@ -67,30 +102,16 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	page, err := intParam(r, "page", 1, 1, 0)
+	page, size, engagementID, status, err := listQuery(r)
 	if err == nil {
-		var size int
-		size, err = intParam(r, "pageSize", 25, 1, 100)
-		if err == nil {
-			err = h.listFor(w, r, actor, page, size)
-		}
+		err = h.listFor(w, r, actor, page, size, engagementID, status)
 	}
 	if err != nil {
 		httpx.WriteError(w, r, err)
 	}
 }
 
-func (h *handlers) listFor(w http.ResponseWriter, r *http.Request, actor authz.Actor, page, size int) error {
-	q := r.URL.Query()
-	engagementID, status := q.Get("engagementId"), q.Get("status")
-	if _, ok := q["engagementId"]; ok {
-		if err := zodUUID("engagementId", engagementID); err != nil {
-			return err
-		}
-	}
-	if _, ok := q["status"]; ok && !IsStatus(status) {
-		return apperr.Validation(apperr.Issue{Code: "invalid_value", Path: []any{"status"}, Message: "Invalid option"})
-	}
+func (h *handlers) listFor(w http.ResponseWriter, r *http.Request, actor authz.Actor, page, size int, engagementID, status string) error {
 	var args db.Args
 	where := db.And(
 		"organisation_id = "+args.Add(actor.OrganisationID),
@@ -135,13 +156,6 @@ func cond(ok bool, f func() string) string {
 	return f()
 }
 
-type createBody struct {
-	EngagementID *string `json:"engagementId"`
-	Title        *string `json:"title"`
-	TemplateID   *string `json:"templateId"`
-	Kind         *string `json:"kind"`
-}
-
 // POST /api/v1/reports
 func (h *handlers) create(w http.ResponseWriter, r *http.Request) {
 	if err := h.createFor(w, r); err != nil {
@@ -153,35 +167,28 @@ func (h *handlers) createFor(w http.ResponseWriter, r *http.Request) error {
 	if _, err := h.d.Auth.APIRead(w, r, "findings:write"); err != nil {
 		return err
 	}
-	var body createBody
-	if err := httpx.DecodeJSON(r, httpx.DefaultJSONBodyLimit, &body); err != nil {
+	var raw map[string]json.RawMessage
+	if err := httpx.DecodeJSON(r, httpx.DefaultJSONBodyLimit, &raw); err != nil {
 		return err
 	}
+	if raw == nil {
+		// zod: z.object() on a non-object (null).
+		return apperr.Validation(apperr.Issue{Code: "invalid_type", Path: []any{}, Message: "Invalid input: expected object, received null"})
+	}
+	// createSchema key order: engagementId, title, templateId, kind.
 	var issues []apperr.Issue
-	if body.EngagementID == nil || !db.IsUUID(*body.EngagementID) {
-		issues = append(issues, apperr.Issue{Code: "invalid_format", Path: []any{"engagementId"}, Message: "Invalid UUID"})
-	}
-	title := ""
-	if body.Title != nil {
-		title = strings.TrimSpace(*body.Title)
-	}
-	if body.Title == nil || utf16Len(title) < 2 || utf16Len(title) > 240 {
-		issues = append(issues, apperr.Issue{Code: "too_small", Path: []any{"title"}, Message: "Too small: expected string to have >=2 characters"})
-	}
-	if body.TemplateID == nil || !db.IsUUID(*body.TemplateID) {
-		issues = append(issues, apperr.Issue{Code: "invalid_format", Path: []any{"templateId"}, Message: "Invalid UUID"})
-	}
-	kind := ""
-	if body.Kind != nil {
-		kind = strings.TrimSpace(*body.Kind)
-		if kind == "" || utf16Len(kind) > 80 {
-			issues = append(issues, apperr.Issue{Code: "too_small", Path: []any{"kind"}, Message: "Invalid kind"})
-		}
-	}
+	engagementID, bad := zodUUIDField(raw, "engagementId")
+	issues = append(issues, bad...)
+	title, _, bad := zodString(raw, "title", 2, 240, false)
+	issues = append(issues, bad...)
+	templateID, bad := zodUUIDField(raw, "templateId")
+	issues = append(issues, bad...)
+	kind, _, bad := zodString(raw, "kind", 1, 80, true)
+	issues = append(issues, bad...)
 	if len(issues) > 0 {
 		return apperr.Validation(issues...)
 	}
-	principal, err := h.d.Auth.APIWrite(w, r, "findings:write", authz.FindingCreate, *body.EngagementID)
+	principal, err := h.d.Auth.APIWrite(w, r, "findings:write", authz.FindingCreate, engagementID)
 	if err != nil {
 		return err
 	}
@@ -190,10 +197,10 @@ func (h *handlers) createFor(w http.ResponseWriter, r *http.Request) error {
 	}
 	var created *Created
 	err = h.d.Auth.RunInOrganisation(r.Context(), principal, func(ctx context.Context) error {
-		if err := h.d.Checker.AssertActorEngagementAccess(ctx, principal, *body.EngagementID); err != nil {
+		if err := h.d.Checker.AssertActorEngagementAccess(ctx, principal, engagementID); err != nil {
 			return err
 		}
-		created, err = h.svc.CreateReport(ctx, audit.MetaFrom(r), actorOf(principal), *body.EngagementID, *body.TemplateID, title, "")
+		created, err = h.svc.CreateReport(ctx, audit.MetaFrom(r), actorOf(principal), engagementID, templateID, title, "")
 		if err != nil {
 			return err
 		}

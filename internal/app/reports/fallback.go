@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,8 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"dingodocs/internal/app"
 	"dingodocs/internal/db"
+	"dingodocs/internal/jobs"
 	"dingodocs/internal/logx"
 	"dingodocs/internal/storage"
 )
@@ -142,44 +146,71 @@ func storageFor(d *app.Deps) func() storage.Provider {
 }
 
 // runQueuedJobInline is the fallback worker used only when no Jobs port
-// exists: after the queueing transaction commits it claims the job rows for
-// the version (status queued → running, same columns the Go dispatcher
-// writes) and runs the report.generate handler in a goroutine.
-// background_jobs has no RLS: system path.
-func (s *Service) runQueuedJobInline(versionID string) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
-		ctx = db.WithoutScope(ctx)
-		rows, err := s.DB.System().Query(ctx, `update background_jobs set status = 'running', locked_at = now(), attempts = attempts + 1
-where type = 'report.generate' and status = 'queued' and payload->>'reportVersionId' = $1 returning id::text, payload`, versionID)
+// exists. After the queueing transaction commits it drains report.generate
+// jobs through the same fenced queue functions the Go dispatcher uses
+// (jobs.Claim / Complete / Fail), so attempts, max_attempts, retry backoff
+// (min(3600, 2^attempts*15)s) and dead-lettering match
+// src/lib/jobs/service.ts. A retried job is picked up again by a timer
+// after its backoff. background_jobs has no RLS: system path.
+func (s *Service) runQueuedJobInline(string) {
+	pool := s.DB.Pool
+	if pool == nil {
+		return
+	}
+	go s.drainReportJobs(pool)
+}
+
+var reportJobFilter = jobs.TypeFilter{Types: []string{"report.generate"}}
+
+func (s *Service) drainReportJobs(pool *pgxpool.Pool) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(jobs.LeaseSeconds())*time.Second)
+	defer cancel()
+	ctx = db.WithoutScope(ctx)
+	for {
+		claimed, err := jobs.Claim(ctx, pool, reportJobFilter, 4)
 		if err != nil {
 			logx.Error("job.claim_failed", map[string]any{"lane": "reports-inline", "errorMessage": err.Error()})
 			return
 		}
-		type job struct {
-			id      string
-			payload map[string]any
+		if len(claimed) == 0 {
+			return
 		}
-		var jobs []job
-		for rows.Next() {
-			var j job
-			if err := rows.Scan(&j.id, &j.payload); err == nil {
-				jobs = append(jobs, j)
+		for _, job := range claimed {
+			s.runReportJob(ctx, pool, job)
+		}
+	}
+}
+
+func (s *Service) runReportJob(ctx context.Context, pool *pgxpool.Pool, job jobs.Job) {
+	err := func() (err error) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				err = fmt.Errorf("job panicked: %v", recovered)
 			}
-		}
-		rows.Close()
-		for _, j := range jobs {
-			err := s.HandleJob(ctx, j.payload)
-			if err == nil {
-				_, _ = s.DB.System().Exec(ctx, `update background_jobs set status = 'completed', completed_at = now(), locked_at = null where id = $1`, j.id)
-				logx.Info("job.completed", map[string]any{"jobId": j.id, "jobType": "report.generate"})
-				continue
-			}
-			_, _ = s.DB.System().Exec(ctx, `update background_jobs set status = 'dead_letter', failed_at = now(), locked_at = null, last_error = left($2, 2000) where id = $1`, j.id, err.Error())
-			logx.Error("job.failed", map[string]any{"jobId": j.id, "jobType": "report.generate", "errorMessage": err.Error()})
-		}
+		}()
+		return s.HandleJob(ctx, job.Payload)
 	}()
+	if err == nil {
+		if _, cerr := jobs.Complete(ctx, pool, job); cerr != nil {
+			logx.Error("job.complete_failed", map[string]any{"jobId": job.ID, "jobType": job.Type})
+		}
+		logx.Info("job.completed", map[string]any{"jobId": job.ID, "jobType": job.Type, "attempt": job.Attempts, "lane": "reports-inline"})
+		return
+	}
+	terminal, applied, ferr := jobs.Fail(ctx, pool, job, err.Error())
+	logx.Error("job.failed", map[string]any{"jobId": job.ID, "jobType": job.Type, "attempt": job.Attempts, "terminal": terminal, "fenced": !applied, "lane": "reports-inline"})
+	if ferr == nil && applied && !terminal {
+		delay := s.retryDelay(job.Attempts)
+		time.AfterFunc(delay, func() { s.drainReportJobs(pool) })
+	}
+}
+
+// retryDelay is jobs.RetryDelay unless a test overrides it.
+func (s *Service) retryDelay(attempts int) time.Duration {
+	if s.RetryDelay != nil {
+		return s.RetryDelay(attempts)
+	}
+	return jobs.RetryDelay(attempts)
 }
 
 // HandleJob validates a report.generate payload (src/lib/jobs/service.ts)

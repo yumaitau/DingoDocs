@@ -1,0 +1,680 @@
+package reports
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/jobs"
+	"dingodocs/internal/storage"
+)
+
+// Tests for the gaps found in the reports parity review: severity order,
+// the review-guards report cases, the job runtime path, presigned
+// downloads, the create-revision endpoint and the app.Reports port.
+
+// ---- severity order (buildReportModel orderBy(desc(severity), asc(identifier)))
+
+func TestModelOrdersFindingsBySeverityEnum(t *testing.T) {
+	f := newFixture(t)
+	meta := audit.RequestMeta{}
+	author := f.actor(f.author)
+	engagementID, clientID := uuid.NewString(), uuid.NewString()
+	f.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Ordering')`, clientID, f.orgA)
+	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1::uuid, $2, $3, 'Ordering', $1::text, 'Web')`, engagementID, f.orgA, clientID)
+	// Inserted so that both alphabetical-by-text and insertion order differ
+	// from the enum order.
+	for _, row := range [][3]string{
+		{"M-001", "medium", "Medium issue"}, {"I-001", "informational", "Info note"},
+		{"C-002", "critical", "Second critical"}, {"L-001", "low", "Low issue"},
+		{"H-001", "high", "High issue"}, {"C-001", "critical", "First critical"},
+	} {
+		f.exec(`insert into findings (organisation_id, engagement_id, identifier, title, severity, status, remediation) values ($1,$2,$3,$4,$5,'qa_approved','Fix '||$4)`,
+			f.orgA, engagementID, row[0], row[2], row[1])
+	}
+	layout := testDefinition()
+	layout.Sections = []SectionDefinition{{ID: "summary", Type: "executive_summary"}, {ID: "findings", Type: "findings"}}
+	var c *Created
+	if err := f.in(f.orgA, func(ctx context.Context) error {
+		tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Ordering", "", mustJSON(layout), nil)
+		if err != nil {
+			return err
+		}
+		c, err = f.svc.CreateReport(ctx, meta, author, engagementID, tpl.ID, "Ordering report", "")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, fm := range c.Model.Findings {
+		got = append(got, fm.Identifier)
+	}
+	want := []string{"C-001", "C-002", "H-001", "M-001", "L-001", "I-001"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("finding order %v, want %v", got, want)
+	}
+	var recs []string
+	for _, r := range c.Model.Recommendations {
+		recs = append(recs, r.Identifier)
+	}
+	if strings.Join(recs, ",") != strings.Join(want, ",") {
+		t.Fatalf("recommendation order %v", recs)
+	}
+	summary := deref(c.Model.Sections[0].Content)
+	if !strings.Contains(summary, "Highest priority items: C-001 (critical): First critical; C-002 (critical): Second critical; H-001 (high): High issue; M-001 (medium): Medium issue; L-001 (low): Low issue.") {
+		t.Fatalf("summary %q", summary)
+	}
+	md, err := Render(c.Model, "markdown")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Index(string(md), "C-001") > strings.Index(string(md), "M-001") {
+		t.Fatal("markdown lists medium before critical")
+	}
+}
+
+// ---- review-guards.integration.test.ts (report cases)
+
+func TestReportReviewGuards(t *testing.T) {
+	f := newFixture(t)
+	meta := audit.RequestMeta{}
+	owner := f.actor(f.approver)
+	f.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'organisation_owner')`, f.orgA, f.approver)
+	engagementID := uuid.NewString()
+	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status) values ($1::uuid, $2, $3, 'Guarded assessment', 'GRD-'||left($1::text, 8), 'Web Application', 'reporting')`, engagementID, f.orgA, f.client)
+	ids := map[string]string{}
+	finding := func(key, identifier, title, severity, status string, clientVisible, published bool, approved bool) {
+		ids[key] = uuid.NewString()
+		var publishedAt any
+		if published {
+			publishedAt = time.Now()
+		}
+		var approvedVersion any
+		if published || approved {
+			approvedVersion = 1
+		}
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, severity, status, client_visible, published_at, approved_version, remediation, author_id)
+values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Fix '||$5,$11)`, ids[key], f.orgA, engagementID, identifier, title, severity, status, clientVisible, publishedAt, approvedVersion, f.author)
+	}
+	finding("draft", "DRAFT-001", "Draft secret title", "critical", "draft", false, false, false)
+	finding("hidden", "HID-001", "Hidden published title", "high", "published", false, true, false)
+	finding("visible", "VIS-001", "Visible published title", "high", "published", true, true, false)
+	finding("closed", "CLS-001", "Closed client finding", "high", "closed", true, true, false)
+	finding("peer", "PEER-001", "Peer reviewed finding", "high", "peer_reviewed", false, false, false)
+	finding("approved", "QA-001", "QA approved finding", "high", "qa_approved", false, false, true)
+	evidence := func(key, filename, findingKey string) {
+		ids[key] = uuid.NewString()
+		f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status)
+values ($1::uuid,$2::uuid,$3,$4,$5,'local',$2::text||'/'||$1::text,'image/png',68,rpad(replace($1::text,'-',''),64,'0'),$6,'restricted','clean')`, ids[key], f.orgA, f.client, engagementID, filename, f.author)
+		f.exec(`insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1,$2,$3)`, f.orgA, ids[key], ids[findingKey])
+	}
+	evidence("linked", "linked-proof.png", "visible")
+	evidence("unlinked", "draft-only-proof.png", "draft")
+	definition := TemplateDefinition{
+		Sections: []SectionDefinition{
+			{ID: "cover", Type: "cover"},
+			{ID: "summary", Type: "executive_summary", Title: ptr("Executive summary")},
+			{ID: "findings", Type: "findings", Title: ptr("Findings")},
+			withCondition(sec("evidence", "evidence", "Evidence"), "hasEvidence"),
+			secC("notes", "appendix", "Notes", "Follow-up on Hidden published title is tracked internally."),
+		},
+		ReusableContent: map[string]string{}, Variables: map[string]string{},
+		Branding:   Branding{OrganisationName: ptr("Guard Security"), PrimaryColour: "#174b6b", AccentColour: "#d59b2d"},
+		Typography: Typography{BodyFont: "Arial", HeadingFont: "Arial", BodySize: 11},
+		Header:     PageHeader{Left: ptr("{{organisation.name}}"), Right: ptr(""), ShowRule: ptr(true)},
+		Footer:     PageFooter{Left: ptr("{{engagement.reference}}"), ShowPageNumbers: ptr(true)},
+		Watermark:  ptr(""), Classification: "Confidential", Approvals: []Approval{}, Signatures: []Signature{},
+	}
+	var reportID, versionID string
+
+	t.Run("builds reports from QA-approved findings only and keeps withheld findings out of the client view", func(t *testing.T) {
+		var created *Created
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, owner, "Guarded template", "", mustJSON(definition), nil)
+			if err != nil {
+				return err
+			}
+			created, err = f.svc.CreateReport(ctx, meta, owner, engagementID, tpl.ID, "Guarded report", "")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reportID, versionID = created.Report.ID, created.Version.ID
+		internal := created.Model
+		var got []string
+		for _, fm := range internal.Findings {
+			got = append(got, fm.Identifier)
+		}
+		// expect(...sort()).toEqual([...]): same set; order is severity
+		// (all high) then identifier.
+		if strings.Join(got, ",") != "CLS-001,HID-001,QA-001,VIS-001" {
+			t.Fatalf("internal findings %v", got)
+		}
+		if len(internal.Evidence) != 1 || internal.Evidence[0].Filename != "linked-proof.png" {
+			t.Fatalf("internal evidence %+v", internal.Evidence)
+		}
+		internalHTML := RenderHTML(internal)
+		for _, leaked := range []string{"Draft secret title", "DRAFT-001", "Peer reviewed finding", "draft-only-proof.png"} {
+			if strings.Contains(internalHTML, leaked) {
+				t.Fatalf("internal html leaked %q", leaked)
+			}
+		}
+		var client *DocumentModel
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			client, err = f.svc.PresentClientReport(ctx, f.orgA, internal)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		clientHTML := RenderHTML(client)
+		for _, leaked := range []string{"Draft secret title", "DRAFT-001", "Hidden published title", "HID-001", "QA approved finding"} {
+			if strings.Contains(clientHTML, leaked) {
+				t.Fatalf("client html leaked %q", leaked)
+			}
+		}
+		if !strings.Contains(clientHTML, "Visible published title") {
+			t.Fatal("client html is missing the published client-visible finding")
+		}
+		var summary, notes string
+		for _, s := range client.Sections {
+			if s.Definition.Type == "executive_summary" {
+				summary = deref(s.Content)
+			}
+			if s.Definition.ID == "notes" {
+				notes = deref(s.Content)
+			}
+		}
+		if !strings.Contains(summary, "VIS-001") || strings.Contains(summary, "HID-001") {
+			t.Fatalf("client summary %q", summary)
+		}
+		if !strings.Contains(notes, "[REDACTED]") {
+			t.Fatalf("client notes %q", notes)
+		}
+	})
+
+	t.Run("archives a published report without touching its immutable version", func(t *testing.T) {
+		f.exec(`update reports set status = 'published' where id = $1`, reportID)
+		f.exec(`update report_versions set status = 'published', immutable = true where id = $1`, versionID)
+		transition := func(to string) (*ReportRow, error) {
+			var out *ReportRow
+			err := f.in(f.orgA, func(ctx context.Context) error {
+				var err error
+				out, _, err = f.svc.Transition(ctx, meta, owner, reportID, to, nil)
+				return err
+			})
+			return out, err
+		}
+		_, err := transition("draft")
+		wantErr(t, err, "cannot transition")
+		archived, err := transition("archived")
+		if err != nil || archived.Status != "archived" {
+			t.Fatalf("archive %v %+v", err, archived)
+		}
+		var immutable bool
+		var status string
+		if err := f.pool.QueryRow(f.ctx, `select immutable, status::text from report_versions where id = $1`, versionID).Scan(&immutable, &status); err != nil {
+			t.Fatal(err)
+		}
+		if !immutable || status != "archived" {
+			t.Fatalf("version immutable=%v status=%s", immutable, status)
+		}
+	})
+
+	t.Run("marks report generation failed even when export cleanup fails", func(t *testing.T) {
+		var created *Created
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, owner, "Cleanup template", "", mustJSON(definition), nil)
+			if err != nil {
+				return err
+			}
+			created, err = f.svc.CreateReport(ctx, meta, owner, engagementID, tpl.ID, "Cleanup report", "")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		failing := &failingStore{}
+		svc := *f.svc
+		svc.Storage = func() storage.Provider { return failing }
+		err := svc.GenerateJob(f.ctx, created.Version.ID, []string{"html", "markdown"})
+		wantErr(t, err, "storage write failed")
+		var renderStatus string
+		var renderError *string
+		if err := f.pool.QueryRow(f.ctx, `select render_status, render_error from report_versions where id = $1`, created.Version.ID).Scan(&renderStatus, &renderError); err != nil {
+			t.Fatal(err)
+		}
+		if renderStatus != "failed" || deref(renderError) != "storage write failed" {
+			t.Fatalf("render %s %v", renderStatus, deref(renderError))
+		}
+		if failing.deletes != 1 {
+			t.Fatalf("cleanup attempted %d deletes, want 1", failing.deletes)
+		}
+	})
+}
+
+// failingStore accepts one put, then fails puts and every delete (the TS
+// test's provider).
+type failingStore struct {
+	mu      sync.Mutex
+	puts    int
+	deletes int
+}
+
+func (s *failingStore) Name() string { return "failing" }
+func (s *failingStore) Put(_ context.Context, in storage.PutInput) (storage.StoredObject, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.puts++
+	if s.puts > 1 {
+		return storage.StoredObject{}, errors.New("storage write failed")
+	}
+	return storage.StoredObject{Key: in.Key, SHA256: strings.Repeat("0", 64), Size: 1}, nil
+}
+func (s *failingStore) Get(context.Context, string) (io.ReadCloser, error) {
+	return nil, errors.New("not found")
+}
+func (s *failingStore) Delete(context.Context, string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deletes++
+	return errors.New("storage delete failed")
+}
+func (s *failingStore) Exists(context.Context, string) (bool, error) { return false, nil }
+func (s *failingStore) HealthCheck(context.Context) error            { return nil }
+
+// ---- jobs: real dispatcher path (Jobs port present) and fallback retries
+
+// testJobs is an app.Jobs backed by the real jobs.Registry-style map and
+// jobs.Dispatcher (the same Claim/Complete/Fail runtime integrations-ops
+// starts), so report.generate runs exactly as it will in production.
+type testJobs struct {
+	mu       sync.Mutex
+	handlers map[string]app.JobHandler
+	enqueued int
+	svc      *Service
+}
+
+func (j *testJobs) Enqueue(ctx context.Context, organisationID, jobType string, payload map[string]any, key string) (string, error) {
+	j.mu.Lock()
+	j.enqueued++
+	j.mu.Unlock()
+	return j.svc.enqueueDirect(ctx, organisationID, jobType, payload, key)
+}
+
+func (j *testJobs) RegisterHandler(jobType string, h app.JobHandler) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.handlers == nil {
+		j.handlers = map[string]app.JobHandler{}
+	}
+	j.handlers[jobType] = h
+}
+
+func (j *testJobs) handle(ctx context.Context, job jobs.Job) error {
+	j.mu.Lock()
+	h := j.handlers[job.Type]
+	j.mu.Unlock()
+	if h == nil {
+		return errors.New("no handler for " + job.Type)
+	}
+	return h(ctx, "", job.Payload)
+}
+
+func TestReportGenerateThroughJobsPortAndDispatcher(t *testing.T) {
+	ports := &testJobs{}
+	h := newHTTPFixtureWith(t, func(d *app.Deps) { d.Services.SetJobs(ports) })
+	ports.svc = h.svc
+	if ports.handlers["report.generate"] == nil {
+		t.Fatal("Register did not install the report.generate handler on the Jobs port")
+	}
+	reportID := h.createReport(t, "Dispatcher report")
+	w := h.do("POST", "/api/app/reports/reports/"+reportID+"/queue-generation", map[string]any{"formats": []string{"html", "pdf"}}, true)
+	if w.Code != 200 {
+		t.Fatalf("queue %d %s", w.Code, w.Body.String())
+	}
+	if ports.enqueued != 1 {
+		t.Fatalf("enqueued through port %d times", ports.enqueued)
+	}
+	// No inline worker may run when the port exists.
+	time.Sleep(200 * time.Millisecond)
+	if rp := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false)); rp.Current.RenderStatus != "queued" {
+		t.Fatalf("job ran without the dispatcher: %s", rp.Current.RenderStatus)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		(&jobs.Dispatcher{Pool: h.pool, Poll: 50 * time.Millisecond, Lanes: []jobs.Lane{
+			{Name: "work", Filter: reportJobFilter, Concurrency: 2, Handle: ports.handle},
+		}}).Run(ctx)
+	}()
+	rp := h.waitRender(t, reportID)
+	cancel()
+	<-done
+	if rp.Current.RenderStatus != "completed" || len(rp.Current.ExportKeys) != 2 {
+		t.Fatalf("render %s %v keys=%d", rp.Current.RenderStatus, rp.Current.RenderError, len(rp.Current.ExportKeys))
+	}
+	var status string
+	var attempts int
+	if err := h.pool.QueryRow(h.ctx, `select status::text, attempts from background_jobs where organisation_id = $1 and type = 'report.generate'`, h.orgA).Scan(&status, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if status != "completed" || attempts != 1 {
+		t.Fatalf("job %s attempts=%d", status, attempts)
+	}
+}
+
+func TestFallbackWorkerRetriesWithBackoff(t *testing.T) {
+	failing := &flakyStore{failures: 1}
+	h := newHTTPFixtureWith(t, func(d *app.Deps) { d.Storage = failing })
+	// The timer re-drains after 500ms; the loop below pulls available_at
+	// (30s real backoff) forward well before that.
+	h.registered().RetryDelay = func(int) time.Duration { return 500 * time.Millisecond }
+	reportID := h.createReport(t, "Retry report")
+	w := h.do("POST", "/api/app/reports/reports/"+reportID+"/queue-generation", map[string]any{"formats": []string{"html"}}, true)
+	if w.Code != 200 {
+		t.Fatalf("queue %d %s", w.Code, w.Body.String())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	var status string
+	var attempts int
+	var lastError *string
+	for time.Now().Before(deadline) {
+		_ = h.pool.QueryRow(h.ctx, `select status::text, attempts, last_error from background_jobs where organisation_id = $1 and type = 'report.generate'`, h.orgA).Scan(&status, &attempts, &lastError)
+		if status == "retrying" {
+			// Pull the backoff forward so the timer's re-drain claims it.
+			h.exec(`update background_jobs set available_at = now() where organisation_id = $1 and status = 'retrying'`, h.orgA)
+		}
+		if status == "completed" || status == "dead_letter" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if status != "completed" || attempts != 2 || deref(lastError) != "storage write failed" {
+		t.Fatalf("job %s attempts=%d lastError=%v", status, attempts, deref(lastError))
+	}
+	rp := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if rp.Current.RenderStatus != "completed" {
+		t.Fatalf("render %s", rp.Current.RenderStatus)
+	}
+}
+
+// flakyStore fails the first `failures` puts, then stores in memory.
+type flakyStore struct {
+	mu       sync.Mutex
+	failures int
+	objects  map[string][]byte
+	presign  bool
+	signed   []presignCall
+}
+
+type presignCall struct {
+	key     string
+	expires time.Duration
+	opts    storage.DownloadURLOptions
+}
+
+func (s *flakyStore) Name() string { return "memory" }
+func (s *flakyStore) Put(_ context.Context, in storage.PutInput) (storage.StoredObject, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failures > 0 {
+		s.failures--
+		return storage.StoredObject{}, errors.New("storage write failed")
+	}
+	b, err := io.ReadAll(in.Body)
+	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	if s.objects == nil {
+		s.objects = map[string][]byte{}
+	}
+	s.objects[in.Key] = b
+	return storage.StoredObject{Key: in.Key, Size: int64(len(b)), SHA256: strings.Repeat("a", 64), MediaType: in.MediaType}, nil
+}
+func (s *flakyStore) Get(_ context.Context, key string) (io.ReadCloser, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.objects[key]
+	if !ok {
+		return nil, errors.New("missing object")
+	}
+	return io.NopCloser(strings.NewReader(string(b))), nil
+}
+func (s *flakyStore) Delete(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.objects, key)
+	return nil
+}
+func (s *flakyStore) Exists(_ context.Context, key string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.objects[key]
+	return ok, nil
+}
+func (s *flakyStore) HealthCheck(context.Context) error { return nil }
+
+// presigningStore adds storage.Presigner to flakyStore.
+type presigningStore struct{ *flakyStore }
+
+func (s presigningStore) CreateDownloadURL(_ context.Context, key string, expires time.Duration, o storage.DownloadURLOptions) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.signed = append(s.signed, presignCall{key, expires, o})
+	return "https://objects.test.invalid/" + key + "?sig=1&filename=" + url.QueryEscape(o.Filename), nil
+}
+
+func TestPresignedDownloadRedirect(t *testing.T) {
+	store := presigningStore{&flakyStore{}}
+	h := newHTTPFixtureWith(t, func(d *app.Deps) { d.Storage = store })
+	reportID := h.createReport(t, "Signed report")
+	if w := h.do("POST", "/api/app/reports/reports/"+reportID+"/queue-generation", map[string]any{"formats": []string{"pdf", "markdown"}}, true); w.Code != 200 {
+		t.Fatalf("queue %d", w.Code)
+	}
+	if rp := h.waitRender(t, reportID); rp.Current.RenderStatus != "completed" {
+		t.Fatalf("render %s", rp.Current.RenderStatus)
+	}
+	w := h.do("POST", "/api/v1/reports/"+reportID+"/exports/markdown", nil, false)
+	if w.Code != 303 {
+		t.Fatalf("download %d %s", w.Code, w.Body.String())
+	}
+	if len(store.signed) != 1 {
+		t.Fatalf("presign calls %d", len(store.signed))
+	}
+	call := store.signed[0]
+	if call.expires != 120*time.Second || call.opts.Filename != "Signed-report-v1.md" || call.opts.ContentType != MediaTypes["markdown"] {
+		t.Fatalf("presign %+v", call)
+	}
+	if loc := w.Header().Get("Location"); !strings.HasPrefix(loc, "https://objects.test.invalid/"+call.key+"?sig=1") {
+		t.Fatalf("location %q", loc)
+	}
+	// The download is still audited before redirecting.
+	var n int
+	_ = h.pool.QueryRow(h.ctx, `select count(*) from audit_events where action = 'report.export_downloaded' and target_id = $1`, reportID).Scan(&n)
+	if n != 1 {
+		t.Fatalf("download audits %d", n)
+	}
+}
+
+func TestOSAIExamPDFIsNeverPresigned(t *testing.T) {
+	store := presigningStore{&flakyStore{}}
+	h := newHTTPFixtureWith(t, func(d *app.Deps) { d.Storage = store })
+	tpl := OSAIReportTemplate()
+	tpl.Exam.OSID = "OS-123456"
+	w := h.do("POST", "/api/app/reports/create-report-template", map[string]any{"name": "Exam", "definition": string(mustJSON(tpl))}, true)
+	if w.Code != 200 {
+		t.Fatalf("template %d %s", w.Code, w.Body.String())
+	}
+	templateID := strings.TrimPrefix(decode[actionOK](t, w).Redirect, "/templates/")
+	if w := h.do("POST", "/api/app/reports/create-report", map[string]any{"engagementId": h.engagement, "templateId": templateID, "title": "Exam report"}, true); w.Code != 200 {
+		t.Fatalf("create %d %s", w.Code, w.Body.String())
+	}
+	reportID := decode[listPage](t, h.do("GET", "/api/app/reports/reports", nil, false)).Reports[0].ID
+	if w := h.do("POST", "/api/app/reports/reports/"+reportID+"/queue-generation", map[string]any{"formats": []string{"pdf"}}, true); w.Code != 200 {
+		t.Fatalf("queue %d", w.Code)
+	}
+	if rp := h.waitRender(t, reportID); rp.Current.RenderStatus != "completed" {
+		t.Fatalf("render %s %v", rp.Current.RenderStatus, rp.Current.RenderError)
+	}
+	w = h.do("POST", "/api/v1/reports/"+reportID+"/exports/pdf", nil, false)
+	if w.Code != 200 || w.Header().Get("Content-Disposition") != `attachment; filename="OSAI-OS-123456-Exam-Report.pdf"` || !strings.HasPrefix(w.Body.String(), "%PDF") {
+		t.Fatalf("exam pdf %d %v", w.Code, w.Header())
+	}
+	if len(store.signed) != 0 {
+		t.Fatal("exam PDF was presigned")
+	}
+}
+
+// ---- createReportRevisionAction endpoint
+
+func TestCreateRevisionEndpoint(t *testing.T) {
+	h := newHTTPFixture(t)
+	reportID := h.createReport(t, "Revision report")
+	path := "/api/app/reports/reports/" + reportID + "/create-revision"
+	// A consultant lacks report:publish → 403 permission envelope.
+	consultant := h.cookieFor(t, h.qa, "consultant")
+	w := h.doAs(consultant, "POST", path, nil, true)
+	if w.Code != 403 || !strings.Contains(w.Body.String(), `"code":"permission_denied"`) {
+		t.Fatalf("consultant %d %s", w.Code, w.Body.String())
+	}
+	// Owner, unpublished → 422 action_failed with the TS message.
+	w = h.do("POST", path, nil, true)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"code":"action_failed"`) ||
+		!strings.Contains(w.Body.String(), "Create a revision only after a report has been published") {
+		t.Fatalf("unpublished %d %s", w.Code, w.Body.String())
+	}
+	// CSRF guard.
+	if w := h.do("POST", path, nil, false); w.Code != 403 {
+		t.Fatalf("csrf %d", w.Code)
+	}
+	// Bad id → zod 400.
+	if w := h.do("POST", "/api/app/reports/reports/not-a-uuid/create-revision", nil, true); w.Code != 400 {
+		t.Fatalf("bad id %d", w.Code)
+	}
+	h.exec(`update reports set status = 'published' where id = $1`, reportID)
+	h.exec(`update report_versions set status = 'published', immutable = true where report_id = $1`, reportID)
+	w = h.do("POST", path, nil, true)
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"ok":true}` {
+		t.Fatalf("revision %d %s", w.Code, w.Body.String())
+	}
+	rp := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if rp.Current.Version != 2 || rp.Current.Status != "draft" || rp.Report.Status != "draft" {
+		t.Fatalf("after revision %+v %+v", rp.Current.Version, rp.Report.Status)
+	}
+	var n int
+	_ = h.pool.QueryRow(h.ctx, `select count(*) from audit_events where action = 'report.revision_created' and target_id = $1 and request_id is not null`, reportID).Scan(&n)
+	if n != 1 {
+		t.Fatalf("revision audit rows with request meta %d", n)
+	}
+}
+
+// ---- app.Reports port (portal consumer)
+
+func TestReportsPortForPortal(t *testing.T) {
+	h := newHTTPFixture(t)
+	reportID := h.createReportFrom(t, "Portal report", testDefinition())
+	ported, ok := h.deps.Services.Reports().(Port)
+	if !ok {
+		t.Fatal("Services.Reports() does not implement reports.Port")
+	}
+	actor := authz.Actor{OrganisationID: h.orgA, UserID: h.author}
+	_, err := ported.CreateRevision(context.Background(), actor, reportID)
+	wantErr(t, err, "Create a revision only after a report has been published")
+	h.exec(`update reports set status = 'published' where id = $1`, reportID)
+	h.exec(`update report_versions set status = 'published', immutable = true where report_id = $1`, reportID)
+	meta := audit.RequestMeta{IPAddress: "203.0.113.7", UserAgent: "portal-test", RequestID: uuid.NewString()}
+	versionID, err := ported.CreateRevisionWithMeta(context.Background(), meta, actor, reportID)
+	if err != nil || versionID == "" {
+		t.Fatalf("revision %q %v", versionID, err)
+	}
+	var ip, rid string
+	if err := h.pool.QueryRow(h.ctx, `select ip_address, request_id from audit_events where action = 'report.revision_created' and target_id = $1`, reportID).Scan(&ip, &rid); err != nil {
+		t.Fatal(err)
+	}
+	if ip != meta.IPAddress || rid != meta.RequestID {
+		t.Fatalf("audit meta %s %s", ip, rid)
+	}
+	// Cross-tenant: another organisation cannot revise it.
+	_, err = ported.CreateRevision(context.Background(), authz.Actor{OrganisationID: h.orgB, UserID: h.outsider}, reportID)
+	if !IsScopeError(err) {
+		t.Fatalf("cross tenant %v", err)
+	}
+
+	var content []byte
+	if err := h.pool.QueryRow(h.ctx, `select content from report_versions where id = $1`, versionID).Scan(&content); err != nil {
+		t.Fatal(err)
+	}
+	// The fixture finding is qa_approved (unpublished): withheld from the
+	// client render.
+	html, media, err := ported.RenderClientVersion(context.Background(), h.orgA, content, "html")
+	if err != nil || media != "text/html; charset=utf-8" || strings.Contains(string(html), "Cross-tenant invoice access") {
+		t.Fatalf("client html %v %s leaked=%v", err, media, strings.Contains(string(html), "Cross-tenant invoice access"))
+	}
+	h.exec(`update findings set status = 'published', client_visible = true, published_at = now() where id = $1`, h.finding)
+	html, _, err = ported.RenderClientVersion(context.Background(), h.orgA, content, "html")
+	if err != nil || !strings.Contains(string(html), "Cross-tenant invoice access") {
+		t.Fatalf("published client-visible finding missing: %v", err)
+	}
+	for _, format := range []string{"pdf", "docx"} {
+		out, media, err := ported.RenderClientVersion(context.Background(), h.orgA, content, format)
+		if err != nil || media != MediaTypes[format] || len(out) < 4 {
+			t.Fatalf("%s %v %s", format, err, media)
+		}
+	}
+	for _, format := range []string{"markdown", "json", "xlsx", "pptx", "exe"} {
+		if _, _, err := ported.RenderClientVersion(context.Background(), h.orgA, content, format); err == nil {
+			t.Fatalf("portal render accepted %s", format)
+		}
+	}
+}
+
+// ---- helpers
+
+// registered is the Service Register built (the one the handlers use).
+func (h *httpFixture) registered() *Service { return h.deps.Services.Reports().(*port).svc }
+
+func (h *httpFixture) createReport(t *testing.T, title string) string {
+	t.Helper()
+	return h.createReportFrom(t, title, BlankTemplate())
+}
+
+func (h *httpFixture) createReportFrom(t *testing.T, title string, def TemplateDefinition) string {
+	t.Helper()
+	w := h.do("POST", "/api/app/reports/create-report-template", map[string]any{"name": title + " template", "definition": string(mustJSON(def))}, true)
+	if w.Code != 200 {
+		t.Fatalf("template %d %s", w.Code, w.Body.String())
+	}
+	templateID := strings.TrimPrefix(decode[actionOK](t, w).Redirect, "/templates/")
+	if w := h.do("POST", "/api/app/reports/create-report", map[string]any{"engagementId": h.engagement, "templateId": templateID, "title": title}, true); w.Code != 200 {
+		t.Fatalf("create %d %s", w.Code, w.Body.String())
+	}
+	var id string
+	if err := h.pool.QueryRow(h.ctx, `select id::text from reports where organisation_id = $1 and title = $2`, h.orgA, title).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (h *httpFixture) waitRender(t *testing.T, reportID string) reportPage {
+	t.Helper()
+	var rp reportPage
+	for i := 0; i < 200; i++ {
+		rp = decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false))
+		if rp.Current.RenderStatus == "completed" || rp.Current.RenderStatus == "failed" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return rp
+}

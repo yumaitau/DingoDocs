@@ -106,6 +106,8 @@ type Service struct {
 	// direct insert with identical columns.
 	Enqueue func(ctx context.Context, organisationID, jobType string, payload map[string]any, idempotencyKey string) (string, error)
 	Now     func() time.Time
+	// RetryDelay overrides the fallback worker's retry backoff (tests).
+	RetryDelay func(attempts int) time.Duration
 }
 
 func (s *Service) now() time.Time {
@@ -327,6 +329,13 @@ func ValidateTemplate(raw []byte) (*TemplateDefinition, error) {
 	}
 	var def TemplateDefinition
 	if err := json.Unmarshal(raw, &def); err != nil {
+		if json.Valid(raw) {
+			// Well-formed JSON with the wrong shape: TS reached a zod parse
+			// (or a TypeError) and the editor showed its fallback text.
+			return nil, zodFail([]any{}, "invalid_type", "Invalid input")
+		}
+		// TS: JSON.parse threw a SyntaxError whose V8 message the editor
+		// displayed verbatim; the wording cannot be reproduced exactly.
 		return nil, invalid("Report layout is not valid JSON")
 	}
 	sections, err := ParseReportSections(def.Sections)
@@ -653,11 +662,11 @@ func (s *Service) buildModel(ctx context.Context, in buildInput) (*DocumentModel
 		id string
 		m  FindingModel
 	}
-	rows, err = q.Query(ctx, `select id::text, identifier, title, severity::text, status::text, executive_summary, technical_detail, reproduction_steps,
+	rows, err = q.Query(ctx, `select id::text, identifier, title, severity::text as severity_text, status::text as status_text, executive_summary, technical_detail, reproduction_steps,
 proof_of_concept, business_impact, technical_impact, remediation, "references", mappings, cwe, owasp, attack_techniques, cve, epss_score, kev,
 compliance_tags, cvss_vector, cvss_score::text
 from findings where organisation_id = $1 and engagement_id = $2 and status::text = any($3) and deleted_at is null
-order by severity desc, identifier asc`, in.OrganisationID, in.Engagement.ID, ReportableFindingStatuses)
+order by findings.severity desc, findings.identifier asc`, in.OrganisationID, in.Engagement.ID, ReportableFindingStatuses)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
-import { action, api, formObject } from "@/lib/api";
+import { action, api, formObject, type ActionResult } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { ReportLayoutEditor } from "./layout-editor";
 import {
@@ -20,29 +20,41 @@ import {
 
 const area = `${field} min-h-24 py-2`;
 
-/** Runs a server-action replacement for a <form>, then refreshes data. */
+/**
+ * Runs a server-action replacement for a <form>, then refreshes data.
+ *
+ * The POST is sent with `keepalive` so a navigation right after the click
+ * (a reload, as the acceptance suites do after "Queue generation") cannot
+ * cancel it before it leaves the browser; a Next server action posted by a
+ * native <form> survived that. keepalive bodies are capped at 64 KiB, which
+ * these small forms never approach (layout saves use the editor instead).
+ */
+export function submitFormAction(path: string, form: HTMLFormElement) {
+  return api<ActionResult>(path, {
+    method: "POST",
+    body: formObject(form),
+    keepalive: true,
+  });
+}
+
 function useFormAction(invalidate: readonly unknown[][]) {
   const client = useQueryClient();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [pending, setPending] = useState(false);
   async function run(event: FormEvent<HTMLFormElement>, path: string) {
     event.preventDefault();
     const form = event.currentTarget;
-    setError("");
+    setError(null);
     setPending(true);
     try {
-      const result = await action(path, formObject(form));
+      const result = await submitFormAction(path, form);
       form.reset();
       await Promise.all(
         invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
       );
       if (result.redirect) window.location.assign(result.redirect);
     } catch (caught) {
-      setError(
-        caught instanceof Error && caught.message
-          ? caught.message
-          : "The action could not be completed",
-      );
+      setError(caught ?? new Error("The action could not be completed"));
     } finally {
       setPending(false);
     }
@@ -50,13 +62,15 @@ function useFormAction(invalidate: readonly unknown[][]) {
   return { run, error, pending };
 }
 
-function ActionError({ message }: { message: string }) {
-  if (!message) return null;
-  return (
-    <p role="alert" className="text-sm text-red-700">
-      {message}
-    </p>
-  );
+/**
+ * The Next report pages posted native `<form action={serverAction}>`; a
+ * thrown action error rendered the (app)/error.tsx boundary ("Something
+ * went wrong", never the message). Rethrowing during render sends it to
+ * the route errorElement, which renders the same fallback.
+ */
+function ActionError({ error }: { error: unknown }) {
+  if (error) throw error;
+  return null;
 }
 
 type ListData = {
@@ -155,7 +169,7 @@ export function ReportsPage() {
               Create report
             </Button>
             <div className="md:col-span-3">
-              <ActionError message={create.error} />
+              <ActionError error={create.error} />
             </div>
           </form>
         </section>
@@ -318,7 +332,7 @@ export function ReportPage() {
         }
       />
       <div className="px-4 pt-3 sm:px-6 lg:px-8">
-        <ActionError message={refresh.error} />
+        <ActionError error={refresh.error} />
       </div>
       <div className="grid gap-6 px-4 py-6 sm:px-6 lg:px-8 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
@@ -402,7 +416,7 @@ export function ReportPage() {
               >
                 Queue generation
               </Button>
-              <ActionError message={generate.error} />
+              <ActionError error={generate.error} />
             </form>
             <div className="mt-5 rounded-lg bg-muted p-4 text-sm">
               <p>
@@ -489,7 +503,7 @@ export function ReportPage() {
                   <GitBranch className="size-4" />
                   Create new revision
                 </Button>
-                <ActionError message={revision.error} />
+                <ActionError error={revision.error} />
               </form>
             ) : null}
           </section>
@@ -556,7 +570,7 @@ export function ReportPage() {
               >
                 Apply transition
               </Button>
-              <ActionError message={transition.error} />
+              <ActionError error={transition.error} />
             </form>
           </section>
           <section className="rounded-xl border bg-paper p-5">

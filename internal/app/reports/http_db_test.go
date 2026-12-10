@@ -32,12 +32,18 @@ import (
 
 type httpFixture struct {
 	*fixture
-	handler http.Handler
-	cookie  string
-	rec     *events.Recorder
+	handler  http.Handler
+	cookie   string
+	rec      *events.Recorder
+	deps     *app.Deps
+	sessions *session.Store
 }
 
-func newHTTPFixture(t *testing.T) *httpFixture {
+func newHTTPFixture(t *testing.T) *httpFixture { return newHTTPFixtureWith(t, nil) }
+
+// newHTTPFixtureWith lets a test adjust Deps (storage, Jobs port) before
+// Register runs.
+func newHTTPFixtureWith(t *testing.T, configure func(*app.Deps)) *httpFixture {
 	f := newFixture(t)
 	url := os.Getenv("TEST_DATABASE_URL")
 	env := map[string]string{"NODE_ENV": "test", "BETTER_AUTH_SECRET": "reports-http-test-secret-0123456789abcdef", "LOCAL_STORAGE_ROOT": t.TempDir()}
@@ -59,6 +65,9 @@ func newHTTPFixture(t *testing.T) *httpFixture {
 		Auth:  &authz.Resolver{DB: database, Sessions: sessions, Checker: checker},
 		Audit: &audit.Logger{DB: database}, Events: rec, Services: &app.Services{},
 	}
+	if configure != nil {
+		configure(deps)
+	}
 	root := chi.NewRouter()
 	root.Use(httpx.RequestIDMiddleware, authz.CacheMiddleware)
 	appRouter := root.With(httpx.SameOrigin([]string{cfg.AuthOrigin()}))
@@ -72,8 +81,27 @@ func newHTTPFixture(t *testing.T) *httpFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sessions.Delete(context.Background(), s.Token) })
-	return &httpFixture{fixture: f, handler: root, rec: rec,
+	return &httpFixture{fixture: f, handler: root, rec: rec, deps: deps, sessions: sessions,
 		cookie: sessions.Names.SessionToken + "=" + session.SignCookieValue(s.Token, cfg.AuthSecret) + "; " + authz.ActiveOrganisationCookie + "=" + f.orgA}
+}
+
+// cookieFor signs in another orgA user with the given organisation role.
+func (h *httpFixture) cookieFor(t *testing.T, user, role string) string {
+	h.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, $3)`, h.orgA, user, role)
+	s, err := h.sessions.Create(context.Background(), user, "127.0.0.1", "go-test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.sessions.Delete(context.Background(), s.Token) })
+	return h.sessions.Names.SessionToken + "=" + session.SignCookieValue(s.Token, h.deps.Config.AuthSecret) + "; " + authz.ActiveOrganisationCookie + "=" + h.orgA
+}
+
+// doAs is do with another user's cookie.
+func (h *httpFixture) doAs(cookie, method, path string, body any, action bool) *httptest.ResponseRecorder {
+	saved := h.cookie
+	h.cookie = cookie
+	defer func() { h.cookie = saved }()
+	return h.do(method, path, body, action)
 }
 
 func (h *httpFixture) do(method, path string, body any, action bool) *httptest.ResponseRecorder {

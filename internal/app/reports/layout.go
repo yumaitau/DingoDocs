@@ -97,67 +97,78 @@ func decodeDataURI(uri string) []byte {
 	return b
 }
 
-// invalid is a layout validation failure. Like the TS ZodError/Error thrown
-// by validateReportTemplate inside a server action, its message is shown
-// in the editor (userFacingError), so it is a domain error.
+// invalid is a plain `throw new Error(...)` from the TS layout code: a
+// domain error whose message the editor shows (userFacingError).
 func invalid(format string, a ...any) error {
 	return apperr.Domain(fmt.Sprintf(format, a...))
+}
+
+// zodFail is a ZodError thrown by sectionSchema/examSchema.parse. TS
+// surfaced err.message (a JSON array of issues) to the editor, which treats
+// a leading "[" as a raw trace and shows its fallback text; here it is a
+// 400 validation_error ("Request validation failed", which the editor maps
+// to the same fallback) carrying zod-shaped issues.
+func zodFail(path []any, code, format string, a ...any) error {
+	return apperr.Validation(apperr.Issue{Code: code, Path: path, Message: fmt.Sprintf(format, a...)})
 }
 
 // ParseReportSections mirrors parseReportSections (zod sectionSchema).
 func ParseReportSections(sections []SectionDefinition) ([]SectionDefinition, error) {
 	if len(sections) < 1 {
-		return nil, invalid("Too small: expected array to have >=1 items")
+		return nil, zodFail([]any{}, "too_small", "Too small: expected array to have >=1 items")
 	}
 	if len(sections) > 400 {
-		return nil, invalid("Too big: expected array to have <=400 items")
+		return nil, zodFail([]any{}, "too_big", "Too big: expected array to have <=400 items")
 	}
 	for i, s := range sections {
-		if len(s.ID) < 1 || utf16Len(s.ID) > 100 {
-			return nil, invalid("Report block %d has an invalid identifier", i+1)
+		if zodLen(s.ID) < 1 {
+			return nil, zodFail([]any{i, "id"}, "too_small", "Too small: expected string to have >=1 characters")
+		}
+		if zodLen(s.ID) > 100 {
+			return nil, zodFail([]any{i, "id"}, "too_big", "Too big: expected string to have <=100 characters")
 		}
 		if !isSectionType(s.Type) {
-			return nil, invalid("Invalid option: expected one of %s", strings.Join(quoteAll(SectionTypes), "|"))
+			return nil, zodFail([]any{i, "type"}, "invalid_value", "Invalid option: expected one of %s", strings.Join(quoteAll(SectionTypes), "|"))
 		}
-		if s.Title != nil && utf16Len(*s.Title) > 300 {
-			return nil, invalid("Too big: expected string to have <=300 characters")
+		if s.Title != nil && zodLen(*s.Title) > 300 {
+			return nil, zodFail([]any{i, "title"}, "too_big", "Too big: expected string to have <=300 characters")
 		}
-		if s.Content != nil && utf16Len(*s.Content) > 200_000 {
-			return nil, invalid("Too big: expected string to have <=200000 characters")
+		if s.Content != nil && zodLen(*s.Content) > 200_000 {
+			return nil, zodFail([]any{i, "content"}, "too_big", "Too big: expected string to have <=200000 characters")
 		}
-		if s.ReusableKey != nil && utf16Len(*s.ReusableKey) > 100 {
-			return nil, invalid("Too big: expected string to have <=100 characters")
+		if s.ReusableKey != nil && zodLen(*s.ReusableKey) > 100 {
+			return nil, zodFail([]any{i, "reusableKey"}, "too_big", "Too big: expected string to have <=100 characters")
 		}
 		if c := s.Condition; c != nil {
 			switch c.Field {
 			case "hasFindings", "hasEvidence", "hasScope", "status", "hasCritical", "hasHigh":
 			default:
-				return nil, invalid("Invalid condition field")
+				return nil, zodFail([]any{i, "condition", "field"}, "invalid_value", `Invalid option: expected one of "hasFindings"|"hasEvidence"|"hasScope"|"status"|"hasCritical"|"hasHigh"`)
 			}
 			switch c.Operator {
 			case "equals", "not_equals", "truthy":
 			default:
-				return nil, invalid("Invalid condition operator")
+				return nil, zodFail([]any{i, "condition", "operator"}, "invalid_value", `Invalid option: expected one of "equals"|"not_equals"|"truthy"`)
 			}
 			switch c.Value.(type) {
 			case nil, string, bool:
 			default:
-				return nil, invalid("Invalid condition value")
+				return nil, zodFail([]any{i, "condition", "value"}, "invalid_union", "Invalid input")
 			}
 		}
-		for _, v := range s.Options {
+		for key, v := range s.Options {
 			switch n := v.(type) {
 			case string, bool:
 			case float64:
 				if math.IsInf(n, 0) || math.IsNaN(n) {
-					return nil, invalid("Invalid block option")
+					return nil, zodFail([]any{i, "options", key}, "invalid_union", "Invalid input")
 				}
 			default:
-				return nil, invalid("Invalid block option")
+				return nil, zodFail([]any{i, "options", key}, "invalid_union", "Invalid input")
 			}
 		}
 		if uri, ok := s.Options["imageDataUri"]; ok && truthy(uri) && SafeReportImage(uri) == "" {
-			return nil, invalid("Screenshots must be PNG or JPEG images under 8 MB")
+			return nil, zodFail([]any{i, "options", "imageDataUri"}, "custom", "Screenshots must be PNG or JPEG images under 8 MB")
 		}
 	}
 	seen := map[string]bool{}
@@ -212,22 +223,22 @@ func ParseExam(e *ReportExam) (*ReportExam, error) {
 		return nil, nil
 	}
 	if e.Type != "osai" {
-		return nil, invalid(`Invalid input: expected "osai"`)
+		return nil, zodFail([]any{"type"}, "invalid_value", `Invalid input: expected "osai"`)
 	}
 	out := ReportExam{
 		Type:           "osai",
-		OSID:           strings.TrimSpace(e.OSID),
-		CandidateName:  strings.TrimSpace(e.CandidateName),
+		OSID:           jsTrim(e.OSID),
+		CandidateName:  jsTrim(e.CandidateName),
 		CandidateEmail: e.CandidateEmail,
 	}
-	if utf16Len(out.OSID) > 30 {
-		return nil, invalid("Too big: expected string to have <=30 characters")
+	if zodLen(out.OSID) > 30 {
+		return nil, zodFail([]any{"osid"}, "too_big", "Too big: expected string to have <=30 characters")
 	}
-	if utf16Len(out.CandidateName) > 200 {
-		return nil, invalid("Too big: expected string to have <=200 characters")
+	if zodLen(out.CandidateName) > 200 {
+		return nil, zodFail([]any{"candidateName"}, "too_big", "Too big: expected string to have <=200 characters")
 	}
 	if out.CandidateEmail != "" && !validEmail(out.CandidateEmail) {
-		return nil, invalid("Invalid email address")
+		return nil, zodFail([]any{"candidateEmail"}, "invalid_union", "Invalid input")
 	}
 	return &out, nil
 }
