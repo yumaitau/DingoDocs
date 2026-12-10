@@ -1,0 +1,233 @@
+package reports
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/db"
+	"dingodocs/internal/jobs"
+	"dingodocs/internal/logx"
+	"dingodocs/internal/storage"
+)
+
+// TODO(integrations-ops): everything in this file is a stop-gap used only
+// while d.Storage / the Jobs port are nil on the parallel reports branch.
+// Once integrations-ops provides them, the real implementations are used
+// and these paths are dead code (the integrator may delete the file).
+
+var storageKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9/_.-]+$`)
+
+// localStore mirrors LocalStorageProvider (same root, key rules, sha256).
+type localStore struct{ root string }
+
+func newLocalStore(root string) (*localStore, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	return &localStore{root: abs}, nil
+}
+
+func (l *localStore) pathFor(key string) (string, error) {
+	if key == "" || strings.HasPrefix(key, "/") || !storageKeyPattern.MatchString(key) {
+		return "", errors.New("Invalid storage key")
+	}
+	for _, seg := range strings.Split(key, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", errors.New("Invalid storage key")
+		}
+	}
+	p := filepath.Join(l.root, key)
+	if p != l.root && !strings.HasPrefix(p, l.root+string(os.PathSeparator)) {
+		return "", errors.New("Storage key escapes configured root")
+	}
+	return p, nil
+}
+
+func (l *localStore) Name() string { return "local" }
+
+func (l *localStore) Put(_ context.Context, in storage.PutInput) (storage.StoredObject, error) {
+	p, err := l.pathFor(in.Key)
+	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return storage.StoredObject{}, err
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), in.Body)
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err == nil && in.ExpectedSize >= 0 && in.ExpectedSize != n {
+		err = errors.New("Uploaded size does not match declared size")
+	}
+	if err != nil {
+		_ = os.Remove(p)
+		return storage.StoredObject{}, err
+	}
+	return storage.StoredObject{Key: in.Key, Size: n, SHA256: hex.EncodeToString(h.Sum(nil)), MediaType: in.MediaType}, nil
+}
+
+func (l *localStore) Get(_ context.Context, key string) (io.ReadCloser, error) {
+	p, err := l.pathFor(key)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(p)
+}
+
+func (l *localStore) Delete(_ context.Context, key string) error {
+	p, err := l.pathFor(key)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func (l *localStore) Exists(_ context.Context, key string) (bool, error) {
+	p, err := l.pathFor(key)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(p)
+	return err == nil, nil
+}
+
+func (l *localStore) HealthCheck(context.Context) error {
+	if err := os.MkdirAll(l.root, 0o700); err != nil {
+		return err
+	}
+	_, err := os.Stat(l.root)
+	return err
+}
+
+// storageFor returns d.Storage, or the local fallback for STORAGE_PROVIDER
+// local (the default) when integrations-ops has not provided one.
+func storageFor(d *app.Deps) func() storage.Provider {
+	var fallback storage.Provider
+	return func() storage.Provider {
+		if d.Storage != nil {
+			return d.Storage
+		}
+		if fallback != nil {
+			return fallback
+		}
+		if p := d.Config.GetDefault("STORAGE_PROVIDER", "local"); p != "local" {
+			return nil
+		}
+		l, err := newLocalStore(d.Config.GetDefault("LOCAL_STORAGE_ROOT", "./storage/data"))
+		if err != nil {
+			return nil
+		}
+		fallback = l
+		return fallback
+	}
+}
+
+// runQueuedJobInline is the fallback worker used only when no Jobs port
+// exists. After the queueing transaction commits it drains report.generate
+// jobs through the same fenced queue functions the Go dispatcher uses
+// (jobs.Claim / Complete / Fail), so attempts, max_attempts, retry backoff
+// (min(3600, 2^attempts*15)s) and dead-lettering match
+// src/lib/jobs/service.ts. A retried job is picked up again by a timer
+// after its backoff. background_jobs has no RLS: system path.
+func (s *Service) runQueuedJobInline(string) {
+	pool := s.DB.Pool
+	if pool == nil {
+		return
+	}
+	go s.drainReportJobs(pool)
+}
+
+var reportJobFilter = jobs.TypeFilter{Types: []string{"report.generate"}}
+
+func (s *Service) drainReportJobs(pool *pgxpool.Pool) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(jobs.LeaseSeconds())*time.Second)
+	defer cancel()
+	ctx = db.WithoutScope(ctx)
+	for {
+		claimed, err := jobs.Claim(ctx, pool, reportJobFilter, 4)
+		if err != nil {
+			logx.Error("job.claim_failed", map[string]any{"lane": "reports-inline", "errorMessage": err.Error()})
+			return
+		}
+		if len(claimed) == 0 {
+			return
+		}
+		for _, job := range claimed {
+			s.runReportJob(ctx, pool, job)
+		}
+	}
+}
+
+func (s *Service) runReportJob(ctx context.Context, pool *pgxpool.Pool, job jobs.Job) {
+	err := func() (err error) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				err = fmt.Errorf("job panicked: %v", recovered)
+			}
+		}()
+		return s.HandleJob(ctx, job.Payload)
+	}()
+	if err == nil {
+		if _, cerr := jobs.Complete(ctx, pool, job); cerr != nil {
+			logx.Error("job.complete_failed", map[string]any{"jobId": job.ID, "jobType": job.Type})
+		}
+		logx.Info("job.completed", map[string]any{"jobId": job.ID, "jobType": job.Type, "attempt": job.Attempts, "lane": "reports-inline"})
+		return
+	}
+	terminal, applied, ferr := jobs.Fail(ctx, pool, job, err.Error())
+	logx.Error("job.failed", map[string]any{"jobId": job.ID, "jobType": job.Type, "attempt": job.Attempts, "terminal": terminal, "fenced": !applied, "lane": "reports-inline"})
+	if ferr == nil && applied && !terminal {
+		delay := s.retryDelay(job.Attempts)
+		time.AfterFunc(delay, func() { s.drainReportJobs(pool) })
+	}
+}
+
+// retryDelay is jobs.RetryDelay unless a test overrides it.
+func (s *Service) retryDelay(attempts int) time.Duration {
+	if s.RetryDelay != nil {
+		return s.RetryDelay(attempts)
+	}
+	return jobs.RetryDelay(attempts)
+}
+
+// HandleJob validates a report.generate payload (src/lib/jobs/service.ts)
+// and runs generateReportJob.
+func (s *Service) HandleJob(ctx context.Context, payload map[string]any) error {
+	versionID, ok := payload["reportVersionId"].(string)
+	raw, isList := payload["formats"].([]any)
+	if !ok || !isList {
+		return errors.New("Report generation job payload is invalid")
+	}
+	formats := make([]string, 0, len(raw))
+	for _, f := range raw {
+		str, _ := f.(string)
+		if !IsFormat(str) {
+			return errors.New("Report generation job payload is invalid")
+		}
+		formats = append(formats, str)
+	}
+	return s.GenerateJob(ctx, versionID, formats)
+}
