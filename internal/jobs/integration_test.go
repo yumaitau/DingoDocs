@@ -207,23 +207,25 @@ func TestDispatcherRunsLanesConcurrently(t *testing.T) {
 	}
 }
 
-func TestNodeCallbackCarriesFailureMessage(t *testing.T) {
-	var authorization string
-	var received map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authorization = r.Header.Get("Authorization")
-		json.NewDecoder(r.Body).Decode(&received)
-		w.WriteHeader(http.StatusInternalServerError)
-		io.WriteString(w, `{"error":"Report generation job payload is invalid"}`)
-	}))
-	defer server.Close()
-	callback := &NodeCallback{URL: server.URL, Token: "t0k", Client: server.Client()}
-	err := callback.Handle(context.Background(), Job{ID: "id-1", Type: "report.generate", Payload: map[string]any{"a": 1.0}, Attempts: 2})
-	if err == nil || err.Error() != "Report generation job payload is invalid" {
+// The registry replaces the Node callback: registered handlers run
+// in-process and unknown types fail like runJob's final throw.
+func TestRegistryRunsHandlersAndRejectsUnknownTypes(t *testing.T) {
+	registry := NewRegistry()
+	if err := registry.Handle(context.Background(), Job{Type: "health.noop"}); err != nil {
+		t.Fatal(err)
+	}
+	err := registry.Handle(context.Background(), Job{Type: "report.generate"})
+	if err == nil || err.Error() != "No handler registered for job type report.generate" {
 		t.Fatalf("got %v", err)
 	}
-	if authorization != "Bearer t0k" || received["type"] != "report.generate" || received["attempt"] != 2.0 {
-		t.Fatalf("request %q %+v", authorization, received)
+	var got Job
+	registry.Register("report.generate", func(_ context.Context, job Job) error {
+		got = job
+		return errors.New("Report generation job payload is invalid")
+	})
+	err = registry.Handle(context.Background(), Job{ID: "id-1", Type: "report.generate", Attempts: 2})
+	if err == nil || err.Error() != "Report generation job payload is invalid" || got.ID != "id-1" {
+		t.Fatalf("got %v %+v", err, got)
 	}
 }
 

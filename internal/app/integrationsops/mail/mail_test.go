@@ -1,0 +1,93 @@
+package mail
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"dingodocs/internal/email"
+)
+
+func envOf(values map[string]string) func(string) string {
+	return func(k string) string { return values[k] }
+}
+
+func TestUsesNativeSESWithoutSMTPCredentials(t *testing.T) {
+	var got []Message
+	s := &Sender{Getenv: envOf(map[string]string{
+		"NODE_ENV": "production", "EMAIL_PROVIDER": "ses", "EMAIL_FROM": "DingoDocs <security@example.com>",
+	})}
+	s.SendSES = func(_ context.Context, m Message) error { got = append(got, m); return nil }
+	s.SendSMTP = func(context.Context, Message) error { t.Fatal("smtp used"); return nil }
+	if err := s.SendAuthentication(context.Background(), "person@example.net", "https://dingodocs.example.com/verify/token", email.PurposeVerifyEmail); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].From != "DingoDocs <security@example.com>" || got[0].To != "person@example.net" || got[0].Subject != "Verify your DingoDocs email" {
+		t.Fatalf("got %+v", got)
+	}
+	if !strings.Contains(got[0].Text, "https://dingodocs.example.com/verify/token") {
+		t.Fatal("link missing")
+	}
+}
+
+func TestRejectsDisabledDeliveryWhileVerificationRequired(t *testing.T) {
+	s := &Sender{Getenv: envOf(map[string]string{"EMAIL_PROVIDER": "none", "REQUIRE_EMAIL_VERIFICATION": "true"})}
+	err := s.SendAuthentication(context.Background(), "person@example.net", "https://x/verify", "")
+	if err == nil || err.Error() != "EMAIL_PROVIDER=none requires REQUIRE_EMAIL_VERIFICATION=false" {
+		t.Fatalf("got %v", err)
+	}
+	s = &Sender{Getenv: envOf(map[string]string{"EMAIL_PROVIDER": "none", "REQUIRE_EMAIL_VERIFICATION": "false"})}
+	if err := s.SendAuthentication(context.Background(), "person@example.net", "https://x/verify", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreservesSMTPDelivery(t *testing.T) {
+	var subject string
+	s := &Sender{Getenv: envOf(map[string]string{"NODE_ENV": "production", "EMAIL_PROVIDER": "smtp"})}
+	s.SendSMTP = func(_ context.Context, m Message) error { subject = m.Subject; return nil }
+	if err := s.SendAuthentication(context.Background(), "person@example.net", "https://x/reset", email.PurposeResetPassword); err != nil {
+		t.Fatal(err)
+	}
+	if subject != "Reset your DingoDocs password" {
+		t.Fatalf("subject %q", subject)
+	}
+}
+
+func TestProviderDefaultsAndPreview(t *testing.T) {
+	// No provider, no SMTP host, development -> preview (no send).
+	s := &Sender{Getenv: envOf(nil)}
+	s.SendSMTP = func(context.Context, Message) error { t.Fatal("sent"); return nil }
+	if err := s.SendAuthentication(context.Background(), "a@b.c", "https://x", ""); err != nil {
+		t.Fatal(err)
+	}
+	s = &Sender{Getenv: envOf(map[string]string{"EMAIL_PROVIDER": "preview", "NODE_ENV": "production"})}
+	if err := s.SendAuthentication(context.Background(), "a@b.c", "https://x", ""); err == nil || err.Error() != "Preview email delivery is disabled in production" {
+		t.Fatalf("got %v", err)
+	}
+	s = &Sender{Getenv: envOf(map[string]string{"EMAIL_PROVIDER": "pigeon"})}
+	if err := s.SendAuthentication(context.Background(), "a@b.c", "https://x", ""); err == nil || err.Error() != "Unsupported EMAIL_PROVIDER: pigeon" {
+		t.Fatalf("got %v", err)
+	}
+	if (&Sender{Getenv: envOf(map[string]string{"SMTP_FROM": "S <s@x.y>"})}).From() != "S <s@x.y>" {
+		t.Fatal("SMTP_FROM fallback")
+	}
+}
+
+func TestRequiresSTARTTLSWhenSMTPDoesNotUseImplicitTLS(t *testing.T) {
+	o, _ := SMTPTransportOptions(envOf(map[string]string{"SMTP_HOST": "smtp.example.com", "SMTP_PORT": "587", "SMTP_SECURE": "false"}))
+	if o.Secure || !o.RequireTLS || o.Port != 587 {
+		t.Fatalf("%+v", o)
+	}
+	o, _ = SMTPTransportOptions(envOf(map[string]string{"SMTP_HOST": "smtp.example.com", "SMTP_PORT": "465", "SMTP_SECURE": "true"}))
+	if !o.Secure || o.RequireTLS {
+		t.Fatalf("%+v", o)
+	}
+	o, _ = SMTPTransportOptions(envOf(map[string]string{"SMTP_HOST": "relay.corp.internal", "SMTP_PORT": "25", "SMTP_SECURE": "false", "SMTP_REQUIRE_TLS": "false"}))
+	if o.Secure || o.RequireTLS {
+		t.Fatalf("%+v", o)
+	}
+	if _, err := SMTPTransportOptions(envOf(nil)); err == nil || err.Error() != "SMTP_HOST is required for SMTP email delivery" {
+		t.Fatalf("got %v", err)
+	}
+}

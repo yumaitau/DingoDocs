@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -37,137 +36,141 @@ func AuthSecret() (string, error) {
 	return developmentAuthSecret, nil
 }
 
-// Worker is the process-wide singleton the start route launches. Production
-// serves every Go route from one process, so package state is shared.
-type Worker struct {
-	mu      sync.Mutex
-	cancel  context.CancelFunc
-	done    chan struct{}
+// GoJobTypes run on the delivery lane (network fan-out, high concurrency).
+// Every other registered type runs on the "work" lane (report rendering,
+// evidence scanning, retention), which used to be the Node callback lane.
+var GoJobTypes = []string{"health.noop", "webhook.deliver", "notification.deliver"}
+
+// Registry maps job types to in-process handlers. It replaces the Go→Node
+// callback (/api/internal/jobs/run): every job now runs in this process.
+type Registry struct {
+	mu       sync.RWMutex
+	handlers map[string]Handler
+}
+
+// NewRegistry returns an empty registry with health.noop installed.
+func NewRegistry() *Registry {
+	r := &Registry{handlers: map[string]Handler{}}
+	r.Register("health.noop", func(context.Context, Job) error { return nil })
+	return r
+}
+
+// Register installs (or replaces) the handler for a job type.
+func (r *Registry) Register(jobType string, h Handler) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.handlers[jobType] = h
+}
+
+// Lookup returns the handler for a type.
+func (r *Registry) Lookup(jobType string) (Handler, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	h, ok := r.handlers[jobType]
+	return h, ok
+}
+
+// Handle runs a job, failing it (like runJob's final throw) when no
+// handler is registered for its type.
+func (r *Registry) Handle(ctx context.Context, job Job) error {
+	h, ok := r.Lookup(job.Type)
+	if !ok {
+		return fmt.Errorf("No handler registered for job type %s", job.Type)
+	}
+	return h(ctx, job)
+}
+
+// RuntimeOptions configure the in-process dispatcher (JOB_* env vars).
+type RuntimeOptions struct {
+	DeliveryConcurrency int // JOB_DELIVERY_CONCURRENCY (16)
+	WorkConcurrency     int // JOB_NODE_CONCURRENCY (2), kept for env compat
+	Poll                time.Duration
+	Location            *time.Location // CRON_TIMEZONE
+	// Daily runs once a day at 02:15 local (scheduled retention enqueue).
+	Daily func(ctx context.Context, now time.Time) error
+}
+
+// Runtime is the running dispatcher.
+type Runtime struct {
 	started time.Time
+	done    chan struct{}
+	cancel  context.CancelFunc
 }
 
-var worker Worker
-
-// StartOptions come from the Node.js process that triggers the start.
-type StartOptions struct {
-	// CallbackOrigin is the Next.js server's own loopback origin.
-	CallbackOrigin string
-}
-
-// Start launches the dispatcher once per process; later calls are no-ops.
-func Start(options StartOptions) (started bool, err error) {
-	worker.mu.Lock()
-	defer worker.mu.Unlock()
-	if worker.cancel != nil {
-		return false, nil
+// StartRuntime launches the dispatcher on pool until ctx is cancelled.
+// Unlike the old Start it needs no callback origin and no separate pool.
+func StartRuntime(ctx context.Context, pool *pgxpool.Pool, registry *Registry, o RuntimeOptions) *Runtime {
+	if o.DeliveryConcurrency <= 0 {
+		o.DeliveryConcurrency = 16
 	}
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		return false, errors.New("DATABASE_URL is not set")
+	if o.WorkConcurrency <= 0 {
+		o.WorkConcurrency = 2
 	}
-	secret, err := AuthSecret()
-	if err != nil {
-		return false, err
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		return false, fmt.Errorf("DATABASE_URL is invalid: %w", err)
-	}
-	// The pool is shared by every lane; keep it modest beside Node's pool.
-	config.MaxConns = int32(EnvInt("JOB_DATABASE_POOL_MAX", 8))
-	config.MaxConnIdleTime = 30 * time.Second
-	config.ConnConfig.ConnectTimeout = 10 * time.Second
-	ctx, cancel := context.WithCancel(context.Background())
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		cancel()
-		return false, err
-	}
-	location, err := time.LoadLocation(envOr("CRON_TIMEZONE", "Australia/Sydney"))
-	if err != nil {
-		location = time.UTC
-	}
-	delivery := NewDelivery(pool)
-	native := map[string]Handler{
-		"health.noop": func(context.Context, Job) error { return nil },
-		"webhook.deliver": func(ctx context.Context, job Job) error {
-			id, ok := job.Payload["deliveryId"].(string)
-			if !ok {
-				return errors.New("Webhook job payload is invalid")
-			}
-			return delivery.DeliverWebhook(ctx, id)
-		},
-		"notification.deliver": func(ctx context.Context, job Job) error {
-			id, ok := job.Payload["deliveryId"].(string)
-			if !ok {
-				return errors.New("Notification job payload is invalid")
-			}
-			return delivery.DeliverNotification(ctx, id)
-		},
-	}
-	node := &NodeCallback{
-		URL:   strings.TrimRight(options.CallbackOrigin, "/") + "/api/internal/jobs/run",
-		Token: InternalJobToken(secret),
-		// Loopback to our own server only; no proxy, no redirects.
-		Client: &http.Client{
-			Transport: &http.Transport{Proxy: nil},
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+	if o.Poll <= 0 {
+		o.Poll = 2 * time.Second
 	}
 	dispatcher := &Dispatcher{
 		Pool: pool,
-		Poll: time.Duration(EnvInt("JOB_POLL_MS", 2000)) * time.Millisecond,
+		Poll: o.Poll,
 		Lanes: []Lane{
-			{
-				Name:        "delivery",
-				Filter:      TypeFilter{Types: GoJobTypes},
-				Concurrency: EnvInt("JOB_DELIVERY_CONCURRENCY", 16),
-				Handle: func(ctx context.Context, job Job) error {
-					return native[job.Type](ctx, job)
-				},
-			},
-			{
-				Name:        "node",
-				Filter:      TypeFilter{Types: GoJobTypes, Exclude: true},
-				Concurrency: EnvInt("JOB_NODE_CONCURRENCY", 2),
-				Handle:      node.Handle,
-			},
+			{Name: "delivery", Filter: TypeFilter{Types: GoJobTypes}, Concurrency: o.DeliveryConcurrency, Handle: registry.Handle},
+			{Name: "work", Filter: TypeFilter{Types: GoJobTypes, Exclude: true}, Concurrency: o.WorkConcurrency, Handle: registry.Handle},
 		},
-		Daily: func(ctx context.Context, now time.Time) error {
-			return EnqueueScheduledRetention(ctx, pool, now)
-		},
+		Daily:    o.Daily,
 		DailyAt:  [2]int{2, 15},
-		Location: location,
+		Location: o.Location,
 	}
-	done := make(chan struct{})
+	runCtx, cancel := context.WithCancel(ctx)
+	rt := &Runtime{started: time.Now(), done: make(chan struct{}), cancel: cancel}
 	go func() {
-		defer close(done)
-		defer pool.Close()
-		dispatcher.Run(ctx)
+		defer close(rt.done)
+		dispatcher.Run(runCtx)
 	}()
-	worker.cancel = cancel
-	worker.done = done
-	worker.started = time.Now()
 	Log("info", "job.worker_started", map[string]any{
-		"runtime": "go", "callback": node.URL,
-		"deliveryConcurrency": dispatcher.Lanes[0].Concurrency,
-		"nodeConcurrency":     dispatcher.Lanes[1].Concurrency,
+		"runtime": "go", "deliveryConcurrency": o.DeliveryConcurrency, "workConcurrency": o.WorkConcurrency,
 	})
-	return true, nil
+	return rt
 }
 
-// Status reports whether the dispatcher is running and since when.
-func Status() (running bool, since time.Time) {
-	worker.mu.Lock()
-	defer worker.mu.Unlock()
-	return worker.cancel != nil, worker.started
-}
-
-func envOr(name, fallback string) string {
-	if value := os.Getenv(name); value != "" {
-		return value
+// Stop cancels claiming and waits (up to timeout) for in-flight jobs.
+func (rt *Runtime) Stop(timeout time.Duration) {
+	rt.cancel()
+	select {
+	case <-rt.done:
+	case <-time.After(timeout):
 	}
-	return fallback
+}
+
+// Since is when the runtime started.
+func (rt *Runtime) Since() time.Time { return rt.started }
+
+// Done is closed after the dispatcher exits.
+func (rt *Runtime) Done() <-chan struct{} { return rt.done }
+
+// EnvInt reads a positive integer setting with a default.
+func envInt(getenv func(string) string, name string, fallback int) int {
+	var n int
+	if _, err := fmt.Sscanf(getenv(name), "%d", &n); err != nil || n <= 0 {
+		return fallback
+	}
+	return n
+}
+
+// OptionsFromEnv reads JOB_DELIVERY_CONCURRENCY, JOB_NODE_CONCURRENCY,
+// JOB_POLL_MS and CRON_TIMEZONE (default Australia/Sydney).
+func OptionsFromEnv(getenv func(string) string) RuntimeOptions {
+	zone := getenv("CRON_TIMEZONE")
+	if zone == "" {
+		zone = "Australia/Sydney"
+	}
+	location, err := time.LoadLocation(zone)
+	if err != nil {
+		location = time.UTC
+	}
+	return RuntimeOptions{
+		DeliveryConcurrency: envInt(getenv, "JOB_DELIVERY_CONCURRENCY", 16),
+		WorkConcurrency:     envInt(getenv, "JOB_NODE_CONCURRENCY", 2),
+		Poll:                time.Duration(envInt(getenv, "JOB_POLL_MS", 2000)) * time.Millisecond,
+		Location:            location,
+	}
 }

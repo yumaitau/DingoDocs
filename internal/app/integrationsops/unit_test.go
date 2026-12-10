@@ -1,0 +1,144 @@
+package integrationsops
+
+import (
+	"context"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/config"
+)
+
+// key-lifetime.test.ts
+func TestAPIKeyLifetime(t *testing.T) {
+	now := time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC)
+	if got, _ := APIKeyExpiryFromDate("", now); !got.Equal(now.Add(90 * day)) {
+		t.Fatalf("default %v", got)
+	}
+	if got, _ := APIKeyExpiryFromDate("2026-12-01", now); got.UTC().Format("2006-01-02T15:04:05.000Z") != "2026-12-01T23:59:59.999Z" {
+		t.Fatalf("end of day %v", got)
+	}
+	_, maxDate, _ := APIKeyDateBounds(now)
+	if maxDate != "2027-11-04" {
+		t.Fatalf("max %s", maxDate)
+	}
+	if got, err := APIKeyExpiryFromDate(maxDate, now); err != nil || !got.Equal(now.Add(365*day)) {
+		t.Fatalf("capped %v %v", got, err)
+	}
+	if _, err := APIKeyExpiryFromDate("2027-11-05", now); err == nil || !strings.Contains(err.Error(), "within 365 days") {
+		t.Fatalf("beyond max: %v", err)
+	}
+	if _, err := APIKeyExpiryFromDate("2026-11-03", now); err == nil || !strings.Contains(err.Error(), "in the future") {
+		t.Fatalf("past: %v", err)
+	}
+	if err := AssertAPIKeyExpiry(now.Add(366*day), now); err == nil || !strings.Contains(err.Error(), "within 365 days") {
+		t.Fatalf("assert: %v", err)
+	}
+}
+
+func serviceWithEnv(env map[string]string) *Service {
+	cfg, _ := config.FromEnv(func(k string) string { return env[k] })
+	s := NewService(&app.Deps{Config: cfg})
+	s.Lookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("1.1.1.1")}, nil
+	}
+	return s
+}
+
+// ai-base-url.test.ts
+func TestProviderBaseURL(t *testing.T) {
+	ctx := context.Background()
+	expect := func(s *Service, provider, configured, want string) {
+		t.Helper()
+		got, err := s.ProviderBaseURL(ctx, provider, configured)
+		if err != nil || got != want {
+			t.Fatalf("%s %q -> %q %v (want %q)", provider, configured, got, err, want)
+		}
+	}
+	reject := func(s *Service, provider, configured, contains string) {
+		t.Helper()
+		if _, err := s.ProviderBaseURL(ctx, provider, configured); err == nil || !strings.Contains(err.Error(), contains) {
+			t.Fatalf("%q: %v (want %q)", configured, err, contains)
+		}
+	}
+	dev := serviceWithEnv(map[string]string{"NODE_ENV": "development"})
+	expect(dev, "ollama", "http://127.0.0.1:11434/", "http://127.0.0.1:11434")
+
+	prod := serviceWithEnv(map[string]string{"NODE_ENV": "production"})
+	reject(prod, "ollama", "http://127.0.0.1:6379", "")
+	expect(prod, "ollama", "http://127.0.0.1:11434/?x=1", "http://127.0.0.1:11434")
+	reject(prod, "ollama", "http://1.1.1.1", "HTTPS")
+	reject(prod, "ollama", "https://10.0.0.5:11434", "private network")
+
+	operator := serviceWithEnv(map[string]string{"NODE_ENV": "production", "OLLAMA_BASE_URL": "http://10.0.0.5:11434"})
+	expect(operator, "ollama", "http://10.0.0.5:11434/", "http://10.0.0.5:11434")
+	expect(operator, "ollama", "", "http://10.0.0.5:11434")
+	reject(operator, "ollama", "http://10.0.0.6:11434", "")
+
+	expect(prod, "ollama", "", "http://127.0.0.1:11434")
+	expect(prod, "ollama", "http://localhost:11434", "http://localhost:11434")
+	expect(prod, "ollama", "https://1.1.1.1/", "https://1.1.1.1")
+	expect(prod, "openai", "", "https://api.openai.com/v1")
+	expect(prod, "anthropic", "", "https://api.anthropic.com/v1")
+}
+
+func TestZodCompatibleValidationMessages(t *testing.T) {
+	cases := []struct {
+		v       any
+		present bool
+		rule    strRule
+		want    string
+	}{
+		{nil, true, strRule{trim: true, min: 2}, "Invalid input: expected string, received null"},
+		{nil, false, strRule{}, "Invalid input: expected string, received undefined"},
+		{" a ", true, strRule{trim: true, min: 2, max: 100}, "Too small: expected string to have >=2 characters"},
+		{strings.Repeat("x", 101), true, strRule{max: 100}, "Too big: expected string to have <=100 characters"},
+		{"not a url", true, strRule{format: "url"}, "Invalid URL"},
+		{"nope", true, strRule{format: "email"}, "Invalid email address"},
+		{"123", true, strRule{format: "uuid"}, "Invalid UUID"},
+		{"2026-02-30", true, strRule{format: "date"}, "Invalid ISO date"},
+	}
+	for _, c := range cases {
+		_, err := checkString([]any{}, c.v, c.present, c.rule)
+		if got := userFacingError(err, "fallback"); got != c.want {
+			t.Fatalf("%v: %q want %q", c.v, got, c.want)
+		}
+	}
+	if _, err := checkEnum([]any{}, "x", true, []string{"personal", "service"}); userFacingError(err, "") != `Invalid option: expected one of "personal"|"service"` {
+		t.Fatalf("enum: %v", err)
+	}
+	if _, err := checkEnum([]any{}, "yes", true, []string{AIConfirmation}); userFacingError(err, "") != `Invalid input: expected "`+AIConfirmation+`"` {
+		t.Fatalf("literal: %v", err)
+	}
+	for _, ok := range []string{"https://example.com", "http://localhost:3000/x", "mailto:a@b.c"} {
+		if !isZodURL(ok) {
+			t.Fatalf("%q rejected", ok)
+		}
+	}
+}
+
+func TestSafeInternalPath(t *testing.T) {
+	for _, ok := range []string{"/reports/1", "/engagements/x?view=Scope#f"} {
+		if !IsSafeInternalPath(ok) {
+			t.Fatalf("%q rejected", ok)
+		}
+	}
+	for _, bad := range []string{"https://x", "//evil", "/a\\b", "reports", "/x\nY", "/redirect?u=https://x"} {
+		if IsSafeInternalPath(bad) {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+}
+
+func TestJiraStatusMapping(t *testing.T) {
+	for remote, want := range map[string]string{"Done": "resolved", "In Progress": "in_progress", "Ready  for Retest": "ready_for_retest", "CLOSE": "closed"} {
+		if got, ok := MapJiraStatus(remote); !ok || got != want {
+			t.Fatalf("%q -> %q", remote, got)
+		}
+	}
+	if _, ok := MapJiraStatus("Backlog"); ok {
+		t.Fatal("unknown status mapped")
+	}
+}
