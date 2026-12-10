@@ -1,0 +1,169 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import IntegrationsPage, { type IntegrationsPageData } from "./integrations-page";
+import { apiKeyDateBounds } from "./key-lifetime";
+
+const page: IntegrationsPageData = {
+  keys: [
+    {
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Army credential",
+      kind: "personal",
+      prefix: "dd_pat_abcdefgh",
+      scopes: ["clients:read"],
+      expiresAt: null,
+      serviceAccount: null,
+    },
+  ],
+  hooks: [{ id: "h1", name: "Hook", url: "https://x.test/h", events: ["*"], version: 2 }],
+  channels: [{ id: "c1", name: "Team", provider: "slack" }],
+  ai: null,
+  failures: [{ id: "f1" }],
+  scopes: ["clients:read", "findings:read"],
+  notificationProviders: ["in_app", "smtp"],
+  aiProviders: ["ollama", "openai", "anthropic"],
+  aiConfirmation: "I confirm this data may be sent to the configured AI provider",
+  defaultApiKeyLifetimeDays: 90,
+  maxApiKeyLifetimeDays: 365,
+};
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <IntegrationsPage />
+    </QueryClientProvider>,
+  );
+}
+
+function mockFetch(handler: (url: string, init?: RequestInit) => unknown) {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) =>
+    Response.json(handler(url, init)),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("integrations page", () => {
+  it("renders the sections, lists and texts the e2e suites select", async () => {
+    mockFetch(() => page);
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "Integrations and automation" }),
+    ).toBeInTheDocument();
+    for (const name of [
+      "API credentials",
+      "Signed webhooks",
+      "Notification channels",
+      "Optional AI provider",
+      "MCP server for live testing notes",
+    ])
+      expect(screen.getByRole("heading", { name })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Credential name")).toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText("Service account name (if applicable)"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("clients:read")).toBeInTheDocument();
+    expect(screen.getByText("Hook · secret v2")).toBeInTheDocument();
+    expect(screen.getByText("Team · slack")).toBeInTheDocument();
+    expect(
+      screen.getByText("1 webhook delivery failure(s) require attention."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Organisation:\s*disabled/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Optional. Defaults to 90 days; the maximum is 365 days."),
+    ).toBeInTheDocument();
+  });
+
+  it("creates a credential and shows the one-time secret", async () => {
+    const fetchMock = mockFetch((url) =>
+      url.endsWith("/create-api-key")
+        ? {
+            ok: true,
+            data: {
+              secret: "dd_pat_secret",
+              message: "Copy this API key now. It cannot be shown again.",
+            },
+          }
+        : page,
+    );
+    renderPage();
+    fireEvent.change(await screen.findByPlaceholderText("Credential name"), {
+      target: { value: "Browser API" },
+    });
+    fireEvent.click(screen.getByLabelText("clients:read"));
+    fireEvent.click(screen.getByRole("button", { name: "Create credential" }));
+    const secret = await screen.findByLabelText(
+      "One-time secret or untrusted draft",
+    );
+    expect(secret).toHaveValue("dd_pat_secret");
+    const call = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith("/create-api-key"),
+    )!;
+    expect(JSON.parse(String(call[1]?.body))).toMatchObject({
+      name: "Browser API",
+      kind: "personal",
+      scopes: "clients:read",
+    });
+    expect(new Headers(call[1]?.headers).get("X-DingoDocs-Action")).toBe("1");
+  });
+
+  it("revokes a key through the confirmation dialog", async () => {
+    const fetchMock = mockFetch((url) =>
+      url.endsWith("/revoke-api-key") ? { ok: true } : page,
+    );
+    renderPage();
+    const row = (await screen.findByText(/Army credential/)).closest("li")!;
+    fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revoke API key?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) =>
+          String(url).endsWith("/revoke-api-key"),
+        ),
+      ).toBe(true),
+    );
+    const call = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith("/revoke-api-key"),
+    )!;
+    expect(JSON.parse(String(call[1]?.body))).toEqual({ apiKeyId: page.keys[0]!.id });
+  });
+
+  it("shows action errors as an alert", async () => {
+    mockFetch((url) =>
+      url.endsWith("/create-webhook")
+        ? { ok: true, data: { error: "URL cannot target a private network" } }
+        : page,
+    );
+    renderPage();
+    fireEvent.change(await screen.findByPlaceholderText("Webhook name"), {
+      target: { value: "Hook" },
+    });
+    fireEvent.change(
+      screen.getByPlaceholderText("https://receiver.example/hooks/dingodocs"),
+      { target: { value: "http://localhost/x" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Create webhook" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "URL cannot target a private network",
+    );
+  });
+});
+
+describe("api key date bounds", () => {
+  it("matches key-lifetime.test.ts bounds", () => {
+    const now = new Date("2026-11-04T10:00:00.000Z");
+    expect(apiKeyDateBounds(now)).toEqual({
+      min: "2026-11-04",
+      max: "2027-11-04",
+      defaultValue: "2027-02-02",
+    });
+  });
+});
