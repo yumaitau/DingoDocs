@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ImportPreviewPage from "./import-preview-page";
@@ -34,7 +34,10 @@ function renderAt(path: string) {
   return router;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("imports page", () => {
   it("keeps labels, options and export buttons and redirects after preview", async () => {
@@ -94,6 +97,61 @@ describe("imports page", () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/imports/${runId}`),
     );
+  });
+
+  it("keeps the attempt id after a failed preview and rotates it after success", async () => {
+    const attempts: string[] = [];
+    let fail = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/app/importsexchange/imports")
+          return json({
+            engagements: [{ id: engagementId, name: "Northstar", reference: "NS-1" }],
+            adapters: ["json"],
+            canExport: false,
+          });
+        if (url === "/api/app/importsexchange/preview-scanner-import") {
+          attempts.push(String((init?.body as FormData).get("attemptId")));
+          if (fail) {
+            fail = false;
+            return json(
+              { error: { code: "action_failed", message: "JSON record 1 has no title" }, requestId: "r" },
+              422,
+            );
+          }
+          return json({ ok: true, redirect: `/imports/${runId}` });
+        }
+        return json({
+          run: { id: runId, adapter: "json", sourceFilename: "f.json", sourceSha256: "abc", status: "previewed", engagementId, summary: { total: 0, new: 0, duplicate: 0, selected: 0 } },
+          items: [],
+        });
+      }),
+    );
+    const router = renderAt("/imports");
+    await screen.findByRole("heading", { name: "Imports and exports" });
+    const hidden = () =>
+      (document.querySelector('input[name="attemptId"]') as HTMLInputElement).value;
+    const before = hidden();
+    fireEvent.change(screen.getByLabelText("Engagement"), {
+      target: { value: engagementId },
+    });
+    fireEvent.change(screen.getByLabelText("Scanner file"), {
+      target: { files: [new File(["{}"], "f.json", { type: "application/json" })] },
+    });
+    const form = screen.getByRole("button", { name: "Validate and preview" }).closest("form")!;
+    fireEvent.submit(form);
+    expect(await screen.findByRole("alert")).toHaveTextContent("JSON record 1 has no title");
+    // A failed preview keeps the form, so a retry reuses the same attempt.
+    expect(hidden()).toBe(before);
+    fireEvent.submit(form);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/imports/${runId}`));
+    expect(attempts).toEqual([before, before]);
+    router.navigate("/imports");
+    await screen.findByRole("heading", { name: "Imports and exports" });
+    // After a successful preview the next form gets a new attempt id.
+    expect(hidden()).not.toBe(before);
+    expect(hidden()).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("hides exports and organisation import without organisation:export", async () => {

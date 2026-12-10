@@ -8,6 +8,7 @@ package scanner
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"regexp"
@@ -418,17 +419,17 @@ type SyntaxError struct{ Msg string }
 func (e *SyntaxError) Error() string { return e.Msg }
 
 // ParseJSON is JSON.parse: strict JSON with ordered objects. Values are
-// nil, bool, float64, string, []any or *Obj.
+// nil, bool, float64, string, []any or *Obj. Error messages follow V8
+// (src/json/json-parser.cc): positions and columns count UTF-16 units.
 func ParseJSON(s string) (any, error) {
 	p := jsonParser{s: s}
-	p.ws()
 	v, err := p.value(0)
 	if err != nil {
 		return nil, err
 	}
 	p.ws()
 	if p.i < len(p.s) {
-		return nil, p.fail()
+		return nil, p.at("Unexpected non-whitespace character after")
 	}
 	return v, nil
 }
@@ -438,13 +439,69 @@ type jsonParser struct {
 	i int
 }
 
-func (p *jsonParser) fail() error {
+// utf16Offset converts a byte offset into a UTF-16 code unit offset.
+func (p *jsonParser) utf16Offset(byteOffset int) int {
+	return UTF16Len(p.s[:byteOffset])
+}
+
+// at is a positioned V8 message: "<msg> in JSON at position N (line L column C)".
+func (p *jsonParser) at(msg string) error {
+	line, lineStart := 1, 0
+	for j := 0; j < p.i && j < len(p.s); j++ {
+		c := p.s[j]
+		if c == '\r' && j+1 < p.i && p.s[j+1] == '\n' {
+			j++
+		}
+		if c == '\r' || c == '\n' {
+			line++
+			lineStart = j + 1
+		}
+	}
+	pos := p.utf16Offset(min(p.i, len(p.s)))
+	column := 1 + pos - p.utf16Offset(min(lineStart, len(p.s)))
+	return &SyntaxError{fmt.Sprintf("%s JSON at position %d (line %d column %d)", msg, pos, line, column)}
+}
+
+// unexpected mirrors ReportUnexpectedCharacter at the cursor.
+func (p *jsonParser) unexpected() error {
 	if p.i >= len(p.s) {
 		return &SyntaxError{"Unexpected end of JSON input"}
 	}
+	switch c := p.s[p.i]; {
+	case c == '"':
+		return p.at("Unexpected string in")
+	case c == '-' || (c >= '0' && c <= '9'):
+		return p.at("Unexpected number in")
+	}
+	switch p.s {
+	case "[object Object]", "undefined", "Infinity", "NaN":
+		return &SyntaxError{`"` + p.s + `" is not valid JSON`}
+	}
 	r, _ := utf8.DecodeRuneInString(p.s[p.i:])
-	return &SyntaxError{"Unexpected token '" + string(r) + "' in JSON at position " + strconv.Itoa(p.i) + " is not valid JSON"}
+	token := string(r)
+	if r >= 0x10000 { // V8 reports the lead surrogate only
+		token = "\ufffd"
+	}
+	units := utf16.Encode([]rune(p.s))
+	pos := p.utf16Offset(p.i)
+	const context = 10
+	if len(units) < 2*context+1 {
+		return &SyntaxError{"Unexpected token '" + token + "', \"" + p.s + "\" is not valid JSON"}
+	}
+	sub := func(a, b int) string { return string(utf16.Decode(units[a:min(b, len(units))])) }
+	switch {
+	case pos < context:
+		return &SyntaxError{"Unexpected token '" + token + "', \"" + sub(0, pos+context) + "\"... is not valid JSON"}
+	case pos < len(units)-context:
+		return &SyntaxError{"Unexpected token '" + token + "', ...\"" + sub(pos-context, pos+context) + "\"... is not valid JSON"}
+	default:
+		return &SyntaxError{"Unexpected token '" + token + "', ...\"" + sub(pos-context, len(units)) + "\" is not valid JSON"}
+	}
 }
+
+// expect reports a missing structural token (ExpectNext with an explicit
+// message: positioned even at the end of input).
+func (p *jsonParser) expect(msg string) error { return p.at(msg) }
 
 func (p *jsonParser) ws() {
 	for p.i < len(p.s) {
@@ -461,8 +518,9 @@ func (p *jsonParser) value(depth int) (any, error) {
 	if depth > 5000 {
 		return nil, &SyntaxError{"Maximum call stack size exceeded"}
 	}
+	p.ws()
 	if p.i >= len(p.s) {
-		return nil, p.fail()
+		return nil, p.unexpected()
 	}
 	switch c := p.s[p.i]; {
 	case c == '{':
@@ -473,21 +531,22 @@ func (p *jsonParser) value(depth int) (any, error) {
 			p.i++
 			return o, nil
 		}
+		msg := "Expected property name or '}' in"
 		for {
 			p.ws()
 			if p.i >= len(p.s) || p.s[p.i] != '"' {
-				return nil, p.fail()
+				return nil, p.expect(msg)
 			}
+			msg = "Expected double-quoted property name in"
 			k, err := p.str()
 			if err != nil {
 				return nil, err
 			}
 			p.ws()
 			if p.i >= len(p.s) || p.s[p.i] != ':' {
-				return nil, p.fail()
+				return nil, p.expect("Expected ':' after property name in")
 			}
 			p.i++
-			p.ws()
 			v, err := p.value(depth + 1)
 			if err != nil {
 				return nil, err
@@ -502,7 +561,7 @@ func (p *jsonParser) value(depth int) (any, error) {
 				p.i++
 				return o, nil
 			}
-			return nil, p.fail()
+			return nil, p.expect("Expected ',' or '}' after property value in")
 		}
 	case c == '[':
 		p.i++
@@ -513,7 +572,6 @@ func (p *jsonParser) value(depth int) (any, error) {
 			return arr, nil
 		}
 		for {
-			p.ws()
 			v, err := p.value(depth + 1)
 			if err != nil {
 				return nil, err
@@ -528,7 +586,7 @@ func (p *jsonParser) value(depth int) (any, error) {
 				p.i++
 				return arr, nil
 			}
-			return nil, p.fail()
+			return nil, p.expect("Expected ',' or ']' after array element in")
 		}
 	case c == '"':
 		return p.str()
@@ -541,39 +599,54 @@ func (p *jsonParser) value(depth int) (any, error) {
 	case c == '-' || (c >= '0' && c <= '9'):
 		return p.num()
 	}
-	return nil, p.fail()
+	return nil, p.unexpected()
 }
 
+// lit mirrors ScanLiteral: the first mismatching character is reported.
 func (p *jsonParser) lit(word string, v any) (any, error) {
 	if strings.HasPrefix(p.s[p.i:], word) {
 		p.i += len(word)
 		return v, nil
 	}
-	return nil, p.fail()
+	p.i++
+	for k := 1; k < len(word); k++ {
+		if p.i >= len(p.s) {
+			return nil, &SyntaxError{"Unexpected end of JSON input"}
+		}
+		if p.s[p.i] != word[k] {
+			return nil, p.unexpected()
+		}
+		p.i++
+	}
+	return nil, p.unexpected()
 }
 
 func (p *jsonParser) num() (any, error) {
 	start := p.i
+	digit := func() bool { return p.i < len(p.s) && p.s[p.i] >= '0' && p.s[p.i] <= '9' }
 	if p.s[p.i] == '-' {
 		p.i++
-	}
-	digits := func() int {
-		n := 0
-		for p.i < len(p.s) && p.s[p.i] >= '0' && p.s[p.i] <= '9' {
-			p.i++
-			n++
+		if !digit() {
+			return nil, p.at("No number after minus sign in")
 		}
-		return n
 	}
-	if p.i < len(p.s) && p.s[p.i] == '0' {
+	if p.s[p.i] == '0' {
 		p.i++
-	} else if digits() == 0 {
-		return nil, p.fail()
+		if digit() {
+			return nil, p.at("Unexpected number in")
+		}
+	} else {
+		for digit() {
+			p.i++
+		}
 	}
 	if p.i < len(p.s) && p.s[p.i] == '.' {
 		p.i++
-		if digits() == 0 {
-			return nil, p.fail()
+		if !digit() {
+			return nil, p.at("Unterminated fractional number in")
+		}
+		for digit() {
+			p.i++
 		}
 	}
 	if p.i < len(p.s) && (p.s[p.i] == 'e' || p.s[p.i] == 'E') {
@@ -581,13 +654,16 @@ func (p *jsonParser) num() (any, error) {
 		if p.i < len(p.s) && (p.s[p.i] == '+' || p.s[p.i] == '-') {
 			p.i++
 		}
-		if digits() == 0 {
-			return nil, p.fail()
+		if !digit() {
+			return nil, p.at("Exponent part is missing a number in")
+		}
+		for digit() {
+			p.i++
 		}
 	}
 	f, err := strconv.ParseFloat(p.s[start:p.i], 64)
 	if err != nil && !errors.Is(err, strconv.ErrRange) {
-		return nil, p.fail()
+		return nil, p.unexpected()
 	}
 	return f, nil
 }
@@ -597,7 +673,7 @@ func (p *jsonParser) str() (string, error) {
 	var b strings.Builder
 	for {
 		if p.i >= len(p.s) {
-			return "", &SyntaxError{"Unterminated string in JSON at position " + strconv.Itoa(p.i)}
+			return "", p.at("Unterminated string in")
 		}
 		c := p.s[p.i]
 		switch {
@@ -605,14 +681,20 @@ func (p *jsonParser) str() (string, error) {
 			p.i++
 			return b.String(), nil
 		case c < 0x20:
-			return "", &SyntaxError{"Bad control character in string literal in JSON at position " + strconv.Itoa(p.i)}
+			return "", p.at("Bad control character in string literal in")
 		case c == '\\':
 			p.i++
 			if p.i >= len(p.s) {
-				return "", p.fail()
+				return "", p.unexpected()
 			}
 			e := p.s[p.i]
-			p.i++
+			if e >= 0x80 {
+				// Beyond Latin-1 the escape is reported as a token.
+				if r, _ := utf8.DecodeRuneInString(p.s[p.i:]); r > 0xff {
+					return "", p.unexpected()
+				}
+				return "", p.at("Bad escaped character in")
+			}
 			switch e {
 			case '"', '\\', '/':
 				b.WriteByte(e)
@@ -627,24 +709,26 @@ func (p *jsonParser) str() (string, error) {
 			case 't':
 				b.WriteByte('\t')
 			case 'u':
+				p.i++
 				r, ok := p.hex4()
 				if !ok {
-					return "", &SyntaxError{"Bad Unicode escape in JSON at position " + strconv.Itoa(p.i)}
+					return "", p.at("Bad Unicode escape in")
 				}
-				if utf16.IsSurrogate(r) && r < 0xdc00 && strings.HasPrefix(p.s[p.i:], `\u`) {
+				p.i--
+				if utf16.IsSurrogate(r) && r < 0xdc00 && strings.HasPrefix(p.s[p.i+1:], `\u`) {
 					save := p.i
-					p.i += 2
+					p.i += 3
 					if r2, ok := p.hex4(); ok && r2 >= 0xdc00 && r2 <= 0xdfff {
 						b.WriteRune(utf16.DecodeRune(r, r2))
-						continue
+						continue // hex4 left the cursor past the pair
 					}
 					p.i = save
 				}
 				b.WriteRune(r) // lone surrogates become U+FFFD
 			default:
-				p.i--
-				return "", &SyntaxError{"Bad escaped character in JSON at position " + strconv.Itoa(p.i)}
+				return "", p.at("Bad escaped character in")
 			}
+			p.i++
 		default:
 			b.WriteByte(c)
 			p.i++
@@ -652,16 +736,33 @@ func (p *jsonParser) str() (string, error) {
 	}
 }
 
+// hex4 reads four hex digits at p.i; the cursor stops on the last one
+// read (V8 reports a bad escape there).
 func (p *jsonParser) hex4() (rune, bool) {
-	if p.i+4 > len(p.s) {
-		return 0, false
+	var n rune
+	for k := 0; k < 4; k++ {
+		if p.i >= len(p.s) {
+			return 0, false
+		}
+		c := p.s[p.i]
+		var d rune
+		switch {
+		case c >= '0' && c <= '9':
+			d = rune(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = rune(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = rune(c-'A') + 10
+		default:
+			return 0, false
+		}
+		n = n*16 + d
+		if k < 3 {
+			p.i++
+		}
 	}
-	n, err := strconv.ParseUint(p.s[p.i:p.i+4], 16, 32)
-	if err != nil {
-		return 0, false
-	}
-	p.i += 4
-	return rune(n), true
+	p.i++
+	return n, true
 }
 
 // Exported JavaScript helpers for the organisation bundle import, which

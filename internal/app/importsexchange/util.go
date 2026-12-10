@@ -3,6 +3,7 @@ package importsexchange
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"math/big"
 	"regexp"
 	"strconv"
@@ -38,11 +39,6 @@ func newUUID() string { return uuid.NewString() }
 var zodUUID = regexp.MustCompile(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$`)
 
 func isZodUUID(s string) bool { return zodUUID.MatchString(s) }
-
-// uuidIssue is the zod issue for an invalid uuid at path.
-func uuidIssue(path ...any) apperr.Issue {
-	return apperr.Issue{Code: "invalid_format", Path: path, Message: "Invalid UUID"}
-}
 
 func jsNow() string { return db.JSTime(time.Now()) }
 
@@ -105,35 +101,16 @@ func toFixed1(x float64) string {
 	return s[:len(s)-1] + "." + s[len(s)-1:]
 }
 
-// positiveDays mirrors positiveDays (src/lib/clients/policy.ts).
+// positiveDays mirrors positiveDays (src/lib/clients/policy.ts):
+// `typeof value === "number" ? value : Number(value)`, finite, in
+// (0, 36500], floored. Number() is scanner.ToNumber (trims, accepts hex,
+// Infinity and single-element arrays like JavaScript).
 func positiveDays(v any) (int, bool) {
-	var days float64
-	switch x := v.(type) {
-	case float64:
-		days = x
-	case string:
-		f, err := strconv.ParseFloat(x, 64)
-		if err != nil {
-			if x == "" {
-				f = 0
-			} else {
-				return 0, false
-			}
-		}
-		days = f
-	case bool:
-		if x {
-			days = 1
-		}
-	case nil:
-		days = 0
-	default:
+	days := scanner.ToNumber(v)
+	if math.IsNaN(days) || math.IsInf(days, 0) || days <= 0 || days > 36_500 {
 		return 0, false
 	}
-	if days <= 0 || days > 36_500 || days != days {
-		return 0, false
-	}
-	return int(days), true
+	return int(math.Floor(days)), true
 }
 
 func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }

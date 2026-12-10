@@ -1,6 +1,10 @@
 package scanner
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
 
 func TestStringifyMatchesJavaScript(t *testing.T) {
 	v, err := ParseJSON(`{"b":1.0,"a":[],"2":{},"1":[1e21,1e-7,0.1,-0," <&>\u0001"],"n":null}`)
@@ -22,5 +26,41 @@ func TestStringifyMatchesJavaScript(t *testing.T) {
 	}
 	if Without := v.(*Obj).Without("b"); Without.Len() != 4 {
 		t.Fatal(Without.Keys())
+	}
+}
+
+// TestParseJSONMatchesV8 compares ParseJSON results and SyntaxError
+// messages with Node (testdata/jsonparse.json from tools/jsonparse-golden.mjs).
+func TestParseJSONMatchesV8(t *testing.T) {
+	raw, err := os.ReadFile("testdata/jsonparse.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Source string  `json:"source"`
+		Value  *string `json:"value"`
+		Error  string  `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	// Lone surrogates decode to U+FFFD: Go strings cannot hold them (an
+	// existing, documented limitation of ParseJSON).
+	loneSurrogate := map[string]bool{`"\uD83D"`: true, `"\uDE00x"`: true}
+	for _, c := range cases {
+		if loneSurrogate[c.Source] {
+			continue
+		}
+		v, err := ParseJSON(c.Source)
+		switch {
+		case c.Error != "" && err == nil:
+			t.Errorf("%q: parsed, want %q", c.Source, c.Error)
+		case c.Error != "" && err.Error() != c.Error:
+			t.Errorf("%q:\n got %q\nwant %q", c.Source, err.Error(), c.Error)
+		case c.Error == "" && err != nil:
+			t.Errorf("%q: %v", c.Source, err)
+		case c.Error == "" && Stringify(v) != *c.Value:
+			t.Errorf("%q: got %s want %s", c.Source, Stringify(v), *c.Value)
+		}
 	}
 }

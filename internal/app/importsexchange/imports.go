@@ -163,7 +163,7 @@ where id = $1 and organisation_id = $2 and deleted_at is null for share`, engage
 func attemptRunID(actor authz.Actor, engagementID, mode, attemptID string) (string, error) {
 	namespace, err := uuid.Parse(attemptID)
 	if err != nil {
-		return "", apperr.Validation(uuidIssue("attemptId"))
+		return "", zodError(zodInvalidUUID("attemptId"))
 	}
 	var serviceAccount any
 	if actor.ServiceAccountID != "" {
@@ -522,7 +522,7 @@ returning identifier, id`, actor.OrganisationID, run.EngagementID, newAssets, st
 			}
 		}
 
-		schedule, err := s.scheduleDefaults(ctx, actor.OrganisationID, clientID)
+		schedule, err := s.scheduleDefaults(ctx, actor.OrganisationID, clientID, creatable)
 		if err != nil {
 			return err
 		}
@@ -552,7 +552,7 @@ returning identifier, id`, actor.OrganisationID, run.EngagementID, newAssets, st
 				prov = append(prov, "sourceEvidenceId", run.SourceEvidenceID, "sourceSha256", run.SourceSha256)
 				b, _ = json.Marshal(orderedJSON(prov...))
 				provenances[i] = string(b)
-				dueAts[i], retainUntils[i] = schedule.dueAt(p.item.Severity), schedule.retainUntil
+				dueAts[i], retainUntils[i] = schedule[p.item.Severity].dueAt, schedule[p.item.Severity].retainUntil
 			}
 			// A concurrent writer may have taken an identifier since the check.
 			findingIDs := map[string]string{}
@@ -680,15 +680,35 @@ func collectPairs(ctx context.Context, q db.Querier, dst map[string]string, sql 
 	return rows.Err()
 }
 
-// schedule is findingScheduleDefaults for one client (src/server/services/
-// finding-schedule.ts with dueAtFromSla and retainUntilFromDays).
-// TODO(findings): the Findings port exposes ScheduleDefaults; this local
-// copy runs inside the apply transaction and works while the port is nil.
-type schedule struct {
-	clientID    string
-	policies    []slaPolicy
-	retainUntil *time.Time
-	now         time.Time
+// scheduleEntry is one findingScheduleDefaults result.
+type scheduleEntry struct{ dueAt, retainUntil *time.Time }
+
+// scheduleDefaults mirrors the scheduleBySeverity loop of applyScannerImport:
+// findingScheduleDefaults(tx, {organisationId, clientId, severity}) once per
+// distinct severity. The Findings port (owned by findings) runs on Q(ctx),
+// so it joins the apply transaction; without it a cited copy of
+// finding-schedule.ts is used. TODO(findings): drop the copy at integration.
+func (s *service) scheduleDefaults(ctx context.Context, organisationID, clientID string, creatable []pendingItem) (map[string]scheduleEntry, error) {
+	out := map[string]scheduleEntry{}
+	port := s.d.Services.Findings()
+	for _, p := range creatable {
+		severity := p.item.Severity
+		if _, done := out[severity]; done {
+			continue
+		}
+		var entry scheduleEntry
+		var err error
+		if port != nil {
+			entry.dueAt, entry.retainUntil, err = port.ScheduleDefaults(ctx, organisationID, clientID, severity, nil)
+		} else {
+			entry, err = s.localScheduleDefaults(ctx, organisationID, clientID, severity)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[severity] = entry
+	}
+	return out, nil
 }
 
 type slaPolicy struct {
@@ -697,19 +717,18 @@ type slaPolicy struct {
 	clientID *string
 }
 
-func (sc schedule) dueAt(severity string) *time.Time {
+// dueAtFromSla mirrors src/lib/findings/sla.ts dueAtFromSla.
+func dueAtFromSla(severity, clientID string, policies []slaPolicy, from time.Time) *time.Time {
 	var match *slaPolicy
-	for i := range sc.policies {
-		p := &sc.policies[i]
-		if p.clientID != nil && *p.clientID == sc.clientID && p.severity == severity {
+	for i := range policies {
+		if p := &policies[i]; p.clientID != nil && *p.clientID == clientID && p.severity == severity {
 			match = p
 			break
 		}
 	}
 	if match == nil {
-		for i := range sc.policies {
-			p := &sc.policies[i]
-			if p.clientID == nil && p.severity == severity {
+		for i := range policies {
+			if p := &policies[i]; p.clientID == nil && p.severity == severity {
 				match = p
 				break
 			}
@@ -718,43 +737,48 @@ func (sc schedule) dueAt(severity string) *time.Time {
 	if match == nil || match.days <= 0 {
 		return nil
 	}
-	t := sc.now.Add(time.Duration(match.days) * 24 * time.Hour)
+	t := from.Add(time.Duration(match.days) * 24 * time.Hour)
 	return &t
 }
 
-func (s *service) scheduleDefaults(ctx context.Context, organisationID, clientID string) (schedule, error) {
-	sc := schedule{clientID: clientID, now: time.Now()}
+// localScheduleDefaults mirrors findingScheduleDefaults
+// (src/server/services/finding-schedule.ts) on Q(ctx).
+func (s *service) localScheduleDefaults(ctx context.Context, organisationID, clientID, severity string) (scheduleEntry, error) {
+	var entry scheduleEntry
+	now := time.Now()
 	q := s.d.DB.Q(ctx)
 	rows, err := q.Query(ctx, `select severity, days, client_id from sla_policies where organisation_id = $1`, organisationID)
 	if err != nil {
-		return sc, err
+		return entry, err
 	}
+	var policies []slaPolicy
 	for rows.Next() {
 		var p slaPolicy
 		if err := rows.Scan(&p.severity, &p.days, &p.clientID); err != nil {
 			rows.Close()
-			return sc, err
+			return entry, err
 		}
-		sc.policies = append(sc.policies, p)
+		policies = append(policies, p)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return sc, err
+		return entry, err
 	}
 	var retention []byte
 	err = q.QueryRow(ctx, `select retention_policy from clients where id = $1 and organisation_id = $2 limit 1`, clientID, organisationID).Scan(&retention)
 	if err != nil && !isNoRows(err) {
-		return sc, err
+		return entry, err
 	}
+	entry.dueAt = dueAtFromSla(severity, clientID, policies, now)
 	if len(retention) > 0 {
 		if policy, err := scanner.ParseJSON(string(retention)); err == nil {
 			if days, ok := positiveDays(scanner.Get(policy, "findingDays")); ok {
-				t := sc.now.Add(time.Duration(days) * 24 * time.Hour)
-				sc.retainUntil = &t
+				t := now.Add(time.Duration(days) * 24 * time.Hour)
+				entry.retainUntil = &t
 			}
 		}
 	}
-	return sc, nil
+	return entry, nil
 }
 
 // GetImportPreview mirrors getImportPreview (items ordered by title, id).
@@ -925,12 +949,44 @@ where organisation_id = $1 and target_type = 'import_run' and target_id = $2 and
 	return result, nil
 }
 
+// workspaceScopeError mirrors WorkspaceScopeError (404 not_found).
+func workspaceScopeError() *apperr.Error {
+	e := apperr.NotFound("Record is not available in the active organisation")
+	e.Name = "WorkspaceScopeError"
+	return e
+}
+
+// requireWorkspaceEngagement mirrors requireEngagement in
+// engagement-workspace.ts: assertEngagementAccess on actor.userId (for a
+// service-account key that is the key creator, so a creator who lost org or
+// engagement membership is refused even though preview skipped the check),
+// then the engagement must exist in the organisation and be writable.
+func (s *service) requireWorkspaceEngagement(ctx context.Context, actor authz.Actor, engagementID string) error {
+	if _, err := s.d.Checker.AssertEngagementAccess(ctx, actor.UserID, actor.OrganisationID, engagementID); err != nil {
+		return err
+	}
+	var status string
+	var archivedAt *time.Time
+	err := s.d.DB.Q(ctx).QueryRow(ctx, `select status, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, engagementID, actor.OrganisationID).Scan(&status, &archivedAt)
+	if isNoRows(err) {
+		return workspaceScopeError()
+	}
+	if err != nil {
+		return err
+	}
+	return assertWritable(status, archivedAt)
+}
+
 // createNote uses the engagements port when installed, else a faithful
-// copy of createWorkspaceNote's insert + audit (access was already checked).
+// copy of createWorkspaceNote (requireEngagement, insert, audit).
 // TODO(engagements): drop the fallback once EngagementWorkspace ships.
 func (s *service) createNote(ctx context.Context, actor authz.Actor, in app.NoteInput) (string, error) {
 	if ws := s.d.Services.EngagementWorkspace(); ws != nil {
 		return ws.CreateNote(ctx, actor, in)
+	}
+	if err := s.requireWorkspaceEngagement(ctx, actor, in.EngagementID); err != nil {
+		return "", err
 	}
 	content, _ := json.Marshal(map[string]string{"type": "doc", "text": in.Body})
 	var id string
@@ -949,6 +1005,11 @@ values ($1, $2, $3, $4, $5::jsonb, $6, $7) returning id`, actor.OrganisationID, 
 func (s *service) createTimelineEntry(ctx context.Context, actor authz.Actor, in app.TimelineInput) (string, error) {
 	if ws := s.d.Services.EngagementWorkspace(); ws != nil {
 		return ws.CreateTimelineEntry(ctx, actor, in)
+	}
+	// Ingest entries are never client visible, so the service-account and
+	// finding:approve checks of createTimelineEntry do not apply.
+	if err := s.requireWorkspaceEngagement(ctx, actor, in.EngagementID); err != nil {
+		return "", err
 	}
 	var id string
 	err := s.d.DB.Q(ctx).QueryRow(ctx, `insert into timeline_events (organisation_id, engagement_id, occurred_at, phase, description,

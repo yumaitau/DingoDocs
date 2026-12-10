@@ -2,12 +2,12 @@ package importsexchange
 
 // Scanner sources are stored as immutable internal evidence in the SAME
 // transaction as the import run (uploadEvidenceWith + onStored in
-// src/server/services/evidence.ts). The app.Evidence port has no onStored
-// hook, so this file keeps a faithful copy of that path for imports.
-// TODO(findings): replace with an Evidence.UploadWith port method at
-// integration. TODO(integrations-ops): the local provider below is only
-// used while d.Storage is nil; it writes the same key layout as
-// src/lib/storage/local.ts.
+// src/server/services/evidence.ts). When the findings domain installs an
+// Evidence port with UploadWith (rewrite/findings port.go), uploadSource
+// delegates to it. Until then a faithful copy of uploadEvidenceWith below
+// is used. Its storage provider is d.Storage (integrations-ops); without
+// it only STORAGE_PROVIDER=local works, any other provider fails closed
+// instead of silently writing to LOCAL_STORAGE_ROOT.
 
 import (
 	"bytes"
@@ -187,10 +187,41 @@ type uploadInput struct {
 	Bytes        []byte
 }
 
+// evidenceUploader is the findings Evidence port extension (UploadWith
+// mirrors uploadEvidenceWith with an onStored hook run in the evidence
+// transaction). Declared here structurally so this package never imports
+// findings.
+type evidenceUploader interface {
+	UploadWith(ctx context.Context, a app.EvidenceActor, in app.EvidenceUpload,
+		onStored func(ctx context.Context, row app.EvidenceRecord) error) (app.EvidenceRecord, error)
+}
+
 // uploadSource mirrors uploadEvidenceWith for scanner sources:
 // classification "internal", allowDuplicate, canViewRestricted. onStored
 // runs inside the evidence transaction (tenant scope on ctx).
 func (s *service) uploadSource(ctx context.Context, actor authz.Actor, in uploadInput, onStored func(ctx context.Context, row evidenceRecord) error) error {
+	if uploader, ok := s.d.Services.Evidence().(evidenceUploader); ok {
+		_, err := uploader.UploadWith(ctx, app.EvidenceActor{
+			OrganisationID: actor.OrganisationID, UserID: actor.UserID, CanViewRestricted: true, ServiceAccountID: actor.ServiceAccountID,
+		}, app.EvidenceUpload{
+			EngagementID: in.EngagementID, Filename: in.Filename, MediaType: in.MediaType,
+			Body: bytes.NewReader(in.Bytes), Size: int64(len(in.Bytes)), Classification: "internal", AllowDuplicate: true,
+		}, func(ctx context.Context, row app.EvidenceRecord) error {
+			return onStored(ctx, evidenceRecord{ID: row.ID, OriginalFilename: row.Filename, SHA256: row.SHA256, Classification: row.Classification})
+		})
+		return err
+	}
+	return s.uploadSourceLocal(ctx, actor, in, onStored)
+}
+
+// uploadSourceLocal is the in-package copy of uploadEvidenceWith used while
+// the Evidence port has no UploadWith. TODO(findings): delete at integration.
+func (s *service) uploadSourceLocal(ctx context.Context, actor authz.Actor, in uploadInput, onStored func(ctx context.Context, row evidenceRecord) error) error {
+	// storage() is the default argument of uploadEvidenceWith: resolved first.
+	provider, err := s.storage()
+	if err != nil {
+		return err
+	}
 	max, err := maxUploadBytes(s.d)
 	if err != nil {
 		return err
@@ -216,7 +247,9 @@ func (s *service) uploadSource(ctx context.Context, actor authz.Actor, in upload
 		err := s.d.DB.Q(ctx).QueryRow(ctx, `select client_id, status, archived_at from engagements
 where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, in.EngagementID, actor.OrganisationID).Scan(&clientID, &status, &archivedAt)
 		if isNoRows(err) {
-			return apperr.NotFound("Evidence is not available in the active organisation")
+			// EvidenceScopeError is not mapped by apiError (a 500); actions
+			// show its message.
+			return apperr.Domain("Evidence is not available in the active organisation")
 		}
 		if err != nil {
 			return err
@@ -231,7 +264,6 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, in.Engag
 		return err
 	}
 
-	provider := s.storage()
 	scannerConfigured := s.d.Config.Get("MALWARE_SCAN_URL") != ""
 	key := actor.OrganisationID + "/" + clientID + "/" + in.EngagementID + "/" + objectKey
 	stored, err := provider.Put(ctx, storage.PutInput{Key: key, Body: bytes.NewReader(in.Bytes), MediaType: in.MediaType, ExpectedSize: int64(len(in.Bytes))})
@@ -298,11 +330,24 @@ from clients where id = $1 and deleted_at is null limit 1`, clientID).Scan(&days
 	return &t
 }
 
-func (s *service) storage() storage.Provider {
+// storage mirrors storage() in src/lib/storage/index.ts. d.Storage is the
+// real provider (integrations-ops). Without it only the local provider can
+// be built here; s3/minio/r2/azure fail closed (never divert evidence to
+// local disk) and unknown names throw like the TS selector.
+// TODO(integrations-ops): drop the fallback once Provide installs d.Storage.
+func (s *service) storage() (storage.Provider, error) {
 	if s.d.Storage != nil {
-		return s.d.Storage
+		return s.d.Storage, nil
 	}
-	return &localStorage{root: s.d.Config.GetDefault("LOCAL_STORAGE_ROOT", "./storage/data")}
+	// An empty value is treated as unset (os.Getenv cannot tell them apart).
+	switch name := s.d.Config.GetDefault("STORAGE_PROVIDER", "local"); name {
+	case "local":
+		return &localStorage{root: s.d.Config.GetDefault("LOCAL_STORAGE_ROOT", "./storage/data")}, nil
+	case "s3", "minio", "r2", "azure", "azure-blob":
+		return nil, apperr.Domain("Storage provider " + name + " is not available")
+	default:
+		return nil, apperr.Domain("Unknown storage provider " + name)
+	}
 }
 
 // localStorage mirrors LocalStorageProvider.put/delete for the fallback.

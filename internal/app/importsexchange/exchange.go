@@ -378,30 +378,48 @@ func jsonArrayOr(v any) string {
 	return "[]"
 }
 
-// numberOr mirrors Number(row.x ?? fallback) for an integer column.
+// errBundleDatabase stands for the Postgres error the TS code hit when a
+// value reached an integer or timestamptz column: postgres-js sent
+// String(number) / toISOString() and Postgres rejected it (22P02, 22003,
+// 22007, 22008, 22009). userFacingError collapses database errors to the
+// fallback, so only the class matters, not the SQLSTATE detail.
+type errBundleDatabase struct{ sqlState, detail string }
+
+func (e *errBundleDatabase) Error() string    { return e.detail }
+func (e *errBundleDatabase) SQLState() string { return e.sqlState }
+
+// numberOr mirrors Number(row.x ?? fallback) bound to an integer column.
 func numberOr(v any, fallback float64) (any, error) {
 	n := fallback
 	if !scanner.Nullish(v) {
 		n = scanner.ToNumber(v)
 	}
-	if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
-		return nil, typeError(fmt.Sprintf("invalid input syntax for type integer: %q", scanner.FormatNumber(n)))
+	if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) || strings.ContainsAny(scanner.FormatNumber(n), "e") {
+		return nil, &errBundleDatabase{"22P02", fmt.Sprintf("invalid input syntax for type integer: %q", scanner.FormatNumber(n))}
+	}
+	if n < math.MinInt32 || n > math.MaxInt32 {
+		return nil, &errBundleDatabase{"22003", fmt.Sprintf("value %q is out of range for type integer", scanner.FormatNumber(n))}
 	}
 	return int64(n), nil
 }
 
-// dateOrNil mirrors `row.x ? new Date(String(row.x)) : null`.
+// dateOrNil mirrors `row.x ? new Date(String(row.x)) : null` bound to a
+// timestamptz column: V8 date parsing (zone-less date-times in the server's
+// local time zone), RangeError "Invalid time value" from toISOString for
+// an Invalid Date, and Postgres rejecting years outside 1..9999.
 func dateOrNil(v any) (*time.Time, error) {
 	if !scanner.Truthy(v) {
 		return nil, nil
 	}
-	s := scanner.JSString(v)
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.000Z07:00", "2006-01-02T15:04:05", "2006-01-02"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return &t, nil
-		}
+	ms, ok := jsDateParse(scanner.JSString(v), time.Local)
+	if !ok {
+		return nil, typeError("Invalid time value")
 	}
-	return nil, typeError("Invalid time value")
+	t := time.UnixMilli(ms).UTC()
+	if t.Year() < 1 || t.Year() > 9999 {
+		return nil, &errBundleDatabase{"22008", "date/time field value out of range"}
+	}
+	return &t, nil
 }
 
 func (s *service) resolveImportID(ctx context.Context, organisationID, table, candidate string) (string, error) {
@@ -427,7 +445,7 @@ func (s *service) ImportOrganisationBundle(ctx context.Context, actor authz.Acto
 	var counts ImportCounts
 	parsed, err := scanner.ParseJSON(raw)
 	if err != nil {
-		return counts, apperr.Domain(err.Error())
+		return counts, apperr.Domain(err.Error()) // SyntaxError message (V8 wording)
 	}
 	bundle := parsed
 	checksum, err := field(bundle, "checksum")
@@ -798,5 +816,3 @@ func importMessage(c ImportCounts) string {
 	return fmt.Sprintf("Imported clients=%d engagements=%d findings=%d templates=%d runbooks=%d matrices=%d (evidence binaries skipped=%d)",
 		c.Clients, c.Engagements, c.Findings, c.Templates, c.Runbooks, c.RiskMatrices, c.EvidenceSkipped)
 }
-
-var _ = strings.TrimSpace

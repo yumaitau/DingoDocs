@@ -20,14 +20,14 @@ import "dingodocs/internal/app"
 //	POST /api/app/importsexchange/import-organisation-bundle     importOrganisationBundleAction
 func Register(r app.Router, d *app.Deps) error {
 	h := &handlers{svc: &service{d: d}, d: d}
-	r.Root.Post("/api/v1/engagements/{id}/imports", h.postEngagementImports)
+	r.Root.Post("/api/v1/engagements/{id}/imports", detached(h.postEngagementImports))
 	r.Root.Get("/api/v1/imports/{id}", h.getImport)
-	r.Root.Post("/api/exports/organisation", h.exportOrganisation)
+	r.Root.Post("/api/exports/organisation", detached(h.exportOrganisation))
 
 	r.App.Get("/api/app/importsexchange/imports", h.importsPage)
 	r.App.Get("/api/app/importsexchange/imports/{id}", h.importPreviewPage)
-	r.App.Post("/api/app/importsexchange/preview-scanner-import", h.previewScannerImportAction)
-	r.App.Post("/api/app/importsexchange/imports/{id}/apply", h.applyScannerImportAction)
-	r.App.Post("/api/app/importsexchange/import-organisation-bundle", h.importOrganisationBundleAction)
+	r.App.Post("/api/app/importsexchange/preview-scanner-import", detached(h.previewScannerImportAction))
+	r.App.Post("/api/app/importsexchange/imports/{id}/apply", detached(h.applyScannerImportAction))
+	r.App.Post("/api/app/importsexchange/import-organisation-bundle", detached(h.importOrganisationBundleAction))
 	return nil
 }

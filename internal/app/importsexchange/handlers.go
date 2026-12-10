@@ -1,12 +1,9 @@
 package importsexchange
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
-	"mime"
-	"mime/multipart"
 	"net/http"
 	"strings"
 
@@ -41,89 +38,91 @@ type scannerImportRequest struct {
 	Mode      string
 }
 
-func issue(code, message string, path ...any) apperr.Issue {
-	if path == nil {
-		path = []any{}
+// detached runs a mutating handler on a context that ignores client
+// cancellation. Next route handlers and server actions keep running after
+// the browser drops the request (for example when the user navigates right
+// after "Import selected"), so their transactions commit; a cancelled
+// r.Context() would make pgx roll them back.
+func detached(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h(w, r.WithContext(context.WithoutCancel(r.Context())))
 	}
-	return apperr.Issue{Code: code, Path: path, Message: message}
 }
 
-func typeName(v any) string {
-	switch v.(type) {
-	case nil:
-		return "null"
-	case string:
-		return "string"
-	case float64:
-		return "number"
-	case bool:
-		return "boolean"
-	case []any:
-		return "array"
-	case map[string]any:
-		return "object"
+// jsonField reads key from a parsed JSON object (undefined when absent).
+func jsonField(obj *scanner.Obj, key string) any {
+	if v := scanner.Get(obj, key); v != scanner.Undefined {
+		return v
 	}
-	return "undefined"
+	return jsUndefined{}
 }
 
-// parseScannerImportRequest mirrors jsonSchema.parse in the route.
-func parseScannerImportRequest(raw map[string]any, present map[string]bool) (scannerImportRequest, error) {
-	var issues []apperr.Issue
+// parseScannerImportRequest mirrors jsonSchema.parse in the route
+// (z.object: issues in schema key order).
+func parseScannerImportRequest(get func(string) any) (scannerImportRequest, error) {
+	var issues []zodIssue
 	out := scannerImportRequest{Filename: "scanner-output.txt", Mode: "ingest"}
-	if v, ok := raw["attemptId"]; ok && present["attemptId"] {
-		s, isString := v.(string)
-		switch {
-		case !isString:
-			issues = append(issues, issue("invalid_type", "Invalid input: expected string, received "+typeName(v), "attemptId"))
-		case !isZodUUID(s):
-			issues = append(issues, uuidIssue("attemptId"))
-		default:
-			out.AttemptID = s
-		}
-	}
-	adapter, isString := raw["adapter"].(string)
-	if !isString || !scanner.IsAdapter(adapter) {
-		issues = append(issues, issue("invalid_value", `Invalid option: expected one of "`+strings.Join(scanner.AdapterNames, `"|"`)+`"`, "adapter"))
-	} else {
-		out.Adapter = adapter
-	}
-	if v, ok := raw["filename"]; ok && present["filename"] {
-		s, isString := v.(string)
-		if !isString {
-			issues = append(issues, issue("invalid_type", "Invalid input: expected string, received "+typeName(v), "filename"))
+	// attemptId: z.string().uuid().optional()
+	switch v := get("attemptId").(type) {
+	case jsUndefined:
+	case string:
+		if isZodUUID(v) {
+			out.AttemptID = v
 		} else {
-			s = scanner.Trim(s)
-			switch n := scanner.UTF16Len(s); {
-			case n < 1:
-				issues = append(issues, issue("too_small", "Too small: expected string to have >=1 characters", "filename"))
-			case n > 240:
-				issues = append(issues, issue("too_big", "Too big: expected string to have <=240 characters", "filename"))
-			default:
-				out.Filename = s
-			}
+			issues = append(issues, zodInvalidUUID("attemptId"))
 		}
-	}
-	content, isString := raw["content"].(string)
-	switch n := scanner.UTF16Len(content); {
-	case !isString:
-		issues = append(issues, issue("invalid_type", "Invalid input: expected string, received "+typeName(raw["content"]), "content"))
-	case n < 1:
-		issues = append(issues, issue("too_small", "Too small: expected string to have >=1 characters", "content"))
-	case n > scanner.MaxImportBytes:
-		issues = append(issues, issue("too_big", "Too big: expected string to have <=2000000 characters", "content"))
 	default:
-		out.Content = content
+		issues = append(issues, zodInvalidType("string", v, "attemptId"))
 	}
-	if v, ok := raw["mode"]; ok && present["mode"] {
-		s, _ := v.(string)
-		if s != "preview" && s != "ingest" {
-			issues = append(issues, issue("invalid_value", `Invalid option: expected one of "preview"|"ingest"`, "mode"))
-		} else {
-			out.Mode = s
+	// adapter: z.enum(importAdapterNames)
+	if adapter, ok := get("adapter").(string); ok && scanner.IsAdapter(adapter) {
+		out.Adapter = adapter
+	} else {
+		issues = append(issues, zodInvalidValue(scanner.AdapterNames, "adapter"))
+	}
+	// filename: z.string().trim().min(1).max(240).default("scanner-output.txt")
+	switch v := get("filename").(type) {
+	case jsUndefined:
+	case string:
+		v = scanner.Trim(v)
+		switch n := scanner.UTF16Len(v); {
+		case n < 1:
+			issues = append(issues, zodTooSmall(1, "filename"))
+		case n > 240:
+			issues = append(issues, zodTooBig(240, "filename"))
+		default:
+			out.Filename = v
 		}
+	default:
+		issues = append(issues, zodInvalidType("string", v, "filename"))
+	}
+	// content: z.string().min(1).max(maxScannerImportBytes)
+	if content, ok := get("content").(string); !ok {
+		issues = append(issues, zodInvalidType("string", get("content"), "content"))
+	} else {
+		switch n := scanner.UTF16Len(content); {
+		case n < 1:
+			issues = append(issues, zodTooSmall(1, "content"))
+		case n > scanner.MaxImportBytes:
+			issues = append(issues, zodTooBig(scanner.MaxImportBytes, "content"))
+		default:
+			out.Content = content
+		}
+	}
+	// mode: z.enum(["preview", "ingest"]).default("ingest")
+	switch v := get("mode").(type) {
+	case jsUndefined:
+	case string:
+		if v == "preview" || v == "ingest" {
+			out.Mode = v
+		} else {
+			issues = append(issues, zodInvalidValue([]string{"preview", "ingest"}, "mode"))
+		}
+	default:
+		issues = append(issues, zodInvalidValue([]string{"preview", "ingest"}, "mode"))
 	}
 	if len(issues) > 0 {
-		return out, apperr.Validation(issues...)
+		return out, zodError(issues...)
 	}
 	return out, nil
 }
@@ -132,122 +131,66 @@ func (h *handlers) readScannerImportRequest(r *http.Request) (scannerImportReque
 	if strings.Contains(r.Header.Get("Content-Type"), "multipart/form-data") {
 		return h.scannerImportFromForm(r)
 	}
-	var raw any
-	if err := httpx.DecodeJSON(r, scannerImportEnvelopeBytes, &raw); err != nil {
+	raw, err := decodeJSONBody(r, scannerImportEnvelopeBytes)
+	if err != nil {
 		return scannerImportRequest{}, err
 	}
-	obj, ok := raw.(map[string]any)
+	obj, ok := raw.(*scanner.Obj)
 	if !ok {
-		return scannerImportRequest{}, apperr.Validation(issue("invalid_type", "Invalid input: expected object, received "+typeName(raw)))
+		return scannerImportRequest{}, zodError(zodInvalidType("object", raw))
 	}
-	present := map[string]bool{}
-	for k, v := range obj {
-		// zod .optional()/.default() treat an explicit undefined as absent;
-		// JSON has no undefined, so every present key counts.
-		_ = v
-		present[k] = true
-	}
-	return parseScannerImportRequest(obj, present)
+	return parseScannerImportRequest(func(key string) any { return jsonField(obj, key) })
 }
 
 // scannerImportFromForm mirrors fromFormData() in the route.
 func (h *handlers) scannerImportFromForm(r *http.Request) (scannerImportRequest, error) {
-	form, err := readMultipart(r, scannerImportEnvelopeBytes)
+	form, err := readFormData(r, scannerImportEnvelopeBytes, undiciForm)
 	if err != nil {
 		return scannerImportRequest{}, err
 	}
-	file := formFile(form, "file")
-	if file == nil {
-		if _, text := form.Value["file"]; !text {
-			file = formFile(form, "content")
+	// z.instanceof(File).parse(form.get("file") ?? form.get("content"))
+	candidate := form.get("file")
+	if candidate == nil {
+		candidate = form.get("content")
+	}
+	file, ok := candidate.(*jsFile)
+	if !ok {
+		return scannerImportRequest{}, zodError(zodNotFile(candidate))
+	}
+	fields := map[string]any{"content": file.text()}
+	// attemptId: form.get("attemptId") ?? undefined
+	if v := form.get("attemptId"); v != nil {
+		fields["attemptId"] = v
+	}
+	fields["adapter"] = form.get("adapter")
+	// filename: file.name || form.get("filename") || "scanner-output.txt"
+	var filename any = file.name
+	if file.name == "" {
+		filename = form.get("filename")
+		if !jsTruthy(filename) {
+			filename = "scanner-output.txt"
 		}
 	}
-	if file == nil {
-		return scannerImportRequest{}, apperr.Validation(issue("custom", "Input not instance of File"))
+	fields["filename"] = filename
+	// mode: form.get("mode") || "ingest"
+	mode := form.get("mode")
+	if !jsTruthy(mode) {
+		mode = "ingest"
 	}
-	content, err := readFileText(file)
-	if err != nil {
-		return scannerImportRequest{}, err
-	}
-	raw := map[string]any{"content": content}
-	present := map[string]bool{"content": true}
-	if v := formValue(form, "attemptId"); v != nil {
-		raw["attemptId"], present["attemptId"] = *v, true
-	}
-	if v := formValue(form, "adapter"); v != nil {
-		raw["adapter"] = *v
-	} else {
-		raw["adapter"] = nil
-	}
-	filename := file.Filename
-	if filename == "" {
-		if v := formValue(form, "filename"); v != nil && *v != "" {
-			filename = *v
+	fields["mode"] = mode
+	return parseScannerImportRequest(func(key string) any {
+		if v, ok := fields[key]; ok {
+			return v
 		}
-	}
-	if filename == "" {
-		filename = "scanner-output.txt"
-	}
-	raw["filename"], present["filename"] = filename, true
-	if v := formValue(form, "mode"); v != nil && *v != "" {
-		raw["mode"], present["mode"] = *v, true
-	}
-	return parseScannerImportRequest(raw, present)
-}
-
-func readMultipart(r *http.Request, limit int64) (*multipart.Form, error) {
-	body, err := httpx.ReadBody(r, limit)
-	if err != nil {
-		return nil, err
-	}
-	_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || params["boundary"] == "" {
-		return nil, apperr.Validation(issue("custom", "Request body is not valid multipart form data"))
-	}
-	form, err := multipart.NewReader(bytes.NewReader(body), params["boundary"]).ReadForm(limit + 1)
-	if err != nil {
-		return nil, apperr.Validation(issue("custom", "Request body is not valid multipart form data"))
-	}
-	return form, nil
-}
-
-func formFile(form *multipart.Form, name string) *multipart.FileHeader {
-	if files := form.File[name]; len(files) > 0 {
-		return files[0]
-	}
-	return nil
-}
-
-func formValue(form *multipart.Form, name string) *string {
-	if values := form.Value[name]; len(values) > 0 {
-		return &values[0]
-	}
-	return nil
-}
-
-func readFileBytes(file *multipart.FileHeader) ([]byte, error) {
-	f, err := file.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(f)
-}
-
-// readFileText is File.text(): UTF-8 with replacement characters.
-func readFileText(file *multipart.FileHeader) (string, error) {
-	b, err := readFileBytes(file)
-	if err != nil {
-		return "", err
-	}
-	return lossyUTF8(b), nil
+		return jsUndefined{}
+	})
 }
 
 func (h *handlers) postEngagementImports(w http.ResponseWriter, r *http.Request) {
 	requestID := httpx.RequestIDOrNil(r)
 	engagementID := chi.URLParam(r, "id")
-	if !isZodUUID(engagementID) {
-		httpx.WriteError(w, r, apperr.Validation(uuidIssue()))
+	if _, err := parseUUID(engagementID); err != nil {
+		httpx.WriteError(w, r, err)
 		return
 	}
 	principal, err := h.d.Auth.APIWrite(w, r, "imports:write", authz.FindingCreate, engagementID)
@@ -323,8 +266,8 @@ type previewBody struct {
 
 func (h *handlers) getImport(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if !isZodUUID(id) {
-		httpx.WriteError(w, r, apperr.Validation(uuidIssue()))
+	if _, err := parseUUID(id); err != nil {
+		httpx.WriteError(w, r, err)
 		return
 	}
 	principal, err := h.d.Auth.APIRead(w, r, "findings:read")
@@ -464,17 +407,14 @@ type actionResult struct {
 // engagementId, adapter, attemptId, file) and redirects to the preview.
 func (h *handlers) previewScannerImportAction(w http.ResponseWriter, r *http.Request) {
 	const fallback = "Scanner import could not be previewed"
-	form, err := readMultipart(r, serverActionBodyLimit)
+	form, err := readFormData(r, serverActionBodyLimit, busboyForm)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, fallback)
 		return
 	}
-	engagementID := ""
-	if v := formValue(form, "engagementId"); v != nil {
-		engagementID = *v
-	}
-	if !isZodUUID(engagementID) {
-		httpx.WriteActionError(w, r, apperr.Validation(uuidIssue("engagementId")), fallback)
+	engagementID, err := parseUUID(form.get("engagementId"))
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
 		return
 	}
 	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
@@ -482,41 +422,33 @@ func (h *handlers) previewScannerImportAction(w http.ResponseWriter, r *http.Req
 		httpx.WriteActionError(w, r, err, fallback)
 		return
 	}
-	file := formFile(form, "file")
-	if file == nil {
-		httpx.WriteActionError(w, r, apperr.Validation(issue("custom", "Input not instance of File", "file")), fallback)
+	file, ok := form.get("file").(*jsFile)
+	if !ok {
+		httpx.WriteActionError(w, r, zodError(zodNotFile(form.get("file"))), fallback)
 		return
 	}
 	// Same cap as the API route: parsing cost grows with the source size.
-	if file.Size > scanner.MaxImportBytes {
+	if len(file.data) > scanner.MaxImportBytes {
 		httpx.WriteActionError(w, r, apperr.Domain("Scanner import must be 2 MB or smaller"), fallback)
 		return
 	}
-	content, err := readFileBytes(file)
-	if err != nil {
-		httpx.WriteActionError(w, r, err, fallback)
-		return
-	}
+	// id.optional().parse(formData.get("attemptId") ?? undefined)
 	attemptID := ""
-	if v := formValue(form, "attemptId"); v != nil {
-		if !isZodUUID(*v) {
-			httpx.WriteActionError(w, r, apperr.Validation(uuidIssue("attemptId")), fallback)
+	if v := form.get("attemptId"); v != nil {
+		if attemptID, err = parseUUID(v); err != nil {
+			httpx.WriteActionError(w, r, err, fallback)
 			return
 		}
-		attemptID = *v
 	}
-	adapter := ""
-	if v := formValue(form, "adapter"); v != nil {
-		adapter = *v
-	}
+	adapter, _ := form.get("adapter").(string)
 	if !scanner.IsAdapter(adapter) {
-		httpx.WriteActionError(w, r, apperr.Validation(issue("invalid_value", `Invalid option: expected one of "`+strings.Join(scanner.AdapterNames, `"|"`)+`"`, "adapter")), fallback)
+		httpx.WriteActionError(w, r, zodError(zodInvalidValue(scanner.AdapterNames)), fallback)
 		return
 	}
 	preview, err := h.svc.PreviewScannerImport(r.Context(), actor, PreviewInput{
-		AttemptID: attemptID, EngagementID: engagementID, Adapter: adapter, Filename: file.Filename,
+		AttemptID: attemptID, EngagementID: engagementID, Adapter: adapter, Filename: file.name,
 		// Browser MIME labels vary; derive the stored type from the source.
-		MediaType: mediaTypeForImport(file.Filename, content), Bytes: content,
+		MediaType: mediaTypeForImport(file.name, file.data), Bytes: file.data,
 	}, "preview")
 	if err != nil {
 		httpx.WriteActionError(w, r, err, fallback)
@@ -557,9 +489,9 @@ func (h *handlers) applyScannerImportAction(w http.ResponseWriter, r *http.Reque
 		httpx.WriteActionError(w, r, err, fallback)
 		return
 	}
-	runID := chi.URLParam(r, "id")
-	if !isZodUUID(runID) {
-		httpx.WriteActionError(w, r, apperr.Validation(uuidIssue()), fallback)
+	runID, err := parseUUID(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
 		return
 	}
 	var engagementID string
@@ -577,9 +509,9 @@ func (h *handlers) applyScannerImportAction(w http.ResponseWriter, r *http.Reque
 		httpx.WriteActionError(w, r, err, fallback)
 		return
 	}
-	for i, id := range body.ItemIDs {
-		if !isZodUUID(id) {
-			httpx.WriteActionError(w, r, apperr.Validation(uuidIssue("itemIds", i)), fallback)
+	for _, id := range body.ItemIDs {
+		if _, err := parseUUID(id); err != nil {
+			httpx.WriteActionError(w, r, err, fallback)
 			return
 		}
 	}
@@ -608,19 +540,16 @@ func (h *handlers) importOrganisationBundle(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return OrganisationImportState{Error: userFacingError(err, "Organisation import failed")}
 	}
-	form, err := readMultipart(r, serverActionBodyLimit)
+	form, err := readFormData(r, serverActionBodyLimit, busboyForm)
 	if err != nil {
-		return OrganisationImportState{Error: userFacingError(err, "Organisation import failed")}
+		// Next rejects an undecodable action body before the action runs.
+		return OrganisationImportState{Error: "Organisation import failed"}
 	}
-	file := formFile(form, "file")
-	if file == nil {
-		return OrganisationImportState{Error: "Input not instance of File"}
+	file, ok := form.get("file").(*jsFile)
+	if !ok {
+		return OrganisationImportState{Error: userFacingError(zodError(zodNotFile(form.get("file"))), "Organisation import failed")}
 	}
-	text, err := readFileText(file)
-	if err != nil {
-		return OrganisationImportState{Error: userFacingError(err, "Organisation import failed")}
-	}
-	counts, err := h.svc.ImportOrganisationBundle(r.Context(), actor, text)
+	counts, err := h.svc.ImportOrganisationBundle(r.Context(), actor, file.text())
 	if err != nil {
 		return OrganisationImportState{Error: userFacingError(err, "Organisation import failed")}
 	}
@@ -630,9 +559,16 @@ func (h *handlers) importOrganisationBundle(w http.ResponseWriter, r *http.Reque
 // userFacingError mirrors src/lib/errors.ts#userFacingError.
 func userFacingError(err error, fallback string) string {
 	if e, ok := apperr.As(err); ok {
-		if details, ok := e.Details.([]apperr.Issue); ok && e.Code == "validation_error" {
-			if len(details) > 0 {
-				return details[0].Message
+		if e.Code == "validation_error" {
+			switch details := e.Details.(type) {
+			case []zodIssue:
+				if len(details) > 0 {
+					return details[0].msg
+				}
+			case []apperr.Issue:
+				if len(details) > 0 {
+					return details[0].Message
+				}
 			}
 			return fallback
 		}
