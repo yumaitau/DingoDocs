@@ -3,13 +3,16 @@ package findings
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -32,12 +35,14 @@ type actions struct {
 	assist *Assist
 }
 
+// actionOK is the §8 success body {"ok":true,"data"?} in contract key order.
+type actionOK struct {
+	OK   bool `json:"ok"`
+	Data any  `json:"data,omitempty"`
+}
+
 func ok(w http.ResponseWriter, data any) {
-	body := map[string]any{"ok": true}
-	if data != nil {
-		body["data"] = data
-	}
-	httpx.WriteJSON(w, 200, body)
+	httpx.WriteJSON(w, 200, actionOK{OK: true, Data: data})
 }
 
 func readForm(r *http.Request) (form, error) {
@@ -116,10 +121,18 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{
-		"templates": FilterLibrary(templates, q.Get("severity"), q.Get("tag"), q.Get("framework"), q.Get("assessmentType")),
-		"clients":   clients, "matrices": matrices, "timeZone": a.TimeZone,
+	httpx.WriteJSON(w, 200, LibraryData{
+		Templates: FilterLibrary(templates, q.Get("severity"), q.Get("tag"), q.Get("framework"), q.Get("assessmentType")),
+		Clients:   clients, Matrices: matrices, TimeZone: a.TimeZone,
 	})
+}
+
+// LibraryData is what the findings-library page rendered from.
+type LibraryData struct {
+	Templates []Template      `json:"templates"`
+	Clients   []libraryClient `json:"clients"`
+	Matrices  []RiskMatrix    `json:"matrices"`
+	TimeZone  string          `json:"timeZone"`
 }
 
 // FilterLibrary mirrors the findings-library page's in-memory filters.
@@ -317,8 +330,12 @@ func (x *actions) createRiskMatrix(w http.ResponseWriter, r *http.Request) {
 	definition, _ := v.str(m, "definition", strRule{min: 2, max: 100_000})
 	isDefault, _ := f.get("isDefault")
 	err = v.err()
-	if err == nil && !json.Valid([]byte(definition)) {
-		err = apperr.Domain("Risk matrix definition must be valid JSON")
+	if err == nil {
+		// JSON.parse(input.definition): its SyntaxError message reached the
+		// user through userFacingError.
+		if perr := jsonParseError(definition); perr != nil {
+			err = apperr.Domain(perr.Error())
+		}
 	}
 	if err == nil {
 		err = x.run(r, a, func(ctx context.Context) error {
@@ -371,6 +388,19 @@ func (x *actions) workspaceActor(w http.ResponseWriter, r *http.Request) (authz.
 	}
 	if _, err := x.checker.AssertEngagementAccess(r.Context(), a.UserID, a.OrganisationID, engagementID); err != nil {
 		return a, "", err
+	}
+	// getEngagementWorkspace also returned null (notFound) when the row is
+	// missing or soft-deleted: org-wide roles pass the access check for any
+	// id.
+	var exists bool
+	if err := x.run(r, a, func(ctx context.Context) error {
+		return x.db.Q(ctx).QueryRow(ctx, `select exists(select 1 from engagements where id = $1 and organisation_id = $2
+and deleted_at is null)`, engagementID, a.OrganisationID).Scan(&exists)
+	}); err != nil {
+		return a, "", err
+	}
+	if !exists {
+		return a, "", apperr.EngagementAccess()
 	}
 	return a, engagementID, nil
 }
@@ -492,7 +522,33 @@ func (x *actions) qaSection(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"findings": rows})
+	if rows == nil {
+		rows = []QaFinding{}
+	}
+	httpx.WriteJSON(w, 200, struct {
+		Findings []QaFinding `json:"findings"`
+	}{rows})
+}
+
+// EvidenceRow is the subset of an evidence row EvidenceSection rendered
+// (filename, media type for the icon/preview, classification, scan status,
+// version, size, sha256). Storage locations, restrictions, encryption
+// metadata and scanner results stay server-side, as they did in TS.
+type EvidenceRow struct {
+	ID                string `json:"id"`
+	OriginalFilename  string `json:"originalFilename"`
+	MediaType         string `json:"mediaType"`
+	Classification    string `json:"classification"`
+	MalwareScanStatus string `json:"malwareScanStatus"`
+	Version           int    `json:"version"`
+	SizeBytes         int64  `json:"sizeBytes"`
+	SHA256            string `json:"sha256"`
+}
+
+// EvidenceSectionData is what EvidenceSection rendered from.
+type EvidenceSectionData struct {
+	Evidence []EvidenceRow     `json:"evidence"`
+	Assets   []engagementAsset `json:"assets"`
 }
 
 // GET /api/app/findings/engagements/{id}/evidence
@@ -523,7 +579,13 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"evidence": rows, "assets": assets})
+	data := EvidenceSectionData{Evidence: make([]EvidenceRow, len(rows)), Assets: assets}
+	for i, e := range rows {
+		data.Evidence[i] = EvidenceRow{ID: e.ID, OriginalFilename: e.OriginalFilename, MediaType: e.MediaType,
+			Classification: e.Classification, MalwareScanStatus: e.MalwareScanStatus, Version: e.Version,
+			SizeBytes: e.SizeBytes, SHA256: e.SHA256}
+	}
+	httpx.WriteJSON(w, 200, data)
 }
 
 // POST /api/app/findings/engagements/{id}/findings (createEngagementFindingAction)
@@ -555,9 +617,8 @@ func (x *actions) createEngagementFinding(w http.ResponseWriter, r *http.Request
 		})
 	}
 	if err != nil {
-		if db.IsUniqueViolation(err) {
-			err = apperr.Domain("A finding with this identifier already exists in the engagement")
-		}
+		// A duplicate identifier is a database error in TS too, so it
+		// collapses to the fallback (userFacingError).
 		x.fail(w, r, err, "Finding could not be created")
 		return
 	}
@@ -643,7 +704,9 @@ func (x *actions) qaLint(w http.ResponseWriter, r *http.Request) {
 	}
 	issues := LintFindings(qaInputs(rows), evidenceIDs)
 	issues = append(issues, x.svc.grammarIssues(r.Context(), rows)...)
-	ok(w, map[string]any{"issues": issues})
+	ok(w, struct {
+		Issues []QaLintIssue `json:"issues"`
+	}{issues})
 }
 
 // grammarIssues mirrors the LanguageTool part of runFindingQaLintAction.
@@ -653,7 +716,7 @@ func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) [
 		return nil
 	}
 	development := s.d.Config.Get("NODE_ENV") != "production"
-	opts := outbound.Options{AllowHTTP: development, AllowLoopback: development}
+	opts := outbound.Options{AllowHTTP: development, AllowLoopback: development, Lookup: s.OutboundLookup}
 	var issues []QaLintIssue
 	for _, f := range rows {
 		var parts []string
@@ -975,7 +1038,7 @@ func (x *actions) enrichIntel(w http.ResponseWriter, r *http.Request) {
 		ok(w, map[string]string{"error": msg})
 		return
 	}
-	ok(w, map[string]any{})
+	ok(w, struct{}{})
 }
 
 // EnrichIntel mirrors enrichFindingIntel ("" = ok). Network I/O runs outside
@@ -994,45 +1057,72 @@ func (s *Service) EnrichIntel(ctx context.Context, a authz.Actor, findingID stri
 	if cve == "" {
 		return "Finding CVE must match CVE-YYYY-NNNN"
 	}
+	// Promise.all([outboundFetch(epss), outboundFetch(kev)]) sharing one
+	// AbortSignal.timeout(8_000); bodies are read after both succeed.
 	ctx8, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	fetch := func(target string, into any) (int, error) {
-		if _, err := outbound.AssertPublicHTTPURL(ctx8, target, outbound.Options{}); err != nil {
-			return 0, err
+	type fetched struct {
+		status int
+		body   []byte
+		err    error
+	}
+	opts := outbound.Options{Lookup: s.OutboundLookup}
+	fetch := func(target string) fetched {
+		if _, err := outbound.AssertPublicHTTPURL(ctx8, target, opts); err != nil {
+			return fetched{err: err}
 		}
 		req, err := http.NewRequestWithContext(ctx8, http.MethodGet, target, nil)
 		if err != nil {
-			return 0, err
+			return fetched{err: err}
 		}
 		client := s.HTTPClient
 		if client == nil {
-			client = outbound.Client(outbound.Options{}, 8*time.Second)
+			client = outbound.Client(opts, 8*time.Second)
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return 0, err
+			return fetched{err: fetchError(ctx8, err)}
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			return resp.StatusCode, nil
+		out := fetched{status: resp.StatusCode}
+		if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+			if out.body, err = io.ReadAll(io.LimitReader(resp.Body, 64<<20)); err != nil {
+				out.err = fetchError(ctx8, err)
+			}
 		}
-		return resp.StatusCode, json.NewDecoder(resp.Body).Decode(into)
+		return out
 	}
+	results := make([]fetched, 2)
+	var wg sync.WaitGroup
+	for i, target := range []string{EpssURL(cve), KevURL} {
+		wg.Add(1)
+		go func() { defer wg.Done(); results[i] = fetch(target) }()
+	}
+	wg.Wait()
+	epssRes, kevRes := results[0], results[1]
+	for _, res := range results {
+		if res.err != nil {
+			return errorMessage(res.err, "Intel enrichment failed")
+		}
+	}
+	if epssRes.status < 200 || epssRes.status > 299 {
+		return fmt.Sprintf("Intel providers returned HTTP %d", epssRes.status)
+	}
+	if kevRes.status < 200 || kevRes.status > 299 {
+		return fmt.Sprintf("Intel providers returned HTTP %d", kevRes.status)
+	}
+	// response.json(): the SyntaxError text of JSON.parse surfaced as-is.
 	var epss EpssResponse
 	var kev KevFeed
-	epssStatus, err := fetch(EpssURL(cve), &epss)
-	if err != nil {
-		return errorMessage(err, "Intel enrichment failed")
-	}
-	kevStatus, err := fetch(KevURL, &kev)
-	if err != nil {
-		return errorMessage(err, "Intel enrichment failed")
-	}
-	if epssStatus < 200 || epssStatus > 299 {
-		return fmt.Sprintf("Intel providers returned HTTP %d", epssStatus)
-	}
-	if kevStatus < 200 || kevStatus > 299 {
-		return fmt.Sprintf("Intel providers returned HTTP %d", kevStatus)
+	for _, item := range []struct {
+		body []byte
+		into any
+	}{{epssRes.body, &epss}, {kevRes.body, &kev}} {
+		text := strings.TrimPrefix(string(item.body), "\ufeff")
+		if err := jsonParseError(text); err != nil {
+			return err.Error()
+		}
+		_ = json.Unmarshal([]byte(text), item.into)
 	}
 	score := ParseEpssScore(epss, cve)
 	if score == nil {
@@ -1058,6 +1148,19 @@ where id = $4 and organisation_id = $5`, score, inKev, refs, f.ID, a.Organisatio
 	return ""
 }
 
+// fetchError mirrors the messages undici/fetch threw: the abort reason of
+// AbortSignal.timeout, outbound URL refusals as-is, else "fetch failed".
+func fetchError(ctx context.Context, err error) error {
+	var blocked *outbound.URLError
+	switch {
+	case errors.As(err, &blocked):
+		return blocked
+	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+		return errors.New("The operation was aborted due to timeout")
+	}
+	return errors.New("fetch failed")
+}
+
 // errorMessage mirrors `error instanceof Error ? error.message : fallback`
 // without leaking database errors.
 func errorMessage(err error, fallback string) string {
@@ -1080,12 +1183,17 @@ func userFacing(err error, fallback string) string {
 	return errorMessage(err, fallback)
 }
 
-// FindingAssistState mirrors FindingAssistState.
+// FindingAssistState mirrors the success FindingAssistState
+// {draft, field, message} (field is null for executive_summary).
 type FindingAssistState struct {
-	Draft   *string `json:"draft,omitempty"`
+	Draft   string  `json:"draft"`
 	Field   *string `json:"field"`
-	Error   string  `json:"error,omitempty"`
-	Message string  `json:"message,omitempty"`
+	Message string  `json:"message"`
+}
+
+// findingAssistError mirrors the failure state {error}.
+type findingAssistError struct {
+	Error string `json:"error"`
 }
 
 // POST /api/app/findings/findings/{id}/assist (requestFindingAssistAction)
@@ -1133,11 +1241,12 @@ func (x *actions) requestAssist(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return FindingAssistState{}, err
 		}
-		return FindingAssistState{Draft: &result.Draft, Field: result.Field, Message: "Untrusted draft generated. Review before accepting."}, nil
+		return FindingAssistState{Draft: result.Draft, Field: result.Field, Message: "Untrusted draft generated. Review before accepting."}, nil
 	}
 	s, err := state()
 	if err != nil {
-		s = FindingAssistState{Error: userFacing(err, "AI assist failed")}
+		ok(w, findingAssistError{Error: userFacing(err, "AI assist failed")})
+		return
 	}
 	ok(w, s)
 }

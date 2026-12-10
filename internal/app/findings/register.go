@@ -9,10 +9,12 @@ package findings
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/logx"
 )
 
 // Register installs this domain's routes and cross-domain ports.
@@ -21,6 +23,9 @@ func Register(r app.Router, d *app.Deps) error {
 	ev := NewEvidenceService(d)
 	h := &handlers{svc: svc, evidence: ev, auth: d.Auth, checker: d.Checker, db: d.DB}
 	x := &actions{handlers: h, assist: &Assist{svc: svc, evidence: ev}}
+	if onRegister != nil {
+		onRegister(x)
+	}
 
 	// /api/v1 (bearer keys or internal sessions)
 	r.Root.Get("/api/v1/findings", h.listFindings)
@@ -63,16 +68,53 @@ func Register(r app.Router, d *app.Deps) error {
 
 	d.Services.SetFindings(&findingsPort{svc: svc})
 	d.Services.SetEvidence(ev)
-	// evidence.scan jobs: registered at request time is too late, so do it
-	// when the Jobs port exists (integrations-ops installs it in Provide).
-	if jobs := d.Services.Jobs(); jobs != nil {
-		jobs.RegisterHandler("evidence.scan", func(ctx context.Context, _ string, payload map[string]any) error {
-			id, _ := payload["evidenceId"].(string)
-			return ev.ScanJob(ctx, id)
-		})
+	// evidence.scan jobs (scanEvidenceJob). integrations-ops installs the
+	// Jobs port in Provide, before any Register, so this normally registers
+	// here. If the port is missing (no dispatcher), retry on every upload and
+	// log once: with MALWARE_SCAN_URL set, uploads stay 'pending' (withheld)
+	// until a handler scans them.
+	ev.scanHandler = &scanRegistration{services: d.Services, scan: ev.ScanJob}
+	if !ev.scanHandler.ensure() && d.Config.Get("MALWARE_SCAN_URL") != "" {
+		logx.Error("evidence.scan_handler_unavailable", map[string]any{
+			"reason": "jobs port not installed; uploads stay pending until a handler is registered"})
 	}
 	return nil
 }
+
+// scanRegistration registers the evidence.scan handler once the Jobs port
+// exists (idempotent, safe for concurrent uploads).
+type scanRegistration struct {
+	mu         sync.Mutex
+	registered bool
+	services   *app.Services
+	scan       func(ctx context.Context, evidenceID string) error
+}
+
+// ensure registers the handler if possible and reports whether it is.
+func (s *scanRegistration) ensure() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.registered {
+		return true
+	}
+	jobs := s.services.Jobs()
+	if jobs == nil {
+		return false
+	}
+	jobs.RegisterHandler("evidence.scan", func(ctx context.Context, _ string, payload map[string]any) error {
+		id, _ := payload["evidenceId"].(string)
+		return s.scan(ctx, id)
+	})
+	s.registered = true
+	return true
+}
+
+// onRegister lets tests reach the instances Register wires (stub outbound
+// clients, DNS and storage). Always nil outside tests.
+var onRegister func(x *actions)
 
 // findingsPort implements app.Findings.
 type findingsPort struct{ svc *Service }

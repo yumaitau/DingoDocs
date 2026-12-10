@@ -58,7 +58,9 @@ type LibraryData = {
 };
 
 export default function FindingsLibraryPage() {
-  usePageTitle("Findings Library");
+  // The Next page exported no metadata, so the title was the root default
+  // "DingoDocs" (usePageTitle() with no title).
+  usePageTitle();
   const [params] = useSearchParams();
   const q = params.get("q") ?? "";
   const severity = params.get("severity") ?? "";

@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
@@ -34,6 +35,8 @@ type Service struct {
 	d *app.Deps
 	// HTTPClient overrides outbound clients (intel, LanguageTool; tests).
 	HTTPClient *http.Client
+	// OutboundLookup overrides DNS for the outbound URL checks (tests).
+	OutboundLookup func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // NewService builds the service.
@@ -60,6 +63,17 @@ func IsScopeError(err error) bool {
 }
 
 func fail(message string) error { return apperr.Domain(message) }
+
+// invalidUUIDError stands in for the Postgres error TS hit when a non-UUID
+// reached a uuid column (22P02 "invalid input syntax for type uuid"). It
+// carries a SQLSTATE so it is a database error everywhere: /api/v1 -> 500
+// internal_error, actions -> the userFacingError fallback, exactly like TS.
+type invalidUUIDError struct{}
+
+func (invalidUUIDError) Error() string    { return "invalid input syntax for type uuid" }
+func (invalidUUIDError) SQLState() string { return "22P02" }
+
+var errInvalidUUID error = invalidUUIDError{}
 
 // ---- audit (direct inserts, as the TS services did: no redaction, no
 // request metadata) ------------------------------------------------------
@@ -101,7 +115,7 @@ values ($1, $2, $3, $4, $5, $6, $7, $8)`,
 
 func (s *Service) requireTemplate(ctx context.Context, org, id string) (Template, error) {
 	if !db.IsUUID(id) {
-		return Template{}, ScopeError("")
+		return Template{}, errInvalidUUID
 	}
 	t, err := scanTemplate(s.d.DB.Q(ctx).QueryRow(ctx, `select `+templateColumns("")+` from finding_templates
 where id = $1 and organisation_id = $2 limit 1`, id, org))
@@ -113,7 +127,7 @@ where id = $1 and organisation_id = $2 limit 1`, id, org))
 
 func (s *Service) requireFinding(ctx context.Context, org, id string) (Finding, error) {
 	if !db.IsUUID(id) {
-		return Finding{}, ScopeError("")
+		return Finding{}, errInvalidUUID
 	}
 	f, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `select `+findingColumns("")+` from findings
 where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, id, org))
@@ -133,7 +147,7 @@ type engagementRef struct {
 func (s *Service) requireEngagement(ctx context.Context, org, id string) (engagementRef, error) {
 	var e engagementRef
 	if !db.IsUUID(id) {
-		return e, ScopeError("")
+		return e, errInvalidUUID
 	}
 	err := s.d.DB.Q(ctx).QueryRow(ctx, `select id, client_id, status::text, archived_at from engagements
 where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, id, org).Scan(&e.ID, &e.ClientID, &e.Status, &e.ArchivedAt)
@@ -176,7 +190,7 @@ func (s *Service) requireAssets(ctx context.Context, org, engagementID string, a
 		return nil, nil
 	}
 	if !allUUIDs(ids) {
-		return nil, ScopeError("")
+		return nil, errInvalidUUID
 	}
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select id from assets
 where organisation_id = $1 and engagement_id = $2 and id = any($3::uuid[]) and deleted_at is null`, org, engagementID, ids)
@@ -1161,7 +1175,7 @@ func (s *Service) BulkUpdate(ctx context.Context, a Actor, in BulkInput) ([]Find
 	}
 	ids := uniqueStrings(in.IDs)
 	if !allUUIDs(ids) {
-		return nil, ScopeError("")
+		return nil, errInvalidUUID
 	}
 	var updated, transitioned []Finding
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
@@ -1299,7 +1313,7 @@ func (s *Service) LinkEvidence(ctx context.Context, a Actor, findingID string, e
 		}
 		ids := uniqueStrings(evidenceIDs)
 		if !allUUIDs(ids) {
-			return ScopeError("")
+			return errInvalidUUID
 		}
 		if len(ids) > 0 {
 			rows, err := s.d.DB.Q(ctx).Query(ctx, `select id from evidence where organisation_id = $1 and engagement_id = $2
@@ -1365,12 +1379,15 @@ func validateRiskMatrix(d RiskMatrixDefinition) error {
 
 // CreateRiskMatrix mirrors createRiskMatrix. definition is stored as given.
 func (s *Service) CreateRiskMatrix(ctx context.Context, a Actor, clientID, name string, definition json.RawMessage, isDefault bool) (RiskMatrix, error) {
-	var d RiskMatrixDefinition
-	if err := json.Unmarshal(definition, &d); err != nil {
-		return RiskMatrix{}, fail("Risk matrix definition is invalid")
+	// JSON.parse already ran in the action; validate with JS semantics so
+	// malformed shapes surface the same TypeError text TS did.
+	if err := jsonParseError(string(definition)); err != nil {
+		return RiskMatrix{}, fail(err.Error())
 	}
-	if err := validateRiskMatrix(d); err != nil {
-		return RiskMatrix{}, err
+	var parsed any
+	_ = json.Unmarshal(definition, &parsed)
+	if err := validateRiskMatrixJS(parsed); err != nil {
+		return RiskMatrix{}, fail(err.Error())
 	}
 	q := s.d.DB.Q(ctx)
 	var client any

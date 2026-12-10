@@ -17,6 +17,7 @@ import (
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
+	"dingodocs/internal/logx"
 	"dingodocs/internal/storage"
 )
 
@@ -70,6 +71,8 @@ type EvidenceService struct {
 	Storage storage.Provider
 	// HTTPClient is used for the malware scanner (tests).
 	HTTPClient *http.Client
+	// scanHandler registers the evidence.scan job handler (register.go).
+	scanHandler *scanRegistration
 }
 
 // NewEvidenceService builds the service.
@@ -109,39 +112,11 @@ type uploadPrep struct {
 	version        int
 }
 
-// Upload mirrors uploadEvidence (app.Evidence port; the body is read fully,
-// size-checked against MAX_UPLOAD_BYTES first).
-func (s *EvidenceService) Upload(ctx context.Context, a EvidenceActor, in app.EvidenceUpload) (app.EvidenceRecord, error) {
-	max, err := MaxUploadBytes(s.getenv)
-	if err != nil {
-		return app.EvidenceRecord{}, err
-	}
-	body, err := io.ReadAll(io.LimitReader(in.Body, max+1))
-	if err != nil {
-		return app.EvidenceRecord{}, err
-	}
-	var retention *time.Time
-	if in.RetentionUntil != nil {
-		t := *in.RetentionUntil
-		retention = &t
-	}
-	row, err := s.UploadWith(ctx, a, UploadInput{
-		EngagementID: in.EngagementID, Filename: in.Filename, MediaType: in.MediaType, Bytes: body,
-		Classification: in.Classification, RestrictionReason: in.RestrictionReason, RestrictedUserIDs: in.RestrictedUserIDs,
-		RetentionUntil: retention, ReplaceEvidenceID: in.ReplaceEvidenceID, AssetIDs: in.AssetIDs, AllowDuplicate: in.AllowDuplicate,
-	}, nil)
-	if err != nil {
-		return app.EvidenceRecord{}, err
-	}
-	return app.EvidenceRecord{ID: row.ID, EngagementID: row.EngagementID, Filename: row.OriginalFilename,
-		MediaType: row.MediaType, SHA256: row.SHA256, StorageKey: row.StorageKey, Classification: row.Classification,
-		Size: row.SizeBytes}, nil
-}
-
-// UploadWith mirrors uploadEvidenceWith: two short tenant transactions
-// around the storage write; onStored runs inside the second one. Callers
-// must not hold a tenant scope.
-func (s *EvidenceService) UploadWith(ctx context.Context, a EvidenceActor, in UploadInput, onStored func(ctx context.Context, row Evidence) error) (Evidence, error) {
+// UploadBytes mirrors uploadEvidenceWith with an in-memory body: two short
+// tenant transactions around the storage write; onStored runs inside the
+// second one. Callers must not hold a tenant scope. Other domains use the
+// port form UploadWith (port.go).
+func (s *EvidenceService) UploadBytes(ctx context.Context, a EvidenceActor, in UploadInput, onStored func(ctx context.Context, row Evidence) error) (Evidence, error) {
 	if in.Classification == "client_visible" && a.ServiceAccountID != "" {
 		return Evidence{}, apperr.PermissionDenied(string(authz.EvidenceViewRestricted), "service accounts cannot upload client-visible evidence")
 	}
@@ -243,6 +218,9 @@ and deleted_at is null`, a.OrganisationID, *parentID).Scan(&latest); err != nil 
 		return Evidence{}, err
 	}
 	scannerConfigured := s.getenv("MALWARE_SCAN_URL") != ""
+	if scannerConfigured && s.scanHandler != nil && !s.scanHandler.ensure() {
+		logx.Warn("evidence.scan_handler_unavailable", map[string]any{"organisationId": a.OrganisationID})
+	}
 	key := a.OrganisationID + "/" + prep.clientID + "/" + in.EngagementID + "/" + upload.StorageKey
 	stored, err := provider.Put(ctx, storage.PutInput{Key: key, Body: bytes.NewReader(in.Bytes), MediaType: in.MediaType, ExpectedSize: int64(len(in.Bytes))})
 	if err != nil {
@@ -570,7 +548,7 @@ func (s *EvidenceService) CreateAnnotation(ctx context.Context, a EvidenceActor,
 	if i := strings.LastIndex(base, "."); i >= 0 && !strings.Contains(base[i:], "/") && i < len(base)-1 {
 		base = base[:i]
 	}
-	derived, err := s.UploadWith(ctx, a, UploadInput{
+	derived, err := s.UploadBytes(ctx, a, UploadInput{
 		EngagementID: source.EngagementID, Filename: base + "-annotated.png", MediaType: "image/png", Bytes: output,
 		Classification: source.Classification, RestrictionReason: r.Reason, RestrictedUserIDs: r.UserIDs,
 		RetentionUntil: retention, ReplaceEvidenceID: source.ID, AllowDuplicate: true,

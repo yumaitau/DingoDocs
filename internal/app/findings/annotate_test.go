@@ -2,10 +2,13 @@ package findings
 
 import (
 	"bytes"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func testPNG(t *testing.T, w, h int) []byte {
@@ -86,5 +89,110 @@ func TestParseAnnotationForm(t *testing.T) {
 	op, err = parseAnnotation(form{"type": "blur", "left": "", "top": "", "width": "", "height": "", "sigma": ""})
 	if err != nil || op.Left != nil || op.Sigma != nil {
 		t.Fatal(op, err)
+	}
+}
+
+// pngHeaderOnly builds a valid PNG signature + IHDR claiming w x h pixels
+// (no image data): DecodeConfig must reject it before any allocation.
+func pngHeaderOnly(w, h uint32) []byte {
+	var buf bytes.Buffer
+	buf.Write([]byte("\x89PNG\r\n\x1a\n"))
+	ihdr := []byte{byte(w >> 24), byte(w >> 16), byte(w >> 8), byte(w), byte(h >> 24), byte(h >> 16), byte(h >> 8), byte(h), 8, 6, 0, 0, 0}
+	chunk := append([]byte("IHDR"), ihdr...)
+	buf.Write([]byte{0, 0, 0, 13})
+	buf.Write(chunk)
+	crc := crc32.ChecksumIEEE(chunk)
+	buf.Write([]byte{byte(crc >> 24), byte(crc >> 16), byte(crc >> 8), byte(crc)})
+	return buf.Bytes()
+}
+
+func TestAnnotationRejectsOversizedImagesBeforeDecoding(t *testing.T) {
+	var before runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := ApplyAnnotationOperations(pngHeaderOnly(100_000, 100_000), []AnnotationOperation{{Type: "blur"}})
+	if err == nil || err.Error() != "Input image exceeds pixel limit" {
+		t.Fatalf("err = %v", err)
+	}
+	var after runtime.MemStats
+	runtime.ReadMemStats(&after)
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 8<<20 {
+		t.Fatalf("allocated %d bytes before rejecting", grew)
+	}
+	// Exactly at sharp's limit passes the header check (then fails on the
+	// missing pixel data, not on the limit).
+	_, err = ApplyAnnotationOperations(pngHeaderOnly(0x3FFF, 0x3FFF), []AnnotationOperation{{Type: "blur"}})
+	if err == nil || err.Error() == "Input image exceeds pixel limit" {
+		t.Fatalf("at-limit err = %v", err)
+	}
+}
+
+func TestLargeSigmaBlurIsBoundedAndSmooth(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 400, 300))
+	for y := 0; y < 300; y++ {
+		for x := 0; x < 400; x++ {
+			v := uint8(0)
+			if x >= 200 {
+				v = 255
+			}
+			img.SetNRGBA(x, y, color.NRGBA{v, v, v, 255})
+		}
+	}
+	start := time.Now()
+	out := gaussianBlur(img, 100) // radius 300 -> box approximation
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("sigma 100 blur took %s", d)
+	}
+	l, m, r := out.NRGBAAt(5, 150).R, out.NRGBAAt(200, 150).R, out.NRGBAAt(395, 150).R
+	if !(l < m && m < r) || m < 90 || m > 165 {
+		t.Fatalf("edge not smoothed: %d %d %d", l, m, r)
+	}
+	// Small sigma still uses the exact kernel and matches the box path closely.
+	exact, approx := gaussianBlur(img, 6), boxBlur3(img, 6)
+	for _, x := range []int{180, 195, 200, 205, 220} {
+		a, b := int(exact.NRGBAAt(x, 150).R), int(approx.NRGBAAt(x, 150).R)
+		if a-b > 12 || b-a > 12 {
+			t.Fatalf("x=%d exact %d box %d", x, a, b)
+		}
+	}
+}
+
+func TestAnnotationTextUsesScalableFace(t *testing.T) {
+	src := testPNG(t, 200, 60)
+	out, err := ApplyAnnotationOperations(src, []AnnotationOperation{{Type: "text", X: f64(4), Y: f64(40), Text: strp("Admin")}, {Type: "callout", X: f64(170), Y: f64(30), Number: f64(12)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _ := png.Decode(bytes.NewReader(out))
+	// 24px text: ink reaches ~17px above the baseline (cap height), far more
+	// than the old 13px bitmap at y-ascent.
+	inked := func(y int) bool {
+		for x := 4; x < 120; x++ {
+			if r, g, b, _ := img.At(x, y).RGBA(); r>>8 < 250 || g>>8 < 200 || b>>8 < 200 {
+				return true
+			}
+		}
+		return false
+	}
+	if !inked(25) || !inked(38) || inked(50) {
+		t.Fatal("text glyph extent does not match a 24px face")
+	}
+	// The callout is a red disc with white digit strokes inside it.
+	red, white := 0, 0
+	for y := 12; y <= 48; y++ {
+		for x := 152; x <= 188; x++ {
+			if (x-170)*(x-170)+(y-30)*(y-30) > 14*14 {
+				continue
+			}
+			r, g, b, _ := img.At(x, y).RGBA()
+			switch {
+			case r>>8 > 240 && g>>8 > 240 && b>>8 > 240:
+				white++
+			case r>>8 > 180 && g>>8 < 80 && b>>8 < 80:
+				red++
+			}
+		}
+	}
+	if red < 100 || white < 15 {
+		t.Fatalf("callout red=%d white=%d", red, white)
 	}
 }

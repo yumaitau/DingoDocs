@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -51,6 +52,8 @@ type Assist struct {
 	svc        *Service
 	evidence   *EvidenceService
 	HTTPClient *http.Client
+	// Lookup overrides DNS for the outbound checks (tests).
+	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 func (x *Assist) getenv(k string) string { return x.svc.d.Config.Get(k) }
@@ -94,7 +97,7 @@ func (x *Assist) providerBaseURL(ctx context.Context, provider string, configure
 		return strings.TrimSuffix(u.Scheme+"://"+u.Host+u.Path, "/"), nil
 	}
 	development := x.getenv("NODE_ENV") != "production"
-	u, err := outbound.AssertPublicHTTPURL(ctx, value, outbound.Options{AllowHTTP: development, AllowLoopback: provider == "ollama" && development})
+	u, err := outbound.AssertPublicHTTPURL(ctx, value, outbound.Options{AllowHTTP: development, AllowLoopback: provider == "ollama" && development, Lookup: x.Lookup})
 	if err != nil {
 		return "", apperr.Domain(err.Error())
 	}
@@ -111,7 +114,7 @@ func (x *Assist) client(provider, target string) *http.Client {
 		}}
 	}
 	development := x.getenv("NODE_ENV") != "production"
-	return outbound.Client(outbound.Options{AllowHTTP: development, AllowLoopback: provider == "ollama" && development}, 60*time.Second)
+	return outbound.Client(outbound.Options{AllowHTTP: development, AllowLoopback: provider == "ollama" && development, Lookup: x.Lookup}, 60*time.Second)
 }
 
 type aiImage struct{ mediaType, base64 string }
@@ -130,16 +133,26 @@ func (x *Assist) post(ctx context.Context, provider, target string, headers map[
 	}
 	resp, err := x.client(provider, target).Do(req)
 	if err != nil {
-		return nil, apperr.Domain("AI provider request failed")
+		// providerFetch: undici "fetch failed", the timeout abort reason,
+		// or the outbound refusal message.
+		return nil, apperr.Domain(fetchError(ctx, err).Error())
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, apperr.Domain(fmt.Sprintf("AI provider returned HTTP %d", resp.StatusCode))
 	}
-	var data map[string]any
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&data); err != nil {
-		return nil, apperr.Domain("AI provider returned invalid JSON")
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, apperr.Domain(fetchError(ctx, err).Error())
 	}
+	// response.json(): JSON.parse's SyntaxError message surfaced as-is.
+	text := strings.TrimPrefix(string(raw), "\ufeff")
+	if perr := jsonParseError(text); perr != nil {
+		return nil, apperr.Domain(perr.Error())
+	}
+	var parsed any
+	_ = json.Unmarshal([]byte(text), &parsed)
+	data, _ := parsed.(map[string]any)
 	return data, nil
 }
 
@@ -158,22 +171,28 @@ func (x *Assist) callProvider(ctx context.Context, provider, baseURL, model, api
 		if err != nil {
 			return "", err
 		}
-		if text, ok := data["output_text"].(string); ok {
-			return text, nil
-		}
-		if output, ok := data["output"].([]any); ok {
+		// data.output_text ?? data.output?.flatMap(c => c.content ?? [])
+		//   .find(c => c.type === "output_text")?.text; if (!text) throw.
+		// A present output_text (even "") wins over output[]; only the
+		// FIRST output_text item is used.
+		var text any
+		if v, present := data["output_text"]; present && v != nil {
+			text = v
+		} else if output, ok := data["output"].([]any); ok {
+		search:
 			for _, item := range output {
 				m, _ := item.(map[string]any)
 				content, _ := m["content"].([]any)
 				for _, c := range content {
-					cm, _ := c.(map[string]any)
-					if cm["type"] == "output_text" {
-						if text, ok := cm["text"].(string); ok && text != "" {
-							return text, nil
-						}
+					if cm, _ := c.(map[string]any); cm["type"] == "output_text" {
+						text = cm["text"]
+						break search
 					}
 				}
 			}
+		}
+		if s, ok := text.(string); ok && s != "" {
+			return s, nil
 		}
 		return "", apperr.Domain("OpenAI returned no text output")
 	case "anthropic":
@@ -189,13 +208,14 @@ func (x *Assist) callProvider(ctx context.Context, provider, baseURL, model, api
 		if err != nil {
 			return "", err
 		}
+		// data.content?.find(item => item.type === "text")?.text
 		items, _ := data["content"].([]any)
 		for _, item := range items {
-			m, _ := item.(map[string]any)
-			if m["type"] == "text" {
+			if m, _ := item.(map[string]any); m["type"] == "text" {
 				if text, ok := m["text"].(string); ok && text != "" {
 					return text, nil
 				}
+				break
 			}
 		}
 		return "", apperr.Domain("Anthropic returned no text output")
@@ -320,8 +340,10 @@ func (x *Assist) RequestFindingAssist(ctx context.Context, a authz.Actor, findin
 		if cfg == nil || !cfg.enabled {
 			return apperr.Domain("AI is not enabled for this organisation")
 		}
+		// z.enum(aiProviders).parse(provider): a ZodError, whose first
+		// issue message userFacingError returned.
 		if !slices.Contains(aiProviders, cfg.provider) {
-			return apperr.Domain("Invalid AI provider")
+			return apperr.Validation(apperr.Issue{Code: "invalid_value", Path: []any{}, Message: enumMessage(aiProviders)})
 		}
 		err = x.svc.d.DB.Q(ctx).QueryRow(ctx, `select f.title, f.severity::text, f.executive_summary, f.technical_detail,
 f.reproduction_steps, f.remediation, f.engagement_id, e.name, c.name, c.report_preferences
@@ -444,7 +466,14 @@ where organisation_id = $1 and engagement_id = $2 and status = 'published' and d
 	prompt := strings.Join(system, "\n") + "\n\n" + user
 	apiKey := ""
 	if cfg.apiKey != nil {
-		apiKey, err = integrationcrypto.Decrypt(*cfg.apiKey)
+		// decryptIntegrationSecret with the configured key material
+		// (d.Config, not os.Getenv: same env names, test-injectable).
+		material, kerr := integrationcrypto.KeyMaterial(x.getenv)
+		if kerr != nil {
+			return AssistResult{}, apperr.Domain(kerr.Error())
+		}
+		sum := sha256.Sum256([]byte(material))
+		apiKey, err = integrationcrypto.DecryptWithKey(sum[:], *cfg.apiKey)
 		if err != nil {
 			return AssistResult{}, err
 		}

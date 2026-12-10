@@ -13,7 +13,14 @@ import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
-import { ActionError, field, formatBytes, useFormAction } from "./ui";
+import {
+  ActionError,
+  field,
+  formatBytes,
+  refreshEngagementQueries,
+  sectionQueryOptions,
+  useFormAction,
+} from "./ui";
 
 type EvidenceRow = {
   id: string;
@@ -33,6 +40,7 @@ type SectionData = {
 
 export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
   const { data } = useQuery({
+    ...sectionQueryOptions,
     queryKey: ["findings", "engagement", engagementId, "evidence"],
     queryFn: () =>
       api<SectionData>(`/api/app/findings/engagements/${engagementId}/evidence`),
@@ -329,7 +337,7 @@ export function EvidenceUploadZone({
       if (collected.some((result) => result.ok)) {
         setFiles([]);
         if (inputRef.current) inputRef.current.value = "";
-        await queryClient.invalidateQueries({ queryKey: ["findings"] });
+        await refreshEngagementQueries(queryClient);
       }
     });
   }

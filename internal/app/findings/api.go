@@ -1048,7 +1048,7 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 	}
 	results := []uploadResult{}
 	for _, f := range files {
-		row, err := h.evidence.UploadWith(r.Context(), actor, UploadInput{
+		row, err := h.evidence.UploadBytes(r.Context(), actor, UploadInput{
 			EngagementID: engagementID, Filename: f.name, MediaType: f.mediaType, Bytes: f.data,
 			Classification: classification, RestrictionReason: reason,
 			RestrictedUserIDs: nonNil(fields["restrictedUserIds"]), RetentionUntil: retention,

@@ -44,7 +44,13 @@ type fixture struct {
 	orgs    []string
 	users   []string
 	handler http.Handler
+	// x is the actions/handlers/services instance Register wired.
+	x *actions
 }
+
+// preRegister runs against the deps before Register (tests that need a
+// port installed first, like server.Provide does).
+var preRegister func(d *app.Deps)
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -71,7 +77,14 @@ func newFixture(t *testing.T) *fixture {
 	f.ev = NewEvidenceService(f.deps)
 	root := chi.NewRouter()
 	root.Use(httpx.RequestIDMiddleware, authz.CacheMiddleware)
-	if err := Register(app.Router{Root: root, App: root}, f.deps); err != nil {
+	// Same wiring as server.New: App = Root + SameOrigin.
+	sameOrigin := httpx.SameOrigin(append([]string{cfg.AuthOrigin()}, cfg.TrustedOrigins...))
+	if preRegister != nil {
+		preRegister(f.deps)
+	}
+	onRegister = func(x *actions) { f.x = x }
+	defer func() { onRegister = nil }()
+	if err := Register(app.Router{Root: root, App: root.With(sameOrigin)}, f.deps); err != nil {
 		t.Fatal(err)
 	}
 	f.handler = root
@@ -958,7 +971,7 @@ func TestEvidenceLifecycle(t *testing.T) {
 
 	t.Run("validates, hashes, classifies, restricts, retains, links, and detects duplicates", func(t *testing.T) {
 		retention := mustTime("2030-01-02T00:00:00Z")
-		src, err := f.ev.UploadWith(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "portal.capture.final.png", MediaType: "image/png",
+		src, err := f.ev.UploadBytes(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "portal.capture.final.png", MediaType: "image/png",
 			Bytes: pngBytes(), Classification: "restricted", RestrictionReason: "Contains authentication tokens", RestrictedUserIDs: []string{namedID},
 			RetentionUntil: &retention, AssetIDs: []string{assetA}}, nil)
 		if err != nil {
@@ -986,12 +999,12 @@ func TestEvidenceLifecycle(t *testing.T) {
 		if n != 1 {
 			t.Fatal("scan job", n)
 		}
-		_, err = f.ev.UploadWith(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "copy.png", MediaType: "image/png", Bytes: pngBytes(), Classification: "internal"}, nil)
+		_, err = f.ev.UploadBytes(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "copy.png", MediaType: "image/png", Bytes: pngBytes(), Classification: "internal"}, nil)
 		var dup *DuplicateError
 		if !errors.As(err, &dup) || dup.EvidenceID != src.ID {
 			t.Fatal(err)
 		}
-		_, err = f.ev.UploadWith(ctx, actor, UploadInput{EngagementID: engagementB, Filename: "wrong-signature.png", MediaType: "image/png", Bytes: []byte("not png"), Classification: "internal"}, nil)
+		_, err = f.ev.UploadBytes(ctx, actor, UploadInput{EngagementID: engagementB, Filename: "wrong-signature.png", MediaType: "image/png", Bytes: []byte("not png"), Classification: "internal"}, nil)
 		wantErr(t, err, "does not match")
 	})
 
@@ -1021,7 +1034,7 @@ func TestEvidenceLifecycle(t *testing.T) {
 		wantErr(t, get(EvidenceActor{OrganisationID: orgA, UserID: namedID, CanViewRestricted: true, ClientIDs: []string{clientB}}), "another client")
 		wantErr(t, get(EvidenceActor{OrganisationID: orgA, UserID: namedID, CanViewRestricted: true, ClientIDs: []string{clientA}, EngagementIDs: []string{engagementB}}), "another engagement")
 		wantErr(t, get(EvidenceActor{OrganisationID: orgA, UserID: namedID, CanViewRestricted: true, ClientIDs: []string{clientA}, EngagementIDs: []string{engagementA}}), "not client visible")
-		_, err := f.ev.UploadWith(ctx, EvidenceActor{OrganisationID: orgB, UserID: outsiderID}, UploadInput{EngagementID: engagementA, Filename: "cross-client.png",
+		_, err := f.ev.UploadBytes(ctx, EvidenceActor{OrganisationID: orgB, UserID: outsiderID}, UploadInput{EngagementID: engagementA, Filename: "cross-client.png",
 			MediaType: "image/png", Bytes: pngBytes(), Classification: "internal"}, nil)
 		if !IsEvidenceScopeError(err) {
 			t.Fatal(err)
@@ -1059,7 +1072,7 @@ func TestEvidenceLifecycle(t *testing.T) {
 	})
 
 	t.Run("withholds evidence awaiting a configured scan but not when no scanner exists", func(t *testing.T) {
-		unscanned, err := f.ev.UploadWith(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "no-scanner.txt", MediaType: "text/plain",
+		unscanned, err := f.ev.UploadBytes(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "no-scanner.txt", MediaType: "text/plain",
 			Bytes: []byte("no scanner " + f.id()), Classification: "internal"}, nil)
 		if err != nil || unscanned.MalwareScanStatus != "unavailable" {
 			t.Fatal(unscanned.MalwareScanStatus, err)
@@ -1069,7 +1082,7 @@ func TestEvidenceLifecycle(t *testing.T) {
 		}
 		f.env["MALWARE_SCAN_URL"] = "https://scanner.test/scan"
 		defer delete(f.env, "MALWARE_SCAN_URL")
-		pending, err := f.ev.UploadWith(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "pending.txt", MediaType: "text/plain",
+		pending, err := f.ev.UploadBytes(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "pending.txt", MediaType: "text/plain",
 			Bytes: []byte("pending " + f.id()), Classification: "internal"}, nil)
 		if err != nil || pending.MalwareScanStatus != "pending" {
 			t.Fatal(pending.MalwareScanStatus, err)

@@ -91,6 +91,32 @@ export function formatBytes(bytes: number) {
   return `${(bytes / 1_048_576).toFixed(1)} MB`;
 }
 
+/**
+ * Query keys refreshed after a findings action. revalidatePath(
+ * `/engagements/${id}`) re-rendered the whole engagement page, so the
+ * engagements domain's queries (header counts, other sections) are
+ * refreshed too, not just this domain's.
+ */
+export const refreshKeys = [["findings"], ["engagements"]] as const;
+
+export async function refreshEngagementQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+) {
+  await Promise.all(
+    refreshKeys.map((queryKey) =>
+      queryClient.invalidateQueries({ queryKey: [...queryKey] }),
+    ),
+  );
+}
+
+/**
+ * Workspace sections were server components: a failed query reached the
+ * route's error.tsx. Throwing the query error during render does the same
+ * here (the route errorElement renders RouteError), instead of showing an
+ * empty tab.
+ */
+export const sectionQueryOptions = { throwOnError: true } as const;
+
 export function errorText(error: unknown) {
   if (error instanceof ApiError) return error.message;
   return "The action could not be completed";
@@ -108,7 +134,7 @@ export function useFormAction(path: string, extra?: Record<string, string>) {
     mutationFn: (body: Record<string, unknown>) => action(path, body),
     onSuccess: async () => {
       setError(null);
-      await queryClient.invalidateQueries({ queryKey: ["findings"] });
+      await refreshEngagementQueries(queryClient);
     },
     onError: (e) => setError(errorText(e)),
   });

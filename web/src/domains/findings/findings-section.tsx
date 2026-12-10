@@ -19,6 +19,7 @@ import {
   field,
   Field,
   mappingText,
+  sectionQueryOptions,
   severities,
   severityTone,
   statuses,
@@ -95,6 +96,7 @@ type SectionData = {
 
 export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   const { data } = useQuery({
+    ...sectionQueryOptions,
     queryKey: ["findings", "engagement", engagementId, "findings"],
     queryFn: () =>
       api<SectionData>(

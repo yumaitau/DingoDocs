@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { action, formObject } from "@/lib/api";
-import { errorText, field } from "./ui";
+import { errorText, field, refreshEngagementQueries } from "./ui";
 
 export const aiConfirmation =
   "I confirm this data may be sent to the configured AI provider";
@@ -65,7 +65,7 @@ export function FindingAssistPanel({
     setAcceptError(null);
     try {
       await action(`${base}/assist/accept`, formObject(event.currentTarget));
-      await queryClient.invalidateQueries({ queryKey: ["findings"] });
+      await refreshEngagementQueries(queryClient);
     } catch (error) {
       setAcceptError(errorText(error));
     }
@@ -79,7 +79,7 @@ export function FindingAssistPanel({
         engagementId,
       });
       if (result.data?.error) setIntelError(result.data.error);
-      await queryClient.invalidateQueries({ queryKey: ["findings"] });
+      await refreshEngagementQueries(queryClient);
     } catch {
       setIntelError("Enrichment failed. Try again in a moment.");
     } finally {

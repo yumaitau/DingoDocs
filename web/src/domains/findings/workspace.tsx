@@ -6,7 +6,7 @@ import { Link } from "react-router";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
-import { severityTone } from "./ui";
+import { sectionQueryOptions, severityTone } from "./ui";
 
 export { EvidenceSection } from "./evidence-section";
 export { FindingsSection } from "./findings-section";
@@ -22,6 +22,7 @@ type QaFinding = {
 /** Port of EngagementQaSection (src/features/engagements/engagement-panels.tsx). */
 export function EngagementQaSection({ engagementId }: WorkspaceSectionProps) {
   const { data } = useQuery({
+    ...sectionQueryOptions,
     queryKey: ["findings", "engagement", engagementId, "qa"],
     queryFn: () =>
       api<{ findings: QaFinding[] }>(
