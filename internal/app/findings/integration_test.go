@@ -1,0 +1,1128 @@
+package findings
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/config"
+	"dingodocs/internal/db"
+	"dingodocs/internal/email"
+	"dingodocs/internal/events"
+	"dingodocs/internal/httpx"
+)
+
+// Ports src/server/services/{findings,evidence,review-guards}.integration.test.ts
+// (the findings-domain cases) and the route tests. Needs TEST_DATABASE_URL.
+
+type fixture struct {
+	t       *testing.T
+	pool    *pgxpool.Pool
+	deps    *app.Deps
+	svc     *Service
+	ev      *EvidenceService
+	env     map[string]string
+	events  *events.Recorder
+	orgs    []string
+	users   []string
+	handler http.Handler
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	pool, err := pgxpool.New(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{t: t, pool: pool, env: map[string]string{"LOCAL_STORAGE_ROOT": t.TempDir()}, events: &events.Recorder{}}
+	cfg, err := config.FromEnv(func(k string) string { return f.env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := db.New(pool)
+	sessions := &session.Store{DB: database, Secret: cfg.AuthSecret, Names: session.Names(false)}
+	checker := &authz.Checker{DB: database}
+	f.deps = &app.Deps{Config: cfg, DB: database, Sessions: sessions, Checker: checker,
+		Auth:  &authz.Resolver{DB: database, Sessions: sessions, Checker: checker},
+		Audit: &audit.Logger{DB: database}, Events: f.events, Email: email.Noop{}, Services: &app.Services{}}
+	f.svc = NewService(f.deps)
+	f.ev = NewEvidenceService(f.deps)
+	root := chi.NewRouter()
+	root.Use(httpx.RequestIDMiddleware, authz.CacheMiddleware)
+	if err := Register(app.Router{Root: root, App: root}, f.deps); err != nil {
+		t.Fatal(err)
+	}
+	f.handler = root
+	t.Cleanup(func() {
+		ctx := context.Background()
+		if len(f.orgs) > 0 {
+			// audit_events is append-only (trigger); mirror deleteAuditEventsForOrganisations.
+			if tx, err := pool.Begin(ctx); err == nil {
+				_, _ = tx.Exec(ctx, `alter table audit_events disable trigger audit_events_append_only`)
+				_, _ = tx.Exec(ctx, `delete from audit_events where organisation_id = any($1::uuid[])`, f.orgs)
+				_, _ = tx.Exec(ctx, `alter table audit_events enable trigger audit_events_append_only`)
+				_ = tx.Commit(ctx)
+			}
+			_, _ = pool.Exec(ctx, `delete from background_jobs where organisation_id = any($1::uuid[])`, f.orgs)
+			// evidence_annotations restrict evidence deletion; clear them first.
+			_, _ = pool.Exec(ctx, `delete from evidence_annotations where organisation_id = any($1::uuid[])`, f.orgs)
+			if _, err := pool.Exec(ctx, `delete from organisations where id = any($1::uuid[])`, f.orgs); err != nil {
+				t.Log("cleanup organisations:", err)
+			}
+		}
+		if len(f.users) > 0 {
+			_, _ = pool.Exec(ctx, `delete from users where id = any($1::uuid[])`, f.users)
+		}
+		pool.Close()
+	})
+	return f
+}
+
+func (f *fixture) exec(sql string, args ...any) {
+	f.t.Helper()
+	if _, err := f.pool.Exec(context.Background(), sql, args...); err != nil {
+		f.t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func (f *fixture) id() string { return httpx.NewUUID() }
+
+func (f *fixture) user(name string) string {
+	id := f.id()
+	f.exec(`insert into users (id, name, email, email_verified) values ($1, $2, $3, true)`, id, name, id+"@test.invalid")
+	f.users = append(f.users, id)
+	return id
+}
+
+func (f *fixture) org(name string) string {
+	id := f.id()
+	f.exec(`insert into organisations (id, slug, name) values ($1, $2, $3)`, id, "findings-"+id, name)
+	f.orgs = append(f.orgs, id)
+	return id
+}
+
+func (f *fixture) member(org, user, role string) {
+	f.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1,$2,$3)`, org, user, role)
+}
+
+func (f *fixture) client(org string) string {
+	id := f.id()
+	f.exec(`insert into clients (id, organisation_id, name) values ($1,$2,$3)`, id, org, "Findings Client "+id[:8])
+	return id
+}
+
+func (f *fixture) engagement(org, client string) string {
+	id := f.id()
+	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1,$2,$3,'Findings Assessment',$4,'Web Application')`,
+		id, org, client, "FND-"+id[:8])
+	return id
+}
+
+// session creates a Better Auth session row and returns the cookie header.
+func (f *fixture) session(user string) string {
+	token := session.GenerateID(32)
+	f.exec(`insert into sessions (user_id, token, expires_at) values ($1, $2, now() + interval '8 hours')`, user, token)
+	return f.deps.Sessions.Names.SessionToken + "=" + session.SignCookieValue(token, f.deps.Sessions.Secret)
+}
+
+func (f *fixture) do(method, path, cookie string, body any, headers map[string]string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	var reader io.Reader
+	switch b := body.(type) {
+	case nil:
+	case []byte:
+		reader = bytes.NewReader(b)
+	case string:
+		reader = strings.NewReader(b)
+	default:
+		raw, _ := json.Marshal(b)
+		reader = bytes.NewReader(raw)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func tenant[T any](f *fixture, org string, fn func(ctx context.Context) (T, error)) (T, error) {
+	var out T
+	err := f.deps.DB.WithTenant(context.Background(), org, func(ctx context.Context) error {
+		var err error
+		out, err = fn(ctx)
+		return err
+	})
+	return out, err
+}
+
+// must panics on error (a panic fails the running test with a stack).
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func wantErr(t *testing.T, err error, contains string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), contains) {
+		t.Fatalf("want error containing %q, got %v", contains, err)
+	}
+}
+
+func strp(s string) *string { return &s }
+
+// ---- findings.integration.test.ts ----------------------------------------
+
+func TestFindingLibraryAndWorkflow(t *testing.T) {
+	f := newFixture(t)
+	orgA, orgB := f.org("Findings Tenant"), f.org("Other Findings Tenant")
+	authorID, reviewerID, qaID, outsiderID := f.user("Finding Author"), f.user("Peer Reviewer"), f.user("QA Reviewer"), f.user("Tenant Outsider")
+	client := f.client(orgA)
+	engagement := f.engagement(orgA, client)
+	asset := f.id()
+	f.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier) values ($1,$2,$3,'Customer portal','application','portal.findings.test')`, asset, orgA, engagement)
+	evidence := f.id()
+	f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status)
+values ($1,$2,$3,$4,'finding-proof.png','local',$5,'image/png',68,$6,$7,'internal','clean')`, evidence, orgA, client, engagement, orgA+"/"+engagement+"/proof.png", strings.Repeat("a", 64), authorID)
+	author, reviewer, qa := Actor{orgA, authorID}, Actor{orgA, reviewerID}, Actor{orgA, qaID}
+
+	var templateID, findingID string
+	t.Run("authors, maps, reviews, versions, and searches templates", func(t *testing.T) {
+		mappings := []Mapping{{Framework: "CWE", Reference: "CWE-639", Title: "Authorization Bypass Through User-Controlled Key"}, {Framework: "OWASP", Reference: "A01:2021"}}
+		tags, types := []string{"access-control", "multi-tenant"}, []string{"web"}
+		tpl := must(tenant(f, orgA, func(ctx context.Context) (Template, error) {
+			return f.svc.CreateTemplate(ctx, author, TemplateInput{StableKey: strp("broken-access-control"), Title: strp("Broken access control"),
+				Summary: strp("Authorisation checks can be bypassed."), TechnicalDescription: strp("A user can request another tenant's object identifier."),
+				BusinessImpact: strp("Confidential information may be disclosed."), Severity: strp("high"),
+				Remediation: strp("Enforce object-level authorisation on every request."), Tags: &tags, AssessmentTypes: &types, Mappings: &mappings})
+		}))
+		templateID = tpl.ID
+		must(tenant(f, orgA, func(ctx context.Context) (*Template, error) {
+			return f.svc.TransitionTemplateReview(ctx, reviewer, templateID, "in_review", nil)
+		}))
+		approved := must(tenant(f, orgA, func(ctx context.Context) (*Template, error) {
+			return f.svc.TransitionTemplateReview(ctx, reviewer, templateID, "approved", nil)
+		}))
+		if approved == nil || approved.ReviewStatus != "approved" || approved.Version != 1 {
+			t.Fatal(approved)
+		}
+		matches := must(tenant(f, orgA, func(ctx context.Context) ([]Template, error) {
+			return f.svc.SearchTemplates(ctx, orgA, "CWE-639", true)
+		}))
+		if len(matches) == 0 || matches[0].ID != templateID {
+			t.Fatal(matches)
+		}
+		other := must(tenant(f, orgB, func(ctx context.Context) ([]Template, error) {
+			return f.svc.SearchTemplates(ctx, orgB, "access control", false)
+		}))
+		if len(other) != 0 {
+			t.Fatal(other)
+		}
+		_, err := tenant(f, orgA, func(ctx context.Context) (Template, error) {
+			return f.svc.CreateTemplate(ctx, author, TemplateInput{StableKey: strp("broken-access-control"), Title: strp("Dup"), Summary: strp("x"),
+				TechnicalDescription: strp("x"), Severity: strp("low"), Remediation: strp("x")})
+		})
+		wantErr(t, err, "stable key already exists")
+		_, err = tenant(f, orgA, func(ctx context.Context) (*Template, error) {
+			return f.svc.TransitionTemplateReview(ctx, reviewer, templateID, "in_review", nil)
+		})
+		wantErr(t, err, "cannot transition from approved to in_review")
+	})
+
+	t.Run("snapshots templates, compares explicit revisions, and versions authoring", func(t *testing.T) {
+		finding := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.CreateFromTemplate(ctx, author, engagement, templateID, "F-001", []string{asset})
+		}))
+		findingID = finding.ID
+		var snap map[string]any
+		_ = json.Unmarshal(finding.TemplateSnapshot, &snap)
+		if snap["summary"] != "Authorisation checks can be bypassed." {
+			t.Fatal(snap)
+		}
+		summary, remediation := "Object authorisation checks can be bypassed across tenant boundaries.", "Use a central policy layer and deny cross-tenant identifiers."
+		revision := must(tenant(f, orgA, func(ctx context.Context) (Template, error) {
+			return f.svc.ReviseTemplate(ctx, author, templateID, TemplateInput{Summary: &summary, Remediation: &remediation})
+		}))
+		for _, to := range []string{"in_review", "approved"} {
+			must(tenant(f, orgA, func(ctx context.Context) (*Template, error) {
+				return f.svc.TransitionTemplateReview(ctx, reviewer, revision.ID, to, nil)
+			}))
+		}
+		_, err := tenant(f, orgA, func(ctx context.Context) (Template, error) {
+			return f.svc.ReviseTemplate(ctx, author, templateID, TemplateInput{Summary: &summary})
+		})
+		wantErr(t, err, "Only the latest template version")
+		before := must(tenant(f, orgA, func(ctx context.Context) ([]EngagementFinding, error) {
+			return f.svc.EngagementFindings(ctx, orgA, engagement, "")
+		}))
+		if deref(before[0].ExecutiveSummary) != "Authorisation checks can be bypassed." {
+			t.Fatal(deref(before[0].ExecutiveSummary))
+		}
+		cmp := must(tenant(f, orgA, func(ctx context.Context) (*TemplateComparison, error) {
+			return f.svc.CompareTemplate(ctx, orgA, findingID)
+		}))
+		fields := map[string]bool{}
+		for _, c := range cmp.Changes {
+			fields[c.Field] = true
+		}
+		if !fields["summary"] || !fields["remediation"] || fields["title"] {
+			t.Fatal(cmp.Changes)
+		}
+		updated := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.UpdateFromLatestTemplate(ctx, author, findingID)
+		}))
+		if *updated.TemplateVersion != 2 || deref(updated.Remediation) != remediation {
+			t.Fatal(updated.TemplateVersion, deref(updated.Remediation))
+		}
+		due := mustTime("2030-03-01T00:00:00Z")
+		narrative := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.UpdateNarrative(ctx, author, findingID, NarrativeInput{
+				Title: "Broken object-level authorisation", Severity: "critical", Likelihood: strp("likely"), Impact: strp("major"),
+				CvssVector: strp("CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"), CvssScore: strp("9.3"),
+				ExecutiveSummary: strp("A user can retrieve another tenant's records."), TechnicalDetail: strp("The object lookup is not scoped by tenant."),
+				ReproductionSteps: strp("Sign in, then replace the object identifier."), ProofOfConcept: strp("GET /objects/other-tenant-id"),
+				BusinessImpact: strp("Cross-tenant disclosure."), TechnicalImpact: strp("Confidentiality and integrity loss."),
+				Remediation: strp("Scope every lookup to the active tenant."), VerificationGuidance: strp("Repeat with identifiers from a separate tenant."),
+				References: []string{"https://cwe.mitre.org/data/definitions/639.html"}, Mappings: &[]Mapping{{Framework: "CWE", Reference: "CWE-639"}},
+				ClientOwner: strp("Application Security"), DueAt: &due,
+			}, "Add assessment-specific reproduction and scoring")
+		}))
+		if deref(narrative.CvssScore) != "9.3" || narrative.Version != 3 {
+			t.Fatal(deref(narrative.CvssScore), narrative.Version)
+		}
+		must(tenant(f, orgA, func(ctx context.Context) ([]IDRow, error) {
+			return f.svc.LinkEvidence(ctx, author, findingID, []string{evidence})
+		}))
+		must(tenant(f, orgA, func(ctx context.Context) (Comment, error) {
+			return f.svc.AddComment(ctx, reviewer, findingID, "Reproduced independently.", "team")
+		}))
+		enriched := must(tenant(f, orgA, func(ctx context.Context) ([]EngagementFinding, error) {
+			return f.svc.EngagementFindings(ctx, orgA, engagement, "")
+		}))
+		if enriched[0].AssetIDs[0] != asset || enriched[0].EvidenceIDs[0] != evidence || enriched[0].Comments[0].Body != "Reproduced independently." {
+			t.Fatal(enriched[0].AssetIDs, enriched[0].EvidenceIDs, enriched[0].Comments)
+		}
+		var versions int
+		_ = f.pool.QueryRow(context.Background(), `select count(*) from finding_versions where finding_id = $1`, findingID).Scan(&versions)
+		// v1 (created), v1 again on template update (on conflict do nothing), v2.
+		if versions != 2 {
+			t.Fatal("finding_versions", versions)
+		}
+	})
+
+	t.Run("rejects a late edit after concurrent review submission", func(t *testing.T) {
+		ctx := context.Background()
+		lock, err := f.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lock.Exec(ctx, `update findings set status = 'ready_for_review' where id = $1`, findingID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+				return f.svc.PatchNarrative(ctx, author, findingID, NarrativePatch{Title: strp("Late forbidden edit")}, "Concurrent edit")
+			})
+			done <- err
+		}()
+		waitForLock(t, f.pool)
+		if err := lock.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err == nil {
+			t.Fatal("late edit must fail")
+		}
+		var title, status string
+		var version int
+		_ = f.pool.QueryRow(ctx, `select title, status::text, version from findings where id = $1`, findingID).Scan(&title, &status, &version)
+		if title == "Late forbidden edit" || version != 3 || status != "ready_for_review" {
+			t.Fatal(title, version, status)
+		}
+		f.exec(`update findings set status = 'draft' where id = $1`, findingID)
+	})
+
+	t.Run("shows private finding comments only to their author", func(t *testing.T) {
+		private := must(tenant(f, orgA, func(ctx context.Context) (Comment, error) {
+			return f.svc.AddComment(ctx, author, findingID, "Author private detail", "private")
+		}))
+		shared := must(tenant(f, orgA, func(ctx context.Context) (Comment, error) {
+			return f.svc.AddComment(ctx, author, findingID, "Team detail", "team")
+		}))
+		ids := func(user string) map[string]bool {
+			rows := must(tenant(f, orgA, func(ctx context.Context) ([]EngagementFinding, error) {
+				return f.svc.EngagementFindings(ctx, orgA, engagement, user)
+			}))
+			out := map[string]bool{}
+			for _, row := range rows {
+				if row.ID == findingID {
+					for _, c := range row.Comments {
+						out[c.ID] = true
+					}
+				}
+			}
+			return out
+		}
+		if !ids(authorID)[private.ID] {
+			t.Fatal("author must see private comment")
+		}
+		other := ids(reviewerID)
+		if other[private.ID] || !other[shared.ID] {
+			t.Fatal(other)
+		}
+		// private comments emit no domain event
+		for _, e := range f.events.Events {
+			if e.EventType == "comment.created" && e.Payload["commentId"] == private.ID {
+				t.Fatal("private comment emitted an event")
+			}
+		}
+	})
+
+	t.Run("enforces independent peer review, QA, approval versions, and audited overrides", func(t *testing.T) {
+		transition := func(a Actor, id, to string, canOverride bool, reason, comment *string) (Finding, error) {
+			return tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+				return f.svc.TransitionFinding(ctx, a, TransitionInput{FindingID: id, ToStatus: to, CanOverride: canOverride, OverrideReason: reason, Comment: comment})
+			})
+		}
+		must(transition(author, findingID, "ready_for_review", false, nil, nil))
+		_, err := transition(author, findingID, "peer_reviewed", false, nil, nil)
+		wantErr(t, err, "author cannot")
+		must(transition(reviewer, findingID, "peer_reviewed", false, nil, strp("Peer review complete")))
+		_, err = transition(reviewer, findingID, "qa_approved", false, nil, nil)
+		wantErr(t, err, "different reviewer")
+		approved := must(transition(qa, findingID, "qa_approved", false, nil, strp("QA checks complete")))
+		if approved.ApprovedVersion == nil || *approved.ApprovedVersion != 3 {
+			t.Fatal(approved.ApprovedVersion)
+		}
+		published := must(transition(qa, findingID, "published", false, nil, nil))
+		if published.PublishedAt == nil {
+			t.Fatal("publishedAt")
+		}
+		templates := must(tenant(f, orgA, func(ctx context.Context) ([]Template, error) {
+			return f.svc.SearchTemplates(ctx, orgA, "broken-access-control", true)
+		}))
+		override := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.CreateFromTemplate(ctx, author, engagement, templates[0].ID, "F-002", nil)
+		}))
+		_, err = transition(qa, override.ID, "published", true, nil, nil)
+		wantErr(t, err, "reason")
+		reason := "Emergency client disclosure approved by the engagement manager"
+		must(transition(qa, override.ID, "published", true, &reason, nil))
+		var metadata json.RawMessage
+		if err := f.pool.QueryRow(context.Background(), `select metadata from audit_events where action = 'finding.transition.overridden' and target_id = $1`, override.ID).Scan(&metadata); err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		_ = json.Unmarshal(metadata, &m)
+		if m["overrideReason"] != reason {
+			t.Fatal(m)
+		}
+		found := false
+		for _, e := range f.events.Events {
+			if e.EventType == "finding.transitioned" && e.Payload["findingId"] == override.ID && e.ActionURL == "/engagements/"+engagement+"?view=findings" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("finding.transitioned event missing")
+		}
+		_, err = transition(author, override.ID, "draft", false, nil, nil)
+		wantErr(t, err, "cannot transition from published to draft")
+		_, err = transition(reviewer, findingID, "remediation_in_progress", false, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("validates accessible organisation/client risk matrices and tenant isolation", func(t *testing.T) {
+		def := `{"likelihood":[{"key":"likely","label":"Likely","order":1}],"impact":[{"key":"major","label":"Major","order":1}],"ratings":[{"likelihood":"likely","impact":"major","severity":"high","label":"High","colour":"#dc2626"}]}`
+		matrix := must(tenant(f, orgA, func(ctx context.Context) (RiskMatrix, error) {
+			return f.svc.CreateRiskMatrix(ctx, author, client, "Client risk", json.RawMessage(def), true)
+		}))
+		if matrix.ClientID == nil || *matrix.ClientID != client || matrix.Version != 1 || !matrix.IsDefault {
+			t.Fatal(matrix)
+		}
+		_, err := tenant(f, orgA, func(ctx context.Context) (RiskMatrix, error) {
+			return f.svc.CreateRiskMatrix(ctx, author, "", "Invalid", json.RawMessage(`{"likelihood":[{"key":"likely","label":"","order":1}],"impact":[{"key":"major","label":"Major","order":1}],"ratings":[]}`), false)
+		})
+		wantErr(t, err, "accessible text labels")
+		_, err = tenant(f, orgB, func(ctx context.Context) (Finding, error) {
+			return f.svc.CreateFromTemplate(ctx, Actor{orgB, outsiderID}, engagement, templateID, "FORBIDDEN", nil)
+		})
+		if !IsScopeError(err) {
+			t.Fatal(err)
+		}
+		rows := must(tenant(f, orgB, func(ctx context.Context) ([]EngagementFinding, error) {
+			return f.svc.EngagementFindings(ctx, orgB, engagement, "")
+		}))
+		if len(rows) != 0 {
+			t.Fatal(rows)
+		}
+		_, err = tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.AssertFindingEngagement(ctx, orgA, f.id(), findingID)
+		})
+		if !IsScopeError(err) {
+			t.Fatal(err)
+		}
+		// Risk-matrix severity derivation: likely/major -> high unless locked.
+		draft := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.CreateDraft(ctx, author, DraftInput{EngagementID: engagement, Identifier: "F-RM",
+				NarrativeInput: NarrativeInput{Title: "Matrix derived", Severity: "low", Likelihood: strp("likely"), Impact: strp("major")}})
+		}))
+		if draft.Severity != "high" {
+			t.Fatal("matrix severity", draft.Severity)
+		}
+		locked := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.CreateDraft(ctx, author, DraftInput{EngagementID: engagement, Identifier: "F-RM2",
+				NarrativeInput: NarrativeInput{Title: "Matrix locked", Severity: "low", SeverityLocked: true, Likelihood: strp("likely"), Impact: strp("major")}})
+		}))
+		if locked.Severity != "low" {
+			t.Fatal("locked severity", locked.Severity)
+		}
+	})
+}
+
+func mustTime(s string) (t time.Time) {
+	t, _ = time.Parse(time.RFC3339, s)
+	return t
+}
+
+func waitForLock(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		_ = pool.QueryRow(context.Background(), `select count(*) from pg_stat_activity where datname = current_database()
+and wait_event_type = 'Lock' and query ilike '%update%findings%'`).Scan(&n)
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("edit did not reach the locked finding")
+}
+
+// ---- review-guards.integration.test.ts (findings cases) --------------------
+
+func TestReviewGuards(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Review Guards")
+	ownerID, authorID, qaID := f.user("Owner"), f.user("Author"), f.user("QA")
+	f.member(org, ownerID, "organisation_owner")
+	f.member(org, authorID, "organisation_owner")
+	f.member(org, qaID, "organisation_owner")
+	client := f.client(org)
+	engagement := f.engagement(org, client)
+	insertFinding := func(identifier, status string, author string) string {
+		id := f.id()
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, severity, status, author_id, version, approved_version)
+values ($1,$2,$3,$4,$5,'high',$6::finding_status,$7,1,1)`, id, org, engagement, identifier, "Guard "+identifier, status, author)
+		return id
+	}
+	visible := insertFinding("RG-1", "published", authorID)
+	draft := insertFinding("RG-2", "draft", authorID)
+	closed := insertFinding("RG-3", "closed", authorID)
+	qaReady := insertFinding("RG-4", "peer_reviewed", authorID)
+	bulkDraft := insertFinding("RG-5", "draft", authorID)
+	bulkPublished := insertFinding("RG-6", "published", authorID)
+	owner, author, qa := Actor{org, ownerID}, Actor{org, authorID}, Actor{org, qaID}
+
+	t.Run("denies service-account keys approval and publication", func(t *testing.T) {
+		token := "dd_svc_" + session.GenerateID(43)
+		saID := f.id()
+		f.exec(`insert into service_accounts (id, organisation_id, name, created_by) values ($1,$2,'CI',$3)`, saID, org, ownerID)
+		f.exec(`insert into api_keys (organisation_id, name, key_prefix, key_hash, scopes, created_by, kind, service_account_id)
+values ($1,'ci','dd_svc_',$2,$3,$4,'service',$5)`, org, authz.TokenHash(token), []string{"findings:write", "findings:read"}, ownerID, saID)
+		bearer := map[string]string{"Authorization": "Bearer " + token}
+		rec := f.do("POST", "/api/v1/findings/"+visible+"/transition", "", map[string]any{"status": "closed"}, bearer)
+		if rec.Code != 403 || !strings.Contains(rec.Body.String(), "service_account_forbidden") || !strings.Contains(rec.Body.String(), "cannot approve or publish") {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		var status string
+		_ = f.pool.QueryRow(context.Background(), `select status::text from findings where id = $1`, visible).Scan(&status)
+		if status != "published" {
+			t.Fatal(status)
+		}
+		// finding:create is allowed for service keys: draft -> in_progress.
+		rec = f.do("POST", "/api/v1/findings/"+draft+"/transition", "", map[string]any{"status": "in_progress"}, bearer)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		f.exec(`update findings set status = 'draft' where id = $1`, draft)
+		// Client-visible evidence upload is refused for service keys.
+		rec = f.upload(engagement, "", bearer, "client_visible", "a.json", "application/json", []byte(`{"a":1}`))
+		if rec.Code != 401 && rec.Code != 403 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("stops authors approving or publishing their own findings", func(t *testing.T) {
+		tr := func(a Actor, id, to string, override bool, reason *string) error {
+			_, err := tenant(f, org, func(ctx context.Context) (Finding, error) {
+				return f.svc.TransitionFinding(ctx, a, TransitionInput{FindingID: id, ToStatus: to, CanOverride: override, OverrideReason: reason})
+			})
+			return err
+		}
+		wantErr(t, tr(author, qaReady, "qa_approved", false, nil), "without an override reason")
+		f.exec(`update findings set status = 'qa_approved', approved_version = 1 where id = $1`, qaReady)
+		wantErr(t, tr(author, qaReady, "published", false, nil), "without an override reason")
+		wantErr(t, tr(author, qaReady, "published", true, nil), "reason")
+		if err := tr(qa, qaReady, "published", false, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("gates bulk updates by permission, editable status and rolls back on failure", func(t *testing.T) {
+		yes := true
+		if BulkUpdatePermission("in_progress", nil) != "finding:create" || BulkUpdatePermission("", &yes) != "finding:approve" {
+			t.Fatal("permission")
+		}
+		for _, s := range []string{"peer_reviewed", "qa_approved", "published", "closed"} {
+			if BulkUpdatePermission(s, nil) != "finding:approve" {
+				t.Fatal(s)
+			}
+		}
+		bulk := func(in BulkInput) ([]Finding, error) {
+			return tenant(f, org, func(ctx context.Context) ([]Finding, error) { return f.svc.BulkUpdate(ctx, owner, in) })
+		}
+		_, err := bulk(BulkInput{IDs: []string{bulkDraft}, AssigneeID: ownerID})
+		wantErr(t, err, "Bulk assignment is not supported")
+		ids := make([]string, 101)
+		for i := range ids {
+			ids[i] = f.id()
+		}
+		_, err = bulk(BulkInput{IDs: ids})
+		wantErr(t, err, "capped at 100")
+		_, err = bulk(BulkInput{IDs: []string{bulkDraft, bulkPublished}, Severity: "critical"})
+		wantErr(t, err, "severity can only change")
+		var severity string
+		_ = f.pool.QueryRow(context.Background(), `select severity::text from findings where id = $1`, bulkDraft).Scan(&severity)
+		if severity != "high" {
+			t.Fatal("rollback failed", severity)
+		}
+		updated := must(bulk(BulkInput{IDs: []string{bulkDraft}, Severity: "critical", ClientVisible: &yes}))
+		if len(updated) != 1 || updated[0].Severity != "critical" || !updated[0].ClientVisible || updated[0].Version != 2 {
+			t.Fatal(updated)
+		}
+		var n int
+		_ = f.pool.QueryRow(context.Background(), `select count(*) from finding_versions where finding_id = $1`, bulkDraft).Scan(&n)
+		if n != 1 {
+			t.Fatal("finding_versions", n)
+		}
+	})
+
+	t.Run("rejects API retests for unpublished, closed or already open findings", func(t *testing.T) {
+		retest := func(id string) (RetestAttempt, error) {
+			return tenant(f, org, func(ctx context.Context) (RetestAttempt, error) {
+				return f.svc.RequestRetestForAPI(ctx, owner, id, nil)
+			})
+		}
+		_, err := retest(draft)
+		wantErr(t, err, "draft finding")
+		_, err = retest(closed)
+		wantErr(t, err, "closed finding")
+		attempt := must(retest(visible))
+		if attempt.Status != "requested" || attempt.OriginalFindingVersion != 1 {
+			t.Fatal(attempt)
+		}
+		_, err = retest(visible)
+		wantErr(t, err, "already open")
+		// HTTP: conflict maps to 409.
+		cookie := f.session(ownerID)
+		rec := f.do("POST", "/api/v1/findings/"+visible+"/retest", cookie, nil, nil)
+		if rec.Code != 409 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	})
+}
+
+// ---- API route behaviour --------------------------------------------------
+
+func TestFindingsAPI(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("API Tenant")
+	ownerID := f.user("API Owner")
+	consultantID := f.user("Consultant")
+	f.member(org, ownerID, "organisation_owner")
+	f.member(org, consultantID, "consultant")
+	client := f.client(org)
+	engagement := f.engagement(org, client)
+	cookie := f.session(ownerID)
+
+	t.Run("rejects a bad credential before reading the body", func(t *testing.T) {
+		body := &readTracker{r: strings.NewReader("{not json")}
+		req := httptest.NewRequest("POST", "/api/v1/findings", body)
+		req.Header.Set("Authorization", "Bearer short")
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		if rec.Code != 401 || body.read {
+			t.Fatal(rec.Code, body.read)
+		}
+		if rec.Header().Get("WWW-Authenticate") != `Bearer realm="DingoDocs API"` {
+			t.Fatal(rec.Header())
+		}
+	})
+
+	var templateID, findingID string
+	t.Run("templates CRUD", func(t *testing.T) {
+		rec := f.do("POST", "/api/v1/templates", cookie, map[string]any{"title": "Weak TLS", "summary": "Old ciphers.",
+			"technicalDescription": "TLS 1.0 enabled.", "severity": "medium", "remediation": "Disable TLS 1.0.",
+			"mappings": []map[string]string{{"framework": "CWE", "reference": "CWE-326"}}}, map[string]string{"X-Request-Id": "req-1"})
+		if rec.Code != 201 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		var created struct {
+			Data      Template `json:"data"`
+			RequestID string   `json:"requestId"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &created)
+		if created.Data.StableKey != "weak-tls" || created.RequestID != "req-1" || created.Data.ReviewStatus != "draft" {
+			t.Fatal(rec.Body.String())
+		}
+		templateID = created.Data.ID
+		if !strings.HasPrefix(rec.Body.String(), `{"data":{"id":`) {
+			t.Fatal("key order", rec.Body.String()[:40])
+		}
+		rec = f.do("POST", "/api/v1/templates", cookie, map[string]any{"title": "x"}, nil)
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), "validation_error") {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = f.do("POST", "/api/v1/templates/"+templateID, cookie, map[string]any{}, nil)
+		if rec.Code != 400 {
+			t.Fatal("empty revise", rec.Code)
+		}
+		rec = f.do("POST", "/api/v1/templates/"+templateID, cookie, map[string]any{"summary": "Legacy ciphers."}, nil)
+		if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"version":2`) {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = f.do("GET", "/api/v1/templates?q=weak", cookie, nil, nil)
+		if rec.Code != 200 || strings.Count(rec.Body.String(), `"stableKey":"weak-tls"`) != 2 || !strings.Contains(rec.Body.String(), `"requestId":null`) {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = f.do("GET", "/api/v1/templates/"+f.id(), cookie, nil, nil)
+		if rec.Code != 404 || !strings.Contains(rec.Body.String(), "Template was not found") {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = f.do("GET", "/api/v1/templates/not-a-uuid", cookie, nil, nil)
+		if rec.Code != 400 {
+			t.Fatal(rec.Code)
+		}
+		// from-template refuses an unapproved template (plain Error -> 500).
+		rec = f.do("POST", "/api/v1/findings/from-template", cookie, map[string]any{"engagementId": engagement, "templateId": templateID, "identifier": "T-1"}, nil)
+		if rec.Code != 500 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("create, list, get, patch, transition findings", func(t *testing.T) {
+		rec := f.do("POST", "/api/v1/findings", cookie, map[string]any{"engagementId": engagement, "identifier": "API-1", "title": "API finding",
+			"severity": "high", "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "dueAt": "2030-01-02",
+			"references": []string{"https://example.com/advisory"}}, map[string]string{"X-Dingodocs-Source": "mcp"})
+		if rec.Code != 201 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		var created struct{ Data Finding }
+		_ = json.Unmarshal(rec.Body.Bytes(), &created)
+		findingID = created.Data.ID
+		if deref(created.Data.CvssScore) != "9.8" || created.Data.DueAt == nil || db.JSTime(created.Data.DueAt.Time) != "2030-01-02T23:59:59.999Z" ||
+			canonicalJSON(created.Data.SourceProvenance) != `{"channel":"mcp"}` {
+			t.Fatal(rec.Body.String())
+		}
+		rec = f.do("POST", "/api/v1/findings", cookie, map[string]any{"engagementId": engagement, "identifier": "API-2", "title": "x", "severity": "nope"}, nil)
+		if rec.Code != 400 {
+			t.Fatal(rec.Code)
+		}
+		rec = f.do("POST", "/api/v1/findings", cookie, "{bad", nil)
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), "invalid_json") {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = f.do("GET", "/api/v1/findings?engagementId="+engagement+"&severity=high&pageSize=1", cookie, nil, nil)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"pagination":{"page":1,"pageSize":1,"total":1}`) {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = f.do("GET", "/api/v1/findings?pageSize=500", cookie, nil, nil)
+		if rec.Code != 400 {
+			t.Fatal(rec.Code)
+		}
+		rec = f.do("GET", "/api/v1/findings/"+findingID, cookie, nil, nil)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code)
+		}
+		rec = f.do("GET", "/api/v1/findings/"+f.id(), cookie, nil, nil)
+		if rec.Code != 404 || !strings.Contains(rec.Body.String(), "Finding was not found") {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		// Consultant without engagement membership: invisible.
+		consultant := f.session(consultantID)
+		rec = f.do("GET", "/api/v1/findings/"+findingID, consultant, nil, nil)
+		if rec.Code != 404 {
+			t.Fatal("consultant visibility", rec.Code)
+		}
+		rec = f.do("PATCH", "/api/v1/findings/"+findingID, cookie, map[string]any{"title": "Patched title", "changeSummary": "Edit via API"}, nil)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"title":"Patched title"`) || !strings.Contains(rec.Body.String(), `"version":2`) {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = f.do("PATCH", "/api/v1/findings/"+findingID, cookie, map[string]any{"title": "No summary"}, nil)
+		if rec.Code != 400 {
+			t.Fatal(rec.Code)
+		}
+		rec = f.do("POST", "/api/v1/findings/"+findingID+"/transition", cookie, map[string]any{"status": "in_progress"}, nil)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"in_progress"`) {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = f.do("POST", "/api/v1/findings/"+findingID+"/transition", cookie, map[string]any{"status": "published"}, nil)
+		if rec.Code != 500 {
+			t.Fatal("invalid transition is a plain Error (500)", rec.Code)
+		}
+		rec = f.do("POST", "/api/v1/findings/"+findingID+"/retest", cookie, "", nil)
+		if rec.Code != 409 || !strings.Contains(rec.Body.String(), "in_progress finding") {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("evidence upload, link, download, preview", func(t *testing.T) {
+		content := []byte(`{"marker":"synthetic"}`)
+		rec := f.upload(engagement, cookie, nil, "internal", "proof.json", "application/json", content)
+		if rec.Code != 201 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Results []struct {
+				OK       bool   `json:"ok"`
+				ID       string `json:"id"`
+				Filename string `json:"filename"`
+				Version  int    `json:"version"`
+			} `json:"results"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		if len(out.Results) != 1 || !out.Results[0].OK || out.Results[0].Filename != "proof.json" {
+			t.Fatal(rec.Body.String())
+		}
+		evidenceID := out.Results[0].ID
+		rec = f.upload(engagement, cookie, nil, "internal", "copy.json", "application/json", content)
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), `"duplicateId":"`+evidenceID+`"`) {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = f.do("POST", "/api/v1/findings/"+findingID+"/evidence", cookie, map[string]any{"evidenceIds": []string{evidenceID}}, nil)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"data":[{"id":"`+evidenceID+`"}]`) {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = f.do("POST", "/api/v1/evidence/"+evidenceID+"/download", cookie, nil, nil)
+		if rec.Code != 200 || rec.Body.String() != string(content) || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), `attachment; filename="proof.json"`) ||
+			rec.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatal(rec.Code, rec.Header(), rec.Body.String())
+		}
+		rec = f.do("GET", "/api/v1/evidence/"+evidenceID+"/preview", cookie, nil, nil)
+		if rec.Code != 200 || rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "inline;") {
+			t.Fatal(rec.Code, rec.Header())
+		}
+		rec = f.do("GET", "/api/v1/evidence/"+f.id()+"/preview", cookie, nil, nil)
+		if rec.Code != 404 || strings.TrimSpace(rec.Body.String()) != `{"error":"Evidence was not found"}` {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		var audits int
+		_ = f.pool.QueryRow(context.Background(), `select count(*) from audit_events where target_id = $1 and action in ('evidence.downloaded','evidence.previewed','evidence.uploaded')`, evidenceID).Scan(&audits)
+		if audits != 3 {
+			t.Fatal("audits", audits)
+		}
+	})
+
+	t.Run("upload body limits", func(t *testing.T) {
+		f.env["MAX_UPLOAD_REQUEST_BYTES"] = "1024"
+		defer delete(f.env, "MAX_UPLOAD_REQUEST_BYTES")
+		body, contentType := multipartBody("internal", "a.txt", "text/plain", make([]byte, 4096))
+		// streamed without content-length
+		req := httptest.NewRequest("POST", "/api/v1/engagements/"+engagement+"/evidence", io.MultiReader(bytes.NewReader(body)))
+		req.ContentLength = -1
+		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("Cookie", cookie)
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		if rec.Code != 413 {
+			t.Fatal("streamed", rec.Code, rec.Body.String())
+		}
+		// declared content-length over the cap: body never read
+		small, smallType := multipartBody("internal", "a.txt", "text/plain", []byte("tiny"))
+		tracker := &readTracker{r: bytes.NewReader(small)}
+		req = httptest.NewRequest("POST", "/api/v1/engagements/"+engagement+"/evidence", tracker)
+		req.Header.Set("Content-Type", smallType)
+		req.Header.Set("Content-Length", "999999")
+		req.Header.Set("Cookie", cookie)
+		rec = httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		if rec.Code != 413 || tracker.read {
+			t.Fatal("declared", rec.Code, tracker.read)
+		}
+		// exactly at the aggregate cap
+		exact, exactType := multipartBody("internal", "exact.txt", "text/plain", []byte("exact body "+f.id()))
+		f.env["MAX_UPLOAD_REQUEST_BYTES"] = strconv.Itoa(len(exact))
+		req = httptest.NewRequest("POST", "/api/v1/engagements/"+engagement+"/evidence", io.MultiReader(bytes.NewReader(exact)))
+		req.ContentLength = -1
+		req.Header.Set("Content-Type", exactType)
+		req.Header.Set("Cookie", cookie)
+		rec = httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		if rec.Code != 201 {
+			t.Fatal("exact", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+type readTracker struct {
+	r    io.Reader
+	read bool
+}
+
+func (t *readTracker) Read(p []byte) (int, error) { t.read = true; return t.r.Read(p) }
+
+func multipartBody(classification, filename, mediaType string, content []byte) ([]byte, string) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	_ = w.WriteField("classification", classification)
+	h := make(map[string][]string)
+	h["Content-Disposition"] = []string{`form-data; name="files"; filename="` + filename + `"`}
+	h["Content-Type"] = []string{mediaType}
+	part, _ := w.CreatePart(h)
+	_, _ = part.Write(content)
+	_ = w.Close()
+	return buf.Bytes(), w.FormDataContentType()
+}
+
+func (f *fixture) upload(engagement, cookie string, headers map[string]string, classification, filename, mediaType string, content []byte) *httptest.ResponseRecorder {
+	body, contentType := multipartBody(classification, filename, mediaType, content)
+	req := httptest.NewRequest("POST", "/api/v1/engagements/"+engagement+"/evidence", bytes.NewReader(body))
+	req.Header.Set("Content-Type", contentType)
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+// ---- evidence.integration.test.ts -------------------------------------------
+
+func pngBytes() []byte {
+	b, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+	return b
+}
+
+func TestEvidenceLifecycle(t *testing.T) {
+	f := newFixture(t)
+	orgA, orgB := f.org("Evidence Tenant"), f.org("Other Evidence Tenant")
+	actorID, namedID, outsiderID := f.user("Evidence Author"), f.user("Named Viewer"), f.user("Other Tenant")
+	clientA, clientB := f.client(orgA), f.client(orgA)
+	engagementA, engagementB := f.engagement(orgA, clientA), f.engagement(orgA, clientB)
+	assetA := f.id()
+	f.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier) values ($1,$2,$3,'Portal','application','portal.evidence.test')`, assetA, orgA, engagementA)
+	contact := f.id()
+	f.exec(`insert into client_contacts (id, organisation_id, client_id, user_id, name, email, contact_type) values ($1,$2,$3,$4,'Named Viewer',$5,'security')`, contact, orgA, clientA, namedID, namedID+"@test.invalid")
+	f.exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id) values ($1,$2,$3)`, orgA, engagementA, contact)
+	actor := EvidenceActor{OrganisationID: orgA, UserID: actorID, CanViewRestricted: true}
+	ctx := context.Background()
+	var sourceID string
+
+	t.Run("validates, hashes, classifies, restricts, retains, links, and detects duplicates", func(t *testing.T) {
+		retention := mustTime("2030-01-02T00:00:00Z")
+		src, err := f.ev.UploadWith(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "portal.capture.final.png", MediaType: "image/png",
+			Bytes: pngBytes(), Classification: "restricted", RestrictionReason: "Contains authentication tokens", RestrictedUserIDs: []string{namedID},
+			RetentionUntil: &retention, AssetIDs: []string{assetA}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sourceID = src.ID
+		r := src.restrictionSet()
+		if src.MediaType != "image/png" || src.Classification != "restricted" || src.Version != 1 || !src.RetentionUntil.Equal(retention) ||
+			r.Reason != "Contains authentication tokens" || len(r.UserIDs) != 1 || r.UserIDs[0] != namedID || len(src.SHA256) != 64 {
+			t.Fatal(src)
+		}
+		provider, _ := f.ev.provider()
+		if ok, _ := provider.Exists(ctx, src.StorageKey); !ok {
+			t.Fatal("stored object missing")
+		}
+		if err := f.ev.AuditDownload(ctx, actor, src, "evidence.downloaded"); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		_ = f.pool.QueryRow(ctx, `select count(*) from asset_evidence where evidence_id = $1`, src.ID).Scan(&n)
+		if n != 1 {
+			t.Fatal("asset link", n)
+		}
+		_ = f.pool.QueryRow(ctx, `select count(*) from background_jobs where idempotency_key = $1`, "evidence.scan:"+src.ID).Scan(&n)
+		if n != 1 {
+			t.Fatal("scan job", n)
+		}
+		_, err = f.ev.UploadWith(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "copy.png", MediaType: "image/png", Bytes: pngBytes(), Classification: "internal"}, nil)
+		var dup *DuplicateError
+		if !errors.As(err, &dup) || dup.EvidenceID != src.ID {
+			t.Fatal(err)
+		}
+		_, err = f.ev.UploadWith(ctx, actor, UploadInput{EngagementID: engagementB, Filename: "wrong-signature.png", MediaType: "image/png", Bytes: []byte("not png"), Classification: "internal"}, nil)
+		wantErr(t, err, "does not match")
+	})
+
+	t.Run("enforces tenant, engagement, and named-user restrictions", func(t *testing.T) {
+		portal := must(tenant(f, orgA, func(ctx context.Context) (EvidenceActor, error) {
+			return f.ev.ScopedActor(ctx, orgA, namedID, []authz.Role{authz.ClientUser})
+		}))
+		if len(portal.ClientIDs) != 1 || portal.ClientIDs[0] != clientA || len(portal.EngagementIDs) != 1 || portal.EngagementIDs[0] != engagementA || portal.CanViewRestricted {
+			t.Fatal(portal)
+		}
+		get := func(a EvidenceActor) error {
+			_, err := tenant(f, a.OrganisationID, func(ctx context.Context) (Evidence, error) { return f.ev.GetForAccess(ctx, a, sourceID) })
+			return err
+		}
+		if !IsEvidenceScopeError(get(EvidenceActor{OrganisationID: orgA, UserID: actorID})) {
+			t.Fatal("restricted permission required")
+		}
+		if !IsEvidenceScopeError(get(EvidenceActor{OrganisationID: orgA, UserID: f.id(), CanViewRestricted: true})) {
+			t.Fatal("named users")
+		}
+		if !IsEvidenceScopeError(get(EvidenceActor{OrganisationID: orgB, UserID: outsiderID, CanViewRestricted: true})) {
+			t.Fatal("tenant")
+		}
+		if err := get(EvidenceActor{OrganisationID: orgA, UserID: namedID, CanViewRestricted: true}); err != nil {
+			t.Fatal(err)
+		}
+		wantErr(t, get(EvidenceActor{OrganisationID: orgA, UserID: namedID, CanViewRestricted: true, ClientIDs: []string{clientB}}), "another client")
+		wantErr(t, get(EvidenceActor{OrganisationID: orgA, UserID: namedID, CanViewRestricted: true, ClientIDs: []string{clientA}, EngagementIDs: []string{engagementB}}), "another engagement")
+		wantErr(t, get(EvidenceActor{OrganisationID: orgA, UserID: namedID, CanViewRestricted: true, ClientIDs: []string{clientA}, EngagementIDs: []string{engagementA}}), "not client visible")
+		_, err := f.ev.UploadWith(ctx, EvidenceActor{OrganisationID: orgB, UserID: outsiderID}, UploadInput{EngagementID: engagementA, Filename: "cross-client.png",
+			MediaType: "image/png", Bytes: pngBytes(), Classification: "internal"}, nil)
+		if !IsEvidenceScopeError(err) {
+			t.Fatal(err)
+		}
+		crop := 1.0
+		zero := 0.0
+		_, err = f.ev.CreateAnnotation(ctx, actor, sourceID, engagementB, []AnnotationOperation{{Type: "crop", Left: &zero, Top: &zero, Width: &crop, Height: &crop}})
+		wantErr(t, err, "another engagement")
+	})
+
+	t.Run("preserves the source while creating annotated evidence versions", func(t *testing.T) {
+		before := must(tenant(f, orgA, func(ctx context.Context) (Evidence, error) { return f.ev.GetForAccess(ctx, actor, sourceID) }))
+		one, zero := 1.0, 0.0
+		derived, err := f.ev.CreateAnnotation(ctx, actor, sourceID, "", []AnnotationOperation{{Type: "highlight", Left: &zero, Top: &zero, Width: &one, Height: &one, Colour: strp("#ffff00")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		after := must(tenant(f, orgA, func(ctx context.Context) (Evidence, error) { return f.ev.GetForAccess(ctx, actor, sourceID) }))
+		if after.SHA256 != before.SHA256 || derived.ParentID == nil || *derived.ParentID != sourceID || derived.Version != 2 || derived.MediaType != "image/png" {
+			t.Fatal(derived)
+		}
+		if derived.OriginalFilename != "portal.capture.final-annotated.png" {
+			t.Fatal(derived.OriginalFilename)
+		}
+		provider, _ := f.ev.provider()
+		for _, key := range []string{before.StorageKey, derived.StorageKey} {
+			if ok, _ := provider.Exists(ctx, key); !ok {
+				t.Fatal("missing", key)
+			}
+		}
+		var source string
+		if err := f.pool.QueryRow(ctx, `select source_evidence_id from evidence_annotations where output_evidence_id = $1`, derived.ID).Scan(&source); err != nil || source != sourceID {
+			t.Fatal(source, err)
+		}
+	})
+
+	t.Run("withholds evidence awaiting a configured scan but not when no scanner exists", func(t *testing.T) {
+		unscanned, err := f.ev.UploadWith(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "no-scanner.txt", MediaType: "text/plain",
+			Bytes: []byte("no scanner " + f.id()), Classification: "internal"}, nil)
+		if err != nil || unscanned.MalwareScanStatus != "unavailable" {
+			t.Fatal(unscanned.MalwareScanStatus, err)
+		}
+		if _, err := tenant(f, orgA, func(ctx context.Context) (Evidence, error) { return f.ev.GetForAccess(ctx, actor, unscanned.ID) }); err != nil {
+			t.Fatal(err)
+		}
+		f.env["MALWARE_SCAN_URL"] = "https://scanner.test/scan"
+		defer delete(f.env, "MALWARE_SCAN_URL")
+		pending, err := f.ev.UploadWith(ctx, actor, UploadInput{EngagementID: engagementA, Filename: "pending.txt", MediaType: "text/plain",
+			Bytes: []byte("pending " + f.id()), Classification: "internal"}, nil)
+		if err != nil || pending.MalwareScanStatus != "pending" {
+			t.Fatal(pending.MalwareScanStatus, err)
+		}
+		_, err = tenant(f, orgA, func(ctx context.Context) (Evidence, error) { return f.ev.GetForAccess(ctx, actor, pending.ID) })
+		wantErr(t, err, "awaiting a malware scan")
+		var args db.Args
+		cond := AccessConditionSQL(app.EvidenceViewer{UserID: f.id(), CanViewRestricted: true}, "ev", &args)
+		rows, err := f.pool.Query(ctx, `select ev.id from evidence ev where ev.engagement_id = `+args.Add(engagementA)+` and `+cond, args.Values()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed := map[string]bool{}
+		for rows.Next() {
+			var id string
+			_ = rows.Scan(&id)
+			listed[id] = true
+		}
+		rows.Close()
+		if !listed[unscanned.ID] || listed[pending.ID] || listed[sourceID] {
+			t.Fatal(listed)
+		}
+	})
+
+	t.Run("quarantines infected evidence through the scan hook", func(t *testing.T) {
+		f.env["MALWARE_SCAN_URL"] = "https://scanner.test/scan"
+		defer delete(f.env, "MALWARE_SCAN_URL")
+		f.ev.HTTPClient = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("X-Content-Sha256") == "" {
+				t.Error("missing sha header")
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(`{"clean":false,"engine":"fixture-av","signature":"EICAR-Test"}`))}, nil
+		})}
+		if err := f.ev.ScanJob(ctx, sourceID); err != nil {
+			t.Fatal(err)
+		}
+		var status string
+		var quarantined *time.Time
+		_ = f.pool.QueryRow(ctx, `select malware_scan_status, quarantined_at from evidence where id = $1`, sourceID).Scan(&status, &quarantined)
+		if status != "infected" || quarantined == nil {
+			t.Fatal(status, quarantined)
+		}
+		_, err := tenant(f, orgA, func(ctx context.Context) (Evidence, error) { return f.ev.GetForAccess(ctx, actor, sourceID) })
+		wantErr(t, err, "quarantined")
+		var n int
+		_ = f.pool.QueryRow(ctx, `select count(*) from audit_events where action = 'evidence.quarantined' and target_id = $1`, sourceID).Scan(&n)
+		if n != 1 {
+			t.Fatal("quarantine audit", n)
+		}
+	})
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
