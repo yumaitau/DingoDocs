@@ -10,9 +10,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"dingodocs/internal/apperr"
 	"dingodocs/internal/app/tooling/jsonv"
 	"dingodocs/internal/app/tooling/mcp"
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/httpx"
 )

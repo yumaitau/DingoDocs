@@ -7,9 +7,9 @@ import (
 	"unicode/utf8"
 
 	"dingodocs/internal/app"
-	"dingodocs/internal/apperr"
 	"dingodocs/internal/app/tooling/jsonv"
 	"dingodocs/internal/app/tooling/mcp"
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/httpx"
 )
