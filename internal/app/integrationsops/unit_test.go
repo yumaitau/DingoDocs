@@ -142,3 +142,17 @@ func TestJiraStatusMapping(t *testing.T) {
 		t.Fatal("unknown status mapped")
 	}
 }
+
+// Values from Node's encodeURIComponent (jira/ado/github/servicenow path
+// segments).
+func TestEncodeURIComponentMatchesJavaScript(t *testing.T) {
+	for in, want := range map[string]string{
+		"A-1:b@c+d$e&f=g,h;i/j k!~*()'": "A-1%3Ab%40c%2Bd%24e%26f%3Dg%2Ch%3Bi%2Fj%20k!~*()'",
+		"ü€😀":                           "%C3%BC%E2%82%AC%F0%9F%98%80",
+		"a%b?c#d[e]":                    "a%25b%3Fc%23d%5Be%5D",
+	} {
+		if got := encodeURIComponent(in); got != want {
+			t.Errorf("%q: %q want %q", in, got, want)
+		}
+	}
+}

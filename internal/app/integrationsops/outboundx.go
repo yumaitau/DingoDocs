@@ -101,3 +101,23 @@ func (s *Service) fetch(ctx context.Context, method, target string, headers map[
 }
 
 func ok2xx(status int) bool { return status >= 200 && status < 300 }
+
+// encodeURIComponent mirrors JavaScript's encodeURIComponent (UTF-8, every
+// byte escaped except A-Z a-z 0-9 - _ . ! ~ * ' ( )). url.PathEscape is not
+// equivalent: it keeps : @ + $ & = and escapes ! * ( ) '. A lone surrogate
+// cannot occur in a Go string, so the URIError case does not arise.
+func encodeURIComponent(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || strings.IndexByte("-_.!~*'()", c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(hex[c>>4])
+		b.WriteByte(hex[c&15])
+	}
+	return b.String()
+}

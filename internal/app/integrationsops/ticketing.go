@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -320,7 +319,7 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, findingI
 	if jiraKey == "" {
 		return JiraPullResult{}, apperr.Domain("Finding has no jiraKey in sourceProvenance")
 	}
-	r, err := s.fetch(ctx, http.MethodGet, config.BaseURL+"/rest/api/3/issue/"+url.PathEscape(jiraKey)+"?fields=status", map[string]string{
+	r, err := s.fetch(ctx, http.MethodGet, config.BaseURL+"/rest/api/3/issue/"+encodeURIComponent(jiraKey)+"?fields=status", map[string]string{
 		"authorization": basicAuth(config.Email, config.APIToken), "accept": "application/json",
 	}, nil, 10*time.Second, s.strictOutbound())
 	if err != nil {
@@ -410,7 +409,7 @@ func (s *Service) CreateAzureDevOpsIssue(ctx context.Context, a authz.Actor, tit
 	if err != nil {
 		return nil, err
 	}
-	base := "https://dev.azure.com/" + url.PathEscape(config.Organisation)
+	base := "https://dev.azure.com/" + encodeURIComponent(config.Organisation)
 	if config.BaseURL != "" {
 		base = trailingSlashes.ReplaceAllString(config.BaseURL, "")
 	}
@@ -418,7 +417,7 @@ func (s *Service) CreateAzureDevOpsIssue(ctx context.Context, a authz.Actor, tit
 		map[string]any{"op": "add", "path": "/fields/System.Title", "value": truncateRunes(title, 255)},
 		map[string]any{"op": "add", "path": "/fields/System.Description", "value": truncateRunes(description, 30000)},
 	})
-	r, err := s.fetch(ctx, http.MethodPost, base+"/"+url.PathEscape(config.Project)+"/_apis/wit/workitems/$Issue?api-version=7.1", map[string]string{
+	r, err := s.fetch(ctx, http.MethodPost, base+"/"+encodeURIComponent(config.Project)+"/_apis/wit/workitems/$Issue?api-version=7.1", map[string]string{
 		"authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(":"+config.PAT)),
 		"content-type":  "application/json-patch+json", "accept": "application/json",
 	}, bytes.NewReader(body), 15*time.Second, s.strictOutbound())
@@ -498,7 +497,7 @@ func (s *Service) CreateGitHubIssue(ctx context.Context, a authz.Actor, title, b
 	}
 	base = trailingSlashes.ReplaceAllString(base, "")
 	payload, _ := marshalJS(map[string]any{"title": truncateRunes(title, 256), "body": truncateRunes(body, 65000)})
-	r, err := s.fetch(ctx, http.MethodPost, base+"/repos/"+url.PathEscape(config.Owner)+"/"+url.PathEscape(config.Repo)+"/issues", map[string]string{
+	r, err := s.fetch(ctx, http.MethodPost, base+"/repos/"+encodeURIComponent(config.Owner)+"/"+encodeURIComponent(config.Repo)+"/issues", map[string]string{
 		"authorization": "Bearer " + config.Token, "accept": "application/vnd.github+json",
 		"content-type": "application/json", "x-github-api-version": "2022-11-28",
 	}, bytes.NewReader(payload), 15*time.Second, s.strictOutbound())
@@ -580,7 +579,7 @@ func (s *Service) CreateServiceNowIncident(ctx context.Context, a authz.Actor, s
 	payload, _ := marshalJS(map[string]any{
 		"short_description": truncateRunes(shortDescription, 160), "description": truncateRunes(description, 40000),
 	})
-	r, err := s.fetch(ctx, http.MethodPost, config.InstanceURL+"/api/now/table/"+url.PathEscape(config.Table), map[string]string{
+	r, err := s.fetch(ctx, http.MethodPost, config.InstanceURL+"/api/now/table/"+encodeURIComponent(config.Table), map[string]string{
 		"authorization": basicAuth(config.Username, config.Password), "accept": "application/json", "content-type": "application/json",
 	}, bytes.NewReader(payload), 15*time.Second, s.strictOutbound())
 	if err != nil {
