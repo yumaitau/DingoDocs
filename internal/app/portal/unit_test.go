@@ -1,0 +1,242 @@
+package portal
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/db"
+)
+
+// Port of src/lib/reports/portal-sheet.test.ts.
+func firstDataRow(mod func(*SheetRow)) string {
+	row := SheetRow{Identifier: "F-1", Title: "Safe title", Severity: "high", Status: "open"}
+	mod(&row)
+	return strings.Split(FindingsToCSV([]SheetRow{row}), "\n")[1]
+}
+
+func TestFindingsToCSVNeutralisesFormulas(t *testing.T) {
+	for _, title := range []string{"=HYPERLINK(1)", "+1", "-1", "@SUM(A1)", "\tcmd"} {
+		if got := firstDataRow(func(r *SheetRow) { r.Title = title }); !strings.Contains(got, "'"+title) {
+			t.Fatalf("%q -> %q", title, got)
+		}
+	}
+}
+
+func TestFindingsToCSVLeadingCarriageReturn(t *testing.T) {
+	// "neutralises a leading carriage return and still quotes it". The CSV
+	// row split on \n keeps the \r inside the quoted cell.
+	out := FindingsToCSV([]SheetRow{{Identifier: "F-1", Title: "\r=1", Severity: "high", Status: "open"}})
+	if !strings.Contains(out, "\"'\r=1\"") {
+		t.Fatalf("%q", out)
+	}
+}
+
+func TestFindingsToCSVQuotesAfterNeutralising(t *testing.T) {
+	if got := firstDataRow(func(r *SheetRow) { r.Title = `=a,"b"` }); !strings.Contains(got, `"'=a,""b"""`) {
+		t.Fatal(got)
+	}
+	if got := firstDataRow(func(r *SheetRow) { r.Title = "Plain, text" }); !strings.Contains(got, `"Plain, text"`) {
+		t.Fatal(got)
+	}
+}
+
+func TestFindingsToCSVHeaderAndTrailingNewline(t *testing.T) {
+	out := FindingsToCSV(nil)
+	if out != "identifier,title,severity,status,clientOwner,dueAt,retestStatus,remediationStatus\n" {
+		t.Fatalf("%q", out)
+	}
+}
+
+func TestFindingsToXLSXIsReadableZip(t *testing.T) {
+	data := FindingsToXLSX([]SheetRow{{Identifier: "F-1", Title: "A & <B>", Severity: "high", Status: "published", RemediationStatus: "open"}})
+	if string(data[:2]) != "PK" {
+		t.Fatal("not a zip")
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	var sheet string
+	for _, f := range zr.File {
+		names = append(names, f.Name)
+		if f.Name == "xl/worksheets/sheet1.xml" {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			sheet = string(b)
+		}
+	}
+	if strings.Join(names, ",") != "[Content_Types].xml,_rels/.rels,xl/workbook.xml,xl/_rels/workbook.xml.rels,xl/worksheets/sheet1.xml" {
+		t.Fatal(names)
+	}
+	if !strings.Contains(sheet, `<c r="B2" t="inlineStr"><is><t>A &amp; &lt;B&gt;</t></is></c>`) || !strings.Contains(sheet, `<c r="H1"`) {
+		t.Fatal(sheet)
+	}
+}
+
+func TestColumnName(t *testing.T) {
+	for i, want := range map[int]string{0: "A", 25: "Z", 26: "AA", 27: "AB", 701: "ZZ", 702: "AAA"} {
+		if got := columnName(i); got != want {
+			t.Fatalf("%d -> %s", i, got)
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func TestBuildAnalytics(t *testing.T) {
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	past := &db.Time{Time: now.Add(-time.Hour)}
+	findings := []PortalFinding{
+		{ID: "a", Severity: "high", Status: "published", DueAt: past},
+		{ID: "b", Severity: "high", Status: "remediation_in_progress"},
+		{ID: "c", Severity: "low", Status: "resolved", DueAt: past},
+		{ID: "d", Severity: "critical", Status: "ready_for_retest"},
+	}
+	updates := []RemediationUpdate{
+		{FindingID: "a", Status: "remediated", CreatedAt: db.Time{Time: now.Add(-time.Minute)}},
+		{FindingID: "a", Status: "in_progress", CreatedAt: db.Time{Time: now.Add(-2 * time.Minute)}},
+		{FindingID: "b", Status: "in_progress", CreatedAt: db.Time{Time: now}},
+	}
+	attempts := []RetestAttempt{{FindingID: "c", Outcome: ptr("fixed")}, {FindingID: "d"}}
+	got := BuildAnalytics(findings, updates, attempts, now)
+	b, _ := json.Marshal(got)
+	want := `{"openBySeverity":{"high":2,"critical":1},"remediationStatusCounts":{"remediated":1,"in_progress":1,"open":2},"retestOutcomeCounts":{"fixed":1},"overdueCount":1,"openCount":3}`
+	if string(b) != want {
+		t.Fatalf("\n got %s\nwant %s", b, want)
+	}
+}
+
+func TestRetestTransitionPath(t *testing.T) {
+	cases := []struct {
+		from, to string
+		want     string
+		err      bool
+	}{
+		{"published", "retested", "ready_for_retest,retested", false},
+		{"ready_for_retest", "resolved", "retested,resolved", false},
+		{"retested", "risk_accepted", "remediation_in_progress,ready_for_retest,retested,risk_accepted", false},
+		{"resolved", "resolved", "ready_for_retest,retested,resolved", false},
+		{"remediation_in_progress", "retested", "ready_for_retest,retested", false},
+		{"closed", "retested", "", true},
+	}
+	for _, c := range cases {
+		path, err := RetestTransitionPath(c.from, c.to)
+		if c.err {
+			var e *apperr.Error
+			if !errors.As(err, &e) || e.Status != 409 || e.Message != "Finding cannot transition from closed to ready_for_retest" {
+				t.Fatalf("%s: %v", c.from, err)
+			}
+			continue
+		}
+		if err != nil || strings.Join(path, ",") != c.want {
+			t.Fatalf("%s->%s = %v %v", c.from, c.to, path, err)
+		}
+	}
+}
+
+func TestParseMentionEmails(t *testing.T) {
+	got := ParseMentionEmails("hi @Alice@Example.com and @bob@test.io, again @alice@example.com; not @bad@x")
+	if strings.Join(got, ",") != "alice@example.com,bob@test.io" {
+		t.Fatal(got)
+	}
+}
+
+func TestZodUUID(t *testing.T) {
+	for v, want := range map[string]bool{
+		"0197f30f-122c-7000-8000-000000000004": true,
+		"0197F30F-122C-7000-8000-000000000004": true,
+		"00000000-0000-0000-0000-000000000000": true,
+		"ffffffff-ffff-ffff-ffff-ffffffffffff": true,
+		"00000000-0000-0000-0000-000000000001": false,
+		"0197f30f-122c-9000-8000-000000000004": false,
+		"0197f30f-122c-7000-c000-000000000004": false,
+		"x":                                    false,
+	} {
+		if IsZodUUID(v) != want {
+			t.Fatalf("%s", v)
+		}
+	}
+}
+
+func TestFormValidation(t *testing.T) {
+	f := form{"body": "   ", "status": "bogus", "owner": "", "note": strings.Repeat("x", 5001), "list": []any{"a", "b"}}
+	if _, err := f.text("body", 5000); err == nil {
+		t.Fatal("blank body accepted")
+	}
+	if _, err := f.enum("status", RemediationStatuses); err == nil {
+		t.Fatal("bad enum accepted")
+	}
+	if v, err := f.optionalText("owner", 200); err != nil || v != "" {
+		t.Fatal(v, err)
+	}
+	if _, err := f.optionalText("note", 5000); err == nil {
+		t.Fatal("over-long note accepted")
+	}
+	if v, ok := f.str("list"); !ok || v != "a" {
+		t.Fatal(v)
+	}
+	if _, err := f.uuid("missing"); err == nil {
+		t.Fatal("missing uuid accepted")
+	}
+	var e *apperr.Error
+	_, err := form{"status": nil}.enum("status", []string{"a", "b"})
+	if !errors.As(err, &e) || e.Status != 400 || e.Code != "validation_error" {
+		t.Fatal(err)
+	}
+	if issues := e.Details.([]apperr.Issue); issues[0].Message != `Invalid option: expected one of "a"|"b"` {
+		t.Fatal(issues)
+	}
+}
+
+func TestParseDateTimeInTimeZone(t *testing.T) {
+	got, err := ParseDateTimeInTimeZone("2026-08-01T11:00", "Australia/Sydney")
+	if err != nil || !got.Equal(time.Date(2026, 8, 1, 1, 0, 0, 0, time.UTC)) {
+		t.Fatal(got, err)
+	}
+	if _, err := ParseDateTimeInTimeZone("2026-10-04T02:30", "Australia/Sydney"); err == nil || err.Error() != "That local time does not exist in the selected time zone" {
+		t.Fatal("DST gap accepted", err)
+	}
+	if _, err := ParseDateTimeInTimeZone("2026-08-01 11:00", "UTC"); err == nil || err.Error() != "Date and time must use YYYY-MM-DDTHH:mm" {
+		t.Fatal(err)
+	}
+	if _, err := ParseDateTimeInTimeZone("2026-08-01T11:00", "Mars/Base"); err == nil || err.Error() != "Unsupported time zone" {
+		t.Fatal(err)
+	}
+}
+
+func TestSafeName(t *testing.T) {
+	for in, want := range map[string]string{
+		"  Northstar Customer Portal Assessment ": "northstar-customer-portal-assessment",
+		"--Ünïcode!!":           "n-code",
+		"!!!":                   "report",
+		strings.Repeat("a", 90): strings.Repeat("a", 80),
+	} {
+		if got := SafeName(in); got != want {
+			t.Fatalf("%q -> %q", in, got)
+		}
+	}
+}
+
+func TestCountsKeepInsertionOrder(t *testing.T) {
+	c := newCounts()
+	c.inc("zeta")
+	c.inc("alpha")
+	c.inc("zeta")
+	b, _ := json.Marshal(c)
+	if string(b) != `{"zeta":2,"alpha":1}` {
+		t.Fatal(string(b))
+	}
+	b, _ = json.Marshal(newCounts())
+	if string(b) != `{}` {
+		t.Fatal(string(b))
+	}
+}

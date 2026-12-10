@@ -1,0 +1,741 @@
+package portal
+
+// Internal (tester-side) half of src/server/services/client-portal.ts:
+// retest scheduling/notes/evidence/completion and portal administration
+// (grants, finding/report sharing).
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
+	"dingodocs/internal/events"
+)
+
+// directInsert: the TS service inserted audit rows with db.insert(auditEvents)
+// (no ip/user agent/request id), so the Go port records them without request
+// metadata to keep the stored columns identical.
+var directInsert = audit.RequestMeta{}
+
+// findingTransitions is a copy of src/features/findings/workflow.ts (owned
+// by findings). TODO(findings): dedupe at integration.
+var findingTransitions = map[string][]string{
+	"draft":                   {"in_progress", "ready_for_review"},
+	"in_progress":             {"draft", "ready_for_review"},
+	"ready_for_review":        {"changes_requested", "peer_reviewed"},
+	"changes_requested":       {"in_progress", "ready_for_review"},
+	"peer_reviewed":           {"changes_requested", "qa_approved"},
+	"qa_approved":             {"changes_requested", "published"},
+	"published":               {"remediation_in_progress", "ready_for_retest", "risk_accepted", "closed"},
+	"remediation_in_progress": {"ready_for_retest", "risk_accepted"},
+	"ready_for_retest":        {"retested"},
+	"retested":                {"resolved", "remediation_in_progress", "risk_accepted"},
+	"resolved":                {"closed", "ready_for_retest"},
+	"risk_accepted":           {"closed", "ready_for_retest"},
+	"closed":                  {},
+}
+
+func canTransitionFinding(from, to string) bool { return slices.Contains(findingTransitions[from], to) }
+
+// RetestTransitionPath mirrors retestTransitionPath.
+func RetestTransitionPath(from, to string) ([]string, error) {
+	var path []string
+	if from == "retested" {
+		path = append(path, "remediation_in_progress")
+	}
+	if from != "ready_for_retest" {
+		path = append(path, "ready_for_retest")
+	}
+	path = append(path, "retested")
+	if to != "retested" {
+		path = append(path, to)
+	}
+	current := from
+	for _, next := range path {
+		if !canTransitionFinding(current, next) {
+			return nil, apperr.Conflict("Finding cannot transition from " + current + " to " + next)
+		}
+		current = next
+	}
+	return path, nil
+}
+
+var openRetestStatuses = []string{"requested", "scheduled"}
+
+var retestableFindingStatuses = []string{"published", "ready_for_retest", "remediation_in_progress", "retested", "resolved", "risk_accepted"}
+
+// RetestFinding is the finding half of requireInternalRetest's result.
+type RetestFinding struct {
+	ID           string  `json:"id"`
+	EngagementID string  `json:"engagementId"`
+	Identifier   string  `json:"identifier"`
+	Title        string  `json:"title"`
+	Status       string  `json:"status"`
+	Version      int     `json:"version"`
+	RetestStatus *string `json:"retestStatus"`
+}
+
+// InternalRetest mirrors {attempt, finding}.
+type InternalRetest struct {
+	Attempt RetestAttempt `json:"attempt"`
+	Finding RetestFinding `json:"finding"`
+}
+
+func (s *Service) loadInternalRetest(ctx context.Context, a Actor, attemptID string) (InternalRetest, error) {
+	var r InternalRetest
+	dest := append(r.Attempt.dest(), &r.Finding.ID, &r.Finding.EngagementID, &r.Finding.Identifier, &r.Finding.Title,
+		&r.Finding.Status, &r.Finding.Version, &r.Finding.RetestStatus)
+	err := s.q(ctx).QueryRow(ctx, `select `+attemptColumns("ra")+`, f.id, f.engagement_id, f.identifier, f.title, f.status::text, f.version, f.retest_status
+from retest_attempts ra join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
+where ra.id = $1 and ra.organisation_id = $2 limit 1`, attemptID, a.OrganisationID).Scan(dest...)
+	if db.IsNoRows(err) {
+		return r, authz.PortalNotFound()
+	}
+	return r, err
+}
+
+// requireInternalRetest mirrors requireInternalRetest: authorises
+// finding:approve against the engagement that owns the attempt.
+func (s *Service) requireInternalRetest(ctx context.Context, a Actor, attemptID string) (InternalRetest, error) {
+	r, err := s.loadInternalRetest(ctx, a, attemptID)
+	if err != nil {
+		return r, err
+	}
+	if _, err := s.D.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, r.Finding.EngagementID); err != nil {
+		return r, err
+	}
+	return r, nil
+}
+
+type lockedRetest struct {
+	attempt RetestAttempt
+	finding findingRow
+}
+
+// lockOpenRetest mirrors lockOpenRetest.
+func (s *Service) lockOpenRetest(ctx context.Context, a Actor, attemptID string) (lockedRetest, error) {
+	var l lockedRetest
+	q := s.q(ctx)
+	err := q.QueryRow(ctx, `select `+attemptColumns("")+` from retest_attempts where id = $1 and organisation_id = $2 for update`,
+		attemptID, a.OrganisationID).Scan(l.attempt.dest()...)
+	if db.IsNoRows(err) {
+		return l, authz.PortalNotFound()
+	}
+	if err != nil {
+		return l, err
+	}
+	l.finding, err = scanFindingRow(q.QueryRow(ctx, `select `+findingRowColumns+` from findings f
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null for update`, l.attempt.FindingID, a.OrganisationID))
+	if db.IsNoRows(err) {
+		return l, authz.PortalNotFound()
+	}
+	if err != nil {
+		return l, err
+	}
+	var status string
+	var archivedAt *time.Time
+	err = q.QueryRow(ctx, `select status::text, archived_at from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
+		l.finding.EngagementID, a.OrganisationID).Scan(&status, &archivedAt)
+	if db.IsNoRows(err) {
+		return l, authz.PortalNotFound()
+	}
+	if err != nil {
+		return l, err
+	}
+	if err := assertEngagementWritable(status, archivedAt); err != nil {
+		return l, err
+	}
+	if !slices.Contains(openRetestStatuses, l.attempt.Status) {
+		return l, apperr.Conflict("A " + l.attempt.Status + " retest cannot be changed")
+	}
+	if !slices.Contains(retestableFindingStatuses, l.finding.Status) {
+		return l, apperr.Conflict("A retest cannot be recorded for a " + l.finding.Status + " finding")
+	}
+	return l, nil
+}
+
+func (s *Service) requireInternalAssignee(ctx context.Context, a Actor, userID string) error {
+	var id string
+	// organisation_members/users: no RLS.
+	err := s.q(ctx).QueryRow(ctx, `select m.user_id from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
+  and m.role not in ('client_user', 'client_administrator') and u.disabled_at is null and u.banned = false limit 1`,
+		a.OrganisationID, userID).Scan(&id)
+	if db.IsNoRows(err) {
+		return apperr.Conflict("Retests can only be assigned to active internal members")
+	}
+	return err
+}
+
+// ScheduleInput is scheduleRetest's input.
+type ScheduleInput struct {
+	AttemptID    string
+	AssignedTo   string
+	ScheduledFor time.Time
+}
+
+// ScheduleRetest mirrors scheduleRetest.
+func (s *Service) ScheduleRetest(ctx context.Context, a Actor, in ScheduleInput) (RetestAttempt, []events.Event, error) {
+	current, err := s.requireInternalRetest(ctx, a, in.AttemptID)
+	if err != nil {
+		return RetestAttempt{}, nil, err
+	}
+	var attempt RetestAttempt
+	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		locked, err := s.lockOpenRetest(ctx, a, in.AttemptID)
+		if err != nil {
+			return err
+		}
+		if err := s.requireInternalAssignee(ctx, a, in.AssignedTo); err != nil {
+			return err
+		}
+		err = s.q(ctx).QueryRow(ctx, `update retest_attempts set assigned_to = $1, scheduled_for = $2, status = 'scheduled'
+where id = $3 and organisation_id = $4 and status = $5 returning `+attemptColumns(""),
+			in.AssignedTo, in.ScheduledFor, in.AttemptID, a.OrganisationID, locked.attempt.Status).Scan(attempt.dest()...)
+		if db.IsNoRows(err) {
+			return apperr.Conflict("Retest changed; reload and try again")
+		}
+		return err
+	})
+	if err != nil {
+		return RetestAttempt{}, nil, err
+	}
+	f := current.Finding
+	return attempt, []events.Event{{
+		OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "retest.scheduled",
+		Title: "Retest scheduled for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings",
+		EngagementID: f.EngagementID,
+		Payload:      map[string]any{"attemptId": attempt.ID, "findingId": f.ID, "identifier": f.Identifier},
+	}}, nil
+}
+
+// AddRetestNote mirrors addRetestNote.
+func (s *Service) AddRetestNote(ctx context.Context, a Actor, attemptID, body, visibility string) (RetestNote, error) {
+	if _, err := s.requireInternalRetest(ctx, a, attemptID); err != nil {
+		return RetestNote{}, err
+	}
+	return scanRetestNote(s.q(ctx).QueryRow(ctx, `insert into retest_notes (organisation_id, retest_attempt_id, author_id, visibility, body)
+values ($1, $2, $3, $4, $5) returning `+retestNoteColumns, a.OrganisationID, attemptID, a.UserID, visibility, strings.TrimSpace(body)))
+}
+
+// AttachRetestEvidence mirrors attachRetestEvidence.
+func (s *Service) AttachRetestEvidence(ctx context.Context, a Actor, attemptID, evidenceID string) error {
+	current, err := s.requireInternalRetest(ctx, a, attemptID)
+	if err != nil {
+		return err
+	}
+	var id string
+	err = s.q(ctx).QueryRow(ctx, `select id from evidence where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null limit 1`,
+		evidenceID, a.OrganisationID, current.Finding.EngagementID).Scan(&id)
+	if db.IsNoRows(err) {
+		return authz.PortalNotFound()
+	}
+	if err != nil {
+		return err
+	}
+	_, err = s.q(ctx).Exec(ctx, `insert into retest_evidence (organisation_id, retest_attempt_id, evidence_id) values ($1, $2, $3)`,
+		a.OrganisationID, attemptID, evidenceID)
+	return err
+}
+
+// CompleteInput is completeRetest's input.
+type CompleteInput struct {
+	AttemptID  string
+	Outcome    string
+	Notes      string
+	Comparison map[string]any
+}
+
+// CompleteRetest mirrors completeRetest. The report revision (when a
+// published report exists and the actor may publish) goes through the
+// Reports port; events are returned for emission after commit.
+func (s *Service) CompleteRetest(ctx context.Context, a authz.Actor, in CompleteInput) (InternalRetest, []events.Event, error) {
+	pa := actorOf(a)
+	current, err := s.requireInternalRetest(ctx, pa, in.AttemptID)
+	if err != nil {
+		return InternalRetest{}, nil, err
+	}
+	next := "retested"
+	switch in.Outcome {
+	case "fixed":
+		next = "resolved"
+	case "risk_accepted":
+		next = "risk_accepted"
+	}
+	notes := strings.TrimSpace(in.Notes)
+	comparison := in.Comparison
+	if comparison == nil {
+		comparison = map[string]any{}
+	}
+	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.q(ctx)
+		locked, err := s.lockOpenRetest(ctx, pa, in.AttemptID)
+		if err != nil {
+			return err
+		}
+		f := locked.finding
+		path, err := RetestTransitionPath(f.Status, next)
+		if err != nil {
+			return err
+		}
+		nextVersion := f.Version + 1
+		attemptNotes := locked.attempt.Notes
+		if notes != "" {
+			attemptNotes = &notes
+		}
+		tag, err := q.Exec(ctx, `update retest_attempts set status = 'completed', outcome = $1, notes = $2, comparison = $3, completed_at = now()
+where id = $4 and status = any($5)`, in.Outcome, attemptNotes, comparison, locked.attempt.ID, openRetestStatuses)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return apperr.Conflict("Retest changed; reload and try again")
+		}
+		if _, err := q.Exec(ctx, `insert into finding_versions (organisation_id, finding_id, version, snapshot, changed_by, change_summary)
+select $1::uuid, f.id, $3::int, `+findingSnapshotSQL("f")+` || jsonb_build_object('status', $4::text, 'retestStatus', $5::text, 'version', $3::int), $6::uuid, $7::text
+from findings f where f.id = $2 and f.organisation_id = $1`,
+			pa.OrganisationID, f.ID, nextVersion, next, in.Outcome, pa.UserID, "Retest completed: "+in.Outcome); err != nil {
+			return err
+		}
+		tag, err = q.Exec(ctx, `update findings set status = $1, retest_status = $2, version = $3, updated_at = now()
+where id = $4 and organisation_id = $5 and status::text = $6 and version = $7`,
+			next, in.Outcome, nextVersion, f.ID, pa.OrganisationID, f.Status, f.Version)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return apperr.Conflict("Finding changed; reload and try again")
+		}
+		from := f.Status
+		for _, to := range path {
+			if _, err := q.Exec(ctx, `insert into finding_transitions (organisation_id, finding_id, from_status, to_status, actor_id, comment, finding_version)
+values ($1, $2, $3, $4, $5, $6, $7)`, pa.OrganisationID, f.ID, from, to, pa.UserID, nullableString(in.Notes), nextVersion); err != nil {
+				return err
+			}
+			from = to
+		}
+		return s.D.Audit.Record(ctx, directInsert, audit.Event{
+			OrganisationID: pa.OrganisationID, ActorID: pa.UserID, Action: "retest.completed",
+			TargetType: "retest_attempt", TargetID: in.AttemptID,
+			Metadata: map[string]any{"findingId": f.ID, "originalFindingVersion": locked.attempt.OriginalFindingVersion,
+				"resultFindingVersion": nextVersion, "outcome": in.Outcome},
+		})
+	})
+	if err != nil {
+		return InternalRetest{}, nil, err
+	}
+	f := current.Finding
+	evs := []events.Event{events.WithClientAudience(events.Event{
+		OrganisationID: pa.OrganisationID, ActorUserID: pa.UserID, EventType: "retest.completed",
+		Title: "Retest completed for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings",
+		EngagementID: f.EngagementID,
+		Payload:      map[string]any{"attemptId": in.AttemptID, "findingId": f.ID, "identifier": f.Identifier, "outcome": in.Outcome},
+	})}
+
+	var publishedID string
+	err = s.q(ctx).QueryRow(ctx, `select id from reports where organisation_id = $1 and engagement_id = $2 and status = 'published'
+order by updated_at desc limit 1`, pa.OrganisationID, f.EngagementID).Scan(&publishedID)
+	if err != nil && !db.IsNoRows(err) {
+		return InternalRetest{}, nil, err
+	}
+	if publishedID != "" {
+		_, permErr := s.D.Checker.RequireActorPermission(ctx, pa.UserID, pa.OrganisationID, authz.ReportPublish, f.EngagementID)
+		var ae *apperr.Error
+		switch {
+		case permErr == nil:
+			reports := s.D.Services.Reports()
+			if reports == nil {
+				return InternalRetest{}, nil, apperr.Domain("Report service is not available")
+			}
+			revisionID, err := reports.CreateRevision(ctx, a, publishedID)
+			if err != nil {
+				return InternalRetest{}, nil, err
+			}
+			if _, err := s.q(ctx).Exec(ctx, `update retest_attempts set updated_report_version_id = $1 where id = $2`, revisionID, in.AttemptID); err != nil {
+				return InternalRetest{}, nil, err
+			}
+		case errors.As(permErr, &ae) && ae.Code == "permission_denied":
+			// Not allowed to publish: keep the completed retest without a revision.
+		default:
+			return InternalRetest{}, nil, permErr
+		}
+	}
+	result, err := s.requireInternalRetest(ctx, pa, in.AttemptID)
+	return result, evs, err
+}
+
+// RetestAttachment is one getEngagementRetests attachment row.
+type RetestAttachment struct {
+	RetestAttemptID string `json:"retestAttemptId"`
+	EvidenceID      string `json:"evidenceId"`
+	Filename        string `json:"filename"`
+	Classification  string `json:"classification"`
+}
+
+// EvidenceOption is an evidence id/filename option.
+type EvidenceOption struct {
+	ID       string `json:"id"`
+	Filename string `json:"filename"`
+}
+
+// MemberOption is an engagement member (workspace.members subset).
+type MemberOption struct {
+	UserID string `json:"userId"`
+	Name   string `json:"name"`
+}
+
+// EngagementRetests mirrors getEngagementRetests (+ the engagement members
+// the Retesting section offered as assignees).
+type EngagementRetests struct {
+	Attempts          []InternalRetest   `json:"attempts"`
+	Notes             []RetestNote       `json:"notes"`
+	Attachments       []RetestAttachment `json:"attachments"`
+	AvailableEvidence []EvidenceOption   `json:"availableEvidence"`
+	Members           []MemberOption     `json:"members"`
+}
+
+// GetEngagementRetests mirrors getEngagementRetests.
+func (s *Service) GetEngagementRetests(ctx context.Context, organisationID, engagementID string) (*EngagementRetests, error) {
+	q := s.q(ctx)
+	out := &EngagementRetests{Attempts: []InternalRetest{}, Notes: []RetestNote{}, Attachments: []RetestAttachment{},
+		AvailableEvidence: []EvidenceOption{}, Members: []MemberOption{}}
+	rows, err := q.Query(ctx, `select `+attemptColumns("ra")+`, f.id, f.engagement_id, f.identifier, f.title, f.status::text, f.version, f.retest_status
+from retest_attempts ra join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
+where ra.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null
+order by ra.requested_at desc`, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var r InternalRetest
+		dest := append(r.Attempt.dest(), &r.Finding.ID, &r.Finding.EngagementID, &r.Finding.Identifier, &r.Finding.Title,
+			&r.Finding.Status, &r.Finding.Version, &r.Finding.RetestStatus)
+		if err := rows.Scan(dest...); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out.Attempts = append(out.Attempts, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(out.Attempts))
+	for _, r := range out.Attempts {
+		ids = append(ids, r.Attempt.ID)
+	}
+	if len(ids) > 0 {
+		rows, err = q.Query(ctx, `select `+retestNoteColumns+` from retest_notes where organisation_id = $1 and retest_attempt_id = any($2::uuid[])
+order by created_at asc`, organisationID, ids)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			n, err := scanRetestNote(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out.Notes = append(out.Notes, n)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		rows, err = q.Query(ctx, `select re.retest_attempt_id, ev.id, ev.original_filename, ev.classification::text
+from retest_evidence re join evidence ev on ev.id = re.evidence_id
+where re.organisation_id = $1 and re.retest_attempt_id = any($2::uuid[])`, organisationID, ids)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var at RetestAttachment
+			if err := rows.Scan(&at.RetestAttemptID, &at.EvidenceID, &at.Filename, &at.Classification); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out.Attachments = append(out.Attachments, at)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	rows, err = q.Query(ctx, `select id, original_filename from evidence where organisation_id = $1 and engagement_id = $2
+and deleted_at is null and quarantined_at is null order by created_at desc`, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var e EvidenceOption
+		if err := rows.Scan(&e.ID, &e.Filename); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out.AvailableEvidence = append(out.AvailableEvidence, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `select em.user_id, u.name from engagement_members em join users u on u.id = em.user_id
+where em.organisation_id = $1 and em.engagement_id = $2 and em.deleted_at is null order by u.name asc`, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m MemberOption
+		if err := rows.Scan(&m.UserID, &m.Name); err != nil {
+			return nil, err
+		}
+		out.Members = append(out.Members, m)
+	}
+	return out, rows.Err()
+}
+
+// AdminContact / AdminGrant / AdminFinding / AdminReport mirror
+// getPortalAdministration rows.
+type AdminContact struct {
+	ID    string  `json:"id"`
+	Name  string  `json:"name"`
+	Email string  `json:"email"`
+	Role  *string `json:"role"`
+}
+
+type AdminGrant struct {
+	ID          string `json:"id"`
+	ContactID   string `json:"contactId"`
+	AccessLevel string `json:"accessLevel"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+}
+
+type AdminFinding struct {
+	ID            string   `json:"id"`
+	Identifier    string   `json:"identifier"`
+	Title         string   `json:"title"`
+	Status        string   `json:"status"`
+	PublishedAt   *db.Time `json:"publishedAt"`
+	ClientVisible bool     `json:"clientVisible"`
+}
+
+type AdminReport struct {
+	ReportID      string `json:"reportId"`
+	Title         string `json:"title"`
+	ReportStatus  string `json:"reportStatus"`
+	VersionID     string `json:"versionId"`
+	Version       int    `json:"version"`
+	VersionStatus string `json:"versionStatus"`
+	ClientVisible bool   `json:"clientVisible"`
+}
+
+// Administration mirrors getPortalAdministration (+ availableMemberCount,
+// which the Client Portal section read from the workspace).
+type Administration struct {
+	ClientID             string         `json:"clientId"`
+	Contacts             []AdminContact `json:"contacts"`
+	Grants               []AdminGrant   `json:"grants"`
+	Findings             []AdminFinding `json:"findings"`
+	Reports              []AdminReport  `json:"reports"`
+	AvailableMemberCount int            `json:"availableMemberCount"`
+}
+
+// GetAdministration mirrors getPortalAdministration.
+func (s *Service) GetAdministration(ctx context.Context, organisationID, engagementID string) (*Administration, error) {
+	q := s.q(ctx)
+	out := &Administration{Contacts: []AdminContact{}, Grants: []AdminGrant{}, Findings: []AdminFinding{}, Reports: []AdminReport{}}
+	err := q.QueryRow(ctx, `select client_id from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
+		engagementID, organisationID).Scan(&out.ClientID)
+	if db.IsNoRows(err) {
+		return nil, authz.PortalNotFound()
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `select id, name, email, role from client_contacts
+where organisation_id = $1 and client_id = $2 and user_id is not null and deleted_at is null order by name asc`, organisationID, out.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var c AdminContact
+		if err := rows.Scan(&c.ID, &c.Name, &c.Email, &c.Role); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out.Contacts = append(out.Contacts, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `select ec.id, ec.contact_id, ec.access_level, cc.name, cc.email
+from engagement_contacts ec join client_contacts cc on cc.id = ec.contact_id and cc.organisation_id = ec.organisation_id
+where ec.organisation_id = $1 and ec.engagement_id = $2 and cc.client_id = $3 and cc.deleted_at is null
+order by cc.name asc`, organisationID, engagementID, out.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var g AdminGrant
+		if err := rows.Scan(&g.ID, &g.ContactID, &g.AccessLevel, &g.Name, &g.Email); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out.Grants = append(out.Grants, g)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `select id, identifier, title, status::text, published_at, client_visible from findings
+where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by identifier asc`, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var f AdminFinding
+		if err := rows.Scan(&f.ID, &f.Identifier, &f.Title, &f.Status, &f.PublishedAt, &f.ClientVisible); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out.Findings = append(out.Findings, f)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `select r.id, r.title, r.status::text, rv.id, rv.version, rv.status::text, rv.client_visible
+from reports r join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version
+where r.organisation_id = $1 and r.engagement_id = $2 order by r.title asc`, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var r AdminReport
+		if err := rows.Scan(&r.ReportID, &r.Title, &r.ReportStatus, &r.VersionID, &r.Version, &r.VersionStatus, &r.ClientVisible); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out.Reports = append(out.Reports, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// organisation_members: no RLS.
+	err = q.QueryRow(ctx, `select count(*) from organisation_members where organisation_id = $1 and deleted_at is null`, organisationID).Scan(&out.AvailableMemberCount)
+	return out, err
+}
+
+// Grant is an engagement_contacts row.
+type Grant struct {
+	ID             string `json:"id"`
+	OrganisationID string `json:"organisationId"`
+	EngagementID   string `json:"engagementId"`
+	ContactID      string `json:"contactId"`
+	AccessLevel    string `json:"accessLevel"`
+}
+
+const grantColumns = `id, organisation_id, engagement_id, contact_id, access_level`
+
+func scanGrant(row interface{ Scan(...any) error }) (Grant, error) {
+	var g Grant
+	err := row.Scan(&g.ID, &g.OrganisationID, &g.EngagementID, &g.ContactID, &g.AccessLevel)
+	return g, err
+}
+
+// GrantAccess mirrors grantPortalAccess.
+func (s *Service) GrantAccess(ctx context.Context, a Actor, engagementID, contactID, accessLevel string) (Grant, error) {
+	admin, err := s.GetAdministration(ctx, a.OrganisationID, engagementID)
+	if err != nil {
+		return Grant{}, err
+	}
+	if !slices.ContainsFunc(admin.Contacts, func(c AdminContact) bool { return c.ID == contactID }) {
+		return Grant{}, authz.PortalNotFound()
+	}
+	g, err := scanGrant(s.q(ctx).QueryRow(ctx, `insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level)
+values ($1, $2, $3, $4) on conflict (engagement_id, contact_id) do update set access_level = $4 returning `+grantColumns,
+		a.OrganisationID, engagementID, contactID, accessLevel))
+	if err != nil {
+		return g, err
+	}
+	return g, s.D.Audit.Record(ctx, directInsert, audit.Event{
+		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.access_granted",
+		TargetType: "engagement", TargetID: engagementID,
+		Metadata: map[string]any{"contactId": contactID, "accessLevel": accessLevel},
+	})
+}
+
+// RevokeAccess mirrors revokePortalAccess.
+func (s *Service) RevokeAccess(ctx context.Context, a Actor, engagementID, grantID string) (Grant, error) {
+	g, err := scanGrant(s.q(ctx).QueryRow(ctx, `delete from engagement_contacts where id = $1 and engagement_id = $2 and organisation_id = $3
+returning `+grantColumns, grantID, engagementID, a.OrganisationID))
+	if db.IsNoRows(err) {
+		return g, authz.PortalNotFound()
+	}
+	if err != nil {
+		return g, err
+	}
+	return g, s.D.Audit.Record(ctx, directInsert, audit.Event{
+		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.access_revoked",
+		TargetType: "engagement", TargetID: g.EngagementID,
+		Metadata: map[string]any{"contactId": g.ContactID},
+	})
+}
+
+// SetFindingVisibility mirrors setFindingPortalVisibility.
+func (s *Service) SetFindingVisibility(ctx context.Context, a Actor, engagementID, findingID string, visible bool) error {
+	var publishedAt *time.Time
+	err := s.q(ctx).QueryRow(ctx, `select published_at from findings where id = $1 and organisation_id = $2 and engagement_id = $3
+and deleted_at is null limit 1`, findingID, a.OrganisationID, engagementID).Scan(&publishedAt)
+	if db.IsNoRows(err) || (err == nil && visible && publishedAt == nil) {
+		return authz.PortalNotFound()
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := s.q(ctx).Exec(ctx, `update findings set client_visible = $1, updated_at = now() where id = $2`, visible, findingID); err != nil {
+		return err
+	}
+	action := "portal.finding_hidden"
+	if visible {
+		action = "portal.finding_shared"
+	}
+	return s.D.Audit.Record(ctx, directInsert, audit.Event{
+		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "finding", TargetID: findingID,
+		Metadata: map[string]any{"engagementId": engagementID},
+	})
+}
+
+// SetReportVisibility mirrors setReportPortalVisibility.
+func (s *Service) SetReportVisibility(ctx context.Context, a Actor, engagementID, versionID string, visible bool) error {
+	var status string
+	err := s.q(ctx).QueryRow(ctx, `select rv.status::text from report_versions rv
+join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
+where rv.id = $1 and rv.organisation_id = $2 and r.engagement_id = $3 limit 1`, versionID, a.OrganisationID, engagementID).Scan(&status)
+	if db.IsNoRows(err) || (err == nil && visible && !slices.Contains(portalReportStatuses, status)) {
+		return authz.PortalNotFound()
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := s.q(ctx).Exec(ctx, `update report_versions set client_visible = $1 where id = $2`, visible, versionID); err != nil {
+		return err
+	}
+	action := "portal.report_hidden"
+	if visible {
+		action = "portal.report_shared"
+	}
+	return s.D.Audit.Record(ctx, directInsert, audit.Event{
+		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "report_version", TargetID: versionID,
+		Metadata: map[string]any{"engagementId": engagementID},
+	})
+}
