@@ -9,6 +9,7 @@ package reports
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/audit"
@@ -22,25 +23,34 @@ func Register(r app.Router, d *app.Deps) error {
 	svc := NewService(d)
 	h := &handlers{d: d, svc: svc}
 
+	// Mutations finish even if the client disconnects mid-request (a Next
+	// server action / route handler kept running after the browser
+	// navigated away; the e2e suites reload right after clicking).
+	post := func(rt interface {
+		Post(string, http.HandlerFunc)
+	}, pattern string, fn http.HandlerFunc) {
+		rt.Post(pattern, detached(fn))
+	}
+
 	// /api/v1 (bearer keys or internal sessions; no SameOrigin).
 	r.Root.Get("/api/v1/reports", h.list)
-	r.Root.Post("/api/v1/reports", h.create)
-	r.Root.Post("/api/v1/reports/{id}/transition", h.transition)
-	r.Root.Post("/api/v1/reports/{id}/export", h.export)
+	post(r.Root, "/api/v1/reports", h.create)
+	post(r.Root, "/api/v1/reports/{id}/transition", h.transition)
+	post(r.Root, "/api/v1/reports/{id}/export", h.export)
 	r.Root.Get("/api/v1/reports/{id}/preview", h.preview)
 	// The report page posts plain <form method="post"> downloads here; Next
 	// route handlers had no Origin check either.
-	r.Root.Post("/api/v1/reports/{id}/exports/{format}", h.download)
+	post(r.Root, "/api/v1/reports/{id}/exports/{format}", h.download)
 
 	// Server-action replacements (SameOrigin + X-DingoDocs-Action).
-	r.App.Post("/api/app/reports/create-report-template", h.createTemplateAction)
-	r.App.Post("/api/app/reports/templates/{id}/revise", h.reviseTemplateAction)
-	r.App.Post("/api/app/reports/create-report", h.createReportAction)
-	r.App.Post("/api/app/reports/reports/{id}/refresh-findings", h.refreshFindingsAction)
-	r.App.Post("/api/app/reports/reports/{id}/transition", h.transitionAction)
-	r.App.Post("/api/app/reports/reports/{id}/queue-generation", h.queueGenerationAction)
-	r.App.Post("/api/app/reports/reports/{id}/create-revision", h.createRevisionAction)
-	r.App.Post("/api/app/reports/reports/{id}/save-draft", h.saveDraftAction)
+	post(r.App, "/api/app/reports/create-report-template", h.createTemplateAction)
+	post(r.App, "/api/app/reports/templates/{id}/revise", h.reviseTemplateAction)
+	post(r.App, "/api/app/reports/create-report", h.createReportAction)
+	post(r.App, "/api/app/reports/reports/{id}/refresh-findings", h.refreshFindingsAction)
+	post(r.App, "/api/app/reports/reports/{id}/transition", h.transitionAction)
+	post(r.App, "/api/app/reports/reports/{id}/queue-generation", h.queueGenerationAction)
+	post(r.App, "/api/app/reports/reports/{id}/create-revision", h.createRevisionAction)
+	post(r.App, "/api/app/reports/reports/{id}/save-draft", h.saveDraftAction)
 
 	// Page data.
 	r.App.Get("/api/app/reports/reports", h.listPageData)
@@ -58,6 +68,14 @@ func Register(r app.Router, d *app.Deps) error {
 	}
 	d.Services.SetReports(&port{svc: svc, d: d})
 	return nil
+}
+
+// detached runs h with a context that is not cancelled when the client
+// goes away, keeping request values (request id, session cache).
+func detached(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h(w, r.WithContext(context.WithoutCancel(r.Context())))
+	}
 }
 
 // NewService wires the report engine to shared deps.

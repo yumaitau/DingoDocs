@@ -350,4 +350,116 @@ checklist progress and notes BELOW it.
 
 ## Notes and progress
 
-_Domain agent: record decisions, deviations and verification here._
+Branch `rewrite/reports`. Go package `internal/app/reports`, web
+`web/src/domains/reports/**` + `web/src/routes/reports.tsx`.
+Legend: [x] implemented **and** exercised by a test or a real request;
+[~] implemented, not exercised end to end; [ ] not done.
+
+Verification (local, 2026-12-11):
+
+- `go build ./...`, `go vet ./...`, `go test ./internal/...` pass (DB tests
+  skip without `TEST_DATABASE_URL`).
+- `TEST_DATABASE_URL=…/dingodocs_reports_e2e go test ./internal/app/reports`
+  passes: `TestReportEngine` (7 ported integration cases + client view),
+  `TestReportsHTTP` (routes, envelopes, CSP, CSRF, downloads of 7 formats).
+- `pnpm --filter web build` passes; `vitest run src/domains/reports` 4/4.
+- Playwright against a Go binary serving the reports domain plus an
+  uncommitted stand-in for auth-core (email sign-in + `/api/app/session`,
+  auth-core not on this branch), TS-seeded `_e2e` DB:
+  `report-builder.spec.ts` chromium 2/2 passed; mobile-chrome 2/2 passed
+  (OSAI case failed once on a first run, passed on rerun — not
+  root-caused); `auth.spec.ts › report workspace and live preview` passed.
+  A temporary Playwright transliteration of `tests/testerarmy/reports.e2e.ts`
+  passed 10/12; the 2 "seven download formats" runs failed once (selector
+  strictness in my transliteration, then one queue click that never
+  reached the server) and passed 1/2 on rerun. The real Tester Army runner
+  was NOT run (its `e2e.config.ts` still launches Next; tooling owns it).
+
+### HTTP routes (`/api/v1/reports/**`)
+
+- [x] `GET /api/v1/reports`: `apiReadContext(reports:read)`; `page`(≥1),
+  `pageSize`(1..100), `engagementId`(uuid), `status`(enum) → 400
+  `validation_error`; engagement visibility; tenant scope;
+  `{data, pagination:{page,pageSize,total}, requestId(raw|null)}`.
+- [x] `POST /api/v1/reports`: auth before body; `{engagementId, title
+  2..240, templateId, kind? 1..80}`; `apiWriteContext(findings:write,
+  finding:create)`; no owner → 500; `assertActorEngagementAccess`;
+  optional kind update; 201 `{data:{report, version (no redactionTerms),
+  model}, requestId}`.
+- [x] `POST /api/v1/reports/{id}/transition`: visibility 404 "Report was not
+  found"; `{status}`; permission via `reportTransitionPermission`;
+  workflow violations are plain Errors → 500 envelope (TS parity).
+- [x] `POST /api/v1/reports/{id}/export`: visibility 404; `data:export`;
+  queue (`renderStatus:"queued"`, `mediaType:null`) or record download;
+  scope error → 404 envelope.
+- [x] `GET /api/v1/reports/{id}/preview`: internal session; workspace +
+  `assertEngagementAccess` in tenant scope, then `data:export`; HTML with
+  the TS headers/CSP; scope error → bare `{"error":"Report was not found"}`.
+- [x] `POST /api/v1/reports/{id}/exports/{format}`: OSAI PDF filename and
+  422 `{"error":"Enter a valid OSID…"}`; `<safeName>-v<n>.<ext>`; 303 to a
+  presigned URL when the provider supports it (not tested: no presigning
+  provider on this branch); scope error → bare
+  `{"error":"Report export was not found"}`.
+- [x] Mutating handlers use `context.WithoutCancel` so a client reload
+  right after submit does not abort the transaction (found via e2e: the
+  suites reload immediately after "Queue generation").
+
+### Server actions → `/api/app/reports/*`
+
+- [x] `createReportTemplateAction` → `POST create-report-template`
+- [x] `reviseReportTemplateAction` → `POST templates/{id}/revise`
+- [x] `createReportAction` → `POST create-report`
+- [x] `refreshReportFindingsAction` → `POST reports/{id}/refresh-findings`
+  (service tested; UI wired)
+- [x] `transitionReportAction` → `POST reports/{id}/transition`
+- [x] `queueReportGenerationAction` → `POST reports/{id}/queue-generation`
+- [~] `createReportRevisionAction` → `POST reports/{id}/create-revision`
+  (service tested; HTTP endpoint not hit by a test)
+- [x] `saveReportDraftAction` → `POST reports/{id}/save-draft`
+- Layout-carrying actions accept 16 MiB (Next `bodySizeLimit`), others 1 MiB.
+  Zod-shaped failures → 400; domain errors → 422 `action_failed` with the
+  message (editor shows it); DB errors → fallback text.
+
+### Page data (`GET /api/app/reports/...`)
+
+- [x] `reports`, `reports/{id}` (storage keys never sent; export formats
+  only), `reports/{id}/edit`, `templates`, `templates/new?copy=` (includes
+  starter catalogue from Go), `templates/{id}`, `engagements/{id}/reports`.
+
+### Pages (SPA)
+
+- [x] `/reports`, `/reports/:id`, `/reports/:id/edit`, `/templates`,
+  `/templates/new`, `/templates/:id` with identical texts, labels, roles
+  and test ids; craftjs 0.2.12 editor (same version as Next).
+- Deviation: action errors on `/reports/:id` render in `role=alert` instead
+  of the Next error boundary.
+- [x] `EngagementReportsSection` in `workspace.tsx` (not rendered by an
+  engagements page on this branch).
+
+### Renderers
+
+- [x] HTML/Markdown byte-compatible (golden fixture; stored HTML == preview).
+  JSON export re-indents the stored jsonb. XLSX/PPTX identical OOXML parts.
+- [~] PDF via go-pdf/fpdf: same geometry/sections/tables/chart/findings/
+  signatures/header/footer/watermark/"Page N of M"; code blocks use the
+  embedded Noto Sans Mono (UTF-8). Non-code text uses core Helvetica with
+  cp1252 translation (non-Latin-1 glyphs become "."). Not pixel-identical.
+- [~] DOCX written directly as WordprocessingML; validated structurally
+  only (zip parts, media), not opened in Word/LibreOffice.
+
+### Tests ported
+
+- [x] branding 1, disclosure-templates 3, layout 3, professional-template 1,
+  redact 3, report-client-view 5, report-diff 1, report-renderers 4,
+  reports.integration 7/8.
+- [ ] "checks caption permissions before reading the selected evidence" is
+  AI/evidence code (`services/ai.ts`) → findings / integrations-ops.
+
+### Stop-gaps (TODO(integrations-ops))
+
+- `fallback.go`: local storage provider when `d.Storage` is nil and
+  `STORAGE_PROVIDER=local`; direct `background_jobs` insert + inline
+  goroutine worker when the `Jobs` port is nil. With the port present,
+  `RegisterHandler("report.generate")` is used instead. Delete at
+  integration.
+- `PageHeader`/`formatDateTime` copied locally (platform owns originals).

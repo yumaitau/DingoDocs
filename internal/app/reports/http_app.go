@@ -14,6 +14,7 @@ import (
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
+	"dingodocs/internal/logx"
 )
 
 // /api/app/reports/** — server-action replacements and page data for the
@@ -89,6 +90,13 @@ func issue(field, message string) error {
 }
 
 func (h *handlers) actionError(w http.ResponseWriter, r *http.Request, err error) {
+	attrs := map[string]any{"requestId": httpx.RequestID(r), "path": r.URL.Path}
+	if e, ok := apperr.As(err); ok && !httpx.IsDatabaseError(err) {
+		attrs["errorType"], attrs["errorMessage"] = e.Name, e.Message
+	} else {
+		attrs["errorType"] = "UnknownError"
+	}
+	logx.Warn("reports.action_failed", attrs)
 	httpx.WriteActionError(w, r, err, actionFallback)
 }
 
