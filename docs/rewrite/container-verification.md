@@ -13,6 +13,53 @@ The image is at parity with both the baseline and run 3. Tester Army passed 384/
 (PDF/DOCX export, evidence round trip, MCP over HTTP, SCIM, SMTP to Mailpit) passed 20/20. The server logs from every
 suite contain no `level=error` lines.
 
+## Re-run after the final audit fixes (`2587ff9`)
+
+Run on 2026-12-11 against image `dingodocs:ctrverify` `sha256:05be6f5f2512…` (arm64, 26,968,605 B), built from
+`2587ff9`. `3245eba` after it changes only a Go test file. Each suite again used a fresh `dingodocs_ctr_<suite>_e2e`
+database, with the same hardened `docker run` as below.
+
+| Suite                                           | Container env                 | Passed | Failed | Skipped | Total |
+| ----------------------------------------------- | ----------------------------- | ------ | ------ | ------- | ----- |
+| Tester Army (desktop + mobile)                  | `NODE_ENV=production` (image) | 384    | 0      | 0       | 384   |
+| Playwright (chromium + mobile-chrome)           | `NODE_ENV=production` (image) | 40     | 0      | 6       | 46    |
+| Lightpanda                                      | `NODE_ENV=production` (image) | 2      | 3      | 0       | 5     |
+| Lightpanda                                      | `NODE_ENV` unset              | 5      | 0      | 0       | 5     |
+| Container smoke (`scripts/container-smoke.mjs`) | `NODE_ENV=production` (image) | 20     | 0      | 0       | 20    |
+
+These match the earlier pass. Tester Army took 3m59s. The 6 Playwright skips are the same `mobile-chrome` guards,
+and the 3 Lightpanda failures under production are the same `Secure`-cookie tests (`smoke.spec.ts:30`, `:42`, `:81`)
+explained below. No server log from any suite has a `level=error` line. On the host, `go test -count=1 ./...` (fresh
+`dingodocs_finalgaps_e2e`) gave 813 passed, 0 failed, 8 skipped, and web vitest gave 113/113.
+
+What changed in the image:
+
+- **Client IP:** `X-Forwarded-For` now defaults to the TCP peer address when the header is absent
+  (`httpx.ForwardedFor`), as `next start` did (`base-server.js`: `x-forwarded-for ??= socket.remoteAddress`). I checked
+  this against a production-mode binary on a fresh database with no proxy. 30 failed sign-ins from one client filled
+  that client's `127.0.0.1|/sign-in/email` bucket, and the 31st got 429. A sign-in from another address
+  (`X-Forwarded-For: 198.51.100.44`) was not throttled and got 401. All 31 `login_attempts` rows have `ip_address`
+  set, and so do the `authentication.*` audit events. Before the fix, every client shared one `no-trusted-ip` bucket
+  and these columns were NULL. A spoofed single-value `X-Forwarded-For` is still trusted, as Better Auth trusted it;
+  deployments behind a proxy must let the proxy set or overwrite the header.
+- **Next routing rules** (`internal/server/nextroutes.go`): a 308 for a trailing slash or repeated slashes on any path.
+  On existing `/api` routes: automatic HEAD and OPTIONS (204 with a sorted `Allow`), a 405 with an empty body for
+  methods the route does not implement, and a 400 for methods outside Next's `HTTP_METHODS`. Unknown `/api` paths
+  still get the JSON 404.
+- **Unknown pages** return 404 (with the SPA shell, which renders NotFound) instead of 200.
+- **Validation `details`** now carry zod 4's full issues (`origin`, `maximum`, `inclusive`, `values`, `keys`,
+  `expected`, `format`, `pattern`, `note`).
+- **Report preview CSP:** a 200 preview keeps `frame-ancestors 'none'`.
+
+Still not matched after this pass:
+
+- `notFound()` for a record on a known route (e.g. `/engagements/<unknown id>`) still returns 200. The SPA renders
+  NotFound after its data call gets 404, but the HTML status cannot depend on a lookup the server does not make.
+  Only paths that match no page return 404.
+- The audit's unverified areas were not checked here either: portal export/preview success as `client_user`,
+  S3/Azure signed-URL 303 redirects, MCP stdio and `tools/call` for all 29 tools, and Better Auth endpoint bodies
+  beyond reachability.
+
 ## Image
 
 | Item                      | Value                                                                                                                 |
