@@ -122,7 +122,34 @@ export function action<T = unknown>(
   path: string,
   body?: Json | FormData,
 ): Promise<ActionResult<T>> {
-  return api<ActionResult<T>>(path, { method: "POST", body: body ?? {} });
+  const payload = body ?? {};
+  return api<ActionResult<T>>(path, {
+    method: "POST",
+    body: payload,
+    keepalive: fitsKeepalive(payload),
+  });
+}
+
+/**
+ * Browsers cap the bodies of in-flight keepalive requests at 64 KiB in
+ * total; leave headroom for other keepalive requests and send larger JSON
+ * (and multipart uploads) as normal requests.
+ */
+export const KEEPALIVE_BODY_LIMIT = 48 * 1024;
+
+/**
+ * Whether an action body can be posted with `keepalive`. A Next server
+ * action posted by a native <form> kept uploading when the user reloaded or
+ * navigated straight after submitting; a plain fetch is aborted with the
+ * page, so the server got a truncated body and the action never ran.
+ * keepalive requests outlive the document that started them.
+ */
+export function fitsKeepalive(body: Json | FormData) {
+  if (body instanceof FormData) return false;
+  return (
+    new TextEncoder().encode(JSON.stringify(body)).length <=
+    KEEPALIVE_BODY_LIMIT
+  );
 }
 
 /** FormData -> plain object (Object.fromEntries(formData) in the TS actions). */

@@ -155,7 +155,15 @@ func WriteActionError(w http.ResponseWriter, r *http.Request, err error, fallbac
 	if message == "" {
 		message = "The action could not be completed"
 	}
-	logx.Warn("action.failed", map[string]any{"requestId": RequestID(r)})
+	// errorType tells a truncated upload, a domain error and a database
+	// error apart in the log (the class name, never the message).
+	errorType := "UnknownError"
+	if e, ok := apperr.As(err); ok && e.Name != "" {
+		errorType = e.Name
+	} else if err != nil {
+		errorType = fmt.Sprintf("%T", err)
+	}
+	logx.Warn("action.failed", map[string]any{"requestId": RequestID(r), "errorType": errorType})
 	WriteJSON(w, 422, envelope{Error: envelopeError{Code: "action_failed", Message: message}, RequestID: RequestID(r)})
 }
 

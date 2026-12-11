@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ACTION_HEADER, api, ApiError, buildUrl } from "./api";
+import {
+  ACTION_HEADER,
+  action,
+  api,
+  ApiError,
+  buildUrl,
+  KEEPALIVE_BODY_LIMIT,
+} from "./api";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -34,6 +41,25 @@ describe("api client", () => {
       message: "Nope",
       requestId: "r1",
     });
+  });
+
+  it("posts small action bodies with keepalive so a reload cannot cancel them", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () => new Response('{"ok":true}', { status: 200 }),
+      );
+    await action("/api/app/engagements/update-task-status", {
+      taskId: "t",
+      status: "blocked",
+    });
+    await action("/api/app/x", { big: "x".repeat(KEEPALIVE_BODY_LIMIT) });
+    const form = new FormData();
+    form.set("a", "b");
+    await action("/api/app/upload", form);
+    expect(fetchMock.mock.calls[0][1]?.keepalive).toBe(true);
+    expect(fetchMock.mock.calls[1][1]?.keepalive).toBe(false);
+    expect(fetchMock.mock.calls[2][1]?.keepalive).toBe(false);
   });
 
   it("builds query strings without empty values", () => {
