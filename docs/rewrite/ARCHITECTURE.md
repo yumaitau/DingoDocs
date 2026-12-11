@@ -524,8 +524,18 @@ Go build always works. Behaviour:
   `/reset-password`, `/invite`, `/icon` (and sub-paths), plus static
   extensions.
 - Any other path returns `index.html` (`no-store`), and the SPA router
-  renders the page or NotFound. An unknown `/api/*` returns the JSON 404
-  envelope.
+  renders the page or NotFound. The status is 200 for a path in
+  `webui.Pages` (kept equal to `web/src/routes` by `TestPagesMatchWebRoutes`)
+  and 404 otherwise, as Next's not-found page was. An unknown `/api/*`
+  returns the JSON 404 envelope.
+- Next's routing rules apply before routing (`internal/server/nextroutes.go`):
+  308 for repeated slashes and for a trailing slash; on an existing `/api`
+  route, automatic HEAD (runs GET) and OPTIONS (204 + sorted `Allow`), 405
+  with an empty body for other unimplemented methods, 400 for methods
+  outside Next's `HTTP_METHODS`.
+- `X-Forwarded-For` defaults to the TCP peer address when absent
+  (`httpx.ForwardedFor`), as `next start` did, so rate-limit keys and stored
+  IPs are per client without a proxy.
 - Every response carries `X-Request-Id`.
 
 ## 11. Configuration

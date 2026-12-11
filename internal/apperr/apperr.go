@@ -46,12 +46,27 @@ func (e *Error) Unwrap() error { return e.cause }
 // WithCause attaches an underlying error (not exposed to clients).
 func (e *Error) WithCause(err error) *Error { c := *e; c.cause = err; return &c }
 
-// Issue is one validation problem, shaped like a zod issue so the
-// details array stays compatible with clients that read it.
+// Issue is one validation problem, serialised exactly like a zod 4 issue in
+// JSON.stringify(error.issues) (src/lib/api/responses.ts returned
+// details: error.issues verbatim). Code, Path and Message are always
+// written. The other keys are zod's per-code extras; see zodissue.go for
+// how they are filled in and ordered.
 type Issue struct {
-	Code    string `json:"code"`
-	Path    []any  `json:"path"`
-	Message string `json:"message"`
+	Code    string
+	Path    []any
+	Message string
+
+	Origin    string // too_big/too_small/invalid_format: "string", "number", "int", "array"
+	Expected  string // invalid_type
+	Received  string // invalid_type on numbers: "NaN", "Infinity", "-Infinity"
+	Format    string // invalid_format ("uuid", "date", ...) and int invalid_type ("safeint")
+	Pattern   string // invalid_format: RegExp#toString() of zod's pattern
+	Values    []any  // invalid_value
+	Keys      []string
+	Minimum   *int64
+	Maximum   *int64
+	Inclusive *bool
+	Note      string // safe-integer range note on origin "int"
 }
 
 // Validation mirrors a ZodError: 400 validation_error with details.

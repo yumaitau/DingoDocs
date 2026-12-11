@@ -471,14 +471,22 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}
-	notFile := apperr.Validation(apperr.Issue{Code: "custom", Path: []any{}, Message: "Input not instance of File"})
+	// z.instanceof(File).parse(formData.get("file")) under zod 4: a
+	// missing field is null, a text field is a string.
+	notFile := func(received string) error {
+		return apperr.Validation(apperr.Issue{Code: "invalid_type", Expected: "File", Path: []any{}, Message: "Invalid input: expected File, received " + received})
+	}
 	if parseErr != nil {
-		httpx.WriteActionError(w, r, notFile, actionFallback)
+		httpx.WriteActionError(w, r, notFile("null"), actionFallback)
 		return
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		httpx.WriteActionError(w, r, notFile, actionFallback)
+		received := "null"
+		if r.MultipartForm != nil && len(r.MultipartForm.Value["file"]) > 0 {
+			received = "string"
+		}
+		httpx.WriteActionError(w, r, notFile(received), actionFallback)
 		return
 	}
 	defer file.Close()

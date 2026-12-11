@@ -449,7 +449,9 @@ func (h *handlers) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+	// The route.ts CSP lost to next.config.ts headers(); the effective
+	// policy (with frame-ancestors 'none') is set by httpx.SecurityHeaders.
+	w.Header().Set("Content-Security-Policy", httpx.CSPReportPreview)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, RenderHTML(model))

@@ -1028,10 +1028,10 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 		retention = &t
 	}
 	if len(files) < 1 {
-		return apperr.Validation(apperr.Issue{Code: "too_small", Path: []any{}, Message: "At least one file is required"})
+		return apperr.Validation(apperr.Issue{Code: "too_small", Origin: "array", Minimum: apperr.Int(1), Inclusive: apperr.Bool(true), Path: []any{}, Message: "At least one file is required"})
 	}
 	if len(files) > 25 {
-		return apperr.Validation(apperr.Issue{Code: "too_big", Path: []any{}, Message: "A maximum of 25 files is allowed"})
+		return apperr.Validation(apperr.Issue{Code: "too_big", Origin: "array", Maximum: apperr.Int(25), Inclusive: apperr.Bool(true), Path: []any{}, Message: "A maximum of 25 files is allowed"})
 	}
 	maxBytes, err := MaxUploadBytes(getenv)
 	if err != nil {
@@ -1124,7 +1124,7 @@ func parseMultipart(contentType string, body []byte) (map[string][]string, []mul
 				continue
 			}
 			if name == "files" {
-				return nil, nil, apperr.Validation(apperr.Issue{Code: "invalid_type", Path: []any{0}, Message: "Input not instance of File"})
+				return nil, nil, apperr.Validation(apperr.Issue{Code: "invalid_type", Path: []any{0}, Message: "Invalid input: expected File, received string"})
 			}
 			fields[name] = append(fields[name], string(data))
 		}
@@ -1135,7 +1135,7 @@ func parseMultipart(contentType string, body []byte) (map[string][]string, []mul
 		}
 		for k, v := range values {
 			if k == "files" {
-				return nil, nil, apperr.Validation(apperr.Issue{Code: "invalid_type", Path: []any{0}, Message: "Input not instance of File"})
+				return nil, nil, apperr.Validation(apperr.Issue{Code: "invalid_type", Path: []any{0}, Message: "Invalid input: expected File, received string"})
 			}
 			fields[k] = v
 		}

@@ -258,17 +258,16 @@ rather than re-derived by hand:
       rejects methods outside `HTTP_METHODS`). Previously these fell
       through to the `/api/*` JSON 404. Test:
       `TestMCPUnsupportedMethodsMatchNext`, through the real
-      `server.New` assembly. Non-standard method names (e.g. `FOO`) still get
-      the foundation's JSON 405 because chi does not route unknown methods;
-      Next sent 400.
-- [ ] `/api/mcp/` with a trailing slash: Next (`trailingSlash: false`)
+      `server.New` assembly. Non-standard method names (e.g. `FOO`) also
+      get 400 now: `internal/server/nextroutes.go` applies Next's method
+      rules to every `/api` route before chi sees the method
+      (`TestAPIMethodsMatchNext`).
+- [x] `/api/mcp/` with a trailing slash: Next (`trailingSlash: false`)
       sent `308` to `/api/mcp` with `Refresh: 0;url=/api/mcp` and the path
-      as the body, for every method and every path. Go returns the JSON 404.
-      The redirect is server-wide, and `/api/mcp/` has no owner in
-      `internal/server/ownership.go`, so this needs a
-      **`TODO(foundation)`** middleware in `internal/server`.
-      `TestMCPTrailingSlashRedirect` skips while the 404 remains and enforces
-      the Next shape once the redirect exists.
+      as the body, for every method and every path. The server-wide
+      redirect is `nextPathRedirects` in `internal/server/nextroutes.go`;
+      `TestMCPTrailingSlashRedirect` no longer skips and
+      `TestTrailingSlashRedirect` covers other paths.
 - [x] `POST` authenticates through `Auth.RequireBearer` before the body is
       read. A missing bearer gets 401 `invalid_api_key`
       "Bearer API key is required" with `WWW-Authenticate`. An unknown key

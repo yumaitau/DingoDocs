@@ -234,7 +234,7 @@ func TestReportsHTTP(t *testing.T) {
 
 	// Live preview: CSP + literal markup + embedded screenshot.
 	w = h.do("GET", "/api/v1/reports/"+reportID+"/preview", nil, false)
-	if w.Code != 200 || w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" ||
+	if w.Code != 200 || w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; sandbox" ||
 		!strings.Contains(w.Body.String(), "&lt;script&gt; must remain text") || !strings.Contains(w.Body.String(), "data:image/png;base64,") ||
 		!strings.Contains(w.Body.String(), "This is report-specific content.") {
 		t.Fatalf("preview %d %s", w.Code, w.Header())

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -230,6 +231,50 @@ func DecodeOptionalJSON(r *http.Request, limit int64, into any) error {
 		return apperr.InvalidJSON()
 	}
 	return nil
+}
+
+// ForwardedFor mirrors next/dist/server/base-server.js handleRequestImpl:
+// `req.headers['x-forwarded-for'] ??= socket.remoteAddress`. Under
+// `next start`/standalone every route handler, Better Auth's getIP and
+// recordAudit therefore saw the TCP peer address when no proxy set the
+// header. Without this, a direct deployment would key every client's rate
+// limit on "no-trusted-ip" and store no IP on sessions, login_attempts or
+// audit events. A header that is present (even empty) is left untouched,
+// like `??=`.
+func ForwardedFor(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := r.Header["X-Forwarded-For"]; !ok {
+			if ip := peerIP(r.RemoteAddr); ip != "" {
+				r2 := new(http.Request)
+				*r2 = *r
+				r2.Header = r.Header.Clone()
+				if r2.Header == nil {
+					r2.Header = http.Header{}
+				}
+				r2.Header.Set("X-Forwarded-For", ip)
+				r = r2
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// peerIP is the host part of a net/http RemoteAddr ("ip:port" or
+// "[ipv6]:port"); "" when it is not an IP address.
+func peerIP(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	// Drop an IPv6 zone ("fe80::1%en0"); Node's remoteAddress omits it too
+	// for non-link-local peers, and getIP rejects zoned addresses.
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
+	if net.ParseIP(host) == nil {
+		return ""
+	}
+	return host
 }
 
 // ClientIP is the first x-forwarded-for entry (recordAudit / auth route).

@@ -103,7 +103,88 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	if !IsPage(p) {
+		// Next rendered src/app/not-found.tsx with HTTP 404 for a path no
+		// page.tsx matched. The SPA router renders the same NotFound page
+		// from index.html; only the status differs from a known page.
+		w.WriteHeader(http.StatusNotFound)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(h.index)
+		}
+		return
+	}
 	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(h.index))
+}
+
+// Pages lists every SPA route path (web/src/routes/*.tsx, which mirror the
+// Next page.tsx files with [param] → :param). TestPagesMatchWebRoutes keeps
+// it in sync.
+var Pages = []string{
+	"/",
+	"/account/preferences",
+	"/account/security",
+	"/analytics",
+	"/audit",
+	"/clients",
+	"/clients/:id",
+	"/clients/new",
+	"/dashboard",
+	"/engagements",
+	"/engagements/:id",
+	"/engagements/new",
+	"/findings-library",
+	"/forgot-password",
+	"/imports",
+	"/imports/:id",
+	"/integrations",
+	"/invite/:token",
+	"/onboarding",
+	"/opportunities",
+	"/portal",
+	"/portal/engagements/:id",
+	"/portal/security",
+	"/programs",
+	"/reports",
+	"/reports/:id",
+	"/reports/:id/edit",
+	"/reset-password",
+	"/runbooks",
+	"/schedule",
+	"/settings",
+	"/sign-in",
+	"/sign-in/two-factor",
+	"/sign-up",
+	"/tasks",
+	"/team",
+	"/templates",
+	"/templates/:id",
+	"/templates/new",
+}
+
+// IsPage reports whether a cleaned path matches a page route. A ":param"
+// segment matches any one non-empty segment, like a Next [param].
+func IsPage(p string) bool {
+	segs := strings.Split(strings.Trim(p, "/"), "/")
+	for _, route := range Pages {
+		if route == p {
+			return true
+		}
+		rs := strings.Split(strings.Trim(route, "/"), "/")
+		if len(rs) != len(segs) || route == "/" {
+			continue
+		}
+		ok := true
+		for i, s := range rs {
+			if segs[i] == "" || (!strings.HasPrefix(s, ":") && s != segs[i]) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
 }
 
 func querySuffix(r *http.Request) string {

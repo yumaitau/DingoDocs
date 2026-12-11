@@ -261,7 +261,7 @@ values ($1, 'finding', $2, 'mention', 'client', $3, $4)`, ids["orgA"], ids["find
 			t.Fatal("hidden finding must fail before the file check", rec.Code, rec.Body.String())
 		}
 		rec = hf.multipart("client", path, map[string]string{"findingId": ids["findingVisible"]}, nil)
-		if _, msg := errorOf(t, rec); rec.Code != 400 || !strings.Contains(rec.Body.String(), "Input not instance of File") {
+		if _, msg := errorOf(t, rec); rec.Code != 400 || !strings.Contains(rec.Body.String(), `"details":[{"code":"invalid_type","expected":"File","path":[],"message":"Invalid input: expected File, received null"}]`) {
 			t.Fatal(rec.Code, msg, rec.Body.String())
 		}
 		hf.fx.Exec(t, `update engagement_contacts set access_level = 'read_only' where contact_id = $1`, ids["contactA"])

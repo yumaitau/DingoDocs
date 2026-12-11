@@ -252,7 +252,7 @@ func (val *v) check(path []any, s string, spec strSpec) *string {
 	case spec.datetime && !zodDateTime.MatchString(s):
 		val.add(path, "invalid_format", "Invalid ISO datetime")
 	case spec.local && !zodLocalDateTime.MatchString(s):
-		val.add(path, "invalid_format", "Invalid ISO datetime")
+		val.issues = append(val.issues, apperr.Issue{Code: "invalid_format", Path: path, Message: "Invalid ISO datetime", Pattern: apperr.ZodLocalDateTimePattern})
 	case spec.pattern != nil && !spec.pattern.MatchString(s):
 		val.add(path, "invalid_format", "Invalid string: must match pattern /"+spec.pattern.String()+"/")
 	}

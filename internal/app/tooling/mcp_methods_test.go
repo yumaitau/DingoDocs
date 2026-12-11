@@ -51,17 +51,11 @@ func TestMCPUnsupportedMethodsMatchNext(t *testing.T) {
 
 // Next (trailingSlash: false) answers /api/mcp/ with a 308 to /api/mcp,
 // `Refresh: 0;url=/api/mcp` and the destination as the body, for every
-// method. That redirect is server-wide (every path), so it belongs in the
-// foundation's internal/server, and /api/mcp/ has no owner in
-// ownership.go. Until the foundation adds it this test is skipped; once it
-// exists the test enforces the Next shape.
+// method. The redirect is server-wide (internal/server/nextroutes.go).
 func TestMCPTrailingSlashRedirect(t *testing.T) {
 	h := fullServer(t)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/mcp/", strings.NewReader(`{}`)))
-	if rec.Code == http.StatusNotFound {
-		t.Skip("TODO(foundation): /api/mcp/ is a JSON 404; Next sent 308 -> /api/mcp (see docs/rewrite/parity/tooling.md)")
-	}
 	if rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != "/api/mcp" ||
 		rec.Header().Get("Refresh") != "0;url=/api/mcp" || rec.Body.String() != "/api/mcp" {
 		t.Fatalf("POST /api/mcp/ = %d %v %q", rec.Code, rec.Header(), rec.Body.String())

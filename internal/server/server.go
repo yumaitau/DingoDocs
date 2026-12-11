@@ -33,7 +33,10 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 	root.Use(httpx.RequestIDMiddleware)
 	root.Use(recoverer)
 	root.Use(httpx.SecurityHeaders(d.Config.Env == "development"))
+	root.Use(httpx.ForwardedFor)
 	root.Use(authz.CacheMiddleware)
+	root.Use(nextPathRedirects)
+	root.Use(nextRouteMethods(root))
 
 	root.Get("/api/health", health)
 	root.Head("/api/health", health)
@@ -60,21 +63,25 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 		}
 	}
 
-	// Unknown /api/* paths get the JSON 404 envelope, never the SPA.
-	root.HandleFunc("/api/*", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteNotFound(w, r, "")
-	})
 	spa, err := webui.New()
 	if err != nil {
 		return nil, err
 	}
-	root.NotFound(spa.ServeHTTP)
+	// Unknown /api/* paths get the JSON 404 envelope, never the SPA. This is
+	// a NotFound branch rather than a "/api/*" catch-all route so chi still
+	// sees which methods a known /api path has (nextRouteMethods).
+	root.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			httpx.WriteNotFound(w, r, "")
+			return
+		}
+		spa.ServeHTTP(w, r)
+	})
+	// nextRouteMethods answers every /api path that exists for some method,
+	// so an /api path here is unknown (or used a method chi cannot route).
 	root.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
-			httpx.WriteJSON(w, http.StatusMethodNotAllowed, map[string]any{
-				"error":     map[string]string{"code": "method_not_allowed", "message": "Method not allowed"},
-				"requestId": httpx.RequestID(r),
-			})
+			httpx.WriteNotFound(w, r, "")
 			return
 		}
 		spa.ServeHTTP(w, r)

@@ -185,8 +185,10 @@ Legend: [x] implemented **and** exercised by a test or a real request;
   `invalid_type … received undefined`, kind `too_small`/`too_big`,
   lengths in code points like zod 4.6.7); `apiWriteContext(findings:write,
   finding:create)`; 201 `{data:{report, version, model}, requestId}`.
-  `details` carry code/path/message only (zod's extra keys such as
-  `origin`/`minimum` are not in `apperr.Issue`).
+  `details` carry zod 4's full issues: `apperr.Issue` serialises the
+  per-code keys (`origin`, `minimum`/`maximum`, `inclusive`, `expected`,
+  `values`, `keys`, `format`, `pattern`, `note`) in zod's key order
+  (`internal/apperr/zodissue.go`, `TestIssueMatchesZod4`).
 - [x] `POST /api/v1/reports/{id}/transition`, `/export`, `GET /preview`:
   as before (tested in `TestReportsHTTP`).
 - [x] `POST /api/v1/reports/{id}/exports/{format}`: streamed download, OSAI
