@@ -155,6 +155,12 @@ func (d *Dispatcher) runDaily(ctx context.Context) {
 
 // EnqueueScheduledRetention queues one idempotent retention job per
 // organisation per day (enqueueScheduledRetention in retention.ts).
+//
+// The organisation rows are locked FOR KEY SHARE: an organisation deleted
+// after the statement's snapshot is skipped (READ COMMITTED re-check)
+// instead of failing the whole insert on the background_jobs foreign key,
+// and a delete that starts mid-enqueue waits until the jobs are committed
+// (they are then removed by the ON DELETE CASCADE).
 func EnqueueScheduledRetention(ctx context.Context, pool *pgxpool.Pool, asOf time.Time) error {
 	asOf = asOf.UTC()
 	_, err := pool.Exec(ctx, `
@@ -163,6 +169,7 @@ func EnqueueScheduledRetention(ctx context.Context, pool *pgxpool.Pool, asOf tim
 		  jsonb_build_object('organisationId', id::text, 'asOf', $1::text),
 		  'retention:' || id::text || ':' || $2
 		from organisations
+		for key share
 		on conflict do nothing`, isoMillis(asOf), asOf.Format("2006-01-02"))
 	return err
 }
