@@ -23,7 +23,7 @@
     "{\"jsonrpc\":\"2.0\",\"id\":1014,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\",\"arguments\":{}}}",
     "{\"jsonrpc\":\"2.0\",\"id\":1015,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"nuclei\",\"content\":\"{}\"}}}",
     "{\"jsonrpc\":\"2.0\",\"id\":1016,\"method\":\"tools/call\",\"params\":{\"name\":\"list_engagements\",\"arguments\":{}}}",
-    "{\"jsonrpc\":\"2.0\",\"id\":1017,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"nuclei\",\"filePath\":\"/etc/passwd\"}}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":1017,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"nuclei\",\"filePath\":\"@PASSWD@\"}}}",
     "{\"jsonrpc\":\"2.0\",\"id\":1018,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"nuclei\",\"filePath\":5}}}",
     "{\"jsonrpc\":\"2.0\",\"id\":1019,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"json\",\"filePath\":\"@SAMPLE@\"}}}",
     "{\"jsonrpc\":\"2.0\",\"id\":1020,\"method\":\"tools/call\",\"params\":{\"name\":\"capture_evidence\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"filePath\":\"/nonexistent/zz.txt\"}}}",

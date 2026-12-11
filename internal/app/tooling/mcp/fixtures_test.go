@@ -96,7 +96,14 @@ func TestStdioServerMatchesTypeScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := strings.ReplaceAll(strings.Join(fx.Input, "\n")+"\n", "@SAMPLE@", sample)
+	// The recording read the recording host's /etc/passwd; testdata/passwd
+	// pins that content (basename "passwd" is part of the expected body) so
+	// the case does not depend on the machine running the test.
+	passwd, err := filepath.Abs("testdata/passwd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := strings.NewReplacer("@SAMPLE@", sample, "@PASSWD@", passwd).Replace(strings.Join(fx.Input, "\n") + "\n")
 	pr, pw := io.Pipe()
 	var out strings.Builder
 	done := make(chan error, 1)
