@@ -20,7 +20,7 @@ This guide provides complete, production-ready deployment procedures for hosting
 4. [Path B: VMware Tanzu (TKG / vSphere with Tanzu / TAP)](#4-path-b-vmware-tanzu-tkg--vsphere-with-tanzu--tap)
 5. [Path C: Red Hat OpenShift Container Platform (OCP 4.14+)](#5-path-c-red-hat-openshift-container-platform-ocp-414)
 6. [Path D: Hardened single-host Docker Compose + Caddy TLS](#6-path-d-hardened-single-host-docker-compose--caddy-tls)
-7. [Corporate PKI CA trust across Node.js and Go worker](#7-corporate-pki-ca-trust-across-nodejs-and-go-worker)
+7. [Corporate PKI CA trust](#7-corporate-pki-ca-trust)
 8. [On-premises local AI (Ollama), ClamAV malware scanning, and LanguageTool](#8-on-premises-local-ai-ollama-clamav-malware-scanning-and-languagetool)
 9. [Corporate SSO (Keycloak, Red Hat SSO, ADFS, Entra ID, SAML 2.0)](#9-corporate-sso-keycloak-red-hat-sso-adfs-entra-id-saml-20)
 10. [Coordinated backups, systemd timers, Velero, and disaster recovery](#10-coordinated-backups-systemd-timers-velero-and-disaster-recovery)
@@ -314,9 +314,9 @@ PostgreSQL (`5432`) and MinIO (`9000`/`9001`) are kept strictly on the internal 
 
 ---
 
-## 7. Corporate PKI CA trust across Node.js and Go worker
+## 7. Corporate PKI CA trust
 
-DingoDocs executes two runtimes inside the same container: **Node.js 26** (web UI, Server Actions, S3/Azure SDK, OIDC/SAML, SMTP auth) and **Go 1.27** (`internal/jobs` webhook and notification delivery). When connecting to internal IdPs, internal S3/MinIO, or corporate SMTP relays signed by a private Certificate Authority, **both** environment variables must point to the mounted PEM trust bundle:
+The container runs one runtime: the statically linked **Go 1.27** binary (`dingodocs serve`), which handles the web UI, API, OIDC/SAML, S3/Azure storage, SMTP and webhook delivery. There is no Node.js in the image. When connecting to internal IdPs, internal S3/MinIO, or corporate SMTP relays signed by a private Certificate Authority, set `SSL_CERT_FILE` to the mounted PEM trust bundle. Go uses that file **instead of** the image's system roots, so it must be a full bundle (the host's `update-ca-trust` output or equivalent), not the corporate CA alone. `NODE_EXTRA_CA_CERTS` is still read by the Pwned Passwords client and can stay set for templates written for the Node image:
 
 ```text
 NODE_EXTRA_CA_CERTS=/etc/ssl/certs/corp-ca-bundle.pem
@@ -417,7 +417,7 @@ Coordinate **pgBackRest** (continuous PostgreSQL WAL archiving to an off-site S3
 | `Permission denied` on PostgreSQL or MinIO container startup                            | RHEL Podman              | SELinux blocked access to host bind mount (missing `:Z` label)                                  | Ensure volume lines end with `:Z` (private) or `:ro,z` (shared read-only CA); never set `SELinux=permissive`                                               |
 | `Failed to connect to bus: No such file or directory` when running `systemctl --user`   | RHEL Podman              | Switched user via `su - dingodocs` without PAM/systemd session                                  | Log in directly via SSH (`ssh dingodocs@host`) or `sudo machinectl shell dingodocs@` and confirm `loginctl enable-linger dingodocs`                        |
 | Pod rejected with `violates PodSecurity "restricted:latest"`                            | VMware Tanzu / OpenShift | Custom values override set `runAsUser: 0` or omitted `drop: [ALL]` (or pinned UID on OpenShift) | Use `values-onprem-tanzu.yaml` (or `values-onprem-rhel-openshift.yaml` on OCP which leaves UID unassigned)                                                 |
-| `UNABLE_TO_VERIFY_LEAF_SIGNATURE` or Go `x509: certificate signed by unknown authority` | RHEL / Tanzu / OCP       | Corporate internal CA not trusted by Node.js or Go worker                                       | Mount full corporate root+intermediate PEM and set **both** `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`                                                      |
+| `UNABLE_TO_VERIFY_LEAF_SIGNATURE` or Go `x509: certificate signed by unknown authority` | RHEL / Tanzu / OCP       | Corporate internal CA not trusted by the Go server                                              | Mount a full PEM bundle (system roots plus corporate root+intermediate) and set `SSL_CERT_FILE` to it                                                      |
 | Contour `HTTPProxy` shows `status: invalid`                                             | VMware Tanzu             | Missing `dingodocs-tls` secret or mismatched service name (`dingodocs-web`)                     | Check `kubectl -n dingodocs describe httpproxy dingodocs`; verify cert-manager `Certificate` is `Ready` and service matches `kubectl get svc -n dingodocs` |
 | Air-gapped SMTP relay fails with `STARTTLS required`                                    | RHEL / Tanzu             | Internal port-25 Postfix relay does not advertise STARTTLS                                      | Set `SMTP_SECURE=false` and `SMTP_REQUIRE_TLS=false` only for trusted private-VLAN relays                                                                  |
 | Evidence upload fails with `NoSuchBucket`                                               | RHEL / Compose / Tanzu   | `dingodocs-evidence` bucket not created in MinIO/S3 yet                                         | Create bucket with `mc mb` / S3 CLI and enable versioning before first upload                                                                              |

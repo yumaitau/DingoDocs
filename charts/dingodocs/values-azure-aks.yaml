@@ -52,8 +52,6 @@ env:
   MAX_UPLOAD_BYTES: "104857600"
   JOB_LEASE_SECONDS: "1800"
   PORT: "3000"
-  NPM_CONFIG_CACHE: "/tmp/.npm"
-  NPM_CONFIG_UPDATE_NOTIFIER: "false"
 
 # Secrets synced from Azure Key Vault via External Secrets Operator (Workload Identity).
 # Alternatively mount via Azure Key Vault Provider for Secrets Store CSI Driver in extraVolumes.

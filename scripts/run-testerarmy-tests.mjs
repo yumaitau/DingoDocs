@@ -19,6 +19,15 @@ if (
 const port = process.env.TESTERARMY_PORT ?? "3107";
 if (!/^\d+$/.test(port)) throw new Error("TESTERARMY_PORT must be numeric");
 const url = `http://127.0.0.1:${port}`;
+// TESTERARMY_EXTERNAL_APP=1: the app under test is already serving on
+// TESTERARMY_PORT (scripts/container-e2e.sh runs the image there) and its
+// database was migrated and seeded by that app with this TESTERARMY_PASSWORD.
+// Nothing is built, migrated, seeded or started here.
+const external = process.env.TESTERARMY_EXTERNAL_APP === "1";
+if (external && !process.env.TESTERARMY_PASSWORD)
+  throw new Error(
+    "TESTERARMY_EXTERNAL_APP=1 needs the TESTERARMY_PASSWORD the app was seeded with",
+  );
 const env = {
   ...process.env,
   DATABASE_URL: database,
@@ -27,7 +36,9 @@ const env = {
   APP_URL: url,
   BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
   INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
-  TESTERARMY_PASSWORD: randomBytes(24).toString("base64url"),
+  TESTERARMY_PASSWORD: external
+    ? process.env.TESTERARMY_PASSWORD
+    : randomBytes(24).toString("base64url"),
   LOCAL_STORAGE_ROOT: ".e2e/storage",
   STORAGE_PROVIDER: "local",
   AI_ENABLED: "false",
@@ -59,13 +70,15 @@ async function run(executable, args) {
 // The Go binary (cmd/dingodocs) is the server, migrator and seeder. Build it
 // (with the SPA embedded) unless --reuse-build says bin/dingodocs is current.
 const args = process.argv.slice(2);
-if (!args.includes("--reuse-build")) {
-  await run("sh", ["scripts/build-web.sh"]);
-  await run("go", ["build", "-o", "bin/dingodocs", "./cmd/dingodocs"]);
+if (!external) {
+  if (!args.includes("--reuse-build")) {
+    await run("sh", ["scripts/build-web.sh"]);
+    await run("go", ["build", "-o", "bin/dingodocs", "./cmd/dingodocs"]);
+  }
+  await run("bin/dingodocs", ["migrate"]);
+  await run("bin/dingodocs", ["seed"]);
+  await run("bin/dingodocs", ["seed-testerarmy"]);
 }
-await run("bin/dingodocs", ["migrate"]);
-await run("bin/dingodocs", ["seed"]);
-await run("bin/dingodocs", ["seed-testerarmy"]);
 await run(process.execPath, [
   "node_modules/e2e/dist/cli/bin.js",
   "run",

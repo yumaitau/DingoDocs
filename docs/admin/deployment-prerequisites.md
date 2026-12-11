@@ -4,13 +4,13 @@ This guide gives platform engineers, security architects, and client IT teams ev
 
 ## Document control
 
-| Item       | Value                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------- |
-| Version    | 1.0                                                                                         |
-| Date       | 10-12-2026                                                                                  |
-| Owner      | DingoDocs platform administrator                                                            |
-| Applies to | `deploy/azure/`, `deploy/on-prem/`, `charts/dingodocs/`, `Dockerfile`, `.env.example`       |
-| Review     | Every 12 months, or before any major runtime upgrade (Node.js, Go, PostgreSQL, Better Auth) |
+| Item       | Value                                                                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------ |
+| Version    | 1.0                                                                                                          |
+| Date       | 10-12-2026                                                                                                   |
+| Owner      | DingoDocs platform administrator                                                                             |
+| Applies to | `deploy/azure/`, `deploy/on-prem/`, `charts/dingodocs/`, `Dockerfile`, `.env.example`                        |
+| Review     | Every 12 months, or before any major runtime upgrade (Go, PostgreSQL, the Better Auth-compatible auth layer) |
 
 ## Contents
 
@@ -29,7 +29,7 @@ This guide gives platform engineers, security architects, and client IT teams ev
 
 ## 1. What you are deploying and platform selection
 
-DingoDocs ships as a single hardened, multi-architecture (`linux/amd64` and `linux/arm64`) OCI container image built on **Alpine 3.23**, **Node.js 26.15**, and **Go 1.27** (`internal/jobs` background dispatcher compiled into the Next.js 16.5+ runtime). The container runs as the unprivileged user `nextjs` (`UID 1001`, `GID 1001`) with a read-only root filesystem and zero Linux capabilities.
+DingoDocs ships as a single hardened, multi-architecture (`linux/amd64` and `linux/arm64`) OCI container image built on **Alpine 3.23** with one statically linked **Go 1.27** binary (`/app/dingodocs`, `CGO_ENABLED=0`) that embeds the React UI and the SQL migrations. The image contains no Node.js runtime. The container runs as the unprivileged user `dingodocs` (`UID 1001`, `GID 1001`), works with a read-only root filesystem (only `/tmp` and `/app/storage/data` need to be writable) and needs zero Linux capabilities. The image `HEALTHCHECK` is `dingodocs healthcheck` (`GET 127.0.0.1:$PORT/api/health`); `PORT` (default `3000`) and `HOSTNAME` (default `0.0.0.0`) set the listen address.
 
 One container image executes both runtime roles:
 
@@ -82,12 +82,12 @@ One DingoDocs deployment serves one isolated PostgreSQL database and one backing
 
 ### 3.2 On-Premises & Air-Gapped deployments
 
-| Requirement                                 | Detail                                                                                                                                                                 | Notes & gotchas                                                                                                                                                                                                                   |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **RHEL 9 / RHEL 10 host**                   | Valid Red Hat subscription (or Satellite/offline RPM mirror) providing `podman` 4.9+, `systemd` 252+, `skopeo`, `openssl`, `firewalld`, `policycoreutils-python-utils` | SELinux must remain in `Enforcing` mode. Rootless Podman requires `/etc/subuid` and `/etc/subgid` ranges for the `dingodocs` service user (configured automatically by `useradd` on RHEL 9/10).                                   |
-| **VMware Tanzu (TKG / vSphere with Tanzu)** | Kubernetes 1.28+, Antrea or Calico CNI, vSphere CSI driver, Project Contour, cert-manager, and VMware Harbor (or internal OCI registry)                                | Target namespace enforces PodSecurityStandard `restricted`. Ensure vSphere File Service is enabled only if choosing RWX PVC instead of S3/MinIO.                                                                                  |
-| **External PostgreSQL (if not bundled)**    | PostgreSQL 16+ with TLS enabled (`ssl=on`), UTF-8 encoding, and DBA access for one-time `dingodocs_tenant` RLS role creation                                           | PostgreSQL 15 works but requires `'MEMBER'` instead of `'SET'` in `pg_has_role` checks; PostgreSQL 16+ is strongly recommended.                                                                                                   |
-| **Internal PKI / TLS certificate**          | Leaf certificate + full chain signed by corporate CA (or Let's Encrypt / cert-manager ACME)                                                                            | Must include the DingoDocs FQDN in Subject Alternative Names (`SAN`). Provide the corporate root/intermediate CA PEM bundle so Node.js (`NODE_EXTRA_CA_CERTS`) and Go (`SSL_CERT_FILE`) trust internal IdPs, S3, and SMTP relays. |
+| Requirement                                 | Detail                                                                                                                                                                 | Notes & gotchas                                                                                                                                                                                                                               |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **RHEL 9 / RHEL 10 host**                   | Valid Red Hat subscription (or Satellite/offline RPM mirror) providing `podman` 4.9+, `systemd` 252+, `skopeo`, `openssl`, `firewalld`, `policycoreutils-python-utils` | SELinux must remain in `Enforcing` mode. Rootless Podman requires `/etc/subuid` and `/etc/subgid` ranges for the `dingodocs` service user (configured automatically by `useradd` on RHEL 9/10).                                               |
+| **VMware Tanzu (TKG / vSphere with Tanzu)** | Kubernetes 1.28+, Antrea or Calico CNI, vSphere CSI driver, Project Contour, cert-manager, and VMware Harbor (or internal OCI registry)                                | Target namespace enforces PodSecurityStandard `restricted`. Ensure vSphere File Service is enabled only if choosing RWX PVC instead of S3/MinIO.                                                                                              |
+| **External PostgreSQL (if not bundled)**    | PostgreSQL 16+ with TLS enabled (`ssl=on`), UTF-8 encoding, and DBA access for one-time `dingodocs_tenant` RLS role creation                                           | PostgreSQL 15 works but requires `'MEMBER'` instead of `'SET'` in `pg_has_role` checks; PostgreSQL 16+ is strongly recommended.                                                                                                               |
+| **Internal PKI / TLS certificate**          | Leaf certificate + full chain signed by corporate CA (or Let's Encrypt / cert-manager ACME)                                                                            | Must include the DingoDocs FQDN in Subject Alternative Names (`SAN`). Provide a full CA PEM bundle (system roots plus corporate root/intermediates) and set `SSL_CERT_FILE` to it so the Go server trusts internal IdPs, S3, and SMTP relays. |
 
 ---
 
@@ -202,7 +202,7 @@ Fill in this worksheet before beginning deployment so no values are improvised m
 3. **Upload body limits default too low on proxies.** Nginx, Contour, Envoy, and Application Gateway often default to 1–32 MiB. DingoDocs defaults `MAX_UPLOAD_BYTES` to `104857600` (100 MiB); set reverse proxy body limits to **`110m` / `110MB`** and proxy read timeouts to **`180s`** for large evidence archives and PDF reports.
 4. **Managed PostgreSQL RLS role (`dingodocs_tenant`).** If the connecting DB user lacks `CREATEROLE`, migration `0016` prints a warning and RLS remains inactive (`db.tenant_rls.inactive`). Always run the DBA role grant script and confirm `SELECT pg_has_role(current_user, 'dingodocs_tenant', 'SET');` returns `t`.
 5. **Azure Blob Storage requires `Storage Blob Delegator` for Managed Identity downloads.** In addition to `Storage Blob Data Contributor`, DingoDocs's User Delegation SAS generator requires `Storage Blob Delegator` on the storage account (provisioned automatically by `deploy/azure/bicep/modules/storage.bicep`).
-6. **Corporate PKI needs both `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`.** DingoDocs runs Node.js for web/API work and Go (`internal/jobs`) for webhook/notification delivery. Set **both** variables to the mounted CA PEM bundle so neither runtime fails TLS verification against internal IdPs, MinIO, or SMTP relays.
+6. **Corporate PKI uses `SSL_CERT_FILE`.** Every outbound TLS connection (IdPs, S3/MinIO, SMTP, webhooks) is made by the Go binary, which reads `SSL_CERT_FILE`. That file **replaces** the image's system roots, so point it at a full bundle (public roots plus your corporate root and intermediates), not the corporate CA alone. `NODE_EXTRA_CA_CERTS` is still honoured for the Pwned Passwords client and may stay set, but it no longer covers anything else.
 7. **RHEL SELinux volume relabelling (`:Z`).** Omitting `:Z` on rootless Podman bind mounts causes `Permission denied` on PostgreSQL and MinIO startup. Never disable SELinux (`setenforce 0`); use the provided Quadlet `:Z` and `:ro,z` flags.
 8. **Back up PostgreSQL and object storage together.** A database-only backup leaves broken evidence and report references. Always execute coordinated backups (`backup-azure.sh` or `backup-rhel.sh`) before every upgrade.
 

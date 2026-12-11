@@ -50,8 +50,6 @@ env:
   CRON_TIMEZONE: Australia/Sydney
   MAX_UPLOAD_BYTES: "104857600"
   PORT: "3000"
-  NPM_CONFIG_CACHE: "/tmp/.npm"
-  NPM_CONFIG_UPDATE_NOTIFIER: "false"
 
 existingSecret: dingodocs-runtime-secrets
 
