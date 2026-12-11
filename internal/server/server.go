@@ -14,6 +14,7 @@ import (
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/httpx"
 	"dingodocs/internal/logx"
@@ -40,9 +41,12 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 
 	allowed := append([]string{d.Config.AuthOrigin()}, d.Config.TrustedOrigins...)
 	sameOrigin := httpx.SameOrigin(allowed)
+	// One barrier across domains: a page's data GET may belong to another
+	// domain than the action that is still running.
+	barrier := &httpx.WriteBarrier{Key: sessionKey(d), MaxWait: httpx.DefaultWriteBarrierWait}
 	for _, dom := range domains {
 		rootRec, rootPatterns := newRecorder(root)
-		appRec, appPatterns := newRecorder(root.With(sameOrigin))
+		appRec, appPatterns := newRecorder(root.With(sameOrigin, barrier.Middleware))
 		if err := dom.Register(app.Router{Root: rootRec, App: appRec}, d); err != nil {
 			return nil, fmt.Errorf("register %s: %w", dom.Name, err)
 		}
@@ -76,6 +80,21 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 		spa.ServeHTTP(w, r)
 	})
 	return root, nil
+}
+
+// sessionKey identifies a browser session for the write barrier by its raw
+// (signed) session cookie value; no cookie means no barrier.
+func sessionKey(d *app.Deps) func(*http.Request) string {
+	name := session.Names(d.Config.SecureCookies).SessionToken
+	if d.Sessions != nil {
+		name = d.Sessions.Names.SessionToken
+	}
+	return func(r *http.Request) string {
+		if c, err := r.Cookie(name); err == nil {
+			return c.Value
+		}
+		return ""
+	}
 }
 
 func recoverer(next http.Handler) http.Handler {
