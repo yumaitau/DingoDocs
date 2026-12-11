@@ -71,6 +71,28 @@ func runSeedTesterArmy(ctx context.Context, _ []string) error {
 	return seed.TesterArmy(ctx, database, password, nil)
 }
 
+// runSeedHomelabE2E is `dingodocs seed-homelab-e2e`: resets the dummy E2E
+// admin/reviewer identities (E2E_ADMIN_*, E2E_REVIEWER_*) and the demo
+// fixtures on a long-lived deployment. Allowed in production because the
+// identities are explicit, dummy-only credentials.
+func runSeedHomelabE2E(ctx context.Context, _ []string) error {
+	database, _, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	if err := seed.Homelab(ctx, database, seed.HomelabOptions{
+		AdminEmail:       os.Getenv("E2E_ADMIN_EMAIL"),
+		AdminPassword:    os.Getenv("E2E_ADMIN_PASSWORD"),
+		ReviewerEmail:    os.Getenv("E2E_REVIEWER_EMAIL"),
+		ReviewerPassword: os.Getenv("E2E_REVIEWER_PASSWORD"),
+	}); err != nil {
+		return err
+	}
+	fmt.Println("Homelab E2E accounts and fixtures verified.")
+	return nil
+}
+
 // runStdioMCP is `dingodocs mcp` (pnpm mcp): src/mcp/server.ts.
 func runStdioMCP(ctx context.Context, _ []string) error {
 	client, err := mcp.FromEnvironment(os.Getenv)

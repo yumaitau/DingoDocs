@@ -52,6 +52,7 @@ func Commands() []Command {
 		{Name: "gate", Summary: "Fail when a YAML findings file has findings above a severity", Run: cliCommand(gate)},
 		{Name: "seed", Summary: "Seed the demo organisation (admin@dingodocs.local)", Run: runSeed},
 		{Name: "seed-testerarmy", Summary: "Seed Tester Army identities into a disposable _e2e database", Run: runSeedTesterArmy},
+		{Name: "seed-homelab-e2e", Summary: "Reset dummy E2E admin/reviewer identities and demo fixtures (E2E_ADMIN_*, E2E_REVIEWER_*)", Run: runSeedHomelabE2E},
 		{Name: "mcp", Summary: "Serve MCP over stdio (DINGODOCS_URL + DINGODOCS_API_KEY)", Run: runStdioMCP},
 		{Name: "healthcheck", Summary: "Exit 0 when GET 127.0.0.1:$PORT/api/health (or the given path) is 2xx", Run: runHealthcheck},
 	}
