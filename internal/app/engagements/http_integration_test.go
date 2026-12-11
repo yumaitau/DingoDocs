@@ -88,6 +88,12 @@ func TestV1RoutesContract(t *testing.T) {
 		if r := e.do("GET", "/api/v1/clients?pageSize=500", nil, nil, readKey); r.Status != 400 || r.errCode() != "validation_error" {
 			t.Fatal(r.Status)
 		}
+		// details are zod 4.6.7's issues verbatim (captured with node from
+		// main's querySchema), including origin/maximum/inclusive/values.
+		if r := e.do("GET", "/api/v1/clients?pageSize=500&sort=bogus", nil, nil, readKey); r.Status != 400 ||
+			!strings.Contains(strings.NewReplacer(`\u003c`, "<").Replace(string(r.Raw)), `"details":[{"origin":"number","code":"too_big","maximum":100,"inclusive":true,"path":["pageSize"],"message":"Too big: expected number to be <=100"},{"code":"invalid_value","values":["name","createdAt"],"path":["sort"],"message":"Invalid option: expected one of \"name\"|\"createdAt\""}]`) {
+			t.Fatal(r.Status, string(r.Raw))
+		}
 		// Consultants without client:manage/engagement:create only see clients
 		// of engagements they are members of.
 		if r := e.do("GET", "/api/v1/clients", nil, nil, consultantKey); len(r.Body["data"].([]any)) != 0 {
