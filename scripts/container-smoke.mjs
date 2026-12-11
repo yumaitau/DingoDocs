@@ -19,8 +19,15 @@ const base = (process.env.SMOKE_BASE_URL ?? "http://127.0.0.1:3000").replace(
   "",
 );
 const origin = new URL(base).origin;
-if (!["127.0.0.1", "localhost"].includes(new URL(base).hostname))
-  throw new Error("SMOKE_BASE_URL must be a loopback URL");
+// Loopback http (a local container) or https (a deployed test instance such
+// as the homelab E2E deployment). The checks create records (an API key, a
+// SCIM token, a report, evidence), so never point this at real tenant data.
+const target = new URL(base);
+if (
+  target.protocol !== "https:" &&
+  !["127.0.0.1", "localhost"].includes(target.hostname)
+)
+  throw new Error("SMOKE_BASE_URL must be https or a loopback URL");
 const admin = {
   email: process.env.E2E_ADMIN_EMAIL ?? "admin@dingodocs.local",
   password: process.env.E2E_ADMIN_PASSWORD ?? "DingoDocs-Demo-2026!",
@@ -110,6 +117,7 @@ await step("sign-in", async () => {
     json: admin,
   });
   must(r.status === 200, `status ${r.status} ${JSON.stringify(r.data)}`);
+  // __Secure- prefixed on https deployments.
   must(/better-auth\.session_token=/.test(cookie), "no session cookie");
   return {
     status: r.status,
