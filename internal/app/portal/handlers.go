@@ -1,0 +1,995 @@
+package portal
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
+	"dingodocs/internal/events"
+	"dingodocs/internal/httpx"
+)
+
+type handlers struct {
+	d   *app.Deps
+	svc *Service
+}
+
+const actionFallback = "The portal action could not be completed"
+
+type actionResponse struct {
+	OK       bool   `json:"ok"`
+	Redirect string `json:"redirect,omitempty"`
+	Data     any    `json:"data,omitempty"`
+}
+
+func writeOK(w http.ResponseWriter, data any) {
+	httpx.NoStore(w)
+	httpx.WriteJSON(w, http.StatusOK, actionResponse{OK: true, Data: data})
+}
+
+func writeData(w http.ResponseWriter, data any) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	httpx.WriteJSON(w, http.StatusOK, data)
+}
+
+func (h *handlers) emit(ctx context.Context, evs []events.Event) { emitAll(ctx, h.d, evs) }
+
+// requireClientActor mirrors requireClientActor in the actions file.
+func (h *handlers) requireClientActor(w http.ResponseWriter, r *http.Request) (authz.Actor, error) {
+	a, err := h.d.Auth.OrganisationContext(w, r)
+	if err != nil {
+		return a, err
+	}
+	if !a.IsClient() {
+		return a, apperr.Domain("Client portal access is required")
+	}
+	return a, nil
+}
+
+// requireClientPage is the (portal) layout + page guard for GET data: a
+// non-client gets 403 (the SPA guard already redirected to /dashboard).
+func (h *handlers) requireClientPage(w http.ResponseWriter, r *http.Request) (authz.Actor, error) {
+	a, err := h.d.Auth.OrganisationContext(w, r)
+	if err != nil {
+		return a, err
+	}
+	if !a.IsClient() {
+		return a, apperr.PermissionDenied(string(authz.DataExport), "the client portal is only available to client accounts")
+	}
+	return a, nil
+}
+
+func readForm(r *http.Request) (form, error) {
+	f := form{}
+	if err := httpx.DecodeOptionalJSON(r, httpx.DefaultJSONBodyLimit, &f); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+func pathUUID(r *http.Request, name string) (string, error) {
+	return requireUUIDValue(name, chi.URLParam(r, name))
+}
+
+func isPortalNotFound(err error) bool {
+	var e *apperr.Error
+	return errors.As(err, &e) && e.Name == "PortalNotFoundError"
+}
+
+// ---- page data -------------------------------------------------------------
+
+type listPageResponse struct {
+	Query       string           `json:"query"`
+	Engagements []EngagementView `json:"engagements"`
+	Results     []SearchResult   `json:"results"`
+}
+
+// listPage: GET /api/app/portal/engagements?q= (src/app/(portal)/portal/page.tsx).
+func (h *handlers) listPage(w http.ResponseWriter, r *http.Request) {
+	a, err := h.requireClientPage(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	out := listPageResponse{Query: query, Engagements: []EngagementView{}, Results: []SearchResult{}}
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		grants, err := h.svc.ListEngagements(ctx, actorOf(a))
+		if err != nil {
+			return err
+		}
+		for _, g := range grants {
+			out.Engagements = append(out.Engagements, viewOf(g))
+		}
+		if len([]rune(query)) >= 2 {
+			out.Results, err = h.svc.ClientSearch(ctx, actorOf(a), query)
+		}
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	writeData(w, out)
+}
+
+// engagementPage: GET /api/app/portal/engagements/{id}.
+func (h *handlers) engagementPage(w http.ResponseWriter, r *http.Request) {
+	a, err := h.requireClientPage(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if !db.IsUUID(id) {
+		httpx.WriteError(w, r, authz.PortalNotFound())
+		return
+	}
+	var data *EngagementData
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		data, err = h.svc.GetEngagement(ctx, actorOf(a), id)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	writeData(w, data)
+}
+
+type device struct {
+	ID        string  `json:"id"`
+	UserAgent *string `json:"userAgent"`
+	IPAddress *string `json:"ipAddress"`
+	CreatedAt db.Time `json:"createdAt"`
+	UpdatedAt db.Time `json:"updatedAt"`
+	ExpiresAt db.Time `json:"expiresAt"`
+}
+
+// securityPage: GET /api/app/portal/security (listUserDevices).
+func (h *handlers) securityPage(w http.ResponseWriter, r *http.Request) {
+	a, err := h.requireClientPage(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	// sessions: no RLS (Better Auth table), system path.
+	rows, err := h.d.DB.System().Query(r.Context(), `select id, user_agent, ip_address, created_at, updated_at, expires_at
+from sessions where user_id = $1 and impersonated_by is null order by updated_at desc`, a.UserID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	defer rows.Close()
+	devices := []device{}
+	for rows.Next() {
+		var dv device
+		if err := rows.Scan(&dv.ID, &dv.UserAgent, &dv.IPAddress, &dv.CreatedAt, &dv.UpdatedAt, &dv.ExpiresAt); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+		devices = append(devices, dv)
+	}
+	if err := rows.Err(); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	writeData(w, map[string]any{"devices": devices, "currentSessionId": a.SessionID})
+}
+
+// revokeOwnSession mirrors revokeOwnSessionAction (src/server/actions/security.ts,
+// auth-core) for the portal security page. TODO(auth-core): share at integration.
+func (h *handlers) revokeOwnSession(w http.ResponseWriter, r *http.Request) {
+	a, err := h.d.Auth.OrganisationContext(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	sessionID, err := f.uuid("sessionId")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	var revoked string
+	// sessions/audit_events: no RLS, system path.
+	err = h.d.DB.System().QueryRow(r.Context(), `delete from sessions where id = $1 and user_id = $2 returning id`, sessionID, a.UserID).Scan(&revoked)
+	if db.IsNoRows(err) {
+		httpx.WriteActionError(w, r, apperr.Domain("Session was not found"), actionFallback)
+		return
+	}
+	if err == nil {
+		// account-security.ts revokeOwnSession: direct insert, no tenant scope.
+		err = h.svc.insertAudit(db.WithoutScope(r.Context()), audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "authentication.session.revoked",
+			TargetType: "session", TargetID: revoked, Metadata: map[string]any{"initiatedBy": "user"},
+		})
+	}
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	writeOK(w, nil)
+}
+
+// ---- client actions ----------------------------------------------------------
+
+// clientAction runs the common shape: client actor, engagement path id,
+// form body, then fn inside the tenant scope; events are emitted after commit.
+func (h *handlers) clientAction(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, a authz.Actor, engagementID string, f form) ([]events.Event, error)) {
+	a, err := h.requireClientActor(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	engagementID, err := pathUUID(r, "id")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	var evs []events.Event
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		evs, err = fn(ctx, a, engagementID, f)
+		return err
+	})
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	h.emit(r.Context(), evs)
+	writeOK(w, nil)
+}
+
+// addComment: addPortalCommentAction(engagementId, targetType, targetId, formData).
+func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
+	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, _ string, f form) ([]events.Event, error) {
+		targetType, err := f.enum("targetType", []string{"finding", "report"})
+		if err != nil {
+			return nil, err
+		}
+		parentID := ""
+		if raw, ok := f.str("parentId"); ok && strings.TrimSpace(raw) != "" {
+			if parentID, err = requireUUIDValue("parentId", raw); err != nil {
+				return nil, err
+			}
+		}
+		targetID, err := f.uuid("targetId")
+		if err != nil {
+			return nil, err
+		}
+		body, err := f.text("body", 5_000)
+		if err != nil {
+			return nil, err
+		}
+		_, evs, err := h.svc.AddComment(ctx, actorOf(a), CommentInput{TargetType: targetType, TargetID: targetID, Body: body, ParentID: parentID})
+		return evs, err
+	})
+}
+
+// submitRemediation: submitRemediationAction(engagementId, findingId, formData).
+func (h *handlers) submitRemediation(w http.ResponseWriter, r *http.Request) {
+	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, _ string, f form) ([]events.Event, error) {
+		findingID, err := f.uuid("findingId")
+		if err != nil {
+			return nil, err
+		}
+		status, err := f.enum("status", RemediationStatuses)
+		if err != nil {
+			return nil, err
+		}
+		owner, err := f.optionalText("owner", 200)
+		if err != nil {
+			return nil, err
+		}
+		note, err := f.optionalText("note", 5_000)
+		if err != nil {
+			return nil, err
+		}
+		_, evs, err := h.svc.SubmitRemediation(ctx, actorOf(a), RemediationInput{FindingID: findingID, Status: status, Owner: owner, Note: note})
+		return evs, err
+	})
+}
+
+// requestRetest: requestRetestAction(engagementId, findingId, formData).
+func (h *handlers) requestRetest(w http.ResponseWriter, r *http.Request) {
+	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, _ string, f form) ([]events.Event, error) {
+		findingID, err := f.uuid("findingId")
+		if err != nil {
+			return nil, err
+		}
+		note, err := f.optionalText("note", 5_000)
+		if err != nil {
+			return nil, err
+		}
+		_, evs, err := h.svc.RequestRetest(ctx, actorOf(a), findingID, note)
+		return evs, err
+	})
+}
+
+// approveReport: approvePortalReportAction(engagementId, reportId, versionId, revision).
+func (h *handlers) approveReport(w http.ResponseWriter, r *http.Request) {
+	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, engagementID string, f form) ([]events.Event, error) {
+		reportID, err := f.uuid("reportId")
+		if err != nil {
+			return nil, err
+		}
+		versionID, err := f.uuid("versionId")
+		if err != nil {
+			return nil, err
+		}
+		revision, ok := f.str("revision")
+		if !ok {
+			return nil, invalidType("revision")
+		}
+		if _, err := checkText("revision", revision, 1, 100); err != nil {
+			return nil, err
+		}
+		_, err = h.svc.ApproveReport(ctx, actorOf(a), reportID, ApproveExpected{EngagementID: engagementID, VersionID: versionID, Revision: revision})
+		return nil, err
+	})
+}
+
+// requirePortalFinding mirrors the requirePortalEngagement(write) +
+// getPortalEngagement findings membership check of the Jira/upload actions.
+func (h *handlers) requirePortalFinding(ctx context.Context, a authz.Actor, engagementID, findingID string) error {
+	pa := actorOf(a)
+	if _, err := h.svc.requirePortalEngagement(ctx, pa, engagementID, true); err != nil {
+		return err
+	}
+	portal, err := h.svc.GetEngagement(ctx, pa, engagementID)
+	if err != nil {
+		return err
+	}
+	for _, f := range portal.Findings {
+		if f.ID == findingID {
+			return nil
+		}
+	}
+	return apperr.Domain("The requested portal resource was not found")
+}
+
+// pushToJira: pushFindingToJiraAction(engagementId, findingId). Returns
+// data "Jira is not connected" when Jira is not configured (the TS return value).
+func (h *handlers) pushToJira(w http.ResponseWriter, r *http.Request) {
+	a, err := h.requireClientActor(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	engagementID, err := pathUUID(r, "id")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	findingID, err := f.uuid("findingId")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	pa := actorOf(a)
+	var cfg jiraConfig
+	var finding jiraFinding
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		if err := h.requirePortalFinding(ctx, a, engagementID, findingID); err != nil {
+			return err
+		}
+		cfg, finding, err = h.svc.loadJira(ctx, pa, findingID)
+		return err
+	})
+	notConnected := regexp.MustCompile(`(?i)not (connected|configured)`)
+	if err != nil {
+		if notConnected.MatchString(err.Error()) {
+			writeOK(w, "Jira is not connected")
+			return
+		}
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	// Outbound I/O stays outside the tenant transaction.
+	key, _, err := createJiraIssue(r.Context(), cfg, finding)
+	if err == nil {
+		err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+			return h.svc.recordJiraIssue(ctx, pa, finding, key)
+		})
+	}
+	if err != nil {
+		if notConnected.MatchString(err.Error()) {
+			writeOK(w, "Jira is not connected")
+			return
+		}
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	writeOK(w, nil)
+}
+
+// serverActionBodyLimit mirrors next.config.ts serverActions.bodySizeLimit.
+const serverActionBodyLimit = 16 << 20
+
+// uploadEvidence: uploadRemediationEvidenceAction(engagementId, findingId,
+// formData) as multipart/form-data with fields findingId and file.
+func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
+	a, err := h.requireClientActor(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	engagementID, err := pathUUID(r, "id")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	if r.ContentLength > serverActionBodyLimit {
+		httpx.WriteActionError(w, r, apperr.PayloadTooLarge(serverActionBodyLimit), actionFallback)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, serverActionBodyLimit)
+	// The body must be read to reach the bound findingId; only the size
+	// limit fails here (Next rejected oversized action bodies up front). A
+	// malformed body is reported as a missing file AFTER the grant/finding
+	// checks, in the order uploadRemediationEvidenceAction validated.
+	parseErr := r.ParseMultipartForm(serverActionBodyLimit)
+	var tooLarge *http.MaxBytesError
+	if errors.As(parseErr, &tooLarge) {
+		httpx.WriteActionError(w, r, apperr.PayloadTooLarge(serverActionBodyLimit), actionFallback)
+		return
+	}
+	findingID, err := requireUUIDValue("findingId", r.FormValue("findingId"))
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		return h.requirePortalFinding(ctx, a, engagementID, findingID)
+	})
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	// z.instanceof(File).parse(formData.get("file")) under zod 4: a
+	// missing field is null, a text field is a string.
+	notFile := func(received string) error {
+		return apperr.Validation(apperr.Issue{Code: "invalid_type", Expected: "File", Path: []any{}, Message: "Invalid input: expected File, received " + received})
+	}
+	if parseErr != nil {
+		httpx.WriteActionError(w, r, notFile("null"), actionFallback)
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		received := "null"
+		if r.MultipartForm != nil && len(r.MultipartForm.Value["file"]) > 0 {
+			received = "string"
+		}
+		httpx.WriteActionError(w, r, notFile(received), actionFallback)
+		return
+	}
+	defer file.Close()
+	evidence := h.d.Services.Evidence()
+	if evidence == nil {
+		// Defensive: findings installs the Evidence port at startup.
+		httpx.WriteActionError(w, r, apperr.Domain("Evidence service is not available"), actionFallback)
+		return
+	}
+	actor, err := evidence.ScopedActor(r.Context(), a.OrganisationID, a.UserID, []authz.Role{authz.Role(a.Role)})
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	mediaType := header.Header.Get("Content-Type")
+	if mediaType == "" {
+		mediaType = "application/octet-stream"
+	}
+	uploaded, err := evidence.Upload(r.Context(), actor, app.EvidenceUpload{
+		EngagementID: engagementID, Filename: header.Filename, MediaType: mediaType,
+		Body: io.Reader(file), Size: header.Size, Classification: "client_visible",
+	})
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		_, err := h.d.DB.Q(ctx).Exec(ctx, `insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1, $2, $3)`,
+			a.OrganisationID, uploaded.ID, findingID)
+		return err
+	})
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	writeOK(w, nil)
+}
+
+// ---- internal (workspace) ----------------------------------------------------
+
+// internalEngagement mirrors the engagement page guard (organisation context
+// + client redirect + getEngagementWorkspace's assertEngagementAccess).
+func (h *handlers) internalEngagement(w http.ResponseWriter, r *http.Request) (authz.Actor, string, error) {
+	a, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		return a, "", err
+	}
+	id := chi.URLParam(r, "id")
+	if !db.IsUUID(id) {
+		return a, "", apperr.EngagementAccess()
+	}
+	return a, id, h.d.Checker.AssertActorEngagementAccess(r.Context(), a, id)
+}
+
+func (h *handlers) retestsSection(w http.ResponseWriter, r *http.Request) {
+	a, id, err := h.internalEngagement(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	var out *EngagementRetests
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		out, err = h.svc.GetEngagementRetests(ctx, a.OrganisationID, id)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	writeData(w, out)
+}
+
+func (h *handlers) administrationSection(w http.ResponseWriter, r *http.Request) {
+	a, id, err := h.internalEngagement(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	var out *Administration
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		out, err = h.svc.GetAdministration(ctx, a.OrganisationID, id)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	writeData(w, out)
+}
+
+// internalRetestAction: the four FormData-only retest actions. engagementId
+// is validated first (it only selected the page to refresh in TS).
+func (h *handlers) internalRetestAction(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, a authz.Actor, f form) ([]events.Event, error)) {
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	if _, err := f.uuid("engagementId"); err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	a, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	var evs []events.Event
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		evs, err = fn(ctx, a, f)
+		return err
+	})
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	h.emit(r.Context(), evs)
+	writeOK(w, nil)
+}
+
+func (h *handlers) scheduleRetest(w http.ResponseWriter, r *http.Request) {
+	h.internalRetestAction(w, r, func(ctx context.Context, a authz.Actor, f form) ([]events.Event, error) {
+		scheduledFor, ok := f.str("scheduledFor")
+		if !ok {
+			return nil, invalidType("scheduledFor")
+		}
+		attemptID, err := f.uuid("attemptId")
+		if err != nil {
+			return nil, err
+		}
+		assignedTo, err := f.uuid("assignedTo")
+		if err != nil {
+			return nil, err
+		}
+		at, err := ParseDateTimeInTimeZone(scheduledFor, a.TimeZone)
+		if err != nil {
+			return nil, err
+		}
+		_, evs, err := h.svc.ScheduleRetest(ctx, actorOf(a), ScheduleInput{AttemptID: attemptID, AssignedTo: assignedTo, ScheduledFor: at})
+		return evs, err
+	})
+}
+
+func (h *handlers) addRetestNote(w http.ResponseWriter, r *http.Request) {
+	h.internalRetestAction(w, r, func(ctx context.Context, a authz.Actor, f form) ([]events.Event, error) {
+		attemptID, err := f.uuid("attemptId")
+		if err != nil {
+			return nil, err
+		}
+		body, err := f.text("body", 5_000)
+		if err != nil {
+			return nil, err
+		}
+		visibility, err := f.enum("visibility", []string{"internal", "client"})
+		if err != nil {
+			return nil, err
+		}
+		_, err = h.svc.AddRetestNote(ctx, actorOf(a), attemptID, body, visibility)
+		return nil, err
+	})
+}
+
+func (h *handlers) attachRetestEvidence(w http.ResponseWriter, r *http.Request) {
+	h.internalRetestAction(w, r, func(ctx context.Context, a authz.Actor, f form) ([]events.Event, error) {
+		attemptID, err := f.uuid("attemptId")
+		if err != nil {
+			return nil, err
+		}
+		evidenceID, err := f.uuid("evidenceId")
+		if err != nil {
+			return nil, err
+		}
+		return nil, h.svc.AttachRetestEvidence(ctx, actorOf(a), attemptID, evidenceID)
+	})
+}
+
+func (h *handlers) completeRetest(w http.ResponseWriter, r *http.Request) {
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	if _, err := f.uuid("engagementId"); err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	a, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	attemptID, err := f.uuid("attemptId")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	outcome, err := f.enum("outcome", RetestOutcomes)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	notes, err := f.optionalText("notes", 5_000)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	summary, err := f.text("comparison", 5_000)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	// Completion commits (and its event is emitted) before the report
+	// revision runs, exactly like completeRetest; a revision failure is
+	// reported but does not undo the completion.
+	if _, _, err := h.svc.CompleteRetestFlow(r.Context(), a, CompleteInput{AttemptID: attemptID, Outcome: outcome, Notes: notes,
+		Comparison: map[string]any{"summary": summary}}); err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	writeOK(w, nil)
+}
+
+// adminAction: grant/revoke/visibility actions guarded by requirePermission.
+func (h *handlers) adminAction(w http.ResponseWriter, r *http.Request, permission authz.Permission, fn func(ctx context.Context, a authz.Actor, engagementID string, f form) error) {
+	rawID := chi.URLParam(r, "id")
+	a, _, err := h.d.Auth.RequirePermission(w, r, permission, rawID)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	engagementID, err := requireUUIDValue("engagementId", rawID)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		return fn(ctx, a, engagementID, f)
+	})
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
+	writeOK(w, nil)
+}
+
+func (h *handlers) grantAccess(w http.ResponseWriter, r *http.Request) {
+	h.adminAction(w, r, authz.ClientManage, func(ctx context.Context, a authz.Actor, engagementID string, f form) error {
+		contactID, err := f.uuid("contactId")
+		if err != nil {
+			return err
+		}
+		level, err := f.enum("accessLevel", []string{"standard", "administrator", "read_only"})
+		if err != nil {
+			return err
+		}
+		_, err = h.svc.GrantAccess(ctx, actorOf(a), engagementID, contactID, level)
+		return err
+	})
+}
+
+func (h *handlers) revokeAccess(w http.ResponseWriter, r *http.Request) {
+	h.adminAction(w, r, authz.ClientManage, func(ctx context.Context, a authz.Actor, engagementID string, f form) error {
+		grantID, err := f.uuid("grantId")
+		if err != nil {
+			return err
+		}
+		_, err = h.svc.RevokeAccess(ctx, actorOf(a), engagementID, grantID)
+		return err
+	})
+}
+
+func visibleFlag(f form) bool {
+	v, _ := f.str("visible")
+	return v == "true"
+}
+
+func (h *handlers) setFindingVisibility(w http.ResponseWriter, r *http.Request) {
+	h.adminAction(w, r, authz.FindingApprove, func(ctx context.Context, a authz.Actor, engagementID string, f form) error {
+		findingID, err := f.uuid("findingId")
+		if err != nil {
+			return err
+		}
+		return h.svc.SetFindingVisibility(ctx, actorOf(a), engagementID, findingID, visibleFlag(f))
+	})
+}
+
+func (h *handlers) setReportVisibility(w http.ResponseWriter, r *http.Request) {
+	h.adminAction(w, r, authz.FindingApprove, func(ctx context.Context, a authz.Actor, engagementID string, f form) error {
+		versionID, err := f.uuid("reportVersionId")
+		if err != nil {
+			return err
+		}
+		return h.svc.SetReportVisibility(ctx, actorOf(a), engagementID, versionID, visibleFlag(f))
+	})
+}
+
+// ---- /api/portal/* -----------------------------------------------------------
+
+func writePortalNotFound(w http.ResponseWriter, message string) {
+	httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": message})
+}
+
+func (h *handlers) exportHeaders(w http.ResponseWriter, contentType, filename string) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+}
+
+// exportFindings: GET /api/portal/engagements/{id}/findings/export?format=csv|xlsx.
+func (h *handlers) exportFindings(w http.ResponseWriter, r *http.Request) {
+	engagementID, err := pathUUID(r, "id")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	format := r.URL.Query().Get("format")
+	if format != "csv" && format != "xlsx" {
+		httpx.WriteError(w, r, formatError(r, []string{"csv", "xlsx"}))
+		return
+	}
+	a, err := h.d.Auth.OrganisationContext(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if !a.IsClient() {
+		writePortalNotFound(w, "Engagement was not found")
+		return
+	}
+	var portal *EngagementData
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		portal, err = h.svc.GetEngagement(ctx, actorOf(a), engagementID)
+		return err
+	})
+	if isPortalNotFound(err) {
+		writePortalNotFound(w, "Engagement was not found")
+		return
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	latest := LatestRemediation(portal.RemediationUpdates)
+	rows := make([]SheetRow, 0, len(portal.Findings))
+	for _, f := range portal.Findings {
+		row := SheetRow{Identifier: f.Identifier, Title: f.Title, Severity: f.Severity, Status: f.Status}
+		if f.ClientOwner != nil {
+			row.ClientOwner = *f.ClientOwner
+		}
+		if f.DueAt != nil {
+			row.DueAt = db.JSTime(f.DueAt.Time)
+		}
+		if f.RetestStatus != nil {
+			row.RetestStatus = *f.RetestStatus
+		}
+		row.RemediationStatus = "open"
+		if s, ok := latest[f.ID]; ok {
+			row.RemediationStatus = s
+		}
+		rows = append(rows, row)
+	}
+	if format == "csv" {
+		h.exportHeaders(w, "text/csv; charset=utf-8", "portal-findings-"+engagementID+".csv")
+		_, _ = io.WriteString(w, FindingsToCSV(rows))
+		return
+	}
+	h.exportHeaders(w, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "portal-findings-"+engagementID+".xlsx")
+	_, _ = w.Write(FindingsToXLSX(rows))
+}
+
+// formatError mirrors the zod enum failure on searchParams.get("format").
+func formatError(r *http.Request, allowed []string) error {
+	f := form{}
+	if r.URL.Query().Has("format") {
+		f["format"] = r.URL.Query().Get("format")
+	}
+	_, err := f.enum("format", allowed)
+	var e *apperr.Error
+	if errors.As(err, &e) {
+		if issues, ok := e.Details.([]apperr.Issue); ok {
+			for i := range issues {
+				issues[i].Path = []any{}
+			}
+		}
+	}
+	return err
+}
+
+var unsafeNameChars = regexp.MustCompile(`[^a-z0-9]+`)
+var edgeDashes = regexp.MustCompile(`^-+|-+$`)
+
+// SafeName mirrors safeName in the report export route.
+func SafeName(value string) string {
+	s := strings.ToLower(strings.TrimSpace(value))
+	s = unsafeNameChars.ReplaceAllString(s, "-")
+	s = edgeDashes.ReplaceAllString(s, "")
+	if r := []rune(s); len(r) > 80 {
+		s = string(r[:80])
+	}
+	if s == "" {
+		return "report"
+	}
+	return s
+}
+
+var reportMediaTypes = map[string]string{
+	"pdf":  "application/pdf",
+	"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"html": "text/html; charset=utf-8",
+}
+
+func (h *handlers) loadPortalReport(w http.ResponseWriter, r *http.Request) (authz.Actor, ReportVersion, bool) {
+	a, err := h.d.Auth.OrganisationContext(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return a, ReportVersion{}, false
+	}
+	if !a.IsClient() {
+		writePortalNotFound(w, "Report was not found")
+		return a, ReportVersion{}, false
+	}
+	var report ReportVersion
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		report, err = h.svc.GetReportVersion(ctx, actorOf(a), chi.URLParam(r, "versionId"))
+		return err
+	})
+	if isPortalNotFound(err) {
+		writePortalNotFound(w, "Report was not found")
+		return a, report, false
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return a, report, false
+	}
+	return a, report, true
+}
+
+func (h *handlers) render(r *http.Request, a authz.Actor, report ReportVersion, format string) ([]byte, error) {
+	reports := h.d.Services.Reports()
+	if reports == nil {
+		// Defensive: reports installs the Reports port at startup.
+		return nil, apperr.Domain("Report rendering is not available")
+	}
+	body, _, err := reports.RenderClientVersion(r.Context(), a.OrganisationID, report.Content, format)
+	return body, err
+}
+
+// exportReport: GET /api/portal/reports/{versionId}/export?format=pdf|docx.
+func (h *handlers) exportReport(w http.ResponseWriter, r *http.Request) {
+	if _, err := pathUUID(r, "versionId"); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	format := r.URL.Query().Get("format")
+	if format != "pdf" && format != "docx" {
+		httpx.WriteError(w, r, formatError(r, []string{"pdf", "docx"}))
+		return
+	}
+	a, report, ok := h.loadPortalReport(w, r)
+	if !ok {
+		return
+	}
+	body, err := h.render(r, a, report, format)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	h.exportHeaders(w, reportMediaTypes[format], SafeName(report.Title)+"-v"+itoa(report.Version)+"."+format)
+	_, _ = w.Write(body)
+}
+
+// previewReport: GET /api/portal/reports/{versionId}/preview (sandboxed HTML).
+func (h *handlers) previewReport(w http.ResponseWriter, r *http.Request) {
+	if _, err := pathUUID(r, "versionId"); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	a, report, ok := h.loadPortalReport(w, r)
+	if !ok {
+		return
+	}
+	body, err := h.render(r, a, report, "html")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
+	// Content-Security-Policy is NOT set here: the route handler's own CSP
+	// lost to next.config.ts headers() in TS, so the browser received
+	// httpx.CSPReportPreview (with frame-ancestors 'none'), which the global
+	// SecurityHeaders middleware already set for this path.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(body)
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}

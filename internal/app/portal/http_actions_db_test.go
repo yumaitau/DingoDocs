@@ -1,0 +1,444 @@
+package portal_test
+
+// HTTP coverage for the action endpoints http_db_test.go does not hit:
+// request field names, guards, CSRF, validation order and status codes.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"dingodocs/internal/app/portal"
+)
+
+func (hf *httpFixture) multipart(role, path string, fields map[string]string, file []byte) *httptest.ResponseRecorder {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		_ = mw.WriteField(k, v)
+	}
+	if file != nil {
+		fw, _ := mw.CreateFormFile("file", "proof.txt")
+		_, _ = fw.Write(file)
+	}
+	_ = mw.Close()
+	req := httptest.NewRequest("POST", "http://localhost:3000"+path, &buf)
+	req.Header.Set("Cookie", hf.cookie[role])
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", "http://localhost:3000")
+	req.Header.Set("X-DingoDocs-Action", "1")
+	rec := httptest.NewRecorder()
+	hf.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func errorOf(t *testing.T, rec *httptest.ResponseRecorder) (code, message string) {
+	t.Helper()
+	m := decodeBody(t, rec)
+	e, _ := m["error"].(map[string]any)
+	code, _ = e["code"].(string)
+	message, _ = e["message"].(string)
+	return
+}
+
+func (hf *httpFixture) scalar(t *testing.T, sql string, args ...any) string {
+	t.Helper()
+	var v *string
+	if err := hf.d.DB.System().QueryRow(context.Background(), sql, args...).Scan(&v); err != nil {
+		t.Fatalf("%v\n%s", err, sql)
+	}
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
+func TestPortalHTTPActions(t *testing.T) {
+	hf := setupHTTP(t)
+	ids := hf.ids
+	eng := ids["engagementA"]
+	base := "/api/app/portal/engagements/" + eng
+
+	t.Run("page data never ships internal retest or comment fields", func(t *testing.T) {
+		rec := hf.do("client", "POST", base+"/request-retest", `{"findingId":"`+ids["findingVisible"]+`","note":"please"}`, true)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		hf.fx.Exec(t, `insert into comments (organisation_id, target_type, target_id, body, visibility, author_id, mentions)
+values ($1, 'finding', $2, 'mention', 'client', $3, $4)`, ids["orgA"], ids["findingVisible"], ids["tester"], []string{ids["tester"] + "@test.invalid"})
+		rec = hf.do("client", "GET", base, "", false)
+		body := rec.Body.String()
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, body)
+		}
+		for _, forbidden := range []string{"technicalDetail", "Internal exploit detail", "originalSnapshot", "remediationSnapshot",
+			"comparison", "assignedTo", "requestedBy", "mentions", "authorId", "submittedBy", "createdBy", "approvedBy", ids["tester"]} {
+			if strings.Contains(body, forbidden) {
+				t.Errorf("GET %s exposes %q", base, forbidden)
+			}
+		}
+		m := decodeBody(t, rec)
+		attempts := m["retestAttempts"].([]any)
+		if len(attempts) != 1 || attempts[0].(map[string]any)["status"] != "requested" {
+			t.Fatal(attempts)
+		}
+	})
+
+	t.Run("approve-report: fields, stale revision, success", func(t *testing.T) {
+		path := base + "/approve-report"
+		good := `{"reportId":"` + ids["reportReview"] + `","versionId":"` + ids["reportReviewVersion"] + `","revision":"initial"}`
+		if rec := hf.do("client", "POST", path, good, false); rec.Code != 403 {
+			t.Fatal("CSRF not enforced", rec.Code)
+		}
+		if rec := hf.do("tester", "POST", path, good, true); rec.Code != 422 {
+			t.Fatal("internal user approved", rec.Code, rec.Body.String())
+		}
+		rec := hf.do("client", "POST", path, `{"reportId":"`+ids["reportReview"]+`","versionId":"`+ids["reportReviewVersion"]+`"}`, true)
+		if code, _ := errorOf(t, rec); rec.Code != 400 || code != "validation_error" {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = hf.do("client", "POST", path, `{"reportId":"`+ids["reportReview"]+`","versionId":"`+ids["reportReviewVersion"]+`","revision":"stale"}`, true)
+		if code, msg := errorOf(t, rec); rec.Code != 409 || code != "conflict" || !strings.HasPrefix(msg, "Report changed since review") {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = hf.do("client", "POST", path, good, true)
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		if s := hf.scalar(t, `select status::text from report_versions where id = $1`, ids["reportReviewVersion"]); s != "approved" {
+			t.Fatal(s)
+		}
+	})
+
+	var attemptID string
+	t.Run("schedule-retest / add-retest-note / attach-retest-evidence", func(t *testing.T) {
+		attemptID = hf.scalar(t, `select id::text from retest_attempts where finding_id = $1 and status = 'requested' limit 1`, ids["findingVisible"])
+		hidden := `"engagementId":"` + eng + `","attemptId":"` + attemptID + `"`
+		// engagementId is validated before the guard (selects the page in TS).
+		rec := hf.do("tester", "POST", "/api/app/portal/schedule-retest", `{"attemptId":"`+attemptID+`"}`, true)
+		if code, _ := errorOf(t, rec); rec.Code != 400 || code != "validation_error" {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = hf.do("client", "POST", "/api/app/portal/schedule-retest", `{`+hidden+`,"assignedTo":"`+ids["tester"]+`","scheduledFor":"2026-08-01T10:00"}`, true)
+		if code, _ := errorOf(t, rec); rec.Code != 403 || code != "permission_denied" {
+			t.Fatal("client scheduled a retest", rec.Code, rec.Body.String())
+		}
+		rec = hf.do("tester", "POST", "/api/app/portal/schedule-retest", `{`+hidden+`,"assignedTo":"`+ids["tester"]+`","scheduledFor":"2026-08-01 10:00"}`, true)
+		if _, msg := errorOf(t, rec); rec.Code != 422 || msg != "Date and time must use YYYY-MM-DDTHH:mm" {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = hf.do("tester", "POST", "/api/app/portal/schedule-retest", `{`+hidden+`,"assignedTo":"`+ids["tester"]+`","scheduledFor":"2026-08-01T10:00"}`, false)
+		if rec.Code != 403 {
+			t.Fatal("CSRF not enforced", rec.Code)
+		}
+		rec = hf.do("tester", "POST", "/api/app/portal/schedule-retest", `{`+hidden+`,"assignedTo":"`+ids["tester"]+`","scheduledFor":"2026-08-01T10:00"}`, true)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		// users.time_zone defaults to Australia/Sydney (AEST, UTC+10 in August).
+		if s := hf.scalar(t, `select to_char(scheduled_for at time zone 'UTC', 'YYYY-MM-DD HH24:MI') from retest_attempts where id = $1`, attemptID); s != "2026-08-01 00:00" {
+			t.Fatal("scheduledFor", s)
+		}
+		rec = hf.do("tester", "POST", "/api/app/portal/add-retest-note", `{`+hidden+`,"body":"  Shared  ","visibility":"client"}`, true)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = hf.do("tester", "POST", "/api/app/portal/add-retest-note", `{`+hidden+`,"body":"x","visibility":"public"}`, true)
+		if code, _ := errorOf(t, rec); rec.Code != 400 || code != "validation_error" {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		if s := hf.scalar(t, `select body from retest_notes where retest_attempt_id = $1`, attemptID); s != "Shared" {
+			t.Fatal(s)
+		}
+		rec = hf.do("tester", "POST", "/api/app/portal/attach-retest-evidence", `{`+hidden+`,"evidenceId":"`+portal.NewID()+`"}`, true)
+		if rec.Code != 404 {
+			t.Fatal("unknown evidence attached", rec.Code, rec.Body.String())
+		}
+		rec = hf.do("tester", "POST", "/api/app/portal/attach-retest-evidence", `{`+hidden+`,"evidenceId":"`+ids["evidenceInternal"]+`"}`, true)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("complete-retest commits, then revises the published report", func(t *testing.T) {
+		hidden := `"engagementId":"` + eng + `","attemptId":"` + attemptID + `"`
+		rec := hf.do("tester", "POST", "/api/app/portal/complete-retest", `{`+hidden+`,"outcome":"fixed"}`, true)
+		if code, _ := errorOf(t, rec); rec.Code != 400 || code != "validation_error" {
+			t.Fatal("missing comparison accepted", rec.Code, rec.Body.String())
+		}
+		rec = hf.do("client", "POST", "/api/app/portal/complete-retest", `{`+hidden+`,"outcome":"fixed","comparison":"x"}`, true)
+		if rec.Code != 403 {
+			t.Fatal("client completed a retest", rec.Code)
+		}
+		rec = hf.do("tester", "POST", "/api/app/portal/complete-retest", `{`+hidden+`,"outcome":"partially_remediated","comparison":"One path remains","notes":"n"}`, true)
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		if s := hf.scalar(t, `select comparison->>'summary' from retest_attempts where id = $1`, attemptID); s != "One path remains" {
+			t.Fatal(s)
+		}
+		if s := hf.scalar(t, `select updated_report_version_id::text from retest_attempts where id = $1`, attemptID); s == "" {
+			t.Fatal("no report revision linked")
+		}
+		rec = hf.do("tester", "POST", "/api/app/portal/complete-retest", `{`+hidden+`,"outcome":"fixed","comparison":"again"}`, true)
+		if code, _ := errorOf(t, rec); rec.Code != 409 || code != "conflict" {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("grant-access / revoke-access require client:manage", func(t *testing.T) {
+		grantID := hf.scalar(t, `select id::text from engagement_contacts where contact_id = $1`, ids["contactA"])
+		rec := hf.do("client", "POST", base+"/revoke-access", `{"grantId":"`+grantID+`"}`, true)
+		if code, _ := errorOf(t, rec); rec.Code != 403 || code != "permission_denied" {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = hf.do("tester", "POST", base+"/revoke-access", `{"grantId":"`+grantID+`"}`, false)
+		if rec.Code != 403 {
+			t.Fatal("CSRF not enforced", rec.Code)
+		}
+		rec = hf.do("tester", "POST", base+"/revoke-access", `{"grantId":"`+grantID+`"}`, true)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		if rec = hf.do("client", "GET", base, "", false); rec.Code != 404 {
+			t.Fatal("revoked client still reads the engagement", rec.Code)
+		}
+		rec = hf.do("tester", "POST", base+"/grant-access", `{"contactId":"`+ids["contactA"]+`","accessLevel":"owner"}`, true)
+		if code, _ := errorOf(t, rec); rec.Code != 400 || code != "validation_error" {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = hf.do("tester", "POST", base+"/grant-access", `{"contactId":"`+ids["contactB"]+`","accessLevel":"standard"}`, true)
+		if rec.Code != 404 {
+			t.Fatal("sibling-client contact granted", rec.Code, rec.Body.String())
+		}
+		rec = hf.do("tester", "POST", base+"/grant-access", `{"contactId":"`+ids["contactA"]+`","accessLevel":"standard"}`, true)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		if rec = hf.do("client", "GET", base, "", false); rec.Code != 200 {
+			t.Fatal("grant not restored", rec.Code)
+		}
+	})
+
+	t.Run("set-report-visibility requires finding:approve and a shareable status", func(t *testing.T) {
+		rec := hf.do("client", "POST", base+"/set-report-visibility", `{"reportVersionId":"`+ids["reportInternalVersion"]+`","visible":"true"}`, true)
+		if rec.Code != 403 {
+			t.Fatal(rec.Code)
+		}
+		rec = hf.do("tester", "POST", base+"/set-report-visibility", `{"reportVersionId":"`+ids["reportInternalVersion"]+`","visible":"true"}`, true)
+		if rec.Code != 404 {
+			t.Fatal("internal_review version shared", rec.Code, rec.Body.String())
+		}
+		rec = hf.do("tester", "POST", base+"/set-report-visibility", `{"reportVersionId":"`+ids["reportPublishedVersion"]+`","visible":"false"}`, true)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		if s := hf.scalar(t, `select client_visible::text from report_versions where id = $1`, ids["reportPublishedVersion"]); s != "false" {
+			t.Fatal(s)
+		}
+		if s := hf.scalar(t, `select action from audit_events where organisation_id = $1 and action = 'portal.report_hidden' and target_id = $2`, ids["orgA"], ids["reportPublishedVersion"]); s == "" {
+			t.Fatal("no audit row")
+		}
+		rec = hf.do("tester", "POST", base+"/set-report-visibility", `{"reportVersionId":"`+ids["reportPublishedVersion"]+`","visible":"true"}`, true)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("upload-remediation-evidence: grant before file, read-only rejected, link stored", func(t *testing.T) {
+		path := base + "/upload-remediation-evidence"
+		// Grant/finding checks run before the file is validated (TS order).
+		// A hidden finding is a plain Error in TS (422 with its message).
+		rec := hf.multipart("client", path, map[string]string{"findingId": ids["findingHidden"]}, nil)
+		if _, msg := errorOf(t, rec); rec.Code != 422 || msg != "The requested portal resource was not found" {
+			t.Fatal("hidden finding must fail before the file check", rec.Code, rec.Body.String())
+		}
+		rec = hf.multipart("client", path, map[string]string{"findingId": ids["findingVisible"]}, nil)
+		if _, msg := errorOf(t, rec); rec.Code != 400 || !strings.Contains(rec.Body.String(), `"details":[{"code":"invalid_type","expected":"File","path":[],"message":"Invalid input: expected File, received null"}]`) {
+			t.Fatal(rec.Code, msg, rec.Body.String())
+		}
+		hf.fx.Exec(t, `update engagement_contacts set access_level = 'read_only' where contact_id = $1`, ids["contactA"])
+		rec = hf.multipart("client", path, map[string]string{"findingId": ids["findingVisible"]}, []byte("proof"))
+		hf.fx.Exec(t, `update engagement_contacts set access_level = 'standard' where contact_id = $1`, ids["contactA"])
+		if rec.Code != 404 || len(hf.evidence.Uploaded) != 0 {
+			t.Fatal("read-only grant uploaded", rec.Code, rec.Body.String())
+		}
+		rec = hf.multipart("tester", path, map[string]string{"findingId": ids["findingVisible"]}, []byte("proof"))
+		if _, msg := errorOf(t, rec); rec.Code != 422 || msg != "Client portal access is required" {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		rec = hf.multipart("client", path, map[string]string{"findingId": ids["findingVisible"]}, []byte("proof"))
+		if rec.Code != 200 || len(hf.evidence.Uploaded) != 1 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		up := hf.evidence.Uploaded[0]
+		if up.Classification != "client_visible" || up.EngagementID != eng || up.Filename != "proof.txt" || up.MediaType != "application/octet-stream" {
+			t.Fatalf("upload = %+v", up)
+		}
+		if s := hf.scalar(t, `select ef.finding_id::text from evidence_findings ef join evidence ev on ev.id = ef.evidence_id
+where ev.original_filename = 'proof.txt' and ev.engagement_id = $1`, eng); s != ids["findingVisible"] {
+			t.Fatal("evidence_findings link", s)
+		}
+	})
+
+	t.Run("security/revoke-session revokes only the caller's sessions", func(t *testing.T) {
+		other := hf.signIn(t, "client2", ids["clientUser"])
+		testerSession := hf.signIn(t, "tester2", ids["tester"])
+		rec := hf.do("client", "POST", "/api/app/portal/security/revoke-session", `{"sessionId":"`+testerSession+`"}`, true)
+		if _, msg := errorOf(t, rec); rec.Code != 422 || msg != "Session was not found" {
+			t.Fatal("revoked another user's session", rec.Code, rec.Body.String())
+		}
+		rec = hf.do("client", "POST", "/api/app/portal/security/revoke-session", `{"sessionId":"`+other+`"}`, false)
+		if rec.Code != 403 {
+			t.Fatal("CSRF not enforced", rec.Code)
+		}
+		rec = hf.do("client", "POST", "/api/app/portal/security/revoke-session", `{"sessionId":"nope"}`, true)
+		if rec.Code != 400 {
+			t.Fatal(rec.Code)
+		}
+		rec = hf.do("client", "POST", "/api/app/portal/security/revoke-session", `{"sessionId":"`+other+`"}`, true)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		if rec = hf.do("client2", "GET", "/api/app/portal/security", "", false); rec.Code != 401 {
+			t.Fatal("revoked session still works", rec.Code)
+		}
+		meta := hf.scalar(t, `select metadata::text from audit_events where action = 'authentication.session.revoked' and target_id = $1`, other)
+		if meta != `{"initiatedBy": "user"}` {
+			t.Fatal(meta)
+		}
+	})
+}
+
+type jiraServer struct {
+	mu       sync.Mutex
+	requests []map[string]any
+	auth     []string
+	status   int
+	body     string
+}
+
+func (j *jiraServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	raw, _ := io.ReadAll(r.Body)
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	m["_path"] = r.URL.Path
+	j.requests = append(j.requests, m)
+	j.auth = append(j.auth, r.Header.Get("Authorization"))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(j.status)
+	_, _ = io.WriteString(w, j.body)
+}
+
+func TestPortalJiraPush(t *testing.T) {
+	hf := setupHTTP(t)
+	ids := hf.ids
+	portal.AllowLoopbackJira(t)
+	jira := &jiraServer{status: 201, body: `{"key":"SEC-101","id":"10001"}`}
+	srv := httptest.NewServer(jira)
+	defer srv.Close()
+	path := "/api/app/portal/engagements/" + ids["engagementA"] + "/push-finding-to-jira"
+	finding := `{"findingId":"` + ids["findingVisible"] + `"}`
+	connect := func(config string) {
+		hf.fx.Exec(t, `delete from integration_connections where organisation_id = $1`, ids["orgA"])
+		hf.fx.Exec(t, `insert into integration_connections (organisation_id, provider, configuration_encrypted) values ($1, 'jira', $2)`,
+			ids["orgA"], portal.EncryptJiraConfig(t, config))
+	}
+	cfg := func(extra string) string {
+		return `{"baseUrl":"` + srv.URL + `","email":"jira@example.com","apiToken":"token-123456"` + extra + `}`
+	}
+	message := func(rec *httptest.ResponseRecorder) string {
+		_, msg := errorOf(t, rec)
+		return msg
+	}
+
+	for _, tc := range []struct{ name, config, want string }{
+		{"missing project key", cfg(""), "Jira projectKey is required to create issues"},
+		{"project key too long", cfg(`,"projectKey":"` + strings.Repeat("K", 33) + `"`), "Too big: expected string to have <=32 characters"},
+		{"blank project key", cfg(`,"projectKey":"   "`), "Too small: expected string to have >=1 characters"},
+		{"issue type too long", cfg(`,"projectKey":"SEC","issueType":"` + strings.Repeat("T", 65) + `"`), "Too big: expected string to have <=64 characters"},
+		{"short token", `{"baseUrl":"` + srv.URL + `","email":"jira@example.com","apiToken":"short","projectKey":"SEC"}`, "Too small: expected string to have >=8 characters"},
+		{"bad email", `{"baseUrl":"` + srv.URL + `","email":"nope","apiToken":"token-123456","projectKey":"SEC"}`, "Invalid email address"},
+		{"bad url", `{"baseUrl":"not a url","email":"jira@example.com","apiToken":"token-123456","projectKey":"SEC"}`, "Invalid URL"},
+		{"null project key", cfg(`,"projectKey":null`), "Invalid input: expected string, received null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			connect(tc.config)
+			rec := hf.do("client", "POST", path, finding, true)
+			if rec.Code != 422 || message(rec) != tc.want {
+				t.Fatal(rec.Code, rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("creates the issue and records the key", func(t *testing.T) {
+		connect(cfg(`,"projectKey":" SEC ","issueType":" Bug "`))
+		rec := hf.do("client", "POST", path, finding, true)
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		req := jira.requests[len(jira.requests)-1]
+		fields := req["fields"].(map[string]any)
+		if req["_path"] != "/rest/api/3/issue" || fields["project"].(map[string]any)["key"] != "SEC" ||
+			fields["issuetype"].(map[string]any)["name"] != "Bug" || fields["summary"] != "F-001: Published portal finding" {
+			t.Fatalf("request = %v", req)
+		}
+		text := fields["description"].(map[string]any)["content"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"]
+		want := "DingoDocs finding F-001\nSeverity: high\nStatus: published\nA client-safe summary.\nInternal exploit detail must not be selected.\nRemediation:\nApply object-level authorisation."
+		if text != want {
+			t.Fatalf("description = %q", text)
+		}
+		if !strings.HasPrefix(jira.auth[len(jira.auth)-1], "Basic ") {
+			t.Fatal(jira.auth)
+		}
+		if s := hf.scalar(t, `select source_provenance->>'jiraKey' from findings where id = $1`, ids["findingVisible"]); s != "SEC-101" {
+			t.Fatal(s)
+		}
+		if s := hf.scalar(t, `select metadata->>'jiraKey' from audit_events where organisation_id = $1 and action = 'integration.jira.issue_created'`, ids["orgA"]); s != "SEC-101" {
+			t.Fatal("audit jiraKey", s)
+		}
+	})
+
+	t.Run("surfaces Jira HTTP failures", func(t *testing.T) {
+		jira.status, jira.body = 400, `{"errorMessages":["project is required"]}`
+		rec := hf.do("client", "POST", path, finding, true)
+		if rec.Code != 422 || message(rec) != `Jira create issue failed (HTTP 400): {"errorMessages":["project is required"]}` {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		jira.status, jira.body = 201, `{"id":"1"}`
+		rec = hf.do("client", "POST", path, finding, true)
+		if rec.Code != 422 || message(rec) != "Jira did not return an issue key" {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("disabled connection reads as not connected", func(t *testing.T) {
+		hf.fx.Exec(t, `update integration_connections set enabled = false where organisation_id = $1`, ids["orgA"])
+		rec := hf.do("client", "POST", path, finding, true)
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"ok":true,"data":"Jira is not connected"}` {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("read-only grants and hidden findings cannot push", func(t *testing.T) {
+		rec := hf.do("client", "POST", path, `{"findingId":"`+ids["findingHidden"]+`"}`, true)
+		if rec.Code != 422 || message(rec) != "The requested portal resource was not found" {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		hf.fx.Exec(t, `update engagement_contacts set access_level = 'read_only' where contact_id = $1`, ids["contactA"])
+		defer hf.fx.Exec(t, `update engagement_contacts set access_level = 'standard' where contact_id = $1`, ids["contactA"])
+		rec = hf.do("client", "POST", path, finding, true)
+		if rec.Code != 404 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	})
+}

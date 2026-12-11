@@ -1,0 +1,474 @@
+package engagements
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"dingodocs/internal/audit"
+	"dingodocs/internal/db"
+)
+
+// Port of src/server/services/runbooks.ts.
+
+// TemplateStepInput mirrors TemplateStepInput.
+type TemplateStepInput struct {
+	Title            string  `json:"title"`
+	Objective        *string `json:"objective,omitempty"`
+	Procedure        string  `json:"procedure"`
+	ExpectedEvidence *string `json:"expectedEvidence,omitempty"`
+	Required         *bool   `json:"required,omitempty"`
+}
+
+// TemplateInput mirrors createRunbookTemplate input.
+type TemplateInput struct {
+	Name                  string
+	Description           *string
+	AssessmentTypes, Tags []string
+	Steps                 []TemplateStepInput
+}
+
+// CreateRunbookTemplate mirrors createRunbookTemplate.
+func (s *Service) CreateRunbookTemplate(ctx context.Context, a Actor, in TemplateInput) (RunbookTemplate, error) {
+	if len(in.Steps) == 0 {
+		return RunbookTemplate{}, errRunbookTransition("A runbook requires at least one step")
+	}
+	var out RunbookTemplate
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		t, err := scanTemplate(q.QueryRow(ctx, `insert into runbook_templates
+(organisation_id, name, description, assessment_types, tags, created_by)
+values ($1, $2, $3, $4, $5, $6) returning `+templateColumns,
+			a.OrganisationID, in.Name, in.Description, nonNil(in.AssessmentTypes), nonNil(in.Tags), a.UserID))
+		if err != nil {
+			return err
+		}
+		for i, step := range in.Steps {
+			required := true
+			if step.Required != nil {
+				required = *step.Required
+			}
+			if _, err := q.Exec(ctx, `insert into runbook_template_steps
+(organisation_id, template_id, position, title, objective, procedure, expected_evidence, required)
+values ($1, $2, $3, $4, $5, $6, $7, $8)`, a.OrganisationID, t.ID, i+1, step.Title, step.Objective, step.Procedure,
+				step.ExpectedEvidence, required); err != nil {
+				return err
+			}
+		}
+		out = t
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "runbook_template.created",
+			TargetType: "runbook_template", TargetID: t.ID,
+			Metadata: map[string]any{"name": t.Name, "stepCount": len(in.Steps)},
+		})
+	})
+	return out, err
+}
+
+// PublishRunbookTemplate mirrors publishRunbookTemplate.
+func (s *Service) PublishRunbookTemplate(ctx context.Context, a Actor, templateID string) (RunbookTemplate, error) {
+	var out RunbookTemplate
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		t, err := scanTemplate(q.QueryRow(ctx, `select `+templateColumns+` from runbook_templates
+where id = $1 and organisation_id = $2 and archived_at is null limit 1`, templateID, a.OrganisationID))
+		if db.IsNoRows(err) {
+			return errRunbookScope("")
+		}
+		if err != nil {
+			return err
+		}
+		if t.Status != "draft" {
+			return errRunbookTransition("Only draft runbooks can be published")
+		}
+		updated, err := scanTemplate(q.QueryRow(ctx, `update runbook_templates set status = 'published', updated_at = $1
+where id = $2 returning `+templateColumns, time.Now(), t.ID))
+		if err != nil {
+			return err
+		}
+		out = updated
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "runbook_template.published",
+			TargetType: "runbook_template", TargetID: t.ID,
+			PreviousValues: map[string]any{"status": t.Status},
+			NewValues:      map[string]any{"status": "published"},
+		})
+	})
+	return out, err
+}
+
+// ListRunbookTemplates mirrors listRunbookTemplates.
+func (s *Service) ListRunbookTemplates(ctx context.Context, organisationID string, publishedOnly bool) ([]RunbookTemplate, error) {
+	q := s.d.DB.Q(ctx)
+	extra := ""
+	if publishedOnly {
+		extra = " and status = 'published'"
+	}
+	rows, err := q.Query(ctx, `select `+templateColumns+` from runbook_templates
+where organisation_id = $1 and archived_at is null`+extra+` order by updated_at desc`, organisationID)
+	templates, err := collect(rows, err, scanTemplate)
+	if err != nil || len(templates) == 0 {
+		return templates, err
+	}
+	ids := make([]string, len(templates))
+	for i, t := range templates {
+		ids[i] = t.ID
+	}
+	rows, err = q.Query(ctx, `select `+templateStepColumns+` from runbook_template_steps
+where organisation_id = $1 and template_id = any($2::uuid[]) order by position asc`, organisationID, ids)
+	steps, err := collect(rows, err, scanTemplateStep)
+	if err != nil {
+		return nil, err
+	}
+	for i := range templates {
+		templates[i].Steps = []RunbookTemplateStep{}
+		for _, st := range steps {
+			if st.TemplateID == templates[i].ID {
+				templates[i].Steps = append(templates[i].Steps, st)
+			}
+		}
+	}
+	return templates, nil
+}
+
+// ApplyRunbookTemplate mirrors applyRunbookTemplate.
+func (s *Service) ApplyRunbookTemplate(ctx context.Context, a Actor, engagementID, templateID string) (EngagementRunbook, error) {
+	var out EngagementRunbook
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		var status string
+		var archivedAt *time.Time
+		err := q.QueryRow(ctx, `select status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, engagementID, a.OrganisationID).Scan(&status, &archivedAt)
+		if db.IsNoRows(err) {
+			return errRunbookScope("Engagement is unavailable")
+		}
+		if err != nil {
+			return err
+		}
+		if err := AssertEngagementWritableRow(status, archivedAt); err != nil {
+			return err
+		}
+		t, err := scanTemplate(q.QueryRow(ctx, `select `+templateColumns+` from runbook_templates
+where id = $1 and organisation_id = $2 and status = 'published' and archived_at is null limit 1`, templateID, a.OrganisationID))
+		if db.IsNoRows(err) {
+			return errRunbookScope("Published runbook is unavailable")
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := q.Query(ctx, `select `+templateStepColumns+` from runbook_template_steps
+where organisation_id = $1 and template_id = $2 order by position asc`, a.OrganisationID, t.ID)
+		steps, err := collect(rows, err, scanTemplateStep)
+		if err != nil {
+			return err
+		}
+		if len(steps) == 0 {
+			return errRunbookTransition("Published runbook has no steps")
+		}
+		var existing string
+		err = q.QueryRow(ctx, `select id from engagement_runbooks where organisation_id = $1 and engagement_id = $2
+and template_id = $3 and template_version = $4 limit 1`, a.OrganisationID, engagementID, t.ID, t.Version).Scan(&existing)
+		if err == nil {
+			return errRunbookTransition("This runbook version is already applied to the engagement")
+		}
+		if !db.IsNoRows(err) {
+			return err
+		}
+		runbook, err := scanRunbook(q.QueryRow(ctx, `insert into engagement_runbooks
+(organisation_id, engagement_id, template_id, template_name, template_version, created_by)
+values ($1, $2, $3, $4, $5, $6) on conflict do nothing returning `+runbookColumns,
+			a.OrganisationID, engagementID, t.ID, t.Name, t.Version, a.UserID))
+		if db.IsNoRows(err) {
+			return errRunbookTransition("This runbook version is already applied to the engagement")
+		}
+		if err != nil {
+			return err
+		}
+		for _, st := range steps {
+			if _, err := q.Exec(ctx, `insert into engagement_runbook_steps
+(organisation_id, engagement_runbook_id, position, title, objective, procedure, expected_evidence, required)
+values ($1, $2, $3, $4, $5, $6, $7, $8)`, a.OrganisationID, runbook.ID, st.Position, st.Title, st.Objective,
+				st.Procedure, st.ExpectedEvidence, st.Required); err != nil {
+				return err
+			}
+		}
+		out = runbook
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "engagement_runbook.applied",
+			TargetType: "engagement_runbook", TargetID: runbook.ID,
+			Metadata: map[string]any{"engagementId": engagementID, "templateId": t.ID, "templateVersion": t.Version},
+		})
+	})
+	if err != nil {
+		return EngagementRunbook{}, err
+	}
+	if _, err := s.refreshHealth(ctx, a.OrganisationID, engagementID); err != nil {
+		return EngagementRunbook{}, err
+	}
+	return out, nil
+}
+
+// StepUpdate mirrors updateEngagementRunbookStep input. Notes nil means
+// "leave unchanged" (Drizzle skips undefined); FindingID/EvidenceID/TaskID
+// nil means null.
+type StepUpdate struct {
+	EngagementID, StepID, Status  string
+	Notes                         *string
+	FindingID, EvidenceID, TaskID *string
+}
+
+// UpdateEngagementRunbookStep mirrors updateEngagementRunbookStep.
+func (s *Service) UpdateEngagementRunbookStep(ctx context.Context, a Actor, in StepUpdate) (EngagementRunbookStep, error) {
+	var out EngagementRunbookStep
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		var current EngagementRunbookStep
+		var runbookID string
+		var runbookStarted *time.Time
+		row := q.QueryRow(ctx, `select s.id, s.organisation_id, s.engagement_runbook_id, s.position, s.title, s.objective,
+s.procedure, s.expected_evidence, s.required, s.status, s.notes, s.finding_id, s.evidence_id, s.task_id,
+s.completed_by, s.completed_at, s.updated_at, r.id, r.started_at
+from engagement_runbook_steps s join engagement_runbooks r on r.id = s.engagement_runbook_id
+where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 limit 1`, in.StepID, a.OrganisationID, in.EngagementID)
+		err := row.Scan(&current.ID, &current.OrganisationID, &current.EngagementRunbookID, &current.Position, &current.Title,
+			&current.Objective, &current.Procedure, &current.ExpectedEvidence, &current.Required, &current.Status,
+			&current.Notes, &current.FindingID, &current.EvidenceID, &current.TaskID, &current.CompletedBy,
+			&current.CompletedAt, &current.UpdatedAt, &runbookID, &runbookStarted)
+		if db.IsNoRows(err) {
+			return errRunbookScope("Runbook step is unavailable")
+		}
+		if err != nil {
+			return err
+		}
+		for _, link := range []struct {
+			table   string
+			id      *string
+			deleted bool
+		}{{"findings", in.FindingID, true}, {"evidence", in.EvidenceID, true}, {"tasks", in.TaskID, false}} {
+			if err := s.validateLink(ctx, q, link.table, link.id, link.deleted, a.OrganisationID, in.EngagementID); err != nil {
+				return err
+			}
+		}
+		completed := in.Status == "completed" || in.Status == "not_applicable"
+		now := time.Now()
+		var completedBy *string
+		var completedAt *time.Time
+		if completed {
+			completedBy, completedAt = &a.UserID, &now
+		}
+		var args db.Args
+		sets := []string{"status = " + args.Add(in.Status)}
+		if in.Notes != nil {
+			sets = append(sets, "notes = "+args.Add(*in.Notes))
+		}
+		sets = append(sets,
+			"finding_id = "+args.Add(in.FindingID),
+			"evidence_id = "+args.Add(in.EvidenceID),
+			"task_id = "+args.Add(in.TaskID),
+			"completed_by = "+args.Add(completedBy),
+			"completed_at = "+args.Add(completedAt),
+			"updated_at = "+args.Add(now))
+		updated, err := scanRunbookStep(q.QueryRow(ctx, `update engagement_runbook_steps set `+joinComma(sets)+
+			` where id = `+args.Add(current.ID)+` returning `+runbookStepColumns, args.Values()...))
+		if err != nil {
+			return err
+		}
+		rows, err := q.Query(ctx, `select status, required from engagement_runbook_steps where engagement_runbook_id = $1`, runbookID)
+		if err != nil {
+			return err
+		}
+		type st struct {
+			status   string
+			required bool
+		}
+		var all []st
+		for rows.Next() {
+			var x st
+			if err := rows.Scan(&x.status, &x.required); err != nil {
+				rows.Close()
+				return err
+			}
+			all = append(all, x)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		var required []st
+		for _, x := range all {
+			if x.required {
+				required = append(required, x)
+			}
+		}
+		completionSet := all
+		if len(required) > 0 {
+			completionSet = required
+		}
+		allComplete, blocked, started := true, false, false
+		for _, x := range completionSet {
+			if x.status != "completed" && x.status != "not_applicable" {
+				allComplete = false
+			}
+		}
+		for _, x := range all {
+			if x.status == "blocked" {
+				blocked = true
+			}
+			if x.status != "not_started" {
+				started = true
+			}
+		}
+		status := "not_started"
+		switch {
+		case allComplete:
+			status = "complete"
+		case blocked:
+			status = "blocked"
+		case started:
+			status = "in_progress"
+		}
+		startedAt := runbookStarted
+		if started && startedAt == nil {
+			startedAt = &now
+		}
+		var runbookCompleted *time.Time
+		if status == "complete" {
+			runbookCompleted = &now
+		}
+		if _, err := q.Exec(ctx, `update engagement_runbooks set status = $1, started_at = $2, completed_at = $3 where id = $4`,
+			status, startedAt, runbookCompleted, runbookID); err != nil {
+			return err
+		}
+		out = updated
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "engagement_runbook_step.updated",
+			TargetType: "engagement_runbook_step", TargetID: current.ID,
+			PreviousValues: map[string]any{"status": current.Status},
+			NewValues:      map[string]any{"status": in.Status},
+			Metadata: map[string]any{
+				"engagementId": in.EngagementID, "engagementRunbookId": runbookID,
+				"linkedFinding": deref(in.FindingID) != "", "linkedEvidence": deref(in.EvidenceID) != "",
+				"linkedTask": deref(in.TaskID) != "",
+			},
+		})
+	})
+	if err != nil {
+		return EngagementRunbookStep{}, err
+	}
+	if _, err := s.refreshHealth(ctx, a.OrganisationID, in.EngagementID); err != nil {
+		return EngagementRunbookStep{}, err
+	}
+	return out, nil
+}
+
+func joinComma(parts []string) string {
+	out := ""
+	for i, p := range parts {
+		if i > 0 {
+			out += ", "
+		}
+		out += p
+	}
+	return out
+}
+
+func (s *Service) validateLink(ctx context.Context, q db.Querier, table string, id *string, deleted bool, organisationID, engagementID string) error {
+	if id == nil || *id == "" {
+		return nil
+	}
+	if !slices.Contains([]string{"findings", "evidence", "tasks"}, table) {
+		panic("validateLink: unexpected table " + table)
+	}
+	extra := ""
+	if deleted {
+		extra = " and deleted_at is null"
+	}
+	var found string
+	err := q.QueryRow(ctx, `select id from `+table+` where id = $1 and organisation_id = $2 and engagement_id = $3`+extra+` limit 1`,
+		*id, organisationID, engagementID).Scan(&found)
+	if db.IsNoRows(err) {
+		return errRunbookScope("Linked record is unavailable")
+	}
+	return err
+}
+
+// ListEngagementRunbooks mirrors listEngagementRunbooks.
+func (s *Service) ListEngagementRunbooks(ctx context.Context, organisationID, engagementID string) ([]EngagementRunbook, error) {
+	q := s.d.DB.Q(ctx)
+	rows, err := q.Query(ctx, `select `+runbookColumns+` from engagement_runbooks
+where organisation_id = $1 and engagement_id = $2 order by created_at desc`, organisationID, engagementID)
+	runbooks, err := collect(rows, err, scanRunbook)
+	if err != nil || len(runbooks) == 0 {
+		return runbooks, err
+	}
+	ids := make([]string, len(runbooks))
+	for i, r := range runbooks {
+		ids[i] = r.ID
+	}
+	rows, err = q.Query(ctx, `select `+runbookStepColumns+` from engagement_runbook_steps
+where organisation_id = $1 and engagement_runbook_id = any($2::uuid[]) order by position asc`, organisationID, ids)
+	steps, err := collect(rows, err, scanRunbookStep)
+	if err != nil {
+		return nil, err
+	}
+	for i := range runbooks {
+		runbooks[i].Steps = []EngagementRunbookStep{}
+		for _, st := range steps {
+			if st.EngagementRunbookID == runbooks[i].ID {
+				runbooks[i].Steps = append(runbooks[i].Steps, st)
+			}
+		}
+	}
+	return runbooks, nil
+}
+
+// LinkOption is one getRunbookLinkOptions entry.
+type LinkOption struct {
+	ID    string  `json:"id"`
+	Label string  `json:"label"`
+	Title *string `json:"title,omitempty"`
+}
+
+// LinkOptions mirrors getRunbookLinkOptions.
+type LinkOptions struct {
+	Findings []LinkOption `json:"findings"`
+	Evidence []LinkOption `json:"evidence"`
+	Tasks    []LinkOption `json:"tasks"`
+}
+
+// GetRunbookLinkOptions mirrors getRunbookLinkOptions.
+func (s *Service) GetRunbookLinkOptions(ctx context.Context, organisationID, engagementID string) (LinkOptions, error) {
+	q := s.d.DB.Q(ctx)
+	scanOpt := func(withTitle bool) func(pgx.Row) (LinkOption, error) {
+		return func(row pgx.Row) (LinkOption, error) {
+			var o LinkOption
+			if withTitle {
+				var title string
+				err := row.Scan(&o.ID, &o.Label, &title)
+				o.Title = &title
+				return o, err
+			}
+			err := row.Scan(&o.ID, &o.Label)
+			return o, err
+		}
+	}
+	var out LinkOptions
+	var err error
+	rows, qerr := q.Query(ctx, `select id, identifier, title from findings where organisation_id = $1 and engagement_id = $2
+and deleted_at is null order by identifier asc`, organisationID, engagementID)
+	if out.Findings, err = collect(rows, qerr, scanOpt(true)); err != nil {
+		return out, err
+	}
+	rows, qerr = q.Query(ctx, `select id, original_filename from evidence where organisation_id = $1 and engagement_id = $2
+and deleted_at is null order by original_filename asc`, organisationID, engagementID)
+	if out.Evidence, err = collect(rows, qerr, scanOpt(false)); err != nil {
+		return out, err
+	}
+	rows, qerr = q.Query(ctx, `select id, title from tasks where organisation_id = $1 and engagement_id = $2 order by title asc`,
+		organisationID, engagementID)
+	out.Tasks, err = collect(rows, qerr, scanOpt(false))
+	return out, err
+}

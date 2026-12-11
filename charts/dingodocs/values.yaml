@@ -34,7 +34,6 @@ securityContext:
 
 env:
   NODE_ENV: production
-  NEXT_TELEMETRY_DISABLED: "1"
   APP_URL: https://dingodocs.example.com
   BETTER_AUTH_URL: https://dingodocs.example.com
   TRUSTED_ORIGINS: https://dingodocs.example.com
@@ -46,10 +45,6 @@ env:
   STORAGE_PROVIDER: s3
   PORT: "3000"
   S3_FORCE_PATH_STYLE: "false"
-  # The containers run with a read-only root filesystem, so npm must keep its
-  # cache and logs under the writable /tmp mount instead of the home directory.
-  NPM_CONFIG_CACHE: "/tmp/.npm"
-  NPM_CONFIG_UPDATE_NOTIFIER: "false"
 
 secretEnv:
   DATABASE_URL: ""

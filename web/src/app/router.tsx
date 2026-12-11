@@ -1,0 +1,126 @@
+// OWNED BY FOUNDATION. Builds the browser router from the domain route
+// table. Domains add pages in web/src/routes/<domain>.tsx only.
+import { useEffect } from "react";
+import {
+  createBrowserRouter,
+  isRouteErrorResponse,
+  Outlet,
+  useLocation,
+  useRouteError,
+  type RouteObject,
+} from "react-router";
+import { Button } from "@/components/ui/button";
+import { AuthLayout } from "@/domains/authcore/auth-layout";
+import { allRoutes } from "@/routes";
+import type { DomainRoute, RouteGroup } from "@/routes/types";
+import { GroupGuard } from "./guards";
+
+/** Port of src/components/radix-pointer-events-reset.tsx (see CLAUDE.md). */
+function RadixPointerEventsReset() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (document.body.style.pointerEvents === "none")
+      document.body.style.pointerEvents = "";
+  }, [pathname]);
+  return null;
+}
+
+function Root() {
+  return (
+    <>
+      <RadixPointerEventsReset />
+      <Outlet />
+    </>
+  );
+}
+
+/** Port of src/app/not-found.tsx (same visible text). */
+export function NotFound() {
+  useEffect(() => {
+    document.title = "DingoDocs";
+  }, []);
+  return (
+    <main className="grid min-h-[100dvh] place-items-center bg-background px-5">
+      <div className="w-full max-w-lg rounded-xl border bg-paper p-6 text-center">
+        <p className="font-mono text-xs font-semibold uppercase tracking-[0.12em] text-[var(--harbour-700)]">
+          404 · Not found
+        </p>
+        <h1 className="mt-2 text-lg font-semibold tracking-[-0.01em]">
+          Page not found
+        </h1>
+        <p className="mt-2 text-sm text-slate-600">
+          The page or record you requested does not exist or is not accessible
+          in your active organisation.
+        </p>
+        <div className="mt-5 flex justify-center gap-2">
+          <Button asChild>
+            <a href="/dashboard">Go to dashboard</a>
+          </Button>
+          <Button asChild variant="secondary">
+            <a href="/">Home</a>
+          </Button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+/** Port of src/components/route-error.tsx (never renders error.message). */
+function RouteError() {
+  const error = useRouteError();
+  if (isRouteErrorResponse(error) && error.status === 404) return <NotFound />;
+  const inPortal = window.location.pathname.startsWith("/portal");
+  return (
+    <div
+      role="alert"
+      className="mx-auto my-12 max-w-lg rounded-xl border bg-paper p-6 text-center"
+    >
+      <h2 className="text-lg font-semibold tracking-[-0.01em]">
+        Something went wrong
+      </h2>
+      <p className="mt-2 text-sm text-slate-600">
+        This page could not be loaded. Try again, and contact your administrator
+        if the problem continues.
+      </p>
+      <div className="mt-5 flex justify-center gap-2">
+        <Button type="button" onClick={() => window.location.reload()}>
+          Try again
+        </Button>
+        <Button asChild variant="secondary">
+          <a href={inPortal ? "/portal" : "/dashboard"}>
+            {inPortal ? "Back to portal" : "Back to dashboard"}
+          </a>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function toRouteObject(route: DomainRoute): RouteObject {
+  return { path: route.path, lazy: route.lazy };
+}
+
+function group(name: RouteGroup) {
+  return allRoutes.filter((route) => route.group === name).map(toRouteObject);
+}
+
+export function buildRoutes(): RouteObject[] {
+  return [
+    {
+      element: <Root />,
+      errorElement: <RouteError />,
+      children: [
+        ...group("public"),
+        { element: <AuthLayout />, children: group("auth") },
+        { element: <GroupGuard group="app" />, children: group("app") },
+        { element: <GroupGuard group="portal" />, children: group("portal") },
+        { element: <GroupGuard group="bare" />, children: group("bare") },
+        { path: "*", element: <NotFound /> },
+      ],
+    },
+  ];
+}
+
+export function createAppRouter() {
+  return createBrowserRouter(buildRoutes());
+}

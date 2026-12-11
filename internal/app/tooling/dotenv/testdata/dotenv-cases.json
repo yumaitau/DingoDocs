@@ -1,0 +1,116 @@
+[
+  {
+    "input": "A=1\nB=two\n",
+    "parsed": {
+      "A": "1",
+      "B": "two"
+    }
+  },
+  {
+    "input": "export C=3\n  D = spaced value  \nE=",
+    "parsed": {
+      "C": "3",
+      "D": "spaced value",
+      "E": ""
+    }
+  },
+  {
+    "input": "# comment\nF=x # trailing comment\nG=x#nospace\n",
+    "parsed": {
+      "F": "x",
+      "G": "x"
+    }
+  },
+  {
+    "input": "H='single # not comment'\nI=\"double\\nnewline\\rcr\"\nJ=`back tick`\n",
+    "parsed": {
+      "H": "single # not comment",
+      "I": "double\nnewline\rcr",
+      "J": "back tick"
+    }
+  },
+  {
+    "input": "K=\"multi\nline\"\nL='keep \\n literal'\n",
+    "parsed": {
+      "K": "multi\nline",
+      "L": "keep \\n literal"
+    }
+  },
+  {
+    "input": "M=a\r\nN=b\rO=c\n",
+    "parsed": {
+      "M": "a",
+      "N": "b",
+      "O": "c"
+    }
+  },
+  {
+    "input": "P: colon value\nQ:nocolonspace\n",
+    "parsed": {
+      "P": "colon value"
+    }
+  },
+  {
+    "input": "dotted.key=1\ndash-key=2\nunder_score=3\n",
+    "parsed": {
+      "dotted.key": "1",
+      "dash-key": "2",
+      "under_score": "3"
+    }
+  },
+  {
+    "input": "R=\"unterminated\nS=after\n",
+    "parsed": {
+      "R": "\"unterminated",
+      "S": "after"
+    }
+  },
+  {
+    "input": "T=\"escaped \\\" quote\"\nU='it''s'\n",
+    "parsed": {
+      "T": "escaped \\\" quote",
+      "U": "it''s"
+    }
+  },
+  {
+    "input": "V=first\nV=second\n",
+    "parsed": {
+      "V": "second"
+    }
+  },
+  {
+    "input": "W= \"  padded  \" \nX=  'q'  # c\n",
+    "parsed": {
+      "W": "  padded  ",
+      "X": "q"
+    }
+  },
+  {
+    "input": "Y=\"a\"b\nZ=a\"b\"\n",
+    "parsed": {
+      "Y": "\"a\"b",
+      "Z": "a\"b\""
+    }
+  },
+  {
+    "input": "export\nexport AA=1\nBB==eq\n",
+    "parsed": {
+      "AA": "1",
+      "BB": "=eq"
+    }
+  },
+  {
+    "input": "DATABASE_URL=postgres://u:p@127.0.0.1:5432/db?sslmode=disable\n",
+    "parsed": {
+      "DATABASE_URL": "postgres://u:p@127.0.0.1:5432/db?sslmode=disable"
+    }
+  },
+  {
+    "input": "CC=\"\"\nDD=''\nEE=#hash\n",
+    "parsed": {
+      "CC": "",
+      "DD": "",
+      "EE": ""
+    }
+  }
+]

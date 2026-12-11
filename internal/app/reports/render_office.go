@@ -1,0 +1,567 @@
+package reports
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"hash/crc32"
+	"image"
+	_ "image/jpeg" // register decoders for screenshot dimensions
+	_ "image/png"
+	"math"
+	"strings"
+)
+
+// ---- stored zip (src/lib/reports/office-zip.ts) --------------------------
+
+type zipEntry struct {
+	path string
+	data []byte
+}
+
+// createStoredZip mirrors createStoredZip: method 0 (no compression), zero
+// timestamps, so text parts stay greppable in the package bytes.
+func createStoredZip(entries []zipEntry) []byte {
+	var locals, centrals bytes.Buffer
+	offset := 0
+	le := binary.LittleEndian
+	u16 := func(b *bytes.Buffer, v int) { _ = binary.Write(b, le, uint16(v)) }
+	u32 := func(b *bytes.Buffer, v uint32) { _ = binary.Write(b, le, v) }
+	for _, e := range entries {
+		name := []byte(strings.ReplaceAll(e.path, `\`, "/"))
+		sum := crc32.ChecksumIEEE(e.data)
+		var local bytes.Buffer
+		u32(&local, 0x04034b50)
+		u16(&local, 20)
+		u16(&local, 0)
+		u16(&local, 0)
+		u16(&local, 0)
+		u16(&local, 0)
+		u32(&local, sum)
+		u32(&local, uint32(len(e.data)))
+		u32(&local, uint32(len(e.data)))
+		u16(&local, len(name))
+		u16(&local, 0)
+		local.Write(name)
+		local.Write(e.data)
+		u32(&centrals, 0x02014b50)
+		u16(&centrals, 20)
+		u16(&centrals, 20)
+		u16(&centrals, 0)
+		u16(&centrals, 0)
+		u16(&centrals, 0)
+		u16(&centrals, 0)
+		u32(&centrals, sum)
+		u32(&centrals, uint32(len(e.data)))
+		u32(&centrals, uint32(len(e.data)))
+		u16(&centrals, len(name))
+		u16(&centrals, 0)
+		u16(&centrals, 0)
+		u16(&centrals, 0)
+		u16(&centrals, 0)
+		u32(&centrals, 0)
+		u32(&centrals, uint32(offset))
+		centrals.Write(name)
+		offset += local.Len()
+		locals.Write(local.Bytes())
+	}
+	var end bytes.Buffer
+	u32(&end, 0x06054b50)
+	u16(&end, 0)
+	u16(&end, 0)
+	u16(&end, len(entries))
+	u16(&end, len(entries))
+	u32(&end, uint32(centrals.Len()))
+	u32(&end, uint32(offset))
+	u16(&end, 0)
+	out := append(locals.Bytes(), centrals.Bytes()...)
+	return append(out, end.Bytes()...)
+}
+
+func escapeXML(v string) string {
+	v = stripInvalidXML(v)
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(v)
+}
+
+// stripInvalidXML drops control characters XML 1.0 forbids (TS emitted them
+// raw, producing unreadable packages; dropping them is strictly safer).
+func stripInvalidXML(v string) string {
+	return strings.Map(func(r rune) rune {
+		if r == 0x9 || r == 0xA || r == 0xD || (r >= 0x20 && r <= 0xD7FF) || (r >= 0xE000 && r <= 0xFFFD) || r >= 0x10000 {
+			return r
+		}
+		return -1
+	}, v)
+}
+
+const xmlHeader = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n"
+
+// ---- XLSX ----------------------------------------------------------------
+
+func xlsxColumn(index int) string {
+	label := ""
+	for v := index; v >= 0; v = v/26 - 1 {
+		label = string(rune('A'+v%26)) + label
+	}
+	return label
+}
+
+func renderXLSX(m *DocumentModel) []byte {
+	headers := []string{"Identifier", "Title", "Severity", "Status", "Executive summary", "Technical detail",
+		"Reproduction steps", "Proof of concept", "Business impact", "Technical impact", "Remediation",
+		"References", "Mappings", "Affected assets", "CWE", "OWASP", "Attack techniques", "CVE", "EPSS", "KEV",
+		"Compliance tags", "CVSS score", "CVSS vector"}
+	rows := [][]string{headers}
+	for _, f := range m.Findings {
+		fields := FindingFieldBlocks(f)
+		mapping := []string{}
+		for _, line := range strings.Split(fields[7].Text, "\n") {
+			if line != "" {
+				mapping = append(mapping, strings.ReplaceAll(line, " — ", " "))
+			}
+		}
+		kev := ""
+		if f.KEV != nil {
+			kev = map[bool]string{true: "Yes", false: "No"}[*f.KEV]
+		}
+		rows = append(rows, []string{
+			f.Identifier, f.Title, f.Severity, f.Status, deref(f.ExecutiveSummary), deref(f.TechnicalDetail),
+			deref(f.ReproductionSteps), deref(f.ProofOfConcept), deref(f.BusinessImpact), deref(f.TechnicalImpact),
+			deref(f.Remediation), strings.Join(f.References, "; "), strings.Join(mapping, "; "),
+			strings.Join(f.AffectedAssets, "; "), deref(f.CWE), deref(f.OWASP), strings.Join(f.AttackTechniques, "; "),
+			deref(f.CVE), deref(f.EPSSScore), kev, strings.Join(f.ComplianceTags, "; "), deref(f.CVSSScore), deref(f.CVSSVector),
+		})
+	}
+	var sheetRows strings.Builder
+	for r, row := range rows {
+		fmt.Fprintf(&sheetRows, `<row r="%d">`, r+1)
+		for c, cell := range row {
+			fmt.Fprintf(&sheetRows, `<c r="%s%d" t="inlineStr"><is><t>%s</t></is></c>`, xlsxColumn(c), r+1, escapeXML(cell))
+		}
+		sheetRows.WriteString("</row>")
+	}
+	sheet := xmlHeader + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` + sheetRows.String() + `</sheetData></worksheet>`
+	return createStoredZip([]zipEntry{
+		{"[Content_Types].xml", []byte(xmlHeader + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`)},
+		{"_rels/.rels", []byte(xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`)},
+		{"xl/workbook.xml", []byte(xmlHeader + `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets><sheet name="Findings" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`)},
+		{"xl/_rels/workbook.xml.rels", []byte(xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`)},
+		{"xl/worksheets/sheet1.xml", []byte(sheet)},
+	})
+}
+
+// ---- PPTX ----------------------------------------------------------------
+
+func pptxSlide(index int, title, body string) string {
+	var paras strings.Builder
+	for _, line := range strings.Split(body, "\n") {
+		if line == "" {
+			line = " "
+		}
+		paras.WriteString(`<a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>` + escapeXML(line) + `</a:t></a:r></a:p>`)
+	}
+	return xmlHeader + `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+<p:cSld><p:spTree>
+<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title ` + fmt.Sprint(index) + `"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+<p:spPr><a:xfrm><a:off x="457200" y="274320"/><a:ext cx="8229600" cy="914400"/></a:xfrm></p:spPr>
+<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="3200" b="1"/><a:t>` + escapeXML(title) + `</a:t></a:r></a:p></p:txBody></p:sp>
+<p:sp><p:nvSpPr><p:cNvPr id="3" name="Body ` + fmt.Sprint(index) + `"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+<p:spPr><a:xfrm><a:off x="457200" y="1371600"/><a:ext cx="8229600" cy="4572000"/></a:xfrm></p:spPr>
+<p:txBody><a:bodyPr/><a:lstStyle/>` + paras.String() + `</p:txBody></p:sp>
+</p:spTree></p:cSld></p:sld>`
+}
+
+func renderPPTX(m *DocumentModel) []byte {
+	slides := []string{pptxSlide(1, m.Title, m.ClientName+" · "+m.EngagementReference+"\n"+m.Classification)}
+	for i, c := range m.SeverityCounts {
+		var lines []string
+		for _, f := range m.Findings {
+			if f.Severity == c.Key {
+				lines = append(lines, f.Identifier+": "+f.Title)
+			}
+		}
+		list := strings.Join(lines, "\n")
+		if list == "" {
+			list = "None"
+		}
+		slides = append(slides, pptxSlide(i+2, c.Key+" findings", fmt.Sprintf("%d finding(s)\n\n%s", c.Value, list)))
+	}
+	var ids, rels, overrides strings.Builder
+	for i := range slides {
+		fmt.Fprintf(&ids, `<p:sldId id="%d" r:id="rId%d"/>`, 256+i, i+1)
+		fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide%d.xml"/>`, i+1, i+1)
+		fmt.Fprintf(&overrides, `<Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`, i+1)
+	}
+	entries := []zipEntry{
+		{"[Content_Types].xml", []byte(xmlHeader + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+` + overrides.String() + `
+</Types>`)},
+		{"_rels/.rels", []byte(xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+</Relationships>`)},
+		{"ppt/presentation.xml", []byte(xmlHeader + `<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+<p:sldIdLst>` + ids.String() + `</p:sldIdLst>
+<p:sldSz cx="9144000" cy="6858000"/>
+</p:presentation>`)},
+		{"ppt/_rels/presentation.xml.rels", []byte(xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+` + rels.String() + `
+</Relationships>`)},
+	}
+	for i, s := range slides {
+		entries = append(entries, zipEntry{fmt.Sprintf("ppt/slides/slide%d.xml", i+1), []byte(s)})
+	}
+	return createStoredZip(entries)
+}
+
+// ---- screenshots -------------------------------------------------------
+
+type reportImage struct {
+	bytes         []byte
+	width, height int
+	kind          string // png | jpg
+}
+
+// loadReportImage mirrors reportImage(): safe data URI -> bytes + size.
+// The 16 MP input limit matches sharp's limitInputPixels.
+func loadReportImage(value any) (*reportImage, error) {
+	uri := SafeReportImage(value)
+	if uri == "" {
+		return nil, nil
+	}
+	data := decodeDataURI(uri)
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width == 0 || cfg.Height == 0 {
+		return nil, fmt.Errorf("Screenshot dimensions could not be read")
+	}
+	if cfg.Width*cfg.Height > 16_000_000 {
+		return nil, fmt.Errorf("Input image exceeds pixel limit")
+	}
+	kind := "png"
+	if format == "jpeg" {
+		kind = "jpg"
+	}
+	return &reportImage{bytes: data, width: cfg.Width, height: cfg.Height, kind: kind}, nil
+}
+
+// ---- DOCX (WordprocessingML written directly) ----------------------------
+
+var docxPageSizes = map[string][2]int{"LETTER": {12240, 15840}, "A4": {11906, 16838}}
+
+type docxWriter struct {
+	body    strings.Builder
+	media   []zipEntry
+	rels    []string
+	nextRel int
+	drawing int
+}
+
+func run(text string, props string) string {
+	text = stripInvalidXML(text)
+	return `<w:r>` + rPr(props) + `<w:t xml:space="preserve">` + escapeXML(text) + `</w:t></w:r>`
+}
+
+func rPr(props string) string {
+	if props == "" {
+		return ""
+	}
+	return "<w:rPr>" + props + "</w:rPr>"
+}
+
+func fontProps(font string) string {
+	f := escapeXML(font)
+	return `<w:rFonts w:ascii="` + f + `" w:hAnsi="` + f + `" w:cs="` + f + `"/>`
+}
+
+func (w *docxWriter) para(pPr string, runs ...string) {
+	w.body.WriteString("<w:p>")
+	if pPr != "" {
+		w.body.WriteString("<w:pPr>" + pPr + "</w:pPr>")
+	}
+	for _, r := range runs {
+		w.body.WriteString(r)
+	}
+	w.body.WriteString("</w:p>")
+}
+
+// textPara mirrors new Paragraph({ text }): docx splits on nothing, Word
+// renders "\n" as a space, so map newlines to <w:br/> for readability.
+func (w *docxWriter) textPara(pPr, text string) {
+	lines := strings.Split(text, "\n")
+	var runs []string
+	for i, line := range lines {
+		if i > 0 {
+			runs = append(runs, `<w:r><w:br/></w:r>`)
+		}
+		runs = append(runs, run(line, ""))
+	}
+	w.para(pPr, runs...)
+}
+
+func (w *docxWriter) heading(level int, text string, pageBreak bool) {
+	p := fmt.Sprintf(`<w:pStyle w:val="Heading%d"/>`, level)
+	if pageBreak {
+		p += `<w:pageBreakBefore/>`
+	}
+	w.para(p, run(text, ""))
+}
+
+func (w *docxWriter) pageBreak() { w.para("", `<w:r><w:br w:type="page"/></w:r>`) }
+
+func columnWidths(count int) []int {
+	base := 9360 / count
+	out := make([]int, count)
+	for i := range out {
+		out[i] = base
+	}
+	out[count-1] = 9360 - base*(count-1)
+	return out
+}
+
+func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
+	widths := columnWidths(len(headers))
+	var b strings.Builder
+	b.WriteString(`<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblInd w:w="120" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>`)
+	for _, wd := range widths {
+		fmt.Fprintf(&b, `<w:gridCol w:w="%d"/>`, wd)
+	}
+	b.WriteString(`</w:tblGrid>`)
+	margins := `<w:tcMar><w:top w:w="100" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar>`
+	b.WriteString(`<w:tr><w:trPr><w:tblHeader/></w:trPr>`)
+	for i, h := range headers {
+		fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/>%s</w:tcPr><w:p>%s</w:p></w:tc>`,
+			widths[i], margins, run(h, `<w:b/><w:color w:val="`+primary+`"/>`))
+	}
+	b.WriteString(`</w:tr>`)
+	for _, row := range rows {
+		b.WriteString(`<w:tr>`)
+		for i := range headers {
+			cell := ""
+			if i < len(row) {
+				cell = row[i]
+			}
+			fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>%s</w:tcPr><w:p>%s</w:p></w:tc>`, widths[i], margins, run(cell, ""))
+		}
+		b.WriteString(`</w:tr>`)
+	}
+	b.WriteString(`</w:tbl>`)
+	w.body.WriteString(b.String())
+}
+
+func (w *docxWriter) severityBars(c Counts, primary string) {
+	max := 1
+	for _, e := range c {
+		if e.Value > max {
+			max = e.Value
+		}
+	}
+	var b strings.Builder
+	b.WriteString(`<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="2340"/><w:gridCol w:w="7020"/></w:tblGrid>`)
+	for _, e := range c {
+		bars := int(math.Max(1, math.Round(float64(e.Value)/float64(max)*20)))
+		fmt.Fprintf(&b, `<w:tr><w:tc><w:tcPr><w:tcW w:w="2340" w:type="dxa"/></w:tcPr><w:p>%s</w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="7020" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/></w:tcPr><w:p>%s</w:p></w:tc></w:tr>`,
+			run(fmt.Sprintf("%s: %d", e.Key, e.Value), `<w:b/><w:color w:val="`+primary+`"/>`),
+			run(strings.Repeat("█", bars), `<w:color w:val="`+primary+`"/>`))
+	}
+	b.WriteString(`</w:tbl>`)
+	w.body.WriteString(b.String())
+}
+
+func (w *docxWriter) image(img *reportImage, title, description, name string) {
+	scale := math.Min(math.Min(600/float64(img.width), 550/float64(img.height)), 1)
+	// docx ImageRun transformation is in pixels; 1 px = 9525 EMU.
+	cx := int(math.Round(float64(img.width)*scale)) * 9525
+	cy := int(math.Round(float64(img.height)*scale)) * 9525
+	w.nextRel++
+	w.drawing++
+	rid := fmt.Sprintf("rIdImg%d", w.nextRel)
+	file := fmt.Sprintf("image%d.%s", w.drawing, img.kind)
+	w.media = append(w.media, zipEntry{"word/media/" + file, img.bytes})
+	w.rels = append(w.rels, `<Relationship Id="`+rid+`" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/`+file+`"/>`)
+	drawing := fmt.Sprintf(`<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="%d" cy="%d"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="%d" name="%s" descr="%s" title="%s"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="%s"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="%s"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`,
+		cx, cy, w.drawing, escapeXML(name), escapeXML(description), escapeXML(title), escapeXML(file), rid, cx, cy)
+	w.para("", drawing)
+}
+
+// RenderDOCX mirrors renderReportDocx (docx@9 output structure: cover runs,
+// Heading1/Heading2 styles, fixed-width shaded tables, severity bars, inline
+// screenshots, header/footer with PAGE field, signatures page).
+func RenderDOCX(m *DocumentModel) ([]byte, error) {
+	primary := safeHex(m.Theme.PrimaryColour, "174B6B")
+	const muted = "53616D"
+	w := &docxWriter{}
+	for _, s := range m.Sections {
+		d, content := s.Definition, s.Content
+		if d.Type == "page_break" {
+			w.pageBreak()
+			continue
+		}
+		if d.Type == "cover" {
+			w.para(`<w:spacing w:before="2640" w:after="360"/>`, run(strings.ToUpper(m.OrganisationName),
+				`<w:b/><w:color w:val="`+safeHex(m.Theme.AccentColour, "D59B2D")+`"/><w:sz w:val="22"/>`+fontProps(m.Theme.HeadingFont)))
+			if deref(m.Tagline) != "" {
+				w.para(`<w:spacing w:after="200"/>`, run(*m.Tagline, `<w:color w:val="`+muted+`"/><w:sz w:val="22"/>`+fontProps(m.Theme.BodyFont)))
+			}
+			w.para(`<w:spacing w:after="240"/>`, run(m.Title, `<w:b/><w:color w:val="`+primary+`"/><w:sz w:val="58"/>`+fontProps(m.Theme.HeadingFont)))
+			w.para(`<w:spacing w:after="2200"/>`, run(m.ClientName+" | "+m.EngagementReference, `<w:color w:val="`+muted+`"/><w:sz w:val="28"/>`+fontProps(m.Theme.BodyFont)))
+			if m.Exam != nil {
+				var parts []string
+				for _, p := range []string{m.Exam.CandidateName, m.Exam.CandidateEmail, m.Exam.OSID} {
+					if p != "" {
+						parts = append(parts, p)
+					}
+				}
+				w.textPara("", strings.Join(parts, " | "))
+			}
+			w.para(`<w:jc w:val="center"/>`, run(strings.ToUpper(m.Classification), `<w:b/><w:sz w:val="20"/>`))
+			w.pageBreak()
+			continue
+		}
+		w.heading(1, sectionTitle(d), pageBreakBefore(d))
+		switch d.Type {
+		case "code":
+			for _, line := range strings.Split(deref(content), "\n") {
+				if line == "" {
+					line = " "
+				}
+				w.para(`<w:spacing w:after="0" w:line="240"/>`, run(line, fontProps("Courier New")+`<w:sz w:val="18"/>`))
+			}
+		case "image":
+			img, err := loadReportImage(d.Options["imageDataUri"])
+			if err != nil {
+				return nil, err
+			}
+			if img != nil {
+				w.image(img, or(d.Title, "Screenshot"), or(content, "Report evidence"), d.ID)
+			}
+			if deref(content) != "" {
+				w.textPara("", *content)
+			}
+		default:
+			if deref(content) != "" {
+				w.textPara("", *content)
+			}
+		}
+		docxDataSection(w, m, d.Type, primary)
+	}
+	if len(m.Signatures) > 0 {
+		w.heading(1, "Approvals and signatures", true)
+		for _, s := range m.Signatures {
+			w.para(`<w:pBdr><w:top w:val="single" w:sz="4" w:space="1" w:color="475569"/></w:pBdr><w:spacing w:before="800" w:after="80"/>`,
+				run(s.Label+" - "+s.Role, `<w:sz w:val="20"/>`))
+			w.para(`<w:spacing w:after="240"/>`)
+		}
+	}
+	size := docxPageSizes["LETTER"]
+	if deref(m.Theme.PageSize) == "A4" {
+		size = docxPageSizes["A4"]
+	}
+	sect := fmt.Sprintf(`<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader1"/><w:footerReference w:type="default" r:id="rIdFooter1"/><w:pgSz w:w="%d" w:h="%d" w:orient="portrait"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/><w:pgNumType/><w:docGrid w:linePitch="360"/></w:sectPr>`, size[0], size[1])
+	document := xmlHeader + `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>` + w.body.String() + sect + `</w:body></w:document>`
+
+	headerText := or(m.Theme.HeaderLeft, m.OrganisationName) + "    " + or(m.Theme.HeaderRight, m.Classification)
+	header := xmlHeader + `<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="D7DBE2"/></w:pBdr></w:pPr>` + run(headerText, `<w:color w:val="`+muted+`"/><w:sz w:val="16"/>`) + `</w:p>`
+	if deref(m.Theme.Watermark) != "" {
+		header += `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>` + run(*m.Theme.Watermark, `<w:b/><w:color w:val="D9E0E5"/><w:sz w:val="36"/>`) + `</w:p>`
+	}
+	header += `</w:hdr>`
+	footerRuns := run(or(m.Theme.FooterLeft, m.EngagementReference), `<w:color w:val="`+muted+`"/><w:sz w:val="16"/>`)
+	if m.Theme.ShowPageNumbers {
+		mp := `<w:rPr><w:color w:val="` + muted + `"/><w:sz w:val="16"/></w:rPr>`
+		footerRuns += run("    Page ", `<w:color w:val="`+muted+`"/><w:sz w:val="16"/>`) +
+			`<w:r>` + mp + `<w:fldChar w:fldCharType="begin"/></w:r><w:r>` + mp + `<w:instrText xml:space="preserve">PAGE</w:instrText></w:r><w:r>` + mp + `<w:fldChar w:fldCharType="separate"/></w:r><w:r>` + mp + `<w:t>1</w:t></w:r><w:r>` + mp + `<w:fldChar w:fldCharType="end"/></w:r>`
+	}
+	footer := xmlHeader + `<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:pPr><w:jc w:val="right"/></w:pPr>` + footerRuns + `</w:p></w:ftr>`
+
+	headingStyle := func(id string, level, size, before, after int) string {
+		return fmt.Sprintf(`<w:style w:type="paragraph" w:styleId="%s"><w:name w:val="heading %d"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="%d" w:after="%d"/><w:outlineLvl w:val="%d"/></w:pPr><w:rPr>%s<w:b/><w:color w:val="%s"/><w:sz w:val="%d"/></w:rPr></w:style>`,
+			id, level, before, after, level-1, fontProps(m.Theme.HeadingFont), primary, size)
+	}
+	styles := xmlHeader + `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr>` + fontProps(m.Theme.BodyFont) +
+		fmt.Sprintf(`<w:color w:val="17202A"/><w:sz w:val="%d"/><w:szCs w:val="%d"/>`, int(m.Theme.BodySize*2), int(m.Theme.BodySize*2)) +
+		`</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264"/></w:pPr></w:pPrDefault></w:docDefaults>` +
+		`<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>` +
+		headingStyle("Heading1", 1, 32, 320, 160) + headingStyle("Heading2", 2, 26, 240, 120) +
+		`<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style></w:styles>`
+
+	docRels := xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdHeader1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rIdFooter1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>` + strings.Join(w.rels, "") + `</Relationships>`
+	core := xmlHeader + `<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>` + escapeXML(m.Title) + `</dc:title><dc:description>` + escapeXML(m.EngagementName) + `</dc:description><dc:creator>` + escapeXML(m.OrganisationName) + `</dc:creator></cp:coreProperties>`
+	contentTypes := xmlHeader + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`
+	rootRels := xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`
+	entries := []zipEntry{
+		{"[Content_Types].xml", []byte(contentTypes)},
+		{"_rels/.rels", []byte(rootRels)},
+		{"docProps/core.xml", []byte(core)},
+		{"word/document.xml", []byte(document)},
+		{"word/styles.xml", []byte(styles)},
+		{"word/header1.xml", []byte(header)},
+		{"word/footer1.xml", []byte(footer)},
+		{"word/_rels/document.xml.rels", []byte(docRels)},
+	}
+	entries = append(entries, w.media...)
+	return createStoredZip(entries), nil
+}
+
+func docxDataSection(w *docxWriter, m *DocumentModel, t, primary string) {
+	switch t {
+	case "findings":
+		for _, f := range m.Findings {
+			w.heading(2, f.Identifier+": "+f.Title, false)
+			cvss := ""
+			if deref(f.CVSSScore) != "" {
+				cvss = " | CVSS " + *f.CVSSScore
+			}
+			vector := ""
+			if deref(f.CVSSVector) != "" {
+				vector = " " + *f.CVSSVector
+			}
+			w.para("", run(strings.ToUpper(f.Severity), `<w:b/><w:color w:val="`+primary+`"/>`), run(cvss, ""), run(vector, ""))
+			w.textPara("", deref(f.ExecutiveSummary))
+			for _, fb := range FindingFieldBlocks(f) {
+				w.para("", run(fb.Label, `<w:b/>`))
+				w.textPara("", fb.Text)
+			}
+		}
+		return
+	case "scope":
+		w.table([]string{"Name", "Value", "Status"}, scopeRows(m), primary)
+		return
+	case "assets":
+		w.table([]string{"Asset", "Type", "Identifier", "Criticality"}, assetRows(m, true), primary)
+		return
+	case "evidence":
+		w.table([]string{"File", "Type", "Classification", "SHA-256"}, evidenceRows(m, true), primary)
+		return
+	case "chart", "risk_matrix":
+		w.severityBars(m.SeverityCounts, primary)
+		w.table([]string{"Severity", "Findings"}, SeverityChartRows(m.SeverityCounts), primary)
+		if t == "risk_matrix" && m.RiskMatrix != nil {
+			h, r := RiskMatrixTable(m.RiskMatrix)
+			w.table(h, r, primary)
+		}
+		return
+	}
+	if extra := structuredSection(m, t); extra != nil {
+		if extra.kind == "table" {
+			w.table(extra.headers, extra.rows, primary)
+		} else {
+			for _, item := range extra.items {
+				w.textPara("", item)
+			}
+		}
+	}
+}

@@ -1,0 +1,66 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { action, ApiError, formObject } from "@/lib/api";
+
+/**
+ * Form submit -> POST /api/app/portal/... (server-action replacement).
+ * `extra` carries the bound action arguments. On success the listed query
+ * keys are invalidated (revalidatePath) and the form is reset, like a React
+ * 19 form action.
+ */
+export function usePortalAction(invalidate: readonly unknown[][]) {
+  const client = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  function run(
+    send: (form: HTMLFormElement) => Promise<{ data?: unknown }>,
+    onData?: (data: unknown) => void,
+  ) {
+    return async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      setPending(true);
+      setError(null);
+      try {
+        const result = await send(form);
+        onData?.(result.data);
+        form.reset();
+        await Promise.all(
+          invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
+        );
+      } catch (caught) {
+        setError(
+          caught instanceof ApiError
+            ? caught.message
+            : "The action could not be completed",
+        );
+      } finally {
+        setPending(false);
+      }
+    };
+  }
+
+  /** JSON body: formObject(form) plus the bound arguments. */
+  function submit(
+    path: string,
+    extra: Record<string, string> = {},
+    onData?: (data: unknown) => void,
+  ) {
+    return run(
+      (form) => action(path, { ...formObject(form), ...extra }),
+      onData,
+    );
+  }
+
+  /** multipart/form-data body (file uploads) plus the bound arguments. */
+  function submitMultipart(path: string, extra: Record<string, string> = {}) {
+    return run((form) => {
+      const data = new FormData(form);
+      for (const [key, value] of Object.entries(extra)) data.set(key, value);
+      return action(path, data);
+    });
+  }
+
+  return { submit, submitMultipart, error, pending };
+}

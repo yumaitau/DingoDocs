@@ -1,0 +1,380 @@
+// Port of src/app/(app)/engagements/[id]/page.tsx and
+// src/features/engagements/engagement-actions-menu.tsx.
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import {
+  ArrowLeftRight,
+  CalendarDays,
+  ChevronDown,
+  CircleCheck,
+  Clock3,
+  FileText,
+  History,
+  ShieldCheck,
+  Target,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
+import { Link, useParams, useSearchParams } from "react-router";
+import { Button } from "@/components/ui/button";
+import { StatusPill } from "@/components/ui/status-pill";
+import { usePageTitle } from "@/lib/head";
+import { cn, formatDate } from "@/lib/utils";
+import type { Engagement } from "./types";
+import {
+  ActionForm,
+  field,
+  Loading,
+  LoadError,
+  PageHeader,
+  usePageData,
+} from "./ui";
+import { EngagementWorkspaceSection } from "./workspace-sections";
+
+const P = "/api/app/engagements";
+
+export const tabs = [
+  "Overview",
+  "Scope",
+  "Assets",
+  "Rules of Engagement",
+  "Team",
+  "Methodology",
+  "Findings",
+  "Evidence",
+  "Notes",
+  "Timeline",
+  "Tasks",
+  "Time Tracking",
+  "Reports",
+  "QA",
+  "Retesting",
+  "Client Portal",
+  "Audit History",
+];
+
+export function slug(value: string) {
+  return value.toLowerCase().replaceAll(" ", "-");
+}
+
+type EngagementPageData = {
+  engagement: Engagement;
+  clientName: string | null;
+  counts: {
+    findings: number;
+    evidence: number;
+    tasks: number;
+    members: number;
+  };
+  organisationId: string;
+  userId: string;
+  timeZone: string;
+  nextStatuses: string[];
+};
+
+export function EngagementPage() {
+  const { id = "" } = useParams();
+  const [params] = useSearchParams();
+  const view = params.get("view");
+  const data = usePageData<EngagementPageData>(`${P}/engagements/${id}`);
+  usePageTitle(null);
+  if (data.isPending) return <Loading />;
+  if (data.isError) return <LoadError error={data.error} />;
+  const {
+    engagement,
+    clientName,
+    counts,
+    organisationId,
+    userId,
+    timeZone,
+    nextStatuses,
+  } = data.data;
+  const active = tabs.find((tab) => slug(tab) === view) ?? "Overview";
+  return (
+    <>
+      <PageHeader
+        title={engagement.name}
+        description={`${clientName ?? "Client"} · ${engagement.reference} · ${engagement.type}`}
+        breadcrumbs={[
+          { label: "Engagements", href: "/engagements" },
+          { label: engagement.name },
+        ]}
+        actions={
+          <>
+            <StatusPill
+              tone={engagement.health === "at_risk" ? "warning" : "success"}
+            >
+              {engagement.health.replaceAll("_", " ")}
+            </StatusPill>
+            <EngagementActionsMenu engagementId={id} />
+          </>
+        }
+      />
+      <nav
+        aria-label="Engagement sections"
+        className="scrollbar-subtle overflow-x-auto border-b bg-paper px-4 sm:px-6 lg:px-8"
+      >
+        <div className="flex min-w-max gap-1">
+          {tabs.map((tab) => (
+            <Link
+              key={tab}
+              to={`/engagements/${id}?view=${slug(tab)}`}
+              aria-current={active === tab ? "page" : undefined}
+              className={cn(
+                "border-b-2 px-3 py-3 text-xs font-medium",
+                active === tab
+                  ? "border-[var(--harbour-600)] text-[var(--harbour-700)]"
+                  : "border-transparent text-slate-500 hover:text-slate-800",
+              )}
+            >
+              {tab}
+            </Link>
+          ))}
+        </div>
+      </nav>
+      <div className="px-4 py-6 sm:px-6 lg:px-8">
+        {active === "Overview" ? (
+          <>
+            <Overview
+              engagement={engagement}
+              client={clientName ?? "Unknown client"}
+              counts={counts}
+            />
+            <EngagementStatusPanel engagementId={id} options={nextStatuses} />
+          </>
+        ) : (
+          <EngagementWorkspaceSection
+            title={active}
+            engagementId={id}
+            organisationId={organisationId}
+            userId={userId}
+            timeZone={timeZone}
+          />
+        )}
+      </div>
+    </>
+  );
+}
+
+function Overview({
+  engagement,
+  client,
+  counts,
+}: {
+  engagement: Engagement;
+  client: string;
+  counts: EngagementPageData["counts"];
+}) {
+  const summary: Array<[string, number, LucideIcon]> = [
+    ["Findings", counts.findings, ShieldCheck],
+    ["Evidence files", counts.evidence, FileText],
+    ["Open tasks", counts.tasks, CircleCheck],
+    ["Team members", counts.members, Users],
+  ];
+  return (
+    <div className="space-y-6">
+      <section className="grid overflow-hidden rounded-xl border bg-paper sm:grid-cols-2 xl:grid-cols-4">
+        {summary.map(([label, value, Icon], index) => (
+          <div
+            key={label}
+            className={cn(
+              "p-5",
+              index ? "border-t sm:border-l sm:border-t-0" : "",
+            )}
+          >
+            <Icon className="size-4 text-slate-400" />
+            <p className="mt-3 text-2xl font-semibold tabular-nums">{value}</p>
+            <p className="mt-0.5 text-xs text-slate-500">{label}</p>
+          </div>
+        ))}
+      </section>
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
+        <section className="rounded-xl border bg-paper">
+          <div className="border-b p-5">
+            <h2 className="text-base font-semibold">Engagement brief</h2>
+          </div>
+          <dl className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2">
+            <BriefItem label="Client" value={client} />
+            <BriefItem label="Assessment type" value={engagement.type} />
+            <BriefItem
+              label="Status"
+              value={engagement.status.replaceAll("_", " ")}
+            />
+            <BriefItem
+              label="Classification"
+              value={engagement.securityClassification}
+            />
+            <BriefItem
+              label="Start date"
+              value={formatDate(engagement.startDate)}
+              icon={CalendarDays}
+            />
+            <BriefItem
+              label="Reporting deadline"
+              value={formatDate(engagement.reportingDeadline)}
+              icon={Clock3}
+            />
+          </dl>
+          {engagement.objectives ? (
+            <div className="border-t p-5">
+              <h3 className="text-xs font-medium text-slate-500">Objectives</h3>
+              <p className="mt-2 max-w-[75ch] text-sm leading-6 text-slate-700">
+                {engagement.objectives}
+              </p>
+            </div>
+          ) : null}
+        </section>
+        <section className="rounded-xl border bg-paper p-5">
+          <h2 className="text-base font-semibold">Delivery progress</h2>
+          <div className="mt-5 flex items-end justify-between">
+            <span className="text-3xl font-semibold tracking-[-0.03em]">
+              {engagement.progress}%
+            </span>
+            <StatusPill tone="info">
+              {engagement.status.replaceAll("_", " ")}
+            </StatusPill>
+          </div>
+          <div className="mt-3 h-2 rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-[var(--harbour-500)]"
+              style={{ width: `${engagement.progress}%` }}
+            />
+          </div>
+          <p className="mt-4 text-xs leading-5 text-slate-500">
+            Progress averages finished tasks, applied runbook steps, and
+            findings at or past publication.
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function BriefItem({
+  label,
+  value,
+  icon: Icon,
+}: {
+  label: string;
+  value: string;
+  icon?: LucideIcon;
+}) {
+  return (
+    <div>
+      <dt className="text-xs font-medium text-slate-500">{label}</dt>
+      <dd className="mt-1 flex items-center gap-1.5 text-sm capitalize">
+        {Icon ? <Icon className="size-3.5 text-slate-400" /> : null}
+        {value}
+      </dd>
+    </div>
+  );
+}
+
+/** Port of EngagementStatusPanel (workspace-sections.tsx). */
+function EngagementStatusPanel({
+  engagementId,
+  options,
+}: {
+  engagementId: string;
+  options: string[];
+}) {
+  if (!options.length) return null;
+  return (
+    <section className="mt-6 rounded-xl border bg-paper p-5">
+      <div className="flex items-start gap-3">
+        <ShieldCheck className="mt-0.5 size-5 text-[var(--harbour-600)]" />
+        <div>
+          <h2 className="font-semibold">Delivery status</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Transitions are validated server-side and written to audit history.
+          </p>
+        </div>
+      </div>
+      <ActionForm
+        path={`${P}/engagements/${engagementId}/transition-engagement`}
+        className="mt-4 grid gap-3 sm:grid-cols-[minmax(180px,0.5fr)_1fr_auto]"
+      >
+        <label className="text-xs font-medium text-slate-600">
+          Next status
+          <select className={`${field} mt-1`} name="toStatus">
+            {options.map((option) => (
+              <option key={option} value={option}>
+                {option.replaceAll("_", " ")}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs font-medium text-slate-600">
+          Reason
+          <input className={`${field} mt-1`} name="reason" />
+        </label>
+        <Button type="submit" className="self-end">
+          Change status
+        </Button>
+      </ActionForm>
+    </section>
+  );
+}
+
+export function EngagementActionsMenu({
+  engagementId,
+}: {
+  engagementId: string;
+}) {
+  const itemClass =
+    "flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm text-slate-700 outline-none focus:bg-[var(--harbour-50)] focus:text-[var(--harbour-700)]";
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <Button type="button" variant="secondary">
+          More actions
+          <ChevronDown className="size-4" aria-hidden="true" />
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={6}
+          className="z-50 min-w-52 rounded-lg border bg-paper p-1.5 shadow-[0_16px_40px_rgba(28,45,65,0.16)]"
+        >
+          <DropdownMenu.Item asChild className={itemClass}>
+            <Link to={`/engagements/${engagementId}?view=scope`}>
+              <Target className="size-4 text-slate-500" aria-hidden="true" />
+              Manage scope
+            </Link>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item asChild className={itemClass}>
+            <Link to={`/engagements/${engagementId}?view=findings`}>
+              <ShieldCheck
+                className="size-4 text-slate-500"
+                aria-hidden="true"
+              />
+              Draft finding
+            </Link>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item asChild className={itemClass}>
+            <Link to={`/engagements/${engagementId}?view=reports`}>
+              <FileText className="size-4 text-slate-500" aria-hidden="true" />
+              Manage reports
+            </Link>
+          </DropdownMenu.Item>
+          <DropdownMenu.Separator className="my-1 border-t" />
+          <DropdownMenu.Item asChild className={itemClass}>
+            <Link to="/imports">
+              <ArrowLeftRight
+                className="size-4 text-slate-500"
+                aria-hidden="true"
+              />
+              Import scanner output
+            </Link>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item asChild className={itemClass}>
+            <Link to={`/audit?q=${encodeURIComponent(engagementId)}`}>
+              <History className="size-4 text-slate-500" aria-hidden="true" />
+              View audit trail
+            </Link>
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}

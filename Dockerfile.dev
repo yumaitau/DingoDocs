@@ -1,12 +1,22 @@
-FROM node:26.15.0-alpine
+# Development image: Go toolchain + Node for the SPA (replaces `pnpm dev`).
+# The default CMD rebuilds the SPA from web/ (scripts/build-web.sh) before
+# `go run ./cmd/dingodocs serve`, so the server never embeds a stale build
+# left in internal/webui/static. For hot reload, run the Go server and
+# `pnpm --filter web dev --host 0.0.0.0` (Vite on :5173, /api proxied to Go).
+FROM golang:1.27.4-alpine3.23
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
-RUN npm install --global corepack@0.35.0 && corepack enable
-RUN mkdir -p /app /pnpm && chown node:node /app /pnpm
+RUN apk add --no-cache nodejs-current npm \
+    && npm install --global corepack@0.35.0 && corepack enable
+RUN adduser -D -u 1000 dev && mkdir -p /app /pnpm && chown dev:dev /app /pnpm
 WORKDIR /app
-USER node
-COPY --chown=node:node package.json pnpm-lock.yaml* pnpm-workspace.yaml ./
-RUN pnpm install
-COPY --chown=node:node . .
-EXPOSE 3000
-CMD ["pnpm", "dev", "--hostname", "0.0.0.0"]
+USER dev
+COPY --chown=dev:dev go.mod go.sum ./
+RUN go mod download
+COPY --chown=dev:dev package.json pnpm-lock.yaml* pnpm-workspace.yaml ./
+COPY --chown=dev:dev web/package.json ./web/package.json
+RUN pnpm install --frozen-lockfile --filter web...
+COPY --chown=dev:dev . .
+EXPOSE 3000 5173
+ENV HOSTNAME=0.0.0.0 PORT=3000
+CMD ["sh", "-c", "sh scripts/build-web.sh && exec go run ./cmd/dingodocs serve"]

@@ -1,0 +1,353 @@
+package importsexchange
+
+// Route-level tests through chi with real sessions and API keys: status
+// codes, envelopes, headers and permission checks of the ported routes
+// (including src/app/api/exports/organisation/route.test.ts).
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/httpx"
+)
+
+type httpFixture struct {
+	*fixture
+	handler http.Handler
+	store   *session.Store
+}
+
+func newHTTPFixture(t *testing.T) *httpFixture {
+	f := newFixture(t)
+	store := &session.Store{DB: f.deps.DB, Secret: "test-secret-for-imports-exchange", Names: session.Names(false)}
+	f.deps.Sessions = store
+	f.deps.Auth.Sessions = store
+	root := chi.NewRouter()
+	root.Use(httpxRequestID)
+	if err := Register(app.Router{Root: root, App: root}, f.deps); err != nil {
+		t.Fatal(err)
+	}
+	return &httpFixture{fixture: f, handler: root, store: store}
+}
+
+func httpxRequestID(next http.Handler) http.Handler { return httpx.RequestIDMiddleware(next) }
+
+func (h *httpFixture) cookie(userID string) string {
+	h.t.Helper()
+	s, err := h.store.Create(h.ctx, userID, "127.0.0.1", "test", false)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return h.store.Names.SessionToken + "=" + session.SignCookieValue(s.Token, h.store.Secret)
+}
+
+func (h *httpFixture) apiKey(orgID, userID string, scopes []string) string {
+	h.t.Helper()
+	token := "dd_pat_" + strings.ReplaceAll(newUUID(), "-", "")
+	sum := sha256.Sum256([]byte(token))
+	h.exec(`insert into api_keys (organisation_id, user_id, created_by, name, key_prefix, key_hash, scopes)
+values ($1, $2, $2, 'test', $3, $4, $5)`, orgID, userID, token[:12], hex.EncodeToString(sum[:]), scopes)
+	return token
+}
+
+func (h *httpFixture) do(method, path string, body io.Reader, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, body)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func envelopeCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("not JSON: %s", rec.Body.String())
+	}
+	if body.RequestID == "" {
+		t.Fatal("requestId missing")
+	}
+	return body.Error.Code
+}
+
+func TestOrganisationExportBoundary(t *testing.T) {
+	h := newHTTPFixture(t)
+	org := h.org("Export boundary")
+	for _, role := range []string{"client_user", "client_administrator", "read_only", "consultant", "reviewer", "engagement_manager"} {
+		cookie := h.cookie(h.user(org, role))
+		for _, mode := range []string{"data", "migration"} {
+			rec := h.do("POST", "/api/exports/organisation?mode="+mode, nil, map[string]string{"Cookie": cookie})
+			if rec.Code != 403 || envelopeCode(t, rec) != "permission_denied" {
+				t.Fatalf("%s/%s: %d %s", role, mode, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	if n := h.scalar(`select count(*) from audit_events where organisation_id = $1 and action like 'organisation.%_exported'`, org); n.(int64) != 0 {
+		t.Fatal("denied exports must not run")
+	}
+	for _, role := range []string{"organisation_owner", "organisation_administrator"} {
+		rec := h.do("POST", "/api/exports/organisation?mode=migration", nil, map[string]string{"Cookie": h.cookie(h.user(org, role))})
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", role, rec.Code, rec.Body.String())
+		}
+		sum := sha256.Sum256(rec.Body.Bytes())
+		for k, want := range map[string]string{
+			"Content-Type":        "application/json",
+			"Content-Disposition": `attachment; filename="dingodocs-migration-` + org + `.json"`,
+			"X-Content-Sha256":    hex.EncodeToString(sum[:]),
+			"Cache-Control":       "private, no-store",
+		} {
+			if got := rec.Header().Get(k); got != want {
+				t.Fatalf("%s = %q, want %q", k, got, want)
+			}
+		}
+	}
+	// Unknown mode falls back to data; unauthenticated is 401.
+	rec := h.do("POST", "/api/exports/organisation?mode=x", nil, map[string]string{"Cookie": h.cookie(h.user(org, "organisation_owner"))})
+	if !strings.Contains(rec.Header().Get("Content-Disposition"), "dingodocs-data-") {
+		t.Fatal(rec.Header())
+	}
+	if rec := h.do("POST", "/api/exports/organisation", nil, nil); rec.Code != 401 || envelopeCode(t, rec) != "authentication_required" {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+}
+
+func TestImportsAPI(t *testing.T) {
+	h := newHTTPFixture(t)
+	org := h.org("API")
+	owner := h.user(org, "organisation_owner")
+	_, engagementID := h.engagement(org)
+	key := h.apiKey(org, owner, []string{"imports:write", "findings:read"})
+	readOnlyKey := h.apiKey(org, owner, []string{"findings:read"})
+	auth := map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json", "X-Request-Id": "req-1"}
+
+	// preview mode: 201 {data:{run,items,publication},requestId}
+	body := `{"adapter":"csv","filename":"scan.csv","content":"id,title,severity,host\n1,API issue,high,api.test","mode":"preview"}`
+	rec := h.do("POST", "/api/v1/engagements/"+engagementID+"/imports", strings.NewReader(body), auth)
+	if rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	var preview struct {
+		Data struct {
+			Run         Run    `json:"run"`
+			Items       []Item `json:"items"`
+			Publication string `json:"publication"`
+		} `json:"data"`
+		RequestID string `json:"requestId"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &preview)
+	if preview.Data.Publication != "draft" || len(preview.Data.Items) != 1 || preview.RequestID != "req-1" || preview.Data.Run.Status != "previewed" {
+		t.Fatal(rec.Body.String())
+	}
+	if !strings.HasPrefix(rec.Body.String(), `{"data":{"run":{"id":`) {
+		t.Fatal("key order", rec.Body.String()[:40])
+	}
+
+	// default ingest mode
+	body = `{"adapter":"json","content":"{\"findings\":[{\"title\":\"Ingested\",\"severity\":\"low\",\"host\":\"i.test\"}]}"}`
+	rec = h.do("POST", "/api/v1/engagements/"+engagementID+"/imports", strings.NewReader(body), auth)
+	if rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	var ingest struct {
+		Data struct {
+			Run         Run       `json:"run"`
+			Applied     []Applied `json:"applied"`
+			NoteID      string    `json:"noteId"`
+			TimelineID  string    `json:"timelineId"`
+			Publication string    `json:"publication"`
+			Summary     struct {
+				Created int `json:"created"`
+			} `json:"summary"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &ingest)
+	if len(ingest.Data.Applied) != 1 || ingest.Data.NoteID == "" || ingest.Data.TimelineID == "" || ingest.Data.Run.SourceFilename != "scanner-output.txt" || ingest.Data.Summary.Created != 1 {
+		t.Fatal(rec.Body.String())
+	}
+
+	// multipart upload
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("adapter", "csv")
+	_ = mw.WriteField("mode", "preview")
+	fw, _ := mw.CreateFormFile("file", "upload.csv")
+	_, _ = fw.Write([]byte("title\nMultipart issue"))
+	_ = mw.Close()
+	rec = h.do("POST", "/api/v1/engagements/"+engagementID+"/imports", &buf, map[string]string{"Authorization": "Bearer " + key, "Content-Type": mw.FormDataContentType()})
+	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"sourceFilename":"upload.csv"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+
+	// GET /api/v1/imports/{id}
+	rec = h.do("GET", "/api/v1/imports/"+preview.Data.Run.ID, nil, map[string]string{"Authorization": "Bearer " + readOnlyKey})
+	if rec.Code != 200 || !strings.HasPrefix(rec.Body.String(), `{"data":{"run":`) || !strings.Contains(rec.Body.String(), `"requestId":null`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+
+	// errors
+	cases := []struct {
+		method, path, body string
+		headers            map[string]string
+		status             int
+		code               string
+	}{
+		{"POST", "/api/v1/engagements/not-a-uuid/imports", "{}", auth, 400, "validation_error"},
+		{"POST", "/api/v1/engagements/" + engagementID + "/imports", `{"adapter":"nope","content":"x"}`, auth, 400, "validation_error"},
+		{"POST", "/api/v1/engagements/" + engagementID + "/imports", `{"adapter":"csv","content":""}`, auth, 400, "validation_error"},
+		{"POST", "/api/v1/engagements/" + engagementID + "/imports", `not json`, auth, 400, "invalid_json"},
+		{"POST", "/api/v1/engagements/" + engagementID + "/imports", `{"adapter":"csv","content":"a"}`, map[string]string{"Authorization": "Bearer " + readOnlyKey}, 403, "insufficient_scope"},
+		{"POST", "/api/v1/engagements/" + engagementID + "/imports", `{"adapter":"csv","content":"a"}`, nil, 401, "authentication_required"},
+		{"POST", "/api/v1/engagements/" + newUUID() + "/imports", `{"adapter":"csv","content":"title\nx","mode":"preview"}`, auth, 404, "not_found"},
+		{"POST", "/api/v1/engagements/" + engagementID + "/imports", `{"adapter":"csv","content":"nope\nx","mode":"preview"}`, auth, 500, "internal_error"},
+		{"GET", "/api/v1/imports/" + newUUID(), "", auth, 404, "not_found"},
+		{"GET", "/api/v1/imports/x", "", auth, 400, "validation_error"},
+	}
+	for _, c := range cases {
+		rec := h.do(c.method, c.path, strings.NewReader(c.body), c.headers)
+		if rec.Code != c.status || envelopeCode(t, rec) != c.code {
+			t.Errorf("%s %s %s: %d %s", c.method, c.path, c.body, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := h.do("POST", "/api/v1/engagements/"+engagementID+"/imports", strings.NewReader(`{"adapter":"csv","content":"a"}`), map[string]string{"Authorization": "Bearer nope"}); rec.Header().Get("WWW-Authenticate") == "" {
+		t.Fatal("WWW-Authenticate missing")
+	}
+}
+
+func TestPageDataAndActions(t *testing.T) {
+	h := newHTTPFixture(t)
+	org := h.org("Pages")
+	owner := h.cookie(h.user(org, "organisation_owner"))
+	consultantID := h.user(org, "consultant")
+	consultant := h.cookie(consultantID)
+	client := h.cookie(h.user(org, "client_user"))
+	_, engagementID := h.engagement(org)
+	_, hiddenEngagement := h.engagement(org)
+	h.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`, org, engagementID, consultantID)
+
+	var page ImportsPageData
+	rec := h.do("GET", "/api/app/importsexchange/imports", nil, map[string]string{"Cookie": owner})
+	_ = json.Unmarshal(rec.Body.Bytes(), &page)
+	if rec.Code != 200 || len(page.Engagements) != 2 || !page.CanExport || len(page.Adapters) != 21 || page.Adapters[0] != "nmap" {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	rec = h.do("GET", "/api/app/importsexchange/imports", nil, map[string]string{"Cookie": consultant})
+	page = ImportsPageData{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &page)
+	if len(page.Engagements) != 1 || page.Engagements[0].ID != engagementID || page.CanExport {
+		t.Fatalf("consultant %s", rec.Body.String())
+	}
+	if rec := h.do("GET", "/api/app/importsexchange/imports", nil, map[string]string{"Cookie": client}); rec.Code != 403 {
+		t.Fatal("client must be refused", rec.Code)
+	}
+
+	// preview action -> redirect to /imports/{id}
+	upload := func(cookie, engagement, adapter, name, content string) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("attemptId", newUUID())
+		_ = mw.WriteField("engagementId", engagement)
+		_ = mw.WriteField("adapter", adapter)
+		fw, _ := mw.CreateFormFile("file", name)
+		_, _ = fw.Write([]byte(content))
+		_ = mw.Close()
+		return h.do("POST", "/api/app/importsexchange/preview-scanner-import", &buf, map[string]string{"Cookie": cookie, "Content-Type": mw.FormDataContentType()})
+	}
+	source := `{"findings":[{"title":"Selected","severity":"high","host":"fixture.invalid"},{"title":"Excluded","severity":"low","host":"fixture.invalid"}]}`
+	rec = upload(consultant, engagementID, "json", "findings.json", source)
+	var result struct {
+		OK       bool   `json:"ok"`
+		Redirect string `json:"redirect"`
+		Data     struct {
+			Message string `json:"message"`
+			Error   string `json:"error"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &result)
+	if rec.Code != 200 || !result.OK || !strings.HasPrefix(result.Redirect, "/imports/") {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	runID := strings.TrimPrefix(result.Redirect, "/imports/")
+	if rec := upload(consultant, hiddenEngagement, "json", "f.json", source); rec.Code != 403 {
+		t.Fatalf("non-member: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = upload(consultant, engagementID, "csv", "bad.csv", "nope\nx")
+	if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"message":"CSV requires a title or name column"`) {
+		t.Fatalf("parse error: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// preview page data
+	rec = h.do("GET", "/api/app/importsexchange/imports/"+runID, nil, map[string]string{"Cookie": consultant})
+	var data previewBody
+	_ = json.Unmarshal(rec.Body.Bytes(), &data)
+	if rec.Code != 200 || len(data.Items) != 2 || data.Items[0].Title != "Excluded" {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.do("GET", "/api/app/importsexchange/imports/"+newUUID(), nil, map[string]string{"Cookie": consultant}); rec.Code != 404 {
+		t.Fatal("unknown run", rec.Code)
+	}
+
+	// apply only the selected item
+	var selected string
+	for _, item := range data.Items {
+		if item.Title == "Selected" {
+			selected = item.ID
+		}
+	}
+	rec = h.do("POST", "/api/app/importsexchange/imports/"+runID+"/apply", strings.NewReader(`{"itemIds":"`+selected+`"}`), map[string]string{"Cookie": consultant, "Content-Type": "application/json"})
+	if rec.Code != 200 || rec.Body.String() != "{\"ok\":true}\n" {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	if n := h.scalar(`select count(*) from findings where engagement_id = $1 and title in ('Selected','Excluded')`, engagementID); n.(int64) != 1 {
+		t.Fatalf("findings %v", n)
+	}
+	rec = h.do("POST", "/api/app/importsexchange/imports/"+runID+"/apply", strings.NewReader(`{}`), map[string]string{"Cookie": consultant})
+	if rec.Code != 404 {
+		t.Fatalf("second apply: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// organisation bundle import returns state, never throws
+	bundleUpload := func(cookie, content string) string {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		fw, _ := mw.CreateFormFile("file", "bundle.json")
+		_, _ = fw.Write([]byte(content))
+		_ = mw.Close()
+		rec := h.do("POST", "/api/app/importsexchange/import-organisation-bundle", &buf, map[string]string{"Cookie": cookie, "Content-Type": mw.FormDataContentType()})
+		if rec.Code != 200 {
+			t.Fatalf("%d %s", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	if got := bundleUpload(owner, `{"organisation":{"id":"`+org+`"}}`); got != `{"ok":true,"data":{"message":"Imported clients=0 engagements=0 findings=0 templates=0 runbooks=0 matrices=0 (evidence binaries skipped=0)"}}`+"\n" {
+		t.Fatal(got)
+	}
+	if got := bundleUpload(owner, `{"organisation":{"id":"`+newUUID()+`"}}`); !strings.Contains(got, `"error":"Organisation bundle organisation id does not match the active organisation"`) {
+		t.Fatal(got)
+	}
+	if got := bundleUpload(consultant, `{}`); !strings.Contains(got, `"error":"Permission denied for organisation:export`) {
+		t.Fatal(got)
+	}
+	if got := bundleUpload(owner, `not json`); !strings.Contains(got, `"error":"Unexpected token`) {
+		t.Fatal(got)
+	}
+}

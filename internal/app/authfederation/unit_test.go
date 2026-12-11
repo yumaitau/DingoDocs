@@ -1,0 +1,581 @@
+package authfederation
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/authz"
+)
+
+func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+// --- src/lib/auth/providers.test.ts -----------------------------------------
+
+func TestProvidersEnableOnlyCompleteConfiguration(t *testing.T) {
+	c, err := AuthProviderConfiguration(envOf(map[string]string{
+		"GOOGLE_CLIENT_ID": "google-id", "GOOGLE_CLIENT_SECRET": "google-secret",
+		"GITHUB_CLIENT_ID": "incomplete",
+		"ENTRA_CLIENT_ID":  "entra-id", "ENTRA_CLIENT_SECRET": "entra-secret", "ENTRA_TENANT_ID": "11111111-2222-3333-4444-555555555555",
+		"OIDC_CLIENT_ID": "oidc-id", "OIDC_CLIENT_SECRET": "oidc-secret",
+		"OIDC_DISCOVERY_URL": "https://id.example/.well-known/openid-configuration",
+		"OIDC_PROVIDER_ID":   "corporate-sso", "OIDC_PROVIDER_LABEL": "Corporate SSO",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Social) != 1 || c.Social[0].ID != "google" {
+		t.Fatalf("social = %+v", c.Social)
+	}
+	if len(c.OAuth) != 2 || c.OAuth[0].ID != "microsoft-entra-id" || c.OAuth[1].ID != "corporate-sso" {
+		t.Fatalf("oauth = %+v", c.OAuth)
+	}
+	want := []PublicAuthProvider{{"google", "Google", "social"}, {"microsoft-entra-id", "Microsoft Entra ID", "oauth2"}, {"corporate-sso", "Corporate SSO", "oauth2"}}
+	if !reflect.DeepEqual(c.Public, want) {
+		t.Fatalf("public = %+v", c.Public)
+	}
+	o := c.OAuth[1]
+	if o.DiscoveryURL != "https://id.example/.well-known/openid-configuration" || !o.RequireIDTokenVerification || !o.PKCE || !reflect.DeepEqual(o.Scopes, []string{"openid", "profile", "email"}) {
+		t.Fatalf("oidc = %+v", o)
+	}
+	b, _ := json.Marshal(c.Public)
+	if strings.Contains(string(b), "secret") {
+		t.Fatal("public providers leak secrets")
+	}
+	if string(b) != `[{"id":"google","label":"Google","protocol":"social"},{"id":"microsoft-entra-id","label":"Microsoft Entra ID","protocol":"oauth2"},{"id":"corporate-sso","label":"Corporate SSO","protocol":"oauth2"}]` {
+		t.Fatalf("json = %s", b)
+	}
+}
+
+func TestProvidersRejectUnsafeCustomID(t *testing.T) {
+	_, err := AuthProviderConfiguration(envOf(map[string]string{
+		"OIDC_CLIENT_ID": "id", "OIDC_CLIENT_SECRET": "secret",
+		"OIDC_DISCOVERY_URL": "https://id.example/.well-known/openid-configuration", "OIDC_PROVIDER_ID": "../../callback",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "URL-safe") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// --- src/server/services/domain-verification.test.ts -------------------------
+
+func TestNormaliseScimDomain(t *testing.T) {
+	for in, want := range map[string]string{"  Corp.Example.COM. ": "corp.example.com", "xn--bcher-kva.example": "xn--bcher-kva.example"} {
+		got, err := NormaliseScimDomain(in)
+		if err != nil || got != want {
+			t.Fatalf("%q -> %q, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"", "localhost", "com", "-bad.com", "bad-.com", "exa mple.com", "user@example.com", "example.c0m", "bücher.de", strings.Repeat("a", 64) + ".com"} {
+		if _, err := NormaliseScimDomain(in); err == nil || !strings.Contains(err.Error(), "valid domain") {
+			t.Fatalf("%q: %v", in, err)
+		}
+	}
+	for _, in := range []string{"com.au", "co.uk", "gov.au"} {
+		if _, err := NormaliseScimDomain(in); err == nil || !strings.Contains(err.Error(), "public suffix") {
+			t.Fatalf("%q: %v", in, err)
+		}
+	}
+	for _, in := range []string{"gmail.com", "Outlook.com", "hotmail.com", "proton.me", "mail.yahoo.com"} {
+		if _, err := NormaliseScimDomain(in); err == nil || !strings.Contains(err.Error(), "shared email provider") {
+			t.Fatalf("%q: %v", in, err)
+		}
+	}
+}
+
+func TestDomainHelpers(t *testing.T) {
+	if ScimDomainTxtName("example.com") != "_dingodocs-verification.example.com" || ScimDomainTxtValue("abc") != "dingodocs-domain-verification=abc" {
+		t.Fatal("txt helpers")
+	}
+	if EmailDomain("A.Person@Example.COM") != "example.com" || EmailDomain("no-at-sign") != "" || EmailDomain("trailing@") != "" {
+		t.Fatal("emailDomain")
+	}
+	v := "2026-01-01"
+	policy := SecurityPolicy{ScimDomains: []ScimDomain{{Domain: "example.com", Token: "t", VerifiedAt: &v}, {Domain: "pending.com", Token: "t"}}}
+	if !IsVerifiedScimDomain(policy, "example.com") || IsVerifiedScimDomain(policy, "sub.example.com") || IsVerifiedScimDomain(policy, "pending.com") ||
+		IsVerifiedScimDomain(SecurityPolicy{}, "example.com") || IsVerifiedScimDomain(policy, "") {
+		t.Fatal("isVerifiedScimDomain")
+	}
+}
+
+func TestTxtRecordMatches(t *testing.T) {
+	var queried []string
+	ok := TxtRecordMatches(context.Background(), "example.com", "tok", func(_ context.Context, name string) ([][]string, error) {
+		queried = append(queried, name)
+		return [][]string{{"v=spf1 -all"}, {"dingodocs-domain-", "verification=tok"}}, nil
+	})
+	if !ok || !reflect.DeepEqual(queried, []string{"_dingodocs-verification.example.com"}) {
+		t.Fatal("chunked match")
+	}
+	if TxtRecordMatches(context.Background(), "example.com", "tok", func(context.Context, string) ([][]string, error) {
+		return [][]string{{"dingodocs-domain-verification=other"}}, nil
+	}) {
+		t.Fatal("mismatch accepted")
+	}
+	if TxtRecordMatches(context.Background(), "example.com", "tok", func(context.Context, string) ([][]string, error) {
+		return nil, errors.New("queryTxt ENOTFOUND")
+	}) {
+		t.Fatal("dns error accepted")
+	}
+}
+
+// --- src/server/services/saml-sso.test.ts -----------------------------------
+
+func TestRoleForGroups(t *testing.T) {
+	mapping := map[string]string{"Engineers": "consultant", "Leads": "lead_consultant", "Owners": "organisation_owner", "Platform": "platform_administrator", "Typo": "superuser"}
+	if RoleForGroups(mapping, nil) != authz.ReadOnly || RoleForGroups(nil, []string{"Engineers"}) != authz.ReadOnly || RoleForGroups(mapping, []string{"Unmapped"}) != authz.ReadOnly {
+		t.Fatal("defaults to read_only")
+	}
+	if RoleForGroups(mapping, []string{"Engineers", "Leads"}) != authz.LeadConsultant {
+		t.Fatal("most privileged")
+	}
+	if RoleForGroups(mapping, []string{"Owners", "Platform", "Typo"}) != authz.ReadOnly || RoleForGroups(mapping, []string{"Owners", "Engineers"}) != authz.Consultant {
+		t.Fatal("never owner/platform/unknown")
+	}
+	if SAMLProviderID("org-1") != "saml:org-1" {
+		t.Fatal("provider id")
+	}
+}
+
+// --- parseScimGroupRoles (scim.integration.test.ts, pure part) --------------
+
+func TestParseScimGroupRoles(t *testing.T) {
+	got, err := ParseScimGroupRoles(`{"Leads":"consultant"}`, authz.OrganisationAdministrator)
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"Leads": "consultant"}) {
+		t.Fatal(got, err)
+	}
+	shape := "SCIM group roles must be a JSON object mapping group names to roles"
+	for _, raw := range []string{"{nope", `["a"]`, `{"Leads":1}`} {
+		if _, err := ParseScimGroupRoles(raw, authz.OrganisationOwner); err == nil || err.Error() != shape {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+	for _, c := range []struct {
+		raw   string
+		actor authz.Role
+	}{{`{"Leads":"wizard"}`, authz.OrganisationOwner}, {`{"Owners":"organisation_owner"}`, authz.OrganisationAdministrator}, {`{"Owners":"organisation_owner"}`, authz.OrganisationOwner}} {
+		if _, err := ParseScimGroupRoles(c.raw, c.actor); err == nil || !strings.Contains(err.Error(), "cannot be mapped") {
+			t.Fatalf("%s: %v", c.raw, err)
+		}
+	}
+}
+
+func TestParseScimBooleanAndGroupIDs(t *testing.T) {
+	for v, want := range map[any]*bool{true: ptrBool(true), " False ": ptrBool(false), "TRUE": ptrBool(true), "yes": nil, float64(1): nil} {
+		got := ParseScimBoolean(v)
+		if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Fatalf("%v -> %v", v, got)
+		}
+	}
+	if groupID("Leads") != base64.RawURLEncoding.EncodeToString([]byte("Leads")) || decodeGroupDisplayName(groupID("Ünïcode Group")) != "Ünïcode Group" {
+		t.Fatal("group ids")
+	}
+}
+
+func ptrBool(b bool) *bool { return &b }
+
+// --- Better Auth crypto / identifier parity (fixtures from the real JS) ----
+
+type fixtures struct {
+	Secret           string   `json:"secret"`
+	Encrypted        string   `json:"encrypted"`
+	Plaintext        string   `json:"plaintext"`
+	PurposeKey       string   `json:"purposeKey"`
+	PurposeEncrypted string   `json:"purposeEncrypted"`
+	AccountKeys      []string `json:"accountKeys"`
+	HashedIdentifier string   `json:"hashedIdentifier"`
+	RelaySig         string   `json:"relaySig"`
+}
+
+func loadFixtures(t *testing.T) fixtures {
+	b, err := os.ReadFile("testdata/fixtures.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f fixtures
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestBetterAuthCryptoFixtures(t *testing.T) {
+	f := loadFixtures(t)
+	got, err := SymmetricDecrypt(f.Secret, f.Encrypted)
+	if err != nil || got != f.Plaintext {
+		t.Fatalf("decrypt JS ciphertext: %q %v", got, err)
+	}
+	if DerivePurposeKey(f.Secret, "oauth-link-session-token") != f.PurposeKey {
+		t.Fatal("purpose key differs from better-auth")
+	}
+	if got, err := SymmetricDecrypt(f.PurposeKey, f.PurposeEncrypted); err != nil || got != "session-token" {
+		t.Fatalf("purpose decrypt: %q %v", got, err)
+	}
+	enc, err := SymmetricEncrypt(f.Secret, "round trip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, _ := SymmetricDecrypt(f.Secret, enc); back != "round trip" {
+		t.Fatal("round trip")
+	}
+	if HashedIdentifier("auth-state:abc") != f.HashedIdentifier {
+		t.Fatal("hashed identifier differs")
+	}
+	if relaySignature(f.Secret, "org-1:L2ZpbmRpbmdz.abc") != f.RelaySig {
+		t.Fatal("relay signature differs")
+	}
+	var keys []string
+	b, _ := json.Marshal(listedAccount{})
+	for _, k := range regexp.MustCompile(`"([a-zA-Z]+)":`).FindAllStringSubmatch(string(b), -1) {
+		keys = append(keys, k[1])
+	}
+	if !reflect.DeepEqual(keys, f.AccountKeys) {
+		t.Fatalf("list-accounts keys %v, better-auth %v", keys, f.AccountKeys)
+	}
+	if dec, _ := decryptToken(f.Secret, "plain-legacy-token"); dec != "plain-legacy-token" {
+		t.Fatal("legacy plaintext tokens pass through")
+	}
+}
+
+// --- src/lib/auth/saml-config.test.ts ---------------------------------------
+
+var testSSO = SSOPolicy{Protocol: "saml", Issuer: "https://idp.example/metadata", ClientID: "saml", EntryPoint: "https://idp.example/sso", Certificate: "MIIB"}
+
+const testSecret = "test-secret-test-secret-test-secret-123"
+
+func TestSAMLPolicy(t *testing.T) {
+	sso := testSSO
+	if SAMLPolicy(SecurityPolicy{SSO: &sso}) != &sso {
+		t.Fatal("complete policy")
+	}
+	oidc := testSSO
+	oidc.Protocol = "oidc"
+	blank := testSSO
+	blank.Certificate = " "
+	if SAMLPolicy(SecurityPolicy{SSO: &oidc}) != nil || SAMLPolicy(SecurityPolicy{SSO: &blank}) != nil || SAMLPolicy(SecurityPolicy{}) != nil {
+		t.Fatal("incomplete policies")
+	}
+}
+
+func TestSPURLs(t *testing.T) {
+	got := SAMLServiceProviderURLs("https://app.example/api/auth/", "acme-1")
+	want := SPURLs{
+		EntityID: "https://app.example/api/auth/sso/saml/acme-1/metadata", MetadataURL: "https://app.example/api/auth/sso/saml/acme-1/metadata",
+		ACSURL: "https://app.example/api/auth/sso/saml/acme-1/acs", LoginURL: "https://app.example/api/auth/sso/saml/acme-1/login",
+	}
+	if got != want {
+		t.Fatal(got)
+	}
+	if DeploymentAuthBaseURL("https://app.example") != "https://app.example/api/auth" || DeploymentAuthBaseURL("https://app.example/custom/") != "https://app.example/custom" {
+		t.Fatal("deploymentAuthBaseURL")
+	}
+}
+
+// "validates strictly" / "relaxes InResponseTo": the Go client takes the
+// same options; these are asserted through behaviour in saml_test.go.
+func TestSAMLClientOptions(t *testing.T) {
+	o := &SAMLClientOptions{}
+	if !o.mustValidateInResponseTo(false) || !o.mustValidateInResponseTo(true) {
+		t.Fatal("always validates InResponseTo by default")
+	}
+	o.AllowIdpInitiated = true
+	if o.mustValidateInResponseTo(false) || !o.mustValidateInResponseTo(true) {
+		t.Fatal("ifPresent only with allowIdpInitiated")
+	}
+	if SAMLClockSkew != 60*time.Second || SAMLMaxAssertionAge != 5*time.Minute || requestIDExpiration != 10*time.Minute {
+		t.Fatal("timing constants")
+	}
+}
+
+func TestIdpCertificates(t *testing.T) {
+	one, two := newTestIdp(t).Certificate, newTestIdp(t).Certificate
+	if len(IdpCertificates(one+"\n"+two)) != 2 {
+		t.Fatal("rotation blocks")
+	}
+	bare := regexp.MustCompile(`\s+`).ReplaceAllString(regexp.MustCompile(`-----[A-Z ]+-----`).ReplaceAllString(one, ""), "")
+	got := IdpCertificates(bare)[0]
+	if !strings.HasPrefix(got, "-----BEGIN CERTIFICATE-----\n") {
+		t.Fatal(got)
+	}
+	if _, err := parseCerts(IdpCertificates(bare)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRelayState(t *testing.T) {
+	org := "11111111-1111-4111-8111-111111111111"
+	now := time.Now()
+	rs := SignRelayState(testSecret, org, "/findings?x=1", now)
+	if VerifyRelayState(testSecret, org, rs, now) != "/findings?x=1" {
+		t.Fatal("round trip")
+	}
+	if VerifyRelayState(testSecret, org, SignRelayState(testSecret, org, "//evil.example", now), now) != "/dashboard" {
+		t.Fatal("external url")
+	}
+	rs = SignRelayState(testSecret, org, "/findings", now)
+	if VerifyRelayState(testSecret, "22222222-2222-4222-8222-222222222222", rs, now) != "/dashboard" {
+		t.Fatal("other org")
+	}
+	parts := strings.Split(rs, ".")
+	forged := base64.RawURLEncoding.EncodeToString([]byte("/admin")) + "." + parts[1] + "." + parts[2]
+	if VerifyRelayState(testSecret, org, forged, now) != "/dashboard" {
+		t.Fatal("tampering")
+	}
+	if VerifyRelayState(testSecret, org, rs, now.Add(time.Hour)) != "/dashboard" {
+		t.Fatal("expiry")
+	}
+	if VerifyRelayState(testSecret, org, org, now) != "/dashboard" {
+		t.Fatal("junk")
+	}
+}
+
+func profileOf(nameID string, attrs map[string]any, fields map[string]any) *SAMLProfile {
+	if attrs == nil {
+		attrs = map[string]any{}
+	}
+	if fields == nil {
+		fields = map[string]any{}
+	}
+	return &SAMLProfile{Issuer: testSSO.Issuer, NameIDFormat: "x", NameID: nameID, Attributes: attrs, Fields: fields}
+}
+
+func TestSAMLIdentity(t *testing.T) {
+	sso := testSSO
+	sso.EmailAttribute = "mail"
+	if IdentityFromProfile(profileOf("subject-1", map[string]any{"mail": "Person@Example.COM"}, nil), &sso).Email != "person@example.com" {
+		t.Fatal("configured attribute")
+	}
+	base := testSSO
+	if IdentityFromProfile(profileOf("subject-1", nil, map[string]any{"email": "a@example.com"}), &base).Email != "a@example.com" {
+		t.Fatal("profile.email")
+	}
+	if IdentityFromProfile(profileOf("B@Example.com", nil, nil), &base).Email != "b@example.com" {
+		t.Fatal("email-shaped NameID")
+	}
+	if IdentityFromProfile(profileOf("opaque-id", nil, nil), &base).Email != "" {
+		t.Fatal("opaque NameID")
+	}
+	withGroups := profileOf("subject-1", map[string]any{"groups": []any{"Eng", "Ops"}, "role": "Admin"}, nil)
+	if len(IdentityFromProfile(withGroups, &base).Groups) != 0 {
+		t.Fatal("groups without attribute")
+	}
+	g := testSSO
+	g.GroupsAttribute = "groups"
+	if !reflect.DeepEqual(IdentityFromProfile(withGroups, &g).Groups, []string{"Eng", "Ops"}) {
+		t.Fatal("groups")
+	}
+}
+
+const acsURL = "https://app.example/api/auth/sso/saml/acme-1/acs"
+
+var checkNow = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func at(offset time.Duration) string { return checkNow.Add(offset).Format("2006-01-02T15:04:05.000Z") }
+
+func bearer(attrs string) string {
+	return `<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData ` + attrs + `/></saml:SubjectConfirmation>`
+}
+
+func assertionXML(issued time.Duration, confirmations, conditions *string) string {
+	c := bearer(`NotOnOrAfter="` + at(5*time.Minute) + `" Recipient="` + acsURL + `"`)
+	if confirmations != nil {
+		c = *confirmations
+	}
+	cond := ""
+	if conditions != nil {
+		cond = *conditions
+	}
+	return `<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a1" Version="2.0" IssueInstant="` + at(issued) + `">` +
+		`<saml:Issuer>https://idp.example/metadata</saml:Issuer><saml:Subject><saml:NameID>subject-1</saml:NameID>` + c + `</saml:Subject>` + cond + `</saml:Assertion>`
+}
+
+func sp(s string) *string { return &s }
+
+func TestCheckSignedAssertion(t *testing.T) {
+	check := func(xml, irt string) SignedAssertionCheck { return CheckSignedAssertion(xml, acsURL, irt, checkNow) }
+	got := check(assertionXML(0, nil, sp(`<saml:Conditions NotOnOrAfter="`+at(10*time.Minute)+`"/>`)), "")
+	if !got.OK || got.ID != "_a1" || !got.ReplayUntil.Equal(checkNow.Add(11*time.Minute)) {
+		t.Fatalf("fresh: %+v", got)
+	}
+	// "rejects the reviewer's case"
+	got = check(assertionXML(-2*time.Hour, sp(bearer(`NotOnOrAfter="`+at(-time.Hour)+`" Recipient="`+acsURL+`"`)),
+		sp(`<saml:Conditions><saml:AudienceRestriction><saml:Audience>x</saml:Audience></saml:AudienceRestriction></saml:Conditions>`)), "")
+	if got.OK || got.Reason != "assertion_too_old" {
+		t.Fatalf("reviewer: %+v", got)
+	}
+	cases := []struct {
+		name          string
+		issued        time.Duration
+		confirmations *string
+		conditions    *string
+		reason        string
+	}{
+		{"expired bearer", 0, sp(bearer(`NotOnOrAfter="` + at(-61*time.Second) + `" Recipient="` + acsURL + `"`)), nil, "bearer_expired"},
+		{"bearer without expiry", 0, sp(bearer(`Recipient="` + acsURL + `"`)), nil, "bearer_without_expiry"},
+		{"non-bearer", 0, sp(`<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:holder-of-key"><saml:SubjectConfirmationData NotOnOrAfter="` + at(time.Minute) + `" Recipient="` + acsURL + `"/></saml:SubjectConfirmation>`), nil, "missing_bearer_confirmation"},
+		{"wrong recipient", 0, sp(bearer(`NotOnOrAfter="` + at(time.Minute) + `" Recipient="https://evil.example/acs"`)), nil, "recipient_mismatch"},
+		{"expired conditions", 0, nil, sp(`<saml:Conditions NotOnOrAfter="` + at(-61*time.Second) + `"/>`), "conditions_expired"},
+		{"not-yet-valid conditions", 0, nil, sp(`<saml:Conditions NotBefore="` + at(2*time.Minute) + `"/>`), "conditions_not_yet_valid"},
+		{"old IssueInstant", -6*time.Minute - time.Millisecond, nil, nil, "assertion_too_old"},
+		{"future IssueInstant", 2 * time.Minute, nil, nil, "issue_instant_in_future"},
+	}
+	for _, c := range cases {
+		if got := check(assertionXML(c.issued, c.confirmations, c.conditions), ""); got.OK || got.Reason != c.reason {
+			t.Fatalf("%s: %+v", c.name, got)
+		}
+	}
+	if !check(assertionXML(0, sp(bearer(`NotOnOrAfter="`+at(-30*time.Second)+`" Recipient="`+acsURL+`"`)), nil), "").OK {
+		t.Fatal("60s skew")
+	}
+	answering := sp(bearer(`NotOnOrAfter="` + at(time.Minute) + `" Recipient="` + acsURL + `" InResponseTo="_req1"`))
+	if !check(assertionXML(0, answering, nil), "_req1").OK {
+		t.Fatal("answers request")
+	}
+	if got := check(assertionXML(0, answering, nil), "_req2"); got.Reason != "in_response_to_mismatch" {
+		t.Fatal(got)
+	}
+	if got := check(assertionXML(0, nil, nil), "_req1"); got.Reason != "in_response_to_mismatch" {
+		t.Fatal(got)
+	}
+	if got := check(assertionXML(0, answering, nil), ""); got.Reason != "in_response_to_unexpected" {
+		t.Fatal(got)
+	}
+	if got := check(strings.ReplaceAll(assertionXML(0, nil, nil), "urn:oasis:names:tc:SAML:2.0:assertion", "urn:x"), ""); got.Reason != "missing_assertion" {
+		t.Fatal(got)
+	}
+	if got := check("<not-xml", ""); got.Reason != "unparseable_assertion" {
+		t.Fatal(got)
+	}
+	if got := check("", ""); got.Reason != "missing_assertion" {
+		t.Fatal(got)
+	}
+}
+
+// --- paths / misc -----------------------------------------------------------
+
+func TestSafeInternalPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/findings?x=1": "/findings?x=1", "//evil.example": "/dashboard", "https://evil": "/dashboard", "": "/dashboard",
+		"/a/../b": "/b", "/x#frag": "/x#frag", `/\evil`: "/dashboard",
+	} {
+		if got := safeInternalPath(in); got != want {
+			t.Fatalf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}
+
+// fakeAuthSessions records what the federation endpoints delegate to
+// auth-core's port.
+type fakeAuthSessions struct {
+	trusted   func(string, bool) bool
+	rateCalls []string
+	allow     bool
+	guardErr  error
+}
+
+func (f *fakeAuthSessions) CreateSession(context.Context, *http.Request, app.AuthSessionCreate) (*session.Session, error) {
+	return nil, &app.AuthHookError{Location: "http://localhost:3000/sign-in?error=two_factor_required"}
+}
+func (f *fakeAuthSessions) DeleteSessionByToken(context.Context, *http.Request, string) error {
+	return nil
+}
+func (f *fakeAuthSessions) CheckSignUp(context.Context, *http.Request, string, string) error {
+	return &app.AuthHookError{Status: 403, Code: "SIGN_UP_DISABLED", Message: "Self-service sign-up is disabled. Ask an administrator for an invitation."}
+}
+func (f *fakeAuthSessions) RateLimit(_ *http.Request, path string) (bool, int) {
+	f.rateCalls = append(f.rateCalls, path)
+	return f.allow, 42
+}
+func (f *fakeAuthSessions) RevokedSessionGuard(context.Context, *http.Request, string) error {
+	return f.guardErr
+}
+func (f *fakeAuthSessions) IsTrustedOrigin(u string, rel bool) bool { return f.trusted(u, rel) }
+func (f *fakeAuthSessions) SendVerificationEmail(context.Context, *http.Request, string, string, string) {
+}
+
+func TestBetterAuthWrapperUsesAuthCorePort(t *testing.T) {
+	fake := &fakeAuthSessions{allow: false}
+	d := &app.Deps{Services: &app.Services{}}
+	d.Services.SetAuthSessions(fake)
+	h := &handler{deps: d}
+	called := false
+	wrapped := h.betterAuth("/sso/discover", func(http.ResponseWriter, *http.Request) { called = true })
+
+	w := httptest.NewRecorder()
+	wrapped(w, httptest.NewRequest("POST", "/api/auth/sso/discover/", nil))
+	if called || w.Code != 429 || w.Header().Get("Retry-After") != "42" || w.Header().Get("X-Retry-After") != "42" {
+		t.Fatalf("rate limit not delegated: %d %v", w.Code, w.Header())
+	}
+	if len(fake.rateCalls) != 1 || fake.rateCalls[0] != "/sso/discover" {
+		t.Fatalf("rate path %v", fake.rateCalls)
+	}
+
+	fake.allow = true
+	fake.guardErr = &app.AuthHookError{Status: 401, Code: "SESSION_REVOKED", Message: "revoked"}
+	w = httptest.NewRecorder()
+	wrapped(w, httptest.NewRequest("POST", "/api/auth/sso/discover", nil))
+	if called || w.Code != 401 || !strings.Contains(w.Body.String(), `"code":"SESSION_REVOKED"`) {
+		t.Fatalf("revoked guard not delegated: %d %s", w.Code, w.Body.String())
+	}
+
+	fake.guardErr = nil
+	w = httptest.NewRecorder()
+	wrapped(w, httptest.NewRequest("POST", "/api/auth/sso/discover", nil))
+	if !called {
+		t.Fatal("handler not reached")
+	}
+}
+
+func TestBetterAuthWrapperFailsClosedWithoutPort(t *testing.T) {
+	h := &handler{deps: &app.Deps{Services: &app.Services{}}}
+	called := false
+	w := httptest.NewRecorder()
+	h.betterAuth("/sso/discover", func(http.ResponseWriter, *http.Request) { called = true })(w, httptest.NewRequest("POST", "/api/auth/sso/discover", nil))
+	if called || w.Code != 500 {
+		t.Fatalf("expected 500 without the port, got %d", w.Code)
+	}
+}
+
+func TestSessionAndUserHooksMapPortErrors(t *testing.T) {
+	d := &app.Deps{Services: &app.Services{}}
+	d.Services.SetAuthSessions(&fakeAuthSessions{})
+	h := &handler{deps: d}
+	_, err := h.createSession(context.Background(), httptest.NewRequest("GET", "/", nil), "u", "/callback/:id", nil)
+	var guard *errSecondFactorRedirect
+	if !errors.As(err, &guard) || guard.Location != "http://localhost:3000/sign-in?error=two_factor_required" {
+		t.Fatalf("second-factor redirect: %v", err)
+	}
+	_, err = h.createUser(context.Background(), httptest.NewRequest("GET", "/", nil), "/callback/:id", "a@b.example", "A", true, "")
+	var be *baError
+	if !errors.As(err, &be) || be.Status != 403 || be.Code != "SIGN_UP_DISABLED" {
+		t.Fatalf("sign-up refusal: %v", err)
+	}
+}
+
+func TestOriginPolicyUsesAuthCoreMatcher(t *testing.T) {
+	var seen []string
+	o := &originPolicy{trusted: func(u string, rel bool) bool {
+		seen = append(seen, u)
+		return u == "https://*.example.com" || (rel && u == "/findings")
+	}}
+	if !o.isTrusted("/findings", true) || o.isTrusted("/findings", false) {
+		t.Fatal("relative")
+	}
+	if (&originPolicy{}).isTrusted("http://localhost:3000", false) {
+		t.Fatal("nil matcher must not trust anything")
+	}
+	if len(seen) != 2 {
+		t.Fatal(seen)
+	}
+}

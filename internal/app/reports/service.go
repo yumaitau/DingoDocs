@@ -1,0 +1,1735 @@
+package reports
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/db"
+	"dingodocs/internal/events"
+	"dingodocs/internal/logx"
+	"dingodocs/internal/storage"
+)
+
+// Port of src/server/services/reports.ts. Every exported method expects to
+// run inside a tenant scope (Auth.RunInOrganisation / DB.WithTenant) so
+// Q(ctx) is RLS-filtered, exactly like the TS callers did.
+
+// Actor mirrors ReportActor.
+type Actor struct {
+	OrganisationID string
+	UserID         string
+}
+
+// ScopeError mirrors ReportScopeError (→ 404 not_found).
+func ScopeError(message string) *apperr.Error {
+	if message == "" {
+		message = "Report is unavailable in the active organisation"
+	}
+	e := apperr.NotFound(message)
+	e.Name = "ReportScopeError"
+	return e
+}
+
+// IsScopeError reports a ReportScopeError.
+func IsScopeError(err error) bool {
+	e, ok := apperr.As(err)
+	return ok && e.Name == "ReportScopeError"
+}
+
+// domainErr is a plain `throw new Error(message)` (500 on /api/v1, message
+// kept for server-action replacements).
+func domainErr(message string) error { return apperr.Domain(message) }
+
+// Workflow mirrors reportWorkflow (key order = reportStatuses).
+var Workflow = []struct {
+	From string
+	To   []string
+}{
+	{"draft", []string{"internal_review"}},
+	{"internal_review", []string{"changes_requested", "qa_approved"}},
+	{"changes_requested", []string{"draft", "internal_review"}},
+	{"qa_approved", []string{"client_review", "approved", "changes_requested"}},
+	{"client_review", []string{"changes_requested", "approved"}},
+	{"approved", []string{"published", "changes_requested"}},
+	{"published", []string{"superseded", "archived"}},
+	{"superseded", []string{"archived"}},
+	{"archived", []string{}},
+}
+
+// Statuses mirrors reportStatuses.
+var Statuses = func() []string {
+	out := []string{}
+	for _, w := range Workflow {
+		out = append(out, w.From)
+	}
+	return out
+}()
+
+// IsStatus reports a known report status.
+func IsStatus(s string) bool { return slices.Contains(Statuses, s) }
+
+func allowedTransition(from, to string) bool {
+	for _, w := range Workflow {
+		if w.From == from {
+			return slices.Contains(w.To, to)
+		}
+	}
+	return false
+}
+
+// Kinds mirrors ReportKind.
+var Kinds = []string{"assessment", "attestation", "remediation_letter", "retest", "zero_finding"}
+
+// Service implements the report engine.
+type Service struct {
+	DB      *db.DB
+	Audit   *audit.Logger
+	Events  func() events.Emitter
+	Storage func() storage.Provider
+	// Enqueue inserts a background job in the caller's transaction. It is
+	// the app.Jobs port when integrations-ops provides one, otherwise a
+	// direct insert with identical columns.
+	Enqueue func(ctx context.Context, organisationID, jobType string, payload map[string]any, idempotencyKey string) (string, error)
+	Now     func() time.Time
+	// RetryDelay overrides the fallback worker's retry backoff (tests).
+	RetryDelay func(attempts int) time.Duration
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Service) q(ctx context.Context) db.Querier { return s.DB.Q(ctx) }
+
+func (s *Service) audit(ctx context.Context, meta audit.RequestMeta, a Actor, action, targetType, targetID string, metadata, prev, next map[string]any) error {
+	return s.Audit.Record(ctx, meta, audit.Event{
+		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action,
+		TargetType: targetType, TargetID: targetID, Metadata: metadata,
+		PreviousValues: prev, NewValues: next,
+	})
+}
+
+// ---- rows ----------------------------------------------------------------
+
+// TemplateRow mirrors report_templates (drizzle key order).
+type TemplateRow struct {
+	ID             string          `json:"id"`
+	OrganisationID string          `json:"organisationId"`
+	ClientID       *string         `json:"clientId"`
+	Name           string          `json:"name"`
+	Version        int             `json:"version"`
+	Definition     json.RawMessage `json:"definition"`
+	CustomCSS      *string         `json:"customCss"`
+	CreatedBy      *string         `json:"createdBy"`
+	CreatedAt      db.Time         `json:"createdAt"`
+	SupersededAt   *db.Time        `json:"supersededAt"`
+}
+
+const templateCols = `id::text, organisation_id::text, client_id::text, name, version, definition, custom_css, created_by::text, created_at, superseded_at`
+
+func scanTemplate(row pgx.Row) (*TemplateRow, error) {
+	var t TemplateRow
+	var def []byte
+	if err := row.Scan(&t.ID, &t.OrganisationID, &t.ClientID, &t.Name, &t.Version, &def, &t.CustomCSS, &t.CreatedBy, &t.CreatedAt, &t.SupersededAt); err != nil {
+		return nil, err
+	}
+	t.Definition = def
+	return &t, nil
+}
+
+// ReportRow mirrors reports (drizzle key order).
+type ReportRow struct {
+	ID              string   `json:"id"`
+	OrganisationID  string   `json:"organisationId"`
+	ClientID        string   `json:"clientId"`
+	EngagementID    string   `json:"engagementId"`
+	TemplateID      *string  `json:"templateId"`
+	TemplateVersion *int     `json:"templateVersion"`
+	Title           string   `json:"title"`
+	Kind            string   `json:"kind"`
+	Status          string   `json:"status"`
+	RetainUntil     *db.Time `json:"retainUntil"`
+	CurrentVersion  int      `json:"currentVersion"`
+	CreatedBy       *string  `json:"createdBy"`
+	CreatedAt       db.Time  `json:"createdAt"`
+	UpdatedAt       db.Time  `json:"updatedAt"`
+}
+
+const reportCols = `id::text, organisation_id::text, client_id::text, engagement_id::text, template_id::text, template_version, title, kind, status::text, retain_until, current_version, created_by::text, created_at, updated_at`
+
+func scanReport(row pgx.Row) (*ReportRow, error) {
+	var r ReportRow
+	err := row.Scan(&r.ID, &r.OrganisationID, &r.ClientID, &r.EngagementID, &r.TemplateID, &r.TemplateVersion, &r.Title, &r.Kind, &r.Status, &r.RetainUntil, &r.CurrentVersion, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt)
+	return &r, err
+}
+
+// VersionRow mirrors report_versions (drizzle key order). RedactionTerms is
+// server-only and never serialised.
+type VersionRow struct {
+	ID               string            `json:"id"`
+	OrganisationID   string            `json:"organisationId"`
+	ReportID         string            `json:"reportId"`
+	Version          int               `json:"version"`
+	Status           string            `json:"status"`
+	Content          json.RawMessage   `json:"content"`
+	RedactionTerms   []string          `json:"-"`
+	Immutable        bool              `json:"immutable"`
+	ClientVisible    bool              `json:"clientVisible"`
+	StorageKeyPDF    *string           `json:"storageKeyPdf"`
+	StorageKeyDOCX   *string           `json:"storageKeyDocx"`
+	ExportKeys       map[string]string `json:"exportKeys"`
+	ExportChecksums  map[string]string `json:"exportChecksums"`
+	RenderStatus     string            `json:"renderStatus"`
+	RenderError      *string           `json:"renderError"`
+	RenderedAt       *db.Time          `json:"renderedAt"`
+	Checksum         *string           `json:"checksum"`
+	CreatedBy        *string           `json:"createdBy"`
+	ApprovedBy       *string           `json:"approvedBy"`
+	ApprovedAt       *db.Time          `json:"approvedAt"`
+	ClientApprovedBy *string           `json:"clientApprovedBy"`
+	ClientApprovedAt *db.Time          `json:"clientApprovedAt"`
+	PublishedAt      *db.Time          `json:"publishedAt"`
+	CreatedAt        db.Time           `json:"createdAt"`
+}
+
+const versionCols = `id::text, organisation_id::text, report_id::text, version, status::text, content, redaction_terms, immutable, client_visible, storage_key_pdf, storage_key_docx, export_keys, export_checksums, render_status, render_error, rendered_at, checksum, created_by::text, approved_by::text, approved_at, client_approved_by::text, client_approved_at, published_at, created_at`
+
+func scanVersion(row pgx.Row) (*VersionRow, error) {
+	var v VersionRow
+	var content, keys, sums []byte
+	err := row.Scan(&v.ID, &v.OrganisationID, &v.ReportID, &v.Version, &v.Status, &content, &v.RedactionTerms, &v.Immutable, &v.ClientVisible,
+		&v.StorageKeyPDF, &v.StorageKeyDOCX, &keys, &sums, &v.RenderStatus, &v.RenderError, &v.RenderedAt, &v.Checksum,
+		&v.CreatedBy, &v.ApprovedBy, &v.ApprovedAt, &v.ClientApprovedBy, &v.ClientApprovedAt, &v.PublishedAt, &v.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	v.Content = content
+	v.ExportKeys, v.ExportChecksums = map[string]string{}, map[string]string{}
+	_ = json.Unmarshal(keys, &v.ExportKeys)
+	_ = json.Unmarshal(sums, &v.ExportChecksums)
+	return &v, nil
+}
+
+// MarshalJSON keeps exportKeys/exportChecksums in reportFormats order is not
+// needed (drizzle returned jsonb key order); Go sorts map keys, which is
+// acceptable for these maps (documented deviation).
+
+// TransitionRow mirrors report_transitions.
+type TransitionRow struct {
+	ID              string  `json:"id"`
+	OrganisationID  string  `json:"organisationId"`
+	ReportID        string  `json:"reportId"`
+	ReportVersionID string  `json:"reportVersionId"`
+	FromStatus      string  `json:"fromStatus"`
+	ToStatus        string  `json:"toStatus"`
+	ActorID         *string `json:"actorId"`
+	Comment         *string `json:"comment"`
+	CreatedAt       db.Time `json:"createdAt"`
+}
+
+type engagementRow struct {
+	ID, OrganisationID, ClientID, Name, Reference string
+	Type, Status, Objectives, Constraints         *string
+	StartDate, EndDate                            *string
+	ArchivedAt                                    *time.Time
+}
+
+func (s *Service) requireTemplate(ctx context.Context, organisationID, id string) (*TemplateRow, error) {
+	if !db.IsUUID(id) {
+		return nil, ScopeError("")
+	}
+	t, err := scanTemplate(s.q(ctx).QueryRow(ctx, `select `+templateCols+` from report_templates where id = $1 and organisation_id = $2 limit 1`, id, organisationID))
+	if db.IsNoRows(err) {
+		return nil, ScopeError("")
+	}
+	return t, err
+}
+
+func (s *Service) requireReport(ctx context.Context, organisationID, id string) (*ReportRow, error) {
+	if !db.IsUUID(id) {
+		return nil, ScopeError("")
+	}
+	r, err := scanReport(s.q(ctx).QueryRow(ctx, `select `+reportCols+` from reports where id = $1 and organisation_id = $2 limit 1`, id, organisationID))
+	if db.IsNoRows(err) {
+		return nil, ScopeError("")
+	}
+	return r, err
+}
+
+func (s *Service) requireCurrentVersion(ctx context.Context, organisationID string, r *ReportRow, forUpdate bool) (*VersionRow, error) {
+	lock := ""
+	if forUpdate {
+		lock = " for update"
+	}
+	v, err := scanVersion(s.q(ctx).QueryRow(ctx, `select `+versionCols+` from report_versions where organisation_id = $1 and report_id = $2 and version = $3 limit 1`+lock, organisationID, r.ID, r.CurrentVersion))
+	if db.IsNoRows(err) {
+		return nil, ScopeError("Current report version is unavailable")
+	}
+	return v, err
+}
+
+func (s *Service) requireEngagement(ctx context.Context, organisationID, id string) (*engagementRow, error) {
+	var e engagementRow
+	err := s.q(ctx).QueryRow(ctx, `select id::text, organisation_id::text, client_id::text, name, reference, type, status::text,
+objectives, constraints, start_date::text, end_date::text, archived_at
+from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, id, organisationID).
+		Scan(&e.ID, &e.OrganisationID, &e.ClientID, &e.Name, &e.Reference, &e.Type, &e.Status, &e.Objectives, &e.Constraints, &e.StartDate, &e.EndDate, &e.ArchivedAt)
+	if db.IsNoRows(err) {
+		return nil, ScopeError("")
+	}
+	return &e, err
+}
+
+func assertWritable(status string, archivedAt *time.Time) error {
+	if archivedAt != nil || status == "archived" || status == "cancelled" {
+		return apperr.EngagementReadOnly()
+	}
+	return nil
+}
+
+// lockWritableEngagement mirrors lockWritableEngagement (FOR SHARE).
+func (s *Service) lockWritableEngagement(ctx context.Context, organisationID, engagementID string) error {
+	var status string
+	var archivedAt *time.Time
+	err := s.q(ctx).QueryRow(ctx, `select status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null for share`, engagementID, organisationID).Scan(&status, &archivedAt)
+	if db.IsNoRows(err) {
+		return ScopeError("")
+	}
+	if err != nil {
+		return err
+	}
+	return assertWritable(status, archivedAt)
+}
+
+// ---- validation ----------------------------------------------------------
+
+// ValidateTemplate mirrors validateReportTemplate (mutates sections/exam).
+func ValidateTemplate(raw []byte) (*TemplateDefinition, error) {
+	if len(raw) > MaxLayoutLength {
+		return nil, invalid("Report layout exceeds the 40 MB limit")
+	}
+	var def TemplateDefinition
+	if err := json.Unmarshal(raw, &def); err != nil {
+		if json.Valid(raw) {
+			// Well-formed JSON with the wrong shape: TS reached a zod parse
+			// (or a TypeError) and the editor showed its fallback text.
+			return nil, zodFail([]any{}, "invalid_type", "Invalid input")
+		}
+		// TS: JSON.parse threw a SyntaxError whose V8 message the editor
+		// displayed verbatim; the wording cannot be reproduced exactly.
+		return nil, invalid("Report layout is not valid JSON")
+	}
+	sections, err := ParseReportSections(def.Sections)
+	if err != nil {
+		return nil, err
+	}
+	def.Sections = sections
+	if def.Exam, err = ParseExam(def.Exam); err != nil {
+		return nil, err
+	}
+	ids := map[string]bool{}
+	for _, sct := range def.Sections {
+		if strings.TrimSpace(sct.ID) == "" || ids[sct.ID] {
+			return nil, invalid("Report section identifiers must be unique")
+		}
+		ids[sct.ID] = true
+		if sct.Type == "reusable_content" && deref(sct.ReusableKey) == "" {
+			return nil, invalid("Reusable sections require a reusable content key")
+		}
+	}
+	if !hexColour.MatchString(def.Branding.PrimaryColour) || !hexColour.MatchString(def.Branding.AccentColour) {
+		return nil, invalid("Brand colours must use six-digit hexadecimal values")
+	}
+	if def.Typography.BodySize < 8 || def.Typography.BodySize > 16 {
+		return nil, invalid("Report body text must be between 8 and 16 points")
+	}
+	return &def, nil
+}
+
+// ---- templates -----------------------------------------------------------
+
+// CreateTemplate mirrors createReportTemplate.
+func (s *Service) CreateTemplate(ctx context.Context, meta audit.RequestMeta, a Actor, name, clientID string, definition []byte, customCSS *string) (*TemplateRow, error) {
+	def, err := ValidateTemplate(definition)
+	if err != nil {
+		return nil, err
+	}
+	if clientID != "" {
+		var id string
+		err := s.q(ctx).QueryRow(ctx, `select id::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, clientID, a.OrganisationID).Scan(&id)
+		if db.IsNoRows(err) {
+			return nil, ScopeError("Client is unavailable")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var latest int
+	err = s.q(ctx).QueryRow(ctx, `select coalesce(max(version), 0) from report_templates where organisation_id = $1 and name = $2`, a.OrganisationID, name).Scan(&latest)
+	if err != nil {
+		return nil, err
+	}
+	stored, _ := json.Marshal(def)
+	row, err := scanTemplate(s.q(ctx).QueryRow(ctx, `insert into report_templates (organisation_id, client_id, name, version, definition, custom_css, created_by)
+values ($1, $2, $3, $4, $5, $6, $7) returning `+templateCols,
+		a.OrganisationID, nullable(clientID), strings.TrimSpace(name), latest+1, stored, customCSS, a.UserID))
+	if err != nil {
+		return nil, err
+	}
+	var client any
+	if clientID != "" {
+		client = clientID
+	}
+	return row, s.audit(ctx, meta, a, "report_template.created", "report_template", row.ID,
+		map[string]any{"name": name, "version": row.Version, "clientId": client}, nil, nil)
+}
+
+// ReviseTemplate mirrors reviseReportTemplate.
+func (s *Service) ReviseTemplate(ctx context.Context, meta audit.RequestMeta, a Actor, templateID string, definition []byte, customCSS *string) (*TemplateRow, error) {
+	def, err := ValidateTemplate(definition)
+	if err != nil {
+		return nil, err
+	}
+	var out *TemplateRow
+	err = s.DB.Tx(ctx, func(ctx context.Context) error {
+		t, err := s.requireTemplate(ctx, a.OrganisationID, templateID)
+		if err != nil {
+			return err
+		}
+		var latestID string
+		if err := s.q(ctx).QueryRow(ctx, `select id::text from report_templates where organisation_id = $1 and name = $2 order by version desc limit 1`, a.OrganisationID, t.Name).Scan(&latestID); err != nil || latestID != t.ID {
+			return domainErr("Only the latest report template can be revised")
+		}
+		stored, _ := json.Marshal(def)
+		out, err = scanTemplate(s.q(ctx).QueryRow(ctx, `insert into report_templates (organisation_id, client_id, name, version, definition, custom_css, created_by)
+values ($1, $2, $3, $4, $5, $6, $7) returning `+templateCols, a.OrganisationID, t.ClientID, t.Name, t.Version+1, stored, customCSS, a.UserID))
+		if err != nil {
+			return err
+		}
+		if _, err := s.q(ctx).Exec(ctx, `update report_templates set superseded_at = $1 where id = $2`, s.now(), t.ID); err != nil {
+			return err
+		}
+		return s.audit(ctx, meta, a, "report_template.revised", "report_template", out.ID,
+			map[string]any{"previousTemplateId": t.ID, "version": out.Version}, nil, nil)
+	})
+	return out, err
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// ---- model building -------------------------------------------------------
+
+type clientDefaults struct {
+	ReportPreferences map[string]any
+	RetentionPolicy   map[string]any
+}
+
+func (s *Service) readClientDefaults(ctx context.Context, clientID string) (*clientDefaults, error) {
+	var prefs, policy []byte
+	err := s.q(ctx).QueryRow(ctx, `select report_preferences, retention_policy from clients where id = $1 and deleted_at is null limit 1`, clientID).Scan(&prefs, &policy)
+	if db.IsNoRows(err) {
+		return nil, domainErr("Client was not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := &clientDefaults{ReportPreferences: map[string]any{}, RetentionPolicy: map[string]any{}}
+	_ = json.Unmarshal(prefs, &out.ReportPreferences)
+	_ = json.Unmarshal(policy, &out.RetentionPolicy)
+	if out.ReportPreferences == nil {
+		out.ReportPreferences = map[string]any{}
+	}
+	if out.RetentionPolicy == nil {
+		out.RetentionPolicy = map[string]any{}
+	}
+	return out, nil
+}
+
+// positiveDays mirrors positiveDays (src/lib/clients/policy.ts).
+func positiveDays(v any) (int, bool) {
+	var n float64
+	switch x := v.(type) {
+	case float64:
+		n = x
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		if err != nil {
+			return 0, false
+		}
+		n = f
+	case bool:
+		if x {
+			n = 1
+		}
+	default:
+		return 0, false
+	}
+	if math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 || n > 36_500 {
+		return 0, false
+	}
+	return int(math.Floor(n)), true
+}
+
+// applyClientPreferences mirrors applyClientReportPreferences.
+func applyClientPreferences(def *TemplateDefinition, prefs map[string]any) {
+	if prefs == nil {
+		return
+	}
+	var pageSize *string
+	if p, ok := prefs["pageSize"].(string); ok && (p == "A4" || p == "LETTER") {
+		pageSize = &p
+	}
+	terms := ""
+	if t, ok := prefs["redactionTerms"].(string); ok {
+		terms = strings.TrimSpace(t)
+	}
+	if def.Typography.PageSize == nil {
+		def.Typography.PageSize = pageSize
+	}
+	current := def.Variables["redactionTerms"]
+	next := current
+	if next == "" {
+		next = terms
+	}
+	if next != current {
+		if def.Variables == nil {
+			def.Variables = map[string]string{}
+		}
+		def.Variables["redactionTerms"] = next
+	}
+}
+
+type buildInput struct {
+	OrganisationID, ReportID, ReportVersionID string
+	Version                                   int
+	Title                                     string
+	Engagement                                *engagementRow
+	Template                                  *TemplateRow
+	Kind                                      string
+	Preferences                               map[string]any
+	PreviousTerms                             []string
+}
+
+var interpolation = regexp.MustCompile(`\{\{\s*([\w.]+)\s*\}\}`)
+
+type orgBranding struct {
+	OrganisationName *string `json:"organisationName"`
+	LogoURL          *string `json:"logoUrl"`
+	PrimaryColour    *string `json:"primaryColour"`
+	AccentColour     *string `json:"accentColour"`
+	Tagline          *string `json:"tagline"`
+	Address          *string `json:"address"`
+	Website          *string `json:"website"`
+	ContactEmail     *string `json:"contactEmail"`
+	ContactPhone     *string `json:"contactPhone"`
+	WhiteLabel       *bool   `json:"whiteLabel"`
+	PreparedBy       *string `json:"preparedBy"`
+}
+
+// mergeBranding mirrors `{...organisationBranding, ...definition.branding}`:
+// a template key that is present (even "") wins over the organisation's.
+func mergeBranding(org orgBranding, tpl Branding) orgBranding {
+	pick := func(t, o *string) *string {
+		if t != nil {
+			return t
+		}
+		return o
+	}
+	out := org
+	out.OrganisationName = pick(tpl.OrganisationName, org.OrganisationName)
+	out.LogoURL = pick(tpl.LogoURL, org.LogoURL)
+	out.PrimaryColour = ptr(tpl.PrimaryColour)
+	out.AccentColour = ptr(tpl.AccentColour)
+	out.Tagline = pick(tpl.Tagline, org.Tagline)
+	out.Address = pick(tpl.Address, org.Address)
+	out.Website = pick(tpl.Website, org.Website)
+	out.ContactEmail = pick(tpl.ContactEmail, org.ContactEmail)
+	out.ContactPhone = pick(tpl.ContactPhone, org.ContactPhone)
+	out.PreparedBy = pick(tpl.PreparedBy, org.PreparedBy)
+	if tpl.WhiteLabel != nil {
+		out.WhiteLabel = tpl.WhiteLabel
+	}
+	return out
+}
+
+func strList(raw []string) []string {
+	if raw == nil {
+		return []string{}
+	}
+	return raw
+}
+
+// buildModel mirrors buildReportModel.
+func (s *Service) buildModel(ctx context.Context, in buildInput) (*DocumentModel, []string, error) {
+	q := s.q(ctx)
+	prefs := in.Preferences
+	if prefs == nil {
+		d, err := s.readClientDefaults(ctx, in.Engagement.ClientID)
+		if err != nil {
+			return nil, nil, err
+		}
+		prefs = d.ReportPreferences
+	}
+	def, err := decodeDefinition(in.Template.Definition)
+	if err != nil {
+		return nil, nil, err
+	}
+	if kind := sectionsForKind(orDefault(in.Kind, "assessment")); kind != nil {
+		def.Sections = kind
+	}
+	applyClientPreferences(def, prefs)
+
+	var orgName string
+	var orgBrand orgBranding
+	var orgBrandRaw []byte
+	if err := q.QueryRow(ctx, `select name, branding from organisations where id = $1 limit 1`, in.OrganisationID).Scan(&orgName, &orgBrandRaw); err != nil && !db.IsNoRows(err) {
+		return nil, nil, err
+	}
+	_ = json.Unmarshal(orgBrandRaw, &orgBrand)
+	var clientName string
+	var clientAddress, clientIndustry *string
+	var clientBrandRaw []byte
+	clientFound := true
+	err = q.QueryRow(ctx, `select name, branding, address, industry from clients where id = $1 and organisation_id = $2 limit 1`, in.Engagement.ClientID, in.OrganisationID).
+		Scan(&clientName, &clientBrandRaw, &clientAddress, &clientIndustry)
+	if db.IsNoRows(err) {
+		clientFound = false
+	} else if err != nil {
+		return nil, nil, err
+	}
+	var clientBrand struct {
+		LogoURL *string `json:"logoUrl"`
+	}
+	_ = json.Unmarshal(clientBrandRaw, &clientBrand)
+
+	var scope []ScopeRow
+	var scopeVersionID string
+	err = q.QueryRow(ctx, `select id::text from scope_versions where organisation_id = $1 and engagement_id = $2 and status = 'approved' order by version desc limit 1`, in.OrganisationID, in.Engagement.ID).Scan(&scopeVersionID)
+	if err != nil && !db.IsNoRows(err) {
+		return nil, nil, err
+	}
+	scope = []ScopeRow{}
+	if scopeVersionID != "" {
+		rows, err := q.Query(ctx, `select name, value, scope_status from scope_items where organisation_id = $1 and scope_version_id = $2 order by name asc`, in.OrganisationID, scopeVersionID)
+		if err != nil {
+			return nil, nil, err
+		}
+		scope, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (ScopeRow, error) {
+			var x ScopeRow
+			return x, r.Scan(&x.Name, &x.Value, &x.Status)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	rows, err := q.Query(ctx, `select name, type, identifier, criticality from assets where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by name asc`, in.OrganisationID, in.Engagement.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	assets, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (AssetRow, error) {
+		var x AssetRow
+		return x, r.Scan(&x.Name, &x.Type, &x.Identifier, &x.Criticality)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	type findingRow struct {
+		id string
+		m  FindingModel
+	}
+	rows, err = q.Query(ctx, `select id::text, identifier, title, severity::text as severity_text, status::text as status_text, executive_summary, technical_detail, reproduction_steps,
+proof_of_concept, business_impact, technical_impact, remediation, "references", mappings, cwe, owasp, attack_techniques, cve, epss_score, kev,
+compliance_tags, cvss_vector, cvss_score::text
+from findings where organisation_id = $1 and engagement_id = $2 and status::text = any($3) and deleted_at is null
+order by findings.severity desc, findings.identifier asc`, in.OrganisationID, in.Engagement.ID, ReportableFindingStatuses)
+	if err != nil {
+		return nil, nil, err
+	}
+	findingRows, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (findingRow, error) {
+		var x findingRow
+		var mappings []byte
+		var kev bool
+		var refs, techniques, tags []string
+		err := r.Scan(&x.id, &x.m.Identifier, &x.m.Title, &x.m.Severity, &x.m.Status, &x.m.ExecutiveSummary, &x.m.TechnicalDetail, &x.m.ReproductionSteps,
+			&x.m.ProofOfConcept, &x.m.BusinessImpact, &x.m.TechnicalImpact, &x.m.Remediation, &refs, &mappings, &x.m.CWE, &x.m.OWASP, &techniques,
+			&x.m.CVE, &x.m.EPSSScore, &kev, &tags, &x.m.CVSSVector, &x.m.CVSSScore)
+		x.m.References, x.m.AttackTechniques, x.m.ComplianceTags = strList(refs), strList(techniques), strList(tags)
+		x.m.KEV = &kev
+		x.m.Mappings = []json.RawMessage{}
+		if len(mappings) > 0 {
+			var list []json.RawMessage
+			if json.Unmarshal(mappings, &list) == nil && list != nil {
+				x.m.Mappings = list
+			}
+		}
+		return x, err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	findingIDs := make([]string, len(findingRows))
+	for i, f := range findingRows {
+		findingIDs[i] = f.id
+	}
+
+	rows, err = q.Query(ctx, `select id::text, original_filename, media_type, classification::text, sha256 from evidence
+where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by original_filename asc`, in.OrganisationID, in.Engagement.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	type evRow struct {
+		id string
+		EvidenceRow
+	}
+	evidenceRows, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (evRow, error) {
+		var x evRow
+		return x, r.Scan(&x.id, &x.Filename, &x.MediaType, &x.Classification, &x.SHA256)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	linked := map[string]bool{}
+	assetsByFinding := map[string][]string{}
+	if len(findingIDs) > 0 {
+		rows, err = q.Query(ctx, `select evidence_id::text from evidence_findings where organisation_id = $1 and finding_id::text = any($2)`, in.OrganisationID, findingIDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, id := range ids {
+			linked[id] = true
+		}
+		rows, err = q.Query(ctx, `select fa.finding_id::text, a.name from finding_assets fa join assets a on a.id = fa.asset_id
+where fa.organisation_id = $1 and fa.finding_id::text = any($2)`, in.OrganisationID, findingIDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		type link struct{ finding, name string }
+		links, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (link, error) {
+			var l link
+			return l, r.Scan(&l.finding, &l.name)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, l := range links {
+			assetsByFinding[l.finding] = append(assetsByFinding[l.finding], l.name)
+		}
+	}
+	register := []EvidenceRow{}
+	for _, e := range evidenceRows {
+		if e.Classification == "client_visible" || linked[e.id] {
+			register = append(register, e.EvidenceRow)
+		}
+	}
+	var riskMatrix *RiskMatrix
+	for _, clause := range []string{"client_id = $2", "client_id is null"} {
+		args := []any{in.OrganisationID}
+		if clause == "client_id = $2" {
+			args = append(args, in.Engagement.ClientID)
+		}
+		var raw []byte
+		err := q.QueryRow(ctx, `select definition from risk_matrices where organisation_id = $1 and `+clause+` and is_default = true and superseded_at is null order by version desc limit 1`, args...).Scan(&raw)
+		if err == nil {
+			var rm RiskMatrix
+			if json.Unmarshal(raw, &rm) == nil {
+				riskMatrix = &rm
+			}
+			break
+		}
+		if !db.IsNoRows(err) {
+			return nil, nil, err
+		}
+	}
+
+	branding := mergeBranding(orgBrand, def.Branding)
+	organisationName := orDefault(orgName, "Organisation")
+	if branding.OrganisationName != nil {
+		organisationName = *branding.OrganisationName
+	}
+	if !clientFound {
+		clientName = "Client"
+	}
+	whiteLabel := branding.WhiteLabel != nil && *branding.WhiteLabel
+	startDate, endDate := deref(in.Engagement.StartDate), deref(in.Engagement.EndDate)
+
+	terms := []string{}
+	seenTerm := map[string]bool{}
+	for _, t := range append(append([]string{}, in.PreviousTerms...), ParseRedactionTerms(def.Variables["redactionTerms"])...) {
+		if !seenTerm[t] {
+			seenTerm[t] = true
+			terms = append(terms, t)
+		}
+	}
+	findings := make([]FindingModel, 0, len(findingRows))
+	for _, f := range findingRows {
+		m := f.m
+		m.AffectedAssets = strList(assetsByFinding[f.id])
+		findings = append(findings, redactFinding(m, terms))
+	}
+	counts := severityCountsFor(findings)
+	generatedDate := s.now().UTC().Format("2006-01-02")
+	variables := map[string]string{
+		"organisation.name":      organisationName,
+		"organisation.tagline":   deref(branding.Tagline),
+		"client.name":            clientName,
+		"client.industry":        deref(clientIndustry),
+		"engagement.name":        in.Engagement.Name,
+		"engagement.reference":   in.Engagement.Reference,
+		"engagement.type":        deref(in.Engagement.Type),
+		"engagement.status":      deref(in.Engagement.Status),
+		"engagement.startDate":   startDate,
+		"engagement.endDate":     endDate,
+		"engagement.objectives":  deref(in.Engagement.Objectives),
+		"engagement.constraints": deref(in.Engagement.Constraints),
+		"finding.critical":       strconv.Itoa(counts.Get("critical")),
+		"finding.high":           strconv.Itoa(counts.Get("high")),
+		"finding.medium":         strconv.Itoa(counts.Get("medium")),
+		"finding.low":            strconv.Itoa(counts.Get("low")),
+		"finding.informational":  strconv.Itoa(counts.Get("informational")),
+		"report.title":           in.Title,
+		"report.version":         strconv.Itoa(in.Version),
+		"report.classification":  def.Classification,
+		"generated.date":         generatedDate,
+	}
+	for k, v := range def.Variables {
+		variables[k] = v
+	}
+	delete(variables, "redactionTerms")
+	interpolate := func(v *string) string {
+		if v == nil {
+			return ""
+		}
+		return interpolation.ReplaceAllStringFunc(*v, func(m string) string {
+			return variables[interpolation.FindStringSubmatch(m)[1]]
+		})
+	}
+	ctxValues := map[string]any{
+		"hasFindings": len(findingRows) > 0,
+		"hasEvidence": len(register) > 0,
+		"hasScope":    len(scope) > 0,
+		"status":      deref(in.Engagement.Status),
+		"hasCritical": counts.Get("critical") > 0,
+		"hasHigh":     counts.Get("high") > 0,
+	}
+	sections := []ModelSection{}
+	for _, sd := range def.Sections {
+		if !conditionMatches(sd.Condition, ctxValues) {
+			continue
+		}
+		raw := resolveSectionContent(sd, def)
+		var content *string
+		if sd.Type == "code" {
+			content = raw
+		} else {
+			v := interpolate(raw)
+			content = &v
+		}
+		ms := ModelSection{}
+		if sd.Type == "executive_summary" {
+			auto := strings.TrimSpace(deref(content)) == ""
+			if auto {
+				content = ptr(DefaultExecutiveSummary(counts, findings))
+			}
+			ms.AutoSummary = &auto
+		}
+		d := sd
+		d.Content = nil
+		title := interpolate(sd.Title)
+		d.Title = &title
+		ms.Definition = d
+		ms.Content = content
+		sections = append(sections, ms)
+	}
+	testingWindow := "Not recorded"
+	if startDate != "" || endDate != "" {
+		testingWindow = orDefault(startDate, "not recorded") + " – " + orDefault(endDate, "not recorded")
+	}
+	contacts := []ContactRow{{Role: "Assessing organisation", Name: organisationName, Email: branding.ContactEmail, Phone: branding.ContactPhone}}
+	if branding.PreparedBy != nil && *branding.PreparedBy != "" {
+		contacts = append(contacts, ContactRow{Role: "Prepared by", Name: *branding.PreparedBy, Email: branding.ContactEmail})
+	}
+	pageSize := "LETTER"
+	if deref(def.Typography.PageSize) == "A4" {
+		pageSize = "A4"
+	}
+	showPages := true
+	if def.Footer.ShowPageNumbers != nil {
+		showPages = *def.Footer.ShowPageNumbers
+	}
+	clientLogo := def.Branding.ClientLogoURL
+	if clientLogo == nil {
+		clientLogo = clientBrand.LogoURL
+	}
+	address := branding.Address
+	if address == nil {
+		address = clientAddress
+	}
+	signatures := def.Signatures
+	if signatures == nil {
+		signatures = []Signature{}
+	}
+	hl, hr, fl, wm := interpolate(def.Header.Left), interpolate(def.Header.Right), interpolate(def.Footer.Left), interpolate(def.Watermark)
+	model := &DocumentModel{
+		Exam:                def.Exam,
+		ReportID:            in.ReportID,
+		ReportVersionID:     in.ReportVersionID,
+		Version:             in.Version,
+		Title:               in.Title,
+		OrganisationName:    organisationName,
+		ClientName:          clientName,
+		EngagementName:      in.Engagement.Name,
+		EngagementReference: in.Engagement.Reference,
+		Classification:      def.Classification,
+		GeneratedAt:         db.JSTime(s.now()),
+		WhiteLabel:          &whiteLabel,
+		Tagline:             branding.Tagline,
+		LogoDataURI:         SafeLogoDataURI(branding.LogoURL),
+		ClientLogoDataURI:   SafeLogoDataURI(clientLogo),
+		StartDate:           in.Engagement.StartDate,
+		EndDate:             in.Engagement.EndDate,
+		PreparedBy:          branding.PreparedBy,
+		Address:             address,
+		Website:             branding.Website,
+		ContactEmail:        branding.ContactEmail,
+		ContactPhone:        branding.ContactPhone,
+		DocumentControl: []ControlRow{
+			{"Document title", in.Title},
+			{"Version", strconv.Itoa(in.Version)},
+			{"Client", clientName},
+			{"Engagement", in.Engagement.Name + " (" + in.Engagement.Reference + ")"},
+			{"Classification", def.Classification},
+			{"Date of issue", generatedDate},
+			{"Testing window", testingWindow},
+			{"Prepared by", or(branding.PreparedBy, organisationName)},
+		},
+		SeverityRatings: DefaultSeverityRatings,
+		Glossary:        DefaultPentestGlossary,
+		Contacts:        contacts,
+		Recommendations: recommendationsFor(findings),
+		RiskMatrix:      riskMatrix,
+		Theme: Theme{
+			PrimaryColour:   or(branding.PrimaryColour, def.Branding.PrimaryColour),
+			AccentColour:    or(branding.AccentColour, def.Branding.AccentColour),
+			BodyFont:        def.Typography.BodyFont,
+			HeadingFont:     def.Typography.HeadingFont,
+			BodySize:        def.Typography.BodySize,
+			PageSize:        &pageSize,
+			CustomCSS:       in.Template.CustomCSS,
+			HeaderLeft:      &hl,
+			HeaderRight:     &hr,
+			FooterLeft:      &fl,
+			ShowPageNumbers: showPages,
+			Watermark:       &wm,
+		},
+		Sections:       sections,
+		Findings:       findings,
+		Scope:          scope,
+		Assets:         emptyList(assets),
+		Evidence:       register,
+		SeverityCounts: counts,
+		Signatures:     signatures,
+	}
+	return model, terms, nil
+}
+
+func orDefault(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
+}
+
+func decodeDefinition(raw []byte) (*TemplateDefinition, error) {
+	var def TemplateDefinition
+	if err := json.Unmarshal(raw, &def); err != nil {
+		return nil, fmt.Errorf("report template definition is invalid: %w", err)
+	}
+	return &def, nil
+}
+
+func redactFinding(f FindingModel, terms []string) FindingModel {
+	if len(terms) == 0 {
+		return f
+	}
+	red := func(v *string) *string {
+		if v == nil {
+			return nil
+		}
+		r := RedactReportText(*v, terms)
+		return &r
+	}
+	f.ExecutiveSummary = red(f.ExecutiveSummary)
+	f.TechnicalDetail = red(f.TechnicalDetail)
+	f.ReproductionSteps = red(f.ReproductionSteps)
+	f.ProofOfConcept = red(f.ProofOfConcept)
+	f.BusinessImpact = red(f.BusinessImpact)
+	f.TechnicalImpact = red(f.TechnicalImpact)
+	f.Remediation = red(f.Remediation)
+	return f
+}
+
+func resolveSectionContent(sd SectionDefinition, def *TemplateDefinition) *string {
+	if sd.Type == "reusable_content" || deref(sd.ReusableKey) != "" {
+		if v, ok := def.ReusableContent[deref(sd.ReusableKey)]; ok {
+			return &v
+		}
+		return sd.Content
+	}
+	if sd.Type == "methodology" {
+		key := "methodology"
+		if sd.ReusableKey != nil {
+			key = *sd.ReusableKey
+		}
+		if v, ok := def.ReusableContent[key]; ok {
+			return &v
+		}
+		if sd.Content != nil {
+			return sd.Content
+		}
+		return ptr(DefaultMethodology)
+	}
+	if sd.Type == "confidentiality" {
+		if sd.Content != nil {
+			return sd.Content
+		}
+		return ptr(DefaultConfidentialityNotice)
+	}
+	return sd.Content
+}
+
+func conditionMatches(c *ReportCondition, context map[string]any) bool {
+	if c == nil {
+		return true
+	}
+	value := context[c.Field]
+	switch c.Operator {
+	case "truthy":
+		return truthy(value)
+	case "not_equals":
+		return value != c.Value
+	}
+	return value == c.Value
+}
+
+// ---- report lifecycle -----------------------------------------------------
+
+// Created mirrors the createReport result.
+type Created struct {
+	Report  *ReportRow     `json:"report"`
+	Version *VersionRow    `json:"version"`
+	Model   *DocumentModel `json:"model"`
+}
+
+// CreateReport mirrors createReport.
+func (s *Service) CreateReport(ctx context.Context, meta audit.RequestMeta, a Actor, engagementID, templateID, title, kind string) (*Created, error) {
+	t, err := s.requireTemplate(ctx, a.OrganisationID, templateID)
+	if err != nil {
+		return nil, err
+	}
+	e, err := s.requireEngagement(ctx, a.OrganisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	if err := assertWritable(deref(e.Status), e.ArchivedAt); err != nil {
+		return nil, err
+	}
+	if t.ClientID != nil && *t.ClientID != e.ClientID {
+		return nil, ScopeError("Template belongs to another client")
+	}
+	defaults, err := s.readClientDefaults(ctx, e.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	kind = orDefault(kind, "assessment")
+	reportID, versionID := uuid.NewString(), uuid.NewString()
+	model, terms, err := s.buildModel(ctx, buildInput{
+		OrganisationID: a.OrganisationID, ReportID: reportID, ReportVersionID: versionID, Version: 1,
+		Title: title, Engagement: e, Template: t, Preferences: defaults.ReportPreferences, Kind: kind,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var retainUntil *time.Time
+	if days, ok := positiveDays(defaults.RetentionPolicy["reportDays"]); ok {
+		v := s.now().Add(time.Duration(days) * 24 * time.Hour)
+		retainUntil = &v
+	}
+	out := &Created{Model: model}
+	err = s.DB.Tx(ctx, func(ctx context.Context) error {
+		if err := s.lockWritableEngagement(ctx, a.OrganisationID, e.ID); err != nil {
+			return err
+		}
+		r, err := scanReport(s.q(ctx).QueryRow(ctx, `insert into reports (id, organisation_id, client_id, engagement_id, template_id, template_version, title, kind, retain_until, created_by)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning `+reportCols,
+			reportID, a.OrganisationID, e.ClientID, e.ID, t.ID, t.Version, strings.TrimSpace(title), kind, retainUntil, a.UserID))
+		if err != nil {
+			return err
+		}
+		content, _ := json.Marshal(model)
+		v, err := scanVersion(s.q(ctx).QueryRow(ctx, `insert into report_versions (id, organisation_id, report_id, version, status, content, redaction_terms, created_by)
+values ($1, $2, $3, 1, 'draft', $4, $5, $6) returning `+versionCols, versionID, a.OrganisationID, reportID, content, terms, a.UserID))
+		if err != nil {
+			return err
+		}
+		out.Report, out.Version = r, v
+		return s.audit(ctx, meta, a, "report.created", "report", reportID,
+			map[string]any{"engagementId": e.ID, "templateId": t.ID, "templateVersion": t.Version}, nil, nil)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SaveDraft mirrors saveReportDraft.
+func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor, reportID, versionID, expectedRevision string, definition []byte, customCSS *string) (*DocumentModel, error) {
+	def, err := ValidateTemplate(definition)
+	if err != nil {
+		return nil, err
+	}
+	var content *DocumentModel
+	err = s.DB.Tx(ctx, func(ctx context.Context) error {
+		r, err := s.requireReport(ctx, a.OrganisationID, reportID)
+		if err != nil {
+			return err
+		}
+		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
+			return err
+		}
+		if !db.IsUUID(versionID) {
+			return ScopeError("This is no longer the current report version")
+		}
+		v, err := scanVersion(s.q(ctx).QueryRow(ctx, `select `+versionCols+` from report_versions where id = $1 and report_id = $2 and organisation_id = $3 for update`, versionID, r.ID, a.OrganisationID))
+		if db.IsNoRows(err) || (err == nil && v.Version != r.CurrentVersion) {
+			return ScopeError("This is no longer the current report version")
+		}
+		if err != nil {
+			return err
+		}
+		if v.Immutable || (v.Status != "draft" && v.Status != "changes_requested") {
+			return domainErr("Only draft reports or requested changes can be edited")
+		}
+		if v.RenderStatus == "queued" || v.RenderStatus == "running" {
+			return domainErr("Wait for report generation to finish before editing")
+		}
+		current, err := parseModel(v.Content)
+		if err != nil {
+			return err
+		}
+		if or(current.EditRevision, "initial") != expectedRevision {
+			return domainErr("This draft changed in another window. Reload before saving.")
+		}
+		previous := map[string]ModelSection{}
+		for _, sct := range current.Sections {
+			previous[sct.Definition.ID] = sct
+		}
+		next := current.clone()
+		next.EditRevision = ptr(uuid.NewString())
+		next.Exam = def.Exam
+		next.Classification = def.Classification
+		if deref(def.Branding.OrganisationName) != "" {
+			next.OrganisationName = *def.Branding.OrganisationName
+		}
+		next.Sections = []ModelSection{}
+		for _, sd := range def.Sections {
+			prev, hadPrev := previous[sd.ID]
+			ms := ModelSection{}
+			content := sd.Content
+			if sd.Type == "executive_summary" {
+				auto := strings.TrimSpace(deref(sd.Content)) == "" ||
+					(hadPrev && deref(prev.Content) == deref(sd.Content) && prev.Content != nil == (sd.Content != nil) && isAutomaticSummary(prev, current))
+				ms.AutoSummary = &auto
+				if auto {
+					content = ptr(DefaultExecutiveSummary(current.SeverityCounts, current.Findings))
+				}
+			}
+			d := sd
+			d.Content = nil
+			ms.Definition = d
+			ms.Content = content
+			next.Sections = append(next.Sections, ms)
+		}
+		next.Theme.PrimaryColour = def.Branding.PrimaryColour
+		next.Theme.AccentColour = def.Branding.AccentColour
+		next.Theme.HeaderLeft = def.Header.Left
+		next.Theme.HeaderRight = def.Header.Right
+		next.Theme.FooterLeft = def.Footer.Left
+		next.Theme.CustomCSS = customCSS
+		stored, _ := json.Marshal(next)
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, render_status = 'not_requested', render_error = null, rendered_at = null,
+export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $2`, stored, v.ID); err != nil {
+			return err
+		}
+		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1 where id = $2`, s.now(), r.ID); err != nil {
+			return err
+		}
+		content = next
+		return s.audit(ctx, meta, a, "report.draft_saved", "report", r.ID,
+			map[string]any{"version": v.Version, "blocks": len(next.Sections)}, nil, nil)
+	})
+	return content, err
+}
+
+func isAutomaticSummary(sct ModelSection, model *DocumentModel) bool {
+	if sct.Definition.Type != "executive_summary" {
+		return false
+	}
+	if sct.AutoSummary != nil {
+		return *sct.AutoSummary
+	}
+	return strings.TrimSpace(deref(sct.Content)) == "" || deref(sct.Content) == DefaultExecutiveSummary(model.SeverityCounts, model.Findings)
+}
+
+func refreshSummarySections(current, fresh *DocumentModel) []ModelSection {
+	out := []ModelSection{}
+	for _, sct := range current.Sections {
+		if isAutomaticSummary(sct, current) {
+			sct.AutoSummary = ptr(true)
+			sct.Content = ptr(DefaultExecutiveSummary(fresh.SeverityCounts, fresh.Findings))
+		}
+		out = append(out, sct)
+	}
+	return out
+}
+
+// CreateRevision mirrors createReportRevision.
+func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string) (*VersionRow, error) {
+	var out *VersionRow
+	err := s.DB.Tx(ctx, func(ctx context.Context) error {
+		r, err := s.requireReport(ctx, a.OrganisationID, reportID)
+		if err != nil {
+			return err
+		}
+		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
+			return err
+		}
+		current, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, false)
+		if err != nil {
+			return err
+		}
+		if !current.Immutable && r.Status != "published" {
+			return domainErr("Create a revision only after a report has been published")
+		}
+		version := r.CurrentVersion + 1
+		id := uuid.NewString()
+		if r.TemplateID == nil {
+			return domainErr("A report template is required to create a revision")
+		}
+		t, err := s.requireTemplate(ctx, a.OrganisationID, *r.TemplateID)
+		if err != nil {
+			return err
+		}
+		e, err := s.requireEngagement(ctx, a.OrganisationID, r.EngagementID)
+		if err != nil {
+			return err
+		}
+		content, terms, err := s.buildModel(ctx, buildInput{
+			PreviousTerms: current.RedactionTerms, OrganisationID: a.OrganisationID, ReportID: r.ID,
+			ReportVersionID: id, Version: version, Title: r.Title, Engagement: e, Template: t, Kind: r.Kind,
+		})
+		if err != nil {
+			return err
+		}
+		previous, err := parseModel(current.Content)
+		if err != nil {
+			return err
+		}
+		if previous.EditRevision != nil {
+			content.Sections = refreshSummarySections(previous, content)
+			content.Exam = previous.Exam
+			content.Theme = previous.Theme
+			content.Classification = previous.Classification
+			content.OrganisationName = previous.OrganisationName
+			content.EditRevision = ptr(uuid.NewString())
+		}
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = 'superseded' where id = $1`, current.ID); err != nil {
+			return err
+		}
+		stored, _ := json.Marshal(content)
+		out, err = scanVersion(s.q(ctx).QueryRow(ctx, `insert into report_versions (id, organisation_id, report_id, version, status, content, redaction_terms, created_by)
+values ($1, $2, $3, $4, 'draft', $5, $6, $7) returning `+versionCols, id, a.OrganisationID, r.ID, version, stored, terms, a.UserID))
+		if err != nil {
+			return err
+		}
+		if _, err := s.q(ctx).Exec(ctx, `update reports set current_version = $1, status = 'draft', updated_at = $2 where id = $3`, version, s.now(), r.ID); err != nil {
+			return err
+		}
+		return s.audit(ctx, meta, a, "report.revision_created", "report", r.ID,
+			map[string]any{"previousVersion": current.Version, "version": version}, nil, nil)
+	})
+	return out, err
+}
+
+// Transition mirrors transitionReport. Domain events are emitted after the
+// caller's transaction commits via the returned emit func.
+func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Actor, reportID, toStatus string, comment *string) (*ReportRow, func(context.Context), error) {
+	var updated *ReportRow
+	err := s.DB.Tx(ctx, func(ctx context.Context) error {
+		r, err := s.requireReport(ctx, a.OrganisationID, reportID)
+		if err != nil {
+			return err
+		}
+		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
+			return err
+		}
+		v, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, false)
+		if err != nil {
+			return err
+		}
+		if !allowedTransition(r.Status, toStatus) {
+			return domainErr(fmt.Sprintf("Report cannot transition from %s to %s", r.Status, toStatus))
+		}
+		if v.Immutable && toStatus != "superseded" && toStatus != "archived" {
+			return domainErr("Published report versions are immutable")
+		}
+		if toStatus == "changes_requested" && strings.TrimSpace(deref(comment)) == "" {
+			return domainErr("Changes requested requires a comment")
+		}
+		if toStatus == "qa_approved" && v.CreatedBy != nil && *v.CreatedBy == a.UserID {
+			return domainErr("Report authors cannot complete QA approval")
+		}
+		if toStatus == "approved" && v.ApprovedBy != nil && *v.ApprovedBy == a.UserID {
+			return domainErr("Final approval requires a different approver from QA")
+		}
+		if toStatus == "published" && v.RenderStatus != "completed" {
+			return domainErr("Generate final exports before publication")
+		}
+		now := s.now()
+		updated, err = scanReport(s.q(ctx).QueryRow(ctx, `update reports set status = $1, updated_at = $2 where id = $3 and status = $4 returning `+reportCols, toStatus, now, r.ID, r.Status))
+		if db.IsNoRows(err) {
+			return domainErr("Report state changed; reload and retry")
+		}
+		if err != nil {
+			return err
+		}
+		approvedBy := v.ApprovedBy
+		if toStatus == "qa_approved" || toStatus == "approved" || toStatus == "published" {
+			approvedBy = &a.UserID
+		}
+		var approvedAt, publishedAt any = nilTime(v.ApprovedAt), nilTime(v.PublishedAt)
+		if toStatus == "approved" {
+			approvedAt = now
+		}
+		if toStatus == "published" {
+			publishedAt = now
+		}
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5 where id = $6`,
+			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, v.ID); err != nil {
+			return err
+		}
+		if _, err := s.q(ctx).Exec(ctx, `insert into report_transitions (organisation_id, report_id, report_version_id, from_status, to_status, actor_id, comment)
+values ($1, $2, $3, $4, $5, $6, $7)`, a.OrganisationID, r.ID, v.ID, r.Status, toStatus, a.UserID, comment); err != nil {
+			return err
+		}
+		if _, err := s.q(ctx).Exec(ctx, `insert into report_reviews (organisation_id, report_version_id, reviewer_id, decision, comment) values ($1, $2, $3, $4, $5)`,
+			a.OrganisationID, v.ID, a.UserID, toStatus, comment); err != nil {
+			return err
+		}
+		action := "report.transitioned"
+		if toStatus == "published" {
+			action = "report.published"
+		}
+		var c any
+		if comment != nil {
+			c = *comment
+		}
+		return s.audit(ctx, meta, a, action, "report", r.ID, map[string]any{"version": v.Version, "comment": c},
+			map[string]any{"status": r.Status}, map[string]any{"status": toStatus})
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	emit := func(ctx context.Context) {
+		if s.Events == nil || s.Events() == nil {
+			return
+		}
+		published := updated.Status == "published"
+		e := events.Event{
+			OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EngagementID: updated.EngagementID,
+			ActionURL: "/reports/" + updated.ID,
+			Payload:   map[string]any{"reportId": updated.ID, "status": updated.Status, "engagementId": updated.EngagementID},
+		}
+		if published {
+			e.EventType, e.Title = "report.published", "Report published: "+updated.Title
+		} else {
+			e.EventType, e.Title = "report.transitioned", "Report transitioned to "+updated.Status+": "+updated.Title
+		}
+		s.Events().Emit(ctx, e)
+	}
+	return updated, emit, nil
+}
+
+func nilTime(t *db.Time) any {
+	if t == nil {
+		return nil
+	}
+	return t.Time
+}
+
+// QueueGeneration mirrors queueReportGeneration.
+func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string, formats []string) (*VersionRow, error) {
+	selected := []string{}
+	for _, f := range formats {
+		if !slices.Contains(selected, f) {
+			selected = append(selected, f)
+		}
+	}
+	if len(formats) == 0 {
+		selected = append(selected, Formats...)
+	}
+	var out *VersionRow
+	err := s.DB.Tx(ctx, func(ctx context.Context) error {
+		r, err := s.requireReport(ctx, a.OrganisationID, reportID)
+		if err != nil {
+			return err
+		}
+		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
+			return err
+		}
+		v, err := scanVersion(s.q(ctx).QueryRow(ctx, `select `+versionCols+` from report_versions where report_id = $1 and version = $2 and organisation_id = $3 for update`, r.ID, r.CurrentVersion, a.OrganisationID))
+		if db.IsNoRows(err) || (err == nil && v.Immutable) {
+			return domainErr("Published report versions are immutable")
+		}
+		if err != nil {
+			return err
+		}
+		if v.RenderStatus == "queued" || v.RenderStatus == "running" {
+			return domainErr("Report generation is already in progress")
+		}
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set render_status = 'queued', render_error = null where id = $1`, v.ID); err != nil {
+			return err
+		}
+		anyFormats := make([]any, len(selected))
+		for i, f := range selected {
+			anyFormats[i] = f
+		}
+		if _, err := s.Enqueue(ctx, a.OrganisationID, "report.generate", map[string]any{"reportVersionId": v.ID, "formats": anyFormats},
+			"report.generate:"+v.ID+":"+uuid.NewString()); err != nil {
+			return err
+		}
+		out = v
+		return s.audit(ctx, meta, a, "report.generation_queued", "report", r.ID, map[string]any{"version": v.Version, "formats": selected}, nil, nil)
+	})
+	return out, err
+}
+
+// enqueueDirect inserts a background job row (same columns as the TS
+// insert with onConflictDoNothing) when no Jobs port is installed.
+func (s *Service) enqueueDirect(ctx context.Context, organisationID, jobType string, payload map[string]any, key string) (string, error) {
+	body, _ := json.Marshal(payload)
+	var id string
+	err := s.q(ctx).QueryRow(ctx, `insert into background_jobs (organisation_id, type, payload, idempotency_key) values ($1, $2, $3, $4)
+on conflict do nothing returning id::text`, organisationID, jobType, body, nullable(key)).Scan(&id)
+	if db.IsNoRows(err) {
+		return "", nil
+	}
+	return id, err
+}
+
+// GenerateJob mirrors generateReportJob. It runs on the system path
+// (background job, no tenant scope; report_versions are reached by id).
+func (s *Service) GenerateJob(ctx context.Context, reportVersionID string, formats []string) (retErr error) {
+	ctx = db.WithoutScope(ctx)
+	if !db.IsUUID(reportVersionID) {
+		return nil
+	}
+	v, err := scanVersion(s.DB.System().QueryRow(ctx, `select `+versionCols+` from report_versions where id = $1 limit 1`, reportVersionID))
+	if db.IsNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var clientID, reportID string
+	err = s.DB.System().QueryRow(ctx, `select client_id::text, id::text from reports where id = $1 limit 1`, v.ReportID).Scan(&clientID, &reportID)
+	if db.IsNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := s.DB.System().Exec(ctx, `update report_versions set render_status = 'running', render_error = null where id = $1`, v.ID); err != nil {
+		return err
+	}
+	keys, sums := v.ExportKeys, v.ExportChecksums
+	var stored []string
+	provider := s.Storage()
+	fail := func(cause error) error {
+		if provider != nil {
+			for _, k := range stored {
+				_ = provider.Delete(ctx, k)
+			}
+		}
+		msg := sliceUTF16(cause.Error(), 2000)
+		if _, err := s.DB.System().Exec(ctx, `update report_versions set render_status = 'failed', render_error = $1 where id = $2`, msg, v.ID); err != nil {
+			logx.Error("report.render_failed_update", map[string]any{"reportVersionId": v.ID})
+		}
+		return cause
+	}
+	if provider == nil {
+		return fail(errors.New("Storage provider is not configured"))
+	}
+	model, err := parseModel(v.Content)
+	if err != nil {
+		return fail(err)
+	}
+	for _, format := range formats {
+		output, err := renderStored(v.Content, model, format)
+		if err != nil {
+			return fail(err)
+		}
+		ext := format
+		if ext == "markdown" {
+			ext = "md"
+		}
+		key := fmt.Sprintf("%s/%s/%s/v%d/%s.%s", v.OrganisationID, clientID, reportID, v.Version, uuid.NewString(), ext)
+		obj, err := provider.Put(ctx, storage.PutInput{Key: key, Body: bytes.NewReader(output), MediaType: MediaTypes[format], ExpectedSize: int64(len(output))})
+		if err != nil {
+			return fail(err)
+		}
+		stored = append(stored, obj.Key)
+		keys[format], sums[format] = obj.Key, obj.SHA256
+	}
+	kb, _ := json.Marshal(keys)
+	sb, _ := json.Marshal(sums)
+	checksum := sums["pdf"]
+	if checksum == "" {
+		checksum = sums["docx"]
+	}
+	_, err = s.DB.System().Exec(ctx, `update report_versions set export_keys = $1, export_checksums = $2, storage_key_pdf = $3, storage_key_docx = $4,
+checksum = $5, render_status = 'completed', rendered_at = $6, render_error = null where id = $7`,
+		kb, sb, nullable(keys["pdf"]), nullable(keys["docx"]), nullable(checksum), s.now(), v.ID)
+	if err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// Workspace mirrors getReportWorkspace.
+type Workspace struct {
+	Report      *ReportRow
+	Current     *VersionRow
+	Versions    []*VersionRow
+	Transitions []TransitionRow
+}
+
+// GetWorkspace mirrors getReportWorkspace.
+func (s *Service) GetWorkspace(ctx context.Context, organisationID, reportID string) (*Workspace, error) {
+	r, err := s.requireReport(ctx, organisationID, reportID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q(ctx).Query(ctx, `select `+versionCols+` from report_versions where organisation_id = $1 and report_id = $2 order by version desc`, organisationID, reportID)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*VersionRow, error) { return scanVersion(row) })
+	if err != nil {
+		return nil, err
+	}
+	rows, err = s.q(ctx).Query(ctx, `select id::text, organisation_id::text, report_id::text, report_version_id::text, from_status::text, to_status::text, actor_id::text, comment, created_at
+from report_transitions where organisation_id = $1 and report_id = $2 order by created_at asc`, organisationID, reportID)
+	if err != nil {
+		return nil, err
+	}
+	transitions, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (TransitionRow, error) {
+		var t TransitionRow
+		return t, row.Scan(&t.ID, &t.OrganisationID, &t.ReportID, &t.ReportVersionID, &t.FromStatus, &t.ToStatus, &t.ActorID, &t.Comment, &t.CreatedAt)
+	})
+	if err != nil {
+		return nil, err
+	}
+	w := &Workspace{Report: r, Versions: versions, Transitions: emptyList(transitions)}
+	for _, v := range versions {
+		if v.Version == r.CurrentVersion {
+			w.Current = v
+		}
+	}
+	if w.Current == nil {
+		return nil, ScopeError("Current report version is unavailable")
+	}
+	return w, nil
+}
+
+// ExportResult mirrors getReportExport's result.
+type ExportResult struct {
+	Version   *VersionRow
+	Key       string
+	MediaType string
+}
+
+// GetExport mirrors getReportExport (records report.export_downloaded).
+func (s *Service) GetExport(ctx context.Context, meta audit.RequestMeta, a Actor, reportVersionID, format string) (*ExportResult, error) {
+	if !db.IsUUID(reportVersionID) {
+		return nil, ScopeError("Report export is unavailable")
+	}
+	v, err := scanVersion(s.q(ctx).QueryRow(ctx, `select `+versionCols+` from report_versions where id = $1 and organisation_id = $2 limit 1`, reportVersionID, a.OrganisationID))
+	if db.IsNoRows(err) {
+		return nil, ScopeError("Report export is unavailable")
+	}
+	if err != nil {
+		return nil, err
+	}
+	key := v.ExportKeys[format]
+	if key == "" {
+		return nil, ScopeError("Report export is unavailable")
+	}
+	if err := s.audit(ctx, meta, a, "report.export_downloaded", "report", v.ReportID,
+		map[string]any{"reportVersionId": v.ID, "version": v.Version, "format": format}, nil, nil); err != nil {
+		return nil, err
+	}
+	return &ExportResult{Version: v, Key: key, MediaType: MediaTypes[format]}, nil
+}
+
+// RefreshFindings mirrors refreshReportFindings.
+func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string) (*DocumentModel, error) {
+	var out *DocumentModel
+	err := s.DB.Tx(ctx, func(ctx context.Context) error {
+		r, err := s.requireReport(ctx, a.OrganisationID, reportID)
+		if err != nil {
+			return err
+		}
+		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
+			return err
+		}
+		v, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, true)
+		if err != nil {
+			return err
+		}
+		if v.Immutable || (v.Status != "draft" && v.Status != "changes_requested") {
+			return domainErr("Only draft reports or requested changes can be edited")
+		}
+		if v.RenderStatus == "queued" || v.RenderStatus == "running" {
+			return domainErr("Wait for report generation to finish before editing")
+		}
+		if r.TemplateID == nil {
+			return domainErr("A report template is required to refresh findings")
+		}
+		t, err := s.requireTemplate(ctx, a.OrganisationID, *r.TemplateID)
+		if err != nil {
+			return err
+		}
+		e, err := s.requireEngagement(ctx, a.OrganisationID, r.EngagementID)
+		if err != nil {
+			return err
+		}
+		fresh, terms, err := s.buildModel(ctx, buildInput{
+			PreviousTerms: v.RedactionTerms, OrganisationID: a.OrganisationID, ReportID: r.ID, ReportVersionID: v.ID,
+			Version: v.Version, Title: r.Title, Engagement: e, Template: t, Kind: r.Kind,
+		})
+		if err != nil {
+			return err
+		}
+		current, err := parseModel(v.Content)
+		if err != nil {
+			return err
+		}
+		next := current.clone()
+		next.EditRevision = ptr(uuid.NewString())
+		next.Findings, next.SeverityCounts, next.Recommendations = fresh.Findings, fresh.SeverityCounts, fresh.Recommendations
+		next.RiskMatrix, next.Assets, next.Evidence, next.Scope = fresh.RiskMatrix, fresh.Assets, fresh.Evidence, fresh.Scope
+		next.Sections = refreshSummarySections(current, fresh)
+		stored, _ := json.Marshal(next)
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, redaction_terms = $2, render_status = 'not_requested', render_error = null,
+rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $3`,
+			stored, terms, v.ID); err != nil {
+			return err
+		}
+		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1 where id = $2`, s.now(), r.ID); err != nil {
+			return err
+		}
+		out = next
+		return s.audit(ctx, meta, a, "report.findings_refreshed", "report", r.ID,
+			map[string]any{"version": v.Version, "findings": len(next.Findings)}, nil, nil)
+	})
+	return out, err
+}
+
+// PresentClientReport mirrors presentClientReport.
+func (s *Service) PresentClientReport(ctx context.Context, organisationID string, model *DocumentModel) (*DocumentModel, error) {
+	var engagementID string
+	err := s.q(ctx).QueryRow(ctx, `select engagement_id::text from reports where id::text = $1 and organisation_id = $2 limit 1`, model.ReportID, organisationID).Scan(&engagementID)
+	if db.IsNoRows(err) {
+		return FilterClientReportModel(model, map[string]bool{}, map[string]bool{}), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q(ctx).Query(ctx, `select identifier from findings where organisation_id = $1 and engagement_id = $2 and client_visible = true
+and published_at is not null and status::text = any($3) and deleted_at is null`, organisationID, engagementID, clientVisibleFindingStatuses)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	// evidenceAccessCondition({ clientVisibleOnly: true }): no single viewer,
+	// so evidence restricted to named users is excluded too.
+	rows, err = s.q(ctx).Query(ctx, `select sha256 from evidence ev where ev.organisation_id = $1 and ev.engagement_id = $2
+and ev.deleted_at is null and ev.quarantined_at is null and ev.malware_scan_status not in ('infected', 'pending')
+and ev.classification = 'client_visible' and ev.classification <> 'restricted'
+and (case when jsonb_typeof(ev.restrictions->'userIds') = 'array' then jsonb_array_length(ev.restrictions->'userIds') else 0 end) = 0`, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	shas, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	allowedIDs, allowedSHA := map[string]bool{}, map[string]bool{}
+	for _, id := range ids {
+		allowedIDs[id] = true
+	}
+	for _, sha := range shas {
+		allowedSHA[sha] = true
+	}
+	return FilterClientReportModel(model, allowedIDs, allowedSHA), nil
+}
+
+// renderStored renders a stored version. JSON re-indents the stored jsonb
+// so key order matches JSON.stringify of the drizzle-parsed object.
+func renderStored(raw []byte, model *DocumentModel, format string) ([]byte, error) {
+	if format == "json" {
+		var b bytes.Buffer
+		if err := json.Indent(&b, raw, "", "  "); err == nil {
+			return b.Bytes(), nil
+		}
+	}
+	return Render(model, format)
+}
+
+// readAll drains a storage object.
+func readAll(rc io.ReadCloser) ([]byte, error) {
+	defer rc.Close()
+	return io.ReadAll(rc)
+}

@@ -138,7 +138,7 @@ resource migrateJob 'Microsoft.App/jobs@2024-03-01' = {
         {
           name: 'migrate'
           image: containerImage
-          args: ['node', 'dist/migrate.cjs']
+          args: ['migrate']
           resources: {
             cpu: json('0.5')
             memory: '1Gi'
@@ -155,7 +155,6 @@ resource migrateJob 'Microsoft.App/jobs@2024-03-01' = {
 
 var baseEnv = [
   { name: 'NODE_ENV', value: 'production' }
-  { name: 'NEXT_TELEMETRY_DISABLED', value: '1' }
   { name: 'PORT', value: '3000' }
   { name: 'HOSTNAME', value: '0.0.0.0' }
   { name: 'DATABASE_URL', secretRef: 'database-url' }
@@ -163,7 +162,6 @@ var baseEnv = [
   { name: 'INTEGRATION_ENCRYPTION_KEY', secretRef: 'integration-encryption-key' }
   { name: 'APP_URL', value: resolvedOrigin }
   { name: 'BETTER_AUTH_URL', value: resolvedOrigin }
-  { name: 'NEXT_PUBLIC_BETTER_AUTH_URL', value: resolvedOrigin }
   { name: 'TRUSTED_ORIGINS', value: resolvedOrigin }
   { name: 'SIGN_UP_MODE', value: signUpMode }
   { name: 'REQUIRE_EMAIL_VERIFICATION', value: requireEmailVerification ? 'true' : 'false' }

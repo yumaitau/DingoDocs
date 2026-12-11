@@ -1,0 +1,116 @@
+package objstore
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"dingodocs/internal/storage"
+)
+
+var localKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9/_.-]+$`)
+
+// Local mirrors LocalStorageProvider (LOCAL_STORAGE_ROOT, default
+// ./storage/data; files 0600, directories 0700, exclusive create).
+type Local struct{ root string }
+
+// NewLocal resolves root to an absolute path.
+func NewLocal(root string) (*Local, error) {
+	if root == "" {
+		root = "./storage/data"
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	return &Local{root: abs}, nil
+}
+
+func (l *Local) Name() string { return "local" }
+
+// Root is the resolved storage root.
+func (l *Local) Root() string { return l.root }
+
+func (l *Local) pathFor(key string) (string, error) {
+	segments := strings.Split(key, "/")
+	if key == "" || strings.HasPrefix(key, "/") || !localKeyPattern.MatchString(key) {
+		return "", errors.New("Invalid storage key")
+	}
+	for _, s := range segments {
+		if s == "" || s == "." || s == ".." {
+			return "", errors.New("Invalid storage key")
+		}
+	}
+	path := filepath.Join(l.root, filepath.FromSlash(key))
+	if path != l.root && !strings.HasPrefix(path, l.root+string(filepath.Separator)) {
+		return "", errors.New("Storage key escapes configured root")
+	}
+	return path, nil
+}
+
+func (l *Local) Put(_ context.Context, in storage.PutInput) (storage.StoredObject, error) {
+	path, err := l.pathFor(in.Key)
+	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return storage.StoredObject{}, err
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	m := newMeter(in.Body)
+	_, copyErr := io.Copy(file, m)
+	closeErr := file.Close()
+	if err := errors.Join(copyErr, closeErr); err != nil {
+		_ = os.Remove(path)
+		return storage.StoredObject{}, err
+	}
+	if in.ExpectedSize >= 0 && in.ExpectedSize != m.size {
+		_ = os.Remove(path)
+		return storage.StoredObject{}, ErrSizeMismatch
+	}
+	return storage.StoredObject{Key: in.Key, Size: m.size, SHA256: m.sum(), MediaType: in.MediaType}, nil
+}
+
+func (l *Local) Get(_ context.Context, key string) (io.ReadCloser, error) {
+	path, err := l.pathFor(key)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(path)
+}
+
+func (l *Local) Delete(_ context.Context, key string) error {
+	path, err := l.pathFor(key)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (l *Local) Exists(_ context.Context, key string) (bool, error) {
+	path, err := l.pathFor(key)
+	if err != nil {
+		return false, nil
+	}
+	_, err = os.Stat(path)
+	return err == nil, nil
+}
+
+func (l *Local) HealthCheck(context.Context) error {
+	if err := os.MkdirAll(l.root, 0o700); err != nil {
+		return err
+	}
+	_, err := os.Stat(l.root)
+	return err
+}

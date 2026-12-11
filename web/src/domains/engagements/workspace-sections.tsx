@@ -1,0 +1,1179 @@
+// Port of src/features/engagements/workspace-sections.tsx (sections owned by
+// engagements) and attack-chain.tsx. Reports, QA and Audit History render
+// engagements' own port of engagement-panels.tsx (./panels): OWNERSHIP.md
+// assigns both that component and src/server/services/engagement-panels.ts
+// to engagements, and the data endpoints are tested here. Findings and
+// Evidence (findings) and Retesting and Client Portal (portal, whose
+// client-portal.ts actions and services back those forms) are lazily
+// imported from web/src/domains/<owner>/workspace.tsx (ARCHITECTURE.md §9.2).
+import { CheckCircle2, Clock3, Plus } from "lucide-react";
+import { lazy, Suspense, type ComponentType } from "react";
+import { Button } from "@/components/ui/button";
+import { StatusPill } from "@/components/ui/status-pill";
+import type { WorkspaceSectionProps } from "@/lib/workspace";
+import { AttackChain } from "./attack-chain";
+import {
+  EngagementAuditSection,
+  EngagementQaSection,
+  EngagementReportsSection,
+} from "./panels";
+import type {
+  EngagementRunbook,
+  LinkOption,
+  RunbookTemplate,
+  Workspace,
+} from "./types";
+import {
+  ActionDetails,
+  ActionForm,
+  area,
+  CheckGroup,
+  Field,
+  field,
+  formatDateTime,
+  Item,
+  Loading,
+  LoadError,
+  RecordList,
+  SectionHeader,
+  Stack,
+  usePageData,
+} from "./ui";
+
+const P = "/api/app/engagements";
+
+function lazySection(
+  load: () => Promise<Record<string, unknown>>,
+  name: string,
+) {
+  return lazy(() =>
+    load().then((m) => ({
+      default: m[name] as ComponentType<WorkspaceSectionProps>,
+    })),
+  );
+}
+
+const FindingsSection = lazySection(
+  () => import("@/domains/findings/workspace"),
+  "FindingsSection",
+);
+const EvidenceSection = lazySection(
+  () => import("@/domains/findings/workspace"),
+  "EvidenceSection",
+);
+const RetestingSection = lazySection(
+  () => import("@/domains/portal/workspace"),
+  "RetestingSection",
+);
+const ClientPortalSection = lazySection(
+  () => import("@/domains/portal/workspace"),
+  "ClientPortalSection",
+);
+
+export const external: Record<string, ComponentType<WorkspaceSectionProps>> = {
+  Findings: FindingsSection,
+  Evidence: EvidenceSection,
+  Retesting: RetestingSection,
+  "Client Portal": ClientPortalSection,
+};
+
+export const panels: Record<string, ComponentType<WorkspaceSectionProps>> = {
+  Reports: EngagementReportsSection,
+  QA: EngagementQaSection,
+  "Audit History": EngagementAuditSection,
+};
+
+const managedSections = new Set([
+  "Scope",
+  "Assets",
+  "Rules of Engagement",
+  "Team",
+  "Methodology",
+  "Notes",
+  "Timeline",
+  "Tasks",
+  "Time Tracking",
+]);
+
+type SectionProps = {
+  workspace: Workspace;
+  engagementId: string;
+  userId: string;
+  timeZone: string;
+};
+
+export function EngagementWorkspaceSection({
+  title,
+  ...props
+}: WorkspaceSectionProps & { title: string }) {
+  const Panel = panels[title];
+  if (Panel) return <Panel {...props} />;
+  const External = external[title];
+  if (External)
+    return (
+      <Suspense fallback={<Loading />}>
+        <External {...props} />
+      </Suspense>
+    );
+  if (!managedSections.has(title))
+    return <UnimplementedSection title={title} />;
+  return <ManagedSection title={title} {...props} />;
+}
+
+function ManagedSection({
+  title,
+  engagementId,
+  userId,
+  timeZone,
+}: WorkspaceSectionProps & { title: string }) {
+  const data = usePageData<Workspace>(
+    `${P}/engagements/${engagementId}/workspace`,
+  );
+  if (data.isPending) return <Loading />;
+  if (data.isError) return <LoadError error={data.error} />;
+  const props: SectionProps = {
+    workspace: data.data,
+    engagementId,
+    userId,
+    timeZone,
+  };
+  switch (title) {
+    case "Scope":
+      return <ScopeSection {...props} />;
+    case "Assets":
+      return <AssetsSection {...props} />;
+    case "Rules of Engagement":
+      return <RulesSection {...props} />;
+    case "Team":
+      return <TeamSection {...props} />;
+    case "Methodology":
+      return <MethodologySection {...props} />;
+    case "Notes":
+      return <NotesSection {...props} />;
+    case "Timeline":
+      return <TimelineSection {...props} />;
+    case "Tasks":
+      return <TasksSection {...props} />;
+    case "Time Tracking":
+      return <TimeSection {...props} />;
+    default:
+      return null;
+  }
+}
+
+function action(engagementId: string, name: string) {
+  return `${P}/engagements/${engagementId}/${name}`;
+}
+
+function stepTone(status: string) {
+  return status === "completed" || status === "complete"
+    ? ("success" as const)
+    : status === "blocked"
+      ? ("danger" as const)
+      : status === "in_progress"
+        ? ("info" as const)
+        : ("neutral" as const);
+}
+
+type MethodologyData = {
+  runbooks: EngagementRunbook[];
+  templates: RunbookTemplate[];
+  links: {
+    findings: LinkOption[];
+    evidence: LinkOption[];
+    tasks: LinkOption[];
+  };
+};
+
+function MethodologySection({ engagementId }: SectionProps) {
+  const data = usePageData<MethodologyData>(
+    `${P}/engagements/${engagementId}/methodology`,
+  );
+  if (data.isPending) return <Loading />;
+  if (data.isError) return <LoadError error={data.error} />;
+  const { runbooks, templates, links } = data.data;
+  return (
+    <Stack>
+      <SectionHeader
+        title="Methodology runbooks"
+        description="Apply a published procedure, record execution status, and connect each test to its evidence, finding, or follow-up task."
+        state={`${runbooks.length} applied`}
+      />
+      <ActionDetails label="Apply published runbook" open={!runbooks.length}>
+        {templates.length ? (
+          <ActionForm
+            path={action(engagementId, "apply-runbook-template")}
+            className="flex flex-col gap-3 sm:flex-row sm:items-end"
+          >
+            <Field label="Runbook">
+              <select className={field} name="templateId" required>
+                <option value="">Select procedure</option>
+                {templates.map((template) => (
+                  <option key={template.id} value={template.id}>
+                    {template.name} · v{template.version} ·{" "}
+                    {template.steps.length} steps
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Button type="submit">Apply snapshot</Button>
+          </ActionForm>
+        ) : (
+          <p className="text-sm text-slate-500">
+            Publish a reusable procedure in Runbooks before applying it here.
+          </p>
+        )}
+      </ActionDetails>
+
+      {runbooks.map((runbook) => {
+        const terminal = runbook.steps.filter((step) =>
+          ["completed", "not_applicable"].includes(step.status),
+        ).length;
+        const progress = runbook.steps.length
+          ? Math.round((terminal / runbook.steps.length) * 100)
+          : 0;
+        return (
+          <section key={runbook.id} className="rounded-xl border bg-paper">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b p-5">
+              <div>
+                <h3 className="font-semibold">{runbook.templateName}</h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Snapshot v{runbook.templateVersion} · {terminal}/
+                  {runbook.steps.length} steps complete
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-semibold tabular-nums">
+                  {progress}%
+                </span>
+                <StatusPill tone={stepTone(runbook.status)}>
+                  {runbook.status.replaceAll("_", " ")}
+                </StatusPill>
+              </div>
+            </div>
+            <ol className="divide-y">
+              {runbook.steps.map((step) => (
+                <li key={step.id} className="p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="max-w-3xl">
+                      <h4 className="font-medium">
+                        {step.position}. {step.title}
+                      </h4>
+                      {step.objective ? (
+                        <p className="mt-1 text-sm text-slate-600">
+                          {step.objective}
+                        </p>
+                      ) : null}
+                      <p className="mt-3 whitespace-pre-wrap text-sm text-slate-700">
+                        {step.procedure}
+                      </p>
+                      {step.expectedEvidence ? (
+                        <p className="mt-2 text-xs text-slate-500">
+                          Expected evidence: {step.expectedEvidence}
+                        </p>
+                      ) : null}
+                    </div>
+                    <StatusPill tone={stepTone(step.status)}>
+                      {step.status.replaceAll("_", " ")}
+                    </StatusPill>
+                  </div>
+                  <details className="mt-4 rounded-lg border bg-[var(--mist)]">
+                    <summary className="cursor-pointer p-3 text-sm font-medium">
+                      Update execution record
+                    </summary>
+                    <ActionForm
+                      key={`${step.id}-${step.status}-${step.notes ?? ""}`}
+                      path={action(
+                        engagementId,
+                        `runbook-steps/${step.id}/update`,
+                      )}
+                      className="grid gap-3 border-t p-4 lg:grid-cols-2"
+                    >
+                      <Field label="Execution status">
+                        <select
+                          className={field}
+                          name="status"
+                          defaultValue={step.status}
+                        >
+                          <option value="not_started">Not started</option>
+                          <option value="in_progress">In progress</option>
+                          <option value="completed">Completed</option>
+                          <option value="blocked">Blocked</option>
+                          <option value="not_applicable">Not applicable</option>
+                        </select>
+                      </Field>
+                      <Field label="Testing notes">
+                        <textarea
+                          className={area}
+                          name="notes"
+                          rows={3}
+                          defaultValue={step.notes ?? ""}
+                        />
+                      </Field>
+                      <Field label="Linked finding">
+                        <select
+                          className={field}
+                          name="findingId"
+                          defaultValue={step.findingId ?? ""}
+                        >
+                          <option value="">None</option>
+                          {links.findings.map((finding) => (
+                            <option key={finding.id} value={finding.id}>
+                              {finding.label} · {finding.title}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Linked evidence">
+                        <select
+                          className={field}
+                          name="evidenceId"
+                          defaultValue={step.evidenceId ?? ""}
+                        >
+                          <option value="">None</option>
+                          {links.evidence.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Linked task">
+                        <select
+                          className={field}
+                          name="taskId"
+                          defaultValue={step.taskId ?? ""}
+                        >
+                          <option value="">None</option>
+                          {links.tasks.map((task) => (
+                            <option key={task.id} value={task.id}>
+                              {task.label}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <div className="flex items-end">
+                        <Button type="submit">Save execution record</Button>
+                      </div>
+                    </ActionForm>
+                  </details>
+                </li>
+              ))}
+            </ol>
+          </section>
+        );
+      })}
+
+      {!runbooks.length ? (
+        <RecordList empty="No methodology runbooks applied yet.">
+          {null}
+        </RecordList>
+      ) : null}
+    </Stack>
+  );
+}
+
+function ScopeSection({ workspace, engagementId }: SectionProps) {
+  const current = workspace.currentScope;
+  const draft = current?.status === "draft" ? current : null;
+  return (
+    <Stack>
+      <SectionHeader
+        title="Scope"
+        description="Every edit is made in a new immutable version and requires approval."
+        state={
+          current
+            ? `Version ${current.version} · ${current.status}`
+            : "No version"
+        }
+      />
+      {!draft ? (
+        <ActionDetails label={current ? "Create new version" : "Create scope"}>
+          <ActionForm
+            path={action(engagementId, "create-scope-draft")}
+            className="space-y-3"
+          >
+            <Field label="Change summary">
+              <input
+                className={field}
+                name="changeSummary"
+                required
+                minLength={3}
+              />
+            </Field>
+            <Button type="submit">
+              <Plus className="size-4" />
+              Create draft
+            </Button>
+          </ActionForm>
+        </ActionDetails>
+      ) : (
+        <div className="grid gap-4 xl:grid-cols-2">
+          <ActionDetails label="Add scope item" open>
+            <ActionForm
+              path={action(engagementId, "add-scope-item")}
+              reset
+              className="grid gap-3 sm:grid-cols-2"
+            >
+              <input type="hidden" name="scopeVersionId" value={draft.id} />
+              <Field label="Name">
+                <input className={field} name="name" required />
+              </Field>
+              <Field label="Type">
+                <input
+                  className={field}
+                  name="type"
+                  placeholder="Web application"
+                  required
+                />
+              </Field>
+              <Field label="Target" wide>
+                <input className={field} name="value" required />
+              </Field>
+              <Field label="Environment">
+                <input className={field} name="environment" />
+              </Field>
+              <Field label="Scope state">
+                <select
+                  className={field}
+                  name="scopeStatus"
+                  defaultValue="in_scope"
+                >
+                  <option value="in_scope">In scope</option>
+                  <option value="excluded">Excluded</option>
+                </select>
+              </Field>
+              <Field label="Exclusion reason" wide>
+                <textarea className={area} name="exclusionReason" rows={2} />
+              </Field>
+              <Field label="Testing restrictions" wide>
+                <textarea
+                  className={area}
+                  name="testingRestrictions"
+                  rows={2}
+                />
+              </Field>
+              <Field label="Approved methods (comma-separated)" wide>
+                <input className={field} name="approvedMethods" />
+              </Field>
+              <Button type="submit">Add item</Button>
+            </ActionForm>
+          </ActionDetails>
+          <div className="rounded-xl border bg-paper p-5">
+            <h3 className="font-semibold">Approve version {draft.version}</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Approval freezes this version. Further changes create another
+              version.
+            </p>
+            <ActionForm
+              path={action(engagementId, "approve-scope-version")}
+              className="mt-4"
+            >
+              <input type="hidden" name="scopeVersionId" value={draft.id} />
+              <Button type="submit">
+                <CheckCircle2 className="size-4" />
+                Approve scope
+              </Button>
+            </ActionForm>
+          </div>
+        </div>
+      )}
+      <RecordList empty="No scope items in this version.">
+        {workspace.currentScopeItems.map((item) => (
+          <article key={item.id} className="border-b p-4 last:border-b-0">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="font-medium">{item.name}</h3>
+                <p className="mt-1 font-mono text-xs text-slate-500">
+                  {item.value}
+                </p>
+              </div>
+              <StatusPill
+                tone={item.scopeStatus === "excluded" ? "warning" : "success"}
+              >
+                {item.scopeStatus.replaceAll("_", " ")}
+              </StatusPill>
+            </div>
+            {item.exclusionReason ? (
+              <p className="mt-2 text-sm text-slate-600">
+                Reason: {item.exclusionReason}
+              </p>
+            ) : null}
+            {draft ? (
+              <details className="mt-3 rounded-md border p-3">
+                <summary className="cursor-pointer text-sm font-medium">
+                  Edit item
+                </summary>
+                <ActionForm
+                  path={action(engagementId, "update-scope-item")}
+                  className="mt-3 grid gap-3 sm:grid-cols-2"
+                >
+                  <input type="hidden" name="scopeVersionId" value={draft.id} />
+                  <input type="hidden" name="itemId" value={item.id} />
+                  <Field label="Name">
+                    <input
+                      className={field}
+                      name="name"
+                      defaultValue={item.name}
+                      required
+                    />
+                  </Field>
+                  <Field label="Target">
+                    <input
+                      className={field}
+                      name="value"
+                      defaultValue={item.value}
+                      required
+                    />
+                  </Field>
+                  <Field label="Scope state">
+                    <select
+                      className={field}
+                      name="scopeStatus"
+                      defaultValue={item.scopeStatus}
+                    >
+                      <option value="in_scope">In scope</option>
+                      <option value="excluded">Excluded</option>
+                    </select>
+                  </Field>
+                  <Field label="Exclusion reason">
+                    <input
+                      className={field}
+                      name="exclusionReason"
+                      defaultValue={item.exclusionReason ?? ""}
+                    />
+                  </Field>
+                  <Field label="Testing restrictions" wide>
+                    <textarea
+                      className={area}
+                      name="testingRestrictions"
+                      defaultValue={item.testingRestrictions ?? ""}
+                    />
+                  </Field>
+                  <Button type="submit">Save changes</Button>
+                </ActionForm>
+              </details>
+            ) : null}
+          </article>
+        ))}
+      </RecordList>
+      {workspace.scopeVersions.length ? (
+        <p className="text-xs text-slate-500">
+          Version history:{" "}
+          {workspace.scopeVersions
+            .map((version) => `v${version.version} ${version.status}`)
+            .join(" · ")}
+        </p>
+      ) : null}
+    </Stack>
+  );
+}
+
+function AssetsSection({ workspace, engagementId }: SectionProps) {
+  return (
+    <Stack>
+      <SectionHeader
+        title="Assets"
+        description="Assets remain linked to the engagement and its versioned scope."
+        state={`${workspace.assets.length} assets`}
+      />
+      <ActionDetails label="Add asset" open>
+        <ActionForm
+          path={action(engagementId, "create-asset")}
+          reset
+          className="grid gap-3 sm:grid-cols-2"
+        >
+          <Field label="Name">
+            <input className={field} name="name" required />
+          </Field>
+          <Field label="Type">
+            <input
+              className={field}
+              name="type"
+              placeholder="Application, host, API"
+              required
+            />
+          </Field>
+          <Field label="Identifier" wide>
+            <input className={field} name="identifier" required />
+          </Field>
+          <Field label="Environment">
+            <input className={field} name="environment" />
+          </Field>
+          <Field label="Owner">
+            <input className={field} name="owner" />
+          </Field>
+          <Field label="Criticality">
+            <select className={field} name="criticality" defaultValue="medium">
+              <option>low</option>
+              <option>medium</option>
+              <option>high</option>
+              <option>critical</option>
+            </select>
+          </Field>
+          {workspace.currentScopeItems.length ? (
+            <CheckGroup
+              label="Linked scope items"
+              name="scopeItemIds"
+              options={workspace.currentScopeItems.map((item) => ({
+                value: item.id,
+                label: `${item.name} — ${item.value}`,
+              }))}
+            />
+          ) : null}
+          <Button type="submit">Add asset</Button>
+        </ActionForm>
+      </ActionDetails>
+      <RecordList empty="No assets recorded.">
+        {workspace.assets.map((asset) => (
+          <article
+            key={asset.id}
+            className="flex flex-wrap items-center justify-between gap-3 border-b p-4 last:border-b-0"
+          >
+            <div>
+              <h3 className="font-medium">{asset.name}</h3>
+              <p className="mt-1 font-mono text-xs text-slate-500">
+                {asset.identifier}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <StatusPill tone="neutral">{asset.type}</StatusPill>
+              {asset.criticality ? (
+                <StatusPill
+                  tone={
+                    asset.criticality === "critical" ||
+                    asset.criticality === "high"
+                      ? "danger"
+                      : "info"
+                  }
+                >
+                  {asset.criticality}
+                </StatusPill>
+              ) : null}
+            </div>
+          </article>
+        ))}
+      </RecordList>
+    </Stack>
+  );
+}
+
+function RulesSection({ workspace, engagementId, userId }: SectionProps) {
+  const latest = workspace.rules[0];
+  const acknowledged = latest
+    ? workspace.ruleAcknowledgements.some(
+        (entry) => entry.rulesId === latest.id && entry.userId === userId,
+      )
+    : false;
+  return (
+    <Stack>
+      <SectionHeader
+        title="Rules of Engagement"
+        description="Structured rules are versioned, approved, and acknowledged by assigned team members."
+        state={
+          latest
+            ? `Version ${latest.version} · ${latest.approvedAt ? "approved" : "draft"}`
+            : "No rules"
+        }
+      />
+      {latest ? (
+        <article className="rounded-xl border bg-paper p-5">
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <Item
+              label="Permitted test times"
+              value={latest.permittedTestTimes ?? "Not specified"}
+            />
+            <Item
+              label="Source IP addresses"
+              value={latest.sourceIpAddresses.join(", ") || "None"}
+            />
+            <Item
+              label="Approved tooling"
+              value={latest.approvedTooling.join(", ") || "None"}
+            />
+            <Item
+              label="Prohibited techniques"
+              value={latest.prohibitedTechniques.join(", ") || "None"}
+            />
+            <Item
+              label="Stop-testing procedure"
+              value={latest.stopTestingProcedure ?? "Not specified"}
+            />
+            <Item
+              label="Escalation procedure"
+              value={latest.escalationProcedure ?? "Not specified"}
+            />
+          </dl>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {!latest.approvedAt ? (
+              <ActionForm path={action(engagementId, "approve-rules")}>
+                <input type="hidden" name="rulesId" value={latest.id} />
+                <Button type="submit">Approve rules</Button>
+              </ActionForm>
+            ) : !acknowledged ? (
+              <ActionForm path={action(engagementId, "acknowledge-rules")}>
+                <input type="hidden" name="rulesId" value={latest.id} />
+                <Button type="submit">Acknowledge rules</Button>
+              </ActionForm>
+            ) : (
+              <StatusPill tone="success">Acknowledged</StatusPill>
+            )}
+          </div>
+        </article>
+      ) : null}
+      {latest?.approvedAt || !latest ? (
+        <ActionDetails
+          label={latest ? "Create new version" : "Create rules"}
+          open={!latest}
+        >
+          <ActionForm
+            path={action(engagementId, "create-rules-version")}
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            <Field label="Permitted test times" wide>
+              <input className={field} name="permittedTestTimes" />
+            </Field>
+            <Field label="Source IP addresses">
+              <textarea className={area} name="sourceIpAddresses" rows={3} />
+            </Field>
+            <Field label="Approved tooling">
+              <textarea className={area} name="approvedTooling" rows={3} />
+            </Field>
+            <Field label="Prohibited techniques" wide>
+              <textarea className={area} name="prohibitedTechniques" rows={3} />
+            </Field>
+            <Field label="Stop-testing procedure" wide>
+              <textarea
+                className={area}
+                name="stopTestingProcedure"
+                rows={3}
+                required
+              />
+            </Field>
+            <Field label="Escalation procedure" wide>
+              <textarea
+                className={area}
+                name="escalationProcedure"
+                rows={3}
+                required
+              />
+            </Field>
+            <Field label="Evidence handling" wide>
+              <textarea
+                className={area}
+                name="evidenceHandling"
+                rows={3}
+                required
+              />
+            </Field>
+            <Field label="Data destruction" wide>
+              <textarea
+                className={area}
+                name="dataDestruction"
+                rows={3}
+                required
+              />
+            </Field>
+            <Button type="submit">Save draft version</Button>
+          </ActionForm>
+        </ActionDetails>
+      ) : null}
+    </Stack>
+  );
+}
+
+function TeamSection({ workspace, engagementId }: SectionProps) {
+  return (
+    <Stack>
+      <SectionHeader
+        title="Team assignments"
+        description="Only active organisation members can receive engagement-level roles."
+        state={`${workspace.members.length} assigned`}
+      />
+      <ActionDetails label="Assign team member" open>
+        <ActionForm
+          path={action(engagementId, "assign-engagement-member")}
+          className="grid gap-3 sm:grid-cols-2"
+        >
+          <Field label="Organisation member">
+            <select className={field} name="userId" required>
+              <option value="">Select a member</option>
+              {workspace.availableMembers.map((member) => (
+                <option key={member.userId} value={member.userId}>
+                  {member.name} ({member.email})
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Engagement role">
+            <select className={field} name="role" defaultValue="consultant">
+              <option value="engagement_manager">Engagement manager</option>
+              <option value="lead_consultant">Lead consultant</option>
+              <option value="consultant">Consultant</option>
+              <option value="reviewer">Reviewer</option>
+              <option value="read_only">Read only</option>
+            </select>
+          </Field>
+          <Button type="submit">Assign member</Button>
+        </ActionForm>
+      </ActionDetails>
+      <RecordList empty="No team members assigned.">
+        {workspace.members.map((member) => (
+          <article
+            key={member.id}
+            className="flex items-center justify-between gap-3 border-b p-4 last:border-b-0"
+          >
+            <div>
+              <h3 className="font-medium">{member.name}</h3>
+              <p className="text-xs text-slate-500">{member.email}</p>
+            </div>
+            <StatusPill tone="info">
+              {member.role.replaceAll("_", " ")}
+            </StatusPill>
+          </article>
+        ))}
+      </RecordList>
+    </Stack>
+  );
+}
+
+function contentText(content: Record<string, unknown>) {
+  return typeof content?.text === "string"
+    ? content.text
+    : JSON.stringify(content);
+}
+
+function NotesSection({ workspace, engagementId }: SectionProps) {
+  return (
+    <Stack>
+      <SectionHeader
+        title="Notes and testing journal"
+        description="Internal working notes and client-visible updates are stored separately by visibility."
+        state={`${workspace.notes.length} entries`}
+      />
+      <ActionDetails label="Add note or journal entry" open>
+        <ActionForm
+          path={action(engagementId, "create-workspace-note")}
+          reset
+          className="grid gap-3 sm:grid-cols-2"
+        >
+          <Field label="Type">
+            <select className={field} name="kind">
+              <option value="note">Note</option>
+              <option value="testing_journal">Testing journal</option>
+            </select>
+          </Field>
+          <Field label="Visibility">
+            <select className={field} name="visibility">
+              <option value="private">Private</option>
+              <option value="team">Team</option>
+              <option value="client">Client visible</option>
+            </select>
+          </Field>
+          <Field label="Title" wide>
+            <input className={field} name="title" required />
+          </Field>
+          <Field label="Content" wide>
+            <textarea className={area} name="body" rows={5} required />
+          </Field>
+          {workspace.assets.length ? (
+            <CheckGroup
+              label="Linked assets"
+              name="assetIds"
+              options={workspace.assets.map((asset) => ({
+                value: asset.id,
+                label: asset.name,
+              }))}
+            />
+          ) : null}
+          <Button type="submit">Save entry</Button>
+        </ActionForm>
+      </ActionDetails>
+      <RecordList empty="No notes or journal entries.">
+        {workspace.notes.map((note) => (
+          <article key={note.id} className="border-b p-4 last:border-b-0">
+            <div className="flex flex-wrap justify-between gap-2">
+              <h3 className="font-medium">{note.title}</h3>
+              <div className="flex gap-2">
+                <StatusPill tone="neutral">
+                  {note.kind.replaceAll("_", " ")}
+                </StatusPill>
+                <StatusPill
+                  tone={note.visibility === "client" ? "info" : "neutral"}
+                >
+                  {note.visibility}
+                </StatusPill>
+              </div>
+            </div>
+            <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+              {contentText(note.content)}
+            </p>
+          </article>
+        ))}
+      </RecordList>
+    </Stack>
+  );
+}
+
+function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
+  return (
+    <Stack>
+      <SectionHeader
+        title="Attack timeline"
+        description="Timestamped testing activity preserves commands and client visibility state."
+        state={`${workspace.timeline.length} events`}
+      />
+      <AttackChain timeline={workspace.timeline} />
+      <ActionDetails label="Add timeline event" open>
+        <ActionForm
+          path={action(engagementId, "create-timeline-entry")}
+          reset
+          className="grid gap-3 sm:grid-cols-2"
+        >
+          <Field label="Occurred at">
+            <input
+              className={field}
+              name="occurredAt"
+              type="datetime-local"
+              required
+            />
+          </Field>
+          <Field label="Phase">
+            <input className={field} name="phase" required />
+          </Field>
+          <Field label="Description" wide>
+            <textarea className={area} name="description" rows={4} required />
+          </Field>
+          <Field label="Commands" wide>
+            <textarea className={area} name="commands" rows={3} />
+          </Field>
+          <Field label="ATT&CK IDs" wide>
+            <input
+              className={field}
+              name="attackMappings"
+              placeholder="T1566, T1566.001"
+            />
+          </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="clientVisible" />
+            Client visible
+          </label>
+          <Button type="submit">Add event</Button>
+        </ActionForm>
+      </ActionDetails>
+      <RecordList empty="No timeline events.">
+        {workspace.timeline.map((entry) => (
+          <article key={entry.id} className="border-b p-4 last:border-b-0">
+            <div className="flex flex-wrap justify-between gap-2">
+              <h3 className="font-medium">{entry.phase}</h3>
+              <time className="text-xs text-slate-500">
+                {formatDateTime(entry.occurredAt, timeZone)}
+              </time>
+            </div>
+            <p className="mt-2 text-sm text-slate-600">{entry.description}</p>
+            {entry.attackMappings.length ? (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {entry.attackMappings.map((mapping) => (
+                  <StatusPill key={mapping} tone="neutral">
+                    {mapping}
+                  </StatusPill>
+                ))}
+              </div>
+            ) : null}
+            {entry.commands ? (
+              <pre className="mt-2 overflow-x-auto rounded-md bg-slate-950 p-3 text-xs text-white">
+                {entry.commands}
+              </pre>
+            ) : null}
+          </article>
+        ))}
+      </RecordList>
+    </Stack>
+  );
+}
+
+function TasksSection({ workspace, engagementId }: SectionProps) {
+  return (
+    <Stack>
+      <SectionHeader
+        title="Tasks"
+        description="Tasks are scoped to this engagement and can only be assigned to its team."
+        state={`${workspace.tasks.length} tasks`}
+      />
+      <ActionDetails label="Add task" open>
+        <ActionForm
+          path={action(engagementId, "create-workspace-task")}
+          reset
+          className="grid gap-3 sm:grid-cols-2"
+        >
+          <Field label="Title" wide>
+            <input className={field} name="title" required />
+          </Field>
+          <Field label="Priority">
+            <select className={field} name="priority" defaultValue="normal">
+              <option>low</option>
+              <option>normal</option>
+              <option>high</option>
+              <option>urgent</option>
+            </select>
+          </Field>
+          <Field label="Assignee">
+            <select className={field} name="assigneeId">
+              <option value="">Unassigned</option>
+              {workspace.members.map((member) => (
+                <option key={member.userId} value={member.userId}>
+                  {member.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Due">
+            <input className={field} name="dueAt" type="datetime-local" />
+          </Field>
+          <Field label="Description" wide>
+            <textarea className={area} name="description" rows={3} />
+          </Field>
+          {workspace.assets.length ? (
+            <CheckGroup
+              label="Linked assets"
+              name="assetIds"
+              options={workspace.assets.map((asset) => ({
+                value: asset.id,
+                label: asset.name,
+              }))}
+            />
+          ) : null}
+          <Button type="submit">Create task</Button>
+        </ActionForm>
+      </ActionDetails>
+      <RecordList empty="No tasks.">
+        {workspace.tasks.map((task) => (
+          <article
+            key={task.id}
+            className="flex flex-wrap items-start justify-between gap-3 border-b p-4 last:border-b-0"
+          >
+            <div>
+              <h3 className="font-medium">{task.title}</h3>
+              {task.description ? (
+                <p className="mt-1 text-sm text-slate-500">
+                  {task.description}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex gap-2">
+              <StatusPill tone="neutral">
+                {task.status.replaceAll("_", " ")}
+              </StatusPill>
+              <StatusPill
+                tone={
+                  task.priority === "urgent" || task.priority === "high"
+                    ? "warning"
+                    : "info"
+                }
+              >
+                {task.priority}
+              </StatusPill>
+            </div>
+          </article>
+        ))}
+      </RecordList>
+    </Stack>
+  );
+}
+
+function TimeSection({ workspace, engagementId, timeZone }: SectionProps) {
+  const total = workspace.timeEntries.reduce(
+    (sum, entry) => sum + Number(entry.hours),
+    0,
+  );
+  return (
+    <Stack>
+      <SectionHeader
+        title="Time tracking"
+        description="Consultant time is recorded against the engagement with billable state."
+        state={`${total.toFixed(2)} hours`}
+      />
+      <ActionDetails label="Log time" open>
+        <ActionForm
+          path={action(engagementId, "log-workspace-time")}
+          reset
+          className="grid gap-3 sm:grid-cols-2"
+        >
+          <Field label="Category">
+            <input
+              className={field}
+              name="category"
+              placeholder="Testing"
+              required
+            />
+          </Field>
+          <Field label="Hours">
+            <input
+              className={field}
+              name="hours"
+              type="number"
+              min="0.01"
+              max="24"
+              step="0.01"
+              required
+            />
+          </Field>
+          <Field label="Started at">
+            <input
+              className={field}
+              name="startedAt"
+              type="datetime-local"
+              required
+            />
+          </Field>
+          <Field label="Description">
+            <input className={field} name="description" />
+          </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="billable" defaultChecked />
+            Billable
+          </label>
+          <Button type="submit">Log time</Button>
+        </ActionForm>
+      </ActionDetails>
+      <RecordList empty="No time entries.">
+        {workspace.timeEntries.map((entry) => (
+          <article
+            key={entry.id}
+            className="flex flex-wrap justify-between gap-3 border-b p-4 last:border-b-0"
+          >
+            <div>
+              <h3 className="font-medium">{entry.category}</h3>
+              <p className="text-xs text-slate-500">
+                {formatDateTime(entry.startedAt, timeZone)} ·{" "}
+                {entry.description ?? "No description"}
+              </p>
+            </div>
+            <StatusPill tone={entry.billable ? "success" : "neutral"}>
+              {entry.hours}h · {entry.billable ? "billable" : "non-billable"}
+            </StatusPill>
+          </article>
+        ))}
+      </RecordList>
+    </Stack>
+  );
+}
+
+function UnimplementedSection({ title }: { title: string }) {
+  return (
+    <section className="rounded-xl border bg-paper">
+      <div className="border-b p-5">
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          This workspace is scoped to the active engagement and organisation.
+        </p>
+      </div>
+      <div className="px-5 py-14 text-center">
+        <Clock3 className="mx-auto size-7 text-slate-400" />
+        <p className="mt-3 text-sm font-medium">
+          No {title.toLowerCase()} records yet
+        </p>
+      </div>
+    </section>
+  );
+}

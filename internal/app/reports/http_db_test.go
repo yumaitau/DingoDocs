@@ -1,0 +1,354 @@
+package reports
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/config"
+	"dingodocs/internal/db"
+	"dingodocs/internal/events"
+	"dingodocs/internal/httpx"
+)
+
+// HTTP-level checks for the reports routes: status codes, envelopes,
+// headers, permissions and the end-to-end template → report → generate →
+// download path the acceptance suites drive through the UI.
+
+type httpFixture struct {
+	*fixture
+	handler  http.Handler
+	cookie   string
+	rec      *events.Recorder
+	deps     *app.Deps
+	sessions *session.Store
+}
+
+func newHTTPFixture(t *testing.T) *httpFixture { return newHTTPFixtureWith(t, nil) }
+
+// newHTTPFixtureWith lets a test adjust Deps (storage, Jobs port) before
+// Register runs.
+func newHTTPFixtureWith(t *testing.T, configure func(*app.Deps)) *httpFixture {
+	f := newFixture(t)
+	url := os.Getenv("TEST_DATABASE_URL")
+	env := map[string]string{"NODE_ENV": "test", "BETTER_AUTH_SECRET": "reports-http-test-secret-0123456789abcdef", "LOCAL_STORAGE_ROOT": t.TempDir()}
+	cfg, err := config.FromEnv(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	database := db.New(pool)
+	sessions := &session.Store{DB: database, Secret: cfg.AuthSecret, Names: session.Names(false)}
+	checker := &authz.Checker{DB: database}
+	rec := &events.Recorder{}
+	deps := &app.Deps{
+		Config: cfg, DB: database, Sessions: sessions, Checker: checker,
+		Auth:  &authz.Resolver{DB: database, Sessions: sessions, Checker: checker},
+		Audit: &audit.Logger{DB: database}, Events: rec, Services: &app.Services{},
+	}
+	if configure != nil {
+		configure(deps)
+	}
+	root := chi.NewRouter()
+	root.Use(httpx.RequestIDMiddleware, authz.CacheMiddleware)
+	appRouter := root.With(httpx.SameOrigin([]string{cfg.AuthOrigin()}))
+	if err := Register(app.Router{Root: root, App: appRouter}, deps); err != nil {
+		t.Fatal(err)
+	}
+	// Owner of orgA: an organisation-wide role with every report permission.
+	f.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'organisation_owner')`, f.orgA, f.author)
+	s, err := sessions.Create(context.Background(), f.author, "127.0.0.1", "go-test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sessions.Delete(context.Background(), s.Token) })
+	return &httpFixture{fixture: f, handler: root, rec: rec, deps: deps, sessions: sessions,
+		cookie: sessions.Names.SessionToken + "=" + session.SignCookieValue(s.Token, cfg.AuthSecret) + "; " + authz.ActiveOrganisationCookie + "=" + f.orgA}
+}
+
+// cookieFor signs in another orgA user with the given organisation role.
+func (h *httpFixture) cookieFor(t *testing.T, user, role string) string {
+	h.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, $3)`, h.orgA, user, role)
+	s, err := h.sessions.Create(context.Background(), user, "127.0.0.1", "go-test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.sessions.Delete(context.Background(), s.Token) })
+	return h.sessions.Names.SessionToken + "=" + session.SignCookieValue(s.Token, h.deps.Config.AuthSecret) + "; " + authz.ActiveOrganisationCookie + "=" + h.orgA
+}
+
+// doAs is do with another user's cookie.
+func (h *httpFixture) doAs(cookie, method, path string, body any, action bool) *httptest.ResponseRecorder {
+	saved := h.cookie
+	h.cookie = cookie
+	defer func() { h.cookie = saved }()
+	return h.do(method, path, body, action)
+}
+
+func (h *httpFixture) do(method, path string, body any, action bool) *httptest.ResponseRecorder {
+	var reader io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		reader = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	req.Header.Set("Cookie", h.cookie)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if action {
+		req.Header.Set("Origin", "http://localhost:3000")
+		req.Header.Set(httpx.ActionHeader, "1")
+	}
+	w := httptest.NewRecorder()
+	h.handler.ServeHTTP(w, req)
+	return w
+}
+
+func decode[T any](t *testing.T, w *httptest.ResponseRecorder) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+		t.Fatalf("decode %d %s: %v", w.Code, w.Body.String(), err)
+	}
+	return v
+}
+
+func TestReportsHTTP(t *testing.T) {
+	h := newHTTPFixture(t)
+
+	// Template builder page data carries the starters with the counts the
+	// acceptance tests assert after "Start from".
+	w := h.do("GET", "/api/app/reports/templates/new", nil, false)
+	if w.Code != 200 {
+		t.Fatalf("new template page %d %s", w.Code, w.Body.String())
+	}
+	page := decode[struct {
+		Starters map[string]TemplateDefinition `json:"starters"`
+	}](t, w)
+	for name, want := range map[string]int{"blank": 1, "osai": 46, "cve-advisory": 13, "poc-exploit": 13, "pentest": 17} {
+		if got := len(page.Starters[name].Sections); got != want {
+			t.Fatalf("starter %s has %d blocks, want %d", name, got, want)
+		}
+	}
+
+	// CSRF: an action without the header is refused.
+	if w := h.do("POST", "/api/app/reports/create-report-template", map[string]any{}, false); w.Code != 403 {
+		t.Fatalf("csrf %d", w.Code)
+	}
+
+	// Validation failure keeps the zod envelope (400).
+	if w := h.do("POST", "/api/app/reports/create-report-template", map[string]any{"name": "x", "definition": "{}"}, true); w.Code != 400 {
+		t.Fatalf("short name %d %s", w.Code, w.Body.String())
+	}
+
+	// Domain validation from validateReportTemplate is surfaced (422).
+	bad := BlankTemplate()
+	bad.Branding.PrimaryColour = "red"
+	w = h.do("POST", "/api/app/reports/create-report-template", map[string]any{"name": "Broken", "definition": string(mustJSON(bad))}, true)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "Brand colours must use six-digit hexadecimal values") {
+		t.Fatalf("bad colour %d %s", w.Code, w.Body.String())
+	}
+
+	// Save a template with code + screenshot blocks.
+	tpl := BlankTemplate()
+	code := secC("cmd", "code", "Exact reproduction commands", "printf \"evidence-test\\n\"\n  echo \"<script> must remain text\"")
+	img := secC("shot", "image", "Proof screenshot", "Fictional terminal evidence for export verification.")
+	img.Options = map[string]any{"imageDataUri": onePixelPNG}
+	tpl.Sections = append(tpl.Sections, code, img)
+	w = h.do("POST", "/api/app/reports/create-report-template", map[string]any{"name": "HTTP builder", "clientId": "", "definition": string(mustJSON(tpl)), "customCss": ""}, true)
+	if w.Code != 200 {
+		t.Fatalf("create template %d %s", w.Code, w.Body.String())
+	}
+	created := decode[actionOK](t, w)
+	if !strings.HasPrefix(created.Redirect, "/templates/") {
+		t.Fatalf("redirect %q", created.Redirect)
+	}
+	templateID := strings.TrimPrefix(created.Redirect, "/templates/")
+
+	w = h.do("GET", "/api/app/reports/templates/"+templateID, nil, false)
+	stored := decode[struct {
+		Template struct {
+			Definition TemplateDefinition `json:"definition"`
+		} `json:"template"`
+	}](t, w)
+	if len(stored.Template.Definition.Sections) != 3 || deref(stored.Template.Definition.Sections[2].Title) != "Proof screenshot" {
+		t.Fatalf("stored template %s", w.Body.String())
+	}
+
+	// Revise → new version, old superseded.
+	w = h.do("POST", "/api/app/reports/templates/"+templateID+"/revise", map[string]any{"definition": string(mustJSON(tpl)), "customCss": ""}, true)
+	if w.Code != 200 {
+		t.Fatalf("revise %d %s", w.Code, w.Body.String())
+	}
+	revisedID := strings.TrimPrefix(decode[actionOK](t, w).Redirect, "/templates/")
+
+	// Create report via the list form.
+	w = h.do("POST", "/api/app/reports/create-report", map[string]any{"engagementId": h.engagement, "templateId": revisedID, "title": "HTTP report"}, true)
+	if w.Code != 200 {
+		t.Fatalf("create report %d %s", w.Code, w.Body.String())
+	}
+	list := decode[listPage](t, h.do("GET", "/api/app/reports/reports", nil, false))
+	if len(list.Reports) != 1 || list.Reports[0].Title != "HTTP report" || len(list.Engagements) != 1 || len(list.Templates) != 1 {
+		t.Fatalf("list page %+v", list)
+	}
+	reportID := list.Reports[0].ID
+
+	// Edit page → save draft with expectedRevision.
+	edit := decode[editPage](t, h.do("GET", "/api/app/reports/reports/"+reportID+"/edit", nil, false))
+	if !edit.Editable || edit.ExpectedRevision != "initial" || len(edit.Definition.Sections) != 3 {
+		t.Fatalf("edit page %+v", edit)
+	}
+	edit.Definition.Sections[0].Content = ptr("This is report-specific content.")
+	w = h.do("POST", "/api/app/reports/reports/"+reportID+"/save-draft", map[string]any{
+		"versionId": edit.VersionID, "expectedRevision": edit.ExpectedRevision, "definition": string(mustJSON(edit.Definition)), "customCss": "",
+	}, true)
+	if w.Code != 200 {
+		t.Fatalf("save draft %d %s", w.Code, w.Body.String())
+	}
+	w = h.do("POST", "/api/app/reports/reports/"+reportID+"/save-draft", map[string]any{
+		"versionId": edit.VersionID, "expectedRevision": "initial", "definition": string(mustJSON(edit.Definition)),
+	}, true)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "another window") {
+		t.Fatalf("stale save %d %s", w.Code, w.Body.String())
+	}
+
+	// Live preview: CSP + literal markup + embedded screenshot.
+	w = h.do("GET", "/api/v1/reports/"+reportID+"/preview", nil, false)
+	if w.Code != 200 || w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; sandbox" ||
+		!strings.Contains(w.Body.String(), "&lt;script&gt; must remain text") || !strings.Contains(w.Body.String(), "data:image/png;base64,") ||
+		!strings.Contains(w.Body.String(), "This is report-specific content.") {
+		t.Fatalf("preview %d %s", w.Code, w.Header())
+	}
+	if w := h.do("GET", "/api/v1/reports/"+uuid.NewString()+"/preview", nil, false); w.Code != 404 || strings.TrimSpace(w.Body.String()) != `{"error":"Report was not found"}` {
+		t.Fatalf("preview 404 %d %s", w.Code, w.Body.String())
+	}
+
+	// Queue generation (no Jobs port → inline fallback worker).
+	w = h.do("POST", "/api/app/reports/reports/"+reportID+"/queue-generation", map[string]any{"formats": Formats}, true)
+	if w.Code != 200 {
+		t.Fatalf("queue %d %s", w.Code, w.Body.String())
+	}
+	var rp reportPage
+	for i := 0; i < 100; i++ {
+		rp = decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false))
+		if rp.Current.RenderStatus == "completed" || rp.Current.RenderStatus == "failed" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if rp.Current.RenderStatus != "completed" || len(rp.Current.ExportKeys) != 7 {
+		t.Fatalf("render %s %v", rp.Current.RenderStatus, rp.Current.RenderError)
+	}
+	for _, format := range Formats {
+		w := h.do("POST", "/api/v1/reports/"+reportID+"/exports/"+format, nil, false)
+		if w.Code != 200 || w.Header().Get("Content-Type") != MediaTypes[format] ||
+			w.Header().Get("Content-Disposition") != `attachment; filename="HTTP-report-v1.`+map[string]string{"markdown": "md"}[format]+orExt(format)+`"` {
+			t.Fatalf("download %s %d %v", format, w.Code, w.Header())
+		}
+		body := w.Body.Bytes()
+		switch format {
+		case "pdf":
+			if string(body[:4]) != "%PDF" {
+				t.Fatal("pdf magic")
+			}
+		case "docx", "xlsx", "pptx":
+			entry := map[string]string{"docx": "word/document.xml", "xlsx": "xl/workbook.xml", "pptx": "ppt/presentation.xml"}[format]
+			if string(body[:2]) != "PK" || !bytes.Contains(body, []byte(entry)) {
+				t.Fatalf("%s package", format)
+			}
+		default:
+			if !bytes.Contains(body, []byte("This is report-specific content.")) {
+				t.Fatalf("%s content", format)
+			}
+		}
+	}
+	if w := h.do("POST", "/api/v1/reports/"+reportID+"/exports/exe", nil, false); w.Code != 400 {
+		t.Fatalf("bad format %d", w.Code)
+	}
+
+	// /api/v1 list + export metadata + transition.
+	v1 := decode[listResponse](t, h.do("GET", "/api/v1/reports?pageSize=5", nil, false))
+	if v1.Pagination.Total != 1 || v1.Pagination.PageSize != 5 || v1.RequestID != nil {
+		t.Fatalf("v1 list %+v", v1)
+	}
+	if w := h.do("GET", "/api/v1/reports?pageSize=500", nil, false); w.Code != 400 {
+		t.Fatalf("pageSize validation %d", w.Code)
+	}
+	w = h.do("POST", "/api/v1/reports/"+reportID+"/export", map[string]any{"format": "pdf"}, false)
+	exp := decode[struct {
+		Data exportData `json:"data"`
+	}](t, w)
+	if w.Code != 200 || exp.Data.MediaType == nil || *exp.Data.MediaType != "application/pdf" || exp.Data.DownloadPath != "/api/v1/reports/"+reportID+"/exports/pdf" {
+		t.Fatalf("export %d %s", w.Code, w.Body.String())
+	}
+	w = h.do("POST", "/api/v1/reports/"+reportID+"/transition", map[string]any{"status": "internal_review"}, false)
+	if w.Code != 200 || decode[struct {
+		Data ReportRow `json:"data"`
+	}](t, w).Data.Status != "internal_review" {
+		t.Fatalf("transition %d %s", w.Code, w.Body.String())
+	}
+	if len(h.rec.Events) != 1 || h.rec.Events[0].EventType != "report.transitioned" || h.rec.Events[0].ActionURL != "/reports/"+reportID {
+		t.Fatalf("events %+v", h.rec.Events)
+	}
+	// Invalid workflow move: plain Error → 500 envelope on /api/v1.
+	if w := h.do("POST", "/api/v1/reports/"+reportID+"/transition", map[string]any{"status": "published"}, false); w.Code != 500 {
+		t.Fatalf("invalid transition %d", w.Code)
+	}
+	// ...and a 422 with the message in the server-action replacement.
+	w = h.do("POST", "/api/app/reports/reports/"+reportID+"/transition", map[string]any{"toStatus": "changes_requested", "comment": ""}, true)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "Changes requested requires a comment") {
+		t.Fatalf("action transition %d %s", w.Code, w.Body.String())
+	}
+	if w := h.do("POST", "/api/v1/reports/"+uuid.NewString()+"/transition", map[string]any{"status": "draft"}, false); w.Code != 404 {
+		t.Fatalf("missing report %d", w.Code)
+	}
+
+	// /api/v1 create (201, report + version + model; redactionTerms hidden).
+	w = h.do("POST", "/api/v1/reports", map[string]any{"engagementId": h.engagement, "templateId": revisedID, "title": "API report", "kind": "retest"}, false)
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"kind":"retest"`) || strings.Contains(w.Body.String(), "redactionTerms") {
+		t.Fatalf("v1 create %d %s", w.Code, w.Body.String())
+	}
+
+	// Engagement workspace section data.
+	es := decode[struct {
+		Reports []engagementReport `json:"reports"`
+	}](t, h.do("GET", "/api/app/reports/engagements/"+h.engagement+"/reports", nil, false))
+	if len(es.Reports) != 2 {
+		t.Fatalf("engagement reports %d", len(es.Reports))
+	}
+
+	// Unauthenticated requests are 401.
+	req := httptest.NewRequest("GET", "/api/v1/reports", nil)
+	rw := httptest.NewRecorder()
+	h.handler.ServeHTTP(rw, req)
+	if rw.Code != 401 {
+		t.Fatalf("anon %d", rw.Code)
+	}
+}
+
+func orExt(format string) string {
+	if format == "markdown" {
+		return ""
+	}
+	return format
+}

@@ -7,13 +7,23 @@ package integrationcrypto
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
+
+// warnedMissingKey mirrors warnedMissingIntegrationEncryptionKey: the
+// non-production fallback warning is written once per process.
+var warnedMissingKey atomic.Bool
+
+// Warn receives the one-time fallback warning (console.warn in TS).
+var Warn = func(message string) { fmt.Fprintln(os.Stderr, message) }
 
 var placeholderSecrets = map[string]bool{
 	"replace-with-at-least-32-random-bytes": true,
@@ -31,6 +41,9 @@ func KeyMaterial(getenv func(string) string) (string, error) {
 	}
 	if production {
 		return "", errors.New("INTEGRATION_ENCRYPTION_KEY is required in production")
+	}
+	if warnedMissingKey.CompareAndSwap(false, true) {
+		Warn("INTEGRATION_ENCRYPTION_KEY is missing; using a non-production fallback")
 	}
 	if secret := getenv("BETTER_AUTH_SECRET"); secret != "" {
 		return secret, nil
@@ -55,6 +68,43 @@ func processKey() ([]byte, error) {
 		key = sum[:]
 	})
 	return key, keyErr
+}
+
+// Encrypt encrypts with the process environment's key
+// (encryptIntegrationSecret).
+func Encrypt(plaintext string) (string, error) {
+	k, err := processKey()
+	if err != nil {
+		return "", err
+	}
+	return EncryptWithKey(k, plaintext)
+}
+
+// EncryptWithKey produces "v1.<iv>.<tag>.<ciphertext>" (base64url, no
+// padding) with a random 12-byte IV, byte-compatible with crypto.ts.
+func EncryptWithKey(k []byte, plaintext string) (string, error) {
+	block, err := aes.NewCipher(k)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	iv := make([]byte, 12)
+	if _, err := rand.Read(iv); err != nil {
+		return "", err
+	}
+	sealed := gcm.Seal(nil, iv, []byte(plaintext), nil)
+	body, tag := sealed[:len(sealed)-gcm.Overhead()], sealed[len(sealed)-gcm.Overhead():]
+	enc := base64.RawURLEncoding.EncodeToString
+	return strings.Join([]string{"v1", enc(iv), enc(tag), enc(body)}, "."), nil
+}
+
+// KeyFromMaterial is SHA-256 of the key material (encryptionKey()).
+func KeyFromMaterial(material string) []byte {
+	sum := sha256.Sum256([]byte(material))
+	return sum[:]
 }
 
 // Decrypt decrypts a value using the process environment's key.

@@ -6,7 +6,7 @@ Production deployment assets for hosting **DingoDocs** inside a customer-owned M
 
 - `bicep/main.bicep` and `bicep/modules/` — Modular Bicep templates deploying:
   - Dedicated Virtual Network (`10.20.0.0/16`) with delegated subnets for Azure Container Apps and PostgreSQL Flexible Server, Private Endpoints subnet, Application Gateway subnet, NSGs, and `privatelink.*` Private DNS Zones
-  - Azure Container Apps (ACA) Environment + one-shot Migration Job (`node dist/migrate.cjs`) + DingoDocs Web/Go-Worker Container App (`node server.js`)
+  - Azure Container Apps (ACA) Environment + one-shot Migration Job (`dingodocs migrate`) + DingoDocs Container App (`dingodocs serve`, single Go binary with the SPA embedded)
   - Azure Database for PostgreSQL Flexible Server (PostgreSQL 16, Private VNet, TLS 1.2+, Zone-Redundant HA in `prod`)
   - Azure Storage Account (Blob Storage with `STORAGE_PROVIDER=azure`, `allowBlobPublicAccess=false`, `allowSharedKeyAccess=false`, Blob Versioning, 30-day soft delete, User Delegation SAS via Managed Identity)
   - Azure Key Vault (RBAC authorization, purge protection, 90-day soft delete)

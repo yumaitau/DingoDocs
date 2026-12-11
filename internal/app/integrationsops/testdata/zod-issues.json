@@ -1,0 +1,886 @@
+{
+  "webhook": [
+    {
+      "input": {
+        "name": "a",
+        "url": "x",
+        "events": []
+      },
+      "issues": [
+        {
+          "origin": "string",
+          "code": "too_small",
+          "minimum": 2,
+          "inclusive": true,
+          "path": [
+            "name"
+          ],
+          "message": "Too small: expected string to have >=2 characters"
+        },
+        {
+          "code": "invalid_format",
+          "format": "url",
+          "path": [
+            "url"
+          ],
+          "message": "Invalid URL"
+        },
+        {
+          "origin": "array",
+          "code": "too_small",
+          "minimum": 1,
+          "inclusive": true,
+          "path": [
+            "events"
+          ],
+          "message": "Too small: expected array to have >=1 items"
+        }
+      ]
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "url": "https://example.com/hook",
+        "events": [
+          "",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "issues": [
+        {
+          "origin": "string",
+          "code": "too_small",
+          "minimum": 1,
+          "inclusive": true,
+          "path": [
+            "events",
+            0
+          ],
+          "message": "Too small: expected string to have >=1 characters"
+        },
+        {
+          "origin": "string",
+          "code": "too_big",
+          "maximum": 80,
+          "inclusive": true,
+          "path": [
+            "events",
+            1
+          ],
+          "message": "Too big: expected string to have <=80 characters"
+        }
+      ]
+    },
+    {
+      "input": {},
+      "issues": [
+        {
+          "expected": "string",
+          "code": "invalid_type",
+          "path": [
+            "name"
+          ],
+          "message": "Invalid input: expected string, received undefined"
+        },
+        {
+          "expected": "string",
+          "code": "invalid_type",
+          "path": [
+            "url"
+          ],
+          "message": "Invalid input: expected string, received undefined"
+        },
+        {
+          "expected": "array",
+          "code": "invalid_type",
+          "path": [
+            "events"
+          ],
+          "message": "Invalid input: expected array, received undefined"
+        }
+      ]
+    },
+    {
+      "input": {
+        "name": 5,
+        "url": null,
+        "events": "x"
+      },
+      "issues": [
+        {
+          "expected": "string",
+          "code": "invalid_type",
+          "path": [
+            "name"
+          ],
+          "message": "Invalid input: expected string, received number"
+        },
+        {
+          "expected": "string",
+          "code": "invalid_type",
+          "path": [
+            "url"
+          ],
+          "message": "Invalid input: expected string, received null"
+        },
+        {
+          "expected": "array",
+          "code": "invalid_type",
+          "path": [
+            "events"
+          ],
+          "message": "Invalid input: expected array, received string"
+        }
+      ]
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "url": " https://a.b",
+        "events": [
+          "finding.published"
+        ]
+      },
+      "issues": null
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "url": "http:/example.com",
+        "events": [
+          "finding.published"
+        ]
+      },
+      "issues": null
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "url": "https://example.com",
+        "events": [
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e",
+          "e"
+        ]
+      },
+      "issues": [
+        {
+          "origin": "array",
+          "code": "too_big",
+          "maximum": 50,
+          "inclusive": true,
+          "path": [
+            "events"
+          ],
+          "message": "Too big: expected array to have <=50 items"
+        }
+      ]
+    },
+    {
+      "input": "string body",
+      "issues": [
+        {
+          "expected": "object",
+          "code": "invalid_type",
+          "path": [],
+          "message": "Invalid input: expected object, received string"
+        }
+      ]
+    },
+    {
+      "input": [],
+      "issues": [
+        {
+          "expected": "object",
+          "code": "invalid_type",
+          "path": [],
+          "message": "Invalid input: expected object, received array"
+        }
+      ]
+    }
+  ],
+  "channel": [
+    {
+      "input": {
+        "name": "a",
+        "provider": "teams"
+      },
+      "issues": [
+        {
+          "origin": "string",
+          "code": "too_small",
+          "minimum": 2,
+          "inclusive": true,
+          "path": [
+            "name"
+          ],
+          "message": "Too small: expected string to have >=2 characters"
+        },
+        {
+          "code": "custom",
+          "path": [
+            "url"
+          ],
+          "message": "this provider requires url"
+        }
+      ]
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "provider": "teams"
+      },
+      "issues": [
+        {
+          "code": "custom",
+          "path": [
+            "url"
+          ],
+          "message": "this provider requires url"
+        }
+      ]
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "provider": "smtp",
+        "to": "a..b@x.com"
+      },
+      "issues": [
+        {
+          "origin": "string",
+          "code": "invalid_format",
+          "format": "email",
+          "pattern": "/^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$/",
+          "path": [
+            "to"
+          ],
+          "message": "Invalid email address"
+        }
+      ]
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "provider": "smtp",
+        "to": ".a@x.com"
+      },
+      "issues": [
+        {
+          "origin": "string",
+          "code": "invalid_format",
+          "format": "email",
+          "pattern": "/^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$/",
+          "path": [
+            "to"
+          ],
+          "message": "Invalid email address"
+        }
+      ]
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "provider": "smtp",
+        "to": "a.b@x.com"
+      },
+      "issues": null
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "provider": "in_app",
+        "userId": "not-a-uuid"
+      },
+      "issues": [
+        {
+          "origin": "string",
+          "code": "invalid_format",
+          "format": "uuid",
+          "pattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/",
+          "path": [
+            "userId"
+          ],
+          "message": "Invalid UUID"
+        }
+      ]
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "provider": "nope"
+      },
+      "issues": [
+        {
+          "code": "invalid_value",
+          "values": [
+            "in_app",
+            "smtp",
+            "teams",
+            "slack",
+            "discord",
+            "webhook"
+          ],
+          "path": [
+            "provider"
+          ],
+          "message": "Invalid option: expected one of \"in_app\"|\"smtp\"|\"teams\"|\"slack\"|\"discord\"|\"webhook\""
+        }
+      ]
+    },
+    {
+      "input": {
+        "name": "a",
+        "provider": "nope",
+        "url": "bad"
+      },
+      "issues": [
+        {
+          "origin": "string",
+          "code": "too_small",
+          "minimum": 2,
+          "inclusive": true,
+          "path": [
+            "name"
+          ],
+          "message": "Too small: expected string to have >=2 characters"
+        },
+        {
+          "code": "invalid_value",
+          "values": [
+            "in_app",
+            "smtp",
+            "teams",
+            "slack",
+            "discord",
+            "webhook"
+          ],
+          "path": [
+            "provider"
+          ],
+          "message": "Invalid option: expected one of \"in_app\"|\"smtp\"|\"teams\"|\"slack\"|\"discord\"|\"webhook\""
+        },
+        {
+          "code": "invalid_format",
+          "format": "url",
+          "path": [
+            "url"
+          ],
+          "message": "Invalid URL"
+        }
+      ]
+    },
+    {
+      "input": {
+        "name": "ok name",
+        "provider": "slack",
+        "url": null
+      },
+      "issues": [
+        {
+          "expected": "string",
+          "code": "invalid_type",
+          "path": [
+            "url"
+          ],
+          "message": "Invalid input: expected string, received null"
+        }
+      ]
+    },
+    {
+      "input": {},
+      "issues": [
+        {
+          "expected": "string",
+          "code": "invalid_type",
+          "path": [
+            "name"
+          ],
+          "message": "Invalid input: expected string, received undefined"
+        },
+        {
+          "code": "invalid_value",
+          "values": [
+            "in_app",
+            "smtp",
+            "teams",
+            "slack",
+            "discord",
+            "webhook"
+          ],
+          "path": [
+            "provider"
+          ],
+          "message": "Invalid option: expected one of \"in_app\"|\"smtp\"|\"teams\"|\"slack\"|\"discord\"|\"webhook\""
+        }
+      ]
+    }
+  ],
+  "email": [
+    {
+      "input": "a..b@x.com",
+      "ok": false
+    },
+    {
+      "input": ".a@x.com",
+      "ok": false
+    },
+    {
+      "input": "a.@x.com",
+      "ok": false
+    },
+    {
+      "input": "a.b@x.com",
+      "ok": true
+    },
+    {
+      "input": "o'neil@x.co",
+      "ok": true
+    },
+    {
+      "input": "a+b@sub.example.org",
+      "ok": true
+    },
+    {
+      "input": "a@x",
+      "ok": false
+    },
+    {
+      "input": "a@-x.com",
+      "ok": false
+    },
+    {
+      "input": "user.name+tag@example.com",
+      "ok": true
+    },
+    {
+      "input": "a@x.c",
+      "ok": false
+    }
+  ],
+  "url": [
+    {
+      "input": " https://a.b",
+      "ok": true,
+      "value": "https://a.b"
+    },
+    {
+      "input": "http:/example.com",
+      "ok": true,
+      "value": "http:/example.com"
+    },
+    {
+      "input": "https://example.com",
+      "ok": true,
+      "value": "https://example.com"
+    },
+    {
+      "input": "http:example.com",
+      "ok": true,
+      "value": "http:example.com"
+    },
+    {
+      "input": "mailto:a@b.c",
+      "ok": true,
+      "value": "mailto:a@b.c"
+    },
+    {
+      "input": "https://",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "not a url",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://exa mple.com",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "ftp://x",
+      "ok": true,
+      "value": "ftp://x"
+    },
+    {
+      "input": "https://a.b/ path",
+      "ok": true,
+      "value": "https://a.b/ path"
+    },
+    {
+      "input": "\thttps://a.b\n",
+      "ok": true,
+      "value": "https://a.b"
+    },
+    {
+      "input": "javascript:alert(1)",
+      "ok": true,
+      "value": "javascript:alert(1)"
+    },
+    {
+      "input": "https://[::1]/",
+      "ok": true,
+      "value": "https://[::1]/"
+    },
+    {
+      "input": "https://a:b@c.d",
+      "ok": true,
+      "value": "https://a:b@c.d"
+    },
+    {
+      "input": "//example.com",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://example.com:99999",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https:\\\\a.b\\x",
+      "ok": true,
+      "value": "https:\\\\a.b\\x"
+    },
+    {
+      "input": "HTTPS://A.B",
+      "ok": true,
+      "value": "HTTPS://A.B"
+    },
+    {
+      "input": "https://a b.com",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a%20b.com",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://exa_mple.com",
+      "ok": true,
+      "value": "https://exa_mple.com"
+    },
+    {
+      "input": "https://a.b:0",
+      "ok": true,
+      "value": "https://a.b:0"
+    },
+    {
+      "input": "https://a.b:65535",
+      "ok": true,
+      "value": "https://a.b:65535"
+    },
+    {
+      "input": "https://a.b:65536",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a.b:",
+      "ok": true,
+      "value": "https://a.b:"
+    },
+    {
+      "input": "https://a.b:x",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://[::1",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://[zz]/",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a<b.com",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a.b#frag",
+      "ok": true,
+      "value": "https://a.b#frag"
+    },
+    {
+      "input": "ftp:x",
+      "ok": true,
+      "value": "ftp:x"
+    },
+    {
+      "input": "ws:/x",
+      "ok": true,
+      "value": "ws:/x"
+    },
+    {
+      "input": "file:",
+      "ok": true,
+      "value": "file:"
+    },
+    {
+      "input": "file:///x",
+      "ok": true,
+      "value": "file:///x"
+    },
+    {
+      "input": "mailto:",
+      "ok": true,
+      "value": "mailto:"
+    },
+    {
+      "input": "a:",
+      "ok": true,
+      "value": "a:"
+    },
+    {
+      "input": "1a:b",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "a+b-c.d:x",
+      "ok": true,
+      "value": "a+b-c.d:x"
+    },
+    {
+      "input": "a_b:x",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://@a.b",
+      "ok": true,
+      "value": "https://@a.b"
+    },
+    {
+      "input": "https://a@",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a..b",
+      "ok": true,
+      "value": "https://a..b"
+    },
+    {
+      "input": "https://.a.b",
+      "ok": true,
+      "value": "https://.a.b"
+    },
+    {
+      "input": "https://1.2.3",
+      "ok": true,
+      "value": "https://1.2.3"
+    },
+    {
+      "input": "https://999.1.1.1",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://0x7f.1",
+      "ok": true,
+      "value": "https://0x7f.1"
+    },
+    {
+      "input": "https://ü.com",
+      "ok": true,
+      "value": "https://ü.com"
+    },
+    {
+      "input": "x://a b",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a|b.com",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a^b.com",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a%41.com",
+      "ok": true,
+      "value": "https://a%41.com"
+    },
+    {
+      "input": "https://%zz.com",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://1.2.3.4.5",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://0x100000000",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://4294967295",
+      "ok": true,
+      "value": "https://4294967295"
+    },
+    {
+      "input": "https://4294967296",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a.b.0x",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a.09",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://a.0x1g",
+      "ok": true,
+      "value": "https://a.0x1g"
+    },
+    {
+      "input": "http://[::ffff:1.2.3.4]/",
+      "ok": true,
+      "value": "http://[::ffff:1.2.3.4]/"
+    },
+    {
+      "input": "http://[1::1%25eth0]/",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "foo://[::1]:80/x",
+      "ok": true,
+      "value": "foo://[::1]:80/x"
+    },
+    {
+      "input": "foo://a:b@/",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "foo://@x",
+      "ok": true,
+      "value": "foo://@x"
+    },
+    {
+      "input": "foo://h:99999",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "foo://h:",
+      "ok": true,
+      "value": "foo://h:"
+    },
+    {
+      "input": "foo:///x",
+      "ok": true,
+      "value": "foo:///x"
+    },
+    {
+      "input": "C:\\x",
+      "ok": true,
+      "value": "C:\\x"
+    },
+    {
+      "input": "file://C:/x",
+      "ok": true,
+      "value": "file://C:/x"
+    },
+    {
+      "input": "file://a b/",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://xn--zz.com",
+      "ok": true,
+      "value": "https://xn--zz.com"
+    },
+    {
+      "input": "https://a‍b.com",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": "https://\u0000a.com",
+      "ok": false,
+      "value": null
+    },
+    {
+      "input": " https://a.b ",
+      "ok": true,
+      "value": "https://a.b"
+    },
+    {
+      "input": "https://a.b/\tx",
+      "ok": true,
+      "value": "https://a.b/x"
+    }
+  ]
+}

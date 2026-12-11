@@ -1,0 +1,51 @@
+// Data contracts of internal/app/importsexchange (handlers.go).
+export type ImportsPageData = {
+  engagements: Array<{ id: string; name: string; reference: string }>;
+  adapters: string[];
+  canExport: boolean;
+};
+
+export type ImportRun = {
+  id: string;
+  engagementId: string;
+  adapter: string;
+  sourceFilename: string;
+  sourceSha256: string;
+  status: string;
+  summary: { total: number; new: number; duplicate: number; selected: number };
+};
+
+export type ImportItem = {
+  id: string;
+  title: string;
+  severity: string;
+  assetIdentifier: string | null;
+  action: string;
+  selected: boolean;
+};
+
+export type ImportPreviewData = { run: ImportRun; items: ImportItem[] };
+
+export type OrganisationImportState = { message?: string; error?: string };
+
+export const importsKey = ["importsexchange", "imports"] as const;
+export const importPreviewKey = (id: string) =>
+  ["importsexchange", "imports", id] as const;
+
+export const endpoints = {
+  importsPage: "/api/app/importsexchange/imports",
+  importPreview: (id: string) => `/api/app/importsexchange/imports/${id}`,
+  previewScannerImport: "/api/app/importsexchange/preview-scanner-import",
+  applyScannerImport: (id: string) =>
+    `/api/app/importsexchange/imports/${id}/apply`,
+  importOrganisationBundle:
+    "/api/app/importsexchange/import-organisation-bundle",
+  organisationExport: (mode: "data" | "migration") =>
+    `/api/exports/organisation?mode=${mode}`,
+};
+
+/** Builds the apply payload from the preview form: checked itemIds only. */
+export function selectedItemIds(form: HTMLFormElement | FormData) {
+  const data = form instanceof FormData ? form : new FormData(form);
+  return data.getAll("itemIds").map(String);
+}

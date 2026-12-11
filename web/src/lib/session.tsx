@@ -1,0 +1,91 @@
+/**
+ * Auth context contract. The Go server exposes
+ *   GET /api/app/session -> AppSession (200)  | 401 when signed out
+ * which is the SPA equivalent of what every protected layout computed on the
+ * server: Better Auth session + resolved active organisation + MFA state.
+ * auth-core owns the endpoint (internal/app/authcore) and may add fields;
+ * it must not remove or rename these.
+ */
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, type ReactNode } from "react";
+import { api, ApiError } from "./api";
+
+export type SessionUser = {
+  id: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  image: string | null;
+  timeZone: string;
+  twoFactorEnabled: boolean;
+  role: string | null;
+};
+
+export type ActiveOrganisation = {
+  organisationId: string;
+  slug: string;
+  name: string;
+  role: string;
+  timeZone: string;
+};
+
+export type AppSession = {
+  user: SessionUser;
+  session: { id: string; expiresAt: string; createdAt: string };
+  /** null => the user has no membership (layouts redirect to /onboarding). */
+  organisation: ActiveOrganisation | null;
+  /** True for client_user / client_administrator (portal users). */
+  isClient: boolean;
+  /** MFA enforcement for the active organisation. */
+  mfa: { inScope: boolean; satisfied: boolean; blocked: boolean };
+  /** Set when the active membership revoked this session. */
+  revoked?: boolean;
+};
+
+export const sessionQueryKey = ["app", "session"] as const;
+
+export function fetchSession(): Promise<AppSession | null> {
+  return api<AppSession>("/api/app/session").catch((error: unknown) => {
+    if (error instanceof ApiError && error.status === 401) return null;
+    throw error;
+  });
+}
+
+const SessionContext = createContext<AppSession | null | undefined>(undefined);
+
+export function SessionProvider({
+  value,
+  children,
+}: {
+  value: AppSession | null;
+  children: ReactNode;
+}) {
+  return (
+    <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+  );
+}
+
+/**
+ * Current session. Inside a protected layout it is guaranteed non-null (the
+ * layout redirected otherwise); elsewhere it may be null.
+ */
+export function useSession() {
+  const fromContext = useContext(SessionContext);
+  const query = useQuery({
+    queryKey: sessionQueryKey,
+    queryFn: fetchSession,
+    staleTime: 30_000,
+    enabled: fromContext === undefined,
+  });
+  return {
+    data: fromContext !== undefined ? fromContext : (query.data ?? null),
+    isPending: fromContext === undefined && query.isPending,
+    error: query.error,
+  };
+}
+
+/** Invalidate after sign-in/out, organisation switch or MFA changes. */
+export function useRefreshSession() {
+  const client = useQueryClient();
+  return () => client.invalidateQueries({ queryKey: sessionQueryKey });
+}

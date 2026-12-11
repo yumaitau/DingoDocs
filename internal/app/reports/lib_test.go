@@ -1,0 +1,245 @@
+package reports
+
+import (
+	"bytes"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// Ports of src/lib/reports/*.test.ts, report-client-view.test.ts and
+// report-diff.test.ts.
+
+func TestBrandingLogos(t *testing.T) {
+	png := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	if got := SafeLogoDataURI(&png); got == nil || *got != png {
+		t.Fatal("png rejected")
+	}
+	if b := LogoBytes(&png); !bytes.Equal(b[:8], []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}) {
+		t.Fatal("png bytes")
+	}
+	for _, bad := range []string{"https://evil.example/logo.png", "data:image/svg+xml;base64,PHN2Zz4="} {
+		if SafeLogoDataURI(&bad) != nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+}
+
+func TestDisclosureStarters(t *testing.T) {
+	for name, tpl := range map[string]TemplateDefinition{"cve": CVEAdvisoryTemplate(), "poc": PoCExploitTemplate()} {
+		if _, err := ParseReportSections(tpl.Sections); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		types := map[string]bool{}
+		for _, s := range tpl.Sections {
+			types[s.Type] = true
+		}
+		if types["findings"] || types["recommendations"] || !types["cover"] || !types["code"] || !types["image"] {
+			t.Fatalf("%s types %v", name, types)
+		}
+		if len(tpl.Sections) != 13 {
+			t.Fatalf("%s has %d sections, the e2e expects 13", name, len(tpl.Sections))
+		}
+	}
+	titles := map[string]bool{}
+	for _, s := range CVEAdvisoryTemplate().Sections {
+		titles[deref(s.Title)] = true
+	}
+	for _, want := range []string{"Identifiers and severity", "Affected products and versions", "Disclosure timeline", "Credits", "References"} {
+		if !titles[want] {
+			t.Fatalf("missing %s", want)
+		}
+	}
+}
+
+func TestOSAILayout(t *testing.T) {
+	tpl := OSAIReportTemplate()
+	sections, err := ParseReportSections(tpl.Sections)
+	if err != nil || len(sections) != 46 {
+		t.Fatalf("%v %d", err, len(sections))
+	}
+	ids := map[string]bool{}
+	for _, s := range tpl.Sections {
+		ids[s.ID] = true
+	}
+	for _, id := range []string{"chain-1-host-3", "chain-2-host-3", "domain-controller", "standalone", "appendix"} {
+		if !ids[id] {
+			t.Fatalf("missing %s", id)
+		}
+	}
+	if issues := OSAIReadiness(tpl.Sections, ""); len(issues) != 3 {
+		t.Fatalf("issues %v", issues)
+	}
+	// The e2e asserts this exact sentence after OSID entry.
+	issues := OSAIReadiness(tpl.Sections, "OS-123456")
+	found := false
+	for _, i := range issues {
+		found = found || i == "8 screenshot blocks need evidence images."
+	}
+	if !found {
+		t.Fatalf("issues %v", issues)
+	}
+}
+
+func TestOSAIFileStem(t *testing.T) {
+	if got, _ := OSAIFileStem(" os-123456 "); got != "OSAI-OS-123456-Exam-Report" {
+		t.Fatal(got)
+	}
+	for _, v := range []string{"../123", "OS-12345\r\nattachment", "OS-XXXXX"} {
+		if _, err := OSAIFileStem(v); err == nil {
+			t.Fatalf("accepted %q", v)
+		}
+	}
+}
+
+func TestLayoutSafety(t *testing.T) {
+	for _, uri := range []string{"https://internal/image.png", "data:image/svg+xml;base64,PHN2Zz4=", "javascript:alert(1)", "data:image/png;base64,iVBORw0KGgo" + strings.Repeat("A", 9_000_000)} {
+		if SafeReportImage(uri) != "" {
+			t.Fatal("unsafe image accepted")
+		}
+	}
+	bad := [][]SectionDefinition{
+		{{ID: "one", Type: "script"}},
+		{{ID: "one", Type: "image", Options: map[string]any{"imageDataUri": "https://internal"}}},
+		{{ID: "same", Type: "prose"}, {ID: "same", Type: "prose"}},
+	}
+	for _, s := range bad {
+		if _, err := ParseReportSections(s); err == nil {
+			t.Fatalf("accepted %+v", s)
+		}
+	}
+}
+
+func TestProfessionalTemplate(t *testing.T) {
+	tpl := ProfessionalPentestTemplate()
+	types := map[string]bool{}
+	ids := map[string]bool{}
+	for _, s := range tpl.Sections {
+		types[s.Type] = true
+		if ids[s.ID] {
+			t.Fatal("duplicate id")
+		}
+		ids[s.ID] = true
+	}
+	for _, want := range []string{"cover", "document_control", "confidentiality", "table_of_contents", "executive_summary", "severity_ratings", "scope", "methodology", "findings", "recommendations", "glossary", "contacts"} {
+		if !types[want] {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	if !strings.Contains(tpl.ReusableContent["methodology"], "Rules of Engagement") || tpl.Branding.WhiteLabel == nil || !*tpl.Branding.WhiteLabel {
+		t.Fatal("methodology/whiteLabel")
+	}
+	if n := len(BlankTemplate().Sections); n != 1 {
+		t.Fatal(n)
+	}
+}
+
+func TestRedaction(t *testing.T) {
+	cases := []struct{ in, term, want string }{
+		{"Host ACME-DC01 leaked secrets", "ACME-DC01", "Host [REDACTED] leaked secrets"},
+		{"acme-dc01 and ACME-DC01", "acme-dc01", "[REDACTED] and [REDACTED]"},
+		{"classified classification", "class", "classified classification"},
+		{"Observed on ALPHA-HOST", "ALPHA-HOST", "Observed on [REDACTED]"},
+	}
+	for _, c := range cases {
+		if got := RedactReportText(c.in, []string{c.term}); got != c.want {
+			t.Fatalf("%q -> %q", c.in, got)
+		}
+	}
+	if got := ParseRedactionTerms(" alpha, beta , ,gamma "); !reflect.DeepEqual(got, []string{"alpha", "beta", "gamma"}) {
+		t.Fatal(got)
+	}
+}
+
+func clientModel() *DocumentModel {
+	cond := sec("findings", "findings", "Detailed findings")
+	cond.Condition = &ReportCondition{Field: "hasFindings", Operator: "truthy"}
+	return &DocumentModel{
+		ReportID: "r", ReportVersionID: "v", Version: 1, Title: "Portal assessment",
+		Theme:    Theme{PrimaryColour: "#174b6b", AccentColour: "#d59b2d", BodyFont: "Arial", HeadingFont: "Arial", BodySize: 11, ShowPageNumbers: true},
+		Sections: []ModelSection{{Definition: cond}},
+		Findings: []FindingModel{
+			{Identifier: "DRAFT-001", Title: "Unpublished issue", Severity: "critical", Status: "draft", Remediation: ptr("Do not show this draft remediation.")},
+			{Identifier: "PUB-001", Title: "Published issue", Severity: "high", Status: "published", Remediation: ptr("Patch the published issue.")},
+			{Identifier: "LOW-001", Title: "Published note", Severity: "low", Status: "published"},
+		},
+		Evidence: []EvidenceRow{
+			{"restricted.png", "image/png", "restricted", strings.Repeat("a", 64)},
+			{"internal.txt", "text/plain", "internal", strings.Repeat("c", 64)},
+			{"removed.png", "image/png", "client_visible", strings.Repeat("b", 64)},
+			{"proof.png", "image/png", "client_visible", strings.Repeat("a", 64)},
+		},
+		SeverityCounts:  Counts{{"critical", 9}, {"high", 9}, {"medium", 9}, {"low", 9}, {"informational", 9}},
+		Recommendations: []Recommendation{{"DRAFT-001", "Unpublished issue", "critical", "Do not show this draft remediation."}},
+	}
+}
+
+func TestFilterClientReportModel(t *testing.T) {
+	src := clientModel()
+	res := FilterClientReportModel(src, map[string]bool{"PUB-001": true, "LOW-001": true}, map[string]bool{strings.Repeat("a", 64): true, strings.Repeat("c", 64): true})
+	var ids []string
+	for _, f := range res.Findings {
+		ids = append(ids, f.Identifier)
+	}
+	if !reflect.DeepEqual(ids, []string{"PUB-001", "LOW-001"}) || len(src.Findings) != 3 {
+		t.Fatal(ids)
+	}
+	if !reflect.DeepEqual(res.Sections, src.Sections) {
+		t.Fatal("sections changed")
+	}
+	if len(res.Evidence) != 1 || res.Evidence[0].Filename != "proof.png" {
+		t.Fatal(res.Evidence)
+	}
+	want := Counts{{"critical", 0}, {"high", 1}, {"medium", 0}, {"low", 1}, {"informational", 0}}
+	if !reflect.DeepEqual(res.SeverityCounts, want) {
+		t.Fatal(res.SeverityCounts)
+	}
+	if !reflect.DeepEqual(res.Recommendations, []Recommendation{{"PUB-001", "Published issue", "high", "Patch the published issue."}}) {
+		t.Fatal(res.Recommendations)
+	}
+}
+
+func TestDiffReportVersions(t *testing.T) {
+	base := func() *DocumentModel {
+		return &DocumentModel{
+			Sections: []ModelSection{
+				{Definition: sec("summary", "executive_summary", "Summary"), Content: ptr("One finding.")},
+				{Definition: sec("findings", "findings", "Findings")},
+			},
+			Findings: []FindingModel{{Identifier: "WEB-001", Title: "Broken auth", Severity: "high", Status: "published", Remediation: ptr("Fix it")}},
+		}
+	}
+	left, right := base(), base()
+	right.Findings = []FindingModel{
+		{Identifier: "WEB-001", Title: "Broken auth", Severity: "critical", Status: "published", Remediation: ptr("Fix it now")},
+		{Identifier: "WEB-002", Title: "XSS", Severity: "medium", Status: "published"},
+	}
+	right.Sections[0].Content = ptr("Two findings.")
+	left.Findings = append(left.Findings, FindingModel{Identifier: "NET-001", Title: "Open port", Severity: "low", Status: "published"})
+	d := DiffReportVersions(left, right)
+	if !reflect.DeepEqual(d.Added, []string{"WEB-002"}) || !reflect.DeepEqual(d.Removed, []string{"NET-001"}) || !reflect.DeepEqual(d.Changed, []string{"WEB-001"}) {
+		t.Fatalf("%+v", d)
+	}
+	if !reflect.DeepEqual(d.ChangedSections, []string{"Summary"}) {
+		t.Fatal(d.ChangedSections)
+	}
+}
+
+func TestTransitionPermission(t *testing.T) {
+	for status, want := range map[string]string{"published": "report:publish", "archived": "report:publish", "qa_approved": "finding:approve", "internal_review": "finding:create", "draft": "finding:create"} {
+		if got := string(TransitionPermission(status)); got != want {
+			t.Fatalf("%s -> %s", status, got)
+		}
+	}
+}
+
+func TestCountsPreserveOrder(t *testing.T) {
+	var c Counts
+	if err := c.UnmarshalJSON([]byte(`{"high":1,"critical":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := c.MarshalJSON()
+	if string(b) != `{"high":1,"critical":2}` {
+		t.Fatal(string(b))
+	}
+}

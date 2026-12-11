@@ -1,0 +1,674 @@
+package platform
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/app/authfederation"
+	"dingodocs/internal/audit"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/config"
+	"dingodocs/internal/db"
+	"dingodocs/internal/email"
+	"dingodocs/internal/events"
+	"dingodocs/internal/httpx"
+	"dingodocs/internal/storage"
+)
+
+// DB-backed ports of analytics.integration.test.ts and
+// security-retention.integration.test.ts, plus HTTP checks of the platform
+// endpoints. Needs TEST_DATABASE_URL (a migrated *_e2e database).
+
+type fixture struct {
+	t    *testing.T
+	pool *pgxpool.Pool
+	d    *app.Deps
+	h    *handler
+	orgs []string
+	usrs []string
+
+	txtMu      sync.Mutex
+	txtRecords map[string][]string
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	pool, err := pgxpool.New(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := db.New(pool)
+	cfg, err := config.FromEnv(func(k string) string {
+		return map[string]string{"BETTER_AUTH_SECRET": "platform-test-secret-platform-test-secret", "BETTER_AUTH_URL": "http://localhost:3000"}[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := &session.Store{DB: database, Secret: cfg.AuthSecret, Names: session.Names(false)}
+	checker := &authz.Checker{DB: database}
+	d := &app.Deps{
+		Config: cfg, DB: database, Sessions: sessions, Checker: checker,
+		Auth:  &authz.Resolver{DB: database, Sessions: sessions, Checker: checker},
+		Audit: &audit.Logger{DB: database}, Events: &events.Recorder{}, Email: email.Noop{}, Services: &app.Services{},
+	}
+	// The SCIM services are auth-federation's (app.ScimAdmin), as wired by
+	// internal/server; txtRecords stands in for DNS.
+	f := &fixture{t: t, pool: pool, d: d, h: &handler{d: d}, txtRecords: map[string][]string{}}
+	d.Services.SetScimAdmin(authfederation.NewScimAdmin(d, func(_ context.Context, name string) ([][]string, error) {
+		f.txtMu.Lock()
+		defer f.txtMu.Unlock()
+		var out [][]string
+		for _, v := range f.txtRecords[name] {
+			out = append(out, []string{v})
+		}
+		return out, nil
+	}))
+	t.Cleanup(f.cleanup)
+	return f
+}
+
+func (f *fixture) exec(sql string, args ...any) {
+	f.t.Helper()
+	if _, err := f.pool.Exec(context.Background(), sql, args...); err != nil {
+		f.t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func (f *fixture) org(name string) string {
+	id := httpx.NewUUID()
+	f.exec(`insert into organisations (id, slug, name) values ($1, $2, $3)`, id, "platform-"+id, name)
+	f.orgs = append(f.orgs, id)
+	return id
+}
+
+func (f *fixture) user(name string) string {
+	id := httpx.NewUUID()
+	f.exec(`insert into users (id, name, email, email_verified) values ($1, $2, $3, true)`, id, name, id+"@test.invalid")
+	f.usrs = append(f.usrs, id)
+	return id
+}
+
+func (f *fixture) member(org, user, role string) {
+	f.exec(`insert into organisation_members (organisation_id, user_id, role, joined_at) values ($1, $2, $3, now())`, org, user, role)
+}
+
+func (f *fixture) cleanup() {
+	ctx := context.Background()
+	if len(f.orgs) > 0 {
+		tx, err := f.pool.Begin(ctx)
+		if err == nil {
+			_, _ = tx.Exec(ctx, `alter table audit_events disable trigger audit_events_append_only`)
+			_, _ = tx.Exec(ctx, `delete from audit_events where organisation_id = any($1::uuid[])`, f.orgs)
+			_, _ = tx.Exec(ctx, `alter table audit_events enable trigger audit_events_append_only`)
+			_ = tx.Commit(ctx)
+		}
+		_, _ = f.pool.Exec(ctx, `delete from background_jobs where organisation_id = any($1::uuid[])`, f.orgs)
+		_, _ = f.pool.Exec(ctx, `delete from organisations where id = any($1::uuid[])`, f.orgs)
+	}
+	if len(f.usrs) > 0 {
+		_, _ = f.pool.Exec(ctx, `delete from users where id = any($1::uuid[])`, f.usrs)
+	}
+	f.pool.Close()
+}
+
+func ownerActor(org string) authz.Actor {
+	return authz.Actor{OrganisationID: org, Role: "organisation_owner", TimeZone: "UTC"}
+}
+
+// ---- analytics.integration.test.ts ----
+
+func TestRiskAnalyticsWithPostgres(t *testing.T) {
+	f := newFixture(t)
+	orgA, orgB := f.org("Analytics A"), f.org("Analytics B")
+	clientA, clientB, clientOther := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+	f.exec(`insert into clients (id, organisation_id, name) values ($1,$2,'Alpha Client'),($3,$2,'Beta Client'),($4,$5,'Other Client')`, clientA, orgA, clientB, clientOther, orgB)
+	engA, engB, engOther := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values
+($1,$2,$3,'Alpha assessment','AN-A','Web application'),($4,$2,$5,'Beta assessment','AN-B','API'),($6,$7,$8,'Other assessment','AN-X','Cloud')`,
+		engA, orgA, clientA, engB, clientB, engOther, orgB, clientOther)
+	insert := func(org, eng, identifier, title, severity, status string, due *string, created string) {
+		f.exec(`insert into findings (organisation_id, engagement_id, identifier, title, severity, status, due_at, created_at)
+values ($1,$2,$3,$4,$5::severity,$6::finding_status,$7::timestamptz,$8::timestamptz)`, org, eng, identifier, title, severity, status, due, created)
+	}
+	due1, dueX := "2026-08-01T00:00:00Z", "2026-01-01T00:00:00Z"
+	insert(orgA, engA, "AN-001", "Critical open issue", "critical", "published", &due1, "2026-08-13T00:00:00Z")
+	insert(orgA, engA, "AN-002", "Resolved low issue", "low", "resolved", nil, "2026-05-25T00:00:00Z")
+	insert(orgA, engA, "AN-003", "Accepted medium issue", "medium", "risk_accepted", nil, "2026-02-14T00:00:00Z")
+	insert(orgA, engB, "AN-004", "Long-running high issue", "high", "remediation_in_progress", nil, "2025-07-29T00:00:00Z")
+	insert(orgA, engA, "AN-005", "Draft informational issue", "informational", "draft", nil, "2025-01-10T00:00:00Z")
+	insert(orgA, engB, "AN-006", "Medium issue under review", "medium", "ready_for_review", nil, "2025-02-10T00:00:00Z")
+	insert(orgB, engOther, "AN-X01", "Other tenant critical issue", "critical", "published", &dueX, "2026-08-20T00:00:00Z")
+	now := mustTime(t, "2026-09-02T00:00:00Z")
+	run := func(filters RiskAnalyticsFilters) RiskAnalytics {
+		var out RiskAnalytics
+		err := f.d.DB.WithTenant(context.Background(), orgA, func(ctx context.Context) error {
+			var err error
+			out, err = GetRiskAnalytics(ctx, f.d.DB.Q(ctx), ownerActor(orgA), filters, now)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	t.Run("aggregates all workflow states without crossing tenant boundaries", func(t *testing.T) {
+		r := run(RiskAnalyticsFilters{Period: "all", Severity: "all", Status: "all"})
+		if r.Summary != (analyticsSummary{Total: 6, HighRisk: 2, PastDue: 1, Remediated: 1}) {
+			t.Fatal(r.Summary)
+		}
+		b, _ := json.Marshal(r.SeverityCounts)
+		if string(b) != `[{"key":"informational","label":"Informational","value":1},{"key":"low","label":"Low","value":1},{"key":"medium","label":"Medium","value":2},{"key":"high","label":"High","value":1},{"key":"critical","label":"Critical","value":1}]` {
+			t.Fatal(string(b))
+		}
+		b, _ = json.Marshal(r.WorkflowCounts)
+		if string(b) != `[{"key":"authoring","label":"Authoring","value":1},{"key":"review","label":"Review and QA","value":1},{"key":"remediation","label":"Remediation","value":2},{"key":"risk_accepted","label":"Risk accepted","value":1},{"key":"closed","label":"Resolved or closed","value":1}]` {
+			t.Fatal(string(b))
+		}
+		if len(r.Clients) != 2 || r.Clients[0].Name != "Alpha Client" || r.Clients[1].Name != "Beta Client" {
+			t.Fatal(r.Clients)
+		}
+		for _, f := range r.Findings {
+			if f.Title == "Other tenant critical issue" {
+				t.Fatal("crossed tenant boundary")
+			}
+		}
+	})
+
+	t.Run("applies time, workflow, severity, and client filters", func(t *testing.T) {
+		recent := run(ParseRiskAnalyticsFilters(map[string][]string{"period": {"180"}}))
+		if len(recent.Findings) != 1 || recent.Findings[0].Identifier != "AN-001" {
+			t.Fatal(recent.Findings)
+		}
+		client := run(RiskAnalyticsFilters{Period: "all", Severity: "high", Status: "open", ClientID: clientB})
+		if client.Summary.Total != 1 || len(client.Clients) != 1 || client.Clients[0].Name != "Beta Client" || client.Clients[0].HighRisk != 1 {
+			t.Fatal(client.Summary, client.Clients)
+		}
+	})
+}
+
+// ---- security-retention.integration.test.ts ----
+
+type memStorage struct{ deleted []string }
+
+func (m *memStorage) Name() string { return "test" }
+func (m *memStorage) Put(context.Context, storage.PutInput) (storage.StoredObject, error) {
+	return storage.StoredObject{}, errors.New("not used")
+}
+func (m *memStorage) Get(context.Context, string) (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(nil)), nil
+}
+func (m *memStorage) Delete(_ context.Context, key string) error {
+	m.deleted = append(m.deleted, key)
+	return nil
+}
+func (m *memStorage) Exists(context.Context, string) (bool, error) { return true, nil }
+func (m *memStorage) HealthCheck(context.Context) error            { return nil }
+
+func TestSecurityAndRetentionWithPostgres(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Security Test")
+	actorID, invitedID := f.user("Security Admin"), f.user("Invited User")
+	f.member(org, actorID, "organisation_owner")
+	client, engagement, evidenceID := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+	f.exec(`insert into clients (id, organisation_id, name) values ($1,$2,'Retention Client')`, client, org)
+	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1,$2,$3,'Retention Test',$4,'Web')`, engagement, org, client, "RET-"+engagement[:8])
+	f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, retention_until, uploaded_by)
+values ($1,$2,$3,$4,'expired.txt','test',$5,'text/plain',7,$6,now() - interval '1 minute',$7)`, evidenceID, org, client, engagement, "retention/"+evidenceID, strings.Repeat("a", 64), actorID)
+	f.exec(`insert into sessions (id, user_id, token, expires_at) values ($1,$2,$3,now() + interval '1 hour')`, httpx.NewUUID(), invitedID, httpx.NewUUID())
+	actor := SecurityActor{OrganisationID: org, UserID: actorID}
+	ctx := context.Background()
+	inTenant := func(fn func(ctx context.Context) error) error { return f.d.DB.WithTenant(ctx, org, fn) }
+
+	t.Run("excludes active legal holds and requires an exact purge confirmation", func(t *testing.T) {
+		count := func() int {
+			var n int
+			_ = inTenant(func(ctx context.Context) error {
+				c, err := f.h.PreviewRetention(ctx, org, time.Now(), "UTC")
+				n = len(c)
+				return err
+			})
+			return n
+		}
+		if count() != 1 {
+			t.Fatal("preview should list one item")
+		}
+		var hold LegalHold
+		if err := inTenant(func(ctx context.Context) (err error) {
+			hold, err = f.h.PlaceLegalHold(ctx, actor, evidenceID, "Regulatory preservation")
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if count() != 0 {
+			t.Fatal("held evidence must be excluded")
+		}
+		if err := inTenant(func(ctx context.Context) error { _, err := f.h.ReleaseLegalHold(ctx, actor, hold.ID); return err }); err != nil {
+			t.Fatal(err)
+		}
+		provider := &memStorage{}
+		yes := "yes"
+		err := inTenant(func(ctx context.Context) error {
+			_, err := f.h.PurgeExpiredEvidence(ctx, org, PurgeOptions{ActorID: actorID, Confirmation: &yes, Provider: provider})
+			return err
+		})
+		if err == nil || !strings.Contains(err.Error(), "PURGE 1") {
+			t.Fatal(err)
+		}
+		confirm := "PURGE 1"
+		var res PurgeResult
+		if err := inTenant(func(ctx context.Context) (err error) {
+			res, err = f.h.PurgeExpiredEvidence(ctx, org, PurgeOptions{ActorID: actorID, Confirmation: &confirm, Provider: provider})
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if res != (PurgeResult{Eligible: 1, Destroyed: 1}) || len(provider.deleted) != 1 || provider.deleted[0] != "retention/"+evidenceID {
+			t.Fatal(res, provider.deleted)
+		}
+		var audits int
+		_ = f.pool.QueryRow(ctx, `select count(*) from audit_events where action = 'retention.evidence.destroyed' and target_id = $1`, evidenceID).Scan(&audits)
+		if audits != 1 {
+			t.Fatal(audits)
+		}
+	})
+
+	t.Run("keeps findings and engagements whose evidence is under legal hold", func(t *testing.T) {
+		heldEng, freeEng := httpx.NewUUID(), httpx.NewUUID()
+		linked, same, free, held := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, retain_until) values
+($1,$2,$3,'Held engagement',$4,'Web',now() - interval '1 minute'),($5,$2,$3,'Expired engagement',$6,'Web',now() - interval '1 minute')`,
+			heldEng, org, client, "HOLD-"+heldEng[:8], freeEng, "FREE-"+freeEng[:8])
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, severity, retain_until) values
+($1,$2,$3,'HOLD-LINKED','Linked to held evidence','low',now() - interval '1 minute'),
+($4,$2,$5,'HOLD-ENG','In an engagement with held evidence','low',now() - interval '1 minute'),
+($6,$2,$7,'FREE-1','No hold','low',now() - interval '1 minute')`, linked, org, engagement, same, heldEng, free, freeEng)
+		f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by)
+values ($1,$2,$3,$4,'held.txt','test',$5,'text/plain',4,$6,$7)`, held, org, client, heldEng, "retention/"+held, strings.Repeat("b", 64), actorID)
+		f.exec(`insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1,$2,$3)`, org, held, linked)
+		var hold LegalHold
+		if err := inTenant(func(ctx context.Context) (err error) {
+			hold, err = f.h.PlaceLegalHold(ctx, actor, held, "Litigation preservation")
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		apply := func() {
+			if err := inTenant(func(ctx context.Context) error { _, err := f.h.ApplyRetention(ctx, org, time.Now()); return err }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		state := func() map[string]bool {
+			out := map[string]bool{}
+			rows, err := f.pool.Query(ctx, `select id::text, deleted_at is not null from findings where id = any($1::uuid[])
+union all select id::text, deleted_at is not null from engagements where id = any($2::uuid[])`, []string{linked, same, free}, []string{heldEng, freeEng})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				var deleted bool
+				_ = rows.Scan(&id, &deleted)
+				out[id] = deleted
+			}
+			return out
+		}
+		apply()
+		got := state()
+		want := map[string]bool{linked: false, same: false, free: true, heldEng: false, freeEng: true}
+		for k, v := range want {
+			if got[k] != v {
+				t.Fatalf("%s: %v (all %v)", k, got[k], got)
+			}
+		}
+		if err := inTenant(func(ctx context.Context) error { _, err := f.h.ReleaseLegalHold(ctx, actor, hold.ID); return err }); err != nil {
+			t.Fatal(err)
+		}
+		apply()
+		for k, v := range state() {
+			if !v {
+				t.Fatalf("%s should be deleted after release", k)
+			}
+		}
+	})
+
+	invitedEmail := invitedID + "@test.invalid"
+	invite := func(role, token string) string {
+		var id string
+		if err := f.pool.QueryRow(ctx, `insert into organisation_invitations (organisation_id, email, role, token_hash, invited_by, expires_at)
+values ($1,$2,$3,$4,$5,now() + interval '1 minute') returning id`, org, invitedEmail, role, hashOf(token), actorID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	t.Run("does not grant membership when an invitation is revoked before consumption", func(t *testing.T) {
+		token := httpx.NewUUID() + httpx.NewUUID()
+		id := invite("organisation_administrator", token)
+		if err := f.h.RevokeSecureInvitation(ctx, actor, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.h.AcceptSecureInvitation(ctx, invitedID, invitedEmail, token); err == nil || !strings.Contains(err.Error(), "invalid") {
+			t.Fatal(err)
+		}
+		var n int
+		_ = f.pool.QueryRow(ctx, `select count(*) from organisation_members where organisation_id = $1 and user_id = $2`, org, invitedID).Scan(&n)
+		if n != 0 {
+			t.Fatal("membership granted")
+		}
+	})
+
+	t.Run("accepts single-use invitations and allows administrator forced logout", func(t *testing.T) {
+		id, err := f.h.CreateSecureInvitation(ctx, actor, invitedEmail, "consultant")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stored string
+		_ = f.pool.QueryRow(ctx, `select token_hash from organisation_invitations where id = $1`, id).Scan(&stored)
+		if len(stored) != 64 || strings.Contains(stored, invitedID) {
+			t.Fatal(stored)
+		}
+		if _, err := f.h.RevokeOrganisationUserSessions(ctx, actor, invitedID); err == nil || !strings.Contains(err.Error(), "active organisation member") {
+			t.Fatal(err)
+		}
+		token := httpx.NewUUID() + httpx.NewUUID()
+		invite("consultant", token)
+		got, err := f.h.AcceptSecureInvitation(ctx, invitedID, invitedEmail, token)
+		if err != nil || got != org {
+			t.Fatal(got, err)
+		}
+		if _, err := f.h.AcceptSecureInvitation(ctx, invitedID, invitedEmail, token); err == nil || !strings.Contains(err.Error(), "invalid") {
+			t.Fatal(err)
+		}
+		n, err := f.h.RevokeOrganisationUserSessions(ctx, actor, invitedID)
+		if err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+		rec := f.d.Events.(*events.Recorder)
+		if len(rec.Events) == 0 || rec.Events[0].EventType != "invitation.sent" {
+			t.Fatal(rec.Events)
+		}
+	})
+
+	t.Run("blocks invitation privilege escalation and membership overwrite", func(t *testing.T) {
+		adminID := f.user("Org Admin")
+		f.member(org, adminID, "organisation_administrator")
+		admin := SecurityActor{OrganisationID: org, UserID: adminID}
+		for _, role := range []string{"organisation_owner", "platform_administrator"} {
+			if _, err := f.h.CreateSecureInvitation(ctx, admin, "escalate@test.invalid", role); err == nil || !strings.Contains(err.Error(), "more privileged") {
+				t.Fatal(role, err)
+			}
+		}
+		token := httpx.NewUUID() + httpx.NewUUID()
+		invite("organisation_owner", token)
+		if _, err := f.h.AcceptSecureInvitation(ctx, invitedID, invitedEmail, token); err == nil || !strings.Contains(err.Error(), "already a member") {
+			t.Fatal(err)
+		}
+	})
+}
+
+func hashOf(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// ---- HTTP: notifications, search, audit export, time zone, settings ----
+
+type client struct {
+	t      *testing.T
+	srv    *httptest.Server
+	cookie string
+}
+
+func (f *fixture) signedIn(userID string) *client {
+	f.t.Helper()
+	sess, err := f.d.Sessions.Create(context.Background(), userID, "127.0.0.1", "go-test", false)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	r := chiRouter()
+	if err := Register(app.Router{Root: r, App: r}, f.d); err != nil {
+		f.t.Fatal(err)
+	}
+	srv := httptest.NewServer(authz.CacheMiddleware(r))
+	f.t.Cleanup(srv.Close)
+	return &client{t: f.t, srv: srv, cookie: f.d.Sessions.Names.SessionToken + "=" + session.SignCookieValue(sess.Token, f.d.Config.AuthSecret)}
+}
+
+func (c *client) do(method, path string, body any) (*http.Response, []byte) {
+	c.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		reader = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, c.srv.URL+path, reader)
+	req.Header.Set("Cookie", c.cookie)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	return resp, out
+}
+
+func TestPlatformHTTPWithPostgres(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("HTTP Org")
+	owner, other := f.user("Owner Person"), f.user("Other Person")
+	f.member(org, owner, "organisation_owner")
+	f.member(org, other, "consultant")
+	clientID := httpx.NewUUID()
+	f.exec(`insert into clients (id, organisation_id, name, industry) values ($1,$2,'Searchable Northwind','Financial services')`, clientID, org)
+	n1, n2 := httpx.NewUUID(), httpx.NewUUID()
+	f.exec(`insert into notifications (id, organisation_id, user_id, event_type, title, action_url) values
+($1,$3,$4,'testerarmy.shell','Army navigation notification','/clients'),($2,$3,$4,'testerarmy.shell','Army bulk notification',null)`, n1, n2, org, owner)
+	c := f.signedIn(owner)
+
+	t.Run("notifications list and mark read", func(t *testing.T) {
+		resp, body := c.do("GET", "/api/notifications", nil)
+		if resp.StatusCode != 200 || resp.Header.Get("Cache-Control") != "private, no-store" {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+		var inbox inbox
+		_ = json.Unmarshal(body, &inbox)
+		if inbox.UnreadCount != 2 || len(inbox.Notifications) != 2 {
+			t.Fatal(string(body))
+		}
+		if !strings.HasPrefix(string(body), `{"notifications":[{"id":`) || !strings.Contains(string(body), `"readAt":null`) {
+			t.Fatal(string(body))
+		}
+		resp, body = c.do("POST", "/api/notifications", map[string]any{"id": n1})
+		_ = json.Unmarshal(body, &inbox)
+		if resp.StatusCode != 200 || inbox.UnreadCount != 1 {
+			t.Fatal(string(body))
+		}
+		resp, body = c.do("POST", "/api/notifications", map[string]any{"all": true})
+		_ = json.Unmarshal(body, &inbox)
+		if resp.StatusCode != 200 || inbox.UnreadCount != 0 {
+			t.Fatal(string(body))
+		}
+		resp, body = c.do("POST", "/api/notifications", map[string]any{})
+		if resp.StatusCode != 400 || !strings.Contains(string(body), "validation_error") {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+	})
+
+	t.Run("unauthenticated requests get 401 envelope", func(t *testing.T) {
+		anon := &client{t: t, srv: c.srv}
+		for _, p := range []string{"/api/notifications", "/api/search?q=ab", "/api/exports/audit?format=csv"} {
+			resp, body := anon.do("GET", p, nil)
+			if resp.StatusCode != 401 || !strings.Contains(string(body), "authentication_required") {
+				t.Fatal(p, resp.StatusCode, string(body))
+			}
+		}
+	})
+
+	t.Run("global search finds clients and people", func(t *testing.T) {
+		resp, body := c.do("GET", "/api/search?q=Searchable+Northwind", nil)
+		if resp.StatusCode != 200 || !strings.Contains(string(body), `"type":"client"`) || !strings.Contains(string(body), "/clients/"+clientID) {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+		resp, body = c.do("GET", "/api/search?q=Other+Person", nil)
+		if resp.StatusCode != 200 || !strings.Contains(string(body), `"type":"person"`) {
+			t.Fatal(string(body))
+		}
+		resp, body = c.do("GET", "/api/search?q=a", nil)
+		if string(body) != `{"results":[]}`+"\n" && string(body) != `{"results":[]}` {
+			t.Fatal(string(body))
+		}
+		resp, _ = c.do("GET", "/api/search?q="+strings.Repeat("x", 201), nil)
+		if resp.StatusCode != 400 {
+			t.Fatal(resp.StatusCode)
+		}
+	})
+
+	t.Run("time zone action persists and audits", func(t *testing.T) {
+		resp, body := c.do("POST", "/api/app/platform/update-time-zone", map[string]any{"timeZone": "Pacific/Auckland"})
+		if resp.StatusCode != 200 || !strings.Contains(string(body), "Time zone saved: Pacific/Auckland") {
+			t.Fatal(string(body))
+		}
+		_, body = c.do("GET", "/api/app/platform/preferences", nil)
+		if !strings.Contains(string(body), `"timeZone":"Pacific/Auckland"`) {
+			t.Fatal(string(body))
+		}
+		_, body = c.do("POST", "/api/app/platform/update-time-zone", map[string]any{"timeZone": "+10:00"})
+		if !strings.Contains(string(body), "Select a supported IANA time zone") {
+			t.Fatal(string(body))
+		}
+	})
+
+	t.Run("audit page and CSV export", func(t *testing.T) {
+		resp, body := c.do("GET", "/api/exports/audit", nil)
+		if resp.StatusCode != 400 || string(body) != "format=csv is required" {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+		resp, body = c.do("GET", "/api/exports/audit?format=csv&action=user.time_zone.updated", nil)
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Disposition") != `attachment; filename="audit-events.csv"` ||
+			!strings.HasPrefix(string(body), "action,targetType,targetId,actorId,createdAt,requestId\r\nuser.time_zone.updated,user,"+owner) {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+		resp, body = c.do("GET", "/api/app/platform/audit?q=time_zone", nil)
+		if resp.StatusCode != 200 || !strings.Contains(string(body), `"action":"user.time_zone.updated"`) {
+			t.Fatal(string(body))
+		}
+		consultant := f.signedIn(other)
+		resp, body = consultant.do("GET", "/api/app/platform/audit", nil)
+		if resp.StatusCode != 403 || !strings.Contains(string(body), "permission_denied") {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+	})
+
+	t.Run("settings data, MFA policy, data region, member roles", func(t *testing.T) {
+		resp, body := c.do("GET", "/api/app/platform/settings", nil)
+		if resp.StatusCode != 200 || !strings.Contains(string(body), `"dataRegion":"ap-southeast-2"`) || !strings.Contains(string(body), "/api/auth/sso/saml/platform-"+org+"/acs") {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+		_, body = c.do("POST", "/api/app/platform/save-mfa-policy", map[string]any{"mfaMode": "admin_required", "mfaGracePeriodDays": "7"})
+		if !strings.Contains(string(body), "MFA requirement saved.") {
+			t.Fatal(string(body))
+		}
+		_, body = c.do("POST", "/api/app/platform/save-mfa-policy", map[string]any{"mfaMode": "admin_required", "mfaGracePeriodDays": "45"})
+		if !strings.Contains(string(body), "Grace period must be between 0 and 30 days") {
+			t.Fatal(string(body))
+		}
+		var policy string
+		_ = f.pool.QueryRow(context.Background(), `select security_policy::text from organisations where id = $1`, org).Scan(&policy)
+		if !strings.Contains(policy, `"mfaMode": "admin_required"`) || !strings.Contains(policy, `"mfaGracePeriodDays": 7`) {
+			t.Fatal(policy)
+		}
+		resp, _ = c.do("POST", "/api/app/platform/update-data-region", map[string]any{"dataRegion": "eu-west-1"})
+		if resp.StatusCode != 200 {
+			t.Fatal(resp.StatusCode)
+		}
+		resp, body = c.do("POST", "/api/app/platform/update-member-role", map[string]any{"userId": other, "role": "lead_consultant"})
+		if resp.StatusCode != 200 {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+		resp, body = c.do("POST", "/api/app/platform/update-member-role", map[string]any{"userId": owner, "role": "consultant"})
+		if resp.StatusCode != 422 || !strings.Contains(string(body), "Cannot change your own role") {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+		var actions []string
+		rows, _ := f.pool.Query(context.Background(), `select action from audit_events where organisation_id = $1 order by created_at`, org)
+		for rows.Next() {
+			var a string
+			_ = rows.Scan(&a)
+			actions = append(actions, a)
+		}
+		rows.Close()
+		joined := strings.Join(actions, ",")
+		for _, want := range []string{"organisation.mfa_policy.updated", "organisation.data_region.updated", "organisation.member.role_changed"} {
+			if !strings.Contains(joined, want) {
+				t.Fatal(want, joined)
+			}
+		}
+		resp, body = c.do("POST", "/api/app/platform/add-scim-domain", map[string]any{"domain": "gmail.com"})
+		if !strings.Contains(string(body), "gmail.com is a shared email provider") {
+			t.Fatal(string(body))
+		}
+		_, body = c.do("POST", "/api/app/platform/add-scim-domain", map[string]any{"domain": "platform-test.example"})
+		if !strings.Contains(string(body), "Create a TXT record _dingodocs-verification.platform-test.example with value dingodocs-domain-verification=") {
+			t.Fatal(string(body))
+		}
+		_, body = c.do("POST", "/api/app/platform/remove-scim-domain", map[string]any{"domain": "platform-test.example"})
+		if !strings.Contains(string(body), "SCIM domain removed.") {
+			t.Fatal(string(body))
+		}
+		_, body = c.do("POST", "/api/app/platform/create-scim-token", map[string]any{})
+		if !strings.Contains(string(body), `"secret":"scim_`) {
+			t.Fatal(string(body))
+		}
+		_, body = c.do("POST", "/api/app/platform/save-sso-policy", map[string]any{"protocol": "saml", "issuer": "https://idp.example", "clientId": "dd"})
+		if !strings.Contains(string(body), "SAML needs the IdP entry point (SSO URL) and signing certificate") {
+			t.Fatal(string(body))
+		}
+		_, body = c.do("POST", "/api/app/platform/save-sso-policy", map[string]any{"protocol": "oidc", "issuer": "https://idp.example", "clientId": "dd", "groupRoles": `{"admins":"organisation_administrator"}`, "jitProvisioning": "on"})
+		if !strings.Contains(string(body), "Per-org OIDC config stored.") {
+			t.Fatal(string(body))
+		}
+	})
+
+	t.Run("dashboard and analytics page data", func(t *testing.T) {
+		resp, body := c.do("GET", "/api/app/platform/dashboard", nil)
+		if resp.StatusCode != 200 || !strings.Contains(string(body), `"greeting":"Good `) || !strings.Contains(string(body), `"metrics":{"activeEngagements":0`) {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+		resp, body = c.do("GET", "/api/app/platform/analytics?severity=high&status=all", nil)
+		if resp.StatusCode != 200 || !strings.HasPrefix(string(body), `{"filters":{"period":"all","severity":"high","status":"all"}`) {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+		resp, body = c.do("GET", "/api/app/platform/team", nil)
+		if resp.StatusCode != 200 || !strings.Contains(string(body), "Other Person") {
+			t.Fatal(string(body))
+		}
+	})
+}
+
+func chiRouter() chi.Router { return chi.NewRouter() }

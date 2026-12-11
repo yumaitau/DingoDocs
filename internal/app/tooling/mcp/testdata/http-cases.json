@@ -1,0 +1,1398 @@
+[
+  {
+    "name": "initialize",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"dingodocs\",\"version\":\"0.1.0\"},\"instructions\":\"DingoDocs MCP is a facade over the tenant-scoped REST API. Scanner ingest creates draft findings, testing-journal notes, and timeline events. Findings are never auto-published. Approval and publication are human decisions; use the DingoDocs UI.\"}}"
+  },
+  {
+    "name": "ping",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\"}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":\"p\",\"result\":{}}"
+  },
+  {
+    "name": "list all",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"list_engagements\",\"title\":\"List engagements\",\"description\":\"List the engagements accessible to this scoped DingoDocs credential.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"get_engagement\",\"title\":\"Get an engagement\",\"description\":\"Read one engagement by id, including current status and dates.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"list_findings\",\"title\":\"List findings\",\"description\":\"List findings, optionally limited to one engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"get_finding\",\"title\":\"Get a finding\",\"description\":\"Read one finding write-up by id.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"findingId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"findingId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"create_finding_write_up\",\"title\":\"Create a finding write-up\",\"description\":\"Create an auditable draft finding from the current testing work. It never publishes or approves a finding.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"identifier\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":80},\"title\":{\"type\":\"string\",\"minLength\":2,\"maxLength\":240},\"severity\":{\"type\":\"string\",\"enum\":[\"informational\",\"low\",\"medium\",\"high\",\"critical\"]},\"likelihood\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":120},\"impact\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":120},\"cvssVector\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":180},\"cvssScore\":{\"type\":\"string\",\"pattern\":\"^\\\\d{1,2}(\\\\.\\\\d)?$\"},\"executiveSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"technicalDetail\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"reproductionSteps\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"proofOfConcept\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"businessImpact\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"technicalImpact\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"remediation\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"verificationGuidance\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"references\":{\"maxItems\":100,\"type\":\"array\",\"items\":{\"type\":\"string\",\"maxLength\":2000,\"format\":\"uri\"}},\"mappings\":{\"maxItems\":100,\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"framework\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":160},\"reference\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240},\"title\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240}},\"required\":[\"framework\",\"reference\"],\"additionalProperties\":false}},\"clientOwner\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240},\"dueAt\":{\"type\":\"string\",\"format\":\"date\",\"pattern\":\"^(?:(?:\\\\d\\\\d[2468][048]|\\\\d\\\\d[13579][26]|\\\\d\\\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\\\d|30)|(?:02)-(?:0[1-9]|1\\\\d|2[0-8])))$\"},\"assetIds\":{\"maxItems\":100,\"type\":\"array\",\"items\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}}},\"required\":[\"engagementId\",\"identifier\",\"title\",\"severity\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"update_finding_write_up\",\"title\":\"Update a finding write-up\",\"description\":\"Apply a partial write-up update to a draft or in-progress finding and record a required change summary.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\",\"minLength\":2,\"maxLength\":240},\"severity\":{\"type\":\"string\",\"enum\":[\"informational\",\"low\",\"medium\",\"high\",\"critical\"]},\"likelihood\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":120},\"impact\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":120},\"cvssVector\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":180},\"cvssScore\":{\"type\":\"string\",\"pattern\":\"^\\\\d{1,2}(\\\\.\\\\d)?$\"},\"executiveSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"technicalDetail\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"reproductionSteps\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"proofOfConcept\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"businessImpact\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"technicalImpact\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"remediation\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"verificationGuidance\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"references\":{\"maxItems\":100,\"type\":\"array\",\"items\":{\"type\":\"string\",\"maxLength\":2000,\"format\":\"uri\"}},\"mappings\":{\"maxItems\":100,\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"framework\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":160},\"reference\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240},\"title\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240}},\"required\":[\"framework\",\"reference\"],\"additionalProperties\":false}},\"clientOwner\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240},\"dueAt\":{\"type\":\"string\",\"format\":\"date\",\"pattern\":\"^(?:(?:\\\\d\\\\d[2468][048]|\\\\d\\\\d[13579][26]|\\\\d\\\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\\\d|30)|(?:02)-(?:0[1-9]|1\\\\d|2[0-8])))$\"},\"findingId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"changeSummary\":{\"type\":\"string\",\"minLength\":3,\"maxLength\":500}},\"required\":[\"findingId\",\"changeSummary\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"add_testing_note\",\"title\":\"Add a testing note\",\"description\":\"Record a live testing-journal note against an engagement. Notes are team-visible by default and never published to the client portal.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"title\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240},\"body\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"kind\":{\"type\":\"string\",\"enum\":[\"note\",\"testing_journal\"]},\"visibility\":{\"type\":\"string\",\"enum\":[\"private\",\"team\",\"client\"]},\"assetIds\":{\"maxItems\":100,\"type\":\"array\",\"items\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}}},\"required\":[\"engagementId\",\"title\",\"body\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"list_notes\",\"title\":\"List testing notes\",\"description\":\"List notes and testing-journal entries for an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"add_timeline_entry\",\"title\":\"Add a timeline entry\",\"description\":\"Record what happened during testing. Timeline entries default to internal and are not client-visible.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"phase\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":120},\"description\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"occurredAt\":{\"type\":\"string\",\"format\":\"date-time\",\"pattern\":\"^(?:(?:\\\\d\\\\d[2468][048]|\\\\d\\\\d[13579][26]|\\\\d\\\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\\\d|30)|(?:02)-(?:0[1-9]|1\\\\d|2[0-8])))T(?:(?:[01]\\\\d|2[0-3]):[0-5]\\\\d:[0-5]\\\\d(?:\\\\.\\\\d+)?(?:Z))$\"},\"commands\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"clientVisible\":{\"type\":\"boolean\"},\"attackMappings\":{\"type\":\"string\",\"maxLength\":2000}},\"required\":[\"engagementId\",\"phase\",\"description\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"list_timeline\",\"title\":\"List timeline entries\",\"description\":\"List testing timeline events for an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"list_assets\",\"title\":\"List assets\",\"description\":\"List assets discovered or recorded on an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"create_asset\",\"title\":\"Create an asset\",\"description\":\"Record a host, application, or other asset on an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"name\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240},\"type\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":80},\"identifier\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":500},\"environment\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":80},\"owner\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240},\"criticality\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":80}},\"required\":[\"engagementId\",\"name\",\"type\",\"identifier\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"list_scope\",\"title\":\"List approved scope\",\"description\":\"Read the current scope version and items for an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"ingest_scanner_results\",\"title\":\"Ingest scanner results\",\"description\":\"Parse Nuclei, Nmap, Nessus, OpenVAS, ZAP, Burp, CSV, or JSON output, create draft findings and assets for new records, and write a testing-journal note plus timeline entry. Findings stay draft and are never auto-published. Provide exactly one of content or filePath.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"adapter\":{\"type\":\"string\",\"enum\":[\"nmap\",\"nessus\",\"openvas\",\"zap\",\"burp\",\"nuclei\",\"csv\",\"json\"]},\"attemptId\":{\"description\":\"Reuse this UUID when retrying the same import attempt\",\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"filename\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240},\"content\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":2000000},\"filePath\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4096}},\"required\":[\"engagementId\",\"adapter\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"preview_scanner_import\",\"title\":\"Preview scanner import\",\"description\":\"Parse scanner output and return the preview without creating findings. Provide exactly one of content or filePath.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"adapter\":{\"type\":\"string\",\"enum\":[\"nmap\",\"nessus\",\"openvas\",\"zap\",\"burp\",\"nuclei\",\"csv\",\"json\"]},\"attemptId\":{\"description\":\"Reuse this UUID when retrying the same import attempt\",\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"filename\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240},\"content\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":2000000},\"filePath\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4096}},\"required\":[\"engagementId\",\"adapter\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"capture_evidence\",\"title\":\"Capture CLI evidence\",\"description\":\"Store terminal output or one local file as evidence through DingoDocs' validated evidence pipeline. Provide exactly one of content or filePath.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"classification\":{\"default\":\"restricted\",\"type\":\"string\",\"enum\":[\"internal\",\"restricted\",\"client_visible\"]},\"content\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000000},\"filePath\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4096},\"filename\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":240},\"mediaType\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":160},\"restrictionReason\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":2000}},\"required\":[\"engagementId\",\"classification\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"attach_evidence_to_finding\",\"title\":\"Attach evidence to a finding\",\"description\":\"Link existing evidence to a finding in the same engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"findingId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"evidenceIds\":{\"minItems\":1,\"maxItems\":100,\"type\":\"array\",\"items\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}}},\"required\":[\"findingId\",\"evidenceIds\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"list_templates\",\"title\":\"List finding templates\",\"description\":\"List finding templates in the organisation library. Read-only; does not create or approve templates.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"q\":{\"type\":\"string\",\"maxLength\":200},\"approvedOnly\":{\"type\":\"boolean\"}},\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"get_template\",\"title\":\"Get a finding template\",\"description\":\"Read one finding template by id from the organisation library.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"templateId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"templateId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"create_finding_from_template\",\"title\":\"Create a finding from a template\",\"description\":\"Create a draft finding from an approved template. Does not publish or approve the finding.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"templateId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"identifier\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":80},\"assetIds\":{\"maxItems\":100,\"type\":\"array\",\"items\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}}},\"required\":[\"engagementId\",\"templateId\",\"identifier\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"create_report\",\"title\":\"Create a report\",\"description\":\"Create a draft report for an engagement from a report template. Does not publish or approve the report.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"title\":{\"type\":\"string\",\"minLength\":2,\"maxLength\":240},\"templateId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"kind\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":80}},\"required\":[\"engagementId\",\"title\",\"templateId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"transition_report\",\"title\":\"Transition a report\",\"description\":\"Move a report between authoring states: back to draft, or submit it for internal review. Review outcomes, approval and publication are human decisions made in the DingoDocs UI and are rejected here.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"reportId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"status\":{\"type\":\"string\",\"enum\":[\"draft\",\"internal_review\"]}},\"required\":[\"reportId\",\"status\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"export_report\",\"title\":\"Export a report\",\"description\":\"Return export metadata for a report format (render status, media type, download path). Queues generation when the export is missing. Needs a personal key whose owner holds data:export; service-account keys are denied. Does not return file bytes.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"reportId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"format\":{\"type\":\"string\",\"enum\":[\"pdf\",\"docx\",\"html\",\"markdown\",\"json\"]}},\"required\":[\"reportId\",\"format\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"list_tasks\",\"title\":\"List tasks\",\"description\":\"List engagement tasks, optionally limited to one engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"create_task\",\"title\":\"Create a task\",\"description\":\"Create an engagement task for tracking work. Does not complete or cancel existing tasks.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"title\":{\"type\":\"string\",\"minLength\":2,\"maxLength\":200},\"description\":{\"type\":\"string\",\"maxLength\":10000},\"priority\":{\"type\":\"string\",\"enum\":[\"low\",\"normal\",\"high\",\"urgent\"]},\"assigneeId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"dueAt\":{\"type\":\"string\",\"format\":\"date-time\",\"pattern\":\"^(?:(?:\\\\d\\\\d[2468][048]|\\\\d\\\\d[13579][26]|\\\\d\\\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\\\d|30)|(?:02)-(?:0[1-9]|1\\\\d|2[0-8])))T(?:(?:[01]\\\\d|2[0-3]):[0-5]\\\\d:[0-5]\\\\d(?:\\\\.\\\\d+)?(?:Z))$\"},\"assetIds\":{\"maxItems\":100,\"type\":\"array\",\"items\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}}},\"required\":[\"engagementId\",\"title\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"transition_finding\",\"title\":\"Transition a finding\",\"description\":\"Move a finding between authoring states with an optional reason: draft, in progress, ready for review, remediation in progress or ready for retest. Review outcomes, approval, publication and closure are human decisions made in the DingoDocs UI and are rejected here. Does not delete findings.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"findingId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"status\":{\"type\":\"string\",\"enum\":[\"draft\",\"in_progress\",\"ready_for_review\",\"remediation_in_progress\",\"ready_for_retest\"]},\"reason\":{\"type\":\"string\",\"maxLength\":4000}},\"required\":[\"findingId\",\"status\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"request_retest\",\"title\":\"Request a retest\",\"description\":\"Open a retest attempt against a finding with optional notes. Does not complete or schedule the retest.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"findingId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"notes\":{\"type\":\"string\",\"maxLength\":10000}},\"required\":[\"findingId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"complete_runbook_step\",\"title\":\"Complete a runbook step\",\"description\":\"Update an engagement runbook step status (defaults to completed) with optional notes and links. Does not delete runbooks.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"stepId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"status\":{\"type\":\"string\",\"enum\":[\"not_started\",\"in_progress\",\"completed\",\"blocked\",\"not_applicable\"]},\"notes\":{\"type\":\"string\",\"maxLength\":10000},\"findingId\":{\"anyOf\":[{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},{\"type\":\"null\"}]},\"evidenceId\":{\"anyOf\":[{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},{\"type\":\"null\"}]},\"taskId\":{\"anyOf\":[{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},{\"type\":\"null\"}]}},\"required\":[\"engagementId\",\"stepId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}},{\"name\":\"log_time\",\"title\":\"Log time\",\"description\":\"Record a billable or non-billable time entry against an engagement. Does not edit or delete prior entries.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"},\"category\":{\"type\":\"string\",\"minLength\":2,\"maxLength\":80},\"hours\":{\"type\":\"string\",\"pattern\":\"^\\\\d{1,2}(\\\\.\\\\d{1,2})?$\"},\"description\":{\"type\":\"string\",\"maxLength\":10000},\"startedAt\":{\"type\":\"string\",\"format\":\"date-time\",\"pattern\":\"^(?:(?:\\\\d\\\\d[2468][048]|\\\\d\\\\d[13579][26]|\\\\d\\\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\\\d|30)|(?:02)-(?:0[1-9]|1\\\\d|2[0-8])))T(?:(?:[01]\\\\d|2[0-3]):[0-5]\\\\d:[0-5]\\\\d(?:\\\\.\\\\d+)?(?:Z))$\"},\"billable\":{\"type\":\"boolean\"}},\"required\":[\"engagementId\",\"category\",\"hours\",\"startedAt\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"openWorldHint\":false}}]}}"
+  },
+  {
+    "name": "list read only",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}",
+    "scopes": ["engagements:read"],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[{\"name\":\"list_engagements\",\"title\":\"List engagements\",\"description\":\"List the engagements accessible to this scoped DingoDocs credential.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"get_engagement\",\"title\":\"Get an engagement\",\"description\":\"Read one engagement by id, including current status and dates.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"list_notes\",\"title\":\"List testing notes\",\"description\":\"List notes and testing-journal entries for an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"list_timeline\",\"title\":\"List timeline entries\",\"description\":\"List testing timeline events for an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"list_assets\",\"title\":\"List assets\",\"description\":\"List assets discovered or recorded on an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}},{\"name\":\"list_scope\",\"title\":\"List approved scope\",\"description\":\"Read the current scope version and items for an engagement.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"engagementId\":{\"type\":\"string\",\"format\":\"uuid\",\"pattern\":\"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$\"}},\"required\":[\"engagementId\"],\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}]}}"
+  },
+  {
+    "name": "list none",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[]}}"
+  },
+  {
+    "name": "unknown method",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/list\"}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32601,\"message\":\"Method not found: resources/list\"}}"
+  },
+  {
+    "name": "unknown tool",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\",\"arguments\":{}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Unknown tool: nope\"}}"
+  },
+  {
+    "name": "missing name",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32601,\"message\":\"Unknown tool: \"}}"
+  },
+  {
+    "name": "no jsonrpc",
+    "request": "{\"id\":1,\"method\":\"ping\"}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}"
+  },
+  {
+    "name": "no method",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}"
+  },
+  {
+    "name": "empty method",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"\"}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}"
+  },
+  {
+    "name": "numeric method",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":5}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32601,\"message\":\"Method not found: 5\"}}"
+  },
+  {
+    "name": "null id",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{}}"
+  },
+  {
+    "name": "float id",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1.50,\"method\":\"ping\"}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1.5,\"result\":{}}"
+  },
+  {
+    "name": "big id",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1e21,\"method\":\"ping\"}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1e+21,\"result\":{}}"
+  },
+  {
+    "name": "notification",
+    "request": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+    "scopes": [],
+    "response": "null"
+  },
+  {
+    "name": "invalid notification",
+    "request": "{\"jsonrpc\":\"1.0\",\"method\":\"x\"}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}"
+  },
+  {
+    "name": "array payload",
+    "request": "[1,2]",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}"
+  },
+  {
+    "name": "string payload",
+    "request": "\"x\"",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}"
+  },
+  {
+    "name": "duplicate keys",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"id\":9}",
+    "scopes": [],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{}}"
+  },
+  {
+    "name": "scope denied",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"nuclei\",\"content\":\"{}\"}}}",
+    "scopes": ["findings:write"],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"API key does not grant imports:write\"}],\"isError\":true}}"
+  },
+  {
+    "name": "scope denied multi",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_engagements\",\"arguments\":{}}}",
+    "scopes": ["findings:read"],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"API key does not grant engagements:read\"}],\"isError\":true}}"
+  },
+  {
+    "name": "filePath http",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"nuclei\",\"filePath\":\"/etc/passwd\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"filePath is only supported on the stdio MCP server running beside the scanner\"}],\"isError\":true}}"
+  },
+  {
+    "name": "filePath non-string",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"nuclei\",\"filePath\":5}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid input: expected string, received number\"}],\"isError\":true}}"
+  },
+  {
+    "name": "filePath stdio-mode",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"json\",\"filePath\":\"@SAMPLE@\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "allowFilePath": true,
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/imports\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"adapter\\\\\\\":\\\\\\\"json\\\\\\\",\\\\\\\"filename\\\\\\\":\\\\\\\"sample-scan.txt\\\\\\\",\\\\\\\"content\\\\\\\":\\\\\\\"{\\\\\\\\\\\\\\\"info\\\\\\\\\\\\\\\":{\\\\\\\\\\\\\\\"name\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"Fixture finding\\\\\\\\\\\\\\\",\\\\\\\\\\\\\\\"severity\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"low\\\\\\\\\\\\\\\"},\\\\\\\\\\\\\\\"host\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"https://a.example\\\\\\\\\\\\\\\"}\\\\\\\\n\\\\\\\",\\\\\\\"mode\\\\\\\":\\\\\\\"ingest\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "filePath missing file",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"capture_evidence\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"filePath\":\"/nonexistent/zz.txt\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "allowFilePath": true,
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ENOENT: no such file or directory, open '/nonexistent/zz.txt'\"}],\"isError\":true}}"
+  },
+  {
+    "name": "human finding published",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"transition_finding\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"status\":\"published\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Approval and publication are human decisions; use the DingoDocs UI (status \\\"published\\\" is not available to agents)\"}],\"isError\":true}}"
+  },
+  {
+    "name": "human finding closed",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"transition_finding\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"status\":\"closed\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Approval and publication are human decisions; use the DingoDocs UI (status \\\"closed\\\" is not available to agents)\"}],\"isError\":true}}"
+  },
+  {
+    "name": "human finding qa",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"transition_finding\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"status\":\"qa_approved\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Approval and publication are human decisions; use the DingoDocs UI (status \\\"qa_approved\\\" is not available to agents)\"}],\"isError\":true}}"
+  },
+  {
+    "name": "human report published",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"transition_report\",\"arguments\":{\"reportId\":\"00000000-0000-4000-8000-000000000003\",\"status\":\"published\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Approval and publication are human decisions; use the DingoDocs UI (status \\\"published\\\" is not available to agents)\"}],\"isError\":true}}"
+  },
+  {
+    "name": "human report approved",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"transition_report\",\"arguments\":{\"reportId\":\"00000000-0000-4000-8000-000000000003\",\"status\":\"approved\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Approval and publication are human decisions; use the DingoDocs UI (status \\\"approved\\\" is not available to agents)\"}],\"isError\":true}}"
+  },
+  {
+    "name": "human report qa",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"transition_report\",\"arguments\":{\"reportId\":\"00000000-0000-4000-8000-000000000003\",\"status\":\"qa_approved\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Approval and publication are human decisions; use the DingoDocs UI (status \\\"qa_approved\\\" is not available to agents)\"}],\"isError\":true}}"
+  },
+  {
+    "name": "finding status non-string",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"transition_finding\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"status\":5}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid option: expected one of \\\"draft\\\"|\\\"in_progress\\\"|\\\"ready_for_review\\\"|\\\"remediation_in_progress\\\"|\\\"ready_for_retest\\\"\"}],\"isError\":true}}"
+  },
+  {
+    "name": "finding transition ok",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"transition_finding\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"status\":\"ready_for_review\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/findings/00000000-0000-4000-8000-000000000002/transition\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"status\\\\\\\":\\\\\\\"ready_for_review\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "finding transition reason",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"transition_finding\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"status\":\"draft\",\"reason\":\"  because  \"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/findings/00000000-0000-4000-8000-000000000002/transition\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"status\\\\\\\":\\\\\\\"draft\\\\\\\",\\\\\\\"reason\\\\\\\":\\\\\\\"because\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "report transition ok",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"transition_report\",\"arguments\":{\"reportId\":\"00000000-0000-4000-8000-000000000003\",\"status\":\"internal_review\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/reports/00000000-0000-4000-8000-000000000003/transition\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"status\\\\\\\":\\\\\\\"internal_review\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "list engagements",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_engagements\",\"arguments\":{\"ignored\":true}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements?pageSize=100\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "args array",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_engagements\",\"arguments\":[1]}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid input: expected object, received array\"}],\"isError\":true}}"
+  },
+  {
+    "name": "args null",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_engagements\",\"arguments\":null}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements?pageSize=100\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "args string",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_engagement\",\"arguments\":\"x\"}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid input: expected string, received undefined\"}],\"isError\":true}}"
+  },
+  {
+    "name": "get engagement",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_engagement\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "get engagement bad",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_engagement\",\"arguments\":{\"engagementId\":\"nope\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid UUID\"}],\"isError\":true}}"
+  },
+  {
+    "name": "get engagement missing",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_engagement\",\"arguments\":{}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid input: expected string, received undefined\"}],\"isError\":true}}"
+  },
+  {
+    "name": "get engagement nil uuid",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_engagement\",\"arguments\":{\"engagementId\":\"00000000-0000-0000-0000-000000000000\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-0000-0000-000000000000\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "get engagement 404",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_engagement\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-0000000000e1\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"The requested engagement was not found\"}],\"isError\":true}}"
+  },
+  {
+    "name": "get engagement 500 html",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_engagement\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-0000000000e2\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"DingoDocs API request failed with 500\"}],\"isError\":true}}"
+  },
+  {
+    "name": "get engagement no data",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_engagement\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-0000000000e3\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"DingoDocs API returned an invalid response\"}],\"isError\":true}}"
+  },
+  {
+    "name": "get engagement not json",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_engagement\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-0000000000e4\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"DingoDocs API returned an invalid response\"}],\"isError\":true}}"
+  },
+  {
+    "name": "get engagement empty msg",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_engagement\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-0000000000e5\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"DingoDocs API request failed with 403\"}],\"isError\":true}}"
+  },
+  {
+    "name": "list findings",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_findings\",\"arguments\":{}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/findings?pageSize=100\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "list findings engagement",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_findings\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/findings?pageSize=100&engagementId=00000000-0000-4000-8000-000000000001\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "get finding",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_finding\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/findings/00000000-0000-4000-8000-000000000002\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "create finding full",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_finding_write_up\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"identifier\":\"  WEB-9 \",\"title\":\"SQL injection\",\"severity\":\"high\",\"likelihood\":\"likely\",\"impact\":\"major\",\"cvssVector\":\"CVSS:3.1/AV:N\",\"cvssScore\":\"9.8\",\"executiveSummary\":\"Sum\",\"technicalDetail\":\"Tech\",\"reproductionSteps\":\"Steps\",\"proofOfConcept\":\"PoC\",\"businessImpact\":\"Biz\",\"technicalImpact\":\"TI\",\"remediation\":\"Fix\",\"verificationGuidance\":\"Verify\",\"references\":[\" https://owasp.org/x \",\"mailto:a@b.c\"],\"mappings\":[{\"reference\":\"CWE-89\",\"framework\":\" CWE \",\"extra\":1}],\"clientOwner\":\"Owner\",\"dueAt\":\"2026-02-28\",\"assetIds\":[\"00000000-0000-4000-8000-000000000006\"],\"unknown\":\"dropped\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/findings\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"engagementId\\\\\\\":\\\\\\\"00000000-0000-4000-8000-000000000001\\\\\\\",\\\\\\\"identifier\\\\\\\":\\\\\\\"WEB-9\\\\\\\",\\\\\\\"title\\\\\\\":\\\\\\\"SQL injection\\\\\\\",\\\\\\\"severity\\\\\\\":\\\\\\\"high\\\\\\\",\\\\\\\"likelihood\\\\\\\":\\\\\\\"likely\\\\\\\",\\\\\\\"impact\\\\\\\":\\\\\\\"major\\\\\\\",\\\\\\\"cvssVector\\\\\\\":\\\\\\\"CVSS:3.1/AV:N\\\\\\\",\\\\\\\"cvssScore\\\\\\\":\\\\\\\"9.8\\\\\\\",\\\\\\\"executiveSummary\\\\\\\":\\\\\\\"Sum\\\\\\\",\\\\\\\"technicalDetail\\\\\\\":\\\\\\\"Tech\\\\\\\",\\\\\\\"reproductionSteps\\\\\\\":\\\\\\\"Steps\\\\\\\",\\\\\\\"proofOfConcept\\\\\\\":\\\\\\\"PoC\\\\\\\",\\\\\\\"businessImpact\\\\\\\":\\\\\\\"Biz\\\\\\\",\\\\\\\"technicalImpact\\\\\\\":\\\\\\\"TI\\\\\\\",\\\\\\\"remediation\\\\\\\":\\\\\\\"Fix\\\\\\\",\\\\\\\"verificationGuidance\\\\\\\":\\\\\\\"Verify\\\\\\\",\\\\\\\"references\\\\\\\":[\\\\\\\"https://owasp.org/x\\\\\\\",\\\\\\\"mailto:a@b.c\\\\\\\"],\\\\\\\"mappings\\\\\\\":[{\\\\\\\"framework\\\\\\\":\\\\\\\"CWE\\\\\\\",\\\\\\\"reference\\\\\\\":\\\\\\\"CWE-89\\\\\\\"}],\\\\\\\"clientOwner\\\\\\\":\\\\\\\"Owner\\\\\\\",\\\\\\\"dueAt\\\\\\\":\\\\\\\"2026-02-28\\\\\\\",\\\\\\\"assetIds\\\\\\\":[\\\\\\\"00000000-0000-4000-8000-000000000006\\\\\\\"]}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "create finding invalid",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_finding_write_up\",\"arguments\":{\"engagementId\":\"x\",\"identifier\":\"\",\"title\":\"a\",\"severity\":\"severe\",\"cvssScore\":\"10.55\",\"references\":[\"not a url\",\"http://\"],\"mappings\":[{}],\"dueAt\":\"2026-02-30\",\"assetIds\":\"x\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid UUID; Too small: expected string to have >=1 characters; Too small: expected string to have >=2 characters; Invalid option: expected one of \\\"informational\\\"|\\\"low\\\"|\\\"medium\\\"|\\\"high\\\"|\\\"critical\\\"; Invalid string: must match pattern /^\\\\d{1,2}(\\\\.\\\\d)?$/; Invalid URL; Invalid URL; Invalid input: expected string, received undefined; Invalid input: expected string, received undefined; Invalid ISO date; Invalid input: expected array, received string\"}],\"isError\":true}}"
+  },
+  {
+    "name": "create finding unicode",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_finding_write_up\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"identifier\":\"ü\",\"title\":\"😀😀\",\"severity\":\"low\",\"technicalDetail\":\"line sep <b>&</b>\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/findings\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"engagementId\\\\\\\":\\\\\\\"00000000-0000-4000-8000-000000000001\\\\\\\",\\\\\\\"identifier\\\\\\\":\\\\\\\"ü\\\\\\\",\\\\\\\"title\\\\\\\":\\\\\\\"😀😀\\\\\\\",\\\\\\\"severity\\\\\\\":\\\\\\\"low\\\\\\\",\\\\\\\"technicalDetail\\\\\\\":\\\\\\\"line sep <b>&</b>\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "create finding too many refs",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_finding_write_up\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"identifier\":\"X\",\"title\":\"Ok\",\"severity\":\"low\",\"references\":[\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\",\"bad\"]}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Too big: expected array to have <=100 items\"}],\"isError\":true}}"
+  },
+  {
+    "name": "update finding",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"update_finding_write_up\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"changeSummary\":\" Updated \",\"title\":\"New\",\"identifier\":\"IGNORED\",\"engagementId\":\"00000000-0000-4000-8000-000000000001\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"PATCH\\\",\\n  \\\"path\\\": \\\"/api/v1/findings/00000000-0000-4000-8000-000000000002\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"title\\\\\\\":\\\\\\\"New\\\\\\\",\\\\\\\"changeSummary\\\\\\\":\\\\\\\"Updated\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "update finding invalid",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"update_finding_write_up\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"changeSummary\":\"ab\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Too small: expected string to have >=3 characters\"}],\"isError\":true}}"
+  },
+  {
+    "name": "add note defaults",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"add_testing_note\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"T\",\"body\":\"B\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/notes\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"kind\\\\\\\":\\\\\\\"testing_journal\\\\\\\",\\\\\\\"visibility\\\\\\\":\\\\\\\"team\\\\\\\",\\\\\\\"title\\\\\\\":\\\\\\\"T\\\\\\\",\\\\\\\"body\\\\\\\":\\\\\\\"B\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "add note overrides",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"add_testing_note\",\"arguments\":{\"visibility\":\"private\",\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"T\",\"body\":\"B\",\"kind\":\"note\",\"assetIds\":[\"00000000-0000-4000-8000-000000000006\"]}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/notes\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"kind\\\\\\\":\\\\\\\"note\\\\\\\",\\\\\\\"visibility\\\\\\\":\\\\\\\"private\\\\\\\",\\\\\\\"title\\\\\\\":\\\\\\\"T\\\\\\\",\\\\\\\"body\\\\\\\":\\\\\\\"B\\\\\\\",\\\\\\\"assetIds\\\\\\\":[\\\\\\\"00000000-0000-4000-8000-000000000006\\\\\\\"]}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "add note invalid",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"add_testing_note\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"title\":\" \",\"body\":\"B\",\"visibility\":\"public\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Too small: expected string to have >=1 characters; Invalid option: expected one of \\\"private\\\"|\\\"team\\\"|\\\"client\\\"\"}],\"isError\":true}}"
+  },
+  {
+    "name": "list notes",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_notes\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/notes\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "timeline",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"add_timeline_entry\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"phase\":\"Recon\",\"description\":\"D\",\"occurredAt\":\"2026-01-02T03:04:05.123Z\",\"commands\":\"nmap\",\"clientVisible\":false,\"attackMappings\":\"\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/timeline\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"phase\\\\\\\":\\\\\\\"Recon\\\\\\\",\\\\\\\"description\\\\\\\":\\\\\\\"D\\\\\\\",\\\\\\\"occurredAt\\\\\\\":\\\\\\\"2026-01-02T03:04:05.123Z\\\\\\\",\\\\\\\"commands\\\\\\\":\\\\\\\"nmap\\\\\\\",\\\\\\\"clientVisible\\\\\\\":false,\\\\\\\"attackMappings\\\\\\\":\\\\\\\"\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "timeline invalid",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"add_timeline_entry\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"phase\":\"Recon\",\"description\":\"D\",\"occurredAt\":\"2026-01-02T03:04:05+10:00\",\"clientVisible\":\"no\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid ISO datetime; Invalid input: expected boolean, received string\"}],\"isError\":true}}"
+  },
+  {
+    "name": "list timeline",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_timeline\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/timeline\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "list assets",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_assets\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/assets\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "create asset",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_asset\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"name\":\"Portal\",\"type\":\"app\",\"identifier\":\"portal.example\",\"environment\":\"prod\",\"owner\":\"o\",\"criticality\":\"high\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/assets\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"name\\\\\\\":\\\\\\\"Portal\\\\\\\",\\\\\\\"type\\\\\\\":\\\\\\\"app\\\\\\\",\\\\\\\"identifier\\\\\\\":\\\\\\\"portal.example\\\\\\\",\\\\\\\"environment\\\\\\\":\\\\\\\"prod\\\\\\\",\\\\\\\"owner\\\\\\\":\\\\\\\"o\\\\\\\",\\\\\\\"criticality\\\\\\\":\\\\\\\"high\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "list scope",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_scope\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/scope\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "ingest content",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"nuclei\",\"content\":\"{\\\"info\\\":{\\\"name\\\":\\\"x\\\",\\\"severity\\\":\\\"low\\\"}}\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/imports\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"adapter\\\\\\\":\\\\\\\"nuclei\\\\\\\",\\\\\\\"filename\\\\\\\":\\\\\\\"scanner-output.txt\\\\\\\",\\\\\\\"content\\\\\\\":\\\\\\\"{\\\\\\\\\\\\\\\"info\\\\\\\\\\\\\\\":{\\\\\\\\\\\\\\\"name\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"x\\\\\\\\\\\\\\\",\\\\\\\\\\\\\\\"severity\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"low\\\\\\\\\\\\\\\"}}\\\\\\\",\\\\\\\"mode\\\\\\\":\\\\\\\"ingest\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "ingest attempt filename",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"csv\",\"attemptId\":\"00000000-0000-4000-8000-000000000005\",\"filename\":\" scan.csv \",\"content\":\"a,b\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/imports\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"adapter\\\\\\\":\\\\\\\"csv\\\\\\\",\\\\\\\"attemptId\\\\\\\":\\\\\\\"00000000-0000-4000-8000-000000000005\\\\\\\",\\\\\\\"filename\\\\\\\":\\\\\\\"scan.csv\\\\\\\",\\\\\\\"content\\\\\\\":\\\\\\\"a,b\\\\\\\",\\\\\\\"mode\\\\\\\":\\\\\\\"ingest\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "ingest neither",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"json\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Provide exactly one of content or filePath\"}],\"isError\":true}}"
+  },
+  {
+    "name": "ingest both",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"json\",\"content\":\"x\",\"filePath\":\"/tmp/x\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "allowFilePath": true,
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Provide exactly one of content or filePath\"}],\"isError\":true}}"
+  },
+  {
+    "name": "ingest bad adapter",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_scanner_results\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"sarif\",\"content\":\"x\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid option: expected one of \\\"nmap\\\"|\\\"nessus\\\"|\\\"openvas\\\"|\\\"zap\\\"|\\\"burp\\\"|\\\"nuclei\\\"|\\\"csv\\\"|\\\"json\\\"\"}],\"isError\":true}}"
+  },
+  {
+    "name": "preview",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"preview_scanner_import\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"adapter\":\"zap\",\"content\":\"<xml/>\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/imports\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"adapter\\\\\\\":\\\\\\\"zap\\\\\\\",\\\\\\\"filename\\\\\\\":\\\\\\\"scanner-output.txt\\\\\\\",\\\\\\\"content\\\\\\\":\\\\\\\"<xml/>\\\\\\\",\\\\\\\"mode\\\\\\\":\\\\\\\"preview\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "evidence content",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"capture_evidence\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"content\":\"$ id\\nuid=0\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/evidence\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"multipart/form-data\\\",\\n  \\\"body\\\": [\\n    {\\n      \\\"name\\\": \\\"files\\\",\\n      \\\"filename\\\": \\\"terminal-output.txt\\\",\\n      \\\"type\\\": \\\"text/plain\\\",\\n      \\\"value\\\": \\\"$ id\\\\nuid=0\\\"\\n    },\\n    {\\n      \\\"name\\\": \\\"classification\\\",\\n      \\\"filename\\\": null,\\n      \\\"type\\\": null,\\n      \\\"value\\\": \\\"restricted\\\"\\n    }\\n  ]\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "evidence full",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"capture_evidence\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"content\":\"x\",\"classification\":\"internal\",\"filename\":\"out.log\",\"mediaType\":\"text/x-log\",\"restrictionReason\":\"Sensitive\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/evidence\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"multipart/form-data\\\",\\n  \\\"body\\\": [\\n    {\\n      \\\"name\\\": \\\"files\\\",\\n      \\\"filename\\\": \\\"out.log\\\",\\n      \\\"type\\\": \\\"text/x-log\\\",\\n      \\\"value\\\": \\\"x\\\"\\n    },\\n    {\\n      \\\"name\\\": \\\"classification\\\",\\n      \\\"filename\\\": null,\\n      \\\"type\\\": null,\\n      \\\"value\\\": \\\"internal\\\"\\n    },\\n    {\\n      \\\"name\\\": \\\"restrictionReason\\\",\\n      \\\"filename\\\": null,\\n      \\\"type\\\": null,\\n      \\\"value\\\": \\\"Sensitive\\\"\\n    }\\n  ]\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "evidence filePath",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"capture_evidence\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"filePath\":\"@SAMPLE@\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "allowFilePath": true,
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/evidence\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"multipart/form-data\\\",\\n  \\\"body\\\": [\\n    {\\n      \\\"name\\\": \\\"files\\\",\\n      \\\"filename\\\": \\\"sample-scan.txt\\\",\\n      \\\"type\\\": \\\"text/plain\\\",\\n      \\\"value\\\": \\\"{\\\\\\\"info\\\\\\\":{\\\\\\\"name\\\\\\\":\\\\\\\"Fixture finding\\\\\\\",\\\\\\\"severity\\\\\\\":\\\\\\\"low\\\\\\\"},\\\\\\\"host\\\\\\\":\\\\\\\"https://a.example\\\\\\\"}\\\\n\\\"\\n    },\\n    {\\n      \\\"name\\\": \\\"classification\\\",\\n      \\\"filename\\\": null,\\n      \\\"type\\\": null,\\n      \\\"value\\\": \\\"restricted\\\"\\n    }\\n  ]\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "evidence bad classification",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"capture_evidence\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"content\":\"x\",\"classification\":\"secret\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid option: expected one of \\\"internal\\\"|\\\"restricted\\\"|\\\"client_visible\\\"\"}],\"isError\":true}}"
+  },
+  {
+    "name": "attach evidence",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"attach_evidence_to_finding\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"evidenceIds\":[\"00000000-0000-4000-8000-000000000006\"]}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/findings/00000000-0000-4000-8000-000000000002/evidence\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"evidenceIds\\\\\\\":[\\\\\\\"00000000-0000-4000-8000-000000000006\\\\\\\"]}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "attach evidence empty",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"attach_evidence_to_finding\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"evidenceIds\":[]}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Too small: expected array to have >=1 items\"}],\"isError\":true}}"
+  },
+  {
+    "name": "templates",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_templates\",\"arguments\":{}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/templates\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "templates query",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_templates\",\"arguments\":{\"q\":\" sql & xss \",\"approvedOnly\":true}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/templates?q=sql+%26+xss&approvedOnly=true\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "templates approved false",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_templates\",\"arguments\":{\"approvedOnly\":false,\"q\":\"\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/templates\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "get template",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_template\",\"arguments\":{\"templateId\":\"00000000-0000-4000-8000-000000000004\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/templates/00000000-0000-4000-8000-000000000004\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "finding from template",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_finding_from_template\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"templateId\":\"00000000-0000-4000-8000-000000000004\",\"identifier\":\"WEB-2\",\"assetIds\":[]}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/findings/from-template\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"engagementId\\\\\\\":\\\\\\\"00000000-0000-4000-8000-000000000001\\\\\\\",\\\\\\\"templateId\\\\\\\":\\\\\\\"00000000-0000-4000-8000-000000000004\\\\\\\",\\\\\\\"identifier\\\\\\\":\\\\\\\"WEB-2\\\\\\\",\\\\\\\"assetIds\\\\\\\":[]}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "create report",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_report\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Report\",\"templateId\":\"00000000-0000-4000-8000-000000000004\",\"kind\":\"retest\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/reports\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"engagementId\\\\\\\":\\\\\\\"00000000-0000-4000-8000-000000000001\\\\\\\",\\\\\\\"title\\\\\\\":\\\\\\\"Report\\\\\\\",\\\\\\\"templateId\\\\\\\":\\\\\\\"00000000-0000-4000-8000-000000000004\\\\\\\",\\\\\\\"kind\\\\\\\":\\\\\\\"retest\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "export report",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"export_report\",\"arguments\":{\"reportId\":\"00000000-0000-4000-8000-000000000003\",\"format\":\"pdf\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/reports/00000000-0000-4000-8000-000000000003/export\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"format\\\\\\\":\\\\\\\"pdf\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "export report bad",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"export_report\",\"arguments\":{\"reportId\":\"00000000-0000-4000-8000-000000000003\",\"format\":\"xlsx\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid option: expected one of \\\"pdf\\\"|\\\"docx\\\"|\\\"html\\\"|\\\"markdown\\\"|\\\"json\\\"\"}],\"isError\":true}}"
+  },
+  {
+    "name": "list tasks",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_tasks\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"GET\\\",\\n  \\\"path\\\": \\\"/api/v1/tasks?pageSize=100&engagementId=00000000-0000-4000-8000-000000000001\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": null,\\n  \\\"body\\\": null\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "create task",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_task\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Do it\",\"description\":\"\",\"priority\":\"urgent\",\"assigneeId\":\"00000000-0000-4000-8000-000000000005\",\"dueAt\":\"2026-07-16T07:00:00Z\",\"assetIds\":[\"00000000-0000-4000-8000-000000000006\"]}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/tasks\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"engagementId\\\\\\\":\\\\\\\"00000000-0000-4000-8000-000000000001\\\\\\\",\\\\\\\"title\\\\\\\":\\\\\\\"Do it\\\\\\\",\\\\\\\"description\\\\\\\":\\\\\\\"\\\\\\\",\\\\\\\"priority\\\\\\\":\\\\\\\"urgent\\\\\\\",\\\\\\\"assigneeId\\\\\\\":\\\\\\\"00000000-0000-4000-8000-000000000005\\\\\\\",\\\\\\\"dueAt\\\\\\\":\\\\\\\"2026-07-16T07:00:00Z\\\\\\\",\\\\\\\"assetIds\\\\\\\":[\\\\\\\"00000000-0000-4000-8000-000000000006\\\\\\\"]}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "create task invalid",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_task\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"x\",\"dueAt\":\"nope\",\"assetIds\":[\"a\"]}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Too small: expected string to have >=2 characters; Invalid ISO datetime; Invalid UUID\"}],\"isError\":true}}"
+  },
+  {
+    "name": "retest",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"request_retest\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"notes\":\"please\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/findings/00000000-0000-4000-8000-000000000002/retest\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"notes\\\\\\\":\\\\\\\"please\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "retest no notes",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"request_retest\",\"arguments\":{\"findingId\":\"00000000-0000-4000-8000-000000000002\",\"notes\":\"\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/findings/00000000-0000-4000-8000-000000000002/retest\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "runbook",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"complete_runbook_step\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"stepId\":\"00000000-0000-4000-8000-000000000005\",\"status\":\"completed\",\"notes\":\"n\",\"findingId\":null,\"evidenceId\":\"00000000-0000-4000-8000-000000000006\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/runbook-steps/00000000-0000-4000-8000-000000000005\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"status\\\\\\\":\\\\\\\"completed\\\\\\\",\\\\\\\"notes\\\\\\\":\\\\\\\"n\\\\\\\",\\\\\\\"findingId\\\\\\\":null,\\\\\\\"evidenceId\\\\\\\":\\\\\\\"00000000-0000-4000-8000-000000000006\\\\\\\"}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "runbook invalid",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"complete_runbook_step\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"stepId\":\"00000000-0000-4000-8000-000000000005\",\"taskId\":5}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid input: expected string, received number\"}],\"isError\":true}}"
+  },
+  {
+    "name": "log time",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"log_time\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"category\":\"Testing\",\"hours\":\"7.25\",\"startedAt\":\"2026-07-14T00:00:00Z\",\"billable\":true,\"description\":\"d\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"method\\\": \\\"POST\\\",\\n  \\\"path\\\": \\\"/api/v1/engagements/00000000-0000-4000-8000-000000000001/time\\\",\\n  \\\"auth\\\": \\\"Bearer dd_pat_fixturefixturefixturefixture\\\",\\n  \\\"source\\\": \\\"mcp\\\",\\n  \\\"contentType\\\": \\\"application/json\\\",\\n  \\\"body\\\": \\\"{\\\\\\\"category\\\\\\\":\\\\\\\"Testing\\\\\\\",\\\\\\\"hours\\\\\\\":\\\\\\\"7.25\\\\\\\",\\\\\\\"description\\\\\\\":\\\\\\\"d\\\\\\\",\\\\\\\"startedAt\\\\\\\":\\\\\\\"2026-07-14T00:00:00Z\\\\\\\",\\\\\\\"billable\\\\\\\":true}\\\"\\n}\"}],\"isError\":false}}"
+  },
+  {
+    "name": "log time invalid",
+    "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"log_time\",\"arguments\":{\"engagementId\":\"00000000-0000-4000-8000-000000000001\",\"category\":\"a\",\"hours\":\"x\"}}}",
+    "scopes": [
+      "engagements:read",
+      "engagements:write",
+      "findings:read",
+      "findings:write",
+      "notes:write",
+      "imports:write",
+      "evidence:write",
+      "tasks:read",
+      "tasks:write"
+    ],
+    "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Too small: expected string to have >=2 characters; Invalid string: must match pattern /^\\\\d{1,2}(\\\\.\\\\d{1,2})?$/; Invalid input: expected string, received undefined\"}],\"isError\":true}}"
+  }
+]

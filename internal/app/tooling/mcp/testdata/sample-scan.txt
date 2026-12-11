@@ -1,0 +1,1 @@
+{"info":{"name":"Fixture finding","severity":"low"},"host":"https://a.example"}

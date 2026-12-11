@@ -136,7 +136,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 5. Restore object storage:
    - **RHEL / MinIO:** Extract `dingodocs-minio.tgz` into the staging MinIO volume (preserve `:Z` SELinux context with `restorecon -Rv` if needed).
    - **Azure Blob:** Restore point-in-time container state or copy versioned blobs referenced in `blob-manifest.json` using `azcopy`.
-6. Re-verify `dingodocs_tenant` RLS grants (SOP-03), run `node dist/migrate.cjs`, and start the staging web service.
+6. Re-verify `dingodocs_tenant` RLS grants (SOP-03), run `dingodocs migrate` (the image's migrate command; `node dist/migrate.cjs` is still accepted by the image entrypoint), and start the staging web service.
 7. **Verification gates (all must pass):**
    - `GET /api/ready` returns HTTP `200` (`database: ok`, `storage: ok`).
    - Sign in as an assessor, download 3 historical evidence files, and verify their SHA-256 hashes match the stored metadata.
@@ -204,8 +204,8 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 3. **Common causes and fixes:**
    - `webhook.deliver` blocked by SSRF guard: target resolved to an RFC1918/private IP or returned an HTTP 3xx redirect (prohibited by security design). Correct the webhook destination URL.
    - `report.render` timeout: increase `JOB_LEASE_SECONDS` (default `1800`) or pod memory (`2Gi`–`4Gi`).
-   - High webhook burst: increase `JOB_DELIVERY_CONCURRENCY` (default `16`); slow report rendering uses the separate `node` lane (`JOB_NODE_CONCURRENCY`, default `2`) and cannot block webhooks.
-   - Emergency Go worker fallback: set `JOB_RUNTIME=node` only temporarily to fall back to the in-process Node poller while diagnosing Go route issues.
+   - High webhook burst: increase `JOB_DELIVERY_CONCURRENCY` (default `16`); slow report rendering uses the separate work lane (`JOB_NODE_CONCURRENCY`, default `2`; the name is kept from the Node image) and cannot block webhooks.
+   - Pause background processing: set `JOB_RUNTIME=disabled` to stop the in-process dispatcher while diagnosing (queued jobs stay queued). The image has no Node poller to fall back to.
 4. Once root cause is resolved, requeue failed jobs safely by resetting `status = 'queued'`, `attempts = 0`, `run_at = now()` for the verified job IDs.
 
 ---
@@ -256,7 +256,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 - **Azure ACA / AKS (Application Gateway / Ingress):** Upload the new PFX/PEM certificate to Azure Key Vault (`Certificates`) or update `dingodocs-tls` via cert-manager; verify TLS chain with `openssl s_client -connect <host>:443 -servername <host> </dev/null | openssl x509 -noout -dates -issuer`.
 - **RHEL Podman:**
   1. Replace `~/dingodocs/certs/fullchain.pem` and `privkey.pem` (`chmod 600`), then reload Caddy (`systemctl --user restart dingodocs-caddy.service`).
-  2. For corporate CA rotation, copy the new CA `.crt` to `/etc/pki/ca-trust/source/anchors/`, run `sudo update-ca-trust extract`, and restart `dingodocs-app.service` so Node.js and Go reload `/etc/ssl/certs/corp-ca-bundle.pem`.
+  2. For corporate CA rotation, copy the new CA `.crt` to `/etc/pki/ca-trust/source/anchors/`, run `sudo update-ca-trust extract`, and restart `dingodocs-app.service` so the Go server reloads `/etc/ssl/certs/corp-ca-bundle.pem`.
 - **VMware Tanzu:** cert-manager renews `dingodocs-tls` automatically 30 days before expiry. For corporate CA rotation, update the `corp-ca-bundle` ConfigMap and perform a rolling restart (`kubectl -n dingodocs rollout restart deploy/dingodocs-web`).
 
 ---

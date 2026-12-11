@@ -33,6 +33,8 @@ type Delivery struct {
 	Decrypt  func(string) (string, error)
 	SendMail func(ctx context.Context, to, subject, text string) error
 	Now      func() time.Time
+	// Client overrides the DNS-pinned outbound client (tests).
+	Client *http.Client
 
 	clientOnce sync.Once
 	client     *http.Client
@@ -40,8 +42,32 @@ type Delivery struct {
 
 // httpClient is shared across deliveries so connections are reused.
 func (d *Delivery) httpClient() *http.Client {
-	d.clientOnce.Do(func() { d.client = outbound.Client(d.Outbound, deliveryTimeout) })
+	d.clientOnce.Do(func() {
+		if d.Client != nil {
+			d.client = d.Client
+			return
+		}
+		d.client = outbound.Client(d.Outbound, deliveryTimeout)
+	})
 	return d.client
+}
+
+// Install registers webhook.deliver and notification.deliver (runJob).
+func (d *Delivery) Install(r *Registry) {
+	r.Register("webhook.deliver", func(ctx context.Context, job Job) error {
+		id, ok := job.Payload["deliveryId"].(string)
+		if !ok {
+			return errors.New("Webhook job payload is invalid")
+		}
+		return d.DeliverWebhook(ctx, id)
+	})
+	r.Register("notification.deliver", func(ctx context.Context, job Job) error {
+		id, ok := job.Payload["deliveryId"].(string)
+		if !ok {
+			return errors.New("Notification job payload is invalid")
+		}
+		return d.DeliverNotification(ctx, id)
+	})
 }
 
 // NewDelivery builds production delivery settings from the environment.

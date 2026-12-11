@@ -1,0 +1,241 @@
+package findings
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Ports src/features/findings/workflow.test.ts, src/lib/findings/*.test.ts,
+// src/lib/intel/exploit.test.ts and src/lib/security/upload.test.ts.
+
+func TestWorkflowFormalReviewPath(t *testing.T) {
+	for _, pair := range [][2]string{{"ready_for_review", "peer_reviewed"}, {"peer_reviewed", "qa_approved"}, {"qa_approved", "published"}} {
+		if !CanTransition(pair[0], pair[1]) {
+			t.Fatal(pair)
+		}
+	}
+}
+
+func TestWorkflowBlocksUnapprovedPublication(t *testing.T) {
+	if _, err := AssertTransition("draft", "published", false, ""); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestWorkflowOverrideRequiresReason(t *testing.T) {
+	if _, err := AssertTransition("draft", "published", true, ""); err == nil || !strings.Contains(err.Error(), "requires a reason") {
+		t.Fatal(err)
+	}
+	override, err := AssertTransition("draft", "published", true, "Emergency client release")
+	if err != nil || !override {
+		t.Fatal(override, err)
+	}
+}
+
+func TestTransitionPermissions(t *testing.T) {
+	if TransitionPermission("in_progress") != "finding:create" {
+		t.Fatal("in_progress")
+	}
+	for _, s := range []string{"peer_reviewed", "qa_approved", "published", "closed"} {
+		if TransitionPermission(s) != "finding:approve" {
+			t.Fatal(s)
+		}
+	}
+	yes := true
+	if BulkUpdatePermission("", &yes) != "finding:approve" || BulkUpdatePermission("", nil) != "finding:create" {
+		t.Fatal("bulk")
+	}
+}
+
+func TestCvss31Critical(t *testing.T) {
+	r, err := ScoreCvss("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
+	if err != nil || r != (CvssResult{Version: "3.1", Score: 9.8, Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}) {
+		t.Fatal(r, err)
+	}
+}
+
+func TestCvss40Approximation(t *testing.T) {
+	r, err := ScoreCvss("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N")
+	if err != nil || r.Version != "4.0" || r.Score < 0 || r.Score > 10 {
+		t.Fatal(r, err)
+	}
+}
+
+func TestCvssRejectsUnknown(t *testing.T) {
+	cases := map[string]*regexp.Regexp{
+		"CVSS:2.0/AV:N": regexp.MustCompile(`CVSS:3.1/ or CVSS:4.0/`),
+		"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:X":                         regexp.MustCompile(`Unknown CVSS metric value`),
+		"CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/XX:Y": regexp.MustCompile(`Unknown CVSS metric`),
+	}
+	for vector, want := range cases {
+		if _, err := ScoreCvss(vector); err == nil || !want.MatchString(err.Error()) {
+			t.Fatal(vector, err)
+		}
+	}
+}
+
+var matrix = RiskMatrixDefinition{
+	Likelihood: []RiskAxis{{Key: "unlikely", Label: "Unlikely"}, {Key: "likely", Label: "Likely"}},
+	Impact:     []RiskAxis{{Key: "minor", Label: "Minor"}, {Key: "major", Label: "Major"}},
+	Ratings: []RiskRating{
+		{Likelihood: "unlikely", Impact: "minor", Severity: "low", Label: "Low", Colour: "#2563eb"},
+		{Likelihood: "likely", Impact: "major", Severity: "high", Label: "High", Colour: "#dc2626"},
+	},
+}
+
+func TestSeverityFromMatrix(t *testing.T) {
+	if SeverityFromMatrix(matrix, "likely", "major") != "high" || SeverityFromMatrix(matrix, "unlikely", "minor") != "low" {
+		t.Fatal("cell")
+	}
+	if SeverityFromMatrix(matrix, "", "major") != "" || SeverityFromMatrix(matrix, "likely", "catastrophic") != "" {
+		t.Fatal("null")
+	}
+}
+
+func TestRiskMatrixValidation(t *testing.T) {
+	if err := validateRiskMatrix(matrix); err != nil {
+		t.Fatal(err)
+	}
+	bad := RiskMatrixDefinition{Likelihood: []RiskAxis{{Key: "likely", Label: ""}}, Impact: []RiskAxis{{Key: "major", Label: "Major"}}}
+	if err := validateRiskMatrix(bad); err == nil || !strings.Contains(err.Error(), "accessible text labels") {
+		t.Fatal(err)
+	}
+}
+
+var slaFrom = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func TestSlaPrefersClientPolicy(t *testing.T) {
+	due := DueAtFromSla("high", "client-1", []SlaPolicy{{"high", 30, ""}, {"high", 7, "client-1"}}, slaFrom)
+	if due == nil || due.Format(time.RFC3339) != "2026-01-08T00:00:00Z" {
+		t.Fatal(due)
+	}
+}
+
+func TestSlaFallsBackToOrganisation(t *testing.T) {
+	due := DueAtFromSla("critical", "client-1", []SlaPolicy{{"critical", 3, ""}}, slaFrom)
+	if due == nil || due.Format(time.RFC3339) != "2026-01-04T00:00:00Z" {
+		t.Fatal(due)
+	}
+}
+
+func TestSlaNoMatch(t *testing.T) {
+	if DueAtFromSla("low", "client-1", []SlaPolicy{{"high", 7, ""}}, time.Time{}) != nil {
+		t.Fatal("expected nil")
+	}
+}
+
+func TestExploitHelpers(t *testing.T) {
+	if !CvePattern.MatchString("CVE-2024-1234") || !CvePattern.MatchString("CVE-2024-12345") || CvePattern.MatchString("cve-2024-1234") {
+		t.Fatal("pattern")
+	}
+	if NormaliseCve("cve-2024-1234") != "CVE-2024-1234" || NormaliseCve("not-a-cve") != "" {
+		t.Fatal("normalise")
+	}
+	if EpssURL("CVE-2024-1234") != "https://api.first.org/data/v1/epss?cve=CVE-2024-1234" ||
+		!strings.Contains(ExploitDBURL("CVE-2024-1234"), "CVE-2024-1234") || !strings.Contains(KevURL, "known_exploited_vulnerabilities.json") {
+		t.Fatal("urls")
+	}
+	var epss EpssResponse
+	_ = json.Unmarshal([]byte(`{"data":[{"cve":"CVE-2024-1234","epss":"0.97321"}]}`), &epss)
+	if s := ParseEpssScore(epss, "CVE-2024-1234"); s == nil || *s != "0.97321" {
+		t.Fatal(s)
+	}
+	var kev, empty KevFeed
+	_ = json.Unmarshal([]byte(`{"vulnerabilities":[{"cveID":"CVE-2024-1234"}]}`), &kev)
+	_ = json.Unmarshal([]byte(`{"vulnerabilities":[]}`), &empty)
+	if !CveInKev(kev, "CVE-2024-1234") || CveInKev(empty, "CVE-2024-1234") {
+		t.Fatal("kev")
+	}
+}
+
+func TestQaLint(t *testing.T) {
+	remediation, detail := "Fix it", "TODO describe"
+	issues := LintFindings([]QaFindingInput{{ID: "f1", Identifier: "F-001", Remediation: &remediation, TechnicalDetail: &detail}}, []string{"ev-1"})
+	codes := []string{}
+	for _, i := range issues {
+		codes = append(codes, i.Code)
+	}
+	if strings.Join(codes, ",") != "placeholder_token,unreferenced_evidence" {
+		t.Fatal(codes)
+	}
+}
+
+func env(values map[string]string) func(string) string {
+	return func(k string) string { return values[k] }
+}
+
+func TestUploadNormalisesFilename(t *testing.T) {
+	r, err := ValidateUpload(env(nil), 12, "image/png", " proof (final).png ")
+	if err != nil || r.SafeName != "-proof-final-.png-" || strings.Contains(r.StorageKey, "..") {
+		t.Fatal(r, err)
+	}
+}
+
+func TestUploadRejectsNonNumericMax(t *testing.T) {
+	if _, err := ValidateUpload(env(map[string]string{"MAX_UPLOAD_BYTES": "unlimited"}), 12, "image/png", "proof.png"); err == nil || err.Error() != "MAX_UPLOAD_BYTES is invalid" {
+		t.Fatal(err)
+	}
+}
+
+func TestUploadRejectsExecutableAndOversized(t *testing.T) {
+	if _, err := ValidateUpload(env(nil), 12, "application/x-msdownload", "payload.exe"); err == nil || !strings.Contains(err.Error(), "not permitted") {
+		t.Fatal(err)
+	}
+	if _, err := ValidateUpload(env(nil), 200_000_000, "image/png", "huge.png"); err == nil || !strings.Contains(err.Error(), "between") {
+		t.Fatal(err)
+	}
+}
+
+func TestUploadSignatureMismatch(t *testing.T) {
+	if _, err := ValidateContentSignature([]byte("not an image"), "image/png"); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatal(err)
+	}
+}
+
+func TestUploadAcceptsJSONAndPNG(t *testing.T) {
+	if d, err := ValidateContentSignature([]byte(`{"finding":"WEB-001"}`), "application/json"); err != nil || d != "application/json" {
+		t.Fatal(d, err)
+	}
+	if d, err := ValidateContentSignature([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, "image/png"); err != nil || d != "image/png" {
+		t.Fatal(d, err)
+	}
+}
+
+func TestPreviewContentType(t *testing.T) {
+	if PreviewContentType("image/png") != "image/png" || PreviewContentType("application/pdf") != "application/pdf" {
+		t.Fatal("passive")
+	}
+	for _, mt := range []string{"application/xml", "application/json", "text/csv"} {
+		if PreviewContentType(mt) != "text/plain; charset=utf-8" {
+			t.Fatal(mt)
+		}
+	}
+}
+
+func TestDisposition(t *testing.T) {
+	// Reference output computed with the TS formatDisposition.
+	if got := AttachmentDisposition(`ré"port.json`); got != `attachment; filename="r__port.json"; filename*=UTF-8''r%C3%A9%22port.json` {
+		t.Fatal(got)
+	}
+	if InlineDisposition("") != "inline" {
+		t.Fatal("empty")
+	}
+}
+
+func TestToFixed1(t *testing.T) {
+	for in, want := range map[float64]string{9.3: "9.3", 9.25: "9.3", 0.05: "0.1", 10: "10.0", 7.45: "7.5"} {
+		if got := toFixed1(in); got != want {
+			// JS: (0.05).toFixed(1) === "0.1", (7.45).toFixed(1) === "7.5"? 7.45 is 7.4500000000000001776 -> "7.5"
+			t.Errorf("%v => %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestSlugify(t *testing.T) {
+	if slugify("Broken Access — Control!") != "broken-access-control" {
+		t.Fatal(slugify("Broken Access — Control!"))
+	}
+}

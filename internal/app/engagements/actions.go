@@ -1,0 +1,1346 @@
+package engagements
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
+	"dingodocs/internal/httpx"
+)
+
+// Server actions (src/server/actions/{clients,engagements,
+// engagement-workspace,planning,runbooks}.ts) as
+// POST /api/app/engagements/<kebab-name> JSON endpoints. Bound arguments
+// (action.bind(null, engagementId)) are path params. Responses follow
+// ARCHITECTURE.md §8: {"ok":true,"redirect"?}; failures use
+// WriteActionError (typed 4xx envelope, else 422 action_failed with the
+// userFacingError message).
+
+const actionFallback = "The action could not be completed"
+
+type actionResult struct {
+	OK       bool   `json:"ok"`
+	Redirect string `json:"redirect,omitempty"`
+	Data     any    `json:"data,omitempty"`
+}
+
+func (h *handlers) registerActions(r app.Router) {
+	g := r.App
+	p := pagePrefix
+	// clients.ts
+	g.Post(p+"/create-client", detached(h.createClient))
+	g.Post(p+"/save-client-defaults", detached(h.saveClientDefaults))
+	// engagements.ts
+	g.Post(p+"/create-engagement", detached(h.createEngagement))
+	// engagement-workspace.ts (bound engagementId)
+	g.Post(p+"/engagements/{id}/create-scope-draft", detached(h.createScopeDraft))
+	g.Post(p+"/engagements/{id}/add-scope-item", detached(h.addScopeItem))
+	g.Post(p+"/engagements/{id}/approve-scope-version", detached(h.approveScopeVersion))
+	g.Post(p+"/engagements/{id}/update-scope-item", detached(h.updateScopeItem))
+	g.Post(p+"/engagements/{id}/create-asset", detached(h.createAsset))
+	g.Post(p+"/engagements/{id}/create-rules-version", detached(h.createRulesVersion))
+	g.Post(p+"/engagements/{id}/approve-rules", detached(h.approveRules))
+	g.Post(p+"/engagements/{id}/acknowledge-rules", detached(h.acknowledgeRules))
+	g.Post(p+"/engagements/{id}/assign-engagement-member", detached(h.assignEngagementMember))
+	g.Post(p+"/engagements/{id}/create-workspace-note", detached(h.createWorkspaceNote))
+	g.Post(p+"/engagements/{id}/create-timeline-entry", detached(h.createTimelineEntry))
+	g.Post(p+"/engagements/{id}/create-workspace-task", detached(h.createWorkspaceTask))
+	g.Post(p+"/engagements/{id}/log-workspace-time", detached(h.logWorkspaceTime))
+	g.Post(p+"/engagements/{id}/transition-engagement", detached(h.transitionEngagement))
+	// runbooks.ts
+	g.Post(p+"/create-runbook-template", detached(h.createRunbookTemplate))
+	g.Post(p+"/publish-runbook-template", detached(h.publishRunbookTemplate))
+	g.Post(p+"/engagements/{id}/apply-runbook-template", detached(h.applyRunbookTemplate))
+	g.Post(p+"/engagements/{id}/runbook-steps/{stepId}/update", detached(h.updateEngagementRunbookStep))
+	// planning.ts
+	g.Post(p+"/update-task-status", detached(h.updateTaskStatus))
+	g.Post(p+"/set-engagement-recurrence", detached(h.setEngagementRecurrence))
+	g.Post(p+"/create-next-occurrence", detached(h.createNextOccurrence))
+	g.Post(p+"/create-program", detached(h.createProgram))
+	g.Post(p+"/assign-engagement-program", detached(h.assignEngagementProgram))
+	g.Post(p+"/create-opportunity", detached(h.createOpportunity))
+	g.Post(p+"/save-view", detached(h.saveView))
+	g.Post(p+"/upsert-sla-policy", detached(h.upsertSLAPolicy))
+}
+
+func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
+	httpx.WriteActionError(w, r, err, actionFallback)
+}
+
+func ok(w http.ResponseWriter, redirect string) {
+	httpx.WriteJSON(w, 200, actionResult{OK: true, Redirect: redirect})
+}
+
+// tenant runs fn in the actor's tenant scope (the TS actions used the
+// global db, which ran on the owner pool; running inside withTenant keeps
+// the same predicates and adds RLS as a backstop).
+func (h *handlers) tenant(r *http.Request, a authz.Actor, fn func(ctx context.Context) error) error {
+	return h.d.Auth.RunInOrganisation(r.Context(), a, fn)
+}
+
+// boundEngagement parses the bound engagementId (id.parse(engagementId)).
+func boundEngagement(r *http.Request) (string, error) {
+	id := chi.URLParam(r, "id")
+	return id, uuidParam(id)
+}
+
+// ---- clients.ts ----------------------------------------------------------
+
+func (h *handlers) createClient(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	legal := val.str(in, "legalName", strSpec{trim: true, max: 200, optional: true})
+	industry := val.str(in, "industry", strSpec{trim: true, max: 100, optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	id := uuidV7()
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			if _, err := q.Exec(ctx, `insert into clients (id, organisation_id, name, legal_name, industry) values ($1, $2, $3, $4, $5)`,
+				id, actor.OrganisationID, *name, emptyToNil(legal), emptyToNil(industry)); err != nil {
+				return err
+			}
+			return h.s.record(ctx, auditEvent(actor, "client.created", "client", id, map[string]any{"name": *name}))
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "/clients/"+id)
+}
+
+func emptyToNil(s *string) *string {
+	if s == nil || *s == "" {
+		return nil
+	}
+	return s
+}
+
+// PositiveDays mirrors positiveDays (src/lib/clients/policy.ts).
+func PositiveDays(value any) (int, bool) {
+	var days float64
+	switch t := value.(type) {
+	case float64:
+		days = t
+	case int:
+		days = float64(t)
+	case string:
+		days = jsNumber(t)
+	case nil:
+		days = 0
+	case bool:
+		if t {
+			days = 1
+		}
+	default:
+		return 0, false
+	}
+	if math.IsNaN(days) || math.IsInf(days, 0) || days <= 0 || days > 36_500 {
+		return 0, false
+	}
+	return int(math.Floor(days)), true
+}
+
+// RetainUntilFromDays mirrors retainUntilFromDays.
+func RetainUntilFromDays(days int, ok bool, from time.Time) *time.Time {
+	if !ok {
+		return nil
+	}
+	t := from.Add(time.Duration(days) * 24 * time.Hour)
+	return &t
+}
+
+func (h *handlers) saveClientDefaults(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	// .parse({clientId: formData.get("clientId"), pageSize: get || "", ...})
+	or := func(key string) string {
+		if v := in.formValue(key); v != nil && *v != "" {
+			return *v
+		}
+		return ""
+	}
+	norm := input{m: map[string]any{}}
+	if v := in.formValue("clientId"); v != nil {
+		norm.m["clientId"] = *v
+	} else {
+		norm.m["clientId"] = nil
+	}
+	for _, k := range []string{"pageSize", "redactionTerms", "evidenceDays", "findingDays", "reportDays", "engagementDays"} {
+		norm.m[k] = or(k)
+	}
+	var val v
+	clientID := val.str(norm, "clientId", strSpec{uuid: true})
+	pageSize := val.str(norm, "pageSize", strSpec{enum: []string{"", "A4", "LETTER"}})
+	redaction := val.str(norm, "redactionTerms", strSpec{trim: true, max: 4_000})
+	days := map[string]*int{}
+	for _, k := range []string{"evidenceDays", "findingDays", "reportDays", "engagementDays"} {
+		s := strings.TrimSpace(norm.m[k].(string))
+		if s == "" {
+			days[k] = nil
+			continue
+		}
+		if d, valid := PositiveDays(s); valid {
+			days[k] = &d
+		}
+	}
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		var prefsRaw, retentionRaw *string
+		err := q.QueryRow(ctx, `select report_preferences::text, retention_policy::text from clients
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, *clientID, actor.OrganisationID).Scan(&prefsRaw, &retentionRaw)
+		if db.IsNoRows(err) {
+			return errPlain("Client not found")
+		}
+		if err != nil {
+			return err
+		}
+		prefs := orderedObject(prefsRaw)
+		if *pageSize != "" {
+			prefs.set("pageSize", *pageSize)
+		} else {
+			prefs.del("pageSize")
+		}
+		if *redaction != "" {
+			prefs.set("redactionTerms", *redaction)
+		} else {
+			prefs.del("redactionTerms")
+		}
+		retention := orderedObject(retentionRaw)
+		for _, k := range []string{"evidenceDays", "findingDays", "reportDays", "engagementDays"} {
+			if days[k] == nil {
+				retention.del(k)
+			} else {
+				retention.set(k, *days[k])
+			}
+		}
+		_, err = q.Exec(ctx, `update clients set report_preferences = $1, retention_policy = $2, updated_at = $3 where id = $4`,
+			prefs.json(), retention.json(), time.Now(), *clientID)
+		return err
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+// ---- engagements.ts ------------------------------------------------------
+
+func (h *handlers) createEngagement(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementCreate, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	name := val.str(in, "name", strSpec{trim: true, min: 3, max: 160})
+	clientID := val.str(in, "clientId", strSpec{uuid: true})
+	typ := val.str(in, "type", strSpec{trim: true, min: 3, max: 100})
+	start := val.str(in, "startDate", strSpec{date: true})
+	end := val.str(in, "endDate", strSpec{date: true})
+	if start != nil && end != nil && *end < *start {
+		val.add([]any{"endDate"}, "custom", "End date must be on or after start date")
+	}
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	id := uuidV7()
+	reference := "ENG-" + strconv.Itoa(time.Now().Year()) + "-" + strings.ToUpper(id)
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		var found string
+		err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 limit 1`, *clientID, actor.OrganisationID).Scan(&found)
+		if db.IsNoRows(err) {
+			return errPlain("Client is not available in the active organisation")
+		}
+		if err != nil {
+			return err
+		}
+		// readClientReportDefaults: throws "Client was not found" when deleted.
+		var retentionRaw *string
+		err = q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and deleted_at is null limit 1`, *clientID).Scan(&retentionRaw)
+		if db.IsNoRows(err) {
+			return errPlain("Client was not found")
+		}
+		if err != nil {
+			return err
+		}
+		retention := map[string]any{}
+		if retentionRaw != nil {
+			_ = json.Unmarshal([]byte(*retentionRaw), &retention)
+		}
+		var days int
+		var hasDays bool
+		if raw, present := retention["engagementDays"]; present {
+			days, hasDays = PositiveDays(raw)
+		}
+		retainUntil := RetainUntilFromDays(days, hasDays, time.Now())
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			if _, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status,
+start_date, end_date, retain_until) values ($1, $2, $3, $4, $5, $6, 'scoping', $7, $8, $9)`,
+				id, actor.OrganisationID, *clientID, *name, reference, *typ, *start, *end, retainUntil); err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
+values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, id, actor.UserID); err != nil {
+				return err
+			}
+			return h.s.record(ctx, auditEvent(actor, "engagement.created", "engagement", id, map[string]any{"reference": reference, "type": *typ}))
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "/engagements/"+id)
+}
+
+// ---- engagement-workspace.ts ---------------------------------------------
+
+var (
+	textSpec         = strSpec{trim: true, min: 1, max: 10_000}
+	optionalTextSpec = strSpec{trim: true, max: 10_000, optional: true}
+)
+
+// workspaceAction runs the shared prologue: id.parse(engagementId),
+// requirePermission(permission, {engagementId}), then parse(body).
+func (h *handlers) workspaceAction(w http.ResponseWriter, r *http.Request, p authz.Permission) (authz.Actor, string, input, bool) {
+	id, err := boundEngagement(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return authz.Actor{}, "", input{}, false
+	}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, p, id)
+	if err != nil {
+		h.fail(w, r, err)
+		return authz.Actor{}, "", input{}, false
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return authz.Actor{}, "", input{}, false
+	}
+	return actor, id, in, true
+}
+
+func (h *handlers) finish(w http.ResponseWriter, r *http.Request, actor authz.Actor, fn func(ctx context.Context, a Actor) error) {
+	if err := h.tenant(r, actor, func(ctx context.Context) error { return fn(ctx, actorOf(actor)) }); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func (h *handlers) createScopeDraft(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	summary := val.str(in, "changeSummary", strSpec{trim: true, min: 3, max: 500})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.CreateScopeDraft(ctx, a, id, *summary)
+		return err
+	})
+}
+
+func (h *handlers) addScopeItem(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	versionID := val.str(in, "scopeVersionId", strSpec{uuid: true})
+	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	typ := val.str(in, "type", strSpec{trim: true, min: 2, max: 80})
+	value := val.str(in, "value", strSpec{trim: true, min: 1, max: 2_000})
+	env := val.str(in, "environment", strSpec{trim: true, max: 80, optional: true})
+	status := val.str(in, "scopeStatus", strSpec{enum: []string{"in_scope", "excluded"}})
+	exclusion := val.str(in, "exclusionReason", optionalTextSpec)
+	restrictions := val.str(in, "testingRestrictions", optionalTextSpec)
+	methods := val.str(in, "approvedMethods", strSpec{optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.AddScopeItem(ctx, a, ScopeItemInput{
+			EngagementID: id, ScopeVersionID: *versionID, Name: *name, Type: *typ, Value: *value, Environment: env,
+			ScopeStatus: *status, ExclusionReason: exclusion, TestingRestrictions: restrictions, ApprovedMethods: list(deref(methods)),
+		})
+		return err
+	})
+}
+
+func (h *handlers) approveScopeVersion(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.EngagementEdit)
+	if !good {
+		return
+	}
+	var val v
+	versionID := val.str(in, "scopeVersionId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.ApproveScopeVersion(ctx, a, id, *versionID)
+		return err
+	})
+}
+
+func (h *handlers) updateScopeItem(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	versionID := val.str(in, "scopeVersionId", strSpec{uuid: true})
+	itemID := val.str(in, "itemId", strSpec{uuid: true})
+	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	value := val.str(in, "value", strSpec{trim: true, min: 1, max: 2_000})
+	status := val.str(in, "scopeStatus", strSpec{enum: []string{"in_scope", "excluded"}})
+	exclusion := val.str(in, "exclusionReason", optionalTextSpec)
+	restrictions := val.str(in, "testingRestrictions", optionalTextSpec)
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.UpdateScopeItem(ctx, a, UpdateScopeItemInput{
+			EngagementID: id, ScopeVersionID: *versionID, ItemID: *itemID, Name: *name, Value: *value,
+			ScopeStatus: *status, ExclusionReason: exclusion, TestingRestrictions: restrictions,
+		})
+		return err
+	})
+}
+
+// validUUIDs filters getAll() values: invalid ids would make the Postgres
+// uuid cast fail (a DB error → fallback message in TS); treat them as a
+// scope miss, which the TS user also saw as a failed action.
+func validUUIDs(ids []string) ([]string, error) {
+	for _, id := range ids {
+		if !db.IsUUID(id) {
+			return nil, errPlain(actionFallback)
+		}
+	}
+	return ids, nil
+}
+
+func (h *handlers) createAsset(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	typ := val.str(in, "type", strSpec{trim: true, min: 2, max: 80})
+	identifier := val.str(in, "identifier", strSpec{trim: true, min: 1, max: 2_000})
+	env := val.str(in, "environment", strSpec{trim: true, max: 80, optional: true})
+	owner := val.str(in, "owner", strSpec{trim: true, max: 160, optional: true})
+	crit := val.str(in, "criticality", strSpec{trim: true, max: 40, optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	scopeIDs, err := validUUIDs(in.all("scopeItemIds"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.CreateAsset(ctx, a, AssetInput{
+			EngagementID: id, Name: *name, Type: *typ, Identifier: *identifier, Environment: env, Owner: owner,
+			Criticality: crit, ScopeItemIDs: scopeIDs,
+		})
+		return err
+	})
+}
+
+func (h *handlers) createRulesVersion(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	times := val.str(in, "permittedTestTimes", optionalTextSpec)
+	ips := val.str(in, "sourceIpAddresses", strSpec{optional: true})
+	tooling := val.str(in, "approvedTooling", strSpec{optional: true})
+	prohibited := val.str(in, "prohibitedTechniques", strSpec{optional: true})
+	stop := val.str(in, "stopTestingProcedure", textSpec)
+	escalation := val.str(in, "escalationProcedure", textSpec)
+	evidence := val.str(in, "evidenceHandling", textSpec)
+	destruction := val.str(in, "dataDestruction", textSpec)
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.CreateRulesVersion(ctx, a, RulesInput{
+			EngagementID: id, PermittedTestTimes: times, SourceIPAddresses: list(deref(ips)),
+			ApprovedTooling: list(deref(tooling)), ProhibitedTechniques: list(deref(prohibited)),
+			StopTestingProcedure: stop, EscalationProcedure: escalation, EvidenceHandling: evidence, DataDestruction: destruction,
+		})
+		return err
+	})
+}
+
+func (h *handlers) rulesAction(w http.ResponseWriter, r *http.Request, p authz.Permission, fn func(ctx context.Context, a Actor, engagementID, rulesID string) error) {
+	actor, id, in, good := h.workspaceAction(w, r, p)
+	if !good {
+		return
+	}
+	var val v
+	rulesID := val.str(in, "rulesId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error { return fn(ctx, a, id, *rulesID) })
+}
+
+func (h *handlers) approveRules(w http.ResponseWriter, r *http.Request) {
+	h.rulesAction(w, r, authz.EngagementEdit, func(ctx context.Context, a Actor, e, id string) error {
+		_, err := h.s.ApproveRules(ctx, a, e, id)
+		return err
+	})
+}
+
+func (h *handlers) acknowledgeRules(w http.ResponseWriter, r *http.Request) {
+	h.rulesAction(w, r, authz.ScopeManage, func(ctx context.Context, a Actor, e, id string) error {
+		_, err := h.s.AcknowledgeRules(ctx, a, e, id)
+		return err
+	})
+}
+
+func (h *handlers) assignEngagementMember(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.EngagementManageMembers)
+	if !good {
+		return
+	}
+	var val v
+	userID := val.str(in, "userId", strSpec{uuid: true})
+	role := val.str(in, "role", strSpec{enum: engagementRoles})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.AssignEngagementMember(ctx, a, id, *userID, *role)
+		return err
+	})
+}
+
+func (h *handlers) createWorkspaceNote(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	title := val.str(in, "title", strSpec{trim: true, min: 2, max: 200})
+	body := val.str(in, "body", textSpec)
+	kind := val.str(in, "kind", strSpec{enum: []string{"note", "testing_journal"}})
+	visibility := val.str(in, "visibility", strSpec{enum: []string{"private", "team", "client"}})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	assetIDs, err := validUUIDs(in.all("assetIds"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.CreateWorkspaceNote(ctx, a, NoteInput{
+			EngagementID: id, Title: *title, Body: *body, Kind: *kind, Visibility: *visibility, AssetIDs: assetIDs,
+		})
+		return err
+	})
+}
+
+func (h *handlers) createTimelineEntry(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	occurredAt := val.str(in, "occurredAt", strSpec{local: true})
+	phase := val.str(in, "phase", strSpec{trim: true, min: 2, max: 80})
+	description := val.str(in, "description", textSpec)
+	commands := val.str(in, "commands", optionalTextSpec)
+	mappings := val.str(in, "attackMappings", strSpec{trim: true, max: 2_000, optional: true})
+	visible := val.str(in, "clientVisible", strSpec{optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	occurred, err := ParseDateTimeInTimeZone(*occurredAt, actor.TimeZone)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.CreateTimelineEntry(ctx, a, TimelineInput{
+			EngagementID: id, OccurredAt: occurred, Phase: *phase, Description: *description, Commands: commands,
+			AttackMappings: deref(mappings), ClientVisible: deref(visible) == "on",
+		})
+		return err
+	})
+}
+
+func (h *handlers) createWorkspaceTask(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	title := val.str(in, "title", strSpec{trim: true, min: 2, max: 200})
+	description := val.str(in, "description", optionalTextSpec)
+	priority := val.str(in, "priority", strSpec{enum: taskPriorities})
+	assignee := val.str(in, "assigneeId", strSpec{uuid: true, literalEmpty: true, optional: true})
+	dueAt := val.str(in, "dueAt", strSpec{optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var due *time.Time
+	if deref(dueAt) != "" {
+		t, err := ParseDateTimeInTimeZone(*dueAt, actor.TimeZone)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		due = &t
+	}
+	assetIDs, err := validUUIDs(in.all("assetIds"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.CreateWorkspaceTask(ctx, a, TaskInput{
+			EngagementID: id, Title: *title, Description: description, Priority: *priority,
+			AssigneeID: deref(assignee), DueAt: due, AssetIDs: assetIDs,
+		})
+		return err
+	})
+}
+
+func (h *handlers) logWorkspaceTime(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	category := val.str(in, "category", strSpec{trim: true, min: 2, max: 80})
+	hours := val.str(in, "hours", strSpec{pattern: hoursPattern})
+	description := val.str(in, "description", optionalTextSpec)
+	startedAt := val.str(in, "startedAt", strSpec{local: true})
+	billable := val.str(in, "billable", strSpec{optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	started, err := ParseDateTimeInTimeZone(*startedAt, actor.TimeZone)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	isBillable := deref(billable) == "on"
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.LogWorkspaceTime(ctx, a, TimeInput{
+			EngagementID: id, Category: *category, Hours: *hours, Description: description, StartedAt: started, Billable: &isBillable,
+		})
+		return err
+	})
+}
+
+func (h *handlers) transitionEngagement(w http.ResponseWriter, r *http.Request) {
+	id, err := boundEngagement(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	to := val.str(in, "toStatus", strSpec{enum: EngagementStatuses})
+	reason := val.str(in, "reason", strSpec{trim: true, max: 500, optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	p := authz.EngagementEdit
+	if *to == "archived" || *to == "cancelled" {
+		p = authz.EngagementArchive
+	}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, p, id)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.TransitionEngagement(ctx, a, id, *to, reason)
+		return err
+	})
+}
+
+// ---- runbooks.ts ---------------------------------------------------------
+
+func (h *handlers) createRunbookTemplate(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	name := val.str(in, "name", strSpec{trim: true, min: 3, max: 160})
+	description := val.str(in, "description", strSpec{trim: true, max: 2_000, optional: true})
+	types := val.str(in, "assessmentTypes", strSpec{optional: true})
+	tags := val.str(in, "tags", strSpec{optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	trimAll := func(values []string) []string {
+		for i := range values {
+			values[i] = strings.TrimSpace(values[i])
+		}
+		return values
+	}
+	titles := trimAll(in.all("stepTitle"))
+	objectives := trimAll(in.all("stepObjective"))
+	procedures := trimAll(in.all("stepProcedure"))
+	expected := trimAll(in.all("stepExpectedEvidence"))
+	at := func(values []string, i int) *string {
+		if i < len(values) {
+			return &values[i]
+		}
+		return nil
+	}
+	steps := []TemplateStepInput{}
+	for i, title := range titles {
+		procedure := ""
+		if i < len(procedures) {
+			procedure = procedures[i]
+		}
+		if title == "" && procedure == "" {
+			continue
+		}
+		steps = append(steps, TemplateStepInput{Title: title, Objective: at(objectives, i), Procedure: procedure, ExpectedEvidence: at(expected, i)})
+	}
+	// z.array(step).min(1).max(50).parse(steps)
+	var sv v
+	if len(steps) < 1 {
+		sv.add([]any{}, "too_small", "Too small: expected array to have >=1 items")
+	}
+	if len(steps) > 50 {
+		sv.add([]any{}, "too_big", "Too big: expected array to have <=50 items")
+	}
+	for i, st := range steps {
+		if n := jsLen(st.Title); n < 2 {
+			sv.add([]any{i, "title"}, "too_small", "Too small: expected string to have >=2 characters")
+		} else if n > 160 {
+			sv.add([]any{i, "title"}, "too_big", "Too big: expected string to have <=160 characters")
+		}
+		if st.Objective != nil && jsLen(*st.Objective) > 1_000 {
+			sv.add([]any{i, "objective"}, "too_big", "Too big: expected string to have <=1000 characters")
+		}
+		if n := jsLen(st.Procedure); n < 3 {
+			sv.add([]any{i, "procedure"}, "too_small", "Too small: expected string to have >=3 characters")
+		} else if n > 10_000 {
+			sv.add([]any{i, "procedure"}, "too_big", "Too big: expected string to have <=10000 characters")
+		}
+		if st.ExpectedEvidence != nil && jsLen(*st.ExpectedEvidence) > 1_000 {
+			sv.add([]any{i, "expectedEvidence"}, "too_big", "Too big: expected string to have <=1000 characters")
+		}
+	}
+	if err := sv.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.CreateRunbookTemplate(ctx, a, TemplateInput{
+			Name: *name, Description: description, AssessmentTypes: list(deref(types)), Tags: list(deref(tags)), Steps: steps,
+		})
+		return err
+	})
+}
+
+func (h *handlers) publishRunbookTemplate(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	templateID := val.str(in, "templateId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.PublishRunbookTemplate(ctx, a, *templateID)
+		return err
+	})
+}
+
+func (h *handlers) applyRunbookTemplate(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.EngagementEdit)
+	if !good {
+		return
+	}
+	var val v
+	templateID := val.str(in, "templateId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.ApplyRunbookTemplate(ctx, a, id, *templateID)
+		return err
+	})
+}
+
+// optionalID mirrors z.preprocess(v => v === "" || v == null ? null : v,
+// z.string().uuid().nullable()).
+func (val *v) optionalID(in input, key string) *string {
+	raw, present := in.get(key)
+	if !present || raw == nil {
+		return nil
+	}
+	if s, isStr := raw.(string); isStr && s == "" {
+		return nil
+	}
+	return val.str(in, key, strSpec{uuid: true})
+}
+
+func (h *handlers) updateEngagementRunbookStep(w http.ResponseWriter, r *http.Request) {
+	id, err := boundEngagement(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	stepID := chi.URLParam(r, "stepId")
+	if err := uuidParam(stepID); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ScopeManage, id)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	status := val.str(in, "status", strSpec{enum: runbookStepStatuses})
+	notes := val.str(in, "notes", strSpec{trim: true, max: 10_000, optional: true})
+	findingID := val.optionalID(in, "findingId")
+	evidenceID := val.optionalID(in, "evidenceId")
+	taskID := val.optionalID(in, "taskId")
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.UpdateEngagementRunbookStep(ctx, a, StepUpdate{
+			EngagementID: id, StepID: stepID, Status: *status, Notes: notes, FindingID: findingID, EvidenceID: evidenceID, TaskID: taskID,
+		})
+		return err
+	})
+}
+
+// ---- planning.ts ---------------------------------------------------------
+
+func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	norm := input{m: map[string]any{"taskId": nil, "status": nil}}
+	if v := in.formValue("taskId"); v != nil {
+		norm.m["taskId"] = *v
+	}
+	if v := in.formValue("status"); v != nil {
+		norm.m["status"] = *v
+	}
+	var val v
+	taskID := val.str(norm, "taskId", strSpec{uuid: true})
+	status := val.str(norm, "status", strSpec{enum: taskStatuses})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		var engagementID, assigneeID *string
+		err := q.QueryRow(ctx, `select engagement_id, assignee_id from tasks where id = $1 and organisation_id = $2 limit 1`,
+			*taskID, actor.OrganisationID).Scan(&engagementID, &assigneeID)
+		if db.IsNoRows(err) {
+			return errPlain("Task not found")
+		}
+		if err != nil {
+			return err
+		}
+		if assigneeID == nil || *assigneeID != actor.UserID {
+			if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, deref(engagementID)); err != nil {
+				return err
+			}
+		}
+		_, err = q.Exec(ctx, `update tasks set status = $1, updated_at = $2 where id = $3 and organisation_id = $4`,
+			*status, time.Now(), *taskID, actor.OrganisationID)
+		return err
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+var recurrenceValues = []string{"weekly", "monthly", "quarterly", ""}
+
+func (h *handlers) setEngagementRecurrence(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementEdit, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	engagementID := val.str(in, "engagementId", strSpec{uuid: true})
+	recurrence := val.str(in, "recurrence", strSpec{enum: recurrenceValues})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		_, err := h.d.DB.Q(ctx).Exec(ctx, `update engagements set recurrence = $1, updated_at = $2
+where id = $3 and organisation_id = $4 and deleted_at is null`, emptyToNil(recurrence), time.Now(), *engagementID, actor.OrganisationID)
+		return err
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+// addPeriod mirrors planning.ts addPeriod (UTC date arithmetic with JS
+// setUTCMonth overflow semantics, which Go's AddDate shares).
+func addPeriod(isoDate, recurrence string) string {
+	d, err := time.Parse("2006-01-02", isoDate)
+	if err != nil {
+		return isoDate
+	}
+	switch recurrence {
+	case "weekly":
+		d = d.AddDate(0, 0, 7)
+	case "monthly":
+		d = d.AddDate(0, 1, 0)
+	default:
+		d = d.AddDate(0, 3, 0)
+	}
+	return d.Format("2006-01-02")
+}
+
+func (h *handlers) createNextOccurrence(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementCreate, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	engagementID := val.str(in, "engagementId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		var args db.Args
+		where := db.And("e.id = "+args.Add(*engagementID), "e.organisation_id = "+args.Add(actor.OrganisationID),
+			"e.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
+		src, err := scanEngagement(q.QueryRow(ctx, `select `+engagementColumns+` from engagements e where `+where+` limit 1`, args.Values()...))
+		if db.IsNoRows(err) {
+			return errPlain("Engagement not found")
+		}
+		if err != nil {
+			return err
+		}
+		rec := deref(src.Recurrence)
+		if rec != "weekly" && rec != "monthly" && rec != "quarterly" {
+			return errPlain("Engagement has no recurrence")
+		}
+		if src.StartDate == nil || src.EndDate == nil {
+			return errPlain("Engagement needs start and end dates")
+		}
+		start := addPeriod(src.StartDate.String(), rec)
+		end := addPeriod(src.EndDate.String(), rec)
+		var deadline *string
+		if src.ReportingDeadline != nil {
+			d := addPeriod(src.ReportingDeadline.String(), rec)
+			deadline = &d
+		}
+		newID := uuidV7()
+		reference := "ENG-" + strconv.Itoa(time.Now().Year()) + "-" + strings.ToUpper(newID)
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			if _, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status,
+start_date, end_date, reporting_deadline, objectives, assumptions, constraints, dependencies, security_classification,
+tags, program_id, recurrence) values ($1, $2, $3, $4, $5, $6, 'proposed', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+				newID, actor.OrganisationID, src.ClientID, src.Name, reference, src.Type, start, end, deadline,
+				src.Objectives, src.Assumptions, src.Constraints, src.Dependencies, src.SecurityClassification,
+				src.Tags, src.ProgramID, src.Recurrence); err != nil {
+				return err
+			}
+			_, err := q.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
+values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, newID, actor.UserID)
+			return err
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func (h *handlers) createProgram(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementCreate, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	clientID := val.str(in, "clientId", strSpec{uuid: true})
+	yearRaw := val.str(in, "year", strSpec{optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var year *int
+	if deref(yearRaw) != "" {
+		var yv v
+		n := yv.coerceInt(input{m: map[string]any{"year": *yearRaw}}, "year", 0, 2000, 2100)
+		if len(yv.issues) > 0 {
+			for i := range yv.issues {
+				yv.issues[i].Path = []any{}
+			}
+			h.fail(w, r, yv.err())
+			return
+		}
+		year = &n
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		if err := h.requireClient(ctx, actor, *clientID); err != nil {
+			return err
+		}
+		_, err := q.Exec(ctx, `insert into programs (organisation_id, client_id, name, year) values ($1, $2, $3, $4)`,
+			actor.OrganisationID, *clientID, *name, year)
+		return err
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func (h *handlers) requireClient(ctx context.Context, actor authz.Actor, clientID string) error {
+	var found string
+	err := h.d.DB.Q(ctx).QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
+		clientID, actor.OrganisationID).Scan(&found)
+	if db.IsNoRows(err) {
+		return errPlain("Client not found")
+	}
+	return err
+}
+
+func (h *handlers) assignEngagementProgram(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementEdit, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	engagementID := val.str(in, "engagementId", strSpec{uuid: true})
+	programID := val.str(in, "programId", strSpec{uuid: true, literalEmpty: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		if *programID != "" {
+			var found string
+			err := q.QueryRow(ctx, `select id from programs where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
+				*programID, actor.OrganisationID).Scan(&found)
+			if db.IsNoRows(err) {
+				return errPlain("Program not found")
+			}
+			if err != nil {
+				return err
+			}
+		}
+		_, err := q.Exec(ctx, `update engagements set program_id = $1, updated_at = $2
+where id = $3 and organisation_id = $4 and deleted_at is null`, emptyToNil(programID), time.Now(), *engagementID, actor.OrganisationID)
+		return err
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+var opportunityStages = []string{"lead", "scoped", "proposal", "won", "lost"}
+
+func (h *handlers) createOpportunity(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementCreate, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	clientID := val.str(in, "clientId", strSpec{uuid: true, literalEmpty: true, optional: true})
+	stage := val.str(in, "stage", strSpec{enum: opportunityStages})
+	value := val.str(in, "value", strSpec{trim: true, max: 80, optional: true})
+	sow := val.str(in, "sowTemplate", strSpec{trim: true, max: 20_000, optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		if deref(clientID) != "" {
+			if err := h.requireClient(ctx, actor, *clientID); err != nil {
+				return err
+			}
+		}
+		_, err := h.d.DB.Q(ctx).Exec(ctx, `insert into opportunities (organisation_id, client_id, name, stage, value, sow_template)
+values ($1, $2, $3, $4, $5, $6)`, actor.OrganisationID, emptyToNil(clientID), *name, *stage, emptyToNil(value), emptyToNil(sow))
+		return err
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func (h *handlers) saveView(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.d.Auth.OrganisationContext(w, r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	name := val.str(in, "name", strSpec{trim: true, min: 1, max: 120})
+	resource := val.str(in, "resource", strSpec{enum: []string{"tasks", "analytics"}})
+	filters := val.str(in, "filtersJson", strSpec{min: 2, max: 8_000})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(*filters), &parsed); err != nil {
+		// JSON.parse SyntaxError: a plain Error whose message reaches the UI.
+		h.fail(w, r, errPlain("Unexpected token in JSON"))
+		return
+	}
+	if _, isObj := parsed.(map[string]any); !isObj {
+		h.fail(w, r, errPlain("Filters must be a JSON object"))
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		_, err := h.d.DB.Q(ctx).Exec(ctx, `insert into saved_views (organisation_id, user_id, name, resource, filters)
+values ($1, $2, $3, $4, $5)`, actor.OrganisationID, actor.UserID, *name, *resource, json.RawMessage(*filters))
+		return err
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+var severities = []string{"informational", "low", "medium", "high", "critical"}
+
+func (h *handlers) upsertSLAPolicy(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	norm := input{m: map[string]any{"severity": nil, "days": nil}}
+	if v := in.formValue("severity"); v != nil {
+		norm.m["severity"] = *v
+	}
+	if v := in.formValue("days"); v != nil {
+		norm.m["days"] = *v
+	}
+	clientRaw := ""
+	if v := in.formValue("clientId"); v != nil {
+		clientRaw = *v
+	}
+	norm.m["clientId"] = clientRaw
+	var val v
+	severity := val.str(norm, "severity", strSpec{enum: severities})
+	var days int
+	if norm.m["days"] == nil {
+		// z.coerce.number() on null is 0 → too_small.
+		val.add([]any{"days"}, "too_small", "Too small: expected number to be >=1")
+	} else {
+		days = val.coerceInt(norm, "days", 0, 1, 3650)
+	}
+	clientID := val.str(norm, "clientId", strSpec{uuid: true, literalEmpty: true, optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		cid := emptyToNil(clientID)
+		if cid != nil {
+			if err := h.requireClient(ctx, actor, *cid); err != nil {
+				return err
+			}
+		}
+		var existing string
+		var err error
+		if cid != nil {
+			err = q.QueryRow(ctx, `select id from sla_policies where organisation_id = $1 and severity = $2 and client_id = $3 limit 1`,
+				actor.OrganisationID, *severity, *cid).Scan(&existing)
+		} else {
+			err = q.QueryRow(ctx, `select id from sla_policies where organisation_id = $1 and severity = $2 and client_id is null limit 1`,
+				actor.OrganisationID, *severity).Scan(&existing)
+		}
+		switch {
+		case err == nil:
+			_, err = q.Exec(ctx, `update sla_policies set days = $1 where id = $2`, days, existing)
+		case db.IsNoRows(err):
+			_, err = q.Exec(ctx, `insert into sla_policies (organisation_id, client_id, severity, days) values ($1, $2, $3, $4)`,
+				actor.OrganisationID, cid, *severity, days)
+		}
+		return err
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func auditEvent(a authz.Actor, action, targetType, targetID string, metadata map[string]any) auditInput {
+	return auditInput{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: targetType, TargetID: targetID, Metadata: metadata}
+}
+
+var _ = apperr.Domain

@@ -1,0 +1,1446 @@
+package findings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
+	"dingodocs/internal/httpx"
+	"dingodocs/internal/outbound"
+)
+
+// /api/app/findings/* — JSON replacements for src/server/actions/
+// {findings,finding-assist,evidence}.ts and the server-component page data
+// of the findings library and the engagement Findings/Evidence/QA sections.
+// Bound arguments: the {id} path parameter is the record the action acts
+// on; a second bound id (engagementId) travels in the body.
+
+type actions struct {
+	*handlers
+	assist *Assist
+}
+
+// actionOK is the §8 success body {"ok":true,"data"?} in contract key order.
+type actionOK struct {
+	OK   bool `json:"ok"`
+	Data any  `json:"data,omitempty"`
+}
+
+func ok(w http.ResponseWriter, data any) {
+	httpx.WriteJSON(w, 200, actionOK{OK: true, Data: data})
+}
+
+func readForm(r *http.Request) (form, error) {
+	var raw map[string]any
+	if err := httpx.DecodeOptionalJSON(r, httpx.DefaultJSONBodyLimit, &raw); err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		raw = map[string]any{}
+	}
+	return form(raw), nil
+}
+
+func idValidation(field string) error {
+	return apperr.Validation(apperr.Issue{Code: "invalid_format", Path: []any{field}, Message: "Invalid UUID"})
+}
+
+// engagementFromForm returns the bound engagementId (body field).
+func engagementFromForm(f form) (string, error) {
+	id, _ := f.get("engagementId")
+	if !db.IsUUID(id) {
+		return "", idValidation("engagementId")
+	}
+	return id, nil
+}
+
+func (x *actions) fail(w http.ResponseWriter, r *http.Request, err error, fallback string) {
+	httpx.WriteActionError(w, r, err, fallback)
+}
+
+// run executes fn in the actor's tenant scope.
+func (x *actions) run(r *http.Request, a authz.Actor, fn func(ctx context.Context) error) error {
+	return x.auth.RunInOrganisation(r.Context(), a, fn)
+}
+
+// ---- findings library ------------------------------------------------------
+
+type libraryClient struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// GET /api/app/findings/library
+func (x *actions) library(w http.ResponseWriter, r *http.Request) {
+	a, err := x.auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	q := r.URL.Query()
+	var templates []Template
+	var matrices []RiskMatrix
+	clients := []libraryClient{}
+	err = x.run(r, a, func(ctx context.Context) error {
+		var err error
+		if templates, err = x.svc.SearchTemplates(ctx, a.OrganisationID, q.Get("q"), false); err != nil {
+			return err
+		}
+		rows, err := x.db.Q(ctx).Query(ctx, `select id, name from clients where organisation_id = $1 and deleted_at is null`, a.OrganisationID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var c libraryClient
+			if err := rows.Scan(&c.ID, &c.Name); err != nil {
+				rows.Close()
+				return err
+			}
+			clients = append(clients, c)
+		}
+		rows.Close()
+		matrices, err = x.svc.ListRiskMatrices(ctx, a.OrganisationID)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, LibraryData{
+		Templates: FilterLibrary(templates, q.Get("severity"), q.Get("tag"), q.Get("framework"), q.Get("assessmentType")),
+		Clients:   clients, Matrices: matrices, TimeZone: a.TimeZone,
+	})
+}
+
+// LibraryData is what the findings-library page rendered from.
+type LibraryData struct {
+	Templates []Template      `json:"templates"`
+	Clients   []libraryClient `json:"clients"`
+	Matrices  []RiskMatrix    `json:"matrices"`
+	TimeZone  string          `json:"timeZone"`
+}
+
+// FilterLibrary mirrors the findings-library page's in-memory filters.
+func FilterLibrary(rows []Template, severity, tag, framework, assessmentType string) []Template {
+	sev, tg := strings.ToLower(strings.TrimSpace(severity)), strings.ToLower(strings.TrimSpace(tag))
+	fw, at := strings.ToLower(strings.TrimSpace(framework)), strings.ToLower(strings.TrimSpace(assessmentType))
+	out := []Template{}
+	anyContains := func(list []string, needle string) bool {
+		for _, item := range list {
+			if strings.Contains(strings.ToLower(item), needle) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, row := range rows {
+		if sev != "" && row.Severity != sev {
+			continue
+		}
+		if tg != "" && !anyContains(row.Tags, tg) {
+			continue
+		}
+		if fw != "" {
+			var mappings []Mapping
+			_ = json.Unmarshal(row.Mappings, &mappings)
+			pairs := make([]string, len(mappings))
+			for i, m := range mappings {
+				pairs[i] = m.Framework + " " + m.Reference
+			}
+			if !anyContains(pairs, fw) {
+				continue
+			}
+		}
+		if at != "" && !anyContains(row.AssessmentTypes, at) {
+			continue
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func templateFromForm(f form, includeStableKey bool) (TemplateInput, error) {
+	v := &validator{}
+	m := f.entries()
+	optText := strRule{trim: true, max: 20_000}
+	req := strRule{trim: true, min: 1, max: 20_000}
+	var in TemplateInput
+	if includeStableKey {
+		in.StableKey = v.optStr(m, "stableKey", strRule{trim: true, max: 120})
+	}
+	title, _ := v.str(m, "title", strRule{trim: true, min: 2, max: 240})
+	summary, _ := v.str(m, "summary", req)
+	technical, _ := v.str(m, "technicalDescription", req)
+	remediation, _ := v.str(m, "remediation", req)
+	in.Title, in.Summary, in.TechnicalDescription, in.Remediation = &title, &summary, &technical, &remediation
+	in.ExecutiveDescription = v.optStr(m, "executiveDescription", optText)
+	in.BusinessImpact = v.optStr(m, "businessImpact", optText)
+	in.TechnicalImpact = v.optStr(m, "technicalImpact", optText)
+	in.Likelihood = v.optStr(m, "likelihood", strRule{trim: true, max: 120})
+	if s, ok := v.enum(m, "severity", Severities, false); ok {
+		in.Severity = &s
+	}
+	in.RiskRationale = v.optStr(m, "riskRationale", optText)
+	in.VerificationSteps = v.optStr(m, "verificationSteps", optText)
+	if err := v.err(); err != nil {
+		return in, err
+	}
+	refs, _ := f.get("references")
+	tags, _ := f.get("tags")
+	types, _ := f.get("assessmentTypes")
+	mappingText, _ := f.get("mappings")
+	r1, t1, a1 := listValue(refs), listValue(tags), listValue(types)
+	mappings, err := mappingsValue(mappingText)
+	if err != nil {
+		return in, err
+	}
+	in.References, in.Tags, in.AssessmentTypes, in.Mappings = &r1, &t1, &a1, &mappings
+	return in, nil
+}
+
+// POST /api/app/findings/templates
+func (x *actions) createTemplate(w http.ResponseWriter, r *http.Request) {
+	a, _, err := x.auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	in, err := templateFromForm(f, true)
+	if err == nil {
+		err = x.run(r, a, func(ctx context.Context) error {
+			_, err := x.svc.CreateTemplate(ctx, actorOf(a), in)
+			return err
+		})
+	}
+	if err != nil {
+		x.fail(w, r, err, "Template could not be created")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/templates/{id}/revise
+func (x *actions) reviseTemplate(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !db.IsUUID(id) {
+		httpx.WriteError(w, r, idValidation("templateId"))
+		return
+	}
+	a, _, err := x.auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	in, err := templateFromForm(f, false)
+	if err == nil {
+		err = x.run(r, a, func(ctx context.Context) error {
+			_, err := x.svc.ReviseTemplate(ctx, actorOf(a), id, in)
+			return err
+		})
+	}
+	if err != nil {
+		x.fail(w, r, err, "Template could not be revised")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/templates/{id}/review
+func (x *actions) reviewTemplate(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !db.IsUUID(id) {
+		httpx.WriteError(w, r, idValidation("templateId"))
+		return
+	}
+	a, _, err := x.auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	v := &validator{}
+	m := f.entries()
+	to, _ := v.enum(m, "toStatus", []string{"in_review", "changes_requested", "approved"}, false)
+	reason := v.optStr(m, "reason", strRule{trim: true, max: 2_000})
+	err = v.err()
+	if err == nil {
+		err = x.run(r, a, func(ctx context.Context) error {
+			_, err := x.svc.TransitionTemplateReview(ctx, actorOf(a), id, to, reason)
+			return err
+		})
+	}
+	if err != nil {
+		x.fail(w, r, err, "Template review could not be updated")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/risk-matrices
+func (x *actions) createRiskMatrix(w http.ResponseWriter, r *http.Request) {
+	a, _, err := x.auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	v := &validator{}
+	m := f.entries()
+	name, _ := v.str(m, "name", strRule{trim: true, min: 2, max: 160})
+	clientID := ""
+	if c, present := m["clientId"].(string); present && c != "" {
+		if !db.IsUUID(c) {
+			v.add([]any{"clientId"}, "invalid_union", "Invalid input")
+		}
+		clientID = c
+	}
+	definition, _ := v.str(m, "definition", strRule{min: 2, max: 100_000})
+	isDefault, _ := f.get("isDefault")
+	err = v.err()
+	if err == nil {
+		// JSON.parse(input.definition): its SyntaxError message reached the
+		// user through userFacingError.
+		if perr := jsonParseError(definition); perr != nil {
+			err = apperr.Domain(perr.Error())
+		}
+	}
+	if err == nil {
+		err = x.run(r, a, func(ctx context.Context) error {
+			_, err := x.svc.CreateRiskMatrix(ctx, actorOf(a), clientID, name, json.RawMessage(definition), isDefault == "on")
+			return err
+		})
+	}
+	if err != nil {
+		x.fail(w, r, err, "Risk matrix could not be saved")
+		return
+	}
+	ok(w, nil)
+}
+
+// ---- engagement Findings section -------------------------------------------
+
+type engagementAsset struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (x *actions) engagementAssets(ctx context.Context, org, engagementID string) ([]engagementAsset, error) {
+	rows, err := x.db.Q(ctx).Query(ctx, `select id, name from assets where organisation_id = $1 and engagement_id = $2
+and deleted_at is null order by name asc`, org, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []engagementAsset{}
+	for rows.Next() {
+		var a engagementAsset
+		if err := rows.Scan(&a.ID, &a.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// workspaceActor resolves the page context: internal session + engagement
+// access (getEngagementWorkspace returned null => 404).
+func (x *actions) workspaceActor(w http.ResponseWriter, r *http.Request) (authz.Actor, string, error) {
+	engagementID := chi.URLParam(r, "id")
+	if !db.IsUUID(engagementID) {
+		return authz.Actor{}, "", apperr.EngagementAccess()
+	}
+	a, err := x.auth.InternalContext(w, r)
+	if err != nil {
+		return a, "", err
+	}
+	if _, err := x.checker.AssertEngagementAccess(r.Context(), a.UserID, a.OrganisationID, engagementID); err != nil {
+		return a, "", err
+	}
+	// getEngagementWorkspace also returned null (notFound) when the row is
+	// missing or soft-deleted: org-wide roles pass the access check for any
+	// id.
+	var exists bool
+	if err := x.run(r, a, func(ctx context.Context) error {
+		return x.db.Q(ctx).QueryRow(ctx, `select exists(select 1 from engagements where id = $1 and organisation_id = $2
+and deleted_at is null)`, engagementID, a.OrganisationID).Scan(&exists)
+	}); err != nil {
+		return a, "", err
+	}
+	if !exists {
+		return a, "", apperr.EngagementAccess()
+	}
+	return a, engagementID, nil
+}
+
+// FindingsSectionData is what FindingsSection rendered from.
+type FindingsSectionData struct {
+	Findings      []FindingView             `json:"findings"`
+	Templates     []TemplateOption          `json:"templates"`
+	Evidence      []EvidenceOption          `json:"evidence"`
+	Assets        []engagementAsset         `json:"assets"`
+	QaIssues      []QaLintIssue             `json:"qaIssues"`
+	CaptionImages map[string][]CaptionImage `json:"captionImages"`
+}
+
+// FindingView is a finding row plus its template comparison.
+type FindingView struct {
+	EngagementFinding
+	Comparison *TemplateComparison `json:"comparison"`
+}
+
+// TemplateOption is an approved template option.
+type TemplateOption struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Version int    `json:"version"`
+}
+
+// EvidenceOption is a linkable evidence row.
+type EvidenceOption struct {
+	ID               string `json:"id"`
+	OriginalFilename string `json:"originalFilename"`
+	Version          int    `json:"version"`
+	Classification   string `json:"classification"`
+}
+
+func qaInputs(rows []EngagementFinding) []QaFindingInput {
+	out := make([]QaFindingInput, len(rows))
+	for i, f := range rows {
+		out[i] = QaFindingInput{ID: f.ID, Identifier: f.Identifier, Remediation: f.Remediation, TechnicalDetail: f.TechnicalDetail,
+			ExecutiveSummary: f.ExecutiveSummary, ReproductionSteps: f.ReproductionSteps, ProofOfConcept: f.ProofOfConcept,
+			BusinessImpact: f.BusinessImpact, TechnicalImpact: f.TechnicalImpact, VerificationGuidance: f.VerificationGuidance,
+			References: f.References}
+	}
+	return out
+}
+
+// GET /api/app/findings/engagements/{id}/findings
+func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
+	a, engagementID, err := x.workspaceActor(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	data := FindingsSectionData{Findings: []FindingView{}, Templates: []TemplateOption{}, Evidence: []EvidenceOption{}}
+	err = x.run(r, a, func(ctx context.Context) error {
+		roles, err := x.checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
+		if err != nil {
+			return err
+		}
+		actor, err := x.evidence.ScopedActor(ctx, a.OrganisationID, a.UserID, roles)
+		if err != nil {
+			return err
+		}
+		rows, err := x.svc.EngagementFindings(ctx, a.OrganisationID, engagementID, a.UserID)
+		if err != nil {
+			return err
+		}
+		templates, err := x.svc.SearchTemplates(ctx, a.OrganisationID, "", true)
+		if err != nil {
+			return err
+		}
+		for _, t := range templates {
+			data.Templates = append(data.Templates, TemplateOption{t.ID, t.Title, t.Version})
+		}
+		evidence, err := x.evidence.ListEngagement(ctx, actor, engagementID)
+		if err != nil {
+			return err
+		}
+		ids := make([]string, len(evidence))
+		for i, e := range evidence {
+			ids[i] = e.ID
+			data.Evidence = append(data.Evidence, EvidenceOption{e.ID, e.OriginalFilename, e.Version, e.Classification})
+		}
+		if data.CaptionImages, err = x.assist.ListCaptionImages(ctx, a.OrganisationID, a.UserID, actor.CanViewRestricted, engagementID); err != nil {
+			return err
+		}
+		for _, f := range rows {
+			cmp, err := x.svc.compareFor(ctx, a.OrganisationID, f.Finding)
+			if err != nil {
+				return err
+			}
+			data.Findings = append(data.Findings, FindingView{EngagementFinding: f, Comparison: cmp})
+		}
+		data.QaIssues = LintFindings(qaInputs(rows), ids)
+		data.Assets, err = x.engagementAssets(ctx, a.OrganisationID, engagementID)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, data)
+}
+
+// GET /api/app/findings/engagements/{id}/qa
+func (x *actions) qaSection(w http.ResponseWriter, r *http.Request) {
+	a, engagementID, err := x.workspaceActor(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	var rows []QaFinding
+	err = x.run(r, a, func(ctx context.Context) error {
+		var err error
+		rows, err = x.svc.QaFindings(ctx, a.OrganisationID, engagementID)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if rows == nil {
+		rows = []QaFinding{}
+	}
+	httpx.WriteJSON(w, 200, struct {
+		Findings []QaFinding `json:"findings"`
+	}{rows})
+}
+
+// EvidenceRow is the subset of an evidence row EvidenceSection rendered
+// (filename, media type for the icon/preview, classification, scan status,
+// version, size, sha256). Storage locations, restrictions, encryption
+// metadata and scanner results stay server-side, as they did in TS.
+type EvidenceRow struct {
+	ID                string `json:"id"`
+	OriginalFilename  string `json:"originalFilename"`
+	MediaType         string `json:"mediaType"`
+	Classification    string `json:"classification"`
+	MalwareScanStatus string `json:"malwareScanStatus"`
+	Version           int    `json:"version"`
+	SizeBytes         int64  `json:"sizeBytes"`
+	SHA256            string `json:"sha256"`
+}
+
+// EvidenceSectionData is what EvidenceSection rendered from.
+type EvidenceSectionData struct {
+	Evidence []EvidenceRow     `json:"evidence"`
+	Assets   []engagementAsset `json:"assets"`
+}
+
+// GET /api/app/findings/engagements/{id}/evidence
+func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
+	a, engagementID, err := x.workspaceActor(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	var rows []Evidence
+	var assets []engagementAsset
+	err = x.run(r, a, func(ctx context.Context) error {
+		roles, err := x.checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
+		if err != nil {
+			return err
+		}
+		actor, err := x.evidence.ScopedActor(ctx, a.OrganisationID, a.UserID, roles)
+		if err != nil {
+			return err
+		}
+		if rows, err = x.evidence.ListEngagement(ctx, actor, engagementID); err != nil {
+			return err
+		}
+		assets, err = x.engagementAssets(ctx, a.OrganisationID, engagementID)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	data := EvidenceSectionData{Evidence: make([]EvidenceRow, len(rows)), Assets: assets}
+	for i, e := range rows {
+		data.Evidence[i] = EvidenceRow{ID: e.ID, OriginalFilename: e.OriginalFilename, MediaType: e.MediaType,
+			Classification: e.Classification, MalwareScanStatus: e.MalwareScanStatus, Version: e.Version,
+			SizeBytes: e.SizeBytes, SHA256: e.SHA256}
+	}
+	httpx.WriteJSON(w, 200, data)
+}
+
+// POST /api/app/findings/engagements/{id}/findings (createEngagementFindingAction)
+func (x *actions) createEngagementFinding(w http.ResponseWriter, r *http.Request) {
+	engagementID := chi.URLParam(r, "id")
+	if !db.IsUUID(engagementID) {
+		httpx.WriteError(w, r, idValidation("engagementId"))
+		return
+	}
+	a, _, err := x.auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	v := &validator{}
+	m := f.entries()
+	templateID, _ := v.str(m, "templateId", strRule{format: "uuid"})
+	identifier, _ := v.str(m, "identifier", strRule{trim: true, min: 1, max: 80})
+	err = v.err()
+	if err == nil {
+		err = x.run(r, a, func(ctx context.Context) error {
+			_, err := x.svc.CreateFromTemplate(ctx, actorOf(a), engagementID, templateID, identifier, f.all("assetIds"))
+			return err
+		})
+	}
+	if err != nil {
+		// A duplicate identifier is a database error in TS too, so it
+		// collapses to the fallback (userFacingError).
+		x.fail(w, r, err, "Finding could not be created")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/engagements/{id}/bulk-update
+func (x *actions) bulkUpdate(w http.ResponseWriter, r *http.Request) {
+	engagementID := chi.URLParam(r, "id")
+	if !db.IsUUID(engagementID) {
+		httpx.WriteError(w, r, idValidation("engagementId"))
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	v := &validator{}
+	m := f.entries()
+	status, _ := v.enum(m, "status", append([]string{""}, FindingStatuses...), true)
+	severity, _ := v.enum(m, "severity", append([]string{""}, Severities...), true)
+	visible, _ := v.enum(m, "clientVisible", []string{"", "true", "false"}, true)
+	if err := v.err(); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	var clientVisible *bool
+	if visible != "" {
+		clientVisible = ptr(visible == "true")
+	}
+	a, _, err := x.auth.RequirePermission(w, r, authz.Permission(BulkUpdatePermission(status, clientVisible)), engagementID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	ids := f.all("ids")
+	err = x.run(r, a, func(ctx context.Context) error {
+		for _, id := range ids {
+			if _, err := x.svc.AssertFindingEngagement(ctx, a.OrganisationID, engagementID, id); err != nil {
+				return err
+			}
+		}
+		_, err := x.svc.BulkUpdate(ctx, actorOf(a), BulkInput{IDs: ids, Status: status, Severity: severity, ClientVisible: clientVisible})
+		return err
+	})
+	if err != nil {
+		x.fail(w, r, err, "Bulk update failed")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/engagements/{id}/qa-lint (runFindingQaLintAction)
+func (x *actions) qaLint(w http.ResponseWriter, r *http.Request) {
+	engagementID := chi.URLParam(r, "id")
+	if !db.IsUUID(engagementID) {
+		httpx.WriteError(w, r, idValidation("engagementId"))
+		return
+	}
+	a, _, err := x.auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	var rows []EngagementFinding
+	err = x.run(r, a, func(ctx context.Context) error {
+		var err error
+		rows, err = x.svc.EngagementFindings(ctx, a.OrganisationID, engagementID, a.UserID)
+		return err
+	})
+	if err != nil {
+		x.fail(w, r, err, "QA lint failed")
+		return
+	}
+	var evidenceIDs []string
+	for _, f := range rows {
+		for _, id := range f.EvidenceIDs {
+			if !slices.Contains(evidenceIDs, id) {
+				evidenceIDs = append(evidenceIDs, id)
+			}
+		}
+	}
+	issues := LintFindings(qaInputs(rows), evidenceIDs)
+	issues = append(issues, x.svc.grammarIssues(r.Context(), rows)...)
+	ok(w, struct {
+		Issues []QaLintIssue `json:"issues"`
+	}{issues})
+}
+
+// grammarIssues mirrors the LanguageTool part of runFindingQaLintAction.
+func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) []QaLintIssue {
+	endpoint := strings.TrimSpace(s.d.Config.Get("LANGUAGE_TOOL_URL"))
+	if endpoint == "" {
+		return nil
+	}
+	development := s.d.Config.Get("NODE_ENV") != "production"
+	opts := outbound.Options{AllowHTTP: development, AllowLoopback: development, Lookup: s.OutboundLookup}
+	var issues []QaLintIssue
+	for _, f := range rows {
+		var parts []string
+		for _, p := range []*string{f.ExecutiveSummary, f.TechnicalDetail, f.Remediation} {
+			if p != nil && *p != "" {
+				parts = append(parts, *p)
+			}
+		}
+		text := strings.Join(parts, "\n\n")
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		if _, err := outbound.AssertPublicHTTPURL(ctx, endpoint, opts); err != nil {
+			return issues
+		}
+		body := url.Values{"language": {"en-US"}, "text": {utf16Slice(text, 20_000)}}.Encode()
+		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, strings.NewReader(body))
+		if err != nil {
+			cancel()
+			return issues
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		client := s.HTTPClient
+		if client == nil {
+			client = outbound.Client(opts, 5*time.Second)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			return issues
+		}
+		var data struct {
+			Matches []struct {
+				Message string `json:"message"`
+			} `json:"matches"`
+		}
+		decodeErr := json.NewDecoder(resp.Body).Decode(&data)
+		resp.Body.Close()
+		cancel()
+		if resp.StatusCode < 200 || resp.StatusCode > 299 {
+			continue
+		}
+		if decodeErr != nil {
+			return issues
+		}
+		for _, m := range data.Matches {
+			if m.Message == "" {
+				continue
+			}
+			issues = append(issues, QaLintIssue{FindingID: f.ID, Identifier: f.Identifier, Code: "grammar", Message: f.Identifier + ": " + m.Message})
+		}
+	}
+	return issues
+}
+
+// findingAction resolves the common (engagementId body, finding {id}) guard:
+// requirePermission(permission, {engagementId}) + assertFindingEngagement.
+func (x *actions) findingAction(w http.ResponseWriter, r *http.Request, f form, permission authz.Permission) (authz.Actor, string, string, error) {
+	findingID := chi.URLParam(r, "id")
+	engagementID, err := engagementFromForm(f)
+	if err != nil {
+		return authz.Actor{}, "", "", err
+	}
+	if !db.IsUUID(findingID) {
+		return authz.Actor{}, "", "", idValidation("findingId")
+	}
+	a, _, err := x.auth.RequirePermission(w, r, permission, engagementID)
+	if err != nil {
+		return a, "", "", err
+	}
+	err = x.run(r, a, func(ctx context.Context) error {
+		_, err := x.svc.AssertFindingEngagement(ctx, a.OrganisationID, engagementID, findingID)
+		return err
+	})
+	return a, engagementID, findingID, err
+}
+
+var dateOnly = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+
+// parseJSDate mirrors new Date(value) for the formats the UI sends.
+func parseJSDate(value string) (*time.Time, error) {
+	if dateOnly.MatchString(value) {
+		t, err := time.Parse("2006-01-02", value)
+		if err != nil {
+			return nil, apperr.ValidationField("dueAt", "Invalid date")
+		}
+		return &t, nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04"} {
+		if t, err := time.Parse(layout, value); err == nil {
+			return &t, nil
+		}
+	}
+	return nil, apperr.ValidationField("dueAt", "Invalid date")
+}
+
+var complianceTags = []string{"PCI DSS", "ISO 27001", "SOC 2", "NIST CSF", "CMMC", "DORA", "Essential Eight"}
+
+// POST /api/app/findings/findings/{id}/narrative (updateFindingNarrativeAction)
+func (x *actions) updateNarrative(w http.ResponseWriter, r *http.Request) {
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
+	if err != nil {
+		x.fail(w, r, err, "Finding could not be updated")
+		return
+	}
+	v := &validator{}
+	m := f.entries()
+	opt := strRule{trim: true, max: 20_000}
+	var in NarrativeInput
+	in.Title, _ = v.str(m, "title", strRule{trim: true, min: 2, max: 240})
+	in.Severity, _ = v.enum(m, "severity", Severities, false)
+	locked, _ := m["severityLocked"].(string)
+	in.SeverityLocked = locked == "on"
+	in.Likelihood = v.optStr(m, "likelihood", opt)
+	in.Impact = v.optStr(m, "impact", opt)
+	in.CvssVector = v.optStr(m, "cvssVector", strRule{trim: true, max: 180})
+	if score := v.optStr(m, "cvssScore", strRule{}); score != nil && *score != "" {
+		if !cvssScorePattern.MatchString(*score) {
+			v.add([]any{"cvssScore"}, "invalid_union", "Invalid input")
+		} else {
+			in.CvssScore = score
+		}
+	}
+	in.ExecutiveSummary = v.optStr(m, "executiveSummary", opt)
+	in.TechnicalDetail = v.optStr(m, "technicalDetail", opt)
+	in.ReproductionSteps = v.optStr(m, "reproductionSteps", opt)
+	in.ProofOfConcept = v.optStr(m, "proofOfConcept", opt)
+	in.BusinessImpact = v.optStr(m, "businessImpact", opt)
+	in.TechnicalImpact = v.optStr(m, "technicalImpact", opt)
+	in.Remediation = v.optStr(m, "remediation", opt)
+	in.VerificationGuidance = v.optStr(m, "verificationGuidance", opt)
+	in.Cwe = v.optStr(m, "cwe", strRule{trim: true, max: 120})
+	in.Owasp = v.optStr(m, "owasp", strRule{trim: true, max: 120})
+	v.optStr(m, "attackTechniques", strRule{trim: true, max: 2_000})
+	in.Cve = v.optStr(m, "cve", strRule{trim: true, max: 40})
+	in.ClientOwner = v.optStr(m, "clientOwner", strRule{trim: true, max: 240})
+	due := v.optStr(m, "dueAt", strRule{})
+	summary, _ := v.str(m, "changeSummary", strRule{trim: true, min: 3, max: 500})
+	if err := v.err(); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if due != nil && *due != "" {
+		if in.DueAt, err = parseJSDate(*due); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
+	refs, _ := f.get("references")
+	in.References = listValue(refs)
+	mappingText, _ := f.get("mappings")
+	mappings, err := mappingsValue(mappingText)
+	if err != nil {
+		x.fail(w, r, err, "Finding could not be updated")
+		return
+	}
+	in.Mappings = &mappings
+	techniques, _ := f.get("attackTechniques")
+	in.AttackTechniques = listValue(techniques)
+	in.ComplianceTags = []string{}
+	for _, tag := range f.all("complianceTags") {
+		if slices.Contains(complianceTags, tag) {
+			in.ComplianceTags = append(in.ComplianceTags, tag)
+		}
+	}
+	err = x.run(r, a, func(ctx context.Context) error {
+		_, err := x.svc.UpdateNarrative(ctx, actorOf(a), findingID, in, summary)
+		return err
+	})
+	if err != nil {
+		x.fail(w, r, err, "Finding could not be updated")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/findings/{id}/transition (transitionFindingAction)
+func (x *actions) transition(w http.ResponseWriter, r *http.Request) {
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	engagementID, err := engagementFromForm(f)
+	findingID := chi.URLParam(r, "id")
+	if err == nil && !db.IsUUID(findingID) {
+		err = idValidation("findingId")
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	v := &validator{}
+	m := f.entries()
+	to, _ := v.enum(m, "toStatus", FindingStatuses, false)
+	comment := v.optStr(m, "comment", strRule{trim: true, max: 4_000})
+	override, _ := m["override"].(string)
+	reason := v.optStr(m, "overrideReason", strRule{trim: true, max: 2_000})
+	if err := v.err(); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	permission := TransitionPermission(to)
+	if override == "on" {
+		permission = "finding:approve"
+	}
+	a, _, err := x.auth.RequirePermission(w, r, authz.Permission(permission), engagementID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	err = x.run(r, a, func(ctx context.Context) error {
+		if _, err := x.svc.AssertFindingEngagement(ctx, a.OrganisationID, engagementID, findingID); err != nil {
+			return err
+		}
+		_, err := x.svc.TransitionFinding(ctx, actorOf(a), TransitionInput{FindingID: findingID, ToStatus: to, Comment: comment,
+			CanOverride: override == "on" && permission == "finding:approve", OverrideReason: reason})
+		return err
+	})
+	if err != nil {
+		x.fail(w, r, err, "Transition failed")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/findings/{id}/comments (addFindingCommentAction)
+func (x *actions) addComment(w http.ResponseWriter, r *http.Request) {
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
+	if err != nil {
+		x.fail(w, r, err, "Comment could not be added")
+		return
+	}
+	v := &validator{}
+	m := f.entries()
+	body, _ := v.str(m, "body", strRule{trim: true, min: 1, max: 20_000})
+	visibility, _ := v.enum(m, "visibility", []string{"private", "team", "client"}, false)
+	if err := v.err(); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	err = x.run(r, a, func(ctx context.Context) error {
+		_, err := x.svc.AddComment(ctx, actorOf(a), findingID, body, visibility)
+		return err
+	})
+	if err != nil {
+		x.fail(w, r, err, "Comment could not be added")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/findings/{id}/evidence-links (linkFindingEvidenceAction)
+func (x *actions) linkEvidence(w http.ResponseWriter, r *http.Request) {
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
+	if err == nil {
+		err = x.run(r, a, func(ctx context.Context) error {
+			_, err := x.svc.LinkEvidence(ctx, actorOf(a), findingID, f.all("evidenceIds"))
+			return err
+		})
+	}
+	if err != nil {
+		x.fail(w, r, err, "Evidence could not be linked")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/findings/{id}/apply-template (updateFindingFromTemplateAction)
+func (x *actions) applyTemplate(w http.ResponseWriter, r *http.Request) {
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
+	if err == nil {
+		err = x.run(r, a, func(ctx context.Context) error {
+			_, err := x.svc.UpdateFromLatestTemplate(ctx, actorOf(a), findingID)
+			return err
+		})
+	}
+	if err != nil {
+		x.fail(w, r, err, "Template could not be applied")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/findings/{id}/enrich-intel (enrichFindingIntelAction)
+func (x *actions) enrichIntel(w http.ResponseWriter, r *http.Request) {
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
+	if err != nil {
+		x.fail(w, r, err, "Enrichment failed")
+		return
+	}
+	if msg := x.svc.EnrichIntel(r.Context(), a, findingID, x.auth); msg != "" {
+		ok(w, map[string]string{"error": msg})
+		return
+	}
+	ok(w, struct{}{})
+}
+
+// EnrichIntel mirrors enrichFindingIntel ("" = ok). Network I/O runs outside
+// the tenant transaction.
+func (s *Service) EnrichIntel(ctx context.Context, a authz.Actor, findingID string, auth *authz.Resolver) string {
+	var f Finding
+	err := auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
+		var err error
+		f, err = s.requireFinding(ctx, a.OrganisationID, findingID)
+		return err
+	})
+	if err != nil {
+		return errorMessage(err, "Intel enrichment failed")
+	}
+	cve := NormaliseCve(deref(f.Cve))
+	if cve == "" {
+		return "Finding CVE must match CVE-YYYY-NNNN"
+	}
+	// Promise.all([outboundFetch(epss), outboundFetch(kev)]) sharing one
+	// AbortSignal.timeout(8_000); bodies are read after both succeed.
+	ctx8, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	type fetched struct {
+		status int
+		body   []byte
+		err    error
+	}
+	opts := outbound.Options{Lookup: s.OutboundLookup}
+	fetch := func(target string) fetched {
+		if _, err := outbound.AssertPublicHTTPURL(ctx8, target, opts); err != nil {
+			return fetched{err: err}
+		}
+		req, err := http.NewRequestWithContext(ctx8, http.MethodGet, target, nil)
+		if err != nil {
+			return fetched{err: err}
+		}
+		client := s.HTTPClient
+		if client == nil {
+			client = outbound.Client(opts, 8*time.Second)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return fetched{err: fetchError(ctx8, err)}
+		}
+		defer resp.Body.Close()
+		out := fetched{status: resp.StatusCode}
+		if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+			if out.body, err = io.ReadAll(io.LimitReader(resp.Body, 64<<20)); err != nil {
+				out.err = fetchError(ctx8, err)
+			}
+		}
+		return out
+	}
+	results := make([]fetched, 2)
+	var wg sync.WaitGroup
+	for i, target := range []string{EpssURL(cve), KevURL} {
+		wg.Add(1)
+		go func() { defer wg.Done(); results[i] = fetch(target) }()
+	}
+	wg.Wait()
+	epssRes, kevRes := results[0], results[1]
+	for _, res := range results {
+		if res.err != nil {
+			return errorMessage(res.err, "Intel enrichment failed")
+		}
+	}
+	if epssRes.status < 200 || epssRes.status > 299 {
+		return fmt.Sprintf("Intel providers returned HTTP %d", epssRes.status)
+	}
+	if kevRes.status < 200 || kevRes.status > 299 {
+		return fmt.Sprintf("Intel providers returned HTTP %d", kevRes.status)
+	}
+	// response.json(): the SyntaxError text of JSON.parse surfaced as-is.
+	var epss EpssResponse
+	var kev KevFeed
+	for _, item := range []struct {
+		body []byte
+		into any
+	}{{epssRes.body, &epss}, {kevRes.body, &kev}} {
+		text := strings.TrimPrefix(string(item.body), "\ufeff")
+		if err := jsonParseError(text); err != nil {
+			return err.Error()
+		}
+		_ = json.Unmarshal([]byte(text), item.into)
+	}
+	score := ParseEpssScore(epss, cve)
+	if score == nil {
+		score = f.EpssScore
+	}
+	inKev := CveInKev(kev, cve)
+	link := ExploitDBURL(cve)
+	refs := f.References
+	if !slices.Contains(refs, link) {
+		refs = append(slices.Clone(refs), link)
+	}
+	err = auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
+		if _, err := s.d.DB.Q(ctx).Exec(ctx, `update findings set epss_score = $1, kev = $2, "references" = $3, updated_at = now()
+where id = $4 and organisation_id = $5`, score, inKev, refs, f.ID, a.OrganisationID); err != nil {
+			return err
+		}
+		return s.audit(ctx, actorOf(a), auditRow{Action: "finding.intel_enriched", TargetType: "finding", TargetID: f.ID,
+			Metadata: map[string]any{"cve": cve, "epssScore": score, "kev": inKev}})
+	})
+	if err != nil {
+		return errorMessage(err, "Intel enrichment failed")
+	}
+	return ""
+}
+
+// fetchError mirrors the messages undici/fetch threw: the abort reason of
+// AbortSignal.timeout, outbound URL refusals as-is, else "fetch failed".
+func fetchError(ctx context.Context, err error) error {
+	var blocked *outbound.URLError
+	switch {
+	case errors.As(err, &blocked):
+		return blocked
+	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+		return errors.New("The operation was aborted due to timeout")
+	}
+	return errors.New("fetch failed")
+}
+
+// errorMessage mirrors `error instanceof Error ? error.message : fallback`
+// without leaking database errors.
+func errorMessage(err error, fallback string) string {
+	if httpx.IsDatabaseError(err) {
+		return fallback
+	}
+	if err.Error() == "" {
+		return fallback
+	}
+	return err.Error()
+}
+
+// userFacing mirrors userFacingError (validation => first issue message).
+func userFacing(err error, fallback string) string {
+	if e, okE := apperr.As(err); okE {
+		if issues, okI := e.Details.([]apperr.Issue); okI && len(issues) > 0 {
+			return issues[0].Message
+		}
+	}
+	return errorMessage(err, fallback)
+}
+
+// FindingAssistState mirrors the success FindingAssistState
+// {draft, field, message} (field is null for executive_summary).
+type FindingAssistState struct {
+	Draft   string  `json:"draft"`
+	Field   *string `json:"field"`
+	Message string  `json:"message"`
+}
+
+// findingAssistError mirrors the failure state {error}.
+type findingAssistError struct {
+	Error string `json:"error"`
+}
+
+// POST /api/app/findings/findings/{id}/assist (requestFindingAssistAction)
+// Always 200 with the state object, like useActionState.
+func (x *actions) requestAssist(w http.ResponseWriter, r *http.Request) {
+	state := func() (FindingAssistState, error) {
+		f, err := readForm(r)
+		if err != nil {
+			return FindingAssistState{}, err
+		}
+		engagementID, err := engagementFromForm(f)
+		if err != nil {
+			return FindingAssistState{}, err
+		}
+		findingID := chi.URLParam(r, "id")
+		if !db.IsUUID(findingID) {
+			return FindingAssistState{}, idValidation("findingId")
+		}
+		action, _ := f.get("action")
+		if !slices.Contains(FindingAssistActions, action) {
+			return FindingAssistState{}, apperr.Validation(apperr.Issue{Code: "invalid_value", Path: []any{}, Message: enumMessage(FindingAssistActions)})
+		}
+		confirmation, _ := f.get("confirmation")
+		if confirmation != AIConfirmation {
+			return FindingAssistState{}, apperr.Validation(apperr.Issue{Code: "invalid_value", Path: []any{}, Message: fmt.Sprintf("Invalid input: expected %q", AIConfirmation)})
+		}
+		a, _, err := x.auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
+		if err != nil {
+			return FindingAssistState{}, err
+		}
+		if err := x.run(r, a, func(ctx context.Context) error {
+			_, err := x.svc.AssertFindingEngagement(ctx, a.OrganisationID, engagementID, findingID)
+			return err
+		}); err != nil {
+			return FindingAssistState{}, err
+		}
+		evidenceID := ""
+		if action == "vision_caption" {
+			evidenceID, _ = f.get("evidenceId")
+			if !db.IsUUID(evidenceID) {
+				return FindingAssistState{}, idValidation("evidenceId")
+			}
+		}
+		result, err := x.assist.RequestFindingAssist(r.Context(), a, findingID, action, evidenceID, confirmation)
+		if err != nil {
+			return FindingAssistState{}, err
+		}
+		return FindingAssistState{Draft: result.Draft, Field: result.Field, Message: "Untrusted draft generated. Review before accepting."}, nil
+	}
+	s, err := state()
+	if err != nil {
+		ok(w, findingAssistError{Error: userFacing(err, "AI assist failed")})
+		return
+	}
+	ok(w, s)
+}
+
+// POST /api/app/findings/findings/{id}/assist/accept (acceptFindingAssistAction)
+func (x *actions) acceptAssist(w http.ResponseWriter, r *http.Request) {
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	v := &validator{}
+	m := f.entries()
+	field, _ := v.enum(m, "field", []string{"remediation", "executiveSummary", "reproductionSteps", "technicalDetail"}, false)
+	draft, _ := v.str(m, "draft", strRule{trim: true, min: 1, max: 50_000})
+	if _, err := engagementFromForm(f); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if err := v.err(); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
+	if err != nil {
+		x.fail(w, r, err, "Draft could not be accepted")
+		return
+	}
+	p := NarrativePatch{}
+	switch field {
+	case "remediation":
+		p.Remediation = &draft
+	case "executiveSummary":
+		p.ExecutiveSummary = &draft
+	case "reproductionSteps":
+		p.ReproductionSteps = &draft
+	case "technicalDetail":
+		p.TechnicalDetail = &draft
+	}
+	err = x.run(r, a, func(ctx context.Context) error {
+		_, err := x.svc.PatchNarrative(ctx, actorOf(a), findingID, p, "Accepted AI draft for "+field)
+		return err
+	})
+	if err != nil {
+		x.fail(w, r, err, "Draft could not be accepted")
+		return
+	}
+	ok(w, nil)
+}
+
+// POST /api/app/findings/evidence/{id}/annotations (createEvidenceAnnotationAction)
+func (x *actions) annotate(w http.ResponseWriter, r *http.Request) {
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	engagementID, err := engagementFromForm(f)
+	evidenceID := chi.URLParam(r, "id")
+	if err == nil && !db.IsUUID(evidenceID) {
+		err = idValidation("evidenceId")
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	// Annotation is staff-only; client roles also hold evidence:upload.
+	org, err := x.auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	roles, err := x.checker.RequireActorPermission(r.Context(), org.UserID, org.OrganisationID, authz.EvidenceUpload, engagementID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	op, err := parseAnnotation(f)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	var actor EvidenceActor
+	err = x.run(r, org, func(ctx context.Context) error {
+		var err error
+		actor, err = x.evidence.ScopedActor(ctx, org.OrganisationID, org.UserID, roles)
+		return err
+	})
+	if err == nil {
+		_, err = x.evidence.CreateAnnotation(r.Context(), actor, evidenceID, engagementID, []AnnotationOperation{op})
+	}
+	if err != nil {
+		x.fail(w, r, err, "Annotation failed")
+		return
+	}
+	ok(w, nil)
+}
+
+// parseAnnotation mirrors the zod schemas in createEvidenceAnnotationAction.
+func parseAnnotation(f form) (AnnotationOperation, error) {
+	v := &validator{}
+	types := []string{"crop", "blur", "redaction", "highlight", "rectangle", "ellipse", "drawing", "text", "callout"}
+	raw := f.entries()
+	kind, _ := f.get("type")
+	if !slices.Contains(types, kind) {
+		return AnnotationOperation{}, apperr.Validation(apperr.Issue{Code: "invalid_value", Path: []any{}, Message: enumMessage(types)})
+	}
+	number := func(key string, optional, mustBePositive bool) *float64 {
+		s, present := raw[key].(string)
+		if !present || (optional && s == "") {
+			if !optional {
+				v.add([]any{key}, "invalid_type", "Invalid input: expected number, received NaN")
+			}
+			return nil
+		}
+		n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+		if strings.TrimSpace(s) == "" {
+			n, err = 0, nil // z.coerce.number(): Number("") === 0
+		}
+		if err != nil {
+			v.add([]any{key}, "invalid_type", "Invalid input: expected number, received NaN")
+			return nil
+		}
+		if n < 0 || n > 100_000 {
+			v.add([]any{key}, "too_big", "Number out of range")
+		}
+		if mustBePositive && n <= 0 {
+			v.add([]any{key}, "custom", "Must be greater than zero")
+		}
+		return &n
+	}
+	colour := func() *string {
+		s, present := raw["colour"].(string)
+		if !present || s == "" {
+			return nil
+		}
+		if !colourPattern.MatchString(s) {
+			v.add([]any{"colour"}, "invalid_format", "Invalid string: must match pattern /^#[0-9a-f]{6}$/i")
+		}
+		return &s
+	}
+	op := AnnotationOperation{Type: kind}
+	switch kind {
+	case "crop":
+		op.Left, op.Top, op.Width, op.Height = number("left", false, false), number("top", false, false), number("width", false, true), number("height", false, true)
+	case "blur":
+		op.Left, op.Top, op.Width, op.Height = number("left", true, false), number("top", true, false), number("width", true, true), number("height", true, true)
+		if s, present := raw["sigma"].(string); present && s != "" {
+			n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+			if err != nil || n < 0.3 || n > 100 {
+				v.add([]any{"sigma"}, "too_small", "Number out of range")
+			}
+			op.Sigma = &n
+		}
+	case "redaction", "highlight", "rectangle", "ellipse":
+		op.Left, op.Top, op.Width, op.Height = number("left", false, false), number("top", false, false), number("width", false, true), number("height", false, true)
+		op.Colour = colour()
+	case "drawing":
+		encoded, _ := f.get("points")
+		if jsLen(encoded) < 3 {
+			v.add([]any{}, "too_small", "Too small: expected string to have >=3 characters")
+			break
+		}
+		pairs := regexp.MustCompile(`\s+`).Split(encoded, -1)
+		if len(pairs) < 2 || len(pairs) > 1_000 {
+			v.add([]any{}, "too_small", "Drawing requires between 2 and 1000 points")
+		}
+		for i, pair := range pairs {
+			xy := strings.Split(pair, ",")
+			px, errX := strconv.ParseFloat(xy[0], 64)
+			py := 0.0
+			var errY error = fmt.Errorf("missing")
+			if len(xy) > 1 {
+				py, errY = strconv.ParseFloat(xy[1], 64)
+			}
+			if errX != nil || errY != nil || px < 0 || py < 0 || px > 100_000 || py > 100_000 {
+				v.add([]any{i}, "invalid_type", "Invalid point")
+			}
+			op.Points = append(op.Points, Point{px, py})
+		}
+		op.Colour = colour()
+	case "text":
+		op.X, op.Y = number("x", false, false), number("y", false, false)
+		text, _ := v.str(raw, "text", strRule{trim: true, min: 1, max: 500})
+		op.Text = &text
+		op.Colour = colour()
+	case "callout":
+		op.X, op.Y = number("x", false, false), number("y", false, false)
+		n := number("number", false, false)
+		if n != nil && (*n != float64(int(*n)) || *n < 1 || *n > 999) {
+			v.add([]any{"number"}, "too_small", "Number out of range")
+		}
+		op.Number = n
+		op.Colour = colour()
+	}
+	return op, v.err()
+}

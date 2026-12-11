@@ -8,3 +8,26 @@ playwright-report
 storage/data
 .env*
 !.env.example
+web/node_modules
+web/dist
+# Local SPA builds (scripts/build-web.sh) must never be embedded; the image
+# builds web/ itself.
+internal/webui/static/*
+!internal/webui/static/.gitkeep
+bin
+.e2e
+.claude
+# Not part of the image. The SPA build reads only docs/assets/dingodocs-banner.png
+# and docs/screenshots (see Dockerfile), so the rest of docs/ stays out.
+dist
+tmp
+.cache
+.impeccable
+storage
+tests
+charts
+deploy
+marketplace
+docs/*
+!docs/assets
+!docs/screenshots

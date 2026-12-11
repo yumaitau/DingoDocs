@@ -3,7 +3,7 @@
 # - Private Harbor container registry with imagePullSecrets
 # - PodSecurityStandard "restricted" compliant (non-root UID 1001, drop ALL, readOnlyRootFilesystem)
 # - Contour HTTPProxy (set ingress.enabled=false and apply deploy/on-prem/vmware-tanzu/httpproxy.yaml)
-# - Corporate internal PKI CA bundle mounted for both Node.js and the Go job dispatcher
+# - Corporate internal PKI CA bundle mounted for the Go server (SSL_CERT_FILE)
 # - External HA PostgreSQL (Tanzu Postgres Operator or enterprise Postgres) + S3-compatible MinIO / Ceph RGW
 #   (or enable persistence.enabled=true with vSphere File Service RWX StorageClass)
 # - Antrea / Calico NetworkPolicy
@@ -24,10 +24,8 @@ serviceAccount:
 
 env:
   NODE_ENV: production
-  NEXT_TELEMETRY_DISABLED: "1"
   APP_URL: https://dingodocs.corp.internal
   BETTER_AUTH_URL: https://dingodocs.corp.internal
-  NEXT_PUBLIC_BETTER_AUTH_URL: https://dingodocs.corp.internal
   TRUSTED_ORIGINS: https://dingodocs.corp.internal
   REQUIRE_EMAIL_VERIFICATION: "true"
   SIGN_UP_MODE: invite
@@ -42,7 +40,9 @@ env:
   S3_REGION: on-prem
   S3_BUCKET: dingodocs-evidence
   S3_FORCE_PATH_STYLE: "true"
-  # Trust corporate internal PKI CA across both Node.js and Go job dispatcher:
+  # Trust the corporate internal PKI CA: Go reads SSL_CERT_FILE (a full bundle,
+  # it replaces the system roots); NODE_EXTRA_CA_CERTS is still honoured for
+  # the Pwned Passwords client, kept for templates written for the Node image.
   NODE_EXTRA_CA_CERTS: /etc/ssl/certs/corp-ca-bundle.pem
   SSL_CERT_FILE: /etc/ssl/certs/corp-ca-bundle.pem
   CRON_TIMEZONE: Australia/Sydney
@@ -52,8 +52,6 @@ env:
   # Optional air-gapped local Ollama inference inside the cluster:
   # OLLAMA_BASE_URL: http://ollama.ai-services.svc.cluster.local:11434
   PORT: "3000"
-  NPM_CONFIG_CACHE: "/tmp/.npm"
-  NPM_CONFIG_UPDATE_NOTIFIER: "false"
 
 # Create via kubectl or External Secrets / Vault before helm upgrade --install:
 #   kubectl -n dingodocs create secret generic dingodocs-runtime-secrets \

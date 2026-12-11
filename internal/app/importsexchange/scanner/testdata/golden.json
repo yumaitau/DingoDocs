@@ -1,0 +1,880 @@
+[
+ {
+  "adapter": "nmap",
+  "source": "<nmaprun><host><address addr=\"10.0.0.1\"/><ports><port protocol=\"tcp\" portid=\"443\"><state state=\"open\"/><service name=\"https\"/></port></ports></host></nmaprun>",
+  "items": [
+   {
+    "externalId": "10.0.0.1:443/tcp",
+    "title": "Open https service on 443/tcp",
+    "description": "Nmap reported https reachable on 10.0.0.1.",
+    "severity": "informational",
+    "assetIdentifier": "10.0.0.1",
+    "port": 443,
+    "protocol": "tcp",
+    "fingerprint": "454bae05a3c33ec781e74e4c31da4c9e186d4b5ffaac8ae3f3caf955b4f0f437"
+   }
+  ]
+ },
+ {
+  "adapter": "nessus",
+  "source": "<NessusClientData_v2><Report><ReportHost name=\"host.test\"><ReportItem port=\"443\" protocol=\"tcp\" severity=\"3\" pluginID=\"100\" pluginName=\"TLS issue\"><description>Weak configuration</description><solution>Harden TLS</solution></ReportItem></ReportHost></Report></NessusClientData_v2>",
+  "items": [
+   {
+    "externalId": "100",
+    "title": "TLS issue",
+    "description": "Weak configuration",
+    "remediation": "Harden TLS",
+    "severity": "high",
+    "assetIdentifier": "host.test",
+    "port": 443,
+    "protocol": "tcp",
+    "cvssScore": 0,
+    "references": [],
+    "fingerprint": "e85c3697945f715774eff22e91e14dcd5cef7f0dd8ea20fdeda03e4d9c24faf8"
+   }
+  ]
+ },
+ {
+  "adapter": "openvas",
+  "source": "<report><results><result><name>OpenVAS issue</name><description>Detail</description><solution>Fix it</solution><threat>High</threat><host>host.test</host><nvt oid=\"1.2.3\"/></result></results></report>",
+  "items": [
+   {
+    "externalId": "1.2.3",
+    "title": "OpenVAS issue",
+    "description": "Detail",
+    "remediation": "Fix it",
+    "severity": "high",
+    "assetIdentifier": "host.test",
+    "cvssScore": 0,
+    "fingerprint": "9ba9b1048e72972af8b2d653ace8a65faf4972fd572a74a9c75cf1584822e482"
+   }
+  ]
+ },
+ {
+  "adapter": "zap",
+  "source": "{\"site\":[{\"alerts\":[{\"pluginid\":\"1\",\"alert\":\"ZAP issue\",\"desc\":\"Detail\",\"solution\":\"Fix\",\"risk\":\"Medium\",\"uri\":\"https://zap.test/path\"}]}]}",
+  "items": [
+   {
+    "externalId": "1",
+    "title": "ZAP issue",
+    "description": "Detail",
+    "remediation": "Fix",
+    "severity": "medium",
+    "assetIdentifier": "zap.test",
+    "protocol": "",
+    "fingerprint": "55cf1b540d8a50eb20cbe12b16665b4b9917c3c01b280ebe25a864f4f551f7af"
+   }
+  ]
+ },
+ {
+  "adapter": "burp",
+  "source": "<issues><issue><serialNumber>1</serialNumber><name>Burp issue</name><issueDetail>Detail</issueDetail><remediationDetail>Fix</remediationDetail><severity>High</severity><host>burp.test</host></issue></issues>",
+  "items": [
+   {
+    "externalId": "1",
+    "title": "Burp issue",
+    "description": "Detail",
+    "remediation": "Fix",
+    "severity": "high",
+    "assetIdentifier": "burp.test",
+    "cvssScore": 0,
+    "fingerprint": "c9c2e166fc71468443020d3e875e8fff48da6ab53da19ec6693ba8726efd78c5"
+   }
+  ]
+ },
+ {
+  "adapter": "json",
+  "source": "{\"findings\":[{\"id\":\"1\",\"title\":\"JSON issue\",\"severity\":\"critical\",\"host\":\"json.test\"}]}",
+  "items": [
+   {
+    "externalId": "1",
+    "title": "JSON issue",
+    "description": "",
+    "remediation": "",
+    "severity": "critical",
+    "assetIdentifier": "json.test",
+    "protocol": "",
+    "fingerprint": "92593eda82e606fa869a4da2a6e9106cd3d2302b4a4abd66ced3ec20837cdf96"
+   }
+  ]
+ },
+ {
+  "adapter": "nuclei",
+  "source": "{\"template-id\":\"CVE-2021-41773\",\"info\":{\"name\":\"Apache Path Traversal\",\"severity\":\"critical\",\"description\":\"A path traversal in Apache httpd.\",\"remediation\":\"Upgrade Apache httpd.\",\"reference\":[\"https://nvd.nist.gov/vuln/detail/CVE-2021-41773\"]},\"host\":\"https://nuclei.test\",\"port\":\"443\",\"type\":\"http\"}\n{\"template-id\":\"exposed-panel\",\"info\":{\"name\":\"Exposed admin panel\",\"severity\":\"medium\"},\"host\":\"10.0.0.8\",\"port\":\"8080\"}",
+  "items": [
+   {
+    "externalId": "CVE-2021-41773",
+    "title": "Apache Path Traversal",
+    "description": "A path traversal in Apache httpd.",
+    "remediation": "Upgrade Apache httpd.",
+    "severity": "critical",
+    "assetIdentifier": "nuclei.test",
+    "port": 443,
+    "protocol": "http",
+    "references": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2021-41773"
+    ],
+    "fingerprint": "034ac7a92c0a5f1b0d637d5dba84d9cc0fa4468db37058133d246d554474194c"
+   },
+   {
+    "externalId": "exposed-panel",
+    "title": "Exposed admin panel",
+    "description": "",
+    "remediation": "",
+    "severity": "medium",
+    "assetIdentifier": "10.0.0.8",
+    "port": 8080,
+    "protocol": "",
+    "fingerprint": "f410f9112ec62fa477388e69eaab7716c3bed7b04061d90e66b1dbaa22deb846"
+   }
+  ]
+ },
+ {
+  "adapter": "sarif",
+  "source": "{\"version\":\"2.1.0\",\"runs\":[{\"results\":[{\"ruleId\":\"js/sql-injection\",\"level\":\"error\",\"message\":{\"text\":\"SQL injection sink\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"src/db.ts\"}}}]}]}]}",
+  "items": [
+   {
+    "externalId": "js/sql-injection",
+    "title": "js/sql-injection",
+    "description": "SQL injection sink",
+    "severity": "high",
+    "assetIdentifier": "src/db.ts",
+    "fingerprint": "73cbb2fa5b7e6eaa553accb2f2a53c49c63dc74337b794e5b0118ca2afcec310"
+   }
+  ]
+ },
+ {
+  "adapter": "trivy",
+  "source": "{\"Results\":[{\"Target\":\"app/package-lock.json\",\"Vulnerabilities\":[{\"VulnerabilityID\":\"CVE-2023-1234\",\"Title\":\"Prototype pollution\",\"Description\":\"Lodash prototype pollution\",\"Severity\":\"HIGH\",\"PrimaryURL\":\"https://avd.aquasec.com/nvd/cve-2023-1234\",\"FixedVersion\":\"4.17.21\",\"PkgName\":\"lodash\"}],\"Misconfigurations\":[{\"ID\":\"AVD-DS-0001\",\"Title\":\"Root user\",\"Description\":\"Dockerfile runs as root\",\"Severity\":\"MEDIUM\",\"Resolution\":\"Use a non-root USER\"}]}]}",
+  "items": [
+   {
+    "externalId": "CVE-2023-1234",
+    "title": "Prototype pollution",
+    "description": "Lodash prototype pollution",
+    "remediation": "Upgrade to 4.17.21",
+    "severity": "high",
+    "assetIdentifier": "app/package-lock.json",
+    "references": [
+     "https://avd.aquasec.com/nvd/cve-2023-1234"
+    ],
+    "fingerprint": "5aac9be6b8a35e52d32653b314595ff1320c43229307de7a80e9c24cc37aa727"
+   },
+   {
+    "externalId": "AVD-DS-0001",
+    "title": "Root user",
+    "description": "Dockerfile runs as root",
+    "remediation": "Use a non-root USER",
+    "severity": "medium",
+    "assetIdentifier": "app/package-lock.json",
+    "fingerprint": "3c9fa15bc1e736ccb24dbb80d6d3641e5c56e12178b440898412877306d244bd"
+   }
+  ]
+ },
+ {
+  "adapter": "grype",
+  "source": "{\"matches\":[{\"vulnerability\":{\"id\":\"CVE-2024-0001\",\"severity\":\"Critical\",\"description\":\"RCE in dependency\",\"urls\":[\"https://nvd.nist.gov/vuln/detail/CVE-2024-0001\"]},\"artifact\":{\"name\":\"openssl\",\"version\":\"1.0.2\"}}]}",
+  "items": [
+   {
+    "externalId": "CVE-2024-0001",
+    "title": "CVE-2024-0001",
+    "description": "RCE in dependency",
+    "severity": "critical",
+    "assetIdentifier": "openssl@1.0.2",
+    "references": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2024-0001"
+    ],
+    "fingerprint": "6ad0be93d52cdcf441577d83ca4b924fa484b101c5fe822e0d09cc315c130a27"
+   }
+  ]
+ },
+ {
+  "adapter": "nikto",
+  "source": "<niktoscan><scandetails targetip=\"10.0.0.5\" targethostname=\"nikto.test\"><item id=\"999990\"><description>Retrieved X-Powered-By header: PHP</description><uri>/</uri></item></scandetails></niktoscan>",
+  "items": [
+   {
+    "externalId": "999990",
+    "title": "Retrieved X-Powered-By header: PHP",
+    "description": "Retrieved X-Powered-By header: PHP",
+    "severity": "informational",
+    "assetIdentifier": "nikto.test",
+    "fingerprint": "8a6a444ecb129e73b35571e3a31cd1fb14524c5d013a06ebb7c17ec081a4412e"
+   }
+  ]
+ },
+ {
+  "adapter": "wpscan",
+  "source": "{\"target_url\":\"https://wp.test/\",\"interesting_findings\":[{\"type\":\"headers\",\"to_s\":\"Headers\",\"url\":\"https://wp.test/\",\"interesting_entries\":[\"X-Powered-By: PHP\"]}],\"vulnerabilities\":{\"CVE-2019-9787\":{\"title\":\"WordPress XSS\",\"fixed_in\":\"5.1.1\",\"references\":{\"cve\":[\"2019-9787\"]}}}}",
+  "items": [
+   {
+    "externalId": "headers",
+    "title": "Headers",
+    "description": "X-Powered-By: PHP",
+    "severity": "informational",
+    "assetIdentifier": "wp.test",
+    "fingerprint": "835b9a1adcc135219b7d91a60f43e1d4d0c343c264b2e7b5194e847c0ed5844b"
+   },
+   {
+    "externalId": "2019-9787",
+    "title": "WordPress XSS",
+    "description": "",
+    "remediation": "Fixed in 5.1.1",
+    "severity": "medium",
+    "assetIdentifier": "wp.test",
+    "references": [
+     "2019-9787"
+    ],
+    "fingerprint": "19ac1c40bee6396e505d3bcec04c13003fca9b95ccfc2a1738cba767d06a7018"
+   }
+  ]
+ },
+ {
+  "adapter": "testssl",
+  "source": "[{\"id\":\"heartbleed\",\"severity\":\"HIGH\",\"finding\":\"VULNERABLE\",\"ip\":\"10.0.0.9\",\"port\":\"443\"}]",
+  "items": [
+   {
+    "externalId": "heartbleed",
+    "title": "heartbleed",
+    "description": "VULNERABLE",
+    "severity": "high",
+    "assetIdentifier": "10.0.0.9",
+    "port": 443,
+    "fingerprint": "4dded4859d4f4fcf494de0568012adbc6a242a09b273a97f147cda5d4a1f2c85"
+   }
+  ]
+ },
+ {
+  "adapter": "prowler",
+  "source": "[{\"CheckTitle\":\"S3 Bucket Public Access\",\"CheckID\":\"s3_bucket_public_access\",\"FindingUniqueId\":\"prowler-1\",\"Severity\":\"high\",\"Status\":\"FAIL\",\"Description\":\"Bucket allows public ACL\",\"ResourceId\":\"arn:aws:s3:::public-bucket\",\"Remediation\":{\"Recommendation\":{\"Text\":\"Block public access\"}}}]",
+  "items": [
+   {
+    "externalId": "prowler-1",
+    "title": "S3 Bucket Public Access",
+    "description": "Bucket allows public ACL",
+    "remediation": "Block public access",
+    "severity": "high",
+    "assetIdentifier": "arn:aws:s3:::public-bucket",
+    "fingerprint": "52ed56284c3d2e95d6fc0a514f8395ef760ca066a7f9895ea7e52e4feecfb885"
+   }
+  ]
+ },
+ {
+  "adapter": "scoutsuite",
+  "source": "{\"services\":{\"ec2\":{\"findings\":{\"ec2-security-group-opens-all-ports\":{\"description\":\"Security group opens all ports to the internet\",\"level\":\"danger\"}}}}}",
+  "items": [
+   {
+    "externalId": "ec2-security-group-opens-all-ports",
+    "title": "Security group opens all ports to the internet",
+    "description": "Security group opens all ports to the internet",
+    "severity": "critical",
+    "assetIdentifier": "ec2",
+    "fingerprint": "ee616febe7d32769ba78059c68321408b2f4403c42885e5772affdbe053104e5"
+   }
+  ]
+ },
+ {
+  "adapter": "bloodhound",
+  "source": "{\"data\":[{\"name\":\"DOMAIN ADMINS@LAB.LOCAL\",\"type\":\"Group\"}]}",
+  "items": [
+   {
+    "externalId": "0",
+    "title": "DOMAIN ADMINS@LAB.LOCAL",
+    "description": "BloodHound Group asset",
+    "severity": "informational",
+    "assetIdentifier": "DOMAIN ADMINS@LAB.LOCAL",
+    "fingerprint": "bc00893455c7abb75330efb6caa3f62effe90e3f693035619f1d556292eb38b4"
+   }
+  ]
+ },
+ {
+  "adapter": "plextrac",
+  "source": "{\"findings\":[{\"id\":\"pt-1\",\"title\":\"PlexTrac finding\",\"severity\":\"high\",\"description\":\"Detail\",\"remediation\":\"Fix\"}]}",
+  "items": [
+   {
+    "externalId": "pt-1",
+    "title": "PlexTrac finding",
+    "description": "Detail",
+    "remediation": "Fix",
+    "severity": "high",
+    "protocol": "",
+    "fingerprint": "c7c1fdd13001a1de6a7e287736efd40c1ee453afdc1787d8f8884bbca7529c50"
+   }
+  ]
+ },
+ {
+  "adapter": "dradis",
+  "source": "{\"findings\":[{\"id\":\"dr-1\",\"title\":\"Dradis finding\",\"severity\":\"medium\",\"description\":\"Detail\",\"remediation\":\"Fix\"}]}",
+  "items": [
+   {
+    "externalId": "dr-1",
+    "title": "Dradis finding",
+    "description": "Detail",
+    "remediation": "Fix",
+    "severity": "medium",
+    "protocol": "",
+    "fingerprint": "e56009ab57fc785458fd6916cf0c6ee136ed3b3f608707c99c86b1583626fb44"
+   }
+  ]
+ },
+ {
+  "adapter": "ghostwriter",
+  "source": "{\"findings\":[{\"id\":\"gw-1\",\"title\":\"Ghostwriter finding\",\"severity\":\"low\",\"description\":\"Detail\",\"remediation\":\"Fix\"}]}",
+  "items": [
+   {
+    "externalId": "gw-1",
+    "title": "Ghostwriter finding",
+    "description": "Detail",
+    "remediation": "Fix",
+    "severity": "low",
+    "protocol": "",
+    "fingerprint": "1b1f42430cce4fe1e0351f6d72dfde1c5a7ffaab7e7d2efd5c85035e6f1c60fa"
+   }
+  ]
+ },
+ {
+  "adapter": "sysreptor",
+  "source": "{\"findings\":[{\"id\":\"sr-1\",\"title\":\"SysReptor finding\",\"severity\":\"critical\",\"description\":\"Detail\",\"remediation\":\"Fix\"}]}",
+  "items": [
+   {
+    "externalId": "sr-1",
+    "title": "SysReptor finding",
+    "description": "Detail",
+    "remediation": "Fix",
+    "severity": "critical",
+    "protocol": "",
+    "fingerprint": "af62932ac5d06b727b64740f1b27bf2c8a0631cfc897cc349a2847364c4bc0f5"
+   }
+  ]
+ },
+ {
+  "adapter": "csv",
+  "source": "id,title,severity,host,description,port,cvss,protocol\n\"a,1\",\"Quoted \"\"title\"\"\",HIGH,https://x.test:8443/p,\"multi\nline\",443,7.5,tcp\r\n,,,,\n2,Second,,host.test:22,,abc,-1,",
+  "items": [
+   {
+    "externalId": "a,1",
+    "title": "Quoted \"title\"",
+    "description": "multi\nline",
+    "severity": "high",
+    "assetIdentifier": "x.test",
+    "port": 443,
+    "protocol": "tcp",
+    "cvssScore": 7.5,
+    "fingerprint": "c80e8c7c17aeb567d8d509318d62736570552b029a641fae075b1307b5fd5c3d"
+   },
+   {
+    "externalId": "2",
+    "title": "Second",
+    "severity": "informational",
+    "assetIdentifier": "host.test",
+    "protocol": "",
+    "fingerprint": "cb0b80eb6c8a12320754b37f525334a84bbb3eb2cbcff29abfd1dd03149ba29c"
+   }
+  ]
+ },
+ {
+  "adapter": "csv",
+  "source": "name,risk\nOnly name,3",
+  "items": [
+   {
+    "title": "Only name",
+    "severity": "high",
+    "fingerprint": "a6cf4ff06b794db124cdb0c10aec94cb61de81f02d86fd7025719708a9280828"
+   }
+  ]
+ },
+ {
+  "adapter": "csv",
+  "source": "Title\n\nX\n",
+  "items": [
+   {
+    "title": "X",
+    "severity": "informational",
+    "fingerprint": "3261f80e6b293b19d53419c75a3e30f0db7fd4a705886a2fad3aca0eb3fdbaca"
+   }
+  ]
+ },
+ {
+  "adapter": "json",
+  "source": "[{\"name\":\"Arr\",\"severity\":4,\"port\":8080.0,\"cvss\":\"9.8\",\"references\":[\"a\",1,null,\"\",\" b \"],\"asset\":\"[::1]:80\"}]",
+  "items": [
+   {
+    "externalId": "",
+    "title": "Arr",
+    "description": "",
+    "remediation": "",
+    "severity": "critical",
+    "assetIdentifier": "::1",
+    "port": 8080,
+    "protocol": "",
+    "cvssScore": 9.8,
+    "references": [
+     "a",
+     "1",
+     "b"
+    ],
+    "fingerprint": "b7410e84d2b040980f588350ae21d9430b11f5d3a78bab2c1f80e09f50cc7d6d"
+   }
+  ]
+ },
+ {
+  "adapter": "json",
+  "source": "{\"vulnerabilities\":[{\"alert\":\"V\",\"riskcode\":2,\"id\":12,\"host\":\"2001:DB8::1\"}]}",
+  "items": [
+   {
+    "externalId": "12",
+    "title": "V",
+    "description": "",
+    "remediation": "",
+    "severity": "medium",
+    "assetIdentifier": "2001:DB8::1",
+    "protocol": "",
+    "fingerprint": "bd2135bbdd76faa87f9abeed3a97793ba93a542b6d9a5a9140728c293082f1ed"
+   }
+  ]
+ },
+ {
+  "adapter": "json",
+  "source": "{\"alerts\":[{\"title\":\"  spaced  \",\"pluginId\":0,\"url\":\"ftp://Files.Example.COM/x\",\"port\":\"1e3\",\"cvssScore\":true}]}",
+  "items": [
+   {
+    "externalId": "0",
+    "title": "spaced",
+    "description": "",
+    "remediation": "",
+    "severity": "informational",
+    "assetIdentifier": "files.example.com",
+    "port": 1000,
+    "protocol": "",
+    "cvssScore": 1,
+    "fingerprint": "32f51df711c866f472df764c7153d9a24d5968006bd7b6739f7ff2596bc1cf6f"
+   }
+  ]
+ },
+ {
+  "adapter": "json",
+  "source": "[[\"not\",\"object\"]]",
+  "error": "JSON record 1 has no title"
+ },
+ {
+  "adapter": "json",
+  "source": "{\"findings\":[{\"title\":\"Big\",\"port\":1e21,\"cvss\":0.000001}]}",
+  "items": [
+   {
+    "externalId": "",
+    "title": "Big",
+    "description": "",
+    "remediation": "",
+    "severity": "informational",
+    "port": 1e+21,
+    "protocol": "",
+    "cvssScore": 0.000001,
+    "fingerprint": "55bd9cd42765c08f65f96777c3d9891bb146cb7823dbd34d153f0d42ecbc310c"
+   }
+  ]
+ },
+ {
+  "adapter": "json",
+  "source": "{\"findings\":[{\"title\":\"Unicode é ☃ 𝄞\",\"severity\":\"MODERATE\",\"host\":\"bücher.example\"}]}",
+  "items": [
+   {
+    "externalId": "",
+    "title": "Unicode é ☃ 𝄞",
+    "description": "",
+    "remediation": "",
+    "severity": "medium",
+    "assetIdentifier": "bücher.example",
+    "protocol": "",
+    "fingerprint": "375a2bafb361316468c1040402ba62de1caa1530e534077114d33254c14c845b"
+   }
+  ]
+ },
+ {
+  "adapter": "nuclei",
+  "source": "[{\"template-id\":\"x\",\"info\":{\"name\":\"N1\",\"reference\":\"https://r\"},\"ip\":\"10.1.1.1\",\"port\":443}]",
+  "items": [
+   {
+    "externalId": "x",
+    "title": "N1",
+    "description": "",
+    "remediation": "",
+    "severity": "informational",
+    "assetIdentifier": "10.1.1.1",
+    "port": 443,
+    "protocol": "",
+    "references": [
+     "https://r"
+    ],
+    "fingerprint": "46fcaaed651ac2b020c34b272ec7b46badfa940181c8a251ae95b828978b59c9"
+   }
+  ]
+ },
+ {
+  "adapter": "nuclei",
+  "source": "{\"results\":[{\"template_id\":\"y\",\"name\":\"N2\",\"matched-at\":\"http://m.test:81/a\",\"info\":{\"cvss-score\":\"5.3\"}}]}",
+  "items": [
+   {
+    "externalId": "y",
+    "title": "N2",
+    "description": "",
+    "remediation": "",
+    "severity": "informational",
+    "assetIdentifier": "m.test",
+    "protocol": "",
+    "cvssScore": 5.3,
+    "fingerprint": "8c67201ac81bfc43af4f1df789d681905896d41d7ae2998bbe16bfeed1b4e890"
+   }
+  ]
+ },
+ {
+  "adapter": "nuclei",
+  "source": "{\"name\":\"single\",\"references\":[\"r1\"],\"extracted-results\":[\"a\",\"b\"]}",
+  "items": [
+   {
+    "externalId": "0",
+    "title": "single",
+    "description": "a,b",
+    "remediation": "",
+    "severity": "informational",
+    "protocol": "",
+    "references": [
+     "r1"
+    ],
+    "fingerprint": "d5e9913c4a684db00b326b688176f54f4f0054f072bef443d616e927bbab9034"
+   }
+  ]
+ },
+ {
+  "adapter": "sarif",
+  "source": "{\"runs\":[{\"results\":[{\"guid\":\"g1\",\"message\":{\"text\":\"msg only\"},\"logicalLocations\":[{\"fullyQualifiedName\":\"A.B\"}]},{\"level\":\"warning\"}]}]}",
+  "items": [
+   {
+    "externalId": "g1",
+    "title": "msg only",
+    "description": "msg only",
+    "severity": "informational",
+    "assetIdentifier": "A.B",
+    "fingerprint": "2fe48803f3073ee92379fc472829badd71674d80f6ad52049cc7b96bb775a757"
+   },
+   {
+    "externalId": "1",
+    "title": "SARIF result 2",
+    "description": "",
+    "severity": "medium",
+    "fingerprint": "0102c85fcb83b38aa80c5c005c08d3b5c3d6777d94b9c2d6ca0fe106c11208e0"
+   }
+  ]
+ },
+ {
+  "adapter": "trivy",
+  "source": "{\"Results\":[{\"TargetName\":\"img\",\"Vulnerabilities\":[{\"PkgID\":\"p@1\",\"PkgName\":\"p\"}]},{\"Vulnerabilities\":[{\"VulnerabilityID\":\"CVE-1\",\"PkgName\":\"lib\"}],\"Misconfigurations\":[{\"Message\":\"m\"}]}]}",
+  "items": [
+   {
+    "externalId": "p@1",
+    "title": "Trivy vulnerability",
+    "description": "",
+    "severity": "informational",
+    "assetIdentifier": "img",
+    "fingerprint": "982d07660453ed375e63726ae03e8ab0ed9ddbedfecc87a7d4758f8a7fb647ca"
+   },
+   {
+    "externalId": "CVE-1",
+    "title": "CVE-1",
+    "description": "",
+    "severity": "informational",
+    "assetIdentifier": "lib",
+    "fingerprint": "6e1f91ae8ad99011d44b744d3028731e9b4a5096da80c5877af951be06cb56dd"
+   },
+   {
+    "externalId": "Trivy misconfiguration",
+    "title": "Trivy misconfiguration",
+    "description": "m",
+    "remediation": "",
+    "severity": "informational",
+    "fingerprint": "aae2f912d5e7bf58b9df85293ee3365ae306ce5e0d6dfffcee7da226e63f7bb6"
+   }
+  ]
+ },
+ {
+  "adapter": "grype",
+  "source": "{\"matches\":[{\"vulnerability\":{\"dataSource\":\"ds\",\"cvss\":[{\"metrics\":{\"baseScore\":7.1}}]},\"artifact\":{\"version\":\"2\"}},{\"artifact\":{}}]}",
+  "items": [
+   {
+    "externalId": "0",
+    "title": "ds",
+    "description": "",
+    "severity": "informational",
+    "assetIdentifier": "2",
+    "cvssScore": 7.1,
+    "fingerprint": "e8f759d6a65571fcddec491bf9403c507bd606265acb6a9bc2ca180d6e407714"
+   },
+   {
+    "externalId": "1",
+    "title": "Grype match 2",
+    "description": "",
+    "severity": "informational",
+    "fingerprint": "e14f08d0b0b43c8469ab9c873698eb66713e3038ca99f76df51adf4fd205b7bd"
+   }
+  ]
+ },
+ {
+  "adapter": "nikto",
+  "source": "<niktoscan><scandetails sitename=\"https://site.test/\"><item><id>5</id><namelink>Link only</namelink><uri>/x</uri></item><item id=\"6\"><description>DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD</description></item></scandetails></niktoscan>",
+  "items": [
+   {
+    "externalId": "5",
+    "title": "Link only",
+    "description": "Link only",
+    "severity": "informational",
+    "assetIdentifier": "site.test",
+    "fingerprint": "fb2177c53e8574302efeed3e32e1a4d982c88681796c2af45adbcc58fcaf1c9a"
+   },
+   {
+    "externalId": "6",
+    "title": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+    "description": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+    "severity": "informational",
+    "assetIdentifier": "site.test",
+    "fingerprint": "484a4658c151007a291a4532db3a4cbb3a6532aa656e60cae8e058511e69135e"
+   }
+  ]
+ },
+ {
+  "adapter": "nmap",
+  "source": "<nmaprun><host><hostname>h.test</hostname><ports><port protocol=\"udp\" portid=\"53\"><state state=\"open\"/></port><port protocol=\"tcp\" portid=\"80\"><state state=\"closed\"/></port></ports></host></nmaprun>",
+  "items": [
+   {
+    "externalId": "h.test:53/udp",
+    "title": "Open unknown service service on 53/udp",
+    "description": "Nmap reported unknown service reachable on h.test.",
+    "severity": "informational",
+    "assetIdentifier": "h.test",
+    "port": 53,
+    "protocol": "udp",
+    "fingerprint": "5f1e6821fa66763c77c83af93ab2d0544fd55e022982cbc0e0565e81a313d26b"
+   }
+  ]
+ },
+ {
+  "adapter": "nessus",
+  "source": "<NessusClientData_v2><ReportHost name=\"n.test\"><ReportItem port=\"0\" protocol=\"tcp\" pluginID=\"5\" pluginName=\"\"><risk_factor>Medium</risk_factor><cvss_base_score>5.0</cvss_base_score><see_also>https://a &amp; b</see_also><see_also><![CDATA[x]]></see_also></ReportItem></ReportHost></NessusClientData_v2>",
+  "items": [
+   {
+    "externalId": "5",
+    "title": "Nessus finding",
+    "description": "",
+    "remediation": "",
+    "severity": "medium",
+    "assetIdentifier": "n.test",
+    "port": 0,
+    "protocol": "tcp",
+    "cvssScore": 5,
+    "references": [
+     "https://a & b"
+    ],
+    "fingerprint": "fbb20250357da7584b122d491fb7fe357fc47c17d92b315812c1028d036d5028"
+   }
+  ]
+ },
+ {
+  "adapter": "zap",
+  "source": "<OWASPZAPReport><site><alertitem><pluginid>10</pluginid><alert>Xml alert</alert><riskdesc>High (Medium)</riskdesc><uri>https://z.test/q?a=1</uri><desc>&lt;p&gt;d&lt;/p&gt;</desc></alertitem></site></OWASPZAPReport>",
+  "items": [
+   {
+    "externalId": "10",
+    "title": "Xml alert",
+    "description": "<p>d</p>",
+    "remediation": "",
+    "severity": "high",
+    "assetIdentifier": "z.test",
+    "cvssScore": 0,
+    "fingerprint": "4c6f7a15c08e63fdb32548754dcbc37f3cace74d11ba88e8bfd2759657274e10"
+   }
+  ]
+ },
+ {
+  "adapter": "zap",
+  "source": "{\"site\":[{\"@host\":\"h.zap\",\"alerts\":[{\"name\":\"by name\",\"riskdesc\":\"Low (Low)\"}]}]}",
+  "items": [
+   {
+    "externalId": "",
+    "title": "by name",
+    "description": "",
+    "remediation": "",
+    "severity": "low",
+    "assetIdentifier": "h.zap",
+    "protocol": "",
+    "fingerprint": "96a3404c4611784ceaffef344bf89753ae739f5716a1b255130a691e9025aa05"
+   }
+  ]
+ },
+ {
+  "adapter": "wpscan",
+  "source": "{\"target\":\"wp2.test\",\"version\":{\"vulnerabilities\":[{\"to_s\":\"Core vuln\",\"references\":{\"url\":[\"https://u\"],\"wpvulndb\":\"123\"}}]},\"plugins\":{\"akismet\":{\"vulnerabilities\":[{\"id\":\"7\",\"severity\":\"high\"}]}},\"themes\":{\"t\":{\"vulnerabilities\":{}}}}",
+  "items": [
+   {
+    "externalId": "https://u",
+    "title": "Core vuln",
+    "description": "Core vuln",
+    "severity": "medium",
+    "assetIdentifier": "wp2.test",
+    "references": [
+     "https://u",
+     "123"
+    ],
+    "fingerprint": "53fb20393ce971acb3491f10c7514b9878ad34dc933b2c707efc59b8352fb934"
+   },
+   {
+    "externalId": "7",
+    "title": "akismet vulnerability 1",
+    "description": "",
+    "severity": "high",
+    "assetIdentifier": "wp2.test",
+    "fingerprint": "f0a9eeacd39dc8fa9c2678f0d33a365fa66ac1dcdfeed0a31157d542915486f6"
+   }
+  ]
+ },
+ {
+  "adapter": "testssl",
+  "source": "{\"findings\":[{\"id\":\"\",\"finding\":\"only finding\",\"host\":\"t.test\"},{\"severity\":\"LOW\"},{\"id\":\"x\",\"fqdn\":\"f.test/\",\"port\":\"8443\"}]}",
+  "items": [
+   {
+    "externalId": "0",
+    "title": "only finding",
+    "description": "only finding",
+    "severity": "informational",
+    "assetIdentifier": "t.test",
+    "fingerprint": "9a81940d4f9b9e12dd8cdb01965da51a0cdea4838d1164f149f5e59dd559cd9a"
+   },
+   {
+    "externalId": "x",
+    "title": "x",
+    "severity": "informational",
+    "assetIdentifier": "f.test",
+    "port": 8443,
+    "fingerprint": "07a5dafdf51b61808eda80b99c80c9ad358b03c948fce471f2985331813b02a0"
+   }
+  ]
+ },
+ {
+  "adapter": "prowler",
+  "source": "{\"findings\":[{\"status\":\"pass\",\"CheckTitle\":\"skip\"},{\"check_title\":\"lower\",\"severity\":\"critical\",\"Remediation\":\"plain text\",\"AccountId\":\"123\"},{\"Status\":\"FAIL\",\"FindingUniqueId\":\"u\",\"Remediation\":{\"Code\":\"x\"}}]}",
+  "items": [
+   {
+    "externalId": "1",
+    "title": "lower",
+    "description": "",
+    "remediation": "plain text",
+    "severity": "critical",
+    "assetIdentifier": "123",
+    "fingerprint": "6584f28f7c64e5761d1ce37a7538a7594adb9664d42be9ce7ad317cb93cc988b"
+   },
+   {
+    "externalId": "u",
+    "title": "u",
+    "description": "",
+    "remediation": "[object Object]",
+    "severity": "informational",
+    "assetIdentifier": "",
+    "fingerprint": "af8b24b81580921cd98b654bbe9c511081702368f3a18d687f059304db7abb70"
+   }
+  ]
+ },
+ {
+  "adapter": "scoutsuite",
+  "source": "{\"services\":{\"iam\":{\"findings\":{\"f1\":{\"level\":\"warningish\"},\"f2\":{\"description\":\"d2\",\"level\":\"high\"},\"f3\":{}}},\"s3\":{}}}",
+  "items": [
+   {
+    "externalId": "f1",
+    "title": "f1",
+    "severity": "low",
+    "assetIdentifier": "iam",
+    "fingerprint": "ff009d53bb5b738f21b1a22184e292df7e8a53e9d4fac170c74f586e6d330790"
+   },
+   {
+    "externalId": "f2",
+    "title": "d2",
+    "description": "d2",
+    "severity": "high",
+    "assetIdentifier": "iam",
+    "fingerprint": "b034671d1164c9e5df7582f5d986af10bc34f30b7aecdd2aa3d86c8af7e43b1c"
+   }
+  ]
+ },
+ {
+  "adapter": "bloodhound",
+  "source": "{\"data\":[{\"ObjectIdentifier\":\"S-1-5\",\"kind\":\"User\"},{\"label\":\"L\"},{\"id\":\"no name\"}]}",
+  "items": [
+   {
+    "externalId": "S-1-5",
+    "title": "S-1-5",
+    "description": "BloodHound User asset",
+    "severity": "informational",
+    "assetIdentifier": "S-1-5",
+    "fingerprint": "7ac09e7f769aacfe08cc0a9501b819a5c6bb3f5a74a1e5f55533cbffc22ada4f"
+   },
+   {
+    "externalId": "1",
+    "title": "L",
+    "description": "BloodHound asset",
+    "severity": "informational",
+    "assetIdentifier": "L",
+    "fingerprint": "bae31fcc5992252e17429ad75791c1b5417e46d3f380dff1f68b1fb429dece8a"
+   }
+  ]
+ },
+ {
+  "adapter": "dradis",
+  "source": "[{\"name\":\"D1\",\"risk\":\"2\",\"affected_asset\":\"da.test:443\",\"recommendation\":\"r\",\"cvss\":\"x\"}]",
+  "items": [
+   {
+    "externalId": "0",
+    "title": "D1",
+    "description": "",
+    "remediation": "r",
+    "severity": "medium",
+    "assetIdentifier": "da.test",
+    "protocol": "",
+    "fingerprint": "63a56a28dbd84f08b6af05e4bde919a5abc566341bab110353d66fc1d312dd74"
+   }
+  ]
+ },
+ {
+  "adapter": "sysreptor",
+  "source": "{\"findings\":[{\"title\":\"S\",\"externalId\":\"e\"}]}",
+  "items": [
+   {
+    "externalId": "e",
+    "title": "S",
+    "description": "",
+    "remediation": "",
+    "severity": "informational",
+    "protocol": "",
+    "fingerprint": "cad6746ee6e5cf0c04fb86c00e4777e4cef312d1b399ca7aadb96a88b934d54d"
+   }
+  ]
+ },
+ {
+  "adapter": "json",
+  "source": "null",
+  "error": "JSON must contain an array of findings, vulnerabilities, or alerts"
+ },
+ {
+  "adapter": "trivy",
+  "source": "null",
+  "error": "Cannot read properties of null (reading 'Results')"
+ },
+ {
+  "adapter": "sarif",
+  "source": "{\"runs\":[{\"results\":null}]}",
+  "error": "No supported sarif records were found"
+ },
+ {
+  "adapter": "json",
+  "source": "{\"findings\":{}}",
+  "error": "JSON must contain an array of findings, vulnerabilities, or alerts"
+ },
+ {
+  "adapter": "nuclei",
+  "source": "\n\n",
+  "error": "Import source is empty"
+ }
+]

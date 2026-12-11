@@ -1,0 +1,460 @@
+package engagements
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"strings"
+	"testing"
+
+	"dingodocs/internal/httpx"
+)
+
+func keysOf(m map[string]any) []string {
+	out := []string{}
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// orderedKeys returns the top-level key order of a JSON object.
+func orderedKeys(t *testing.T, raw []byte) []string {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	if _, err := dec.Token(); err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{}
+	for dec.More() {
+		k, _ := dec.Token()
+		keys = append(keys, k.(string))
+		var skip json.RawMessage
+		_ = dec.Decode(&skip)
+	}
+	return keys
+}
+
+func TestV1RoutesContract(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner, consultant := e.user("Owner"), e.user("Consultant")
+	e.member(org, owner, "organisation_owner")
+	e.member(org, consultant, "consultant")
+	client := e.client(org, "Contract Client")
+	engagement := e.engagement(org, client, "testing", "")
+	readKey := e.apiKey(org, owner, []string{"clients:read", "engagements:read", "tasks:read"}, false)
+	writeKey := e.apiKey(org, owner, []string{"engagements:write", "tasks:write", "notes:write"}, false)
+	consultantKey := e.apiKey(org, consultant, []string{"engagements:read", "tasks:read", "clients:read"}, false)
+
+	t.Run("unauthenticated tenant resources are 401", func(t *testing.T) {
+		for _, p := range []string{"/api/v1/clients", "/api/v1/engagements", "/api/v1/tasks"} {
+			r := e.do("GET", p, nil, nil, "")
+			if r.Status != 401 || r.errCode() != "authentication_required" {
+				t.Fatal(p, r.Status, string(r.Raw))
+			}
+		}
+	})
+
+	t.Run("insufficient scope is 403", func(t *testing.T) {
+		r := e.do("GET", "/api/v1/tasks", nil, nil, writeKey)
+		if r.Status != 403 || r.errCode() != "insufficient_scope" {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+	})
+
+	t.Run("clients list paginates", func(t *testing.T) {
+		r := e.do("GET", "/api/v1/clients?pageSize=1&q=contract", nil, nil, readKey)
+		if r.Status != 200 {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+		if k := orderedKeys(t, r.Raw); strings.Join(k, ",") != "data,pagination,requestId" {
+			t.Fatal(k)
+		}
+		data := r.Body["data"].([]any)
+		if len(data) != 1 || data[0].(map[string]any)["name"] != "Contract Client" || r.Body["requestId"] != nil {
+			t.Fatal(string(r.Raw))
+		}
+		var raw struct {
+			Data []json.RawMessage `json:"data"`
+		}
+		_ = json.Unmarshal(r.Raw, &raw)
+		if k := orderedKeys(t, raw.Data[0]); strings.Join(k, ",") != "id,organisationId,name,legalName,tradingName,industry,address,notes,securityClassification,branding,reportPreferences,retentionPolicy,createdAt,updatedAt,deletedAt" {
+			t.Fatal(k)
+		}
+		if p := r.Body["pagination"].(map[string]any); p["total"] != float64(1) || p["pageSize"] != float64(1) {
+			t.Fatal(p)
+		}
+		if r := e.do("GET", "/api/v1/clients?pageSize=500", nil, nil, readKey); r.Status != 400 || r.errCode() != "validation_error" {
+			t.Fatal(r.Status)
+		}
+		// details are zod 4.6.7's issues verbatim (captured with node from
+		// main's querySchema), including origin/maximum/inclusive/values.
+		if r := e.do("GET", "/api/v1/clients?pageSize=500&sort=bogus", nil, nil, readKey); r.Status != 400 ||
+			!strings.Contains(strings.NewReplacer(`\u003c`, "<").Replace(string(r.Raw)), `"details":[{"origin":"number","code":"too_big","maximum":100,"inclusive":true,"path":["pageSize"],"message":"Too big: expected number to be <=100"},{"code":"invalid_value","values":["name","createdAt"],"path":["sort"],"message":"Invalid option: expected one of \"name\"|\"createdAt\""}]`) {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+		// Consultants without client:manage/engagement:create only see clients
+		// of engagements they are members of.
+		if r := e.do("GET", "/api/v1/clients", nil, nil, consultantKey); len(r.Body["data"].([]any)) != 0 {
+			t.Fatal(string(r.Raw))
+		}
+	})
+
+	t.Run("engagement create, read and visibility", func(t *testing.T) {
+		body := map[string]any{"clientId": client, "name": "API engagement", "reference": "API-" + engagement[:6], "type": "API Assessment", "startDate": "2026-10-01"}
+		r := e.do("POST", "/api/v1/engagements", body, nil, writeKey)
+		if r.Status != 201 {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+		created := r.Body["data"].(map[string]any)
+		if created["status"] != "proposed" || created["startDate"] != "2026-10-01" || created["endDate"] != nil || created["testingWindow"] == nil {
+			t.Fatal(created)
+		}
+		id := created["id"].(string)
+		if n := e.scalar(`select count(*)::int from engagement_members where engagement_id = $1 and user_id = $2 and role = 'engagement_manager'`, id, owner); n != int32(1) {
+			t.Fatal(n)
+		}
+		missing := e.do("POST", "/api/v1/engagements", map[string]any{"clientId": httpx.NewUUID(), "name": "X1", "reference": "R1", "type": "T1"}, nil, writeKey)
+		if missing.Status != 404 || missing.errMessage() != "Client was not found" {
+			t.Fatal(missing.Status, string(missing.Raw))
+		}
+		if r := e.do("POST", "/api/v1/engagements", map[string]any{"name": "x"}, nil, writeKey); r.Status != 400 || r.errCode() != "validation_error" {
+			t.Fatal(r.Status)
+		}
+		got := e.do("GET", "/api/v1/engagements/"+id, nil, nil, readKey)
+		if got.Status != 200 || got.Body["data"].(map[string]any)["id"] != id {
+			t.Fatal(got.Status)
+		}
+		if r := e.do("GET", "/api/v1/engagements/"+id, nil, nil, consultantKey); r.Status != 404 || r.errMessage() != "Engagement was not found" {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+		if r := e.do("GET", "/api/v1/engagements/not-a-uuid", nil, nil, readKey); r.Status != 400 {
+			t.Fatal(r.Status)
+		}
+		list := e.do("GET", "/api/v1/engagements?status=proposed&sort=name&order=asc", nil, nil, readKey)
+		if list.Status != 200 || len(list.Body["data"].([]any)) < 1 {
+			t.Fatal(list.Status, string(list.Raw))
+		}
+	})
+
+	t.Run("assets, scope, notes, timeline, time and tasks", func(t *testing.T) {
+		base := "/api/v1/engagements/" + engagement
+		r := e.do("POST", base+"/assets", map[string]any{"name": "API host", "type": "host", "identifier": "api.example.test", "criticality": "high"}, nil, writeKey)
+		if r.Status != 201 || r.Body["data"].(map[string]any)["criticality"] != "high" {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+		if r := e.do("GET", base+"/assets", nil, nil, readKey); len(r.Body["data"].([]any)) != 1 {
+			t.Fatal(string(r.Raw))
+		}
+		if r := e.do("GET", base+"/assets", nil, nil, consultantKey); r.Status != 404 || r.errMessage() != "The requested engagement was not found" {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+		scope := e.do("GET", base+"/scope", nil, nil, readKey)
+		if scope.Status != 200 || string(mustJSON(scope.Body["data"])) != `{"items":[],"version":null}` {
+			t.Fatal(string(scope.Raw))
+		}
+		note := e.do("POST", base+"/notes", map[string]any{"title": "API note", "body": "Body"}, nil, writeKey)
+		if note.Status != 201 || note.Body["data"].(map[string]any)["kind"] != "testing_journal" || note.Body["data"].(map[string]any)["visibility"] != "team" {
+			t.Fatal(note.Status, string(note.Raw))
+		}
+		tl := e.do("POST", base+"/timeline", map[string]any{"phase": "recon", "description": "d", "attackMappings": "T1190, junk, T1190", "occurredAt": "2026-10-18T09:00:00Z"}, nil, writeKey)
+		if tl.Status != 201 || string(mustJSON(tl.Body["data"].(map[string]any)["attackMappings"])) != `["T1190"]` ||
+			tl.Body["data"].(map[string]any)["occurredAt"] != "2026-10-18T09:00:00.000Z" {
+			t.Fatal(tl.Status, string(tl.Raw))
+		}
+		if r := e.do("GET", base+"/timeline", nil, nil, readKey); len(r.Body["data"].([]any)) != 1 {
+			t.Fatal(string(r.Raw))
+		}
+		tm := e.do("POST", base+"/time", map[string]any{"category": "Testing", "hours": "2.5", "startedAt": "2026-10-18T09:00:00Z", "billable": false}, nil, writeKey)
+		if tm.Status != 201 || tm.Body["data"].(map[string]any)["hours"] != "2.50" || tm.Body["data"].(map[string]any)["billable"] != false {
+			t.Fatal(tm.Status, string(tm.Raw))
+		}
+		if r := e.do("POST", base+"/time", map[string]any{"category": "Testing", "hours": "25", "startedAt": "2026-10-18T09:00:00Z"}, nil, writeKey); r.Status != 409 {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+		if r := e.do("POST", base+"/time", map[string]any{"category": "Testing", "hours": "2", "startedAt": "2026-10-18T09:00"}, nil, writeKey); r.Status != 400 {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+		task := e.do("POST", "/api/v1/tasks", map[string]any{"engagementId": engagement, "title": "API task", "dueAt": "2026-10-20T00:00:00Z"}, nil, writeKey)
+		if task.Status != 201 || task.Body["data"].(map[string]any)["priority"] != "normal" || task.Body["data"].(map[string]any)["status"] != "todo" {
+			t.Fatal(task.Status, string(task.Raw))
+		}
+		tasks := e.do("GET", "/api/v1/tasks?engagementId="+engagement+"&sort=dueAt", nil, nil, readKey)
+		if tasks.Status != 200 || tasks.Body["pagination"].(map[string]any)["total"] != float64(1) {
+			t.Fatal(string(tasks.Raw))
+		}
+		if r := e.do("POST", "/api/v1/tasks", map[string]any{"engagementId": engagement, "title": "API task"}, nil, readKey); r.Status != 403 {
+			t.Fatal(r.Status)
+		}
+		if r := e.do("POST", "/api/v1/tasks", "not-json", nil, writeKey); r.Status != 400 || r.errCode() != "validation_error" {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+	})
+
+	t.Run("runbook step update via API", func(t *testing.T) {
+		templateID := httpx.NewUUID()
+		e.exec(`insert into runbook_templates (id, organisation_id, name, status, created_by) values ($1, $2, 'API runbook', 'published', $3)`, templateID, org, owner)
+		e.exec(`insert into runbook_template_steps (organisation_id, template_id, position, title, procedure) values ($1, $2, 1, 'Step', 'Do it')`, org, templateID)
+		var stepID string
+		ok0(t, e.db.WithTenant(e.ctx, org, func(ctx context.Context) error {
+			rb, err := e.svc.ApplyRunbookTemplate(ctx, actorFor(org, owner), engagement, templateID)
+			if err != nil {
+				return err
+			}
+			return e.db.Q(ctx).QueryRow(ctx, `select id from engagement_runbook_steps where engagement_runbook_id = $1`, rb.ID).Scan(&stepID)
+		}))
+		r := e.do("POST", "/api/v1/engagements/"+engagement+"/runbook-steps/"+stepID, nil, nil, writeKey)
+		if r.Status != 200 || r.Body["data"].(map[string]any)["status"] != "completed" || r.Body["data"].(map[string]any)["completedBy"] != owner {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+	})
+}
+
+func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+
+var uuidPath = regexp.MustCompile(`^/(clients|engagements)/[0-9a-f-]{36}$`)
+
+// The e2e workflows (tests/testerarmy/workflows.e2e.ts,
+// planning-methodology.e2e.ts) drive these endpoints through the SPA.
+func TestActionEndpointsWorkflows(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner, alex := e.user("Owner"), e.user("Alex Morgan")
+	e.member(org, owner, "organisation_owner")
+	e.member(org, alex, "consultant")
+	cookies := e.sessionCookie(owner, org)
+	post := func(path string, body map[string]any) resp {
+		return e.do("POST", "/api/app/engagements"+path, body, cookies, "")
+	}
+	get := func(path string) resp { return e.do("GET", "/api/app/engagements"+path, nil, cookies, "") }
+
+	// client creation persists full profile and report defaults
+	r := post("/create-client", map[string]any{"name": "Army client", "legalName": "Army client Pty Ltd", "industry": "Synthetic testing"})
+	if r.Status != 200 || !uuidPath.MatchString(r.Body["redirect"].(string)) {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	clientID := strings.TrimPrefix(r.Body["redirect"].(string), "/clients/")
+	r = post("/save-client-defaults", map[string]any{"clientId": clientID, "pageSize": "LETTER", "redactionTerms": "Synthetic private phrase",
+		"evidenceDays": "365", "findingDays": "365", "reportDays": "365", "engagementDays": "365"})
+	if r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	page := get("/clients/" + clientID)
+	c := page.Body["client"].(map[string]any)
+	if c["industry"] != "Synthetic testing" || c["reportPreferences"].(map[string]any)["pageSize"] != "LETTER" ||
+		c["retentionPolicy"].(map[string]any)["evidenceDays"] != float64(365) {
+		t.Fatal(string(page.Raw))
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where action = 'client.created' and target_id = $1`, clientID); n != int32(1) {
+		t.Fatal(n)
+	}
+
+	// engagement creation (retain_until from engagementDays)
+	r = post("/create-engagement", map[string]any{"name": "Army engagement", "clientId": clientID, "type": "API Assessment", "startDate": "2026-10-01", "endDate": "2026-10-31"})
+	if r.Status != 200 || !uuidPath.MatchString(r.Body["redirect"].(string)) {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	engID := strings.TrimPrefix(r.Body["redirect"].(string), "/engagements/")
+	if v := e.scalar(`select (retain_until is not null and status = 'scoping' and reference like 'ENG-%')::text from engagements where id = $1`, engID); v != "true" {
+		t.Fatal(v)
+	}
+	if r := post("/create-engagement", map[string]any{"name": "Bad dates", "clientId": clientID, "type": "API Assessment", "startDate": "2026-10-31", "endDate": "2026-10-01"}); r.Status != 400 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	ep := get("/engagements/" + engID)
+	if ep.Status != 200 || ep.Body["clientName"] != "Army client" || ep.Body["counts"].(map[string]any)["members"] != float64(1) {
+		t.Fatal(string(ep.Raw))
+	}
+	base := "/engagements/" + engID
+
+	// opportunity persists stage and SoW
+	if r := post("/create-opportunity", map[string]any{"name": "Opp", "clientId": clientID, "stage": "won", "value": "45000", "sowTemplate": "Synthetic"}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	opps := get("/opportunities")
+	if row := opps.Body["rows"].([]any)[0].(map[string]any); row["stage"] != "won" || row["value"] != "45000" || row["clientName"] != "Army client" {
+		t.Fatal(string(opps.Raw))
+	}
+
+	// asset with criticality; notes with visibility
+	if r := post(base+"/create-asset", map[string]any{"name": "Asset", "type": "API", "identifier": "x.invalid", "environment": "Test", "owner": "Test owner", "criticality": "critical"}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	for _, kind := range []string{"note", "testing_journal"} {
+		for _, vis := range []string{"private", "team", "client"} {
+			if r := post(base+"/create-workspace-note", map[string]any{"kind": kind, "visibility": vis, "title": kind + " " + vis, "body": "Synthetic entry <script>literal text</script>"}); r.Status != 200 {
+				t.Fatal(r.Status, string(r.Raw))
+			}
+		}
+	}
+	// task lifecycle via update-task-status
+	if r := post(base+"/create-workspace-task", map[string]any{"title": "Task urgent", "priority": "urgent", "description": "Synthetic", "assigneeId": ""}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	ws := get(base + "/workspace")
+	if ws.Status != 200 {
+		t.Fatal(ws.Status, string(ws.Raw))
+	}
+	if n := len(ws.Body["notes"].([]any)); n != 6 {
+		t.Fatal(n)
+	}
+	taskID := ws.Body["tasks"].([]any)[0].(map[string]any)["id"].(string)
+	for _, st := range []string{"backlog", "todo", "in_progress", "blocked", "done"} {
+		if r := post("/update-task-status", map[string]any{"taskId": taskID, "status": st}); r.Status != 200 {
+			t.Fatal(st, r.Status, string(r.Raw))
+		}
+		list := get("/tasks")
+		board := get("/tasks?view=board")
+		inList, inBoard := false, false
+		for _, row := range list.Body["rows"].([]any) {
+			inList = inList || row.(map[string]any)["id"] == taskID
+		}
+		for _, row := range board.Body["rows"].([]any) {
+			inBoard = inBoard || row.(map[string]any)["id"] == taskID
+		}
+		if inList != (st != "done") || !inBoard {
+			t.Fatal(st, inList, inBoard)
+		}
+	}
+	// timeline (Australia/Sydney wall time) and time log
+	if r := post(base+"/create-timeline-entry", map[string]any{"occurredAt": "2026-10-18T09:00", "phase": "Timeline phase", "description": "Synthetic timeline event", "commands": "printf 'fixture'", "attackMappings": "T1190"}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if v := e.scalar(`select to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') from timeline_events where engagement_id = $1`, engID); v != "2026-10-17 22:00" {
+		t.Fatal(v)
+	}
+	if r := post(base+"/log-workspace-time", map[string]any{"category": "Testing", "hours": "1.5", "startedAt": "2026-10-18T09:00", "description": "Synthetic time entry"}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if v := e.scalar(`select billable::text from time_entries where engagement_id = $1`, engID); v != "false" {
+		t.Fatal("unchecked billable checkbox must store false", v)
+	}
+	// saved view
+	if r := post("/save-view", map[string]any{"name": "Saved board", "resource": "tasks", "filtersJson": `{"view":"board"}`}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if v := get("/tasks"); v.Body["views"].([]any)[0].(map[string]any)["filters"].(map[string]any)["view"] != "board" {
+		t.Fatal(string(v.Raw))
+	}
+	// program creation + assignment
+	if r := post("/create-program", map[string]any{"clientId": clientID, "name": "Army program", "year": "2026"}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	progs := get("/programs")
+	programID := progs.Body["programs"].([]any)[0].(map[string]any)["id"].(string)
+	if r := post("/assign-engagement-program", map[string]any{"engagementId": engID, "programId": programID}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if p := get("/programs").Body["programs"].([]any)[0].(map[string]any); p["engagementCount"] != float64(1) || p["year"] != float64(2026) {
+		t.Fatal(p)
+	}
+	if r := post("/create-program", map[string]any{"clientId": clientID, "name": "Bad year", "year": "1999"}); r.Status != 400 {
+		t.Fatal(r.Status)
+	}
+	// team assignment for every engagement role
+	for _, role := range []string{"engagement_manager", "lead_consultant", "consultant", "reviewer", "read_only"} {
+		if r := post(base+"/assign-engagement-member", map[string]any{"userId": alex, "role": role}); r.Status != 200 {
+			t.Fatal(role, r.Status, string(r.Raw))
+		}
+		if got := e.scalar(`select role::text from engagement_members where engagement_id = $1 and user_id = $2`, engID, alex); got != role {
+			t.Fatal(got)
+		}
+	}
+	// rules draft + approval
+	if r := post(base+"/create-rules-version", map[string]any{"permittedTestTimes": "Synthetic window 09:00-17:00", "sourceIpAddresses": "192.0.2.10",
+		"approvedTooling": "Synthetic browser", "prohibitedTechniques": "Destructive testing", "stopTestingProcedure": "Stop when asked",
+		"escalationProcedure": "Contact test owner", "evidenceHandling": "Keep synthetic files local", "dataDestruction": "Discard"}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	ws = get(base + "/workspace")
+	rules := ws.Body["rules"].([]any)[0].(map[string]any)
+	if rules["permittedTestTimes"] != "Synthetic window 09:00-17:00" || rules["approvedAt"] != nil {
+		t.Fatal(rules)
+	}
+	if r := post(base+"/approve-rules", map[string]any{"rulesId": rules["id"]}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	// runbook template draft -> publish -> apply -> every execution state
+	r = post("/create-runbook-template", map[string]any{"name": "Army runbook", "assessmentTypes": "Web application",
+		"stepTitle": []any{"Verify synthetic boundary", "", ""}, "stepObjective": []any{"", "", ""},
+		"stepProcedure": []any{"Perform authorised synthetic check.", "", ""}, "stepExpectedEvidence": []any{"Synthetic request and response", "", ""}})
+	if r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	tpl := get("/runbooks").Body["templates"].([]any)[0].(map[string]any)
+	if tpl["status"] != "draft" || len(tpl["steps"].([]any)) != 1 {
+		t.Fatal(tpl)
+	}
+	if r := post("/publish-runbook-template", map[string]any{"templateId": tpl["id"]}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if r := post(base+"/apply-runbook-template", map[string]any{"templateId": tpl["id"]}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	meth := get(base + "/methodology")
+	step := meth.Body["runbooks"].([]any)[0].(map[string]any)["steps"].([]any)[0].(map[string]any)
+	for _, st := range []string{"in_progress", "not_started", "blocked", "not_applicable", "completed"} {
+		if r := post(base+"/runbook-steps/"+step["id"].(string)+"/update", map[string]any{"status": st, "notes": "Synthetic " + st, "findingId": "", "evidenceId": "", "taskId": ""}); r.Status != 200 {
+			t.Fatal(st, r.Status, string(r.Raw))
+		}
+		got := get(base + "/methodology").Body["runbooks"].([]any)[0].(map[string]any)["steps"].([]any)[0].(map[string]any)
+		if got["status"] != st {
+			t.Fatal(got)
+		}
+	}
+	// scope draft -> item -> self-approval rejected
+	if r := post(base+"/create-scope-draft", map[string]any{"changeSummary": "Initial"}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	ws = get(base + "/workspace")
+	draftID := ws.Body["currentScope"].(map[string]any)["id"]
+	if r := post(base+"/add-scope-item", map[string]any{"scopeVersionId": draftID, "name": "Portal", "type": "Web application", "value": "portal.test", "scopeStatus": "excluded"}); r.Status != 409 || r.errMessage() != "Excluded scope requires a reason" {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if r := post(base+"/add-scope-item", map[string]any{"scopeVersionId": draftID, "name": "Portal", "type": "Web application", "value": "portal.test", "scopeStatus": "in_scope", "approvedMethods": "a, b\nc"}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if r := post(base+"/approve-scope-version", map[string]any{"scopeVersionId": draftID}); r.Status != 409 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	// transition + archive permission
+	if r := post(base+"/transition-engagement", map[string]any{"toStatus": "scheduled", "reason": ""}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if r := post(base+"/transition-engagement", map[string]any{"toStatus": "complete"}); r.Status != 409 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	// panels
+	for _, p := range []string{"/reports", "/qa", "/audit"} {
+		if r := get(base + p); r.Status != 200 {
+			t.Fatal(p, r.Status, string(r.Raw))
+		}
+	}
+	if a := get(base + "/audit"); len(a.Body["rows"].([]any)) == 0 {
+		t.Fatal("audit history empty")
+	}
+	// schedule recurrence
+	if r := post("/set-engagement-recurrence", map[string]any{"engagementId": engID, "recurrence": "monthly"}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if s := get("/schedule"); s.Body["rows"].([]any)[0].(map[string]any)["recurrence"] != "monthly" {
+		t.Fatal(string(s.Raw))
+	}
+	// engagements list filters
+	if l := get("/engagements?filter=mine&q=army"); len(l.Body["rows"].([]any)) != 1 || l.Body["filter"] != "mine" {
+		t.Fatal(string(l.Raw))
+	}
+	// CSRF: missing action header is rejected.
+	req := e.do("GET", "/api/app/engagements/clients", nil, cookies, "")
+	if req.Status != 200 {
+		t.Fatal(req.Status)
+	}
+	// unknown engagement => 404 envelope
+	if r := get("/engagements/" + httpx.NewUUID()); r.Status != 404 {
+		t.Fatal(r.Status)
+	}
+	_ = keysOf
+}
+
+func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }

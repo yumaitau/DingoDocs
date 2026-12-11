@@ -1,14 +1,11 @@
-import { hashPassword } from "better-auth/crypto";
-import { db, sqlClient } from "../../../src/db";
-import {
-  accounts,
-  clientContacts,
-  engagementContacts,
-  findings,
-  notifications,
-  organisationMembers,
-  users,
-} from "../../../src/db/schema";
+// Tester Army fixtures (identities, notifications, a published portal
+// finding) for a disposable _e2e database. The Go binary carries the same
+// seed (`dingodocs seed-testerarmy`, internal/app/tooling/seed/testerarmy.go),
+// which scripts/run-testerarmy-tests.mjs uses. This script is the raw-SQL
+// equivalent for running without the Go toolchain; it no longer imports
+// src/ or better-auth (the Go rewrite removes both).
+import { randomBytes, scryptSync } from "node:crypto";
+import postgres from "postgres";
 
 const database = new URL(process.env.DATABASE_URL!);
 if (
@@ -22,8 +19,29 @@ if (!password)
 const organisationId = "0197f30f-122c-7000-8000-000000000002";
 const clientId = "0197f30f-122c-7000-8000-000000000003";
 const engagementId = "0197f30f-122c-7000-8000-000000000004";
+
+/**
+ * Better Auth 1.7 credential hash: hex(salt16):hex(scrypt(NFKC(password),
+ * saltHexString, N=16384, r=16, p=1, dkLen=64)). The salt is the hex STRING.
+ */
+function hashPassword(value: string) {
+  const salt = randomBytes(16).toString("hex");
+  const key = scryptSync(value.normalize("NFKC"), salt, 64, {
+    N: 16384,
+    r: 16,
+    p: 1,
+    maxmem: 128 * 16384 * 16 * 2,
+  });
+  return `${salt}:${key.toString("hex")}`;
+}
+
 async function main() {
   if (!password) throw new Error("Test password required");
+  const sql = postgres(process.env.DATABASE_URL!, {
+    max: 1,
+    prepare: false,
+    onnotice: () => undefined,
+  });
   try {
     for (const [id, title, actionUrl] of [
       [
@@ -35,21 +53,11 @@ async function main() {
     ] as const) {
       // Keep fixtures on the inbox's first page while other workflows emit events.
       const createdAt = new Date(Date.now() + 3_600_000);
-      await db
-        .insert(notifications)
-        .values({
-          id,
-          organisationId,
-          userId: "0197f30f-122c-7000-8000-000000000001",
-          eventType: "testerarmy.shell",
-          title,
-          actionUrl,
-          createdAt,
-        })
-        .onConflictDoUpdate({
-          target: notifications.id,
-          set: { readAt: null, createdAt },
-        });
+      await sql`
+        insert into notifications (id, organisation_id, user_id, event_type, title, action_url, created_at)
+        values (${id}, ${organisationId}, '0197f30f-122c-7000-8000-000000000001',
+                'testerarmy.shell', ${title}, ${actionUrl}, ${createdAt})
+        on conflict (id) do update set read_at = null, created_at = ${createdAt}`;
     }
     for (const [name, id] of [
       ["portal", "0197f30f-122c-7000-8000-000000000101"],
@@ -57,94 +65,49 @@ async function main() {
       ["reviewer", "0197f30f-122c-7000-8000-000000000105"],
       ["qa", "0197f30f-122c-7000-8000-000000000108"],
     ]) {
-      await db
-        .insert(users)
-        .values({
-          id,
-          name: `Tester Army ${name}`,
-          email: `${name}@testerarmy.invalid`,
-          emailVerified: true,
-        })
-        .onConflictDoNothing();
-      await db
-        .insert(accounts)
-        .values({
-          userId: id,
-          providerId: "credential",
-          accountId: id,
-          password: await hashPassword(password),
-        })
-        .onConflictDoUpdate({
-          target: [accounts.providerId, accounts.accountId],
-          set: { password: await hashPassword(password) },
-        });
+      await sql`
+        insert into users (id, name, email, email_verified)
+        values (${id}, ${`Tester Army ${name}`}, ${`${name}@testerarmy.invalid`}, true)
+        on conflict do nothing`;
+      await sql`
+        insert into accounts (user_id, provider_id, account_id, password)
+        values (${id}, 'credential', ${id}, ${hashPassword(password)})
+        on conflict (provider_id, account_id)
+        do update set password = ${hashPassword(password)}`;
     }
     const portalId = "0197f30f-122c-7000-8000-000000000101";
     // Reviewer and QA are distinct from the admin author: findings need
     // separate peer review, QA approval and publication identities.
-    await db
-      .insert(organisationMembers)
-      .values(
-        [
-          "0197f30f-122c-7000-8000-000000000105",
-          "0197f30f-122c-7000-8000-000000000108",
-        ].map((userId) => ({
-          organisationId,
-          userId,
-          role: "organisation_administrator" as const,
-          joinedAt: new Date(),
-        })),
-      )
-      .onConflictDoNothing();
-    await db
-      .insert(findings)
-      .values({
-        id: "0197f30f-122c-7000-8000-000000000104",
-        organisationId,
-        engagementId,
-        identifier: "ARMY-PORTAL-001",
-        title: "Synthetic published portal finding",
-        severity: "medium",
-        status: "published",
-        clientVisible: true,
-        approvedVersion: 1,
-        publishedAt: new Date(),
-        executiveSummary: "Synthetic finding for client portal tests.",
-        remediation: "Apply synthetic fix and request verification.",
-      })
-      .onConflictDoNothing();
-    await db
-      .insert(organisationMembers)
-      .values({
-        organisationId,
-        userId: portalId,
-        role: "client_user",
-        joinedAt: new Date(),
-      })
-      .onConflictDoNothing();
+    const joinedAt = new Date();
+    await sql`
+      insert into organisation_members (organisation_id, user_id, role, joined_at)
+      values (${organisationId}, '0197f30f-122c-7000-8000-000000000105', 'organisation_administrator', ${joinedAt}),
+             (${organisationId}, '0197f30f-122c-7000-8000-000000000108', 'organisation_administrator', ${joinedAt})
+      on conflict do nothing`;
+    await sql`
+      insert into findings (id, organisation_id, engagement_id, identifier, title, severity, status,
+                            client_visible, approved_version, published_at, executive_summary, remediation)
+      values ('0197f30f-122c-7000-8000-000000000104', ${organisationId}, ${engagementId},
+              'ARMY-PORTAL-001', 'Synthetic published portal finding', 'medium', 'published',
+              true, 1, ${new Date()}, 'Synthetic finding for client portal tests.',
+              'Apply synthetic fix and request verification.')
+      on conflict do nothing`;
+    await sql`
+      insert into organisation_members (organisation_id, user_id, role, joined_at)
+      values (${organisationId}, ${portalId}, 'client_user', ${new Date()})
+      on conflict do nothing`;
     const contactId = "0197f30f-122c-7000-8000-000000000103";
-    await db
-      .insert(clientContacts)
-      .values({
-        id: contactId,
-        organisationId,
-        clientId,
-        userId: portalId,
-        name: "Tester Army portal",
-        email: "portal@testerarmy.invalid",
-      })
-      .onConflictDoNothing();
-    await db
-      .insert(engagementContacts)
-      .values({
-        organisationId,
-        engagementId,
-        contactId,
-        accessLevel: "standard",
-      })
-      .onConflictDoNothing();
+    await sql`
+      insert into client_contacts (id, organisation_id, client_id, user_id, name, email)
+      values (${contactId}, ${organisationId}, ${clientId}, ${portalId},
+              'Tester Army portal', 'portal@testerarmy.invalid')
+      on conflict do nothing`;
+    await sql`
+      insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level)
+      values (${organisationId}, ${engagementId}, ${contactId}, 'standard')
+      on conflict do nothing`;
   } finally {
-    await sqlClient.end();
+    await sql.end({ timeout: 1 });
   }
 }
 void main();
