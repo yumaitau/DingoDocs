@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dingodocs/internal/app"
@@ -54,6 +55,74 @@ type harness struct {
 	userIDs []string
 	orgIDs  []string
 	started time.Time
+	written *writtenRows
+}
+
+// writtenRows is a pgx QueryTracer that records the keys of rows inserted
+// through the harness pool into tables other test packages also write to.
+type writtenRows struct {
+	mu            sync.Mutex
+	verifications []string
+	loginAttempts []string
+	authAudits    []authAuditKey
+}
+
+// authAuditKey identifies an organisation-less audit row (no org/user id to
+// scope it by).
+type authAuditKey struct {
+	ActorID    *string `json:"actor_id"`
+	Action     string  `json:"action"`
+	TargetType string  `json:"target_type"`
+	TargetID   *string `json:"target_id"`
+}
+
+func argString(args []any, i int) (string, bool) {
+	if i >= len(args) {
+		return "", false
+	}
+	s, ok := args[i].(string)
+	return s, ok
+}
+
+func argNullableString(args []any, i int) *string {
+	if s, ok := argString(args, i); ok {
+		return &s
+	}
+	return nil
+}
+
+func (w *writtenRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	sql := strings.Join(strings.Fields(strings.ToLower(data.SQL)), " ")
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch {
+	case strings.HasPrefix(sql, "insert into verification_tokens (identifier,"):
+		if id, ok := argString(data.Args, 0); ok {
+			w.verifications = append(w.verifications, id)
+		}
+	case strings.HasPrefix(sql, "insert into login_attempts (identifier,"):
+		if id, ok := argString(data.Args, 0); ok {
+			w.loginAttempts = append(w.loginAttempts, id)
+		}
+	case strings.HasPrefix(sql, "insert into audit_events (organisation_id, actor_id, action, target_type, target_id,"):
+		action, ok1 := argString(data.Args, 2)
+		targetType, ok2 := argString(data.Args, 3)
+		if ok1 && ok2 && argNullableString(data.Args, 0) == nil {
+			w.authAudits = append(w.authAudits, authAuditKey{
+				ActorID: argNullableString(data.Args, 1), Action: action, TargetType: targetType, TargetID: argNullableString(data.Args, 4),
+			})
+		}
+	}
+	return ctx
+}
+
+func (w *writtenRows) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func (w *writtenRows) snapshot() (verifications, loginAttempts []string, authAudits string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	audits, _ := json.Marshal(append([]authAuditKey{}, w.authAudits...))
+	return append([]string{}, w.verifications...), append([]string{}, w.loginAttempts...), string(audits)
 }
 
 func newHarness(t *testing.T, env map[string]string) *harness {
@@ -81,7 +150,16 @@ func newHarnessWith(t *testing.T, env map[string]string, pwned func(context.Cont
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(context.Background(), dsn)
+	poolCfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Record the rows this harness inserts so cleanup only deletes its own:
+	// `go test ./...` runs other packages against the same database at the
+	// same time (e.g. authfederation's SAML replay reservations).
+	written := &writtenRows{}
+	poolCfg.ConnConfig.Tracer = written
+	pool, err := pgxpool.NewWithConfig(context.Background(), poolCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +178,7 @@ func newHarnessWith(t *testing.T, env map[string]string, pwned func(context.Cont
 	}
 	srv.Config.Handler = h
 	srv.Start()
-	hs := &harness{t: t, srv: srv, deps: deps, pool: pool, mail: mail, base: base, started: time.Now().Add(-time.Second)}
+	hs := &harness{t: t, srv: srv, deps: deps, pool: pool, mail: mail, base: base, started: time.Now().Add(-time.Second), written: written}
 	t.Cleanup(func() {
 		srv.Close()
 		hs.cleanup()
@@ -118,15 +196,19 @@ func (h *harness) cleanup() {
 		return
 	}
 	defer tx.Rollback(ctx)
+	// Only rows this harness wrote (recorded by writtenRows): other packages
+	// share the database and run concurrently under `go test ./...`.
+	verifications, loginAttempts, authAudits := h.written.snapshot()
 	_, _ = tx.Exec(ctx, `alter table audit_events disable trigger audit_events_append_only`)
-	_, _ = tx.Exec(ctx, `delete from audit_events where actor_id = any($1::uuid[]) or organisation_id = any($2::uuid[])
-  or (organisation_id is null and target_type = 'authentication' and created_at >= $3)`, ids, h.orgIDs, h.started)
+	_, _ = tx.Exec(ctx, `delete from audit_events where actor_id = any($1::uuid[]) or organisation_id = any($2::uuid[])`, ids, h.orgIDs)
+	_, _ = tx.Exec(ctx, `delete from audit_events a using jsonb_to_recordset($1::jsonb) as k(actor_id uuid, action text, target_type text, target_id text)
+where a.organisation_id is null and a.created_at >= $2 and a.action = k.action and a.target_type = k.target_type
+  and a.actor_id is not distinct from k.actor_id and a.target_id is not distinct from k.target_id`, authAudits, h.started)
 	_, _ = tx.Exec(ctx, `alter table audit_events enable trigger audit_events_append_only`)
 	_, _ = tx.Exec(ctx, `delete from organisations where id = any($1::uuid[])`, h.orgIDs)
 	_, _ = tx.Exec(ctx, `delete from users where id = any($1::uuid[])`, ids)
-	// Disposable _e2e database: drop the rows this test produced.
-	_, _ = tx.Exec(ctx, `delete from login_attempts where occurred_at >= $1`, h.started)
-	_, _ = tx.Exec(ctx, `delete from verification_tokens where created_at >= $1`, h.started)
+	_, _ = tx.Exec(ctx, `delete from login_attempts where identifier = any($1::text[]) and occurred_at >= $2`, loginAttempts, h.started)
+	_, _ = tx.Exec(ctx, `delete from verification_tokens where identifier = any($1::text[]) and created_at >= $2`, verifications, h.started)
 	if err := tx.Commit(ctx); err != nil {
 		h.t.Log(err)
 	}
@@ -249,6 +331,83 @@ func unique(prefix string) string {
 }
 
 // ---------------------------------------------------------------------------
+
+// TestHarnessCleanupKeepsOtherPackagesRows guards the shared-database race
+// under `go test ./...`: the harness cleanup used to delete every
+// verification_tokens row created since it started, including a concurrent
+// authfederation SAML replay reservation.
+func TestHarnessCleanupKeepsOtherPackagesRows(t *testing.T) {
+	h := newHarness(t, nil)
+	email := unique("cleanup")
+	h.createUser(email, pw, true, false)
+	if r := h.client().do("POST", "/api/auth/request-password-reset", map[string]any{"email": email, "redirectTo": "/reset-password"}, nil); r.status != 200 {
+		t.Fatalf("reset request %d %s", r.status, r.raw)
+	}
+	_ = h.client().do("POST", "/api/auth/sign-in/email", map[string]any{"email": email, "password": "not-the-password"}, nil)
+
+	// Rows written by "another package" (not through the harness pool).
+	other, err := pgxpool.New(context.Background(), os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	foreign := "saml-assertion:" + uuid.NewString() + ":replay"
+	foreignLogin := "foreign-" + uuid.NewString()
+	foreignTarget := "foreign-" + uuid.NewString()
+	ctx := context.Background()
+	if _, err := other.Exec(ctx, `insert into verification_tokens (identifier, value, purpose, expires_at) values ($1, 'used', 'saml_assertion', now() + interval '1 hour')`, foreign); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Exec(ctx, `insert into login_attempts (identifier, succeeded) values ($1, false)`, foreignLogin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Exec(ctx, `insert into audit_events (action, target_type, target_id) values ('authentication.rejected', 'authentication', $1)`, foreignTarget); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		tx, err := other.Begin(ctx)
+		if err != nil {
+			return
+		}
+		defer tx.Rollback(ctx)
+		_, _ = tx.Exec(ctx, `delete from verification_tokens where identifier = $1`, foreign)
+		_, _ = tx.Exec(ctx, `delete from login_attempts where identifier = $1`, foreignLogin)
+		_, _ = tx.Exec(ctx, `alter table audit_events disable trigger audit_events_append_only`)
+		_, _ = tx.Exec(ctx, `delete from audit_events where target_id = $1`, foreignTarget)
+		_, _ = tx.Exec(ctx, `alter table audit_events enable trigger audit_events_append_only`)
+		_ = tx.Commit(ctx)
+	})
+
+	verifications, loginAttempts, _ := h.written.snapshot()
+	if len(verifications) == 0 || len(loginAttempts) == 0 {
+		t.Fatalf("harness did not record its own rows: %d verifications, %d login attempts", len(verifications), len(loginAttempts))
+	}
+	h.cleanup()
+
+	count := func(sql string, args ...any) int {
+		var n int
+		if err := other.QueryRow(ctx, sql, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(`select count(*) from verification_tokens where identifier = any($1::text[])`, verifications); n != 0 {
+		t.Fatal("own verification rows left behind", n)
+	}
+	if n := count(`select count(*) from login_attempts where identifier = any($1::text[])`, loginAttempts); n != 0 {
+		t.Fatal("own login attempts left behind", n)
+	}
+	if count(`select count(*) from verification_tokens where identifier = $1`, foreign) != 1 {
+		t.Fatal("cleanup deleted another package's verification row")
+	}
+	if count(`select count(*) from login_attempts where identifier = $1`, foreignLogin) != 1 {
+		t.Fatal("cleanup deleted another package's login attempt")
+	}
+	if count(`select count(*) from audit_events where target_id = $1`, foreignTarget) != 1 {
+		t.Fatal("cleanup deleted another package's authentication audit")
+	}
+}
 
 func TestSignInSessionAndSignOut(t *testing.T) {
 	h := newHarness(t, nil)
