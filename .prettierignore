@@ -18,3 +18,7 @@ internal/webui/static/
 # (served or compared as-is). gofmt owns the Go code.
 internal/
 cmd/
+
+# Pandoc HTML template ($if(...)$ / $var$ syntax), not plain HTML. Prettier
+# reflows text inside template conditionals. Used by tools/docs/build-doc.sh.
+docs/design/template.html
