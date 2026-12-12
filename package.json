@@ -29,7 +29,7 @@
     "docker:down": "docker compose down"
   },
   "dependencies": {
-    "postgres": "^4.1.1"
+    "postgres": "^4.3.0"
   },
   "devDependencies": {
     "@e2e-dev/web": "^0.15.4",
