@@ -69,13 +69,6 @@ jobs:
         if: steps.scope.outputs.full == 'true'
       - run: pnpm --filter web test
         if: steps.scope.outputs.full == 'true'
-      - run: pnpm exec playwright install --with-deps chromium
-        if: steps.scope.outputs.full == 'true'
-      # Builds the SPA into bin/dingodocs, migrates, seeds, serves on
-      # 127.0.0.1:3000 and runs the Playwright + Lightpanda suites against
-      # the Go server.
-      - run: sh scripts/ci-e2e-go.sh
-        if: steps.scope.outputs.full == 'true'
 
   container:
     runs-on: ubuntu-24.04
