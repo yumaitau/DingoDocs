@@ -49,9 +49,9 @@ CPU or NVIDIA CDI GPU · Zero cloud data egress" style="rounded=1;whiteSpace=wra
 Volume: ~/dingodocs/data/postgres:Z
 pg_isready healthcheck · Role dingodocs_tenant RLS
 Can swap for external HA Patroni / RHEL Postgres" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F1F5FC;strokeColor=#1D428A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="634" width="386" height="114" as="geometry"/></mxCell>
-        <mxCell id="rhel_minio" value="Chainguard MinIO S3 (dingodocs-minio.container)
+        <mxCell id="rhel_minio" value="MinIO S3, pgsty/silo (dingodocs-minio.container)
 Volume: ~/dingodocs/data/minio:Z
-Pinned digest (CVE-2026-122267 patched)
+Pinned digest (CVE-2026-156782 patched)
 STORAGE_PROVIDER=minio · S3_FORCE_PATH_STYLE=true" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#B51E23;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="760" y="634" width="388" height="114" as="geometry"/></mxCell>
         <mxCell id="rhel_ca_mnt" value="Host System CA Trust Mount (/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:ro,z)
 Mounted read-only into app &amp; migrate containers -&gt; NODE_EXTRA_CA_CERTS &amp; SSL_CERT_FILE (Node.js + Go worker)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF9F3;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="764" width="796" height="56" as="geometry"/></mxCell>

@@ -329,9 +329,9 @@ def build_rhel():
            ["Volume: ~/dingodocs/data/postgres:Z",
             "pg_isready healthcheck · Role dingodocs_tenant RLS",
             "Can swap for external HA Patroni / RHEL Postgres"], accent=TANZU_BLUE, fill=TANZU_TINT, ico_size=40)
-    b.card("rhel_minio", 760, 634, 388, 114, "minio", "Chainguard MinIO S3 (dingodocs-minio.container)",
+    b.card("rhel_minio", 760, 634, 388, 114, "minio", "MinIO S3, pgsty/silo (dingodocs-minio.container)",
            ["Volume: ~/dingodocs/data/minio:Z",
-            "Pinned digest (CVE-2026-122267 patched)",
+            "Pinned digest (CVE-2026-156782 patched)",
             "STORAGE_PROVIDER=minio · S3_FORCE_PATH_STYLE=true"], accent=RHEL_RED, fill="#FFFFFF", ico_size=40)
     b.card("rhel_ca_mnt", 352, 764, 796, 56, "pki", "Host System CA Trust Mount (/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:ro,z)",
            ["Mounted read-only into app & migrate containers -> NODE_EXTRA_CA_CERTS & SSL_CERT_FILE (Node.js + Go worker)"],
@@ -382,7 +382,7 @@ def build_rhel():
         ("2", GREEN, "Reverse proxy forwards to read-only rootless dingodocs-app (:3000) with 110 MiB upload cap and 180s PDF timeout."),
         ("3", TANZU_BLUE, "Corporate IdP (Keycloak/ADFS/Entra) authenticates users over OIDC/SAML; RHEL CA trust validates private PKI certs."),
         ("4", TANZU_BLUE, "App & Migration Quadlets talk to PostgreSQL 16 over isolated bridge dingodocs-net; tenant work uses dingodocs_tenant RLS."),
-        ("5", RHEL_RED, "Evidence & reports stream to Chainguard MinIO S3 (SELinux :Z volumes) with Podman secret credentials — zero .env secrets."),
+        ("5", RHEL_RED, "Evidence & reports stream to MinIO S3 (pgsty/silo, SELinux :Z volumes) with Podman secret credentials — zero .env secrets."),
         ("6", BRAND, "systemd journald ships structured JSON logs to SIEM; systemd.timer runs coordinated backup-rhel.sh (PG + MinIO + SHA-256)."),
     ])
     return b

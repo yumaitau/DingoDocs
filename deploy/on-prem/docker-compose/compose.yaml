@@ -65,7 +65,7 @@ services:
       migrate:
         condition: service_completed_successfully
       minio:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "dingodocs", "healthcheck", "/api/ready"]
       interval: 30s
@@ -112,16 +112,57 @@ services:
     networks:
       - internal
 
+  minio-init:
+    # One-shot: silo's /data is root-owned, so a fresh minio_data volume is not
+    # writable by the non-root server. Hand the volume root to uid 65532 (the
+    # uid the earlier Chainguard image used, so existing volumes keep working).
+    image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    entrypoint: ["sh", "-c", "chown 65532:65532 /data"]
+    user: "0:0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - minio_data:/data
+    network_mode: none
+    restart: "no"
+
   minio:
-    # Chainguard hardened MinIO (fixed CVE-2026-122267, pinned multi-arch digest)
-    image: cgr.dev/chainguard/minio:latest@sha256:cee9a8e35885e93f14b3cb32960e5017aff74e2adfb52ba87c65003b0163886b
+    # pgsty/silo (maintained MinIO fork) RELEASE.2026-12-16T00-00-00Z: fixes
+    # CVE-2026-156782 and CVE-2026-122267. Pinned multi-arch index digest.
+    image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    user: "65532:65532"
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - minio_data:/data
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "curl",
+          "-fsS",
+          "-o",
+          "/dev/null",
+          "http://127.0.0.1:9000/minio/health/live",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
     networks:
       - internal
 

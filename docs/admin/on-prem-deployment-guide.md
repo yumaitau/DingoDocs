@@ -36,15 +36,15 @@ DingoDocs is designed from the ground up for sovereign and disconnected security
 - **Zero external SaaS dependencies:** No Redis, no external telemetry (`NEXT_TELEMETRY_DISABLED=1`), no license phone-home, and optional fully local AI via Ollama.
 - **Hardened container contract:** Every deployment runs non-root (`UID 1001`, or arbitrary namespace UID on OpenShift `restricted-v2`), drops all Linux capabilities (`ALL`), mounts a read-only root filesystem with `tmpfs` for `/tmp` and `/app/.next/cache`, and enforces PostgreSQL Row-Level Security (`dingodocs_tenant`).
 
-| Capability                   | RHEL 9/10 Rootless Podman                 | VMware Tanzu (TKG / vSphere)                                  | Red Hat OpenShift (OCP)            | Single-Host Docker Compose           |
-| ---------------------------- | ----------------------------------------- | ------------------------------------------------------------- | ---------------------------------- | ------------------------------------ |
-| **Orchestration**            | `systemd --user` Quadlets                 | Kubernetes + Helm 3                                           | OpenShift + Helm 3                 | Docker Compose v2                    |
-| **Root daemon required?**    | **No** (100% rootless user)               | No (PSS `restricted`)                                         | No (`restricted-v2` SCC)           | Docker Engine daemon                 |
-| **Mandatory Access Control** | SELinux `Enforcing` (`:Z` labels)         | PodSecurityStandard `restricted` + Antrea `NetworkPolicy`     | SELinux + `restricted-v2` SCC      | AppArmor / SELinux + `cap_drop: ALL` |
-| **Secrets store**            | `podman secret` (zero `.env` secrets)     | K8s Secret / HashiCorp Vault ESO                              | OpenShift Secret / Vault ESO       | `chmod 600 .env`                     |
-| **TLS Edge**                 | Caddy / HAProxy / NGINX                   | Project Contour `HTTPProxy` + cert-manager                    | OpenShift `Route` (Edge TLS)       | Caddy automatic or PKI TLS           |
-| **Object Storage**           | Bundled Chainguard MinIO or Enterprise S3 | Enterprise S3 (MinIO / Ceph / NetApp) or vSphere File RWX PVC | Ceph RGW / NooBaa / MinIO          | Bundled Chainguard MinIO             |
-| **Horizontal HA**            | Active/Passive host + external HA PG      | Multi-ESXi HPA (`2–4+` pods) + PDB                            | Multi-node HPA (`2–4+` pods) + PDB | Single host                          |
+| Capability                   | RHEL 9/10 Rootless Podman                     | VMware Tanzu (TKG / vSphere)                                  | Red Hat OpenShift (OCP)            | Single-Host Docker Compose           |
+| ---------------------------- | --------------------------------------------- | ------------------------------------------------------------- | ---------------------------------- | ------------------------------------ |
+| **Orchestration**            | `systemd --user` Quadlets                     | Kubernetes + Helm 3                                           | OpenShift + Helm 3                 | Docker Compose v2                    |
+| **Root daemon required?**    | **No** (100% rootless user)                   | No (PSS `restricted`)                                         | No (`restricted-v2` SCC)           | Docker Engine daemon                 |
+| **Mandatory Access Control** | SELinux `Enforcing` (`:Z` labels)             | PodSecurityStandard `restricted` + Antrea `NetworkPolicy`     | SELinux + `restricted-v2` SCC      | AppArmor / SELinux + `cap_drop: ALL` |
+| **Secrets store**            | `podman secret` (zero `.env` secrets)         | K8s Secret / HashiCorp Vault ESO                              | OpenShift Secret / Vault ESO       | `chmod 600 .env`                     |
+| **TLS Edge**                 | Caddy / HAProxy / NGINX                       | Project Contour `HTTPProxy` + cert-manager                    | OpenShift `Route` (Edge TLS)       | Caddy automatic or PKI TLS           |
+| **Object Storage**           | Bundled MinIO (`pgsty/silo`) or Enterprise S3 | Enterprise S3 (MinIO / Ceph / NetApp) or vSphere File RWX PVC | Ceph RGW / NooBaa / MinIO          | Bundled MinIO (`pgsty/silo`)         |
+| **Horizontal HA**            | Active/Passive host + external HA PG          | Multi-ESXi HPA (`2–4+` pods) + PDB                            | Multi-node HPA (`2–4+` pods) + PDB | Single host                          |
 
 ---
 
@@ -54,7 +54,7 @@ For disconnected enclaves (PROTECTED, SECRET, OT/ICS, or restricted corporate ne
 
 ### 2.1 Export and verify the air-gap OCI bundle (`skopeo`)
 
-`deploy/on-prem/vmware-tanzu/airgap-bundle.sh` packages the DingoDocs app image, PostgreSQL 16, and the patched Chainguard MinIO digest (fixed for CVE-2026-122267) into standard OCI archives:
+`deploy/on-prem/vmware-tanzu/airgap-bundle.sh` packages the DingoDocs app image, PostgreSQL 16, and the patched MinIO server (`pgsty/silo` RELEASE.2026-12-16T00-00-00Z digest, fixed for CVE-2026-156782 and CVE-2026-122267) into standard OCI archives:
 
 ```bash
 # On an internet-connected staging workstation:
@@ -188,7 +188,7 @@ systemctl --user restart dingodocs-app.service dingodocs-caddy.service
 | ------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------ |
 | `dingodocs.network`            | `dingodocs-network.service`  | Isolated `10.89.40.0/24` bridge network with container DNS                                 |
 | `dingodocs-postgres.container` | `dingodocs-postgres.service` | PostgreSQL 16, `:Z` SELinux label, `podman secret` password, zero host ports               |
-| `dingodocs-minio.container`    | `dingodocs-minio.service`    | Patched Chainguard MinIO pinned digest, `:Z` SELinux label, zero host ports                |
+| `dingodocs-minio.container`    | `dingodocs-minio.service`    | Patched MinIO (`pgsty/silo`) pinned digest, uid 65532, `:Z` SELinux label, zero host ports |
 | `dingodocs-migrate.container`  | `dingodocs-migrate.service`  | `Type=oneshot`, `ReadOnly=true`, runs `dingodocs migrate` after Postgres                   |
 | `dingodocs-app.container`      | `dingodocs-app.service`      | `ReadOnly=true`, `DropCapability=ALL`, `tmpfs`, corporate CA mount, bound `127.0.0.1:3000` |
 | `dingodocs-caddy.container`    | `dingodocs-caddy.service`    | TLS 1.2/1.3 reverse proxy, 110 MiB body limit, 180s timeout, HSTS                          |

@@ -81,15 +81,16 @@ services:
     restart: unless-stopped
 
   minio:
-    # Upstream minio/minio is archived and affected by CVE-2026-122267; use the
-    # Chainguard build (fixed in RELEASE.2026-09-22T19-25-18Z). Pinned to the
-    # multi-arch index digest of :latest as built 2026-11-04 (after the fix).
-    # Free-tier Chainguard has no versioned tags; to bump, re-resolve the
-    # digest of :latest and update it here.
-    image: cgr.dev/chainguard/minio:latest@sha256:cee9a8e35885e93f14b3cb32960e5017aff74e2adfb52ba87c65003b0163886b
-    # The Chainguard image defaults to a non-root user, but existing minio_data
-    # volumes were written by root under minio/minio. Keep root so they stay
-    # writable; to drop it, chown the volume to the image uid and remove this.
+    # Upstream minio/minio is archived. Chainguard builds lack the fix for
+    # CVE-2026-156782 (POST policy x-minio-fanout-list authorisation bypass), so
+    # use pgsty/silo, the maintained MinIO fork, at RELEASE.2026-12-16T00-00-00Z
+    # (contains fix commit 40cd80e8). Pinned to the multi-arch index digest; to
+    # bump, pick a newer RELEASE tag and re-resolve its digest. Silo reads
+    # existing MinIO/Chainguard data directories as-is.
+    image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    # Existing minio_data volumes were written by root under minio/minio, and
+    # silo's /data is root-owned. Keep root so they stay writable; to drop it,
+    # chown the volume to a fixed uid and set that uid here.
     user: "0:0"
     profiles: ["s3"]
     command: server /data --console-address ":9001"
@@ -101,6 +102,19 @@ services:
       - "127.0.0.1:9001:9001"
     volumes:
       - minio_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "curl",
+          "-fsS",
+          "-o",
+          "/dev/null",
+          "http://127.0.0.1:9000/minio/health/live",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   mailpit:
     image: axllent/mailpit:v1.27

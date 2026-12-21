@@ -33,7 +33,7 @@ command -v skopeo >/dev/null || { echo "Error: skopeo is required (brew install 
 IMAGES=(
   "dingodocs|ghcr.io/yumaitau/dingodocs:${TAG}"
   "postgres|docker.io/library/postgres:16-alpine"
-  "minio|cgr.dev/chainguard/minio:latest@sha256:cee9a8e35885e93f14b3cb32960e5017aff74e2adfb52ba87c65003b0163886b"
+  "minio|docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f"
 )
 
 case "$MODE" in

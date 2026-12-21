@@ -110,9 +110,9 @@
 <text x="412" y="700" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Can swap for external HA Patroni / RHEL Postgres</text>
 <rect x="760" y="634" width="388" height="114" rx="8" fill="#FFFFFF" stroke="#B51E23" stroke-width="1.35"/>
 <rect x="770.0" y="671.0" width="40" height="40" rx="8" fill="#C72C48"/><rect x="772.0" y="673.0" width="36" height="36" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="790.0" y="695.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">S3</text>
-<text x="820" y="655" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">Chainguard MinIO S3 (dingodocs-minio.container)</text>
+<text x="820" y="655" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">MinIO S3, pgsty/silo (dingodocs-minio.container)</text>
 <text x="820" y="670" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Volume: ~/dingodocs/data/minio:Z</text>
-<text x="820" y="685" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Pinned digest (CVE-2026-122267 patched)</text>
+<text x="820" y="685" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Pinned digest (CVE-2026-156782 patched)</text>
 <text x="820" y="700" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">STORAGE_PROVIDER=minio · S3_FORCE_PATH_STYLE=true</text>
 <rect x="352" y="764" width="796" height="56" rx="8" fill="#FEF9F3" stroke="#CD8301" stroke-width="1.35"/>
 <rect x="362.0" y="776.0" width="32" height="32" rx="8" fill="#CD8301"/><rect x="364.0" y="778.0" width="28" height="28" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="378.0" y="796.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">PKI</text>
@@ -168,7 +168,7 @@
 <text x="820.0" y="930.0" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.8" fill="#241511">App &amp; Migration Quadlets talk to PostgreSQL 16 over isolated bridge dingodocs-net; tenant work uses dingodocs_tenant RLS.</text>
 <circle cx="804.0" cy="956.0" r="9.5" fill="#B51E23"/>
 <text x="804.0" y="960.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">5</text>
-<text x="820.0" y="960.0" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.8" fill="#241511">Evidence &amp; reports stream to Chainguard MinIO S3 (SELinux :Z volumes) with Podman secret credentials — zero .env secrets.</text>
+<text x="820.0" y="960.0" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.8" fill="#241511">Evidence &amp; reports stream to MinIO S3 (pgsty/silo, SELinux :Z volumes) with Podman secret credentials — zero .env secrets.</text>
 <circle cx="804.0" cy="986.0" r="9.5" fill="#A0371D"/>
 <text x="804.0" y="990.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">6</text>
 <text x="820.0" y="990.0" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.8" fill="#241511">systemd journald ships structured JSON logs to SIEM; systemd.timer runs coordinated backup-rhel.sh (PG + MinIO + SHA-256).</text>

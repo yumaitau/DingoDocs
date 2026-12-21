@@ -21,6 +21,8 @@ fi
 echo "==> Creating data, config, cert, and Quadlet directories under $BASE_DIR..."
 mkdir -p "$BASE_DIR"/{data/postgres,data/minio,data/caddy,data/ollama,config,certs,backups} "$QUADLET_DIR"
 chmod 700 "$BASE_DIR"/data "$BASE_DIR"/certs "$BASE_DIR"/backups
+# The MinIO (silo) container runs as uid 65532 inside the user namespace.
+podman unshare chown 65532:65532 "$BASE_DIR"/data/minio
 
 if [[ ! -f "$BASE_DIR/config/dingodocs.env" ]]; then
   cp "$SCRIPT_DIR/dingodocs.env.example" "$BASE_DIR/config/dingodocs.env"

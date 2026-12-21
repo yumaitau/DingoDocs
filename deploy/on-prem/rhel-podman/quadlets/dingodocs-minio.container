@@ -5,13 +5,21 @@ Wants=network-online.target
 
 [Container]
 ContainerName=dingodocs-minio
-# Chainguard hardened MinIO (fixed CVE-2026-122267, pinned multi-arch digest)
-Image=cgr.dev/chainguard/minio:latest@sha256:cee9a8e35885e93f14b3cb32960e5017aff74e2adfb52ba87c65003b0163886b
+# pgsty/silo (maintained MinIO fork) RELEASE.2026-12-16T00-00-00Z, fixes
+# CVE-2026-156782 and CVE-2026-122267. Pinned multi-arch index digest.
+Image=docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+# Run non-root as uid 65532 (as the earlier Chainguard image did). install-rhel.sh
+# hands the data directory to this uid with `podman unshare chown`.
+User=65532:65532
 Network=dingodocs.network
 Exec=server /data --console-address :9001
 Secret=dingodocs_minio_user,type=env,target=MINIO_ROOT_USER
 Secret=dingodocs_minio_password,type=env,target=MINIO_ROOT_PASSWORD
 Volume=%h/dingodocs/data/minio:/data:Z
+HealthCmd=curl -fsS -o /dev/null http://127.0.0.1:9000/minio/health/live
+HealthInterval=10s
+HealthTimeout=5s
+HealthRetries=6
 NoNewPrivileges=true
 DropCapability=ALL
 

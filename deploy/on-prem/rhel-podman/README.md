@@ -4,7 +4,7 @@ Enterprise Linux on-premises deployment using **rootless Podman**, **systemd Qua
 
 ## Contents
 
-- `quadlets/` — Systemd Quadlet units for isolated bridge networking, PostgreSQL 16, Chainguard MinIO, one-shot Drizzle migration, DingoDocs app (`ReadOnly=true`, `DropCapability=ALL`), Caddy TLS, and optional air-gapped Ollama AI
+- `quadlets/` — Systemd Quadlet units for isolated bridge networking, PostgreSQL 16, patched MinIO (`pgsty/silo`), one-shot Drizzle migration, DingoDocs app (`ReadOnly=true`, `DropCapability=ALL`), Caddy TLS, and optional air-gapped Ollama AI
 - `Caddyfile` — TLS 1.2/1.3 reverse proxy config with 110 MiB evidence upload limit and 180s PDF rendering timeout
 - `dingodocs.env.example` — Non-secret environment template (all secrets stored via `podman secret`)
 - `install-rhel.sh` — Installs units, creates Podman secrets, reloads user systemd, and starts the stack
