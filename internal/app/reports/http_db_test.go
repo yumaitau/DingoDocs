@@ -346,6 +346,37 @@ func TestReportsHTTP(t *testing.T) {
 	}
 }
 
+func TestReportsListPageDoesNotTruncateAt100(t *testing.T) {
+	h := newHTTPFixture(t)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	oldestID := uuid.NewString()
+	const total = 105
+	h.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, status, current_version, created_by, created_at, updated_at)
+values ($1, $2, $3, $4, 'Northstar Customer Portal Assessment', 'internal_review', 1, $5, $6, $6)`,
+		oldestID, h.orgA, h.client, h.engagement, h.author, base)
+	for i := 1; i < total; i++ {
+		ts := base.Add(time.Duration(i) * time.Minute)
+		h.exec(`insert into reports (organisation_id, client_id, engagement_id, title, status, current_version, created_by, created_at, updated_at)
+values ($1, $2, $3, $4, 'draft', 1, $5, $6, $6)`,
+			h.orgA, h.client, h.engagement, "Synthetic E2E Report "+uuid.NewString()[:8], h.author, ts)
+	}
+	w := h.do("GET", "/api/app/reports/reports", nil, false)
+	if w.Code != 200 {
+		t.Fatalf("list page %d %s", w.Code, w.Body.String())
+	}
+	list := decode[listPage](t, w)
+	if len(list.Reports) != total {
+		t.Fatalf("got %d reports, want %d (oldest report truncated)", len(list.Reports), total)
+	}
+	last := list.Reports[len(list.Reports)-1]
+	if last.ID != oldestID || last.Title != "Northstar Customer Portal Assessment" {
+		t.Fatalf("oldest report missing from tail: got %+v", last)
+	}
+	if !list.Reports[0].UpdatedAt.Time.After(last.UpdatedAt.Time) {
+		t.Fatalf("expected newest-first order: first=%v last=%v", list.Reports[0].UpdatedAt, last.UpdatedAt)
+	}
+}
+
 func orExt(format string) string {
 	if format == "markdown" {
 		return ""
