@@ -13,8 +13,9 @@ import (
 // It runs against a long-lived (production-mode) deployment, so unlike Run it
 // does not refuse production. Instead it is opt-in by explicit credentials and
 // only touches the fixed demo ids plus one reviewer id. Re-runs reset both
-// identities to a known state (password, no 2FA, not banned, no lockout rows)
-// and keep every other row (ON CONFLICT DO NOTHING), like the TS seed.
+// identities to a known state (password, no 2FA, not banned, no lockout rows),
+// refresh the seeded report's updated_at so it stays first on long-lived
+// databases, and keep every other row (ON CONFLICT DO NOTHING), like the TS seed.
 
 // HomelabReviewerID is the E2E reviewer identity.
 const HomelabReviewerID = "0197f30f-122c-7000-8000-000000000099"
@@ -140,7 +141,8 @@ values ($1, $2, 'Technical Penetration Test Report', 1, $3::jsonb, $4) on confli
 			return err
 		}
 		if err := exec(`insert into reports (id, organisation_id, client_id, engagement_id, template_id, template_version, title, status, created_by)
-values ($1, $2, $3, $4, $5, 1, 'Northstar Customer Portal Assessment', 'internal_review', $6) on conflict do nothing`,
+values ($1, $2, $3, $4, $5, 1, 'Northstar Customer Portal Assessment', 'internal_review', $6)
+on conflict (id) do update set updated_at = now()`,
 			ReportID, OrganisationID, ClientID, EngagementID, ReportTemplateID, UserID); err != nil {
 			return err
 		}

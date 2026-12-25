@@ -443,7 +443,7 @@ func (h *handlers) listPageData(w http.ResponseWriter, r *http.Request) {
 		q := h.d.DB.Q(ctx)
 		var a db.Args
 		where := db.And("organisation_id = "+a.Add(actor.OrganisationID), authz.EngagementVisibility(actor, "reports.engagement_id", &a))
-		rows, err := q.Query(ctx, `select id::text, title, status::text, current_version, updated_at from reports where `+where+` order by updated_at desc limit 100`, a.Values()...)
+		rows, err := q.Query(ctx, `select id::text, title, status::text, current_version, updated_at from reports where `+where+` order by updated_at desc`, a.Values()...)
 		if err != nil {
 			return err
 		}

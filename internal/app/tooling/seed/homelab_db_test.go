@@ -55,10 +55,13 @@ func TestHomelabSeedResetsIdentitiesAgainstDatabase(t *testing.T) {
 	if err := seed.Homelab(ctx, database, opts); err != nil {
 		t.Fatal(err)
 	}
-	// Dirty the identities the way a failed E2E run can.
+	// Dirty the identities and age the seeded report the way cumulative E2E runs do.
 	for _, sql := range []string{
 		`update users set banned = true, two_factor_enabled = true where id = '` + seed.HomelabReviewerID + `'`,
 		`insert into login_attempts (identifier, succeeded) values ('e2e-admin@homelab.invalid', false)`,
+		`update reports set updated_at = '2026-01-01T00:00:00Z' where id = '` + seed.ReportID + `'`,
+		`insert into reports (organisation_id, client_id, engagement_id, title, status, created_by, updated_at)
+values ('` + seed.OrganisationID + `', '` + seed.ClientID + `', '` + seed.EngagementID + `', 'Synthetic E2E report', 'draft', '` + seed.UserID + `', '2026-06-01T00:00:00Z')`,
 	} {
 		if _, err := pool.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
@@ -82,13 +85,16 @@ where a.user_id = $1 and a.provider_id = 'credential'`, id).Scan(&hash, &banned,
 			t.Fatalf("%s not reset: banned=%v twoFactor=%v", id, banned, twoFactor)
 		}
 	}
-	var attempts, findings, members int
+	var attempts, findings, members, totalReports int
+	var topReportID string
 	if err := pool.QueryRow(ctx, `select (select count(*) from login_attempts where identifier = 'e2e-admin@homelab.invalid'),
-  (select count(*) from findings where id = $1), (select count(*) from organisation_members where organisation_id = $2)`,
-		seed.FindingID, seed.OrganisationID).Scan(&attempts, &findings, &members); err != nil {
+  (select count(*) from findings where id = $1), (select count(*) from organisation_members where organisation_id = $2),
+  (select count(*) from reports where organisation_id = $2),
+  (select id::text from reports where organisation_id = $2 order by updated_at desc limit 1)`,
+		seed.FindingID, seed.OrganisationID).Scan(&attempts, &findings, &members, &totalReports, &topReportID); err != nil {
 		t.Fatal(err)
 	}
-	if attempts != 0 || findings != 1 || members != 2 { // admin + reviewer only
-		t.Fatalf("attempts=%d findings=%d members=%d", attempts, findings, members)
+	if attempts != 0 || findings != 1 || members != 2 || totalReports != 2 || topReportID != seed.ReportID {
+		t.Fatalf("attempts=%d findings=%d members=%d totalReports=%d topReportID=%s", attempts, findings, members, totalReports, topReportID)
 	}
 }
