@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,10 @@ import (
 	"dingodocs/internal/integrationcrypto"
 	"dingodocs/internal/outbound"
 )
+
+var uuidPattern = regexp.MustCompile(`^(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func isUUID(s string) bool { return uuidPattern.MatchString(s) }
 
 const deliveryTimeout = 10 * time.Second
 
@@ -57,17 +62,17 @@ func (d *Delivery) httpClient() *http.Client {
 func (d *Delivery) Install(r *Registry) {
 	r.Register("webhook.deliver", func(ctx context.Context, job Job) error {
 		id, ok := job.Payload["deliveryId"].(string)
-		if !ok || strings.TrimSpace(id) == "" {
+		if !ok || !isUUID(strings.TrimSpace(id)) {
 			return errors.New("Webhook job payload is invalid")
 		}
-		return d.deliverWebhook(ctx, job.OrganisationID, id)
+		return d.deliverWebhook(ctx, job.OrganisationID, strings.TrimSpace(id))
 	})
 	r.Register("notification.deliver", func(ctx context.Context, job Job) error {
 		id, ok := job.Payload["deliveryId"].(string)
-		if !ok || strings.TrimSpace(id) == "" {
+		if !ok || !isUUID(strings.TrimSpace(id)) {
 			return errors.New("Notification job payload is invalid")
 		}
-		return d.deliverNotification(ctx, job.OrganisationID, id)
+		return d.deliverNotification(ctx, job.OrganisationID, strings.TrimSpace(id))
 	})
 }
 
@@ -140,6 +145,9 @@ func (d *Delivery) DeliverWebhook(ctx context.Context, deliveryID string) error 
 }
 
 func (d *Delivery) deliverWebhook(ctx context.Context, organisationID, deliveryID string) error {
+	if !isUUID(deliveryID) || (organisationID != "" && !isUUID(organisationID)) {
+		return errors.New("Webhook job payload is invalid")
+	}
 	var (
 		eventID, eventType, url, secretEncrypted string
 		deliveryStatus                           string
@@ -277,6 +285,9 @@ func (d *Delivery) DeliverNotification(ctx context.Context, deliveryID string) e
 }
 
 func (d *Delivery) deliverNotification(ctx context.Context, organisationID, deliveryID string) error {
+	if !isUUID(deliveryID) || (organisationID != "" && !isUUID(organisationID)) {
+		return errors.New("Notification job payload is invalid")
+	}
 	var (
 		message                          notificationMessage
 		deliveryStatus                   string
@@ -346,7 +357,7 @@ func (d *Delivery) providerSend(ctx context.Context, provider string, configurat
 	}
 	switch provider {
 	case "in_app":
-		if configuration.UserID == "" {
+		if !isUUID(configuration.UserID) {
 			return errors.New("in-app notifications require a member")
 		}
 		tag, err := d.Pool.Exec(ctx, `

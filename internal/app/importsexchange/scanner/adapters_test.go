@@ -86,7 +86,7 @@ func TestRejectsActiveXMLEntities(t *testing.T) {
 func TestMapsLeadingSeverityToken(t *testing.T) {
 	cases := [][2]string{
 		{"Medium (High)", "medium"}, {"Low (Medium)", "low"}, {"High", "high"},
-		{"Very High", "critical"}, {"very high", "critical"}, {"critical", "critical"},
+		{"Very High", "critical"}, {"very high", "critical"}, {"Very  High", "critical"}, {"very\thigh", "critical"}, {"veryfoohigh", "informational"}, {"critical", "critical"},
 		{"4", "critical"}, {"3", "high"}, {"2", "medium"}, {"1", "low"},
 		{"0", "informational"}, {"informational", "informational"}, {"info", "informational"},
 		{"none", "informational"}, {"", "informational"}, {"unknown", "informational"},

@@ -176,7 +176,7 @@ func (h *handlers) securityPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// sessions: no RLS (Better Auth table), system path.
 	rows, err := h.d.DB.System().Query(r.Context(), `select id, user_agent, ip_address, created_at, updated_at, expires_at
-from sessions where user_id = $1 and impersonated_by is null order by updated_at desc, id desc`, a.UserID)
+from sessions where user_id = $1 and impersonated_by is null and expires_at > now() and absolute_expires_at > now() order by updated_at desc, id desc`, a.UserID)
 	if err != nil {
 		writeErr(w, r, err)
 		return

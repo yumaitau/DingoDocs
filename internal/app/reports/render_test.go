@@ -464,3 +464,43 @@ func TestRenderEdgeCasesWhitespaceLogoWideTableAndMultilineMarkdown(t *testing.T
 		t.Fatalf("pdf render with NUL/CRLF in code block failed: %v", err)
 	}
 }
+
+func TestOfficeEmptySeverityBarsAndCRLFNormalisation(t *testing.T) {
+	m := fixtureModel()
+	m.SeverityCounts = nil
+	m.Findings[0].Title = "CRLF\r\nTitle\rLine"
+	m.Sections = []ModelSection{
+		{Definition: sec("chart", "chart", "Empty severity overview")},
+		{Definition: sec("code", "code", "Code"), Content: ptr("line1\r\nline2\rline3")},
+		{Definition: sec("findings", "findings", "Findings")},
+	}
+
+	docx, err := Render(m, "docx")
+	if err != nil {
+		t.Fatalf("docx render failed: %v", err)
+	}
+	docxFiles := assertValidZipXML(t, docx)
+	docXML := docxFiles["word/document.xml"]
+	if strings.Contains(docXML, "</w:tblGrid></w:tbl>") {
+		t.Fatalf("docx emitted schema-invalid empty table without rows: %s", docXML)
+	}
+	if strings.Contains(docXML, "\r") {
+		t.Fatalf("docx still contains raw CR byte: %q", docXML)
+	}
+	if !strings.Contains(docXML, "<w:t xml:space=\"preserve\">line1</w:t>") || !strings.Contains(docXML, "<w:t xml:space=\"preserve\">line2</w:t>") || !strings.Contains(docXML, "<w:t xml:space=\"preserve\">line3</w:t>") {
+		t.Fatalf("docx code block did not split CRLF/CR lines cleanly: %s", docXML)
+	}
+
+	mPPT := fixtureModel()
+	mPPT.Findings[0].Title = "Slide\r\nFinding\rDetail"
+	pptx, err := Render(mPPT, "pptx")
+	if err != nil {
+		t.Fatalf("pptx render failed: %v", err)
+	}
+	pptxFiles := assertValidZipXML(t, pptx)
+	for name, content := range pptxFiles {
+		if strings.HasPrefix(name, "ppt/slides/") && strings.Contains(content, "\r") {
+			t.Fatalf("pptx slide %s contains raw CR byte", name)
+		}
+	}
+}

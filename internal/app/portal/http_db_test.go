@@ -184,6 +184,16 @@ func TestPortalHTTP(t *testing.T) {
 		if rec.Code != 200 || len(m["devices"].([]any)) == 0 {
 			t.Fatal(rec.Code, m)
 		}
+		// Expired sessions (idle or absolute) must not be listed as active signed-in devices.
+		activeCount := len(m["devices"].([]any))
+		hf.fx.Exec(t, `insert into sessions (token, user_id, expires_at, absolute_expires_at, ip_address, user_agent)
+values ('portal-expired-idle', $1, now() - interval '5 minutes', now() + interval '1 hour', '127.0.0.1', 'ExpiredIdleBrowser'),
+       ('portal-expired-abs', $1, now() + interval '1 hour', now() - interval '5 minutes', '127.0.0.1', 'ExpiredAbsBrowser')`, ids["clientUser"])
+		rec = hf.do("client", "GET", "/api/app/portal/security", "", false)
+		m = decodeBody(t, rec)
+		if rec.Code != 200 || len(m["devices"].([]any)) != activeCount {
+			t.Fatalf("expected expired sessions to be excluded (want %d devices), got %d: %v", activeCount, len(m["devices"].([]any)), m)
+		}
 	})
 
 	t.Run("remediation action persists and enforces CSRF", func(t *testing.T) {

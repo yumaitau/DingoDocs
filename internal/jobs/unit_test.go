@@ -291,14 +291,28 @@ func TestProviderSendSMTPBlankRecipientFallsBackToChannel(t *testing.T) {
 	}
 }
 
-func TestDeliveryInstallRejectsBlankDeliveryID(t *testing.T) {
+func TestDeliveryInstallRejectsInvalidUUIDs(t *testing.T) {
 	reg := NewRegistry()
-	(&Delivery{}).Install(reg)
+	d := &Delivery{}
+	d.Install(reg)
+	validUUID := "00000000-0000-4000-8000-000000000001"
 	for _, jobType := range []string{"webhook.deliver", "notification.deliver"} {
-		for _, payload := range []map[string]any{nil, {}, {"deliveryId": "   "}} {
-			if err := reg.Handle(context.Background(), Job{Type: jobType, Payload: payload}); err == nil {
-				t.Fatalf("%s with payload %#v should fail", jobType, payload)
+		for _, job := range []Job{
+			{Type: jobType, Payload: nil},
+			{Type: jobType, Payload: map[string]any{}},
+			{Type: jobType, Payload: map[string]any{"deliveryId": "   "}},
+			{Type: jobType, Payload: map[string]any{"deliveryId": "not-a-uuid"}},
+			{Type: jobType, OrganisationID: "not-a-uuid", Payload: map[string]any{"deliveryId": validUUID}},
+		} {
+			if err := reg.Handle(context.Background(), job); err == nil {
+				t.Fatalf("%s with job %#v should fail", jobType, job)
 			}
 		}
+	}
+	if err := d.providerSend(context.Background(), "in_app", channelConfiguration{UserID: "not-a-uuid"}, notificationMessage{
+		organisationID: validUUID,
+		title:          "Alert",
+	}); err == nil || !strings.Contains(err.Error(), "require a member") {
+		t.Fatalf("in_app non-UUID user should fail cleanly, got %v", err)
 	}
 }

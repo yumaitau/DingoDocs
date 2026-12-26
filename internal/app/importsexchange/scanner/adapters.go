@@ -1438,7 +1438,10 @@ func isIPv6(s string) bool {
 	return err == nil && addr.Is6()
 }
 
-var severityLead = regexp.MustCompile(`^(?:very[\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]+high|[0-9]+|[a-z]+)`)
+var (
+	severityLead = regexp.MustCompile(`^(?:very[\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]+high|[0-9]+|[a-z]+)`)
+	veryHighLead = regexp.MustCompile(`^very[\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]+high$`)
+)
 
 // MapSeverity mirrors mapSeverity(): the leading token decides.
 func MapSeverity(value any) string {
@@ -1448,7 +1451,7 @@ func MapSeverity(value any) string {
 	raw := ToLower(Trim(jsString(value)))
 	lead := severityLead.FindString(raw)
 	switch {
-	case lead == "4" || lead == "critical" || lead == "very high":
+	case lead == "4" || lead == "critical" || veryHighLead.MatchString(lead):
 		return "critical"
 	case lead == "3" || lead == "high":
 		return "high"

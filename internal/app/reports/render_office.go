@@ -80,6 +80,7 @@ func createStoredZip(entries []zipEntry) []byte {
 }
 
 func escapeXML(v string) string {
+	v = strings.ReplaceAll(strings.ReplaceAll(v, "\r\n", "\n"), "\r", "\n")
 	v = stripInvalidXML(v)
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(v)
 }
@@ -166,9 +167,15 @@ func renderXLSX(m *DocumentModel) []byte {
 
 // ---- PPTX ----------------------------------------------------------------
 
+func normaliseLines(s string) []string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.Split(s, "\n")
+}
+
 func pptxSlide(index int, title, body string) string {
 	var paras strings.Builder
-	for _, line := range strings.Split(body, "\n") {
+	for _, line := range normaliseLines(body) {
 		if line == "" {
 			line = " "
 		}
@@ -306,7 +313,7 @@ func (w *docxWriter) para(pPr string, runs ...string) {
 }
 
 func runsWithLineBreaks(text, props string) string {
-	lines := strings.Split(text, "\n")
+	lines := normaliseLines(text)
 	var b strings.Builder
 	for i, line := range lines {
 		if i > 0 {
@@ -377,6 +384,9 @@ func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
 }
 
 func (w *docxWriter) severityBars(c Counts, primary string) {
+	if len(c) == 0 {
+		return
+	}
 	max := 1
 	for _, e := range c {
 		if e.Value > max {
@@ -466,7 +476,7 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 		w.heading(1, sectionTitle(d), pageBreakBefore(d))
 		switch d.Type {
 		case "code":
-			for _, line := range strings.Split(deref(content), "\n") {
+			for _, line := range normaliseLines(deref(content)) {
 				if line == "" {
 					line = " "
 				}
