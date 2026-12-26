@@ -2,6 +2,7 @@ package findings
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"mime/multipart"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/storage"
 )
 
 // Ports src/features/findings/workflow.test.ts, src/lib/findings/*.test.ts,
@@ -396,5 +398,58 @@ func TestParseMultipart(t *testing.T) {
 	// Unsupported content type fails cleanly.
 	if _, _, err := parseMultipart("application/json", []byte(`{}`)); err == nil {
 		t.Fatal("expected error for application/json")
+	}
+}
+
+func TestParseAnnotationRejectsNonFiniteAndOversizedDrawings(t *testing.T) {
+	for _, bad := range []form{
+		{"type": "crop", "left": "NaN", "top": "0", "width": "10", "height": "10"},
+		{"type": "crop", "left": "0", "top": "0", "width": "Inf", "height": "10"},
+		{"type": "blur", "sigma": "NaN"},
+		{"type": "drawing", "points": "NaN,5 10,10"},
+		{"type": "drawing", "points": "Inf,5 10,10"},
+	} {
+		if _, err := parseAnnotation(bad); err == nil {
+			t.Fatalf("expected validation error for %v", bad)
+		}
+	}
+
+	// Drawing with >1000 points must fail fast with a single size issue.
+	tooMany := strings.Repeat("1,2 ", 1005)
+	_, err := parseAnnotation(form{"type": "drawing", "points": tooMany})
+	e, ok := apperr.As(err)
+	if !ok || e.Status != 400 {
+		t.Fatalf("expected 400 validation error, got %v", err)
+	}
+	issues := e.Details.([]apperr.Issue)
+	if len(issues) != 1 {
+		t.Fatalf("expected single issue for >1000 points, got %d", len(issues))
+	}
+}
+
+func TestLocalStorageExistsDirectoryAndReadLimited(t *testing.T) {
+	ctx := context.Background()
+	store := LocalStorage{Root: t.TempDir()}
+	if _, err := store.Put(ctx, storage.PutInput{
+		Key:          "org/sub/file.txt",
+		Body:         strings.NewReader("0123456789"),
+		MediaType:    "text/plain",
+		ExpectedSize: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.Exists(ctx, "org/sub/file.txt"); err != nil || !ok {
+		t.Fatalf("file exists = (%v, %v)", ok, err)
+	}
+	if ok, err := store.Exists(ctx, "org/sub"); err != nil || ok {
+		t.Fatalf("directory must not report as object: (%v, %v)", ok, err)
+	}
+
+	svc := &EvidenceService{Storage: store}
+	if got, err := svc.ReadLimited(ctx, "org/sub/file.txt", 10); err != nil || string(got) != "0123456789" {
+		t.Fatalf("ReadLimited exact = (%q, %v)", got, err)
+	}
+	if _, err := svc.ReadLimited(ctx, "org/sub/file.txt", 5); err == nil {
+		t.Fatal("expected error when object exceeds limit")
 	}
 }

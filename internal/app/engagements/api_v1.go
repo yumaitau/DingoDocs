@@ -137,8 +137,9 @@ func (h *handlers) listClientsV1(w http.ResponseWriter, r *http.Request) {
 	var total int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		qr := h.d.DB.Q(ctx)
+		offset := int64(page-1) * int64(pageSize)
 		rows, err := qr.Query(ctx, `select `+clientColumns+` from clients c where `+where+
-			` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.Itoa((page-1)*pageSize), args.Values()...)
+			` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
 		if data, err = collect(rows, err, scanClient); err != nil {
 			return err
 		}
@@ -185,8 +186,9 @@ func (h *handlers) listEngagementsV1(w http.ResponseWriter, r *http.Request) {
 	var total int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		qr := h.d.DB.Q(ctx)
+		offset := int64(page-1) * int64(pageSize)
 		rows, err := qr.Query(ctx, `select `+engagementColumns+` from engagements e where `+where+
-			` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.Itoa((page-1)*pageSize), args.Values()...)
+			` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
 		if data, err = collect(rows, err, scanEngagement); err != nil {
 			return err
 		}
@@ -747,8 +749,9 @@ func (h *handlers) listTasksV1(w http.ResponseWriter, r *http.Request) {
 	var total int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		qr := h.d.DB.Q(ctx)
+		offset := int64(page-1) * int64(pageSize)
 		rows, err := qr.Query(ctx, `select `+prefixColumns("t", taskColumns)+` from tasks t where `+where+
-			` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.Itoa((page-1)*pageSize), args.Values()...)
+			` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
 		if data, err = collect(rows, err, scanTask); err != nil {
 			return err
 		}

@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -290,13 +291,9 @@ func (h *handlers) createFinding(w http.ResponseWriter, r *http.Request) {
 }
 
 func readJSON[T any](r *http.Request, parse func(any) (T, error)) (T, error) {
-	var zero T
-	body, err := httpx.ReadBody(r, httpx.DefaultJSONBodyLimit)
-	if err != nil {
-		return zero, err
-	}
 	var raw any
-	if err := httpx.DecodeJSON(requestWithBody(r, body), httpx.DefaultJSONBodyLimit, &raw); err != nil {
+	if err := httpx.DecodeJSON(r, httpx.DefaultJSONBodyLimit, &raw); err != nil {
+		var zero T
 		return zero, err
 	}
 	return parse(raw)
@@ -309,14 +306,6 @@ func readOptionalJSON[T any](r *http.Request, parse func(any) (T, error)) (T, er
 		return zero, err
 	}
 	return parse(raw)
-}
-
-func requestWithBody(r *http.Request, body []byte) *http.Request {
-	c := r.Clone(r.Context())
-	c.Body = io.NopCloser(strings.NewReader(string(body)))
-	c.ContentLength = int64(len(body))
-	c.Header.Del("Content-Length")
-	return c
 }
 
 // visibleEngagement looks up a finding's engagement with engagementVisibility.
@@ -910,6 +899,7 @@ func (h *handlers) downloadEvidence(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if url != "" {
+			w.Header().Set("Cache-Control", "private, no-store")
 			w.Header().Set("Location", url)
 			w.WriteHeader(http.StatusSeeOther)
 			return
@@ -1122,7 +1112,7 @@ func parseMultipart(contentType string, body []byte) (map[string][]string, []mul
 	}
 	switch mt {
 	case "multipart/form-data":
-		reader := multipart.NewReader(strings.NewReader(string(body)), params["boundary"])
+		reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
 		for {
 			part, err := reader.NextPart()
 			if err == io.EOF {
@@ -1132,6 +1122,7 @@ func parseMultipart(contentType string, body []byte) (map[string][]string, []mul
 				return nil, nil, apperr.Domain("Failed to parse body as FormData.")
 			}
 			data, err := io.ReadAll(part)
+			_ = part.Close()
 			if err != nil {
 				return nil, nil, apperr.Domain("Failed to parse body as FormData.")
 			}

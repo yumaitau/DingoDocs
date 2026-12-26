@@ -106,8 +106,8 @@ func (l LocalStorage) Exists(_ context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, err = os.Stat(p)
-	return err == nil, nil
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir(), nil
 }
 
 // HealthCheck implements storage.Provider.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -1173,10 +1174,7 @@ func fetchError(ctx context.Context, err error) error {
 // errorMessage mirrors `error instanceof Error ? error.message : fallback`
 // without leaking database errors.
 func errorMessage(err error, fallback string) string {
-	if httpx.IsDatabaseError(err) {
-		return fallback
-	}
-	if err.Error() == "" {
+	if err == nil || httpx.IsDatabaseError(err) || err.Error() == "" {
 		return fallback
 	}
 	return err.Error()
@@ -1375,7 +1373,7 @@ func parseAnnotation(f form) (AnnotationOperation, error) {
 		if strings.TrimSpace(s) == "" {
 			n, err = 0, nil // z.coerce.number(): Number("") === 0
 		}
-		if err != nil {
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 			v.add([]any{key}, "invalid_type", "Invalid input: expected number, received NaN")
 			return nil
 		}
@@ -1405,7 +1403,7 @@ func parseAnnotation(f form) (AnnotationOperation, error) {
 		op.Left, op.Top, op.Width, op.Height = number("left", true, false), number("top", true, false), number("width", true, true), number("height", true, true)
 		if s, present := raw["sigma"].(string); present && s != "" {
 			n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-			if err != nil || n < 0.3 || n > 100 {
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0.3 || n > 100 {
 				v.add([]any{"sigma"}, "too_small", "Number out of range")
 			}
 			op.Sigma = &n
@@ -1419,9 +1417,10 @@ func parseAnnotation(f form) (AnnotationOperation, error) {
 			v.add([]any{}, "too_small", "Too small: expected string to have >=3 characters")
 			break
 		}
-		pairs := regexp.MustCompile(`\s+`).Split(encoded, -1)
+		pairs := strings.Fields(encoded)
 		if len(pairs) < 2 || len(pairs) > 1_000 {
 			v.add([]any{}, "too_small", "Drawing requires between 2 and 1000 points")
+			break
 		}
 		for i, pair := range pairs {
 			xy := strings.Split(pair, ",")
@@ -1431,7 +1430,7 @@ func parseAnnotation(f form) (AnnotationOperation, error) {
 			if len(xy) > 1 {
 				py, errY = strconv.ParseFloat(xy[1], 64)
 			}
-			if errX != nil || errY != nil || px < 0 || py < 0 || px > 100_000 || py > 100_000 {
+			if errX != nil || errY != nil || math.IsNaN(px) || math.IsInf(px, 0) || math.IsNaN(py) || math.IsInf(py, 0) || px < 0 || py < 0 || px > 100_000 || py > 100_000 {
 				v.add([]any{i}, "invalid_type", "Invalid point")
 			}
 			op.Points = append(op.Points, Point{px, py})

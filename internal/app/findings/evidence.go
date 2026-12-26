@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -164,7 +165,7 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, in.Engag
 			if err := q.QueryRow(ctx, `select retention_policy from clients where id = $1 and deleted_at is null limit 1`, prep.clientID).Scan(&policy); err == nil {
 				var p map[string]any
 				_ = json.Unmarshal(policy, &p)
-				if days, ok := p["evidenceDays"].(float64); ok && days > 0 {
+				if days, ok := p["evidenceDays"].(float64); ok && !math.IsNaN(days) && !math.IsInf(days, 0) && days > 0 && days <= 36500 {
 					t := time.Now().Add(time.Duration(days * float64(24*time.Hour)))
 					prep.retentionUntil = &t
 				}
@@ -276,6 +277,9 @@ and id = any($3::uuid[]) and deleted_at is null`, a.OrganisationID, in.Engagemen
 				valid = append(valid, id)
 			}
 			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
 			if len(valid) != len(ids) {
 				return EvidenceScopeError("One or more linked assets are unavailable")
 			}
@@ -424,6 +428,9 @@ and deleted_at is null`, organisationID, userID)
 				a.EngagementIDs = append(a.EngagementIDs, id)
 			}
 			rows.Close()
+			if err := rows.Err(); err != nil {
+				return a, err
+			}
 		}
 		return a, nil
 	}
@@ -489,8 +496,20 @@ func (s *EvidenceService) ListEngagement(ctx context.Context, a EvidenceActor, e
 	return out, rows.Err()
 }
 
-// Read returns the stored bytes for a row.
+var defaultMalwareScanClient = &http.Client{
+	Transport: http.DefaultTransport.(*http.Transport).Clone(),
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return fmt.Errorf("redirect refused")
+	},
+}
+
+// Read returns the stored bytes for a row, bounded to absoluteMaxUploadBytes.
 func (s *EvidenceService) Read(ctx context.Context, key string) ([]byte, error) {
+	return s.ReadLimited(ctx, key, absoluteMaxUploadBytes)
+}
+
+// ReadLimited returns at most maxBytes from the stored object.
+func (s *EvidenceService) ReadLimited(ctx context.Context, key string, maxBytes int64) ([]byte, error) {
 	provider, err := s.provider()
 	if err != nil {
 		return nil, err
@@ -500,7 +519,14 @@ func (s *EvidenceService) Read(ctx context.Context, key string) ([]byte, error) 
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(rc)
+	data, err := io.ReadAll(io.LimitReader(rc, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, apperr.Domain("Evidence object exceeds maximum allowed size")
+	}
+	return data, nil
 }
 
 // CreateAnnotation mirrors createEvidenceAnnotation. Callers must not hold
@@ -607,8 +633,7 @@ func (s *EvidenceService) ScanJob(ctx context.Context, evidenceID string) error 
 	req.Header.Set("X-Content-Sha256", row.SHA256)
 	client := s.HTTPClient
 	if client == nil {
-		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("redirect refused") }}
-		defer client.CloseIdleConnections()
+		client = defaultMalwareScanClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {

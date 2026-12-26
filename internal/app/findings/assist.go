@@ -44,7 +44,18 @@ var assistField = map[string]*string{
 
 var aiProviders = []string{"ollama", "openai", "anthropic"}
 
-const defaultOllamaBaseURL = "http://127.0.0.1:11434"
+const (
+	defaultOllamaBaseURL = "http://127.0.0.1:11434"
+	maxCaptionImageBytes = 20 << 20
+)
+
+var defaultOllamaHTTPClient = &http.Client{
+	Timeout:   60 * time.Second,
+	Transport: http.DefaultTransport.(*http.Transport).Clone(),
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return fmt.Errorf("redirects are not permitted")
+	},
+}
 
 // Assist runs the AI requests. HTTPClient overrides the provider client
 // (tests).
@@ -104,17 +115,15 @@ func (x *Assist) providerBaseURL(ctx context.Context, provider string, configure
 	return strings.TrimSuffix(u.String(), "/"), nil
 }
 
-func (x *Assist) client(provider, target string) *http.Client {
+func (x *Assist) client(provider, target string) (*http.Client, bool) {
 	if x.HTTPClient != nil {
-		return x.HTTPClient
+		return x.HTTPClient, false
 	}
 	if provider == "ollama" && x.isOperatorOllamaOrigin(target) {
-		return &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return fmt.Errorf("redirects are not permitted")
-		}}
+		return defaultOllamaHTTPClient, false
 	}
 	development := x.getenv("NODE_ENV") != "production"
-	return outbound.Client(outbound.Options{AllowHTTP: development, AllowLoopback: provider == "ollama" && development, Lookup: x.Lookup}, 60*time.Second)
+	return outbound.Client(outbound.Options{AllowHTTP: development, AllowLoopback: provider == "ollama" && development, Lookup: x.Lookup}, 60*time.Second), true
 }
 
 type aiImage struct{ mediaType, base64 string }
@@ -131,8 +140,8 @@ func (x *Assist) post(ctx context.Context, provider, target string, headers map[
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	client := x.client(provider, target)
-	if x.HTTPClient == nil {
+	client, ephemeral := x.client(provider, target)
+	if ephemeral {
 		defer client.CloseIdleConnections()
 	}
 	resp, err := client.Do(req)
@@ -422,7 +431,7 @@ where organisation_id = $1 and engagement_id = $2 and status = 'published' and d
 		if provider.Name() != selected.storageProvider {
 			return AssistResult{}, apperr.Domain("Evidence storage provider is unavailable")
 		}
-		content, err := x.evidence.Read(ctx, selected.storageKey)
+		content, err := x.evidence.ReadLimited(ctx, selected.storageKey, maxCaptionImageBytes)
 		if err != nil {
 			return AssistResult{}, err
 		}
