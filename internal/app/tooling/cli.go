@@ -123,7 +123,12 @@ func (a cliArgs) path(key string) (string, error) {
 
 const maxCLIResponseBytes = 64 << 20
 
-var defaultCLIHTTPClient = &http.Client{Timeout: 30 * time.Second}
+var defaultCLIHTTPClient = &http.Client{
+	Timeout: 30 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 // cliCommand adapts a CLI function to Command.Run. Non-zero exits call
 // os.Exit after the command wrote its own stderr (like process.exit).
@@ -190,12 +195,24 @@ func nodeFSError(err error, path string) error {
 
 func (c *cliEnv) readFile(path string) (string, error) {
 	abs := c.resolve(path)
-	data, err := os.ReadFile(abs)
+	f, err := os.Open(abs)
 	if err != nil {
 		return "", nodeFSError(err, abs)
 	}
-	if strings.HasSuffix(abs, string(filepath.Separator)) {
-		return "", fmt.Errorf("EISDIR: illegal operation on a directory, read")
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", nodeFSError(err, abs)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("EISDIR: illegal operation on a directory, open '%s'", abs)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxCLIResponseBytes+1))
+	if err != nil {
+		return "", nodeFSError(err, abs)
+	}
+	if len(data) > maxCLIResponseBytes {
+		return "", fmt.Errorf("file '%s' exceeds maximum supported size (%d bytes)", abs, maxCLIResponseBytes)
 	}
 	// readFile(..., "utf8") strips a leading BOM and replaces invalid bytes.
 	text := strings.TrimPrefix(string(data), "\uFEFF")

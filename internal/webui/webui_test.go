@@ -98,4 +98,11 @@ func TestSignInRedirectCleansProtocolRelativePath(t *testing.T) {
 	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 		t.Fatalf("Cache-Control = %q, want no-store", cc)
 	}
+
+	req2 := httptest.NewRequest("GET", "http://dingodocs.test/\\evil.example/phish", nil)
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusTemporaryRedirect || rec2.Header().Get("Location") != "/sign-in?next=%2Fevil.example%2Fphish" {
+		t.Fatalf("backslash redirect = %d %q", rec2.Code, rec2.Header().Get("Location"))
+	}
 }

@@ -6,8 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"dingodocs/internal/app/tooling/jsonv"
 )
 
 func TestClientEscapesPathSegments(t *testing.T) {
@@ -82,5 +86,29 @@ func TestClientTrimsTrailingSlashesAndReadLineLimited(t *testing.T) {
 	}
 	if _, err := readLineLimited(bufio.NewReaderSize(strings.NewReader(strings.Repeat("x", 64)), 16), 32); !errors.Is(err, ErrStdioLineTooLong) {
 		t.Fatalf("readLineLimited oversized = %v, want ErrStdioLineTooLong", err)
+	}
+}
+
+func TestClientRefusesRedirectsAndCapsLocalFileReads(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, fixtureKey)
+	if _, err := c.ListEngagements(context.Background()); err == nil || !strings.Contains(err.Error(), "302") {
+		t.Fatalf("expected 302 refusal without following redirect, got %v", err)
+	}
+
+	dir := t.TempDir()
+	if _, err := c.IngestScannerResults(context.Background(), jsonv.NewObject("engagementId", "00000000-0000-4000-8000-000000000001", "adapter", "csv", "filePath", dir), "ingest"); err == nil || !strings.Contains(err.Error(), "EISDIR") {
+		t.Fatalf("directory filePath = %v, want EISDIR", err)
+	}
+	oversized := filepath.Join(dir, "huge.csv")
+	if err := os.WriteFile(oversized, make([]byte, maxScannerImportBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.IngestScannerResults(context.Background(), jsonv.NewObject("engagementId", "00000000-0000-4000-8000-000000000001", "adapter", "csv", "filePath", oversized), "ingest"); err == nil || !strings.Contains(err.Error(), "maximum allowed size") {
+		t.Fatalf("oversized filePath = %v, want size error", err)
 	}
 }

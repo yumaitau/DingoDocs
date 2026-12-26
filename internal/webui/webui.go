@@ -80,7 +80,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	p := path.Clean("/" + r.URL.Path)
+	p := path.Clean("/" + strings.ReplaceAll(r.URL.Path, `\`, "/"))
 	if !IsPublic(p) && !session.HasSessionCookie(r) {
 		w.Header().Set("Cache-Control", "no-store")
 		dest := "/sign-in?next=" + url.QueryEscape(p+querySuffix(r))

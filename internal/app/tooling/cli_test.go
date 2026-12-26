@@ -216,4 +216,10 @@ func TestWriteFileUsesOwnerOnlyPermissions(t *testing.T) {
 	if defaultCLIHTTPClient.Timeout <= 0 {
 		t.Fatal("defaultCLIHTTPClient must set a non-zero timeout")
 	}
+	if defaultCLIHTTPClient.CheckRedirect == nil {
+		t.Fatal("defaultCLIHTTPClient must not follow redirects by default")
+	}
+	if _, err := env.readFile(dir); err == nil || !strings.Contains(err.Error(), "EISDIR") {
+		t.Fatalf("readFile(dir) = %v, want EISDIR", err)
+	}
 }

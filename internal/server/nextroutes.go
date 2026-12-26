@@ -52,7 +52,9 @@ func nextPathRedirects(next http.Handler) http.Handler {
 		h.Set("Refresh", "0;url="+dest)
 		h["Content-Type"] = nil // no sniffed text/plain
 		w.WriteHeader(http.StatusPermanentRedirect)
-		_, _ = w.Write([]byte(dest))
+		if r.Method != http.MethodHead {
+			_, _ = w.Write([]byte(dest))
+		}
 	})
 }
 

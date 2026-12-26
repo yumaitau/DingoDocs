@@ -103,6 +103,11 @@ func TestTrailingSlashRedirect(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("HEAD", "/dashboard/", nil))
+	if rec.Code != 308 || rec.Header().Get("Location") != "/dashboard" || rec.Body.Len() != 0 {
+		t.Fatalf("HEAD /dashboard/ = %d %v %q", rec.Code, rec.Header(), rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	if rec.Code == 308 {
 		t.Fatal("/ must not redirect")

@@ -120,14 +120,22 @@ func FromEnvironment(getenv func(string) string) (*Client, error) {
 }
 
 // maxAPIResponseBytes caps REST responses buffered by the MCP client.
-const maxAPIResponseBytes = 32 << 20
+const (
+	maxAPIResponseBytes   = 32 << 20
+	maxLocalEvidenceBytes = 104_857_600
+)
 
-var defaultMCPHTTPClient = &http.Client{Timeout: 30 * time.Second}
+var defaultMCPHTTPClient = &http.Client{
+	Timeout: 30 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 // NewClient builds a client with a 30 s per-request timeout
 // (AbortSignal.timeout(30_000)).
 func NewClient(baseURL, apiKey string) *Client {
-	return &Client{BaseURL: trailingSlashes.ReplaceAllString(baseURL, ""), APIKey: apiKey, HTTP: defaultMCPHTTPClient, ReadFile: os.ReadFile}
+	return &Client{BaseURL: trailingSlashes.ReplaceAllString(baseURL, ""), APIKey: apiKey, HTTP: defaultMCPHTTPClient}
 }
 
 func withoutKey(o *jsonv.Object, keys ...string) *jsonv.Object {
@@ -220,12 +228,32 @@ func (c *Client) ListScope(ctx context.Context, engagementID string) (any, error
 // errExactlyOne mirrors "Provide exactly one of content or filePath".
 var errExactlyOne = errors.New("Provide exactly one of content or filePath")
 
-func (c *Client) readLocal(path string) ([]byte, error) {
-	read := c.ReadFile
-	if read == nil {
-		read = os.ReadFile
+func readFileBounded(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
-	data, err := read(path)
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.IsDir() {
+		return nil, &os.PathError{Op: "open", Path: path, Err: errors.New("is a directory")}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func (c *Client) readLocal(path string, maxBytes int64) ([]byte, error) {
+	var (
+		data []byte
+		err  error
+	)
+	if c.ReadFile != nil {
+		data, err = c.ReadFile(path)
+	} else {
+		data, err = readFileBounded(path, maxBytes)
+	}
 	if err != nil {
 		// Node: "ENOENT: no such file or directory, open '<path>'".
 		var pe *os.PathError
@@ -233,6 +261,9 @@ func (c *Client) readLocal(path string) ([]byte, error) {
 			return nil, fmt.Errorf("%s, open '%s'", nodeErrno(pe.Err), path)
 		}
 		return nil, err
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("File exceeds maximum allowed size (%d bytes)", maxBytes)
 	}
 	return data, nil
 }
@@ -257,7 +288,7 @@ func (c *Client) IngestScannerResults(ctx context.Context, input *jsonv.Object, 
 		return nil, errExactlyOne
 	}
 	if filePath != "" {
-		data, err := c.readLocal(filePath)
+		data, err := c.readLocal(filePath, maxScannerImportBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -309,7 +340,7 @@ func (c *Client) CaptureEvidence(ctx context.Context, input *jsonv.Object) (any,
 	data := []byte(content)
 	if filePath != "" {
 		var err error
-		if data, err = c.readLocal(filePath); err != nil {
+		if data, err = c.readLocal(filePath, maxLocalEvidenceBytes); err != nil {
 			return nil, err
 		}
 	}
