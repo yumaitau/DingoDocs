@@ -134,10 +134,20 @@ func sliceUTF16(v string, n int) string {
 	return v
 }
 
+func safeBodySize(size float64) float64 {
+	if math.IsNaN(size) || math.IsInf(size, 0) || size <= 0 {
+		return 11
+	}
+	if size > 72 {
+		return 72
+	}
+	return size
+}
+
 // jsNumber formats a float like JS Number#toString for ordinary magnitudes.
 func jsNumber(f float64) string {
-	if f == math.Trunc(f) && math.Abs(f) < 1e21 {
-		return strconv.FormatFloat(f, 'f', -1, 64)
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return "0"
 	}
 	return strconv.FormatFloat(f, 'f', -1, 64)
 }
@@ -157,7 +167,7 @@ func RenderHTML(m *DocumentModel) string {
 	b.WriteString("<!doctype html>\n")
 	b.WriteString(`<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` + "\n")
 	b.WriteString("<title>" + escapeHTML(m.Title) + "</title><style>\n")
-	b.WriteString(":root{--primary:" + primary + ";--accent:" + accent + "}*{box-sizing:border-box}body{margin:0;color:#17202a;background:#eef2f5;font-family:" + safeFont(m.Theme.BodyFont) + ",Arial,sans-serif;font-size:" + jsNumber(m.Theme.BodySize) + "px;line-height:1.55}.report{width:min(900px,100%);margin:0 auto;background:white;min-height:100vh;padding:64px 72px}.cover{min-height:780px;display:flex;flex-direction:column;justify-content:center;border-top:8px solid var(--primary)}.kicker{color:var(--accent);font-weight:700;text-transform:uppercase;letter-spacing:.12em}.cover h1{font:700 44px/1.12 " + heading + ",Arial,sans-serif;color:var(--primary);margin:16px 0}.meta{color:#53616d}.classification{margin-top:auto;border:1px solid #cbd5dc;padding:10px;text-align:center;font-weight:700}.logo{max-height:56px;margin-bottom:18px}.toc{padding-left:20px}.section{padding:32px 0;border-top:1px solid #dce3e8}.section.page-break{break-before:page}.section h2{font:700 26px/1.2 " + heading + ",Arial,sans-serif;color:var(--primary)}.finding{margin:24px 0;padding:20px;border-left:5px solid var(--accent);background:#f7f9fa}.severity{display:inline-block;border-radius:999px;padding:3px 9px;background:#e8eef2;font-size:12px;font-weight:700;text-transform:uppercase}table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #cbd5dc;padding:10px;text-align:left;vertical-align:top}th{background:#eef3f6;color:var(--primary)}.chart{margin:16px 0}.chart svg{max-width:100%;height:auto}.watermark{position:fixed;inset:45% 0 auto;transform:rotate(-28deg);text-align:center;font-size:70px;font-weight:700;color:rgba(80,90,100,.08);pointer-events:none}.signatures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px;margin-top:50px}.signature{border-top:1px solid #475569;padding-top:8px}" + customCSS + "\n")
+	b.WriteString(":root{--primary:" + primary + ";--accent:" + accent + "}*{box-sizing:border-box}body{margin:0;color:#17202a;background:#eef2f5;font-family:" + safeFont(m.Theme.BodyFont) + ",Arial,sans-serif;font-size:" + jsNumber(safeBodySize(m.Theme.BodySize)) + "px;line-height:1.55}.report{width:min(900px,100%);margin:0 auto;background:white;min-height:100vh;padding:64px 72px}.cover{min-height:780px;display:flex;flex-direction:column;justify-content:center;border-top:8px solid var(--primary)}.kicker{color:var(--accent);font-weight:700;text-transform:uppercase;letter-spacing:.12em}.cover h1{font:700 44px/1.12 " + heading + ",Arial,sans-serif;color:var(--primary);margin:16px 0}.meta{color:#53616d}.classification{margin-top:auto;border:1px solid #cbd5dc;padding:10px;text-align:center;font-weight:700}.logo{max-height:56px;margin-bottom:18px}.toc{padding-left:20px}.section{padding:32px 0;border-top:1px solid #dce3e8}.section.page-break{break-before:page}.section h2{font:700 26px/1.2 " + heading + ",Arial,sans-serif;color:var(--primary)}.finding{margin:24px 0;padding:20px;border-left:5px solid var(--accent);background:#f7f9fa}.severity{display:inline-block;border-radius:999px;padding:3px 9px;background:#e8eef2;font-size:12px;font-weight:700;text-transform:uppercase}table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #cbd5dc;padding:10px;text-align:left;vertical-align:top}th{background:#eef3f6;color:var(--primary)}.chart{margin:16px 0}.chart svg{max-width:100%;height:auto}.watermark{position:fixed;inset:45% 0 auto;transform:rotate(-28deg);text-align:center;font-size:70px;font-weight:700;color:rgba(80,90,100,.08);pointer-events:none}.signatures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px;margin-top:50px}.signature{border-top:1px solid #475569;padding-top:8px}" + customCSS + "\n")
 	b.WriteString("</style></head><body>")
 	if deref(m.Theme.Watermark) != "" {
 		b.WriteString(`<div class="watermark">` + escapeHTML(*m.Theme.Watermark) + "</div>")
@@ -427,6 +437,9 @@ func RenderMarkdown(m *DocumentModel) string {
 }
 
 func markdownTable(headers []string, rows [][]string) []string {
+	if len(headers) == 0 {
+		return nil
+	}
 	sep := make([]string, len(headers))
 	for i := range sep {
 		sep[i] = "---"

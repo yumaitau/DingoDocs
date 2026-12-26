@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,16 +69,24 @@ var loopbackHosts = map[string]bool{"127.0.0.1": true, "localhost": true, "::1":
 
 var digitsOnly = regexp.MustCompile(`^\d+$`)
 
+func isValidPort(raw string) bool {
+	if !digitsOnly.MatchString(raw) {
+		return false
+	}
+	n, err := strconv.Atoi(raw)
+	return err == nil && n >= 1 && n <= 65535
+}
+
 // InternalLoopbackOrigin mirrors internalLoopbackOrigin(requestUrl, envPort):
 // the trusted origin for in-process /api/mcp -> /api/v1 forwarding. It never
 // trusts an external Host header (SSRF / bearer-token forwarding).
 func InternalLoopbackOrigin(requestURL, envPort string) string {
 	port := "3000"
-	if envPort != "" && digitsOnly.MatchString(envPort) {
+	if isValidPort(envPort) {
 		port = envPort
 	}
 	if parsed, err := url.Parse(requestURL); err == nil && parsed.Scheme != "" {
-		if loopbackHosts[strings.ToLower(parsed.Hostname())] && parsed.Port() != "" && digitsOnly.MatchString(parsed.Port()) {
+		if loopbackHosts[strings.ToLower(parsed.Hostname())] && isValidPort(parsed.Port()) {
 			port = parsed.Port()
 		}
 	}
@@ -117,7 +126,7 @@ var defaultMCPHTTPClient = &http.Client{Timeout: 30 * time.Second}
 // NewClient builds a client with a 30 s per-request timeout
 // (AbortSignal.timeout(30_000)).
 func NewClient(baseURL, apiKey string) *Client {
-	return &Client{BaseURL: baseURL, APIKey: apiKey, HTTP: &http.Client{Timeout: 30 * time.Second}, ReadFile: os.ReadFile}
+	return &Client{BaseURL: baseURL, APIKey: apiKey, HTTP: defaultMCPHTTPClient, ReadFile: os.ReadFile}
 }
 
 func withoutKey(o *jsonv.Object, keys ...string) *jsonv.Object {

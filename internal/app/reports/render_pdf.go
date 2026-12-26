@@ -141,12 +141,7 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 	}
 	primary := safeColour(m.Theme.PrimaryColour, "#174b6b")
 	accent := safeColour(m.Theme.AccentColour, "#d59b2d")
-	bodySize := m.Theme.BodySize
-	if math.IsNaN(bodySize) || math.IsInf(bodySize, 0) || bodySize <= 0 {
-		bodySize = 11
-	} else if bodySize > 72 {
-		bodySize = 72
-	}
+	bodySize := safeBodySize(m.Theme.BodySize)
 	d.setFont("body", bodySize)
 	d.addPage()
 	imageSeq := 0

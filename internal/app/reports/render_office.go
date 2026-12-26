@@ -9,6 +9,7 @@ import (
 	_ "image/jpeg" // register decoders for screenshot dimensions
 	_ "image/png"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -115,9 +116,11 @@ func renderXLSX(m *DocumentModel) []byte {
 	for _, f := range m.Findings {
 		fields := FindingFieldBlocks(f)
 		mapping := []string{}
-		for _, line := range strings.Split(fields[7].Text, "\n") {
-			if line != "" {
-				mapping = append(mapping, strings.ReplaceAll(line, " — ", " "))
+		if len(fields) > 7 {
+			for _, line := range strings.Split(fields[7].Text, "\n") {
+				if line != "" {
+					mapping = append(mapping, strings.ReplaceAll(line, " — ", " "))
+				}
 			}
 		}
 		kev := ""
@@ -245,15 +248,20 @@ func loadReportImage(value any) (*reportImage, error) {
 	}
 	data := decodeDataURI(uri)
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width == 0 || cfg.Height == 0 {
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return nil, fmt.Errorf("Screenshot dimensions could not be read")
 	}
-	if cfg.Width*cfg.Height > 16_000_000 {
+	if int64(cfg.Width) > 16_000_000/int64(cfg.Height) {
 		return nil, fmt.Errorf("Input image exceeds pixel limit")
 	}
-	kind := "png"
-	if format == "jpeg" {
+	var kind string
+	switch format {
+	case "png":
+		kind = "png"
+	case "jpeg":
 		kind = "jpg"
+	default:
+		return nil, fmt.Errorf("Unsupported screenshot format")
 	}
 	return &reportImage{bytes: data, width: cfg.Width, height: cfg.Height, kind: kind}, nil
 }
@@ -271,7 +279,6 @@ type docxWriter struct {
 }
 
 func run(text string, props string) string {
-	text = stripInvalidXML(text)
 	return `<w:r>` + rPr(props) + `<w:t xml:space="preserve">` + escapeXML(text) + `</w:t></w:r>`
 }
 
@@ -385,6 +392,9 @@ func (w *docxWriter) severityBars(c Counts, primary string) {
 }
 
 func (w *docxWriter) imageScaled(img *reportImage, maxW, maxH float64, title, description, name string) {
+	if img == nil || img.width <= 0 || img.height <= 0 {
+		return
+	}
 	scale := math.Min(math.Min(maxW/float64(img.width), maxH/float64(img.height)), 1)
 	// docx ImageRun transformation is in pixels; 1 px = 9525 EMU.
 	cx := int(math.Max(1, math.Round(float64(img.width)*scale))) * 9525
@@ -509,8 +519,9 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 		return fmt.Sprintf(`<w:style w:type="paragraph" w:styleId="%s"><w:name w:val="heading %d"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="%d" w:after="%d"/><w:outlineLvl w:val="%d"/></w:pPr><w:rPr>%s<w:b/><w:color w:val="%s"/><w:sz w:val="%d"/></w:rPr></w:style>`,
 			id, level, before, after, level-1, fontProps(m.Theme.HeadingFont), primary, size)
 	}
+	bodyHalfPt := int(math.Round(safeBodySize(m.Theme.BodySize) * 2))
 	styles := xmlHeader + `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr>` + fontProps(m.Theme.BodyFont) +
-		fmt.Sprintf(`<w:color w:val="17202A"/><w:sz w:val="%d"/><w:szCs w:val="%d"/>`, int(m.Theme.BodySize*2), int(m.Theme.BodySize*2)) +
+		`<w:color w:val="17202A"/><w:sz w:val="` + strconv.Itoa(bodyHalfPt) + `"/><w:szCs w:val="` + strconv.Itoa(bodyHalfPt) + `"/>` +
 		`</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264"/></w:pPr></w:pPrDefault></w:docDefaults>` +
 		`<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>` +
 		headingStyle("Heading1", 1, 32, 320, 160) + headingStyle("Heading2", 2, 26, 240, 120) +

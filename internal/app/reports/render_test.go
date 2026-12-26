@@ -359,14 +359,37 @@ func TestPDFMultiPageTableAndEmptyGuards(t *testing.T) {
 }
 
 func TestPDFBodySizeBoundsAndLongHeaderClipping(t *testing.T) {
-	for _, size := range []float64{math.NaN(), math.Inf(1), -5, 0, 500} {
+	cases := []struct {
+		size       float64
+		wantHalfPt string
+		wantCSS    string
+	}{
+		{math.NaN(), "22", "font-size:11px"},
+		{math.Inf(1), "22", "font-size:11px"},
+		{-5, "22", "font-size:11px"},
+		{0, "22", "font-size:11px"},
+		{500, "144", "font-size:72px"},
+	}
+	for _, tc := range cases {
 		m := fixtureModel()
-		m.Theme.BodySize = size
+		m.Theme.BodySize = tc.size
 		m.Theme.HeaderLeft = ptr(strings.Repeat("Very Long Organisation Header ", 200))
 		m.Theme.FooterLeft = ptr(strings.Repeat("Very Long Footer Reference ", 200))
 		pdf, err := Render(m, "pdf")
 		if err != nil || string(pdf[:4]) != "%PDF" {
-			t.Fatalf("pdf render failed for BodySize=%v: %v", size, err)
+			t.Fatalf("pdf render failed for BodySize=%v: %v", tc.size, err)
+		}
+		docx, err := Render(m, "docx")
+		if err != nil {
+			t.Fatalf("docx render failed for BodySize=%v: %v", tc.size, err)
+		}
+		docxFiles := assertValidZipXML(t, docx)
+		if !strings.Contains(docxFiles["word/styles.xml"], `<w:sz w:val="`+tc.wantHalfPt+`"/>`) {
+			t.Fatalf("expected DOCX font size %s for BodySize=%v", tc.wantHalfPt, tc.size)
+		}
+		html := RenderHTML(m)
+		if !strings.Contains(html, tc.wantCSS) {
+			t.Fatalf("expected HTML %s for BodySize=%v", tc.wantCSS, tc.size)
 		}
 	}
 }

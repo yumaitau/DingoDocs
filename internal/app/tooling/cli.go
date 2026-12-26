@@ -526,6 +526,15 @@ func openSQL(ctx context.Context, databaseURL string) (*pgx.Conn, error) {
 	return pgx.Connect(cctx, databaseURL)
 }
 
+func closeSQL(conn *pgx.Conn) {
+	if conn == nil {
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = conn.Close(closeCtx)
+}
+
 func exportFindings(ctx context.Context, c *cliEnv, args cliArgs) error {
 	engagementID, out := args.get("engagement"), args.get("out")
 	if engagementID == "" || out == "" {
@@ -537,8 +546,14 @@ func exportFindings(ctx context.Context, c *cliEnv, args cliArgs) error {
 	}
 	var docs []*yamlDoc
 	if t.kind == "http" {
-		const pageSize = 100
+		const (
+			pageSize       = 100
+			maxExportPages = 10_000
+		)
 		for page := 1; ; page++ {
+			if page > maxExportPages {
+				return c.die("export pagination exceeded safety limit")
+			}
 			body, err := c.httpRequest(ctx, t, fmt.Sprintf("findings?engagementId=%s&page=%d&pageSize=%d", encodeURIComponent(engagementID), page, pageSize), "GET", "")
 			if err != nil {
 				return err
@@ -559,7 +574,7 @@ func exportFindings(ctx context.Context, c *cliEnv, args cliArgs) error {
 		if err != nil {
 			return err
 		}
-		defer conn.Close(context.Background())
+		defer closeSQL(conn)
 		rows, err := conn.Query(ctx, `select id::text, engagement_id::text, identifier, title, severity::text, status::text,
        likelihood, impact, cvss_vector, cvss_score::text,
        executive_summary, technical_detail, reproduction_steps,
@@ -702,7 +717,7 @@ func exportTemplates(ctx context.Context, c *cliEnv, args cliArgs) error {
 		if err != nil {
 			return err
 		}
-		defer conn.Close(context.Background())
+		defer closeSQL(conn)
 		// Same query as the Node script: every organisation's current
 		// templates (owner connection, no tenant scope).
 		rows, err := conn.Query(ctx, `select id::text, stable_key, version::text, title, summary, severity::text,
