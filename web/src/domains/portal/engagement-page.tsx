@@ -8,6 +8,7 @@ import {
   RefreshCcw,
   ShieldCheck,
 } from "lucide-react";
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { NotFound } from "@/app/router";
 import { Button } from "@/components/ui/button";
@@ -344,6 +345,7 @@ function FindingCard({
   const retest = usePortalAction([queryKey]);
   const comment = usePortalAction([queryKey]);
   const jira = usePortalAction([queryKey]);
+  const [jiraStatus, setJiraStatus] = useState<string | null>(null);
   const base = `/api/app/portal/engagements/${encodeURIComponent(id)}`;
   return (
     <article className="rounded-xl border bg-paper">
@@ -583,9 +585,19 @@ function FindingCard({
           )}
           {canWrite && (
             <form
-              onSubmit={jira.submit(`${base}/push-finding-to-jira`, {
-                findingId: finding.id,
-              })}
+              onSubmit={(event) => {
+                if (!jira.pending) setJiraStatus(null);
+                void jira.submit(
+                  `${base}/push-finding-to-jira`,
+                  { findingId: finding.id },
+                  (data) =>
+                    setJiraStatus(
+                      typeof data === "string" && data.trim()
+                        ? data
+                        : "Pushed to Jira",
+                    ),
+                )(event);
+              }}
               className="rounded-lg border p-4"
             >
               <h4 className="text-sm font-semibold">Jira</h4>
@@ -593,6 +605,11 @@ function FindingCard({
                 Push this finding to the connected Jira project when available.
               </p>
               <ActionError error={jira.error} />
+              {!jira.error && jiraStatus ? (
+                <p role="status" className="mt-2 text-xs text-slate-600">
+                  {jiraStatus}
+                </p>
+              ) : null}
               <Button
                 type="submit"
                 variant="secondary"

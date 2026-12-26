@@ -1,6 +1,7 @@
 // Ports of src/app/(app)/engagements/{page,new/page}.tsx.
 import { CalendarDays, Plus, Search } from "lucide-react";
-import { Link, useSearchParams } from "react-router";
+import type { FormEvent } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
@@ -27,6 +28,7 @@ function engagementsHref(query: string, filter: string) {
 export function EngagementsPage() {
   usePageTitle(null);
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const query = (params.get("q") ?? "").trim();
   const rawFilter = (params.get("filter") ?? "").trim();
   const activeFilter = FILTERS.some((f) => f.key === rawFilter)
@@ -39,6 +41,14 @@ export function EngagementsPage() {
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const rows = data.data.rows;
+
+  function onSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextQuery = String(
+      new FormData(event.currentTarget).get("q") ?? "",
+    ).trim();
+    navigate(engagementsHref(nextQuery, activeFilter));
+  }
   return (
     <>
       <PageHeader
@@ -58,6 +68,7 @@ export function EngagementsPage() {
           <form
             action="/engagements"
             method="get"
+            onSubmit={onSearch}
             className="mr-auto flex w-full max-w-md items-center gap-2"
           >
             {activeFilter ? (
@@ -69,6 +80,7 @@ export function EngagementsPage() {
               <input
                 name="q"
                 type="search"
+                maxLength={200}
                 defaultValue={query}
                 key={query}
                 placeholder="Search engagements"

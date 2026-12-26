@@ -267,6 +267,35 @@ describe("portal engagement page", () => {
       expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
+  it("surfaces Jira push status when Jira is disconnected or succeeds", async () => {
+    let jiraResponse: { ok: true; data?: string } = {
+      ok: true,
+      data: "Jira is not connected",
+    };
+    mockFetch((url) => {
+      if (url.pathname.endsWith("/push-finding-to-jira")) return jiraResponse;
+      return engagementData();
+    });
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    const pushButton = await screen.findByRole("button", {
+      name: "Push to Jira",
+    });
+    fireEvent.click(pushButton);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Jira is not connected",
+    );
+
+    jiraResponse = { ok: true };
+    fireEvent.click(pushButton);
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent("Pushed to Jira"),
+    );
+  });
+
   it("renders the not-found page for a 404", async () => {
     mockFetch(
       () =>

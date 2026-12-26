@@ -1,6 +1,7 @@
 // Ports of src/app/(app)/clients/{page,new/page,[id]/page}.tsx.
 import { Building2, Plus, Search } from "lucide-react";
-import { Link, useParams, useSearchParams } from "react-router";
+import type { FormEvent } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
@@ -12,6 +13,7 @@ const P = "/api/app/engagements";
 export function ClientsPage() {
   usePageTitle(null);
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const query = (params.get("q") ?? "").trim();
   const data = usePageData<{ rows: Client[]; total: number }>(`${P}/clients`, {
     q: query,
@@ -19,6 +21,16 @@ export function ClientsPage() {
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { rows, total } = data.data;
+
+  function onSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextQuery = String(
+      new FormData(event.currentTarget).get("q") ?? "",
+    ).trim();
+    navigate(
+      nextQuery ? `/clients?q=${encodeURIComponent(nextQuery)}` : "/clients",
+    );
+  }
   return (
     <>
       <PageHeader
@@ -38,6 +50,7 @@ export function ClientsPage() {
           <form
             action="/clients"
             method="get"
+            onSubmit={onSearch}
             className="flex w-full max-w-md items-center gap-2"
           >
             <label className="relative block flex-1">
@@ -46,6 +59,7 @@ export function ClientsPage() {
               <input
                 name="q"
                 type="search"
+                maxLength={200}
                 defaultValue={query}
                 key={query}
                 placeholder="Search clients"

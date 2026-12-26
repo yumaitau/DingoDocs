@@ -6,9 +6,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AttackChain, groupByTechnique } from "./attack-chain";
+import { ClientsPage } from "./clients";
+import { EngagementsPage } from "./engagements";
 import {
   capacityWeeks,
   chunk,
@@ -216,5 +218,90 @@ describe("engagement workspace", () => {
     await waitFor(() => expect(form).not.toHaveAttribute("aria-busy"));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(input.value).toBe("new.example.invalid");
+  });
+
+  it("navigates via client-side router when searching clients and trims blank queries", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ rows: [], total: 0 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+    const router = createMemoryRouter(
+      [{ path: "/clients", element: <ClientsPage /> }],
+      { initialEntries: ["/clients"] },
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const input = (await screen.findByLabelText(
+      "Search clients",
+    )) as HTMLInputElement;
+    expect(input).toHaveAttribute("maxlength", "200");
+    fireEvent.change(input, { target: { value: "  Acme Corp  " } });
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe("/clients?q=Acme%20Corp"),
+    );
+
+    const updated = (await screen.findByLabelText(
+      "Search clients",
+    )) as HTMLInputElement;
+    fireEvent.change(updated, { target: { value: "   " } });
+    fireEvent.submit(updated.closest("form")!);
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe("/clients"),
+    );
+  });
+
+  it("preserves the active filter when searching engagements via SPA navigation", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ rows: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+    const router = createMemoryRouter(
+      [{ path: "/engagements", element: <EngagementsPage /> }],
+      { initialEntries: ["/engagements?filter=active"] },
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const input = (await screen.findByLabelText(
+      "Search engagements",
+    )) as HTMLInputElement;
+    expect(input).toHaveAttribute("maxlength", "200");
+    fireEvent.change(input, { target: { value: "  portal  " } });
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe("/engagements?q=portal&filter=active"),
+    );
   });
 });

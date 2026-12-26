@@ -43,9 +43,12 @@ export default function AuditPage() {
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const params = new URLSearchParams();
-    for (const [key, value] of new FormData(event.currentTarget).entries())
-      params.append(key, String(value));
-    navigate(`/audit?${params.toString()}`);
+    for (const [key, value] of new FormData(event.currentTarget).entries()) {
+      const trimmed = String(value).trim();
+      if (trimmed) params.append(key, trimmed);
+    }
+    const suffix = params.toString();
+    navigate(suffix ? `/audit?${suffix}` : "/audit");
   }
 
   return (
@@ -67,6 +70,7 @@ export default function AuditPage() {
             <input
               className={field}
               defaultValue={filters.q}
+              maxLength={200}
               name="q"
               placeholder="Action, target type, or target id"
               type="search"
@@ -76,6 +80,7 @@ export default function AuditPage() {
             <input
               className={field}
               defaultValue={filters.action}
+              maxLength={200}
               name="action"
               placeholder="Exact action"
             />
@@ -84,6 +89,7 @@ export default function AuditPage() {
             <input
               className={field}
               defaultValue={filters.targetType}
+              maxLength={200}
               name="targetType"
               placeholder="Exact target type"
             />
