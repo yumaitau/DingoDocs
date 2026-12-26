@@ -314,7 +314,7 @@ func registerRetentionJobs(d *app.Deps) {
 	jobs.RegisterHandler("retention.delete", func(ctx context.Context, organisationID string, payload map[string]any) error {
 		org, _ := payload["organisationId"].(string)
 		evidenceID, _ := payload["evidenceId"].(string)
-		if org == "" || evidenceID == "" {
+		if org == "" || evidenceID == "" || (organisationID != "" && org != organisationID) {
 			return errors.New("Invalid evidence deletion job")
 		}
 		actorID, _ := payload["actorId"].(string)
@@ -326,7 +326,7 @@ func registerRetentionJobs(d *app.Deps) {
 	jobs.RegisterHandler("retention.process", func(ctx context.Context, organisationID string, payload map[string]any) error {
 		org, _ := payload["organisationId"].(string)
 		asOf, _ := payload["asOf"].(string)
-		if org == "" || asOf == "" {
+		if org == "" || asOf == "" || (organisationID != "" && org != organisationID) {
 			return errors.New("Retention job payload is invalid")
 		}
 		when, err := time.Parse(time.RFC3339Nano, asOf)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"mime/multipart"
 	"net/http/httptest"
 	"net/textproto"
@@ -446,6 +447,12 @@ func TestLocalStorageExistsDirectoryAndReadLimited(t *testing.T) {
 	}
 	if ok, err := store.Exists(ctx, "org/sub"); err != nil || ok {
 		t.Fatalf("directory must not report as object: (%v, %v)", ok, err)
+	}
+	if rc, err := store.Get(ctx, "org/sub"); !errors.Is(err, fs.ErrNotExist) {
+		if rc != nil {
+			_ = rc.Close()
+		}
+		t.Fatalf("Get(directory) = %v, want fs.ErrNotExist", err)
 	}
 
 	svc := &EvidenceService{Storage: store}

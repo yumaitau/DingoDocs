@@ -1,11 +1,16 @@
 package platform
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/outbound"
 )
 
 func mustTime(t *testing.T, s string) time.Time {
@@ -297,5 +302,39 @@ func TestJSONParseErrorEdgeCases(t *testing.T) {
 	}
 	if err := jsonParseError([]byte(`<html>oops</html>`)); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
 		t.Fatalf("html = %v", err)
+	}
+}
+
+func TestJiraRequestErrorRedactsTransportDetails(t *testing.T) {
+	const fallback = "Jira connection test failed"
+	if got := jiraRequestError(&outbound.URLError{Message: "Redirects are not permitted"}, fallback); got != "Redirects are not permitted" {
+		t.Fatalf("URLError = %q", got)
+	}
+	if got := jiraRequestError(context.DeadlineExceeded, fallback); got != "Jira connection test failed (Request timed out)" {
+		t.Fatalf("timeout = %q", got)
+	}
+	got := jiraRequestError(errors.New(`Get "https://internal.corp:8443/secret": dial tcp 10.0.0.5:8443: connect: connection refused`), fallback)
+	if got != "Jira connection test failed (Connection failed)" || strings.Contains(got, "10.0.0.5") {
+		t.Fatalf("transport error leaked: %q", got)
+	}
+}
+
+func TestRetentionJobsRejectCrossOrganisationPayload(t *testing.T) {
+	jobs := &fakeJobs{handlers: map[string]app.JobHandler{}}
+	d := &app.Deps{Services: &app.Services{}}
+	d.Services.SetJobs(jobs)
+	registerRetentionJobs(d)
+
+	if err := jobs.handlers["retention.delete"](context.Background(), "org-a", map[string]any{
+		"organisationId": "org-b",
+		"evidenceId":     "ev-1",
+	}); err == nil || err.Error() != "Invalid evidence deletion job" {
+		t.Fatalf("retention.delete cross-org = %v", err)
+	}
+	if err := jobs.handlers["retention.process"](context.Background(), "org-a", map[string]any{
+		"organisationId": "org-b",
+		"asOf":           time.Now().UTC().Format(time.RFC3339Nano),
+	}); err == nil || err.Error() != "Retention job payload is invalid" {
+		t.Fatalf("retention.process cross-org = %v", err)
 	}
 }

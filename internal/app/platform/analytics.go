@@ -742,7 +742,7 @@ where organisation_id = $1 and user_id = $2 and resource = 'analytics' order by 
 			return err
 		}
 		rows, err = q.Query(ctx, `select s.id, s.severity, s.days, s.client_id, c.name from sla_policies s
-left join clients c on c.id = s.client_id
+left join clients c on c.id = s.client_id and c.organisation_id = s.organisation_id
 where s.organisation_id = $1 order by s.severity asc, c.name asc`, actor.OrganisationID)
 		if err != nil {
 			return err

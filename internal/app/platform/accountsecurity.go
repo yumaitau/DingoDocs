@@ -235,6 +235,7 @@ func (h *handler) AcceptSecureInvitation(ctx context.Context, userID, userEmail,
 		var invitedBy *string
 		err := q.QueryRow(ctx, `update organisation_invitations set accepted_at = $1
 where token_hash = $2 and email = $3 and accepted_at is null and revoked_at is null and expires_at > $1
+  and exists (select 1 from organisations o where o.id = organisation_invitations.organisation_id and o.deleted_at is null)
 returning id, organisation_id, role::text, invited_by`,
 			now, hashToken(token), strings.ToLower(strings.TrimSpace(userEmail))).Scan(&id, &organisationID, &role, &invitedBy)
 		if db.IsNoRows(err) {
@@ -265,7 +266,7 @@ where organisation_id = $1 and user_id = $2 limit 1`, organisationID, userID).Sc
 		}
 		if _, err := q.Exec(ctx, `insert into organisation_members (organisation_id, user_id, role, invited_by, joined_at)
 values ($1, $2, $3, $4, $5)
-on conflict (organisation_id, user_id) do update set role = $3, joined_at = $5, deleted_at = null`,
+on conflict (organisation_id, user_id) do update set role = excluded.role, invited_by = excluded.invited_by, joined_at = excluded.joined_at, deleted_at = null`,
 			organisationID, userID, role, invitedBy, now); err != nil {
 			return err
 		}
@@ -301,46 +302,56 @@ where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is
 
 // UpdateOrganisationMemberRole mirrors updateOrganisationMemberRole.
 func (h *handler) UpdateOrganisationMemberRole(ctx context.Context, actor SecurityActor, userID, role string) error {
-	actorRole, err := h.requireActorRole(ctx, actor)
-	if err != nil {
-		return err
-	}
-	if userID == actor.UserID {
-		return apperr.Domain("Cannot change your own role")
-	}
-	if !authz.CanGrantRole(actorRole, authz.Role(role)) {
-		return apperr.Domain("Cannot assign a more privileged role")
-	}
-	q := h.d.DB.Q(ctx)
-	var memberID, memberRole string
-	err = q.QueryRow(ctx, `select id, role::text from organisation_members
-where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, actor.OrganisationID, userID).Scan(&memberID, &memberRole)
-	if db.IsNoRows(err) {
-		return apperr.Domain("User is not an active organisation member")
-	}
-	if err != nil {
-		return err
-	}
-	if !authz.CanGrantRole(actorRole, authz.Role(memberRole)) {
-		return apperr.Domain("Cannot change a more privileged member")
-	}
-	if memberRole == "organisation_owner" && role != "organisation_owner" {
-		var owners int
-		if err := q.QueryRow(ctx, `select count(*)::int from organisation_members
-where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null`, actor.OrganisationID).Scan(&owners); err != nil {
+	return h.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
+		actorRole, err := h.requireActorRole(ctx, actor)
+		if err != nil {
 			return err
 		}
-		if owners <= 1 {
-			return apperr.Domain("Cannot demote the last organisation owner")
+		if userID == actor.UserID {
+			return apperr.Domain("Cannot change your own role")
 		}
-	}
-	if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3`, memberID, role, actor.OrganisationID); err != nil {
-		return err
-	}
-	return h.auditDirect(ctx, audit.Event{
-		OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
-		Action: "organisation.member.role_changed", TargetType: "user", TargetID: userID,
-		Metadata: map[string]any{"from": memberRole, "to": role},
+		if !authz.CanGrantRole(actorRole, authz.Role(role)) {
+			return apperr.Domain("Cannot assign a more privileged role")
+		}
+		q := h.d.DB.Q(ctx)
+		var memberID, memberRole string
+		err = q.QueryRow(ctx, `select id, role::text from organisation_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`, actor.OrganisationID, userID).Scan(&memberID, &memberRole)
+		if db.IsNoRows(err) {
+			return apperr.Domain("User is not an active organisation member")
+		}
+		if err != nil {
+			return err
+		}
+		if !authz.CanGrantRole(actorRole, authz.Role(memberRole)) {
+			return apperr.Domain("Cannot change a more privileged member")
+		}
+		if memberRole == "organisation_owner" && role != "organisation_owner" {
+			rows, err := q.Query(ctx, `select id from organisation_members
+where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null for update`, actor.OrganisationID)
+			if err != nil {
+				return err
+			}
+			owners := 0
+			for rows.Next() {
+				owners++
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if owners <= 1 {
+				return apperr.Domain("Cannot demote the last organisation owner")
+			}
+		}
+		if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3`, memberID, role, actor.OrganisationID); err != nil {
+			return err
+		}
+		return h.auditDirect(ctx, audit.Event{
+			OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+			Action: "organisation.member.role_changed", TargetType: "user", TargetID: userID,
+			Metadata: map[string]any{"from": memberRole, "to": role},
+		})
 	})
 }
 

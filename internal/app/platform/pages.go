@@ -233,7 +233,7 @@ func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
 		}
 		q := h.d.DB.Q(ctx)
 		rows, err := q.Query(ctx, `select h.id, h.evidence_id, h.reason, e.original_filename
-from evidence_legal_holds h inner join evidence e on e.id = h.evidence_id
+from evidence_legal_holds h inner join evidence e on e.id = h.evidence_id and e.organisation_id = h.organisation_id
 where h.organisation_id = $1 and h.released_at is null`, actor.OrganisationID)
 		if err != nil {
 			return err

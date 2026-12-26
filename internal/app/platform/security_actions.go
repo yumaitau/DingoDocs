@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -537,6 +538,14 @@ values ($1, 'jira', $2, $3)`, actor.OrganisationID, encrypted, enabled)
 	writeOK(w, state)
 }
 
+func jiraRequestError(err error, fallback string) string {
+	var urlErr *outbound.URLError
+	if errors.As(err, &urlErr) && urlErr.Message != "" {
+		return urlErr.Message
+	}
+	return fmt.Sprintf("%s (%s)", fallback, outbound.ErrorCategory(err))
+}
+
 func (h *handler) testJiraConnection(w http.ResponseWriter, r *http.Request) {
 	state := func() stateResult {
 		const fallback = "Jira connection test failed"
@@ -569,10 +578,11 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 			return stateResult{Error: fallback}
 		}
 		target := strings.TrimRight(config.BaseURL, "/") + "/rest/api/3/myself"
-		if _, err := outbound.AssertPublicHTTPURL(r.Context(), target, jiraOutbound.options); err != nil {
+		validated, err := outbound.AssertPublicHTTPURL(r.Context(), target, jiraOutbound.options)
+		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
 		}
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, validated.String(), nil)
 		if err != nil {
 			return stateResult{Error: fallback}
 		}
@@ -582,7 +592,7 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 		defer client.CloseIdleConnections()
 		resp, err := client.Do(req)
 		if err != nil {
-			return stateResult{Error: userFacing(err, fallback)}
+			return stateResult{Error: jiraRequestError(err, fallback)}
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -889,6 +899,7 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		clientSecret, _ := f.orEmpty("clientSecret")
 		entryPoint, _ := f.orEmpty("entryPoint")
+		entryPoint = trimJS(entryPoint)
 		certificate, _ := f.orEmpty("certificate")
 		scimGroupRolesRaw, hasScim := f.orEmpty("scimGroupRoles")
 		groupRolesRaw, hasGroups := f.orEmpty("groupRoles")
