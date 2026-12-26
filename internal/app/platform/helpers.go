@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
+	"dingodocs/internal/outbound"
 )
 
 // form is a decoded server-action body: the SPA posts formObject(form), so
@@ -182,9 +184,10 @@ type stateResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// userFacing mirrors src/lib/errors.ts#userFacingError for state actions.
+// userFacing mirrors src/lib/errors.ts#userFacingError for state actions,
+// redacting database and unexpected internal errors to fallback.
 func userFacing(err error, fallback string) string {
-	if httpx.IsDatabaseError(err) {
+	if err == nil || httpx.IsDatabaseError(err) {
 		return fallback
 	}
 	if e, ok := apperr.As(err); ok {
@@ -198,10 +201,15 @@ func userFacing(err error, fallback string) string {
 		}
 		return fallback
 	}
-	if err == nil || err.Error() == "" {
-		return fallback
+	var urlErr *outbound.URLError
+	if errors.As(err, &urlErr) && urlErr.Message != "" {
+		return urlErr.Message
 	}
-	return err.Error()
+	var uf interface{ UserFacing() string }
+	if errors.As(err, &uf) && uf.UserFacing() != "" {
+		return uf.UserFacing()
+	}
+	return fallback
 }
 
 func rawJSON(v any) json.RawMessage {

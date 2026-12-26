@@ -4,12 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"dingodocs/internal/app"
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/authz"
 	"dingodocs/internal/outbound"
 )
 
@@ -336,5 +344,66 @@ func TestRetentionJobsRejectCrossOrganisationPayload(t *testing.T) {
 		"asOf":           time.Now().UTC().Format(time.RFC3339Nano),
 	}); err == nil || err.Error() != "Retention job payload is invalid" {
 		t.Fatalf("retention.process cross-org = %v", err)
+	}
+}
+
+type stubUserFacingErr string
+
+func (e stubUserFacingErr) Error() string      { return string(e) }
+func (e stubUserFacingErr) UserFacing() string { return string(e) }
+
+func TestUserFacingRedactsUnexpectedErrors(t *testing.T) {
+	const fallback = "Could not complete request"
+	if got := userFacing(apperr.Domain("Safe domain message"), fallback); got != "Safe domain message" {
+		t.Fatalf("domain error = %q", got)
+	}
+	if got := userFacing(apperr.ValidationField("field", "Field invalid"), fallback); got != "Field invalid" {
+		t.Fatalf("validation error = %q", got)
+	}
+	if got := userFacing(&outbound.URLError{Message: "URL cannot target a private network"}, fallback); got != "URL cannot target a private network" {
+		t.Fatalf("url error = %q", got)
+	}
+	if got := userFacing(stubUserFacingErr("Domain already verified"), fallback); got != "Domain already verified" {
+		t.Fatalf("userFacing interface error = %q", got)
+	}
+	if got := userFacing(&pgconn.PgError{Code: "23505", Message: "duplicate key secret_idx"}, fallback); got != fallback {
+		t.Fatalf("database error leaked: %q", got)
+	}
+	if got := userFacing(errors.New("open /etc/shadow: permission denied"), fallback); got != fallback {
+		t.Fatalf("internal error leaked: %q", got)
+	}
+}
+
+func TestPlatformHandlersNoStoreOnErrors(t *testing.T) {
+	h := &handler{d: &app.Deps{Auth: &authz.Resolver{Sessions: &session.Store{Names: session.Names(false)}}}}
+	cases := []struct {
+		name         string
+		method, path string
+		fn           http.HandlerFunc
+	}{
+		{"dashboard", http.MethodGet, "/api/app/platform/dashboard", h.dashboard},
+		{"analytics", http.MethodGet, "/api/app/platform/analytics", h.analytics},
+		{"auditPage", http.MethodGet, "/api/app/platform/audit", h.auditPage},
+		{"exportAudit", http.MethodGet, "/api/exports/audit?format=csv", h.exportAudit},
+		{"engagementAudit", http.MethodGet, "/api/app/platform/engagements/not-a-uuid/audit", h.engagementAudit},
+		{"team", http.MethodGet, "/api/app/platform/team", h.team},
+		{"settings", http.MethodGet, "/api/app/platform/settings", h.settings},
+		{"preferences", http.MethodGet, "/api/app/platform/preferences", h.preferences},
+		{"search", http.MethodGet, "/api/search?q=test", h.search},
+		{"listNotifications", http.MethodGet, "/api/notifications", h.listNotifications},
+		{"markNotifications", http.MethodPost, "/api/notifications", h.markNotifications},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{bad"))
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", "not-a-uuid")
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			tc.fn(rec, req)
+			if rec.Code != http.StatusUnauthorized || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("got status=%d Cache-Control=%q, want 401 no-store", rec.Code, rec.Header().Get("Cache-Control"))
+			}
+		})
 	}
 }

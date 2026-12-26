@@ -49,8 +49,8 @@ func TestWriteErrorEnvelope(t *testing.T) {
 		WriteError(rec, req, c.err)
 		body := decode(t, rec.Body.String())
 		e := body["error"].(map[string]any)
-		if rec.Code != c.status || e["code"] != c.code || body["requestId"] != "rid" {
-			t.Fatalf("%v => %d %s", c.err, rec.Code, rec.Body.String())
+		if rec.Code != c.status || e["code"] != c.code || body["requestId"] != "rid" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%v => %d cc=%q %s", c.err, rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
 		}
 		if c.status == 500 && strings.Contains(rec.Body.String(), "secret") {
 			t.Fatal("500 must not leak the message")
@@ -237,11 +237,19 @@ func TestWriteActionErrorRedactsDatabaseErrors(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/app/x", nil)
 	req.Header.Set("X-Request-Id", "act-1")
 
-	// Domain error preserves user-facing message at 422 action_failed.
+	// Domain error preserves user-facing message at 422 action_failed and sets no-store.
 	rec := httptest.NewRecorder()
 	WriteActionError(rec, req, apperr.Domain("Finding title is required"), "Fallback")
-	if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"action_failed"`) || !strings.Contains(rec.Body.String(), "Finding title is required") {
-		t.Fatalf("domain action error: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != 422 || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), `"action_failed"`) || !strings.Contains(rec.Body.String(), "Finding title is required") {
+		t.Fatalf("domain action error: %d cc=%q %s", rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
+	}
+
+	// Pre-existing Cache-Control header (e.g. private, no-store) is preserved.
+	recPreset := httptest.NewRecorder()
+	recPreset.Header().Set("Cache-Control", "private, no-store")
+	WriteError(recPreset, req, apperr.Unauthenticated())
+	if recPreset.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("preset Cache-Control overwritten: %q", recPreset.Header().Get("Cache-Control"))
 	}
 
 	// Database errors (direct or wrapped) collapse to fallback without leaking SQL details.

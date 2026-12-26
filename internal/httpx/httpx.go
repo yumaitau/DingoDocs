@@ -142,6 +142,9 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if !ok || e.Status >= 500 {
+		if w.Header().Get("Cache-Control") == "" {
+			NoStore(w)
+		}
 		name := "UnknownError"
 		if ok {
 			name = e.Name
@@ -151,6 +154,9 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		logx.Error("api.error", map[string]any{"requestId": requestID, "errorType": name})
 		WriteJSON(w, 500, envelope{Error: envelopeError{Code: "internal_error", Message: "An unexpected error occurred"}, RequestID: requestID})
 		return
+	}
+	if w.Header().Get("Cache-Control") == "" {
+		NoStore(w)
 	}
 	for k, v := range e.Header {
 		w.Header().Set(k, v)
@@ -188,6 +194,9 @@ func WriteActionError(w http.ResponseWriter, r *http.Request, err error, fallbac
 		errorType = fmt.Sprintf("%T", err)
 	}
 	logx.Warn("action.failed", map[string]any{"requestId": RequestID(r), "errorType": errorType})
+	if w.Header().Get("Cache-Control") == "" {
+		NoStore(w)
+	}
 	WriteJSON(w, 422, envelope{Error: envelopeError{Code: "action_failed", Message: message}, RequestID: RequestID(r)})
 }
 

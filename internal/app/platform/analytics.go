@@ -270,10 +270,27 @@ order by f.updated_at desc`, a.Values()...)
 		return out, err
 	}
 
-	// Client options.
+	// Client options scoped to clients this actor is permitted to see.
+	role := authz.Role(actor.Role)
+	canListClients := authz.CanSeeAllEngagements(actor) || authz.HasPermission(role, authz.ClientManage) || authz.HasPermission(role, authz.EngagementCreate)
 	out.ClientOptions = []clientOption{}
 	{
-		rows, err := q.Query(ctx, `select id, name from clients where organisation_id = $1 and deleted_at is null order by name asc`, org)
+		var ca db.Args
+		cOrg := ca.Add(org)
+		clientConds := []string{"c.organisation_id = " + cOrg, "c.deleted_at is null"}
+		if !canListClients {
+			clientConds = append(clientConds, `exists (
+select 1 from engagements ce
+inner join engagement_members cem
+  on cem.engagement_id = ce.id
+ and cem.organisation_id = ce.organisation_id
+where ce.organisation_id = `+cOrg+`
+  and ce.client_id = c.id
+  and ce.deleted_at is null
+  and cem.user_id = `+ca.Add(actor.UserID)+`
+  and cem.deleted_at is null)`)
+		}
+		rows, err := q.Query(ctx, `select c.id, c.name from clients c where `+db.And(clientConds...)+` order by c.name asc`, ca.Values()...)
 		if err != nil {
 			return out, err
 		}
@@ -317,9 +334,18 @@ where organisation_id = $1 and to_status in ('resolved','closed')`, org)
 	}
 
 	var retestTotal, retestPassed int
-	if err := q.QueryRow(ctx, `select count(*)::int, count(*) filter (where outcome = 'fixed')::int
-from retest_attempts where organisation_id = $1 and outcome is not null`, org).Scan(&retestTotal, &retestPassed); err != nil {
-		return out, err
+	{
+		var ra db.Args
+		rOrg := ra.Add(org)
+		rWhere := db.And("ra.organisation_id = "+rOrg, "ra.outcome is not null", "f.deleted_at is null", "e.deleted_at is null",
+			authz.EngagementVisibility(actor, "f.engagement_id", &ra))
+		if err := q.QueryRow(ctx, `select count(*)::int, count(*) filter (where ra.outcome = 'fixed')::int
+from retest_attempts ra
+inner join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
+inner join engagements e on e.id = f.engagement_id and e.organisation_id = ra.organisation_id
+where `+rWhere, ra.Values()...).Scan(&retestTotal, &retestPassed); err != nil {
+			return out, err
+		}
 	}
 
 	slaBySeverity := map[string]int{}
@@ -741,9 +767,26 @@ where organisation_id = $1 and user_id = $2 and resource = 'analytics' order by 
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		var sa db.Args
+		sOrg := sa.Add(actor.OrganisationID)
+		slaConds := []string{"s.organisation_id = " + sOrg, "(s.client_id is null or c.deleted_at is null)"}
+		role := authz.Role(actor.Role)
+		canListClients := authz.CanSeeAllEngagements(actor) || authz.HasPermission(role, authz.ClientManage) || authz.HasPermission(role, authz.EngagementCreate)
+		if !canListClients {
+			slaConds = append(slaConds, `(s.client_id is null or exists (
+select 1 from engagements ce
+inner join engagement_members cem
+  on cem.engagement_id = ce.id
+ and cem.organisation_id = ce.organisation_id
+where ce.organisation_id = `+sOrg+`
+  and ce.client_id = s.client_id
+  and ce.deleted_at is null
+  and cem.user_id = `+sa.Add(actor.UserID)+`
+  and cem.deleted_at is null))`)
+		}
 		rows, err = q.Query(ctx, `select s.id, s.severity, s.days, s.client_id, c.name from sla_policies s
 left join clients c on c.id = s.client_id and c.organisation_id = s.organisation_id
-where s.organisation_id = $1 order by s.severity asc, c.name asc`, actor.OrganisationID)
+where `+db.And(slaConds...)+` order by s.severity asc, c.name asc`, sa.Values()...)
 		if err != nil {
 			return err
 		}

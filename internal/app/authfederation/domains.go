@@ -41,7 +41,8 @@ var (
 // ScimDomainError mirrors ScimDomainError (user-facing message).
 type ScimDomainError struct{ Message string }
 
-func (e *ScimDomainError) Error() string { return e.Message }
+func (e *ScimDomainError) Error() string      { return e.Message }
+func (e *ScimDomainError) UserFacing() string { return e.Message }
 
 func domainErr(format string, args ...any) error {
 	return &ScimDomainError{Message: fmt.Sprintf(format, args...)}

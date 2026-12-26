@@ -517,7 +517,7 @@ func (h *handler) saveJiraConnection(w http.ResponseWriter, r *http.Request) {
 		err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
 			var existing string
-			err := q.QueryRow(ctx, `select id from integration_connections where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID).Scan(&existing)
+			err := q.QueryRow(ctx, `select id from integration_connections where organisation_id = $1 and provider = 'jira' limit 1 for update`, actor.OrganisationID).Scan(&existing)
 			switch {
 			case err == nil:
 				_, err = q.Exec(ctx, `update integration_connections set configuration_encrypted = $2, enabled = $3 where id = $1 and organisation_id = $4`, existing, encrypted, enabled, actor.OrganisationID)
