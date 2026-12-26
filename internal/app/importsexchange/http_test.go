@@ -347,6 +347,27 @@ func TestPageDataAndActions(t *testing.T) {
 	if got := bundleUpload(consultant, `{}`); !strings.Contains(got, `"error":"Permission denied for organisation:export`) {
 		t.Fatal(got)
 	}
+	// Unauthenticated bundle import returns 401 so the SPA redirects to sign-in.
+	if rec := h.do("POST", "/api/app/importsexchange/import-organisation-bundle", strings.NewReader(`{}`), nil); rec.Code != 401 {
+		t.Fatalf("unauthenticated bundle import => %d %s, want 401", rec.Code, rec.Body.String())
+	}
+
+	// Archived and cancelled engagements are excluded from the scanner import engagement dropdown.
+	_, archivedEng := h.engagement(org)
+	_, cancelledEng := h.engagement(org)
+	h.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, archivedEng)
+	h.exec(`update engagements set status = 'cancelled' where id = $1`, cancelledEng)
+	rec = h.do("GET", "/api/app/importsexchange/imports", nil, map[string]string{"Cookie": owner})
+	page = ImportsPageData{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &page)
+	if rec.Code != 200 || len(page.Engagements) != 2 {
+		t.Fatalf("expected archived/cancelled engagements excluded from /imports, got %d %s", rec.Code, rec.Body.String())
+	}
+	for _, e := range page.Engagements {
+		if e.ID == archivedEng || e.ID == cancelledEng {
+			t.Fatalf("archived or cancelled engagement leaked into /imports: %+v", page.Engagements)
+		}
+	}
 	if got := bundleUpload(owner, `not json`); !strings.Contains(got, `"error":"Unexpected token`) {
 		t.Fatal(got)
 	}

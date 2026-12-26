@@ -881,6 +881,48 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 			t.Fatalf("SSO control-char rejection => %d %s", resp.StatusCode, string(body))
 		}
 	})
+
+	t.Run("team directory and GlobalSearch exclude disabled and actively banned members", func(t *testing.T) {
+		disabledUser := f.user("DisabledTeamNeedle91")
+		bannedUser := f.user("BannedTeamNeedle91")
+		expiredBanUser := f.user("ExpiredBanTeamNeedle91")
+		f.member(org, disabledUser, "consultant")
+		f.member(org, bannedUser, "consultant")
+		f.member(org, expiredBanUser, "consultant")
+		f.exec(`update users set disabled_at = now() where id = $1`, disabledUser)
+		f.exec(`update users set banned = true, ban_expires = now() + interval '1 day' where id = $1`, bannedUser)
+		f.exec(`update users set banned = true, ban_expires = now() - interval '1 hour' where id = $1`, expiredBanUser)
+
+		resp, body := c.do("GET", "/api/app/platform/team", nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("team => %d %s", resp.StatusCode, string(body))
+		}
+		if strings.Contains(string(body), "DisabledTeamNeedle91") || strings.Contains(string(body), "BannedTeamNeedle91") {
+			t.Fatalf("disabled or actively banned member leaked into /team: %s", string(body))
+		}
+		if !strings.Contains(string(body), "ExpiredBanTeamNeedle91") {
+			t.Fatalf("member with expired ban missing from /team: %s", string(body))
+		}
+
+		// Settings still lists disabled/banned accounts so administrators can manage them.
+		resp, body = c.do("GET", "/api/app/platform/settings", nil)
+		if resp.StatusCode != 200 || !strings.Contains(string(body), "DisabledTeamNeedle91") || !strings.Contains(string(body), "BannedTeamNeedle91") {
+			t.Fatalf("expected disabled/banned members to remain visible in /settings: %d %s", resp.StatusCode, string(body))
+		}
+
+		ownerActor := authz.Actor{OrganisationID: org, UserID: owner, Role: "organisation_owner"}
+		var found []SearchResult
+		if err := f.h.d.DB.WithTenant(context.Background(), org, func(ctx context.Context) error {
+			var err error
+			found, err = f.h.GlobalSearch(ctx, ownerActor, "DisabledTeamNeedle91 OR BannedTeamNeedle91 OR ExpiredBanTeamNeedle91", 30)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(found) != 1 || found[0].ID != expiredBanUser {
+			t.Fatalf("expected only expired-ban member in GlobalSearch person results, got %+v", found)
+		}
+	})
 }
 
 func chiRouter() chi.Router { return chi.NewRouter() }

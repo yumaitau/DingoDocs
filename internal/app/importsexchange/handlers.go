@@ -362,6 +362,7 @@ func (h *handlers) importsPage(w http.ResponseWriter, r *http.Request) {
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		var args db.Args
 		where := db.And("e.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null",
+			"e.archived_at is null", "e.status not in ('archived', 'cancelled')",
 			authz.EngagementVisibility(actor, "e.id", &args))
 		rows, err := h.d.DB.Q(ctx).Query(ctx, `select e.id, e.name, e.reference from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id and c.deleted_at is null
@@ -551,19 +552,25 @@ type OrganisationImportState struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// importOrganisationBundleAction mirrors importOrganisationBundleAction: every
-// failure is returned as {error} state (200), never thrown.
+// importOrganisationBundleAction mirrors importOrganisationBundleAction:
+// auth/MFA redirects surface as HTTP errors while permission/validation
+// failures return {error} state (200).
 func (h *handlers) importOrganisationBundleAction(w http.ResponseWriter, r *http.Request) {
-	state := h.importOrganisationBundle(w, r)
 	httpx.NoStore(w)
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.OrganisationExport, "")
+	if err != nil {
+		if e, ok := apperr.As(err); ok && (e.Status == http.StatusUnauthorized || e.Code == "mfa_required") {
+			httpx.WriteError(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true, Data: OrganisationImportState{Error: userFacingError(err, "Organisation import failed")}})
+		return
+	}
+	state := h.importOrganisationBundle(r, actor)
 	httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true, Data: state})
 }
 
-func (h *handlers) importOrganisationBundle(w http.ResponseWriter, r *http.Request) OrganisationImportState {
-	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.OrganisationExport, "")
-	if err != nil {
-		return OrganisationImportState{Error: userFacingError(err, "Organisation import failed")}
-	}
+func (h *handlers) importOrganisationBundle(r *http.Request, actor authz.Actor) OrganisationImportState {
 	form, err := readFormData(r, serverActionBodyLimit, busboyForm)
 	if err != nil {
 		// Next rejects an undecodable action body before the action runs.

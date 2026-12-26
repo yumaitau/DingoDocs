@@ -486,6 +486,59 @@ values ($1, $2, $3, 1, 'draft', '{}'::jsonb, '{"pdf":"retired/report.pdf"}'::jso
 	}
 }
 
+func TestReportActionPermissionPreBodyAndArchivedDropdownExclusion(t *testing.T) {
+	h := newHTTPFixture(t)
+	reportID := h.createReport(t, "Guarded Action Report")
+
+	// Unassigned consultant must receive 404 before form validation on transition (matching unknown report;
+	// no existence oracle) and 403 before body decoding on save-draft.
+	unassignedCookie := h.cookieFor(t, h.outsider, "consultant")
+	if w := h.doAs(unassignedCookie, "POST", "/api/app/reports/reports/"+reportID+"/transition", map[string]any{"toStatus": "bogus"}, true); w.Code != 404 {
+		t.Fatalf("unassigned transition with bogus status => %d %s, want 404", w.Code, w.Body.String())
+	}
+	if w := h.doAs(unassignedCookie, "POST", "/api/app/reports/reports/"+reportID+"/save-draft", map[string]any{"versionId": "not-a-uuid"}, true); w.Code != 403 {
+		t.Fatalf("unassigned save-draft => %d %s, want 403", w.Code, w.Body.String())
+	}
+
+	// Assigned read_only member lacks finding:create and must receive 403 before save-draft body validation.
+	readOnlyID := uuid.NewString()
+	h.exec(`insert into users (id, email, name) values ($1, $2, 'Read Only Member')`, readOnlyID, "ro-"+readOnlyID[:8]+"@test.invalid")
+	roCookie := h.cookieFor(t, readOnlyID, "read_only")
+	h.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'read_only')`, h.orgA, h.engagement, readOnlyID)
+	if w := h.doAs(roCookie, "POST", "/api/app/reports/reports/"+reportID+"/save-draft", map[string]any{"versionId": "not-a-uuid"}, true); w.Code != 403 {
+		t.Fatalf("assigned read_only save-draft => %d %s, want 403", w.Code, w.Body.String())
+	}
+
+	// Archived and cancelled engagements must not appear in the create-report engagement dropdown,
+	// while existing reports on archived engagements remain listed.
+	archivedEng := uuid.NewString()
+	cancelledEng := uuid.NewString()
+	archivedReport := uuid.NewString()
+	h.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status, archived_at) values ($1, $2, $3, 'Archived Eng', 'ARC-1', 'Web', 'archived', now())`, archivedEng, h.orgA, h.client)
+	h.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status) values ($1, $2, $3, 'Cancelled Eng', 'CAN-1', 'Web', 'cancelled')`, cancelledEng, h.orgA, h.client)
+	h.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, status, current_version, created_by) values ($1, $2, $3, $4, 'Historical Archived Report', 'published', 1, $5)`, archivedReport, h.orgA, h.client, archivedEng, h.author)
+
+	lw := h.do("GET", "/api/app/reports/reports", nil, false)
+	if lw.Code != 200 {
+		t.Fatalf("list page => %d %s", lw.Code, lw.Body.String())
+	}
+	list := decode[listPage](t, lw)
+	for _, e := range list.Engagements {
+		if e.ID == archivedEng || e.ID == cancelledEng {
+			t.Fatalf("archived or cancelled engagement leaked into create-report dropdown: %+v", list.Engagements)
+		}
+	}
+	foundArchivedReport := false
+	for _, r := range list.Reports {
+		if r.ID == archivedReport {
+			foundArchivedReport = true
+		}
+	}
+	if !foundArchivedReport {
+		t.Fatalf("existing report on archived engagement should remain listed in Reports: %+v", list.Reports)
+	}
+}
+
 func orExt(format string) string {
 	if format == "markdown" {
 		return ""

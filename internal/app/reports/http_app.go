@@ -272,14 +272,33 @@ func contains(list []string, v string) bool {
 }
 
 // withReportPermission runs fn for a report-bound action after the
-// workspace lookup and requirePermission(permission, {engagementId}).
-func (h *handlers) withReportPermission(w http.ResponseWriter, r *http.Request, permission func(f formFields) (authz.Permission, error), limit int64,
+// workspace lookup and permission/access check. Fixed permissions are checked
+// before decoding request bodies; dynamic-permission actions verify engagement
+// access before decoding so unauthorised actors cannot trigger large JSON
+// decodes or validation oracles.
+func (h *handlers) withReportPermission(w http.ResponseWriter, r *http.Request, fixedPerm authz.Permission, dynamicPerm func(f formFields) (authz.Permission, error), limit int64,
 	fn func(ctx context.Context, actor authz.Actor, ws *Workspace, f formFields) (redirect string, data any, after func(context.Context), err error)) {
 	id := chi.URLParam(r, "id")
-	_, ws, err := h.reportEngagement(w, r, id)
+	org, ws, err := h.reportEngagement(w, r, id)
 	if err != nil {
 		h.actionError(w, r, err)
 		return
+	}
+	var actor authz.Actor
+	if fixedPerm != "" {
+		actor, _, err = h.d.Auth.RequirePermission(w, r, fixedPerm, ws.Report.EngagementID)
+		if err != nil {
+			h.actionError(w, r, err)
+			return
+		}
+	} else {
+		err = h.d.Auth.RunInOrganisation(r.Context(), org, func(ctx context.Context) error {
+			return h.d.Checker.AssertActorEngagementAccess(ctx, org, ws.Report.EngagementID)
+		})
+		if err != nil {
+			h.actionError(w, r, err)
+			return
+		}
 	}
 	f := formFields{}
 	if r.ContentLength != 0 {
@@ -288,15 +307,17 @@ func (h *handlers) withReportPermission(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	p, err := permission(f)
-	if err != nil {
-		h.actionError(w, r, err)
-		return
-	}
-	actor, _, err := h.d.Auth.RequirePermission(w, r, p, ws.Report.EngagementID)
-	if err != nil {
-		h.actionError(w, r, err)
-		return
+	if dynamicPerm != nil {
+		p, err := dynamicPerm(f)
+		if err != nil {
+			h.actionError(w, r, err)
+			return
+		}
+		actor, _, err = h.d.Auth.RequirePermission(w, r, p, ws.Report.EngagementID)
+		if err != nil {
+			h.actionError(w, r, err)
+			return
+		}
 	}
 	var redirect string
 	var data any
@@ -315,13 +336,9 @@ func (h *handlers) withReportPermission(w http.ResponseWriter, r *http.Request, 
 	writeOK(w, redirect, data)
 }
 
-func fixed(p authz.Permission) func(formFields) (authz.Permission, error) {
-	return func(formFields) (authz.Permission, error) { return p, nil }
-}
-
 // POST /api/app/reports/reports/{id}/refresh-findings
 func (h *handlers) refreshFindingsAction(w http.ResponseWriter, r *http.Request) {
-	h.withReportPermission(w, r, fixed(authz.FindingCreate), httpx.DefaultJSONBodyLimit,
+	h.withReportPermission(w, r, authz.FindingCreate, nil, httpx.DefaultJSONBodyLimit,
 		func(ctx context.Context, a authz.Actor, ws *Workspace, _ formFields) (string, any, func(context.Context), error) {
 			_, err := h.svc.RefreshFindings(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID)
 			return "", nil, nil, err
@@ -346,7 +363,7 @@ func (h *handlers) transitionAction(w http.ResponseWriter, r *http.Request) {
 		}
 		return TransitionPermission(toStatus), nil
 	}
-	h.withReportPermission(w, r, permission, httpx.DefaultJSONBodyLimit,
+	h.withReportPermission(w, r, "", permission, httpx.DefaultJSONBodyLimit,
 		func(ctx context.Context, a authz.Actor, ws *Workspace, _ formFields) (string, any, func(context.Context), error) {
 			_, emit, err := h.svc.Transition(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, toStatus, comment)
 			return "", nil, emit, err
@@ -355,7 +372,7 @@ func (h *handlers) transitionAction(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/reports/reports/{id}/queue-generation
 func (h *handlers) queueGenerationAction(w http.ResponseWriter, r *http.Request) {
-	h.withReportPermission(w, r, fixed(authz.DataExport), httpx.DefaultJSONBodyLimit,
+	h.withReportPermission(w, r, authz.DataExport, nil, httpx.DefaultJSONBodyLimit,
 		func(ctx context.Context, a authz.Actor, ws *Workspace, f formFields) (string, any, func(context.Context), error) {
 			v, err := h.svc.QueueGeneration(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, f.all("formats"))
 			if err != nil {
@@ -368,7 +385,7 @@ func (h *handlers) queueGenerationAction(w http.ResponseWriter, r *http.Request)
 
 // POST /api/app/reports/reports/{id}/create-revision
 func (h *handlers) createRevisionAction(w http.ResponseWriter, r *http.Request) {
-	h.withReportPermission(w, r, fixed(authz.ReportPublish), httpx.DefaultJSONBodyLimit,
+	h.withReportPermission(w, r, authz.ReportPublish, nil, httpx.DefaultJSONBodyLimit,
 		func(ctx context.Context, a authz.Actor, ws *Workspace, _ formFields) (string, any, func(context.Context), error) {
 			_, err := h.svc.CreateRevision(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID)
 			return "", nil, nil, err
@@ -377,7 +394,7 @@ func (h *handlers) createRevisionAction(w http.ResponseWriter, r *http.Request) 
 
 // POST /api/app/reports/reports/{id}/save-draft
 func (h *handlers) saveDraftAction(w http.ResponseWriter, r *http.Request) {
-	h.withReportPermission(w, r, fixed(authz.FindingCreate), actionBodyLimit,
+	h.withReportPermission(w, r, authz.FindingCreate, nil, actionBodyLimit,
 		func(ctx context.Context, a authz.Actor, ws *Workspace, f formFields) (string, any, func(context.Context), error) {
 			versionID, _ := f.str("versionId")
 			expected, _ := f.str("expectedRevision")
@@ -456,7 +473,9 @@ where `+where+` order by r.updated_at desc, r.id desc`, a.Values()...)
 			return err
 		}
 		var b db.Args
-		where = db.And("e.organisation_id = "+b.Add(actor.OrganisationID), "e.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &b))
+		where = db.And("e.organisation_id = "+b.Add(actor.OrganisationID), "e.deleted_at is null",
+			"e.archived_at is null", "e.status not in ('archived', 'cancelled')",
+			authz.EngagementVisibility(actor, "e.id", &b))
 		rows, err = q.Query(ctx, `select e.id::text, e.name from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id and c.deleted_at is null
 where `+where+` order by e.created_at desc, e.id desc`, b.Values()...)

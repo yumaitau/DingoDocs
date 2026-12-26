@@ -303,8 +303,12 @@ func TestFindingAssistPromptAuditAndVisionCaption(t *testing.T) {
 		t.Fatalf("prompt leaked client redaction terms: %q", redactedPrompt)
 	}
 
-	// Archived engagements reject AI finding assist requests.
+	// Archived engagements reject AI finding assist requests for authorised users,
+	// while unassigned consultants are refused before revealing read-only state.
 	x.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, x.engagement)
+	if _, err := x.svc.RequestFindingAssist(ctx, x.as(outsider), x.finding, "remediation", "", AIConfirmation); err == nil || strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("archived engagement assist for outsider = %v, want permission error (not read-only)", err)
+	}
 	if _, err := x.svc.RequestFindingAssist(ctx, author, x.finding, "remediation", "", AIConfirmation); err == nil || !strings.Contains(err.Error(), "read-only") {
 		t.Fatalf("archived engagement assist = %v, want read-only error", err)
 	}

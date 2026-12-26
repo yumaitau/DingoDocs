@@ -55,6 +55,8 @@ func (h *handler) team(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.d.DB.System().Query(r.Context(), `select u.id, u.name, u.email, m.role::text, m.joined_at
 from organisation_members m inner join users u on u.id = m.user_id
 where m.organisation_id = $1 and m.deleted_at is null
+  and u.disabled_at is null
+  and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
 order by u.name asc, u.id asc`, actor.OrganisationID)
 	if err != nil {
 		httpx.WriteError(w, r, err)

@@ -486,12 +486,12 @@ where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.delete
 		if err != nil {
 			return err
 		}
-		if f.EngagementArchivedAt != nil || f.EngagementStatus == "archived" || f.EngagementStatus == "cancelled" {
-			return apperr.EngagementReadOnly()
-		}
 		roles, err = s.D.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingCreate, f.EngagementID)
 		if err != nil {
 			return err
+		}
+		if f.EngagementArchivedAt != nil || f.EngagementStatus == "archived" || f.EngagementStatus == "cancelled" {
+			return apperr.EngagementReadOnly()
 		}
 		if action != "executive_summary" {
 			return nil
