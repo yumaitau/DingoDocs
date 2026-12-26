@@ -95,4 +95,7 @@ func TestSignInRedirectCleansProtocolRelativePath(t *testing.T) {
 	if got := rec.Header().Get("Location"); got != "/sign-in?next=%2Fevil.example%2Fphish%3Fx%3D1" {
 		t.Fatalf("Location = %q", got)
 	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", cc)
+	}
 }

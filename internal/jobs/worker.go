@@ -111,12 +111,20 @@ type Runtime struct {
 func StartRuntime(ctx context.Context, pool *pgxpool.Pool, registry *Registry, o RuntimeOptions) *Runtime {
 	if o.DeliveryConcurrency <= 0 {
 		o.DeliveryConcurrency = 16
+	} else if o.DeliveryConcurrency > 256 {
+		o.DeliveryConcurrency = 256
 	}
 	if o.WorkConcurrency <= 0 {
 		o.WorkConcurrency = 2
+	} else if o.WorkConcurrency > 64 {
+		o.WorkConcurrency = 64
 	}
 	if o.Poll <= 0 {
 		o.Poll = 2 * time.Second
+	} else if o.Poll < 100*time.Millisecond {
+		o.Poll = 100 * time.Millisecond
+	} else if o.Poll > 5*time.Minute {
+		o.Poll = 5 * time.Minute
 	}
 	dispatcher := &Dispatcher{
 		Pool: pool,
@@ -143,6 +151,9 @@ func StartRuntime(ctx context.Context, pool *pgxpool.Pool, registry *Registry, o
 
 // Stop cancels claiming and waits (up to timeout) for in-flight jobs.
 func (rt *Runtime) Stop(timeout time.Duration) {
+	if rt == nil {
+		return
+	}
 	rt.cancel()
 	if timeout <= 0 {
 		return

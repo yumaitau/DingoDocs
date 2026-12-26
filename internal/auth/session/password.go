@@ -75,6 +75,9 @@ func GenerateRandomString(size int) string {
 }
 
 func randomString(size int, charset string) string {
+	if size <= 0 || len(charset) == 0 {
+		return ""
+	}
 	n := len(charset)
 	maxValid := (256 / n) * n
 	out := make([]byte, 0, size)

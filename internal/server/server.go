@@ -42,7 +42,11 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 	root.Head("/api/health", health)
 	root.Get("/api/ready", ready(d))
 
-	allowed := append([]string{d.Config.AuthOrigin()}, d.Config.TrustedOrigins...)
+	var allowed []string
+	if origin := d.Config.AuthOrigin(); origin != "" {
+		allowed = append(allowed, origin)
+	}
+	allowed = append(allowed, d.Config.TrustedOrigins...)
 	sameOrigin := httpx.SameOrigin(allowed)
 	// One barrier across domains: a page's data GET may belong to another
 	// domain than the action that is still running.
@@ -121,6 +125,7 @@ func recoverer(next http.Handler) http.Handler {
 
 // health mirrors src/app/api/health/route.ts.
 func health(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
 	// Struct (not map) keeps the TS key order: status, service, timestamp.
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		Status    string `json:"status"`

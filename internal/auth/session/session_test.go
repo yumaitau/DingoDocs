@@ -236,3 +236,15 @@ func TestStoreGetWithBetterAuthCookie(t *testing.T) {
 	}
 	_ = http.StatusOK
 }
+
+func TestGenerateIDNonPositiveSize(t *testing.T) {
+	if got := GenerateID(0); got != "" {
+		t.Fatalf("GenerateID(0) = %q, want empty", got)
+	}
+	if got := GenerateID(-5); got != "" {
+		t.Fatalf("GenerateID(-5) = %q, want empty", got)
+	}
+	if got := GenerateRandomString(0); got != "" {
+		t.Fatalf("GenerateRandomString(0) = %q, want empty", got)
+	}
+}

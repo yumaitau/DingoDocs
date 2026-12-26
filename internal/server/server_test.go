@@ -58,6 +58,7 @@ func TestHealthAndSecurityHeaders(t *testing.T) {
 		t.Fatal(body)
 	}
 	for k, want := range map[string]string{
+		"Cache-Control":             "no-store",
 		"X-Request-Id":              "req-123",
 		"X-Content-Type-Options":    "nosniff",
 		"X-Frame-Options":           "DENY",
