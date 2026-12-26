@@ -628,6 +628,16 @@ where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, a.O
 		if authz.IsClientRole(memberRole) {
 			return errScope("Client accounts must use portal access grants")
 		}
+		var existingEngRole string
+		err = s.d.DB.Q(ctx).QueryRow(ctx, `select role::text from engagement_members
+where organisation_id = $1 and engagement_id = $2 and user_id = $3 and deleted_at is null limit 1 for update`,
+			a.OrganisationID, engagementID, userID).Scan(&existingEngRole)
+		if err != nil && !db.IsNoRows(err) {
+			return err
+		}
+		if existingEngRole != "" && !authz.CanGrantRole(best, authz.Role(existingEngRole)) {
+			return errScope("Cannot change a more privileged member")
+		}
 		err = s.d.DB.Q(ctx).QueryRow(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
 values ($1, $2, $3, $4)
 on conflict (engagement_id, user_id) do update set role = excluded.role, deleted_at = null, assigned_at = $5
@@ -668,6 +678,11 @@ func (s *Service) CreateWorkspaceNote(ctx context.Context, a Actor, in NoteInput
 		}
 		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
 			return err
+		}
+		if in.Visibility == "client" {
+			if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, in.EngagementID); err != nil {
+				return err
+			}
 		}
 		linked, err := s.requireIDs(ctx, "assets", a.OrganisationID, in.EngagementID, in.AssetIDs, true)
 		if err != nil {

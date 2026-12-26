@@ -284,6 +284,33 @@ func TestWorkspaceIntegration(t *testing.T) {
 		if allowed.Status != 201 || allowed.Body["data"].(map[string]any)["visibility"] != "team" {
 			t.Fatalf("service team note = %d %s", allowed.Status, string(allowed.Raw))
 		}
+		// Consultants without finding:approve cannot release notes to client visibility.
+		consultantErr := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := s.CreateWorkspaceNote(ctx, actorFor(f.orgA, f.consultant), NoteInput{
+				EngagementID: f.engagement, Title: "Unapproved client note", Body: "Body", Kind: "note", Visibility: "client",
+			})
+			return err
+		})
+		mustErr(t, consultantErr, "Permission denied")
+		consultantKey := f.apiKey(f.orgA, f.consultant, []string{"notes:write"}, false)
+		consultantDenied := f.do("POST", "/api/v1/engagements/"+f.engagement+"/notes",
+			map[string]any{"title": "Unapproved client note", "body": "Body", "visibility": "client"}, nil, consultantKey)
+		if consultantDenied.Status != 403 {
+			t.Fatalf("consultant client note = %d %s", consultantDenied.Status, string(consultantDenied.Raw))
+		}
+		ownerClientNote, err := func() (Note, error) {
+			var n Note
+			err := f.in(f.orgA, func(ctx context.Context) (err error) {
+				n, err = s.CreateWorkspaceNote(ctx, actor, NoteInput{
+					EngagementID: f.engagement, Title: "Approved client note", Body: "Body", Kind: "note", Visibility: "client",
+				})
+				return err
+			})
+			return n, err
+		}()
+		if err != nil || ownerClientNote.Visibility != "client" {
+			t.Fatalf("owner client note = (%+v, %v)", ownerClientNote, err)
+		}
 		err = f.in(f.orgA, func(ctx context.Context) error {
 			_, err := s.LogWorkspaceTime(ctx, actor, TimeInput{EngagementID: f.engagement, Category: "Testing", Hours: "0.004", StartedAt: time.Now()})
 			return err

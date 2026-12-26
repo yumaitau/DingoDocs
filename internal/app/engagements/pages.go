@@ -613,7 +613,7 @@ func (h *handlers) pageMethodology(w http.ResponseWriter, r *http.Request) {
 		if p.Templates, err = h.s.ListRunbookTemplates(ctx, actor.OrganisationID, true); err != nil {
 			return err
 		}
-		if p.Links, err = h.s.GetRunbookLinkOptions(ctx, actor.OrganisationID, id); err != nil {
+		if p.Links, err = h.s.GetRunbookLinkOptionsForActor(ctx, actorOf(actor), id); err != nil {
 			return err
 		}
 		page = &p

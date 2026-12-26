@@ -3,11 +3,14 @@ package engagements
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"dingodocs/internal/app"
 	"dingodocs/internal/audit"
+	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 )
 
@@ -257,12 +260,19 @@ where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 limit 1 for 
 		if err != nil {
 			return err
 		}
+		canViewRestricted := false
+		if in.EvidenceID != nil && *in.EvidenceID != "" {
+			var err error
+			if canViewRestricted, err = s.actorCanViewRestricted(ctx, a, in.EngagementID); err != nil {
+				return err
+			}
+		}
 		for _, link := range []struct {
 			table   string
 			id      *string
 			deleted bool
 		}{{"findings", in.FindingID, true}, {"evidence", in.EvidenceID, true}, {"tasks", in.TaskID, false}} {
-			if err := s.validateLink(ctx, q, link.table, link.id, link.deleted, a.OrganisationID, in.EngagementID); err != nil {
+			if err := s.validateLink(ctx, q, link.table, link.id, link.deleted, a, canViewRestricted, in.EngagementID); err != nil {
 				return err
 			}
 		}
@@ -393,23 +403,75 @@ func joinComma(parts []string) string {
 	return out
 }
 
-func (s *Service) validateLink(ctx context.Context, q db.Querier, table string, id *string, deleted bool, organisationID, engagementID string) error {
+func (s *Service) actorCanViewRestricted(ctx context.Context, a Actor, engagementID string) (bool, error) {
+	if a.UserID == "" {
+		return false, nil
+	}
+	roles, err := s.d.Checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range roles {
+		if authz.HasPermission(r, authz.EvidenceViewRestricted) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *Service) evidenceAccessSQL(userID string, canViewRestricted bool, alias string, args *db.Args) string {
+	if ev := s.d.Services.Evidence(); ev != nil {
+		return ev.AccessCondition(app.EvidenceViewer{UserID: userID, CanViewRestricted: canViewRestricted}, alias, args)
+	}
+	p := alias + "."
+	named := p + "restrictions->'userIds'"
+	count := "(case when jsonb_typeof(" + named + ") = 'array' then jsonb_array_length(" + named + ") else 0 end)"
+	parts := []string{
+		p + "deleted_at is null",
+		p + "quarantined_at is null",
+		p + "malware_scan_status not in ('infected', 'pending')",
+	}
+	if !canViewRestricted {
+		parts = append(parts, p+"classification <> 'restricted'")
+	}
+	if userID != "" {
+		u := args.Add(userID)
+		parts = append(parts, "("+count+" = 0 or "+named+" ? "+u+"::text or "+p+"uploaded_by::text = "+u+"::text)")
+	} else {
+		parts = append(parts, count+" = 0")
+	}
+	return "(" + strings.Join(parts, " and ") + ")"
+}
+
+func (s *Service) validateLink(ctx context.Context, q db.Querier, table string, id *string, deleted bool, a Actor, canViewRestricted bool, engagementID string) error {
 	if id == nil || *id == "" {
 		return nil
 	}
 	if !slices.Contains([]string{"findings", "evidence", "tasks"}, table) {
 		panic("validateLink: unexpected table " + table)
 	}
+	if table == "evidence" {
+		var args db.Args
+		where := db.And(
+			"ev.id = "+args.Add(*id),
+			"ev.organisation_id = "+args.Add(a.OrganisationID),
+			"ev.engagement_id = "+args.Add(engagementID),
+			s.evidenceAccessSQL(a.UserID, canViewRestricted, "ev", &args),
+		)
+		var found string
+		err := q.QueryRow(ctx, `select ev.id from evidence ev where `+where+` limit 1`, args.Values()...).Scan(&found)
+		if db.IsNoRows(err) {
+			return errRunbookScope("Linked record is unavailable")
+		}
+		return err
+	}
 	extra := ""
 	if deleted {
 		extra = " and deleted_at is null"
 	}
-	if table == "evidence" {
-		extra += " and quarantined_at is null and malware_scan_status <> 'infected'"
-	}
 	var found string
 	err := q.QueryRow(ctx, `select id from `+table+` where id = $1 and organisation_id = $2 and engagement_id = $3`+extra+` limit 1`,
-		*id, organisationID, engagementID).Scan(&found)
+		*id, a.OrganisationID, engagementID).Scan(&found)
 	if db.IsNoRows(err) {
 		return errRunbookScope("Linked record is unavailable")
 	}
@@ -460,8 +522,24 @@ type LinkOptions struct {
 	Tasks    []LinkOption `json:"tasks"`
 }
 
-// GetRunbookLinkOptions mirrors getRunbookLinkOptions.
+// GetRunbookLinkOptions mirrors getRunbookLinkOptions (unscoped convenience
+// helper; HTTP callers should use GetRunbookLinkOptionsForActor so restricted
+// and named-user evidence is filtered per actor).
 func (s *Service) GetRunbookLinkOptions(ctx context.Context, organisationID, engagementID string) (LinkOptions, error) {
+	return s.getRunbookLinkOptions(ctx, organisationID, engagementID, "", true, false)
+}
+
+// GetRunbookLinkOptionsForActor returns runbook link options with evidence
+// filtered by the actor's restricted-evidence and named-user access rules.
+func (s *Service) GetRunbookLinkOptionsForActor(ctx context.Context, a Actor, engagementID string) (LinkOptions, error) {
+	canViewRestricted, err := s.actorCanViewRestricted(ctx, a, engagementID)
+	if err != nil {
+		return LinkOptions{}, err
+	}
+	return s.getRunbookLinkOptions(ctx, a.OrganisationID, engagementID, a.UserID, canViewRestricted, true)
+}
+
+func (s *Service) getRunbookLinkOptions(ctx context.Context, organisationID, engagementID, userID string, canViewRestricted, enforceAccess bool) (LinkOptions, error) {
 	q := s.d.DB.Q(ctx)
 	scanOpt := func(withTitle bool) func(pgx.Row) (LinkOption, error) {
 		return func(row pgx.Row) (LinkOption, error) {
@@ -483,8 +561,18 @@ and deleted_at is null order by identifier asc, id asc`, organisationID, engagem
 	if out.Findings, err = collect(rows, qerr, scanOpt(true)); err != nil {
 		return out, err
 	}
-	rows, qerr = q.Query(ctx, `select id, original_filename from evidence where organisation_id = $1 and engagement_id = $2
-and deleted_at is null and quarantined_at is null and malware_scan_status <> 'infected' order by original_filename asc, id asc`, organisationID, engagementID)
+	if enforceAccess {
+		var args db.Args
+		where := db.And(
+			"ev.organisation_id = "+args.Add(organisationID),
+			"ev.engagement_id = "+args.Add(engagementID),
+			s.evidenceAccessSQL(userID, canViewRestricted, "ev", &args),
+		)
+		rows, qerr = q.Query(ctx, `select ev.id, ev.original_filename from evidence ev where `+where+` order by ev.original_filename asc, ev.id asc`, args.Values()...)
+	} else {
+		rows, qerr = q.Query(ctx, `select id, original_filename from evidence where organisation_id = $1 and engagement_id = $2
+and deleted_at is null and quarantined_at is null and malware_scan_status not in ('infected', 'pending') order by original_filename asc, id asc`, organisationID, engagementID)
+	}
 	if out.Evidence, err = collect(rows, qerr, scanOpt(false)); err != nil {
 		return out, err
 	}

@@ -132,6 +132,46 @@ values ($1, $2, $3, $4, 'clean.txt', 'local', 'k1', 'text/plain', 5, repeat('a',
 			return err
 		})
 		mustErr(t, err, "Linked record is unavailable")
+
+		// Actor-scoped runbook link options and step linking enforce restricted-evidence,
+		// named-user, and pending-scan boundaries.
+		consultantID := e.user("Runbook Consultant")
+		e.member(orgA, actorID, "organisation_owner")
+		e.member(orgA, consultantID, "consultant")
+		e.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`, orgA, engagement, consultantID)
+		internalEvID, namedEvID, pendingEvID := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+		e.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, classification, restrictions, malware_scan_status)
+values ($1, $2, $3, $4, 'internal.txt', 'local', 'k3', 'text/plain', 5, repeat('c', 64), 'internal', '{}'::jsonb, 'clean'),
+       ($5, $2, $3, $4, 'named.txt', 'local', 'k4', 'text/plain', 5, repeat('d', 64), 'internal', jsonb_build_object('userIds', jsonb_build_array($6::text)), 'clean'),
+       ($7, $2, $3, $4, 'pending.txt', 'local', 'k5', 'text/plain', 5, repeat('e', 64), 'internal', '{}'::jsonb, 'pending')`,
+			internalEvID, orgA, client, engagement, namedEvID, actorID, pendingEvID)
+		var consultantOpts, ownerOpts LinkOptions
+		ok0(t, in(orgA, func(ctx context.Context) (err error) {
+			consultantOpts, err = s.GetRunbookLinkOptionsForActor(ctx, actorFor(orgA, consultantID), engagement)
+			return err
+		}))
+		if len(consultantOpts.Evidence) != 1 || consultantOpts.Evidence[0].ID != internalEvID {
+			t.Fatalf("consultant saw restricted/named/pending evidence: %+v", consultantOpts.Evidence)
+		}
+		ok0(t, in(orgA, func(ctx context.Context) (err error) {
+			ownerOpts, err = s.GetRunbookLinkOptionsForActor(ctx, actor, engagement)
+			return err
+		}))
+		if len(ownerOpts.Evidence) != 3 {
+			t.Fatalf("owner expected 3 accessible evidence items (clean restricted + internal + named), got %+v", ownerOpts.Evidence)
+		}
+		for _, blockedID := range []string{cleanEvID, namedEvID, pendingEvID} {
+			idCopy := blockedID
+			err = in(orgA, func(ctx context.Context) error {
+				_, err := s.UpdateEngagementRunbookStep(ctx, actorFor(orgA, consultantID), StepUpdate{EngagementID: engagement, StepID: rb.Steps[0].ID, Status: "completed", EvidenceID: &idCopy})
+				return err
+			})
+			mustErr(t, err, "Linked record is unavailable")
+		}
+		ok0(t, in(orgA, func(ctx context.Context) error {
+			_, err := s.UpdateEngagementRunbookStep(ctx, actorFor(orgA, consultantID), StepUpdate{EngagementID: engagement, StepID: rb.Steps[0].ID, Status: "completed", EvidenceID: &internalEvID})
+			return err
+		}))
 	})
 }
 
