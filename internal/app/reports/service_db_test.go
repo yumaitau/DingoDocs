@@ -594,17 +594,44 @@ func TestReportEngine(t *testing.T) {
 		if deref(saved.Sections[0].Definition.Title) != "Summary for [REDACTED]" || deref(saved.Sections[0].Content) != "Approved custom narrative for [REDACTED]" {
 			t.Fatalf("SaveDraft did not enforce redaction terms: title=%q content=%q", deref(saved.Sections[0].Definition.Title), deref(saved.Sections[0].Content))
 		}
-		layout.Sections[0].Title = nil
-		layout.Sections[0].Content = ptr("Approved custom narrative")
+		// Header/footer edits in SaveDraft must also respect redaction terms.
+		layout.Header.Left = ptr("Header for ALPHA-HOST")
+		layout.Footer.Left = ptr("Footer for ALPHA-HOST")
 		if err := f.in(f.orgA, func(ctx context.Context) error {
-			_, err := f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *saved.EditRevision, mustJSON(layout), nil)
+			var err error
+			saved, err = f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *saved.EditRevision, mustJSON(layout), nil)
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
+		if deref(saved.Theme.HeaderLeft) != "Header for [REDACTED]" || deref(saved.Theme.FooterLeft) != "Footer for [REDACTED]" {
+			t.Fatalf("SaveDraft did not redact header/footer: hl=%q fl=%q", deref(saved.Theme.HeaderLeft), deref(saved.Theme.FooterLeft))
+		}
+		layout.Header.Left = ptr("{{organisation.name}}")
+		layout.Footer.Left = ptr("{{engagement.reference}}")
+		layout.Sections[0].Title = nil
+		layout.Sections[0].Content = ptr("Approved custom narrative for NEW-SECRET")
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			saved, err = f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *saved.EditRevision, mustJSON(layout), nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Adding a new client redaction term later must scrub preserved sections on RefreshFindings and CreateRevision.
+		f.exec(`update clients set report_preferences = '{"redactionTerms":"NEW-SECRET"}' where id = $1`, clientID)
 		custom := refresh()
-		if deref(custom.Sections[0].Content) != "Approved custom narrative" {
-			t.Fatal(deref(custom.Sections[0].Content))
+		if deref(custom.Sections[0].Content) != "Approved custom narrative for [REDACTED]" {
+			t.Fatalf("RefreshFindings did not redact preserved section with new client term: %q", deref(custom.Sections[0].Content))
+		}
+		// Verify a second newly-added term also scrubs preserved custom sections on CreateRevision.
+		f.exec(`update clients set report_preferences = '{"redactionTerms":"NEW-SECRET, REV-SECRET"}' where id = $1`, clientID)
+		layout.Sections[0].Content = ptr("Approved custom narrative for REV-SECRET")
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *custom.EditRevision, mustJSON(layout), nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
 		f.exec(`update reports set status = 'published' where id = $1`, c.Report.ID)
 		f.exec(`update report_versions set status = 'published', immutable = true where id = $1`, c.Version.ID)
@@ -614,7 +641,7 @@ func TestReportEngine(t *testing.T) {
 				t.Fatal(err)
 			}
 			m, _ := parseModel(rev.Content)
-			if deref(m.Sections[0].Content) != "Approved custom narrative" || deref(m.Findings[0].TechnicalDetail) != "Observed on [REDACTED]" {
+			if deref(m.Sections[0].Content) != "Approved custom narrative for [REDACTED]" || deref(m.Findings[0].TechnicalDetail) != "Observed on [REDACTED]" {
 				t.Fatalf("revision %s", mustJSON(m.Sections))
 			}
 			return nil
@@ -645,6 +672,10 @@ values ($1,$2,$3,'Retired Host','host','retired.report.test','medium',now())`, d
 		f.exec(`insert into finding_assets (organisation_id, finding_id, asset_id) values ($1,$2,$3)`, f.orgA, f.finding, f.asset)
 		f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status, quarantined_at)
 values ($1,$2::uuid,$3,$4::uuid,'malware.bin','local',$2::text||'/'||$4::text||'/malware.bin','application/octet-stream',12,repeat('e',64),$5,'client_visible','infected',now())`, quarantinedEv, f.orgA, f.client, f.engagement, f.author)
+		pendingEv := uuid.NewString()
+		f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status)
+values ($1,$2::uuid,$3,$4::uuid,'unscanned.png','local',$2::text||'/'||$4::text||'/unscanned.png','image/png',12,repeat('f',64),$5,'client_visible','pending')`, pendingEv, f.orgA, f.client, f.engagement, f.author)
+		defer f.exec(`delete from evidence where id = $1`, pendingEv)
 		var built *Created
 		if err := f.in(f.orgA, func(ctx context.Context) error {
 			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Clean Model Check", "", mustJSON(testDefinition()), nil)
@@ -665,9 +696,43 @@ values ($1,$2::uuid,$3,$4::uuid,'malware.bin','local',$2::text||'/'||$4::text||'
 			}
 		}
 		for _, ev := range built.Model.Evidence {
-			if ev.Filename == "malware.bin" {
-				t.Fatalf("quarantined/infected evidence leaked into report register: %+v", ev)
+			if ev.Filename == "malware.bin" || ev.Filename == "unscanned.png" {
+				t.Fatalf("quarantined/infected/pending evidence leaked into report register: %+v", ev)
 			}
+		}
+	})
+
+	t.Run("merges template and client redaction terms and scrubs header, footer, title and evidence filenames", func(t *testing.T) {
+		cID, eID := uuid.NewString(), uuid.NewString()
+		f.exec(`insert into clients (id, organisation_id, name, report_preferences) values ($1, $2, 'MergeCorp', '{"redactionTerms":"CLIENT-ONLY-TOKEN"}')`, cID, f.orgA)
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1::uuid, $2, $3, 'Audit for CLIENT-ONLY-TOKEN', 'REF-TPL-TOKEN', 'Web')`, eID, f.orgA, cID)
+		evID := uuid.NewString()
+		f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status)
+values ($1,$2::uuid,$3,$4::uuid,'CLIENT-ONLY-TOKEN-capture.png','local',$2::text||'/'||$4::text||'/ev.png','image/png',68,repeat('c',64),$5,'client_visible','clean')`, evID, f.orgA, cID, eID, f.author)
+		def := testDefinition()
+		def.Variables = map[string]string{"redactionTerms": "TPL-TOKEN"}
+		def.Header.Left = ptr("Header CLIENT-ONLY-TOKEN / TPL-TOKEN")
+		def.Footer.Left = ptr("Footer TPL-TOKEN")
+		def.Watermark = ptr("WM CLIENT-ONLY-TOKEN")
+		var created *Created
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Merged Redaction Template", "", mustJSON(def), nil)
+			if err != nil {
+				return err
+			}
+			created, err = f.svc.CreateReport(ctx, meta, author, eID, tpl.ID, "Report CLIENT-ONLY-TOKEN TPL-TOKEN", "")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		html := RenderHTML(created.Model)
+		for _, secret := range []string{"CLIENT-ONLY-TOKEN", "TPL-TOKEN"} {
+			if strings.Contains(html, secret) {
+				t.Fatalf("merged redaction term %q leaked into rendered HTML", secret)
+			}
+		}
+		if !slices.Contains(created.Version.RedactionTerms, "TPL-TOKEN") || !slices.Contains(created.Version.RedactionTerms, "CLIENT-ONLY-TOKEN") {
+			t.Fatalf("expected both template and client redaction terms, got %v", created.Version.RedactionTerms)
 		}
 	})
 

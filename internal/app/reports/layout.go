@@ -365,13 +365,14 @@ func firstRuneSize(s string) (rune, int) {
 	return utf8.DecodeRuneInString(s)
 }
 
-// ParseRedactionTerms mirrors parseRedactionTerms.
+// ParseRedactionTerms mirrors parseRedactionTerms, accepting comma- or
+// newline-separated redaction phrases.
 func ParseRedactionTerms(value string) []string {
 	if strings.TrimSpace(value) == "" {
 		return []string{}
 	}
 	out := []string{}
-	for _, t := range strings.Split(value, ",") {
+	for _, t := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
 		if t = strings.TrimSpace(t); t != "" {
 			out = append(out, t)
 		}

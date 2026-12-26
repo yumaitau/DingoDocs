@@ -558,7 +558,9 @@ func positiveDays(v any) (int, bool) {
 	return int(math.Floor(n)), true
 }
 
-// applyClientPreferences mirrors applyClientReportPreferences.
+// applyClientPreferences mirrors applyClientReportPreferences, merging client
+// redactionTerms with any template-defined redactionTerms so client rules can
+// never be bypassed by template variables.
 func applyClientPreferences(def *TemplateDefinition, prefs map[string]any) {
 	if prefs == nil {
 		return
@@ -567,24 +569,33 @@ func applyClientPreferences(def *TemplateDefinition, prefs map[string]any) {
 	if p, ok := prefs["pageSize"].(string); ok && (p == "A4" || p == "LETTER") {
 		pageSize = &p
 	}
-	terms := ""
-	if t, ok := prefs["redactionTerms"].(string); ok {
-		terms = strings.TrimSpace(t)
+	var clientTerms []string
+	switch raw := prefs["redactionTerms"].(type) {
+	case string:
+		clientTerms = ParseRedactionTerms(raw)
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok {
+				clientTerms = append(clientTerms, ParseRedactionTerms(s)...)
+			}
+		}
 	}
 	if def.Typography.PageSize == nil {
 		def.Typography.PageSize = pageSize
 	}
-	current := def.Variables["redactionTerms"]
-	next := current
-	if next == "" {
-		next = terms
+	terms := strings.Join(clientTerms, ",")
+	if terms == "" {
+		return
 	}
-	if next != current {
-		if def.Variables == nil {
-			def.Variables = map[string]string{}
-		}
-		def.Variables["redactionTerms"] = next
+	current := strings.TrimSpace(def.Variables["redactionTerms"])
+	next := terms
+	if current != "" {
+		next = current + "," + terms
 	}
+	if def.Variables == nil {
+		def.Variables = map[string]string{}
+	}
+	def.Variables["redactionTerms"] = next
 }
 
 type buildInput struct {
@@ -762,7 +773,7 @@ order by findings.severity desc, findings.identifier asc, findings.id asc`, in.O
 	}
 
 	rows, err = q.Query(ctx, `select id::text, original_filename, media_type, classification::text, sha256 from evidence
-where organisation_id = $1 and engagement_id = $2 and deleted_at is null and quarantined_at is null and malware_scan_status <> 'infected' order by original_filename asc, id asc`, in.OrganisationID, in.Engagement.ID)
+where organisation_id = $1 and engagement_id = $2 and deleted_at is null and quarantined_at is null and malware_scan_status not in ('infected', 'pending') order by original_filename asc, id asc`, in.OrganisationID, in.Engagement.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -863,6 +874,11 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		if len(terms) > 0 {
 			assets[i].Name = RedactReportText(assets[i].Name, terms)
 			assets[i].Identifier = RedactReportText(assets[i].Identifier, terms)
+		}
+	}
+	for i := range register {
+		if len(terms) > 0 {
+			register[i].Filename = RedactReportText(register[i].Filename, terms)
 		}
 	}
 	findings := make([]FindingModel, 0, len(findingRows))
@@ -980,16 +996,30 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		signatures = []Signature{}
 	}
 	hl, hr, fl, wm := interpolate(def.Header.Left), interpolate(def.Header.Right), interpolate(def.Footer.Left), interpolate(def.Watermark)
+	reportTitle := in.Title
+	modelClientName := clientName
+	engagementName := in.Engagement.Name
+	engagementRef := in.Engagement.Reference
+	if len(terms) > 0 {
+		hl = RedactReportText(hl, terms)
+		hr = RedactReportText(hr, terms)
+		fl = RedactReportText(fl, terms)
+		wm = RedactReportText(wm, terms)
+		reportTitle = RedactReportText(reportTitle, terms)
+		modelClientName = RedactReportText(modelClientName, terms)
+		engagementName = RedactReportText(engagementName, terms)
+		engagementRef = RedactReportText(engagementRef, terms)
+	}
 	model := &DocumentModel{
 		Exam:                def.Exam,
 		ReportID:            in.ReportID,
 		ReportVersionID:     in.ReportVersionID,
 		Version:             in.Version,
-		Title:               in.Title,
+		Title:               reportTitle,
 		OrganisationName:    organisationName,
-		ClientName:          clientName,
-		EngagementName:      in.Engagement.Name,
-		EngagementReference: in.Engagement.Reference,
+		ClientName:          modelClientName,
+		EngagementName:      engagementName,
+		EngagementReference: engagementRef,
 		Classification:      def.Classification,
 		GeneratedAt:         db.JSTime(s.now()),
 		WhiteLabel:          &whiteLabel,
@@ -1004,10 +1034,10 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		ContactEmail:        branding.ContactEmail,
 		ContactPhone:        branding.ContactPhone,
 		DocumentControl: []ControlRow{
-			{"Document title", in.Title},
+			{"Document title", reportTitle},
 			{"Version", strconv.Itoa(in.Version)},
-			{"Client", clientName},
-			{"Engagement", in.Engagement.Name + " (" + in.Engagement.Reference + ")"},
+			{"Client", modelClientName},
+			{"Engagement", engagementName + " (" + engagementRef + ")"},
 			{"Classification", def.Classification},
 			{"Date of issue", generatedDate},
 			{"Testing window", testingWindow},
@@ -1284,6 +1314,7 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		next.Theme.HeaderRight = def.Header.Right
 		next.Theme.FooterLeft = def.Footer.Left
 		next.Theme.CustomCSS = customCSS
+		redactTheme(&next.Theme, v.RedactionTerms)
 		stored, _ := json.Marshal(next)
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, render_status = 'not_requested', render_error = null, rendered_at = null,
 export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $2 and organisation_id = $3`, stored, v.ID, a.OrganisationID); err != nil {
@@ -1307,6 +1338,39 @@ func isAutomaticSummary(sct ModelSection, model *DocumentModel) bool {
 		return *sct.AutoSummary
 	}
 	return strings.TrimSpace(deref(sct.Content)) == "" || deref(sct.Content) == DefaultExecutiveSummary(model.SeverityCounts, model.Findings)
+}
+
+func redactSections(sections []ModelSection, terms []string) []ModelSection {
+	if len(terms) == 0 {
+		return sections
+	}
+	out := make([]ModelSection, len(sections))
+	for i, sct := range sections {
+		if sct.Definition.Title != nil && *sct.Definition.Title != "" {
+			sct.Definition.Title = ptr(RedactReportText(*sct.Definition.Title, terms))
+		}
+		if sct.Content != nil && *sct.Content != "" {
+			sct.Content = ptr(RedactReportText(*sct.Content, terms))
+		}
+		out[i] = sct
+	}
+	return out
+}
+
+func redactTheme(theme *Theme, terms []string) {
+	if theme == nil || len(terms) == 0 {
+		return
+	}
+	redactPtr := func(p *string) *string {
+		if p == nil || *p == "" {
+			return p
+		}
+		return ptr(RedactReportText(*p, terms))
+	}
+	theme.HeaderLeft = redactPtr(theme.HeaderLeft)
+	theme.HeaderRight = redactPtr(theme.HeaderRight)
+	theme.FooterLeft = redactPtr(theme.FooterLeft)
+	theme.Watermark = redactPtr(theme.Watermark)
 }
 
 func refreshSummarySections(current, fresh *DocumentModel) []ModelSection {
@@ -1361,9 +1425,10 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 			return err
 		}
 		if previous.EditRevision != nil {
-			content.Sections = refreshSummarySections(previous, content)
+			content.Sections = redactSections(refreshSummarySections(previous, content), terms)
 			content.Exam = previous.Exam
 			content.Theme = previous.Theme
+			redactTheme(&content.Theme, terms)
 			content.Classification = previous.Classification
 			content.OrganisationName = previous.OrganisationName
 			content.EditRevision = ptr(uuid.NewString())
@@ -1801,7 +1866,17 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		next.EditRevision = ptr(uuid.NewString())
 		next.Findings, next.SeverityCounts, next.Recommendations = fresh.Findings, fresh.SeverityCounts, fresh.Recommendations
 		next.RiskMatrix, next.Assets, next.Evidence, next.Scope = fresh.RiskMatrix, fresh.Assets, fresh.Evidence, fresh.Scope
-		next.Sections = refreshSummarySections(current, fresh)
+		next.Sections = redactSections(refreshSummarySections(current, fresh), terms)
+		redactTheme(&next.Theme, terms)
+		if len(terms) > 0 {
+			next.Title = RedactReportText(next.Title, terms)
+			next.ClientName = RedactReportText(next.ClientName, terms)
+			next.EngagementName = RedactReportText(next.EngagementName, terms)
+			next.EngagementReference = RedactReportText(next.EngagementReference, terms)
+			for i := range next.DocumentControl {
+				next.DocumentControl[i].Value = RedactReportText(next.DocumentControl[i].Value, terms)
+			}
+		}
 		stored, _ := json.Marshal(next)
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, redaction_terms = $2, render_status = 'not_requested', render_error = null,
 rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $3 and organisation_id = $4`,

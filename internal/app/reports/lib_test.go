@@ -186,6 +186,15 @@ func TestRedaction(t *testing.T) {
 	if got := ParseRedactionTerms(" alpha, beta , ,gamma "); !reflect.DeepEqual(got, []string{"alpha", "beta", "gamma"}) {
 		t.Fatal(got)
 	}
+	if got := ParseRedactionTerms("alpha\nbeta\r\ngamma, delta"); !reflect.DeepEqual(got, []string{"alpha", "beta", "gamma", "delta"}) {
+		t.Fatalf("newline-separated ParseRedactionTerms = %v", got)
+	}
+	// applyClientPreferences must merge template and client redaction terms rather than letting template terms drop client terms.
+	def := TemplateDefinition{Variables: map[string]string{"redactionTerms": "TEMPLATE-SECRET"}}
+	applyClientPreferences(&def, map[string]any{"redactionTerms": "CLIENT-SECRET\nSECOND-SECRET"})
+	if got := ParseRedactionTerms(def.Variables["redactionTerms"]); !reflect.DeepEqual(got, []string{"TEMPLATE-SECRET", "CLIENT-SECRET", "SECOND-SECRET"}) {
+		t.Fatalf("merged redactionTerms = %v", got)
+	}
 	// Longer overlapping phrases must be redacted before shorter prefixes so
 	// partial remainders cannot leak.
 	if got := RedactReportText("Exploited SQL injection in admin billing today.", []string{"SQL injection", "SQL injection in admin billing"}); got != "Exploited [REDACTED] today." {
