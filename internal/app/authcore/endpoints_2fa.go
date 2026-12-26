@@ -172,7 +172,7 @@ func (e *Engine) beginAttempt(c *rc, t *twoFactorContext) (recordFailure func(),
 		var expiresAt time.Time
 		found := false
 		for _, cand := range []string{hashIdentifier(identifier), identifier} {
-			qErr := e.q(ctx).QueryRow(ctx, `select id, value, expires_at from verification_tokens where identifier = $1 order by created_at desc limit 1 for update`, cand).Scan(&id, &val, &expiresAt)
+			qErr := e.q(ctx).QueryRow(ctx, `select id, value, expires_at from verification_tokens where identifier = $1 order by created_at desc, id desc limit 1 for update`, cand).Scan(&id, &val, &expiresAt)
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				continue
 			}

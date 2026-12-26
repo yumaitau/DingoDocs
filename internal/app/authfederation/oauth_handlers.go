@@ -109,7 +109,7 @@ func (h *handler) parseState(ctx context.Context, w http.ResponseWriter, r *http
 		if v, ok := h.jar.getSigned(r, h.stateCookieName()); !ok || subtle.ConstantTimeCompare([]byte(v), []byte(state)) != 1 {
 			// Read-only lookup preserves errorURL without deleting a valid user's state.
 			var raw string
-			if err := h.db.System().QueryRow(ctx, `select value from verification_tokens where identifier = $1 or identifier = $2 order by created_at desc limit 1`,
+			if err := h.db.System().QueryRow(ctx, `select value from verification_tokens where identifier = $1 or identifier = $2 order by created_at desc, id desc limit 1`,
 				identifier, "auth-state:"+state).Scan(&raw); err == nil {
 				var data stateData
 				if json.Unmarshal([]byte(raw), &data) == nil && data.CodeVerifier != "" {
@@ -124,7 +124,7 @@ func (h *handler) parseState(ctx context.Context, w http.ResponseWriter, r *http
 where id = (
   select id from verification_tokens
   where identifier = $1 or identifier = $2
-  order by created_at desc
+  order by created_at desc, id desc
   limit 1
   for update skip locked
 )

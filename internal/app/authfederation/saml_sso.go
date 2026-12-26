@@ -75,6 +75,7 @@ func (s *SAMLService) FindSAMLOrganisationByDomain(ctx context.Context, domain s
 where deleted_at is null
   and security_policy -> 'sso' ->> 'protocol' = 'saml'
   and jsonb_path_exists(security_policy, '$.scimDomains[*] ? (@.domain == $d && exists(@.verifiedAt))', jsonb_build_object('d', $1::text))
+order by created_at asc, id asc
 limit 1`, domain).Scan(&slug)
 	if db.IsNoRows(err) {
 		return "", nil
@@ -121,8 +122,10 @@ func (s *SAMLService) linkedAccountOwner(ctx context.Context, providerID, accoun
 
 func (s *SAMLService) holdsProtectedRole(ctx context.Context, userID string) (bool, error) {
 	var id string
-	err := s.DB.System().QueryRow(ctx, `select id from organisation_members where user_id = $1 and deleted_at is null
-and role in ('organisation_owner', 'platform_administrator') limit 1`, userID).Scan(&id)
+	err := s.DB.System().QueryRow(ctx, `select m.id from organisation_members m
+join organisations o on o.id = m.organisation_id
+where m.user_id = $1 and m.deleted_at is null and o.deleted_at is null
+  and m.role in ('organisation_owner', 'platform_administrator') limit 1`, userID).Scan(&id)
 	if db.IsNoRows(err) {
 		return false, nil
 	}

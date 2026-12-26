@@ -167,8 +167,9 @@ values ($1, $2, $3, $4, 'user', $5, $5) returning `+userColumns, name, strings.T
 func (e *Engine) hasPendingInvitation(ctx context.Context) func(email, token string) (bool, error) {
 	return func(email, token string) (bool, error) {
 		var ok bool
-		err := e.d.DB.System().QueryRow(ctx, `select exists (select 1 from organisation_invitations
-where email = $1 and token_hash = $2 and accepted_at is null and revoked_at is null and expires_at > now())`, email, sha256Hex(token)).Scan(&ok)
+		err := e.d.DB.System().QueryRow(ctx, `select exists (select 1 from organisation_invitations i
+join organisations o on o.id = i.organisation_id
+where i.email = $1 and i.token_hash = $2 and i.accepted_at is null and i.revoked_at is null and i.expires_at > now() and o.deleted_at is null)`, email, sha256Hex(token)).Scan(&ok)
 		return ok, err
 	}
 }
@@ -350,7 +351,7 @@ func (e *Engine) findSessionByToken(ctx context.Context, token string) (*session
 
 func (e *Engine) listActiveSessions(ctx context.Context, userID string) ([]sessionRow, error) {
 	now := e.now()
-	rows, err := e.q(ctx).Query(ctx, `select `+sessionColumns+` from sessions where user_id = $1 and expires_at > $2 and absolute_expires_at > $2`, userID, now)
+	rows, err := e.q(ctx).Query(ctx, `select `+sessionColumns+` from sessions where user_id = $1 and expires_at > $2 and absolute_expires_at > $2 order by created_at desc, id desc`, userID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +378,7 @@ func (e *Engine) createVerification(ctx context.Context, identifier, value strin
 func (e *Engine) findVerification(ctx context.Context, identifier string) (*verification, error) {
 	for _, id := range []string{hashIdentifier(identifier), identifier} {
 		var v verification
-		err := e.q(ctx).QueryRow(ctx, `select id, value, expires_at from verification_tokens where identifier = $1 order by created_at desc limit 1`, id).Scan(&v.ID, &v.Value, &v.ExpiresAt)
+		err := e.q(ctx).QueryRow(ctx, `select id, value, expires_at from verification_tokens where identifier = $1 order by created_at desc, id desc limit 1`, id).Scan(&v.ID, &v.Value, &v.ExpiresAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -396,7 +397,7 @@ func (e *Engine) consumeVerification(ctx context.Context, identifier string) (*v
 		var v verification
 		var createdAt time.Time
 		err := e.q(ctx).QueryRow(ctx, `delete from verification_tokens where id = (
-  select id from verification_tokens where identifier = $1 order by created_at desc limit 1 for update skip locked)
+  select id from verification_tokens where identifier = $1 order by created_at desc, id desc limit 1 for update skip locked)
 returning id, value, expires_at, created_at`, id).Scan(&v.ID, &v.Value, &v.ExpiresAt, &createdAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue

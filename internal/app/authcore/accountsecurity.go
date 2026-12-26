@@ -244,7 +244,7 @@ returning id, organisation_id, role, invited_by`, now, sha256Hex(token), strings
 		}
 		if invitedBy != nil {
 			var inviterRole string
-			err := q.QueryRow(ctx, `select role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, orgID, *invitedBy).Scan(&inviterRole)
+			err := q.QueryRow(ctx, `select role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for share`, orgID, *invitedBy).Scan(&inviterRole)
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && !authz.CanGrantRole(authz.Role(inviterRole), authz.Role(role))) {
 				return apperr.Domain(invalidInvitation)
 			}
@@ -277,7 +277,9 @@ func (s *AccountSecurity) RevokeSecureInvitation(ctx context.Context, a authz.Ac
 	return s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
 		var id string
 		err := s.d.DB.Q(ctx).QueryRow(ctx, `update organisation_invitations set revoked_at = now()
-where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null returning id`, invitationID, a.OrganisationID).Scan(&id)
+where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null
+  and exists (select 1 from organisations o where o.id = organisation_invitations.organisation_id and o.deleted_at is null)
+returning id`, invitationID, a.OrganisationID).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperr.Domain("Active invitation was not found")
 		}

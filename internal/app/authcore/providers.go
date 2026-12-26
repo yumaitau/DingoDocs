@@ -254,7 +254,7 @@ func (e *Engine) providerLogoutURL(ctx context.Context, userID, callbackURL, sta
 	if len(e.providers.generic) == 0 {
 		return ""
 	}
-	rows, err := e.d.DB.System().Query(ctx, `select provider_id, id_token from accounts where user_id = $1 order by updated_at desc`, userID)
+	rows, err := e.d.DB.System().Query(ctx, `select provider_id, id_token from accounts where user_id = $1 order by updated_at desc, id desc`, userID)
 	if err != nil {
 		logx.Error("auth.sign_out.provider_logout_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 		return ""

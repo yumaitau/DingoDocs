@@ -368,7 +368,9 @@ func (s *ScimService) setScimMembershipActive(ctx context.Context, organisationI
 func (s *ScimService) clearLegacyScimDisable(ctx context.Context, organisationID, userID string) error {
 	q := s.DB.Q(ctx)
 	var other string
-	err := q.QueryRow(ctx, `select id from organisation_members where user_id = $1 and organisation_id <> $2 and deleted_at is null limit 1`, userID, organisationID).Scan(&other)
+	err := q.QueryRow(ctx, `select m.id from organisation_members m
+join organisations o on o.id = m.organisation_id
+where m.user_id = $1 and m.organisation_id <> $2 and m.deleted_at is null and o.deleted_at is null limit 1`, userID, organisationID).Scan(&other)
 	if err != nil && !db.IsNoRows(err) {
 		return err
 	}

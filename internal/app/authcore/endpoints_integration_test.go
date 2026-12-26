@@ -1133,3 +1133,38 @@ func TestTwoFactorRotatedTokenDisabledUserAndStopImpersonatingRevoked(t *testing
 		t.Fatalf("expected 401 SESSION_REVOKED on revoked admin session, got %d %s", stop.status, stop.raw)
 	}
 }
+
+func TestDeletedOrganisationInvitationsRejected(t *testing.T) {
+	h := newHarness(t, map[string]string{"SIGN_UP_MODE": "invite"})
+	ctx := context.Background()
+	org := h.createOrg("Soft Deleted Invite Org")
+	owner := h.createUser(unique("del-inv-owner"), pw, true, false)
+	h.addMember(org, owner, "organisation_owner")
+
+	inviteeEmail := unique("del-inv-target")
+	token := h.invitation(org, inviteeEmail, "consultant", owner)
+	var invID string
+	if err := h.pool.QueryRow(ctx, `select id::text from organisation_invitations where organisation_id = $1 and email = $2 limit 1`, org, inviteeEmail).Scan(&invID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Soft-delete the organisation; pending invitations must no longer unlock invite-only sign-up or be revocable as active.
+	if _, err := h.pool.Exec(ctx, `update organisations set deleted_at = now() where id = $1`, org); err != nil {
+		t.Fatal(err)
+	}
+	res := h.client().do("POST", "/api/auth/sign-up/email", map[string]any{
+		"email": inviteeEmail, "password": pw, "name": "Blocked Invitee",
+	}, map[string]string{
+		"Origin":                       h.base,
+		"X-Forwarded-For":              "198.18.0.145",
+		authcore.InvitationTokenHeader: token,
+	})
+	if res.status != 403 {
+		t.Fatalf("expected 403 sign-up refusal for soft-deleted org invitation, got %d %s", res.status, res.raw)
+	}
+	port := securityPort(h)
+	err := port.RevokeSecureInvitation(ctx, authz.Actor{OrganisationID: org, UserID: owner}, invID)
+	if domainMessage(err) != "Active invitation was not found" {
+		t.Fatalf("expected Active invitation was not found on soft-deleted org, got %v", err)
+	}
+}

@@ -461,7 +461,7 @@ func (e *Engine) internalError(w http.ResponseWriter, r *http.Request, err error
 func (e *Engine) isLocked(ctx context.Context, identifier string) (bool, error) {
 	rows, err := e.d.DB.System().Query(ctx, `select succeeded from login_attempts
 where identifier = $1 and occurred_at >= $2
-order by occurred_at desc limit $3`, sha256Hex(identifier), e.now().Add(-lockoutWindow), maximumFailures)
+order by occurred_at desc, id desc limit $3`, sha256Hex(identifier), e.now().Add(-lockoutWindow), maximumFailures)
 	if err != nil {
 		return false, err
 	}

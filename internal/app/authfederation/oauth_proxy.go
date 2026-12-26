@@ -66,7 +66,7 @@ func (h *handler) wrapOAuthProxyState(r *http.Request, providerURL, state string
 		return providerURL
 	}
 	var plain string
-	if err := h.db.System().QueryRow(r.Context(), `select value from verification_tokens where identifier = $1 order by created_at desc limit 1`,
+	if err := h.db.System().QueryRow(r.Context(), `select value from verification_tokens where identifier = $1 order by created_at desc, id desc limit 1`,
 		HashedIdentifier("auth-state:"+state)).Scan(&plain); err != nil {
 		return providerURL
 	}

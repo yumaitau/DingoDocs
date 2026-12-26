@@ -514,3 +514,40 @@ func TestSAMLOriginCheckExemption(t *testing.T) {
 		}
 	})
 }
+
+func TestSoftDeletedOrgOwnerDoesNotBlockSAMLProtectedRole(t *testing.T) {
+	e := newTestEnv(t, nil)
+	delOrg := uuid.NewString()
+	activeOrg := uuid.NewString()
+	userID := uuid.NewString()
+	e.exec(`insert into organisations (id, slug, name, deleted_at) values ($1, $2, 'Deleted Owner Org', now()), ($3, $4, 'Active SAML Org', null)`,
+		delOrg, "del-org-"+delOrg, activeOrg, "act-org-"+activeOrg)
+	e.exec(`insert into users (id, email, name, email_verified) values ($1, $2, 'SAML User', true)`,
+		userID, "saml-del-owner-"+userID+"@test.invalid")
+	e.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'organisation_owner'), ($3, $2, 'consultant')`,
+		delOrg, userID, activeOrg)
+	t.Cleanup(func() {
+		e.exec(`delete from organisation_members where user_id = $1`, userID)
+		e.exec(`delete from users where id = $1`, userID)
+		e.exec(`delete from organisations where id in ($1, $2)`, delOrg, activeOrg)
+	})
+
+	svc := &SAMLService{DB: e.DB}
+	protected, err := svc.holdsProtectedRole(e.ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if protected {
+		t.Fatal("owner membership in soft-deleted organisation must not trigger holdsProtectedRole")
+	}
+
+	// Restoring the organisation makes holdsProtectedRole return true again.
+	e.exec(`update organisations set deleted_at = null where id = $1`, delOrg)
+	protected, err = svc.holdsProtectedRole(e.ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !protected {
+		t.Fatal("active organisation_owner membership must trigger holdsProtectedRole")
+	}
+}
