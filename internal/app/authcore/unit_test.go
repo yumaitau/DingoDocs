@@ -343,6 +343,17 @@ func TestRateLimitRules(t *testing.T) {
 	if rateLimitIP("203.0.113.5", true) != "203.0.113.5" || rateLimitIP("1.1.1.1, 2.2.2.2", true) != "no-trusted-ip" || rateLimitIP("", false) != "127.0.0.1" {
 		t.Fatal("ip resolution")
 	}
+	// IPv6 addresses are normalised to their /64 prefix so a caller cannot rotate
+	// interface identifiers within one allocation to bypass rate limits.
+	if got := rateLimitIP("2001:db8:abcd:12::beef", true); got != "2001:0db8:abcd:0012:0000:0000:0000:0000" {
+		t.Fatalf("ipv6 /64 normalisation = %q", got)
+	}
+	if rateLimitIP("2001:db8:abcd:12::1", true) != rateLimitIP("2001:db8:abcd:12::ffff", true) {
+		t.Fatal("same /64 should map to the same rate-limit bucket")
+	}
+	if rateLimitIP("::ffff:198.51.100.7", true) != "198.51.100.7" {
+		t.Fatalf("ipv4-mapped ipv6 = %q", rateLimitIP("::ffff:198.51.100.7", true))
+	}
 }
 
 func TestOrganisationSlug(t *testing.T) {

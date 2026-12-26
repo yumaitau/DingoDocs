@@ -18,9 +18,10 @@ type rateRule struct {
 // rateLimiter mirrors better-auth's in-memory rate limiter (storage
 // "memory": no secondaryStorage configured). Key = "<ip>|<path>".
 type rateLimiter struct {
-	mu      sync.Mutex
-	entries map[string]rateEntry
-	now     func() time.Time
+	mu        sync.Mutex
+	entries   map[string]rateEntry
+	lastPrune int64 // ms
+	now       func() time.Time
 }
 
 type rateEntry struct {
@@ -73,7 +74,8 @@ func (l *rateLimiter) consume(key string, rule rateRule) (bool, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now().UnixMilli()
-	if len(l.entries) > 100000 {
+	if len(l.entries) > 100000 && now-l.lastPrune >= 10000 {
+		l.lastPrune = now
 		for k, e := range l.entries {
 			if now >= e.expiresAt {
 				delete(l.entries, k)

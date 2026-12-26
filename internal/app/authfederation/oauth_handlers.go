@@ -2,6 +2,7 @@ package authfederation
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -93,15 +94,36 @@ type stateError struct {
 	errorURL string
 }
 
-// parseState mirrors parseGenericState (database strategy).
+// parseState mirrors parseGenericState (database strategy) and consumes the
+// verification row atomically so concurrent callbacks cannot replay one state.
 func (h *handler) parseState(ctx context.Context, w http.ResponseWriter, r *http.Request, state string, skipCookieCheck bool) (*stateData, *stateError) {
 	if state == "" {
 		return nil, &stateError{code: "state_not_found"}
 	}
 	identifier := HashedIdentifier("auth-state:" + state)
+	if !skipCookieCheck {
+		if v, ok := h.jar.getSigned(r, h.stateCookieName()); !ok || subtle.ConstantTimeCompare([]byte(v), []byte(state)) != 1 {
+			// Read-only lookup preserves errorURL without deleting a valid user's state.
+			var raw string
+			if err := h.db.System().QueryRow(ctx, `select value from verification_tokens where identifier = $1 or identifier = $2 order by created_at desc limit 1`,
+				identifier, "auth-state:"+state).Scan(&raw); err == nil {
+				var data stateData
+				if json.Unmarshal([]byte(raw), &data) == nil && data.CodeVerifier != "" {
+					return nil, &stateError{code: "state_mismatch", errorURL: data.ErrorURL}
+				}
+			}
+			return nil, &stateError{code: "state_mismatch"}
+		}
+	}
 	var raw string
-	err := h.db.System().QueryRow(ctx, `select value from verification_tokens where identifier = $1 or identifier = $2 order by created_at desc limit 1`,
-		identifier, "auth-state:"+state).Scan(&raw)
+	err := h.db.System().QueryRow(ctx, `delete from verification_tokens
+where id = (
+  select id from verification_tokens
+  where identifier = $1 or identifier = $2
+  order by created_at desc
+  limit 1
+)
+returning value`, identifier, "auth-state:"+state).Scan(&raw)
 	if err != nil {
 		return nil, &stateError{code: "state_mismatch"}
 	}
@@ -109,16 +131,10 @@ func (h *handler) parseState(ctx context.Context, w http.ResponseWriter, r *http
 	if err := json.Unmarshal([]byte(raw), &data); err != nil || data.CodeVerifier == "" {
 		return nil, &stateError{code: "internal_server_error"}
 	}
-	if data.OAuthState != "" && data.OAuthState != state {
+	session.ExpireCookie(w, h.stateCookieName(), h.cookieAttrs(0))
+	if data.OAuthState != "" && subtle.ConstantTimeCompare([]byte(data.OAuthState), []byte(state)) != 1 {
 		return nil, &stateError{code: "state_mismatch", errorURL: data.ErrorURL}
 	}
-	if !skipCookieCheck {
-		if v, ok := h.jar.getSigned(r, h.stateCookieName()); !ok || v != state {
-			return nil, &stateError{code: "state_mismatch", errorURL: data.ErrorURL}
-		}
-	}
-	session.ExpireCookie(w, h.stateCookieName(), h.cookieAttrs(0))
-	_, _ = h.db.System().Exec(ctx, `delete from verification_tokens where identifier = $1 or identifier = $2`, identifier, "auth-state:"+state)
 	if data.ExpiresAt < h.now().UnixMilli() {
 		return nil, &stateError{code: "state_mismatch", errorURL: data.ErrorURL}
 	}

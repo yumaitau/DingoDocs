@@ -5,6 +5,7 @@ import {
   api,
   ApiError,
   buildUrl,
+  formObject,
   KEEPALIVE_BODY_LIMIT,
 } from "./api";
 
@@ -66,5 +67,46 @@ describe("api client", () => {
     expect(
       buildUrl("/a", { q: "x", page: 2, empty: "", none: undefined }),
     ).toBe("/a?q=x&page=2");
+    expect(buildUrl("/a?existing=1", { page: 2 })).toBe("/a?existing=1&page=2");
+  });
+
+  it("normalises Better Auth errors, Retry-After headers, and non-JSON failures", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ code: "TOO_MANY_REQUESTS", message: "Slow down" }),
+          { status: 429, headers: { "Retry-After": "15" } },
+        ),
+      )
+      .mockResolvedValueOnce(new Response("Bad gateway", { status: 502 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    const rateErr = await api("/api/auth/sign-in/email").catch((e) => e);
+    expect(rateErr).toMatchObject({
+      status: 429,
+      code: "TOO_MANY_REQUESTS",
+      message: "Slow down",
+      retryAfter: 15,
+    });
+
+    const gatewayErr = await api("/api/v1/clients").catch((e) => e);
+    expect(gatewayErr).toMatchObject({
+      status: 502,
+      code: "http_error",
+      message: "Request failed (502)",
+    });
+
+    expect(await api("/api/app/noop")).toBeNull();
+  });
+
+  it("collects repeated FormData keys as arrays", () => {
+    const fd = new FormData();
+    fd.append("scope", "engagements:read");
+    fd.append("scope", "findings:read");
+    fd.append("name", "Scanner key");
+    expect(formObject(fd)).toEqual({
+      scope: ["engagements:read", "findings:read"],
+      name: "Scanner key",
+    });
   });
 });
