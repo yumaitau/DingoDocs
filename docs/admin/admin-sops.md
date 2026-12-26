@@ -19,7 +19,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 3. [SOP-03: Enabling and verifying PostgreSQL Row-Level Security (RLS)](#3-sop-03-enabling-and-verifying-postgresql-row-level-security-rls)
 4. [SOP-04: Configuring Microsoft Entra ID OIDC and Per-Organisation SAML 2.0](#4-sop-04-configuring-microsoft-entra-id-oidc-and-per-organisation-saml-20)
 5. [SOP-05: Coordinated PostgreSQL + Object Storage backup and quarterly DR restore drill](#5-sop-05-coordinated-postgresql--object-storage-backup-and-quarterly-dr-restore-drill)
-6. [SOP-06: Controlled application and Drizzle schema upgrade with rollback](#6-sop-06-controlled-application-and-drizzle-schema-upgrade-with-rollback)
+6. [SOP-06: Controlled application and database schema upgrade with rollback](#6-sop-06-controlled-application-and-database-schema-upgrade-with-rollback)
 7. [SOP-07: Air-gapped image release and CVE patch import](#7-sop-07-air-gapped-image-release-and-cve-patch-import)
 8. [SOP-08: Background job dispatcher health, lane tuning, and dead-letter triage](#8-sop-08-background-job-dispatcher-health-lane-tuning-and-dead-letter-triage)
 9. [SOP-09: Evidence retention, legal hold, and cryptographic destruction](#9-sop-09-evidence-retention-legal-hold-and-cryptographic-destruction)
@@ -106,7 +106,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 1. Confirm the exact Better Auth 1.7 callback URL:
    - Entra OIDC: `https://<PUBLIC_ORIGIN>/api/auth/callback/microsoft-entra-id`
    - Generic OIDC: `https://<PUBLIC_ORIGIN>/api/auth/callback/<OIDC_PROVIDER_ID>`
-   - Per-Org SAML 2.0 ACS: `https://<PUBLIC_ORIGIN>/api/auth/saml2/callback/<org-slug>`
+   - Per-Org SAML 2.0 ACS: `https://<PUBLIC_ORIGIN>/api/auth/sso/saml/<org-slug>/acs`
 2. Register the application at the IdP, enforce MFA via Conditional Access, and map `email` + display name claims.
 3. For Entra/OIDC, inject `ENTRA_*` / `OIDC_*` credentials via Key Vault / Podman Secret / K8s Secret and roll pods.
 4. For Per-Organisation SAML 2.0, upload the IdP metadata XML or Entity ID + SSO URL + X.509 signing certificate in **Organisation Settings → Security & SSO**.
@@ -145,7 +145,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 ---
 
-## 6. SOP-06: Controlled application and Drizzle schema upgrade with rollback
+## 6. SOP-06: Controlled application and database schema upgrade with rollback
 
 - **Trigger:** New DingoDocs release or security patch.
 - **Roles required:** Platform administrator.
@@ -203,10 +203,10 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
    ```
 3. **Common causes and fixes:**
    - `webhook.deliver` blocked by SSRF guard: target resolved to an RFC1918/private IP or returned an HTTP 3xx redirect (prohibited by security design). Correct the webhook destination URL.
-   - `report.render` timeout: increase `JOB_LEASE_SECONDS` (default `1800`) or pod memory (`2Gi`–`4Gi`).
+   - `report.generate` timeout: increase `JOB_LEASE_SECONDS` (default `1800`) or pod memory (`2Gi`–`4Gi`).
    - High webhook burst: increase `JOB_DELIVERY_CONCURRENCY` (default `16`); slow report rendering uses the separate work lane (`JOB_NODE_CONCURRENCY`, default `2`; the name is kept from the Node image) and cannot block webhooks.
    - Pause background processing: set `JOB_RUNTIME=disabled` to stop the in-process dispatcher while diagnosing (queued jobs stay queued). The image has no Node poller to fall back to.
-4. Once root cause is resolved, requeue failed jobs safely by resetting `status = 'queued'`, `attempts = 0`, `run_at = now()` for the verified job IDs.
+4. Once root cause is resolved, requeue failed jobs safely by resetting `status = 'queued'`, `attempts = 0`, `available_at = now()` for the verified job IDs.
 
 ---
 
@@ -218,7 +218,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 ### Procedure
 
 1. DingoDocs enqueues `retention.process` daily at `02:15` in `CRON_TIMEZONE` per organisation.
-2. When retention permanently destroys an evidence object, `storage().destroy(key)` deletes the current object **and** enumerates and purges **every underlying version and snapshot** in Azure Blob Storage (`includeVersions: true, includeSnapshots: true`) or S3/MinIO (`ListObjectVersionsCommand`), throwing an error if any version remains.
+2. When retention permanently destroys an evidence object, the storage provider's `Destroy` operation deletes the current object **and** enumerates and purges **every underlying version and snapshot** in Azure Blob Storage (`includeVersions: true, includeSnapshots: true`) or S3/MinIO (`ListObjectVersions`), returning an error if any version remains.
 3. For **Azure Blob Storage with 30-day soft delete**, note that deleted versions remain in soft-deleted state for the configured `deleteRetentionPolicy.days` window unless an authorised Azure Storage administrator permanently purges soft-deleted blobs for a court/spillage order.
 4. For **legal hold**, configure engagement retention overrides in DingoDocs and enable Azure Blob immutable legal hold or S3 Object Lock on the relevant container/bucket.
 
@@ -268,10 +268,10 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 ### Key thresholds and scaling actions
 
-| Metric                     | Warning threshold          | Action                                                                                                                                                                                                                                   |
-| -------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **App CPU / Memory**       | > 75% sustained 15m        | ACA/AKS/Tanzu HPA auto-scales `2 -> 6` replicas; verify `web.resources.limits` (`2Gi`–`4Gi` for heavy PDF workloads)                                                                                                                     |
-| **PostgreSQL connections** | > 70% of `max_connections` | Each replica opens up to `20` Node connections + `JOB_DATABASE_POOL_MAX` (`8`) Go connections (`28` per replica). Size PostgreSQL SKU or enable PgBouncer transaction pooling (`prepare: false` is already enabled in `src/db/index.ts`) |
-| **PostgreSQL storage**     | > 75% allocated            | Azure auto-grow expands automatically; on-prem expand vSphere CSI PVC or RHEL XFS volume before 85%                                                                                                                                      |
-| **Slow queries / bloat**   | p95 API latency > 500ms    | Review `pg_stat_statements`, verify `autovacuum` is healthy on `background_jobs` and `audit_events`, and check missing index scans                                                                                                       |
-| **Object Storage growth**  | > 80% quota / budget       | Review per-org evidence retention policies (SOP-09) and verify Blob/S3 lifecycle policies                                                                                                                                                |
+| Metric                     | Warning threshold          | Action                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **App CPU / Memory**       | > 75% sustained 15m        | ACA/AKS/Tanzu HPA auto-scales `2 -> 6` replicas; verify `web.resources.limits` (`2Gi`–`4Gi` for heavy PDF workloads)                                                                                                                                                                                                                                           |
+| **PostgreSQL connections** | > 70% of `max_connections` | Each replica opens up to `20` application `pgxpool` connections in production (`5` in non-production) plus up to `JOB_DATABASE_POOL_MAX` (`8`) background-job connections (`28` per replica). Size the PostgreSQL SKU or enable PgBouncer transaction pooling (add `default_query_exec_mode=simple_protocol` to `DATABASE_URL` when using transaction pooling) |
+| **PostgreSQL storage**     | > 75% allocated            | Azure auto-grow expands automatically; on-prem expand vSphere CSI PVC or RHEL XFS volume before 85%                                                                                                                                                                                                                                                            |
+| **Slow queries / bloat**   | p95 API latency > 500ms    | Review `pg_stat_statements`, verify `autovacuum` is healthy on `background_jobs` and `audit_events`, and check missing index scans                                                                                                                                                                                                                             |
+| **Object Storage growth**  | > 80% quota / budget       | Review per-org evidence retention policies (SOP-09) and verify Blob/S3 lifecycle policies                                                                                                                                                                                                                                                                      |
