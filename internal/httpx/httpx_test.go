@@ -77,6 +77,26 @@ func TestDecodeJSONLimits(t *testing.T) {
 	if err := DecodeOptionalJSON(httptest.NewRequest("POST", "/", strings.NewReader("  ")), 100, &v); err != nil {
 		t.Fatal("optional empty is {}")
 	}
+
+	// ReadBody must fail fast on r.ContentLength > limit without touching r.Body.
+	var bodyRead bool
+	req := httptest.NewRequest("POST", "/", errOnRead{onRead: func() { bodyRead = true }})
+	req.ContentLength = 250
+	if _, err := ReadBody(req, 100); err == nil || err.(*apperr.Error).Code != "payload_too_large" {
+		t.Fatalf("expected payload_too_large on ContentLength > limit, got %v", err)
+	}
+	if bodyRead {
+		t.Fatal("ReadBody read from r.Body despite r.ContentLength exceeding limit")
+	}
+}
+
+type errOnRead struct{ onRead func() }
+
+func (e errOnRead) Read([]byte) (int, error) {
+	if e.onRead != nil {
+		e.onRead()
+	}
+	return 0, errors.New("unexpected read")
 }
 
 func TestWriteErrorClientGoneIsNotLogged(t *testing.T) {

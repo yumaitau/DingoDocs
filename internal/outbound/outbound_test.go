@@ -241,3 +241,46 @@ func TestClientRefusesDisallowedSchemeAndCredentialsAtRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectsHomeArpaAndLocaldomain(t *testing.T) {
+	for _, value := range []string{
+		"https://home.arpa/",
+		"https://router.home.arpa/",
+		"https://router.home.arpa./",
+		"https://localdomain/",
+		"https://printer.localdomain/",
+		"https://printer.localdomain./",
+	} {
+		if _, err := AssertPublicHTTPURL(context.Background(), value, Options{Lookup: lookupTo("93.184.216.34")}); err == nil {
+			t.Errorf("accepted private-use domain %s", value)
+		}
+	}
+	// localhost.localdomain still works when AllowLoopback is explicitly opted in.
+	if _, err := AssertPublicHTTPURL(context.Background(), "http://localhost.localdomain:11434/", Options{
+		AllowHTTP:     true,
+		AllowLoopback: true,
+		Lookup:        lookupTo("127.0.0.1"),
+	}); err != nil {
+		t.Errorf("localhost.localdomain rejected despite AllowLoopback: %v", err)
+	}
+}
+
+func TestClientStripsZoneWhenDialingPinnedAddress(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "ok")
+	}))
+	defer server.Close()
+	_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
+	options := Options{
+		AllowHTTP:     true,
+		AllowLoopback: true,
+		Lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("::ffff:127.0.0.1").WithZone("nonexistent-iface0")}, nil
+		},
+	}
+	resp, err := Client(options, time.Second).Get(fmt.Sprintf("http://hooks.example:%s/z", port))
+	if err != nil {
+		t.Fatalf("expected zone-stripped dial to succeed, got %v", err)
+	}
+	resp.Body.Close()
+}

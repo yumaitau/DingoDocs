@@ -622,7 +622,7 @@ join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisat
 where f.engagement_id = $1
   and f.deleted_at is null
   and e.deleted_at is null
-order by f.created_at asc`, engagementID)
+order by f.created_at asc, f.id asc`, engagementID)
 		if err != nil {
 			return err
 		}
@@ -765,7 +765,7 @@ from finding_templates ft
 join organisations o on o.id = ft.organisation_id
 where ft.superseded_at is null
   and o.deleted_at is null
-order by ft.stable_key asc, ft.version asc`)
+order by ft.stable_key asc, ft.version asc, ft.id asc`)
 		if err != nil {
 			return err
 		}

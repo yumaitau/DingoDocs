@@ -84,7 +84,7 @@ func Claim(ctx context.Context, pool *pgxpool.Pool, filter TypeFilter, limit int
 		    (status in ('queued', 'retrying') and available_at <= now())
 		    or (status = 'running' and attempts < max_attempts
 		      and locked_at < now() - ($2 * interval '1 second')))
-		  order by created_at
+		  order by created_at, id
 		  for update skip locked
 		  limit $3
 		)

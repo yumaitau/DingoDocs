@@ -216,6 +216,9 @@ func ReadBody(r *http.Request, limit int64) ([]byte, error) {
 	if limit < 0 {
 		limit = 0
 	}
+	if r.ContentLength > limit {
+		return nil, apperr.PayloadTooLarge(limit)
+	}
 	if declared := r.Header.Get("Content-Length"); declared != "" {
 		if n, err := strconv.ParseInt(declared, 10, 64); err == nil && n > limit {
 			return nil, apperr.PayloadTooLarge(limit)

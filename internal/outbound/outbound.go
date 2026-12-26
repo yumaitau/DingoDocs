@@ -43,6 +43,8 @@ type Options struct {
 var blockedHosts = map[string]bool{
 	"localhost":                true,
 	"localhost.localdomain":    true,
+	"localdomain":              true,
+	"home.arpa":                true,
 	"metadata.google.internal": true,
 	"metadata.internal":        true,
 	"instance-data":            true,
@@ -141,7 +143,7 @@ func Client(options Options, timeout time.Duration) *http.Client {
 			}
 			var lastErr error
 			for _, a := range addresses {
-				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(a.Unmap().String(), port))
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(a.WithZone("").Unmap().String(), port))
 				if err == nil {
 					return conn, nil
 				}
@@ -226,7 +228,8 @@ func checkBlockedHost(host string, allowLoopback bool) error {
 		return nil
 	}
 	if blockedHosts[host] || strings.HasSuffix(host, ".localhost") ||
-		strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".local") {
+		strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".local") ||
+		strings.HasSuffix(host, ".home.arpa") || strings.HasSuffix(host, ".localdomain") {
 		return blocked()
 	}
 	return nil
