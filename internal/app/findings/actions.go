@@ -680,6 +680,10 @@ func (x *actions) bulkUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids := f.all("ids")
+	if len(ids) > 100 {
+		x.fail(w, r, fail("Bulk update is capped at 100 findings"), "Bulk update failed")
+		return
+	}
 	err = x.run(r, a, func(ctx context.Context) error {
 		for _, id := range ids {
 			if _, err := x.svc.AssertFindingEngagement(ctx, a.OrganisationID, engagementID, id); err != nil {
@@ -1101,6 +1105,10 @@ func (s *Service) EnrichIntel(ctx context.Context, a authz.Actor, findingID stri
 	err := auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
 		var err error
 		f, err = s.requireFinding(ctx, a.OrganisationID, findingID)
+		if err != nil {
+			return err
+		}
+		_, err = s.requireEngagement(ctx, a.OrganisationID, f.EngagementID)
 		return err
 	})
 	if err != nil {
@@ -1179,22 +1187,44 @@ func (s *Service) EnrichIntel(ctx context.Context, a authz.Actor, findingID stri
 		_ = json.Unmarshal([]byte(text), item.into)
 	}
 	score := ParseEpssScore(epss, cve)
-	if score == nil {
-		score = f.EpssScore
-	}
 	inKev := CveInKev(kev, cve)
 	link := ExploitDBURL(cve)
-	refs := f.References
-	if !slices.Contains(refs, link) {
-		refs = append(slices.Clone(refs), link)
-	}
 	err = auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
-		if _, err := s.d.DB.Q(ctx).Exec(ctx, `update findings set epss_score = $1, kev = $2, "references" = $3, updated_at = now()
-where id = $4 and organisation_id = $5 and deleted_at is null`, score, inKev, refs, f.ID, a.OrganisationID); err != nil {
-			return err
-		}
-		return s.audit(ctx, actorOf(a), auditRow{Action: "finding.intel_enriched", TargetType: "finding", TargetID: f.ID,
-			Metadata: map[string]any{"cve": cve, "epssScore": score, "kev": inKev}})
+		return s.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := s.d.DB.Q(ctx)
+			var currentRefs []string
+			var currentEpss *string
+			var engagementID string
+			err := q.QueryRow(ctx, `select "references", epss_score, engagement_id from findings
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, f.ID, a.OrganisationID).Scan(&currentRefs, &currentEpss, &engagementID)
+			if db.IsNoRows(err) {
+				return ScopeError("")
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := s.requireEngagement(ctx, a.OrganisationID, engagementID); err != nil {
+				return err
+			}
+			finalScore := score
+			if finalScore == nil {
+				finalScore = currentEpss
+			}
+			refs := nonNil(currentRefs)
+			if !slices.Contains(refs, link) {
+				refs = append(slices.Clone(refs), link)
+			}
+			tag, err := q.Exec(ctx, `update findings set epss_score = $1, kev = $2, "references" = $3, updated_at = now()
+where id = $4 and organisation_id = $5 and deleted_at is null`, finalScore, inKev, refs, f.ID, a.OrganisationID)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return ScopeError("")
+			}
+			return s.audit(ctx, actorOf(a), auditRow{Action: "finding.intel_enriched", TargetType: "finding", TargetID: f.ID,
+				Metadata: map[string]any{"cve": cve, "epssScore": finalScore, "kev": inKev}})
+		})
 	})
 	if err != nil {
 		return errorMessage(err, "Intel enrichment failed")
@@ -1472,6 +1502,10 @@ func parseAnnotation(f form) (AnnotationOperation, error) {
 		encoded, _ := f.get("points")
 		if jsLen(encoded) < 3 {
 			v.add([]any{}, "too_small", "Too small: expected string to have >=3 characters")
+			break
+		}
+		if len(encoded) > 100_000 {
+			v.add([]any{}, "too_big", "Drawing requires between 2 and 1000 points")
 			break
 		}
 		pairs := strings.Fields(encoded)

@@ -451,6 +451,8 @@ func TestHandlersAuthenticateBeforeUUIDValidation(t *testing.T) {
 		{"app update scope item", http.MethodPost, "/api/app/engagements/engagements/not-a-uuid/update-scope-item", h.updateScopeItem},
 		{"app transition engagement", http.MethodPost, "/api/app/engagements/engagements/not-a-uuid/transition-engagement", h.transitionEngagement},
 		{"app update runbook step", http.MethodPost, "/api/app/engagements/engagements/not-a-uuid/runbook-steps/also-bad/update", h.updateEngagementRunbookStep},
+		{"app set engagement recurrence", http.MethodPost, "/api/app/engagements/set-engagement-recurrence", h.setEngagementRecurrence},
+		{"app assign engagement program", http.MethodPost, "/api/app/engagements/assign-engagement-program", h.assignEngagementProgram},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

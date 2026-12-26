@@ -169,8 +169,10 @@ where organisation_id = $1 and client_id = $2 and deleted_at is null limit 20`, 
 		}); err != nil {
 			return err
 		}
-		if err := q.QueryRow(ctx, `select count(*)::int from engagements where organisation_id = $1 and client_id = $2
-and deleted_at is null`, actor.OrganisationID, id).Scan(&p.EngagementCount); err != nil {
+		var cargs db.Args
+		cwhere := db.And("e.organisation_id = "+cargs.Add(actor.OrganisationID), "e.client_id = "+cargs.Add(id),
+			"e.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &cargs))
+		if err := q.QueryRow(ctx, `select count(*)::int from engagements e where `+cwhere, cargs.Values()...).Scan(&p.EngagementCount); err != nil {
 			return err
 		}
 		page = &p
@@ -618,7 +620,7 @@ type reportRow struct {
 // ListEngagementReports mirrors listEngagementReports.
 func (s *Service) ListEngagementReports(ctx context.Context, organisationID, engagementID string) ([]reportRow, error) {
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select id, title, status::text, created_at, updated_at from reports
-where organisation_id = $1 and engagement_id = $2 order by updated_at desc`, organisationID, engagementID)
+where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by updated_at desc`, organisationID, engagementID)
 	return collect(rows, err, func(row pgx.Row) (reportRow, error) {
 		var x reportRow
 		return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CreatedAt, &x.UpdatedAt)

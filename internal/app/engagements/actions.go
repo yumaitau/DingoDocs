@@ -226,7 +226,7 @@ func (h *handlers) saveClientDefaults(w http.ResponseWriter, r *http.Request) {
 		q := h.d.DB.Q(ctx)
 		var prefsRaw, retentionRaw *string
 		err := q.QueryRow(ctx, `select report_preferences::text, retention_policy::text from clients
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, *clientID, actor.OrganisationID).Scan(&prefsRaw, &retentionRaw)
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, *clientID, actor.OrganisationID).Scan(&prefsRaw, &retentionRaw)
 		if db.IsNoRows(err) {
 			return errPlain("Client not found")
 		}
@@ -1001,8 +1001,7 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, *engagem
 var recurrenceValues = []string{"weekly", "monthly", "quarterly", ""}
 
 func (h *handlers) setEngagementRecurrence(w http.ResponseWriter, r *http.Request) {
-	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementEdit, "")
-	if err != nil {
+	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -1015,6 +1014,11 @@ func (h *handlers) setEngagementRecurrence(w http.ResponseWriter, r *http.Reques
 	engagementID := val.str(in, "engagementId", strSpec{uuid: true})
 	recurrence := val.str(in, "recurrence", strSpec{enum: recurrenceValues})
 	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementEdit, *engagementID)
+	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -1083,6 +1087,9 @@ func (h *handlers) createNextOccurrence(w http.ResponseWriter, r *http.Request) 
 		}
 		if src.StartDate == nil || src.EndDate == nil {
 			return errPlain("Engagement needs start and end dates")
+		}
+		if err := h.requireClient(ctx, actor, src.ClientID); err != nil {
+			return err
 		}
 		start := addPeriod(src.StartDate.String(), rec)
 		end := addPeriod(src.EndDate.String(), rec)
@@ -1174,8 +1181,7 @@ func (h *handlers) requireClient(ctx context.Context, actor authz.Actor, clientI
 }
 
 func (h *handlers) assignEngagementProgram(w http.ResponseWriter, r *http.Request) {
-	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementEdit, "")
-	if err != nil {
+	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -1188,6 +1194,11 @@ func (h *handlers) assignEngagementProgram(w http.ResponseWriter, r *http.Reques
 	engagementID := val.str(in, "engagementId", strSpec{uuid: true})
 	programID := val.str(in, "programId", strSpec{uuid: true, literalEmpty: true})
 	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementEdit, *engagementID)
+	if err != nil {
 		h.fail(w, r, err)
 		return
 	}

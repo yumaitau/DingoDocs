@@ -615,6 +615,7 @@ where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, a.O
 		err = s.d.DB.Q(ctx).QueryRow(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
 values ($1, $2, $3, $4)
 on conflict (engagement_id, user_id) do update set role = excluded.role, deleted_at = null, assigned_at = $5
+where engagement_members.organisation_id = excluded.organisation_id
 returning id, organisation_id, engagement_id, user_id, role::text, assigned_at, deleted_at`,
 			a.OrganisationID, engagementID, userID, role, time.Now()).
 			Scan(&out.ID, &out.OrganisationID, &out.EngagementID, &out.UserID, &out.Role, &out.AssignedAt, &out.DeletedAt)

@@ -671,3 +671,14 @@ func TestScanJobForOrgValidatesUUIDs(t *testing.T) {
 		t.Fatal("non-UUID organisationID must be rejected")
 	}
 }
+
+func TestParseAnnotationRejectsOversizedDrawingPayload(t *testing.T) {
+	huge := strings.Repeat("1,2 ", 40_000)
+	if _, err := parseAnnotation(form{"type": "drawing", "points": huge}); err == nil {
+		t.Fatal("oversized drawing payload must be rejected")
+	}
+	op, err := parseAnnotation(form{"type": "drawing", "points": "1,2 10,20"})
+	if err != nil || len(op.Points) != 2 {
+		t.Fatalf("valid drawing failed: op=%+v err=%v", op, err)
+	}
+}

@@ -129,8 +129,9 @@ func (s *Service) requireFinding(ctx context.Context, org, id string) (Finding, 
 	if !db.IsUUID(id) {
 		return Finding{}, errInvalidUUID
 	}
-	f, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `select `+findingColumns("")+` from findings
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, id, org))
+	f, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `select `+findingColumns("f")+` from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, id, org))
 	if db.IsNoRows(err) {
 		return f, ScopeError("")
 	}
@@ -253,7 +254,7 @@ func (s *Service) ScheduleDefaults(ctx context.Context, org, clientID, severity 
 		return nil, nil, err
 	}
 	var retention json.RawMessage
-	if err := q.QueryRow(ctx, `select retention_policy from clients where id = $1 and organisation_id = $2 limit 1`, clientID, org).Scan(&retention); err != nil && !db.IsNoRows(err) {
+	if err := q.QueryRow(ctx, `select retention_policy from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, clientID, org).Scan(&retention); err != nil && !db.IsNoRows(err) {
 		return nil, nil, err
 	}
 	var policy map[string]any
@@ -442,7 +443,7 @@ func (s *Service) ReviseTemplate(ctx context.Context, a Actor, templateID string
 		}
 		var latestID string
 		err = s.d.DB.Q(ctx).QueryRow(ctx, `select id from finding_templates where organisation_id = $1 and stable_key = $2
-order by version desc limit 1`, a.OrganisationID, t.StableKey).Scan(&latestID)
+order by version desc limit 1 for update`, a.OrganisationID, t.StableKey).Scan(&latestID)
 		if err != nil && !db.IsNoRows(err) {
 			return err
 		}
@@ -486,11 +487,13 @@ func (s *Service) TransitionTemplateReview(ctx context.Context, a Actor, templat
 		}
 		updated, err := scanTemplate(s.d.DB.Q(ctx).QueryRow(ctx, `update finding_templates set review_status = $1
 where id = $2 and organisation_id = $3 and review_status = $4 returning `+templateColumns(""), toStatus, t.ID, a.OrganisationID, t.ReviewStatus))
-		if err == nil {
-			out = &updated
-		} else if !db.IsNoRows(err) {
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
+		out = &updated
 		var reasonValue any
 		if reason != nil {
 			reasonValue = *reason
@@ -1009,40 +1012,53 @@ type NarrativePatch struct {
 
 // PatchNarrative mirrors patchFindingNarrative.
 func (s *Service) PatchNarrative(ctx context.Context, a Actor, findingID string, p NarrativePatch, changeSummary string) (Finding, error) {
-	cur, err := s.requireFinding(ctx, a.OrganisationID, findingID)
-	if err != nil {
-		return Finding{}, err
+	if !db.IsUUID(findingID) {
+		return Finding{}, errInvalidUUID
 	}
-	or := func(v, current *string) *string {
-		if v != nil {
-			return v
+	var out Finding
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		cur, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `select `+findingColumns("f")+` from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1 for update of f`, findingID, a.OrganisationID))
+		if db.IsNoRows(err) {
+			return ScopeError("")
 		}
-		return current
-	}
-	orList := func(v *[]string, current []string) []string {
-		if v != nil {
-			return *v
+		if err != nil {
+			return err
 		}
-		return current
-	}
-	in := NarrativeInput{
-		Title: deref(or(p.Title, &cur.Title)), Severity: deref(or(p.Severity, &cur.Severity)), SeverityLocked: p.SeverityLocked,
-		Likelihood: or(p.Likelihood, cur.Likelihood), Impact: or(p.Impact, cur.Impact), CvssVector: or(p.CvssVector, cur.CvssVector),
-		CvssScore: or(p.CvssScore, cur.CvssScore), ExecutiveSummary: or(p.ExecutiveSummary, cur.ExecutiveSummary),
-		TechnicalDetail: or(p.TechnicalDetail, cur.TechnicalDetail), ReproductionSteps: or(p.ReproductionSteps, cur.ReproductionSteps),
-		ProofOfConcept: or(p.ProofOfConcept, cur.ProofOfConcept), BusinessImpact: or(p.BusinessImpact, cur.BusinessImpact),
-		TechnicalImpact: or(p.TechnicalImpact, cur.TechnicalImpact), Remediation: or(p.Remediation, cur.Remediation),
-		VerificationGuidance: or(p.VerificationGuidance, cur.VerificationGuidance),
-		References:           orList(p.References, cur.References), Mappings: p.Mappings, MappingsRaw: cur.Mappings,
-		Cwe: or(p.Cwe, cur.Cwe), Owasp: or(p.Owasp, cur.Owasp), AttackTechniques: orList(p.AttackTechniques, cur.AttackTechniques),
-		Cve: or(p.Cve, cur.Cve), ComplianceTags: orList(p.ComplianceTags, cur.ComplianceTags),
-		ClientOwner: or(p.ClientOwner, cur.ClientOwner), DueAt: p.DueAt,
-	}
-	if in.DueAt == nil && cur.DueAt != nil {
-		t := cur.DueAt.Time
-		in.DueAt = &t
-	}
-	return s.UpdateNarrative(ctx, a, findingID, in, changeSummary)
+		or := func(v, current *string) *string {
+			if v != nil {
+				return v
+			}
+			return current
+		}
+		orList := func(v *[]string, current []string) []string {
+			if v != nil {
+				return *v
+			}
+			return current
+		}
+		in := NarrativeInput{
+			Title: deref(or(p.Title, &cur.Title)), Severity: deref(or(p.Severity, &cur.Severity)), SeverityLocked: p.SeverityLocked,
+			Likelihood: or(p.Likelihood, cur.Likelihood), Impact: or(p.Impact, cur.Impact), CvssVector: or(p.CvssVector, cur.CvssVector),
+			CvssScore: or(p.CvssScore, cur.CvssScore), ExecutiveSummary: or(p.ExecutiveSummary, cur.ExecutiveSummary),
+			TechnicalDetail: or(p.TechnicalDetail, cur.TechnicalDetail), ReproductionSteps: or(p.ReproductionSteps, cur.ReproductionSteps),
+			ProofOfConcept: or(p.ProofOfConcept, cur.ProofOfConcept), BusinessImpact: or(p.BusinessImpact, cur.BusinessImpact),
+			TechnicalImpact: or(p.TechnicalImpact, cur.TechnicalImpact), Remediation: or(p.Remediation, cur.Remediation),
+			VerificationGuidance: or(p.VerificationGuidance, cur.VerificationGuidance),
+			References:           orList(p.References, cur.References), Mappings: p.Mappings, MappingsRaw: cur.Mappings,
+			Cwe: or(p.Cwe, cur.Cwe), Owasp: or(p.Owasp, cur.Owasp), AttackTechniques: orList(p.AttackTechniques, cur.AttackTechniques),
+			Cve: or(p.Cve, cur.Cve), ComplianceTags: orList(p.ComplianceTags, cur.ComplianceTags),
+			ClientOwner: or(p.ClientOwner, cur.ClientOwner), DueAt: p.DueAt,
+		}
+		if in.DueAt == nil && cur.DueAt != nil {
+			t := cur.DueAt.Time
+			in.DueAt = &t
+		}
+		out, err = s.UpdateNarrative(ctx, a, findingID, in, changeSummary)
+		return err
+	})
+	return out, err
 }
 
 // TransitionInput mirrors FindingTransitionInput.
@@ -1392,27 +1408,33 @@ func (s *Service) CreateRiskMatrix(ctx context.Context, a Actor, clientID, name 
 	if err := validateRiskMatrixJS(parsed); err != nil {
 		return RiskMatrix{}, fail(err.Error())
 	}
-	q := s.d.DB.Q(ctx)
-	var client any
-	if clientID != "" {
-		var id string
-		err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null`, clientID, a.OrganisationID).Scan(&id)
-		if db.IsNoRows(err) {
-			return RiskMatrix{}, ScopeError("Client is unavailable")
+	var out RiskMatrix
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		var client any
+		if clientID != "" {
+			var id string
+			err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null`, clientID, a.OrganisationID).Scan(&id)
+			if db.IsNoRows(err) {
+				return ScopeError("Client is unavailable")
+			}
+			if err != nil {
+				return err
+			}
+			client = clientID
 		}
-		if err != nil {
-			return RiskMatrix{}, err
+		var latest int
+		err := q.QueryRow(ctx, `select version from risk_matrices where organisation_id = $1 and name = $2
+order by version desc limit 1 for update`, a.OrganisationID, name).Scan(&latest)
+		if err != nil && !db.IsNoRows(err) {
+			return err
 		}
-		client = clientID
-	}
-	var latest int
-	if err := q.QueryRow(ctx, `select coalesce(max(version), 0) from risk_matrices where organisation_id = $1 and name = $2`,
-		a.OrganisationID, name).Scan(&latest); err != nil {
-		return RiskMatrix{}, err
-	}
-	return scanRiskMatrix(q.QueryRow(ctx, `insert into risk_matrices
+		out, err = scanRiskMatrix(q.QueryRow(ctx, `insert into risk_matrices
 (organisation_id, client_id, name, definition, is_default, version, created_by) values ($1,$2,$3,$4,$5,$6,$7)
 returning `+riskMatrixColumns, a.OrganisationID, client, name, definition, isDefault, latest+1, a.UserID))
+		return err
+	})
+	return out, err
 }
 
 // ListRiskMatrices is the findings-library page query (newest first).
@@ -1444,8 +1466,9 @@ type EngagementFinding struct {
 // EngagementFindings mirrors getEngagementFindings. userID "" = no viewer.
 func (s *Service) EngagementFindings(ctx context.Context, org, engagementID, userID string) ([]EngagementFinding, error) {
 	q := s.d.DB.Q(ctx)
-	rows, err := q.Query(ctx, `select `+findingColumns("")+` from findings
-where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by created_at desc`, org, engagementID)
+	rows, err := q.Query(ctx, `select `+findingColumns("f")+` from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null order by f.created_at desc`, org, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -1481,12 +1504,16 @@ where organisation_id = $1 and engagement_id = $2 and deleted_at is null order b
 		}
 		return r.Err()
 	}
-	if err := pairs(`select finding_id, asset_id from finding_assets where finding_id = any($1::uuid[]) and organisation_id = $2`, func(i int, v string) {
+	if err := pairs(`select fa.finding_id, fa.asset_id from finding_assets fa
+join assets a on a.id = fa.asset_id and a.organisation_id = fa.organisation_id
+where fa.finding_id = any($1::uuid[]) and fa.organisation_id = $2 and a.deleted_at is null`, func(i int, v string) {
 		out[i].AssetIDs = append(out[i].AssetIDs, v)
 	}); err != nil {
 		return nil, err
 	}
-	if err := pairs(`select finding_id, evidence_id from evidence_findings where finding_id = any($1::uuid[]) and organisation_id = $2`, func(i int, v string) {
+	if err := pairs(`select ef.finding_id, ef.evidence_id from evidence_findings ef
+join evidence ev on ev.id = ef.evidence_id and ev.organisation_id = ef.organisation_id
+where ef.finding_id = any($1::uuid[]) and ef.organisation_id = $2 and ev.deleted_at is null`, func(i int, v string) {
 		out[i].EvidenceIDs = append(out[i].EvidenceIDs, v)
 	}); err != nil {
 		return nil, err
@@ -1536,9 +1563,10 @@ type QaFinding struct {
 
 // QaFindings mirrors listEngagementQaFindings (engagement-panels.ts).
 func (s *Service) QaFindings(ctx context.Context, org, engagementID string) ([]QaFinding, error) {
-	rows, err := s.d.DB.Q(ctx).Query(ctx, `select id, identifier, title, severity::text, status::text from findings
-where organisation_id = $1 and engagement_id = $2 and deleted_at is null
-and status in ('ready_for_review','changes_requested','peer_reviewed','qa_approved') order by updated_at desc`, org, engagementID)
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select f.id, f.identifier, f.title, f.severity::text, f.status::text from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null
+and f.status in ('ready_for_review','changes_requested','peer_reviewed','qa_approved') order by f.updated_at desc`, org, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -1560,27 +1588,31 @@ var retestableStatuses = []string{"published", "remediation_in_progress", "ready
 
 // RequestRetestForAPI mirrors requestRetestForApi.
 func (s *Service) RequestRetestForAPI(ctx context.Context, a Actor, findingID string, note *string) (RetestAttempt, error) {
-	f, err := s.requireFinding(ctx, a.OrganisationID, findingID)
-	if err != nil {
-		if IsScopeError(err) {
-			return RetestAttempt{}, ScopeError("Finding was not found")
-		}
-		return RetestAttempt{}, err
+	if !db.IsUUID(findingID) {
+		return RetestAttempt{}, errInvalidUUID
 	}
-	if _, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
-		return RetestAttempt{}, err
-	}
-	if !slices.Contains(retestableStatuses, f.Status) {
-		return RetestAttempt{}, apperr.Conflict(fmt.Sprintf("A retest cannot be requested for a %s finding", f.Status))
-	}
+	var f Finding
 	var attempt RetestAttempt
-	err = s.d.DB.Tx(ctx, func(ctx context.Context) error {
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
-		if _, err := q.Exec(ctx, `select id from findings where id = $1 and organisation_id = $2 for update`, f.ID, a.OrganisationID); err != nil {
+		var err error
+		f, err = scanFinding(q.QueryRow(ctx, `select `+findingColumns("f")+` from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1 for update of f`, findingID, a.OrganisationID))
+		if db.IsNoRows(err) {
+			return ScopeError("Finding was not found")
+		}
+		if err != nil {
 			return err
 		}
+		if _, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
+			return err
+		}
+		if !slices.Contains(retestableStatuses, f.Status) {
+			return apperr.Conflict(fmt.Sprintf("A retest cannot be requested for a %s finding", f.Status))
+		}
 		var open string
-		err := q.QueryRow(ctx, `select id from retest_attempts where organisation_id = $1 and finding_id = $2
+		err = q.QueryRow(ctx, `select id from retest_attempts where organisation_id = $1 and finding_id = $2
 and status in ('requested','scheduled') limit 1`, a.OrganisationID, findingID).Scan(&open)
 		if err == nil {
 			return apperr.Conflict("A retest is already open for this finding")
