@@ -28,6 +28,7 @@ type EvidenceRow = {
   mediaType: string;
   classification: string;
   malwareScanStatus: string;
+  quarantinedAt?: string | null;
   version: number;
   sizeBytes: number;
   sha256: string;
@@ -132,7 +133,10 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                     </Button>
                   </form>
                 </div>
-                {row.mediaType.startsWith("image/") ? (
+                {row.mediaType.startsWith("image/") &&
+                !row.quarantinedAt &&
+                row.malwareScanStatus !== "infected" &&
+                row.malwareScanStatus !== "pending" ? (
                   <img
                     src={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}
                     alt={`Preview of ${row.originalFilename}`}

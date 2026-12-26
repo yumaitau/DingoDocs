@@ -364,6 +364,21 @@ describe("portal list page", () => {
       screen.getByRole("link", { name: /Unsafe protocol-relative link/ }),
     ).toHaveAttribute("href", "/portal");
   });
+
+  it("caps portal search length and clears query parameter when searching blank text", async () => {
+    mockFetch(() => ({ query: "", engagements: [], results: [] }));
+    const router = renderAt("/portal?q=invoice", "/portal", <PortalPage />);
+    const input = await screen.findByLabelText("Search shared records");
+    expect(input).toHaveAttribute("maxlength", "200");
+
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe("/portal"),
+    );
+  });
 });
 
 describe("portal security page", () => {

@@ -35,7 +35,12 @@ export default function PortalPage() {
 
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    navigate(`/portal?${new URLSearchParams({ q: draft }).toString()}`);
+    const trimmed = draft.trim();
+    navigate(
+      trimmed
+        ? `/portal?${new URLSearchParams({ q: trimmed }).toString()}`
+        : "/portal",
+    );
   }
 
   const engagements = data.data?.engagements ?? [];
@@ -61,6 +66,7 @@ export default function PortalPage() {
         <input
           id="portal-search"
           name="q"
+          maxLength={200}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           placeholder="Search shared engagements, findings, scope, evidence, reports, and tasks"

@@ -174,7 +174,9 @@ func serve(ctx context.Context, licence *integrationsops.Licence) error {
 		return err
 	}
 	logx.Info("server.listening", map[string]any{"address": addr})
-	licence.StartRevalidation(ctx)
+	revalCtx, cancelReval := context.WithCancel(ctx)
+	defer cancelReval()
+	licence.StartRevalidation(revalCtx)
 	if err := integrationsops.Start(ctx, deps); err != nil {
 		_ = listener.Close()
 		return err

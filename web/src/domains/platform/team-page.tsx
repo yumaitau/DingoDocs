@@ -41,8 +41,14 @@ export default function TeamPage() {
               className="grid gap-3 border-b p-4 last:border-0 sm:grid-cols-[minmax(0,1fr)_220px] sm:items-center"
             >
               <div className="flex items-center gap-3">
-                <span className="grid size-9 place-items-center rounded-full bg-[var(--harbour-100)] text-xs font-semibold text-[var(--harbour-700)]">
-                  {member.name.slice(0, 2).toUpperCase()}
+                <span
+                  aria-hidden="true"
+                  className="grid size-9 place-items-center rounded-full bg-[var(--harbour-100)] text-xs font-semibold text-[var(--harbour-700)]"
+                >
+                  {Array.from(member.name.trim())
+                    .slice(0, 2)
+                    .join("")
+                    .toUpperCase() || "?"}
                 </span>
                 <div>
                   <p className="text-sm font-medium">{member.name}</p>

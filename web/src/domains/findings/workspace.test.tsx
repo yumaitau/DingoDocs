@@ -333,4 +333,64 @@ describe("findings workspace sections", () => {
     await waitFor(() => expect(button).toBeEnabled());
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("omits inline image previews for pending, infected, or quarantined evidence", async () => {
+    respond(200, {
+      assets: [],
+      evidence: [
+        {
+          id: "ev-clean",
+          originalFilename: "clean.png",
+          mediaType: "image/png",
+          classification: "internal",
+          malwareScanStatus: "clean",
+          quarantinedAt: null,
+          version: 1,
+          sizeBytes: 128,
+          sha256: "a".repeat(64),
+        },
+        {
+          id: "ev-pending",
+          originalFilename: "pending.png",
+          mediaType: "image/png",
+          classification: "internal",
+          malwareScanStatus: "pending",
+          quarantinedAt: null,
+          version: 1,
+          sizeBytes: 128,
+          sha256: "b".repeat(64),
+        },
+        {
+          id: "ev-infected",
+          originalFilename: "infected.png",
+          mediaType: "image/png",
+          classification: "internal",
+          malwareScanStatus: "infected",
+          quarantinedAt: "2026-07-01T00:00:00.000Z",
+          version: 1,
+          sizeBytes: 128,
+          sha256: "c".repeat(64),
+        },
+        {
+          id: "ev-manual-q",
+          originalFilename: "quarantined.png",
+          mediaType: "image/png",
+          classification: "internal",
+          malwareScanStatus: "clean",
+          quarantinedAt: "2026-07-01T00:00:00.000Z",
+          version: 1,
+          sizeBytes: 128,
+          sha256: "d".repeat(64),
+        },
+      ],
+    });
+    mount(<EvidenceSection {...props} />);
+    expect(await screen.findByAltText("Preview of clean.png")).toBeVisible();
+    expect(screen.queryByAltText("Preview of pending.png")).toBeNull();
+    expect(screen.queryByAltText("Preview of infected.png")).toBeNull();
+    expect(screen.queryByAltText("Preview of quarantined.png")).toBeNull();
+    expect(screen.getByText("pending.png")).toBeVisible();
+    expect(screen.getByText("infected.png")).toBeVisible();
+    expect(screen.getByText("quarantined.png")).toBeVisible();
+  });
 });
