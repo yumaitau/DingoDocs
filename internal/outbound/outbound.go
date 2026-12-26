@@ -70,14 +70,12 @@ func AssertPublicHTTPURL(ctx context.Context, value string, options Options) (*u
 	default:
 		return nil, &URLError{"URL must use HTTP or HTTPS"}
 	}
-	host := strings.ToLower(u.Hostname())
-	if isLoopbackHost(host) {
-		if !options.AllowLoopback {
-			return nil, blocked()
-		}
-	} else if blockedHosts[host] || strings.HasSuffix(host, ".localhost") ||
-		strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".local") {
-		return nil, blocked()
+	host := normaliseHost(u.Hostname())
+	if host == "" {
+		return nil, &URLError{"URL is invalid"}
+	}
+	if err := checkBlockedHost(host, options.AllowLoopback); err != nil {
+		return nil, err
 	}
 	addresses, err := resolve(ctx, host, options)
 	if err != nil {
@@ -115,11 +113,18 @@ func Client(options Options, timeout time.Duration) *http.Client {
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(address)
+			rawHost, port, err := net.SplitHostPort(address)
 			if err != nil {
 				return nil, err
 			}
-			addresses, err := resolve(ctx, strings.ToLower(strings.Trim(host, "[]")), options)
+			host := normaliseHost(rawHost)
+			if host == "" {
+				return nil, blocked()
+			}
+			if err := checkBlockedHost(host, options.AllowLoopback); err != nil {
+				return nil, err
+			}
+			addresses, err := resolve(ctx, host, options)
 			if err != nil {
 				return nil, err
 			}
@@ -176,34 +181,113 @@ func ErrorCategory(err error) string {
 	return "Connection failed"
 }
 
+func normaliseHost(host string) string {
+	return strings.TrimRight(strings.ToLower(strings.Trim(host, "[]")), ".")
+}
+
+func checkBlockedHost(host string, allowLoopback bool) error {
+	if isLoopbackHost(host) {
+		if !allowLoopback {
+			return blocked()
+		}
+		return nil
+	}
+	if blockedHosts[host] || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".local") {
+		return blocked()
+	}
+	return nil
+}
+
 func isLoopbackHost(host string) bool {
 	if host == "localhost" || host == "localhost.localdomain" || strings.HasSuffix(host, ".localhost") || host == "::1" {
 		return true
 	}
-	a, err := netip.ParseAddr(host)
-	return err == nil && a.Is4() && a.As4()[0] == 127
+	a, ok := literalIP(host)
+	return ok && a.IsLoopback()
 }
 
-// literalIP accepts dotted, IPv6, decimal and hex host forms, as WHATWG URL
-// parsing does in the TS guard.
+// literalIP accepts dotted, IPv6, decimal, octal, hex and shorthand IPv4 host
+// forms, matching WHATWG URL parsing.
 func literalIP(host string) (netip.Addr, bool) {
 	if a, err := netip.ParseAddr(host); err == nil {
 		return a.WithZone(""), true
 	}
-	var value uint64
-	var err error
+	return parseLegacyIPv4(host)
+}
+
+func parseLegacyIPv4(host string) (netip.Addr, bool) {
+	if host == "" {
+		return netip.Addr{}, false
+	}
+	parts := strings.Split(host, ".")
+	if len(parts) < 1 || len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	var nums [4]uint64
+	for i, part := range parts {
+		v, ok := parseIPv4Number(part)
+		if !ok {
+			return netip.Addr{}, false
+		}
+		nums[i] = v
+	}
+	last := len(parts) - 1
+	for i := 0; i < last; i++ {
+		if nums[i] > 0xff {
+			return netip.Addr{}, false
+		}
+	}
+	maxLast := uint64(1)<<uint(8*(4-last)) - 1
+	if nums[last] > maxLast {
+		return netip.Addr{}, false
+	}
+	val := nums[last]
+	for i := 0; i < last; i++ {
+		val += nums[i] << uint(8*(3-i))
+	}
+	return netip.AddrFrom4([4]byte{byte(val >> 24), byte(val >> 16), byte(val >> 8), byte(val)}), true
+}
+
+func parseIPv4Number(part string) (uint64, bool) {
+	if part == "" {
+		return 0, false
+	}
+	base := 10
+	digits := part
 	switch {
-	case len(host) > 2 && (strings.HasPrefix(host, "0x") || strings.HasPrefix(host, "0X")):
-		value, err = strconv.ParseUint(host[2:], 16, 64)
-	case host != "" && strings.Trim(host, "0123456789") == "":
-		value, err = strconv.ParseUint(host, 10, 64)
-	default:
-		return netip.Addr{}, false
+	case len(part) >= 2 && (part[:2] == "0x" || part[:2] == "0X"):
+		base = 16
+		digits = part[2:]
+		if digits == "" {
+			return 0, true
+		}
+	case len(part) >= 2 && part[0] == '0':
+		base = 8
+		digits = part[1:]
 	}
-	if err != nil || value > 0xffffffff {
-		return netip.Addr{}, false
+	for i := 0; i < len(digits); i++ {
+		c := digits[i]
+		switch base {
+		case 8:
+			if c < '0' || c > '7' {
+				return 0, false
+			}
+		case 10:
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+		case 16:
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return 0, false
+			}
+		}
 	}
-	return netip.AddrFrom4([4]byte{byte(value >> 24), byte(value >> 16), byte(value >> 8), byte(value)}), true
+	v, err := strconv.ParseUint(digits, base, 64)
+	if err != nil || v > 0xffffffff {
+		return 0, false
+	}
+	return v, true
 }
 
 func isBlockedAddress(a netip.Addr, allowLoopback bool) bool {
@@ -219,9 +303,14 @@ func isBlockedAddress(a netip.Addr, allowLoopback bool) bool {
 		return true
 	}
 	g := groups(a)
-	// Unspecified (::) and loopback (::1) both reach the local host.
-	if g[0]|g[1]|g[2]|g[3]|g[4]|g[5]|g[6] == 0 && g[7] <= 1 {
-		return !allowLoopback
+	// Unspecified (::) is always blocked (like 0.0.0.0); loopback (::1) is allowed only with AllowLoopback.
+	if g[0]|g[1]|g[2]|g[3]|g[4]|g[5]|g[6] == 0 {
+		if g[7] == 0 {
+			return true
+		}
+		if g[7] == 1 {
+			return !allowLoopback
+		}
 	}
 	if embedded, ok := embeddedIPv4(g); ok {
 		return isBlockedAddress(embedded, allowLoopback)

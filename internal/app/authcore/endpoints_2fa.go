@@ -2,6 +2,8 @@ package authcore
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -62,7 +64,7 @@ func (e *Engine) twoFactorSignInHook(c *rc, user *userRow, s *sessionRow) (any, 
 	requires := true
 	if hasTrust {
 		parts := strings.SplitN(trustCookie, "!", 2)
-		if len(parts) == 2 && parts[0] != "" && parts[1] != "" && parts[0] == hmacBase64URL(e.secret, user.ID+"!"+parts[1]) {
+		if len(parts) == 2 && parts[0] != "" && parts[1] != "" && hmac.Equal([]byte(parts[0]), []byte(hmacBase64URL(e.secret, user.ID+"!"+parts[1]))) {
 			v, err := e.findVerification(c.ctx, parts[1])
 			if err != nil {
 				return nil, false, err
@@ -503,7 +505,7 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 	found := false
 	remaining := []string{}
 	for _, cd := range codes {
-		if cd == code {
+		if subtle.ConstantTimeCompare([]byte(cd), []byte(code)) == 1 {
 			found = true
 			continue
 		}

@@ -158,3 +158,55 @@ func TestErrorCategoryNeverEchoesDetail(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectsTrailingDotAndLegacyIPv4BypassForms(t *testing.T) {
+	for _, value := range []string{
+		"https://metadata.google.internal./latest/meta-data/",
+		"https://localhost./",
+		"https://app.localhost./",
+		"https://printer.local./",
+		"https://kubernetes.default.svc./",
+		"https://169.254.169.254./",
+		"https://017700000001/",
+		"https://0177.0.0.1/",
+		"https://0x7f.0.0.1/",
+		"https://127.1/",
+		"https://10.1/",
+		"https://169.254.43518/",
+		"https://0/",
+		"https://./",
+	} {
+		if _, err := AssertPublicHTTPURL(context.Background(), value, Options{Lookup: lookupTo("93.184.216.34")}); err == nil {
+			t.Errorf("accepted bypass URL %s", value)
+		}
+	}
+}
+
+func TestUnspecifiedAddressBlockedEvenWithAllowLoopback(t *testing.T) {
+	opts := Options{AllowHTTP: true, AllowLoopback: true}
+	for _, value := range []string{"http://0.0.0.0/", "http://[::]/"} {
+		if _, err := AssertPublicHTTPURL(context.Background(), value, opts); err == nil {
+			t.Errorf("accepted unspecified address %s with AllowLoopback", value)
+		}
+	}
+	for _, value := range []string{"http://[::1]:11434/", "http://[0:0:0:0:0:0:0:1]:11434/", "http://127.1:11434/"} {
+		if _, err := AssertPublicHTTPURL(context.Background(), value, opts); err != nil {
+			t.Errorf("rejected loopback %s with AllowLoopback: %v", value, err)
+		}
+	}
+}
+
+func TestClientRefusesBlockedHostDirectlyAtConnect(t *testing.T) {
+	options := Options{AllowHTTP: true, Lookup: lookupTo("93.184.216.34")}
+	for _, target := range []string{
+		"http://metadata.google.internal./",
+		"http://service.local./",
+		"http://localhost./",
+	} {
+		_, err := Client(options, time.Second).Get(target)
+		var urlErr *URLError
+		if !errors.As(err, &urlErr) {
+			t.Errorf("%s: expected URLError, got %v", target, err)
+		}
+	}
+}
