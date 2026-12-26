@@ -102,6 +102,7 @@ func (s *Service) fetch(ctx context.Context, method, target string, headers map[
 	client := s.HTTPClient
 	if client == nil {
 		client = outbound.Client(o, timeout)
+		defer client.CloseIdleConnections()
 	}
 	resp, err := client.Do(req)
 	if err != nil {

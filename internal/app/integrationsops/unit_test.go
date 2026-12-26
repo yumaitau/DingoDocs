@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/authz"
 	"dingodocs/internal/config"
 	"dingodocs/internal/outbound"
 )
@@ -200,5 +201,40 @@ func TestResponseJSONStripsBOMLikeResponseJSON(t *testing.T) {
 	var v map[string]any
 	if err := responseJSON([]byte("\ufeff{\"a\":1}"), &v); err != nil || v["a"] != float64(1) {
 		t.Fatalf("%v %v", v, err)
+	}
+}
+
+func TestTicketingConfigValidationAndSaveSSRFGuards(t *testing.T) {
+	ctx := context.Background()
+	svc := serviceWithEnv(map[string]string{"NODE_ENV": "production"})
+	actor := authz.Actor{OrganisationID: "org-1", UserID: "user-1"}
+
+	// Azure DevOps save rejects private and non-HTTPS custom base URLs before DB access.
+	for _, bad := range []string{"http://ado.example.com", "https://127.0.0.1/tfs", "https://169.254.169.254/latest"} {
+		err := svc.SaveAzureDevOpsConnection(ctx, actor, AzureDevOpsConfig{
+			Organisation: "acme", Project: "app", PAT: "pat-12345678", BaseURL: bad,
+		}, nil)
+		if err == nil {
+			t.Fatalf("ADO accepted unsafe base URL %q", bad)
+		}
+	}
+
+	// GitHub Issues save rejects private and non-HTTPS custom API base URLs before DB access.
+	for _, bad := range []string{"http://github.example.com/api/v3", "https://10.0.0.5/api/v3", "https://[::1]/api/v3"} {
+		err := svc.SaveGitHubIssuesConnection(ctx, actor, GitHubConfig{
+			Owner: "acme", Repo: "app", Token: "ghp_12345678", APIBaseURL: bad,
+		}, nil)
+		if err == nil {
+			t.Fatalf("GitHub accepted unsafe apiBaseUrl %q", bad)
+		}
+	}
+
+	// ServiceNow defaults table to "incident" and rejects blank credentials.
+	sn, err := validateServiceNow(ServiceNowConfig{InstanceURL: "https://acme.service-now.com", Username: " svc ", Password: "secret"})
+	if err != nil || sn.Table != "incident" || sn.Username != "svc" {
+		t.Fatalf("servicenow valid: %+v %v", sn, err)
+	}
+	if _, err := validateServiceNow(ServiceNowConfig{InstanceURL: "https://acme.service-now.com", Username: "   ", Password: "secret"}); err == nil {
+		t.Fatal("expected blank username rejection")
 	}
 }

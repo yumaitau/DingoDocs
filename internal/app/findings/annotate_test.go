@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"runtime"
 	"testing"
 	"time"
@@ -194,5 +195,41 @@ func TestAnnotationTextUsesScalableFace(t *testing.T) {
 	}
 	if red < 100 || white < 15 {
 		t.Fatalf("callout red=%d white=%d", red, white)
+	}
+}
+
+func TestAnnotationHugeCoordinatesAreClampedAndRejectInfNaN(t *testing.T) {
+	src := testPNG(t, 16, 16)
+	start := time.Now()
+	out, err := ApplyAnnotationOperations(src, []AnnotationOperation{
+		{Type: "redaction", Left: f64(-1e9), Top: f64(-1e9), Width: f64(2e9), Height: f64(2e9)},
+		{Type: "drawing", Points: []Point{{0, 0}, {1e9, 1e9}}},
+		{Type: "callout", X: f64(1e9), Y: f64(1e9), Number: f64(1)},
+	})
+	if err != nil {
+		t.Fatalf("clamped huge coords failed: %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("huge coordinates took too long: %s", d)
+	}
+	img, err := png.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _, _ := img.At(1, 14).RGBA(); r>>8 > 40 {
+		t.Fatalf("expected redacted dark pixel off diagonal, got r=%d", r>>8)
+	}
+	if r, g, _, _ := img.At(8, 8).RGBA(); r>>8 < 180 || g>>8 > 80 {
+		t.Fatalf("expected red diagonal drawing stroke at (8,8), got r=%d g=%d", r>>8, g>>8)
+	}
+	// NaN and Inf coordinates must be rejected for text and callout too.
+	for _, op := range []AnnotationOperation{
+		{Type: "text", X: f64(math.NaN()), Y: f64(5), Text: strp("hi")},
+		{Type: "text", X: f64(math.Inf(1)), Y: f64(5), Text: strp("hi")},
+		{Type: "callout", X: f64(math.Inf(-1)), Y: f64(5), Number: f64(1)},
+	} {
+		if _, err := ApplyAnnotationOperations(src, []AnnotationOperation{op}); err == nil {
+			t.Fatalf("expected rejection for %+v", op)
+		}
 	}
 }

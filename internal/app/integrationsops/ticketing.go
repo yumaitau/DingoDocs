@@ -405,9 +405,17 @@ func validateADO(c AzureDevOpsConfig) (AzureDevOpsConfig, error) {
 
 // SaveAzureDevOpsConnection mirrors saveAzureDevOpsConnection.
 func (s *Service) SaveAzureDevOpsConnection(ctx context.Context, a authz.Actor, in AzureDevOpsConfig, enabled *bool) error {
+	if in.BaseURL != "" {
+		in.BaseURL = trailingSlashes.ReplaceAllString(in.BaseURL, "")
+	}
 	config, err := validateADO(in)
 	if err != nil {
 		return err
+	}
+	if config.BaseURL != "" {
+		if _, err := assertPublicURL(ctx, config.BaseURL, s.strictOutbound()); err != nil {
+			return domainURLError(err)
+		}
 	}
 	if err := s.saveConnection(ctx, a.OrganisationID, "azure_devops", config, boolOr(enabled, true)); err != nil {
 		return err
@@ -489,9 +497,17 @@ func validateGitHub(c GitHubConfig) (GitHubConfig, error) {
 
 // SaveGitHubIssuesConnection mirrors saveGitHubIssuesConnection.
 func (s *Service) SaveGitHubIssuesConnection(ctx context.Context, a authz.Actor, in GitHubConfig, enabled *bool) error {
+	if in.APIBaseURL != "" {
+		in.APIBaseURL = trailingSlashes.ReplaceAllString(in.APIBaseURL, "")
+	}
 	config, err := validateGitHub(in)
 	if err != nil {
 		return err
+	}
+	if config.APIBaseURL != "" {
+		if _, err := assertPublicURL(ctx, config.APIBaseURL, s.strictOutbound()); err != nil {
+			return domainURLError(err)
+		}
 	}
 	if err := s.saveConnection(ctx, a.OrganisationID, "github", config, boolOr(enabled, true)); err != nil {
 		return err

@@ -224,17 +224,24 @@ func drawOverlay(img *image.NRGBA, op AnnotationOperation) error {
 			strokeLine(img, pts[i-1], pts[i], 4, colour)
 		}
 	case "text":
+		tx, ty := val(op.X), val(op.Y)
+		if math.IsNaN(tx) || math.IsInf(tx, 0) || math.IsNaN(ty) || math.IsInf(ty, 0) {
+			return errors.New("Invalid annotation coordinate")
+		}
 		text := ""
 		if op.Text != nil {
 			text = utf16Slice(*op.Text, 500)
 		}
-		drawText(img, val(op.X), val(op.Y), text, colour, textFace(), false)
+		drawText(img, tx, ty, text, colour, textFace(), false)
 	case "callout":
 		n, err := coordinate(val(op.Number))
 		if err != nil {
 			return err
 		}
 		cx, cy := val(op.X), val(op.Y)
+		if math.IsNaN(cx) || math.IsInf(cx, 0) || math.IsNaN(cy) || math.IsInf(cy, 0) {
+			return errors.New("Invalid annotation coordinate")
+		}
 		fillCircle(img, cx, cy, 18, colour)
 		drawText(img, cx, cy+7, strconv.Itoa(n), color.NRGBA{255, 255, 255, 255}, calloutFace(), true)
 	default:
@@ -262,8 +269,16 @@ func blendPixel(img *image.NRGBA, x, y int, c color.NRGBA) {
 }
 
 func fillRect(img *image.NRGBA, l, t, w, h float64, c color.NRGBA) {
-	for y := int(math.Floor(t)); y < int(math.Ceil(t+h)); y++ {
-		for x := int(math.Floor(l)); x < int(math.Ceil(l+w)); x++ {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	b := img.Bounds()
+	minY := math.Max(float64(b.Min.Y), math.Floor(t))
+	maxY := math.Min(float64(b.Max.Y), math.Ceil(t+h))
+	minX := math.Max(float64(b.Min.X), math.Floor(l))
+	maxX := math.Min(float64(b.Max.X), math.Ceil(l+w))
+	for y := int(minY); y < int(maxY); y++ {
+		for x := int(minX); x < int(maxX); x++ {
 			blendPixel(img, x, y, c)
 		}
 	}
@@ -306,8 +321,13 @@ func strokeEllipse(img *image.NRGBA, cx, cy, rx, ry, width float64, c color.NRGB
 func sq(v float64) float64 { return v * v }
 
 func fillCircle(img *image.NRGBA, cx, cy, r float64, c color.NRGBA) {
-	for y := int(math.Floor(cy - r)); y <= int(math.Ceil(cy+r)); y++ {
-		for x := int(math.Floor(cx - r)); x <= int(math.Ceil(cx+r)); x++ {
+	b := img.Bounds()
+	minY := math.Max(float64(b.Min.Y), math.Floor(cy-r))
+	maxY := math.Min(float64(b.Max.Y-1), math.Ceil(cy+r))
+	minX := math.Max(float64(b.Min.X), math.Floor(cx-r))
+	maxX := math.Min(float64(b.Max.X-1), math.Ceil(cx+r))
+	for y := int(minY); y <= int(maxY); y++ {
+		for x := int(minX); x <= int(maxX); x++ {
 			if sq(float64(x)+0.5-cx)+sq(float64(y)+0.5-cy) <= r*r {
 				blendPixel(img, x, y, c)
 			}
@@ -318,12 +338,15 @@ func fillCircle(img *image.NRGBA, cx, cy, r float64, c color.NRGBA) {
 // strokeLine draws a round-capped segment (stroke-linecap/linejoin round).
 func strokeLine(img *image.NRGBA, a, b Point, width float64, c color.NRGBA) {
 	half := width / 2
-	minX, maxX := math.Min(a.X, b.X)-half, math.Max(a.X, b.X)+half
-	minY, maxY := math.Min(a.Y, b.Y)-half, math.Max(a.Y, b.Y)+half
+	bounds := img.Bounds()
+	minX := math.Max(float64(bounds.Min.X), math.Floor(math.Min(a.X, b.X)-half))
+	maxX := math.Min(float64(bounds.Max.X-1), math.Ceil(math.Max(a.X, b.X)+half))
+	minY := math.Max(float64(bounds.Min.Y), math.Floor(math.Min(a.Y, b.Y)-half))
+	maxY := math.Min(float64(bounds.Max.Y-1), math.Ceil(math.Max(a.Y, b.Y)+half))
 	dx, dy := b.X-a.X, b.Y-a.Y
 	length := dx*dx + dy*dy
-	for y := int(math.Floor(minY)); y <= int(math.Ceil(maxY)); y++ {
-		for x := int(math.Floor(minX)); x <= int(math.Ceil(maxX)); x++ {
+	for y := int(minY); y <= int(maxY); y++ {
+		for x := int(minX); x <= int(maxX); x++ {
 			px, py := float64(x)+0.5, float64(y)+0.5
 			t := 0.0
 			if length > 0 {
