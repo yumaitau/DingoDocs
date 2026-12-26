@@ -876,6 +876,9 @@ func (s *Service) UpdateFromLatestTemplate(ctx context.Context, a Actor, finding
 		if !slices.Contains(editableStatuses, f.Status) {
 			return fail("Finding cannot update its template in the current state")
 		}
+		if _, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
+			return err
+		}
 		cmp, err := s.compareFor(ctx, a.OrganisationID, f)
 		if err != nil {
 			return err
@@ -1562,6 +1565,9 @@ func (s *Service) RequestRetestForAPI(ctx context.Context, a Actor, findingID st
 		if IsScopeError(err) {
 			return RetestAttempt{}, ScopeError("Finding was not found")
 		}
+		return RetestAttempt{}, err
+	}
+	if _, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
 		return RetestAttempt{}, err
 	}
 	if !slices.Contains(retestableStatuses, f.Status) {

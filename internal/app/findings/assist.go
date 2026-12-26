@@ -69,18 +69,43 @@ type Assist struct {
 
 func (x *Assist) getenv(k string) string { return x.svc.d.Config.Get(k) }
 
+func isHTTPOriginURL(u *url.URL) bool {
+	if u == nil || u.User != nil || u.Host == "" {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return scheme == "http" || scheme == "https"
+}
+
+func whatwgOrigin(u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host
+}
+
 func (x *Assist) isOperatorOllamaOrigin(value string) bool {
 	trusted := []string{defaultOllamaBaseURL, "http://localhost:11434"}
 	if op := x.getenv("OLLAMA_BASE_URL"); op != "" {
 		trusted = []string{op}
 	}
 	u, err := url.Parse(value)
-	if err != nil || u.User != nil || u.Host == "" {
+	if err != nil || !isHTTPOriginURL(u) {
 		return false
 	}
+	origin := whatwgOrigin(u)
 	for _, t := range trusted {
 		tu, err := url.Parse(t)
-		if err == nil && strings.EqualFold(tu.Scheme+"://"+tu.Host, u.Scheme+"://"+u.Host) {
+		if err == nil && isHTTPOriginURL(tu) && whatwgOrigin(tu) == origin {
 			return true
 		}
 	}
@@ -105,7 +130,7 @@ func (x *Assist) providerBaseURL(ctx context.Context, provider string, configure
 	}
 	if provider == "ollama" && x.isOperatorOllamaOrigin(value) {
 		u, _ := url.Parse(value)
-		return strings.TrimSuffix(u.Scheme+"://"+u.Host+u.Path, "/"), nil
+		return strings.TrimSuffix(whatwgOrigin(u)+u.EscapedPath(), "/"), nil
 	}
 	development := x.getenv("NODE_ENV") != "production"
 	u, err := outbound.AssertPublicHTTPURL(ctx, value, outbound.Options{AllowHTTP: development, AllowLoopback: provider == "ollama" && development, Lookup: x.Lookup})

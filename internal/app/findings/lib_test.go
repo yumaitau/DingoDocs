@@ -16,7 +16,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/config"
 	"dingodocs/internal/storage"
 )
 
@@ -492,5 +494,46 @@ func TestSlaBoundsAndHandlerHardening(t *testing.T) {
 
 	if got := fetchError(context.Background(), stubFindingsTimeoutErr{}); got.Error() != "The operation was aborted due to timeout" {
 		t.Fatalf("fetchError(net timeout) = %q", got)
+	}
+}
+
+func TestParseAnnotationDrawingRejectsMalformedTuples(t *testing.T) {
+	if _, err := parseAnnotation(form{"type": "drawing", "points": "10,20 30,40"}); err != nil {
+		t.Fatalf("valid drawing rejected: %v", err)
+	}
+	for _, bad := range []string{"10,20,30 40,50", "10 40,50", "10, 40,50", ",20 40,50"} {
+		if _, err := parseAnnotation(form{"type": "drawing", "points": bad}); err == nil {
+			t.Fatalf("malformed drawing points %q accepted", bad)
+		}
+	}
+}
+
+func TestAssistOperatorOllamaOriginGuards(t *testing.T) {
+	newAssist := func(env map[string]string) *Assist {
+		cfg, _ := config.FromEnv(func(k string) string { return env[k] })
+		return &Assist{svc: &Service{d: &app.Deps{Config: cfg}}}
+	}
+
+	// Default ports and IPv6 literals are normalised consistently.
+	op := newAssist(map[string]string{"OLLAMA_BASE_URL": "http://ollama.internal:80"})
+	if !op.isOperatorOllamaOrigin("http://ollama.internal/api/generate") {
+		t.Fatal("default port 80 origin should match")
+	}
+	if op.isOperatorOllamaOrigin("http://user:pass@ollama.internal/api/generate") {
+		t.Fatal("origin with credentials must be rejected")
+	}
+
+	// Non-HTTP(S) schemes must never be trusted even if misconfigured in OLLAMA_BASE_URL.
+	badScheme := newAssist(map[string]string{"OLLAMA_BASE_URL": "file:///etc/passwd"})
+	if badScheme.isOperatorOllamaOrigin("file:///etc/passwd") {
+		t.Fatal("non-http scheme must be rejected")
+	}
+	badFTP := newAssist(map[string]string{"OLLAMA_BASE_URL": "ftp://ollama.internal:21"})
+	if badFTP.isOperatorOllamaOrigin("ftp://ollama.internal:21/model") {
+		t.Fatal("ftp scheme must be rejected")
+	}
+	badUser := newAssist(map[string]string{"OLLAMA_BASE_URL": "http://user:pass@ollama.internal:11434"})
+	if badUser.isOperatorOllamaOrigin("http://ollama.internal:11434/api/generate") {
+		t.Fatal("operator URL with credentials must not be trusted")
 	}
 }

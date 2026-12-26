@@ -320,3 +320,15 @@ func TestWhatwgOriginIPv6AndAppHandlerNoStore(t *testing.T) {
 		t.Fatalf("revokeAPIKey invalid json: status=%d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 }
+
+func TestOperatorOllamaOriginRejectsNonHTTPSchemesAndTimeoutSet(t *testing.T) {
+	if defaultOllamaHTTPClient.Timeout != 60*time.Second {
+		t.Fatalf("defaultOllamaHTTPClient.Timeout = %v, want 60s", defaultOllamaHTTPClient.Timeout)
+	}
+	for _, bad := range []string{"file:///etc/passwd", "ftp://ollama.internal:21", "gopher://127.0.0.1:11434", "http://user:pass@ollama.internal:11434"} {
+		svc := serviceWithEnv(map[string]string{"NODE_ENV": "production", "OLLAMA_BASE_URL": bad})
+		if svc.isOperatorOllamaOrigin(bad) {
+			t.Fatalf("accepted unsafe operator origin %q", bad)
+		}
+	}
+}

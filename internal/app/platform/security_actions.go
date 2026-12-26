@@ -519,7 +519,7 @@ func (h *handler) saveJiraConnection(w http.ResponseWriter, r *http.Request) {
 			err := q.QueryRow(ctx, `select id from integration_connections where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID).Scan(&existing)
 			switch {
 			case err == nil:
-				_, err = q.Exec(ctx, `update integration_connections set configuration_encrypted = $2, enabled = $3 where id = $1`, existing, encrypted, enabled)
+				_, err = q.Exec(ctx, `update integration_connections set configuration_encrypted = $2, enabled = $3 where id = $1 and organisation_id = $4`, existing, encrypted, enabled, actor.OrganisationID)
 			case db.IsNoRows(err):
 				_, err = q.Exec(ctx, `insert into integration_connections (organisation_id, provider, configuration_encrypted, enabled)
 values ($1, 'jira', $2, $3)`, actor.OrganisationID, encrypted, enabled)
@@ -998,8 +998,14 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			sso.Set("allowIdpInitiated", idpInit)
 			sso.Set("idpEnforcesMfa", idpMFA)
 			next.Set("sso", sso)
-			if protocol == "saml" && (sso.GetString("entryPoint") == "" || sso.GetString("certificate") == "") {
-				return apperr.Domain("SAML needs the IdP entry point (SSO URL) and signing certificate")
+			if protocol == "saml" {
+				effectiveEntryPoint := sso.GetString("entryPoint")
+				if effectiveEntryPoint == "" || sso.GetString("certificate") == "" {
+					return apperr.Domain("SAML needs the IdP entry point (SSO URL) and signing certificate")
+				}
+				if u, ok := parseWHATWGURL(effectiveEntryPoint); !ok || u.Protocol != "https:" {
+					return apperr.Domain("SAML entry point must be an https:// URL")
+				}
 			}
 			after = next
 			return h.savePolicy(ctx, actor.OrganisationID, next)

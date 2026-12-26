@@ -26,9 +26,13 @@ const (
 	maxCaptionImageBytes = 20 << 20
 )
 
-var defaultOllamaHTTPClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
-	return &outbound.URLError{Message: "Redirects are not permitted"}
-}}
+var defaultOllamaHTTPClient = &http.Client{
+	Timeout:   60 * time.Second,
+	Transport: http.DefaultTransport.(*http.Transport).Clone(),
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return &outbound.URLError{Message: "Redirects are not permitted"}
+	},
+}
 
 // AIConfigInput mirrors configureAiProvider's input.
 type AIConfigInput struct {
@@ -75,19 +79,27 @@ returning id::text`, a.OrganisationID, in.Provider, strings.TrimSpace(in.Model),
 	return id, err
 }
 
+func isHTTPOriginURL(u *url.URL) bool {
+	if u == nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return scheme == "http" || scheme == "https"
+}
+
 func (s *Service) isOperatorOllamaOrigin(value string) bool {
 	trusted := []string{defaultOllamaBaseURL, "http://localhost:11434"}
 	if operator := s.env("OLLAMA_BASE_URL"); operator != "" {
 		trusted = []string{operator}
 	}
 	u, err := url.Parse(value)
-	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil {
+	if err != nil || !isHTTPOriginURL(u) {
 		return false
 	}
 	origin := strings.ToLower(whatwgOrigin(u))
 	for _, t := range trusted {
 		tu, err := url.Parse(t)
-		if err == nil && tu.Host != "" && strings.ToLower(whatwgOrigin(tu)) == origin {
+		if err == nil && isHTTPOriginURL(tu) && strings.ToLower(whatwgOrigin(tu)) == origin {
 			return true
 		}
 	}

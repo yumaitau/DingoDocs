@@ -216,6 +216,10 @@ func (h *handlers) reviseTemplateAction(w http.ResponseWriter, r *http.Request) 
 
 // POST /api/app/reports/create-report
 func (h *handlers) createReportAction(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
+		h.actionError(w, r, err)
+		return
+	}
 	f, err := decodeForm(r, httpx.DefaultJSONBodyLimit)
 	if err != nil {
 		h.actionError(w, r, err)
@@ -272,20 +276,19 @@ func contains(list []string, v string) bool {
 func (h *handlers) withReportPermission(w http.ResponseWriter, r *http.Request, permission func(f formFields) (authz.Permission, error), limit int64,
 	fn func(ctx context.Context, actor authz.Actor, ws *Workspace, f formFields) (redirect string, data any, after func(context.Context), err error)) {
 	id := chi.URLParam(r, "id")
+	_, ws, err := h.reportEngagement(w, r, id)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
 	f := formFields{}
 	if r.ContentLength != 0 {
-		var err error
 		if f, err = decodeForm(r, limit); err != nil {
 			h.actionError(w, r, err)
 			return
 		}
 	}
 	p, err := permission(f)
-	if err != nil {
-		h.actionError(w, r, err)
-		return
-	}
-	_, ws, err := h.reportEngagement(w, r, id)
 	if err != nil {
 		h.actionError(w, r, err)
 		return

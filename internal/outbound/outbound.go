@@ -155,12 +155,40 @@ func Client(options Options, timeout time.Duration) *http.Client {
 		ResponseHeaderTimeout: timeout,
 	}
 	return &http.Client{
-		Transport: transport,
+		Transport: &safeTransport{base: transport, allowHTTP: options.AllowHTTP},
 		Timeout:   timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return &URLError{"Redirects are not permitted"}
 		},
 	}
+}
+
+type safeTransport struct {
+	base      *http.Transport
+	allowHTTP bool
+}
+
+func (t *safeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req == nil || req.URL == nil {
+		return nil, &URLError{"URL is invalid"}
+	}
+	if req.URL.User != nil {
+		return nil, &URLError{"URL must not include credentials"}
+	}
+	switch strings.ToLower(req.URL.Scheme) {
+	case "https":
+	case "http":
+		if !t.allowHTTP {
+			return nil, &URLError{"URL must use HTTPS"}
+		}
+	default:
+		return nil, &URLError{"URL must use HTTP or HTTPS"}
+	}
+	return t.base.RoundTrip(req)
+}
+
+func (t *safeTransport) CloseIdleConnections() {
+	t.base.CloseIdleConnections()
 }
 
 // ErrorCategory is a stable, generic description of an outbound failure that

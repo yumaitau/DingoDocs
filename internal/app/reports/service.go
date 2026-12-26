@@ -382,6 +382,7 @@ func (s *Service) CreateTemplate(ctx context.Context, meta audit.RequestMeta, a 
 			return nil, err
 		}
 	}
+	name = strings.TrimSpace(name)
 	var latest int
 	err = s.q(ctx).QueryRow(ctx, `select coalesce(max(version), 0) from report_templates where organisation_id = $1 and name = $2`, a.OrganisationID, name).Scan(&latest)
 	if err != nil {
@@ -390,7 +391,7 @@ func (s *Service) CreateTemplate(ctx context.Context, meta audit.RequestMeta, a 
 	stored, _ := json.Marshal(def)
 	row, err := scanTemplate(s.q(ctx).QueryRow(ctx, `insert into report_templates (organisation_id, client_id, name, version, definition, custom_css, created_by)
 values ($1, $2, $3, $4, $5, $6, $7) returning `+templateCols,
-		a.OrganisationID, nullable(clientID), strings.TrimSpace(name), latest+1, stored, customCSS, a.UserID))
+		a.OrganisationID, nullable(clientID), name, latest+1, stored, customCSS, a.UserID))
 	if err != nil {
 		return nil, err
 	}
@@ -1231,7 +1232,7 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
 			return err
 		}
-		current, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, false)
+		current, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, true)
 		if err != nil {
 			return err
 		}
@@ -1300,7 +1301,7 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
 			return err
 		}
-		v, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, false)
+		v, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, true)
 		if err != nil {
 			return err
 		}

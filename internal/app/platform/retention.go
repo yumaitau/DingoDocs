@@ -31,7 +31,7 @@ type retentionCandidate struct {
 func (h *handler) PreviewRetention(ctx context.Context, organisationID string, asOf time.Time, timeZone string) ([]retentionCandidate, error) {
 	rows, err := h.d.DB.Q(ctx).Query(ctx, `select e.id, e.original_filename, e.retention_until, e.size_bytes from evidence e
 where e.organisation_id = $1 and e.deleted_at is null and e.retention_status = 'active' and e.retention_until <= $2
-  and not exists (select 1 from evidence_legal_holds h where h.evidence_id = e.id and h.released_at is null)`, organisationID, asOf)
+  and not exists (select 1 from evidence_legal_holds h where h.organisation_id = e.organisation_id and h.evidence_id = e.id and h.released_at is null)`, organisationID, asOf)
 	if err != nil {
 		return nil, err
 	}
@@ -161,13 +161,13 @@ and retention_status = 'active' and retention_until <= $3 for update`, c.ID, org
 				return err
 			}
 			var held bool
-			if err := q.QueryRow(ctx, `select exists(select 1 from evidence_legal_holds where evidence_id = $1 and released_at is null)`, id).Scan(&held); err != nil {
+			if err := q.QueryRow(ctx, `select exists(select 1 from evidence_legal_holds where organisation_id = $1 and evidence_id = $2 and released_at is null)`, organisationID, id).Scan(&held); err != nil {
 				return err
 			}
 			if held {
 				return nil
 			}
-			if _, err := q.Exec(ctx, `update evidence set retention_status = 'deletion_pending', deleted_at = now() where id = $1`, id); err != nil {
+			if _, err := q.Exec(ctx, `update evidence set retention_status = 'deletion_pending', deleted_at = now() where id = $1 and organisation_id = $2`, id, organisationID); err != nil {
 				return err
 			}
 			payload := map[string]any{"organisationId": organisationID, "evidenceId": id, "scheduled": o.Scheduled}

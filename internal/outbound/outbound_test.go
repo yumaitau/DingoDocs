@@ -219,3 +219,19 @@ func TestClientDefaultsNonPositiveTimeout(t *testing.T) {
 		t.Fatalf("negative timeout = %v, want 15s", c.Timeout)
 	}
 }
+
+func TestClientRefusesDisallowedSchemeAndCredentialsAtRoundTrip(t *testing.T) {
+	client := Client(Options{AllowHTTP: false, Lookup: lookupTo("93.184.216.34")}, time.Second)
+	defer client.CloseIdleConnections()
+	for _, target := range []string{
+		"http://93.184.216.34/",
+		"https://user:pass@93.184.216.34/",
+		"ftp://93.184.216.34/file",
+	} {
+		_, err := client.Get(target)
+		var urlErr *URLError
+		if !errors.As(err, &urlErr) {
+			t.Errorf("%s: expected URLError, got %v", target, err)
+		}
+	}
+}

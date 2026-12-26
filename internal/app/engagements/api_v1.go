@@ -227,6 +227,9 @@ func (h *handlers) createEngagementV1(w http.ResponseWriter, r *http.Request) {
 	typ := val.str(in, "type", strSpec{trim: true, min: 2, max: 120})
 	start := val.str(in, "startDate", strSpec{date: true, optional: true})
 	end := val.str(in, "endDate", strSpec{date: true, optional: true})
+	if start != nil && end != nil && *end < *start {
+		val.add([]any{"endDate"}, "custom", "End date must be on or after start date")
+	}
 	objectives := val.str(in, "objectives", strSpec{trim: true, max: 10_000, optional: true})
 	if err := val.err(); err != nil {
 		h.v1Error(w, r, err)

@@ -1428,12 +1428,12 @@ func parseAnnotation(f form) (AnnotationOperation, error) {
 		}
 		for i, pair := range pairs {
 			xy := strings.Split(pair, ",")
-			px, errX := strconv.ParseFloat(xy[0], 64)
-			py := 0.0
-			var errY error = fmt.Errorf("missing")
-			if len(xy) > 1 {
-				py, errY = strconv.ParseFloat(xy[1], 64)
+			if len(xy) != 2 {
+				v.add([]any{i}, "invalid_type", "Invalid point")
+				continue
 			}
+			px, errX := strconv.ParseFloat(xy[0], 64)
+			py, errY := strconv.ParseFloat(xy[1], 64)
 			if errX != nil || errY != nil || math.IsNaN(px) || math.IsInf(px, 0) || math.IsNaN(py) || math.IsInf(py, 0) || px < 0 || py < 0 || px > 100_000 || py > 100_000 {
 				v.add([]any{i}, "invalid_type", "Invalid point")
 			}
