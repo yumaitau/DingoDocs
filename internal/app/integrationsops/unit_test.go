@@ -2,6 +2,7 @@ package integrationsops
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"math"
@@ -382,5 +383,25 @@ func TestRotateWebhookAuthenticatesBeforeUUIDCheck(t *testing.T) {
 	}
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
+	}
+}
+
+func TestOllamaHTTPClientEnforcesTLS12(t *testing.T) {
+	tr, ok := defaultOllamaHTTPClient.Transport.(*http.Transport)
+	if !ok || tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("expected explicit TLS 1.2 min version on Ollama HTTP client transport")
+	}
+}
+
+func TestCreateAPICredentialRejectsInvalidKind(t *testing.T) {
+	svc := NewService(&app.Deps{})
+	_, err := svc.CreateAPICredential(context.Background(), authz.Actor{OrganisationID: "org-1", UserID: "user-1"}, CredentialInput{
+		Name:      "Test",
+		Kind:      "admin",
+		Scopes:    []string{"findings:read"},
+		ExpiresAt: time.Now().Add(24 * time.Hour),
+	})
+	if err == nil || !strings.Contains(err.Error(), "personal or service") {
+		t.Fatalf("expected invalid kind error, got %v", err)
 	}
 }

@@ -113,6 +113,9 @@ func uniqueStrings(in []string) []string {
 // CreateAPICredential mirrors createApiCredential. api_keys and
 // service_accounts have no RLS; the TS code used a plain db.transaction.
 func (s *Service) CreateAPICredential(ctx context.Context, a authz.Actor, in CredentialInput) (Credential, error) {
+	if in.Kind != "personal" && in.Kind != "service" {
+		return Credential{}, apperr.Domain("API key kind must be personal or service")
+	}
 	if err := AssertAPIKeyExpiry(in.ExpiresAt, s.now()); err != nil {
 		return Credential{}, err
 	}
@@ -122,6 +125,7 @@ func (s *Service) CreateAPICredential(ctx context.Context, a authz.Actor, in Cre
 	}
 	plaintext := prefix + "_" + randomToken(32)
 	keyPrefix := prefix + "_" + plaintext[len(prefix)+1:len(prefix)+9]
+	scopes := uniqueStrings(in.Scopes)
 	var out Credential
 	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
@@ -144,12 +148,12 @@ values ($1, $2, $3) returning id::text`, a.OrganisationID, name, a.UserID).Scan(
 (organisation_id, name, kind, user_id, service_account_id, key_prefix, key_hash, scopes, created_by, expires_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id::text, key_prefix`,
 			a.OrganisationID, strings.TrimSpace(in.Name), in.Kind, userID, serviceAccountID,
-			keyPrefix, authz.TokenHash(plaintext), uniqueStrings(in.Scopes), a.UserID, in.ExpiresAt,
+			keyPrefix, authz.TokenHash(plaintext), scopes, a.UserID, in.ExpiresAt,
 		).Scan(&out.ID, &out.KeyPrefix); err != nil {
 			return err
 		}
 		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "api_key.created", "api_key", out.ID,
-			map[string]any{"kind": in.Kind, "scopes": in.Scopes})
+			map[string]any{"kind": in.Kind, "scopes": scopes})
 	})
 	if err != nil {
 		return Credential{}, err
@@ -161,14 +165,16 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id::text, key_prefix`
 // RevokeAPICredential mirrors revokeApiCredential.
 func (s *Service) RevokeAPICredential(ctx context.Context, a authz.Actor, apiKeyID string) error {
 	// api_keys: no RLS (bearer lookup is pre-organisation).
-	var id string
-	err := s.D.DB.Q(ctx).QueryRow(ctx, `update api_keys set revoked_at = now()
+	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		var id string
+		err := s.D.DB.Q(ctx).QueryRow(ctx, `update api_keys set revoked_at = now()
 where id = $1 and organisation_id = $2 and revoked_at is null returning id::text`, apiKeyID, a.OrganisationID).Scan(&id)
-	if err != nil {
-		if isNoRows(err) {
-			return apperr.Domain("Active API key was not found")
+		if err != nil {
+			if isNoRows(err) {
+				return apperr.Domain("Active API key was not found")
+			}
+			return err
 		}
-		return err
-	}
-	return s.auditRaw(ctx, a.OrganisationID, a.UserID, "api_key.revoked", "api_key", id, nil)
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "api_key.revoked", "api_key", id, nil)
+	})
 }

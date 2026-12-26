@@ -106,7 +106,7 @@ func (d *Dispatcher) process(lane Lane, job Job) {
 	err := func() (err error) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				err = fmt.Errorf("job panicked: %v", recovered)
+				err = fmt.Errorf("job panicked (%T)", recovered)
 			}
 		}()
 		return lane.Handle(ctx, job)
@@ -183,6 +183,7 @@ func EnqueueScheduledRetention(ctx context.Context, pool *pgxpool.Pool, asOf tim
 		  jsonb_build_object('organisationId', id::text, 'asOf', $1::text),
 		  'retention:' || id::text || ':' || $2
 		from organisations
+		where deleted_at is null
 		for key share
 		on conflict do nothing`, isoMillis(asOf), asOf.Format("2006-01-02"))
 	return err

@@ -457,4 +457,46 @@ func TestEnqueueScheduledRetentionIsIdempotent(t *testing.T) {
 	if count != 1 || payload["organisationId"] != f.organisation || payload["asOf"] != "2026-12-06T02:15:00.000Z" {
 		t.Fatalf("count %d payload %+v", count, payload)
 	}
+
+	// Soft-deleted organisations must not receive new scheduled retention jobs.
+	deletedOrg := uuid(t, f.pool)
+	mustExec(t, f.pool, `insert into organisations (id, slug, name, deleted_at) values ($1, $2, 'Deleted Org', now())`, deletedOrg, "del-"+deletedOrg[:8])
+	t.Cleanup(func() {
+		f.pool.Exec(ctx, "delete from background_jobs where organisation_id = $1", deletedOrg)
+		f.pool.Exec(ctx, "delete from organisations where id = $1", deletedOrg)
+	})
+	if err := EnqueueScheduledRetention(ctx, f.pool, at.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var deletedCount int
+	_ = f.pool.QueryRow(ctx, `select count(*) from background_jobs where organisation_id = $1 and type = 'retention.process'`, deletedOrg).Scan(&deletedCount)
+	if deletedCount != 0 {
+		t.Fatalf("soft-deleted org received %d retention jobs", deletedCount)
+	}
+}
+
+func TestDispatcherPanicRedactsSecretPayload(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	jobID := uuid(t, f.pool)
+	mustExec(t, f.pool, `insert into background_jobs (id, organisation_id, type, payload, max_attempts) values ($1, $2, 'test.panic', '{}'::jsonb, 1)`, jobID, f.organisation)
+	t.Cleanup(func() { f.pool.Exec(ctx, "delete from background_jobs where id = $1", jobID) })
+	claimed, err := Claim(ctx, f.pool, TypeFilter{Types: []string{"test.panic"}}, 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim = %v %v", claimed, err)
+	}
+	d := &Dispatcher{Pool: f.pool}
+	d.process(Lane{
+		Name: "test",
+		Handle: func(context.Context, Job) error {
+			panic("super-secret-bearer-token-12345")
+		},
+	}, claimed[0])
+	var status, lastErr string
+	if err := f.pool.QueryRow(ctx, `select status, last_error from background_jobs where id = $1`, jobID).Scan(&status, &lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if status != "dead_letter" || strings.Contains(lastErr, "super-secret-bearer-token") || lastErr != "job panicked (string)" {
+		t.Fatalf("status=%q last_error=%q", status, lastErr)
+	}
 }

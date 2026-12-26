@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -26,13 +27,17 @@ const (
 	maxCaptionImageBytes = 20 << 20
 )
 
-var defaultOllamaHTTPClient = &http.Client{
-	Timeout:   60 * time.Second,
-	Transport: http.DefaultTransport.(*http.Transport).Clone(),
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return &outbound.URLError{Message: "Redirects are not permitted"}
-	},
-}
+var defaultOllamaHTTPClient = func() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	return &http.Client{
+		Timeout:   60 * time.Second,
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return &outbound.URLError{Message: "Redirects are not permitted"}
+		},
+	}
+}()
 
 // AIConfigInput mirrors configureAiProvider's input.
 type AIConfigInput struct {
@@ -437,7 +442,7 @@ func (s *Service) RequestFindingAssist(ctx context.Context, a authz.Actor, findi
 from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(
 			&f.ID, &f.Title, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.ReproductionSteps,
 			&f.Remediation, &f.EngagementID, &f.EngagementName, &f.ClientName, &f.ClientPreferences)
 		if isNoRows(err) {

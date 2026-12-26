@@ -90,35 +90,40 @@ values ($1, $2, $3, $4, $5, $6) returning id::text`,
 // RotateWebhookSecret mirrors rotateWebhookSecret (caller provides the
 // tenant scope, as the TS route/action did via runInOrganisation or plain db).
 func (s *Service) RotateWebhookSecret(ctx context.Context, a authz.Actor, webhookID string) (CreatedWebhook, error) {
-	q := s.D.DB.Q(ctx)
-	var current string
-	err := q.QueryRow(ctx, `select secret_encrypted from webhooks where id = $1 and organisation_id = $2 limit 1 for update`,
-		webhookID, a.OrganisationID).Scan(&current)
-	if isNoRows(err) {
-		return CreatedWebhook{}, apperr.NotFound("Webhook was not found")
-	}
-	if err != nil {
-		return CreatedWebhook{}, err
-	}
-	secret := newWebhookSecret()
-	encrypted, err := s.encrypt(secret)
-	if err != nil {
-		return CreatedWebhook{}, err
-	}
-	now := s.now()
-	if _, err := q.Exec(ctx, `update webhooks set
+	var out CreatedWebhook
+	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.D.DB.Q(ctx)
+		var current string
+		err := q.QueryRow(ctx, `select secret_encrypted from webhooks where id = $1 and organisation_id = $2 limit 1 for update`,
+			webhookID, a.OrganisationID).Scan(&current)
+		if isNoRows(err) {
+			return apperr.NotFound("Webhook was not found")
+		}
+		if err != nil {
+			return err
+		}
+		secret := newWebhookSecret()
+		encrypted, err := s.encrypt(secret)
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		if _, err := q.Exec(ctx, `update webhooks set
   previous_secret_encrypted = $2,
   previous_secret_expires_at = $3,
   secret_encrypted = $4,
   secret_version = secret_version + 1,
   rotated_at = $5
 where id = $1 and organisation_id = $6`, webhookID, current, now.Add(24*time.Hour), encrypted, now, a.OrganisationID); err != nil {
-		return CreatedWebhook{}, err
-	}
-	if err := s.auditRaw(ctx, a.OrganisationID, a.UserID, "webhook.secret_rotated", "webhook", webhookID, nil); err != nil {
-		return CreatedWebhook{}, err
-	}
-	return CreatedWebhook{ID: webhookID, Secret: secret}, nil
+			return err
+		}
+		if err := s.auditRaw(ctx, a.OrganisationID, a.UserID, "webhook.secret_rotated", "webhook", webhookID, nil); err != nil {
+			return err
+		}
+		out = CreatedWebhook{ID: webhookID, Secret: secret}
+		return nil
+	})
+	return out, err
 }
 
 // EnqueueResult is enqueueWebhookEvent's result.
@@ -159,15 +164,25 @@ where organisation_id = $1 and enabled = true and ($2 = any(events) or '*' = any
 	if err != nil {
 		return EnqueueResult{}, err
 	}
-	for _, webhookID := range ids {
-		var deliveryID string
-		if err := q.QueryRow(ctx, `insert into webhook_deliveries (organisation_id, webhook_id, event_id, event_type, payload)
+	if len(ids) == 0 {
+		return EnqueueResult{EventID: eventID, Deliveries: 0}, nil
+	}
+	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		txq := s.D.DB.Q(ctx)
+		for _, webhookID := range ids {
+			var deliveryID string
+			if err := txq.QueryRow(ctx, `insert into webhook_deliveries (organisation_id, webhook_id, event_id, event_type, payload)
 values ($1, $2, $3, $4, $5) returning id::text`, organisationID, webhookID, eventID, eventType, body).Scan(&deliveryID); err != nil {
-			return EnqueueResult{}, err
+				return err
+			}
+			if err := insertJob(ctx, txq, organisationID, "webhook.deliver", map[string]any{"deliveryId": deliveryID}, "webhook:"+deliveryID, 5, false); err != nil {
+				return err
+			}
 		}
-		if err := insertJob(ctx, q, organisationID, "webhook.deliver", map[string]any{"deliveryId": deliveryID}, "webhook:"+deliveryID, 5, false); err != nil {
-			return EnqueueResult{}, err
-		}
+		return nil
+	})
+	if err != nil {
+		return EnqueueResult{}, err
 	}
 	return EnqueueResult{EventID: eventID, Deliveries: len(ids)}, nil
 }

@@ -124,11 +124,13 @@ func (s *Service) SaveJiraConnection(ctx context.Context, a authz.Actor, in Jira
 	if _, err := assertPublicURL(ctx, config.BaseURL, s.strictOutbound()); err != nil {
 		return domainURLError(err)
 	}
-	if err := s.saveConnection(ctx, a.OrganisationID, "jira", config, boolOr(enabled, true)); err != nil {
-		return err
-	}
-	return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.jira.saved", "integration_connection", a.OrganisationID,
-		map[string]any{"provider": "jira", "baseUrl": config.BaseURL})
+	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		if err := s.saveConnection(ctx, a.OrganisationID, "jira", config, boolOr(enabled, true)); err != nil {
+			return err
+		}
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.jira.saved", "integration_connection", a.OrganisationID,
+			map[string]any{"provider": "jira", "baseUrl": config.BaseURL})
+	})
 }
 
 func (s *Service) loadJira(ctx context.Context, organisationID string) (JiraConfig, error) {
@@ -441,11 +443,13 @@ func (s *Service) SaveAzureDevOpsConnection(ctx context.Context, a authz.Actor, 
 			return domainURLError(err)
 		}
 	}
-	if err := s.saveConnection(ctx, a.OrganisationID, "azure_devops", config, boolOr(enabled, true)); err != nil {
-		return err
-	}
-	return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.azure_devops.saved", "integration_connection", a.OrganisationID,
-		map[string]any{"provider": "azure_devops"})
+	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		if err := s.saveConnection(ctx, a.OrganisationID, "azure_devops", config, boolOr(enabled, true)); err != nil {
+			return err
+		}
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.azure_devops.saved", "integration_connection", a.OrganisationID,
+			map[string]any{"provider": "azure_devops"})
+	})
 }
 
 // CreateAzureDevOpsIssue mirrors createAzureDevOpsIssue.
@@ -533,11 +537,13 @@ func (s *Service) SaveGitHubIssuesConnection(ctx context.Context, a authz.Actor,
 			return domainURLError(err)
 		}
 	}
-	if err := s.saveConnection(ctx, a.OrganisationID, "github", config, boolOr(enabled, true)); err != nil {
-		return err
-	}
-	return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.github.saved", "integration_connection", a.OrganisationID,
-		map[string]any{"provider": "github", "owner": config.Owner, "repo": config.Repo})
+	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		if err := s.saveConnection(ctx, a.OrganisationID, "github", config, boolOr(enabled, true)); err != nil {
+			return err
+		}
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.github.saved", "integration_connection", a.OrganisationID,
+			map[string]any{"provider": "github", "owner": config.Owner, "repo": config.Repo})
+	})
 }
 
 // CreateGitHubIssue mirrors createGitHubIssue.
@@ -620,11 +626,13 @@ func (s *Service) SaveServiceNowConnection(ctx context.Context, a authz.Actor, i
 	if _, err := assertPublicURL(ctx, config.InstanceURL, s.strictOutbound()); err != nil {
 		return domainURLError(err)
 	}
-	if err := s.saveConnection(ctx, a.OrganisationID, "servicenow", config, boolOr(enabled, true)); err != nil {
-		return err
-	}
-	return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.servicenow.saved", "integration_connection", a.OrganisationID,
-		map[string]any{"provider": "servicenow"})
+	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		if err := s.saveConnection(ctx, a.OrganisationID, "servicenow", config, boolOr(enabled, true)); err != nil {
+			return err
+		}
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.servicenow.saved", "integration_connection", a.OrganisationID,
+			map[string]any{"provider": "servicenow"})
+	})
 }
 
 // CreateServiceNowIncident mirrors createServiceNowIncident.
