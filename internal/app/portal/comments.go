@@ -305,7 +305,7 @@ func (c *Comments) ListComments(ctx context.Context, a Actor, targetType, target
 		sql += ` and visibility = any($4)`
 		args = append(args, visibility)
 	}
-	rows, err := c.q(ctx).Query(ctx, sql+` order by created_at asc`, args...)
+	rows, err := c.q(ctx).Query(ctx, sql+` order by created_at asc, id asc`, args...)
 	if err != nil {
 		return nil, err
 	}

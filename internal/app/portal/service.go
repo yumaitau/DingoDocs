@@ -37,7 +37,7 @@ func (s *Service) q(ctx context.Context) db.Querier { return s.D.DB.Q(ctx) }
 
 // ListEngagements mirrors listPortalEngagements (ordered by name).
 func (s *Service) ListEngagements(ctx context.Context, a Actor) ([]authz.PortalGrant, error) {
-	rows, err := s.q(ctx).Query(ctx, authz.PortalEngagementSQL+" order by e.name asc", a.OrganisationID, a.UserID)
+	rows, err := s.q(ctx).Query(ctx, authz.PortalEngagementSQL+" order by e.name asc, e.id asc", a.OrganisationID, a.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (s *Service) GetEngagement(ctx context.Context, a Actor, engagementID strin
 	var sv PortalScopeVersion
 	err = q.QueryRow(ctx, `select id, version, approved_at
 from scope_versions where organisation_id = $1 and engagement_id = $2 and status = 'approved'
-order by version desc limit 1`, a.OrganisationID, engagementID).Scan(&sv.ID, &sv.Version, &sv.ApprovedAt)
+order by version desc, id desc limit 1`, a.OrganisationID, engagementID).Scan(&sv.ID, &sv.Version, &sv.ApprovedAt)
 	if err != nil && !db.IsNoRows(err) {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ from scope_items where organisation_id = $1 and engagement_id = $2 and scope_ver
 from findings
 where organisation_id = $1 and engagement_id = $2 and client_visible = true and published_at is not null
   and status::text = any($3) and deleted_at is null
-order by identifier asc`, a.OrganisationID, engagementID, visibleFindingStatuses)
+order by identifier asc, id asc`, a.OrganisationID, engagementID, visibleFindingStatuses)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ order by identifier asc`, a.OrganisationID, engagementID, visibleFindingStatuses
 from reports r join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id
 where r.organisation_id = $1 and r.engagement_id = $2 and r.client_id = $3 and r.status <> 'archived'
   and rv.client_visible = true and rv.status::text = any($4)
-order by r.title asc, rv.version desc`, a.OrganisationID, engagementID, grant.ClientID, portalReportStatuses)
+order by r.title asc, rv.version desc, rv.id desc`, a.OrganisationID, engagementID, grant.ClientID, portalReportStatuses)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ order by r.title asc, rv.version desc`, a.OrganisationID, engagementID, grant.Cl
 	cond := evidenceAccessCondition("ev", a.UserID, false, true, &args)
 	rows, err = q.Query(ctx, `select ev.id, ev.original_filename, ev.media_type, ev.size_bytes, ev.sha256, ev.version, ev.created_at
 from evidence ev where ev.organisation_id = `+org+` and ev.client_id = `+client+` and ev.engagement_id = `+eng+` and `+cond+`
-order by ev.created_at desc`, args.Values()...)
+order by ev.created_at desc, ev.id desc`, args.Values()...)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ order by ev.created_at desc`, args.Values()...)
 	if len(targetIDs) > 0 {
 		rows, err = q.Query(ctx, `select id, target_type, target_id, body, parent_id, created_at, edited_at
 from comments where organisation_id = $1 and visibility = 'client' and target_type in ('finding', 'report') and target_id = any($2::uuid[]) and deleted_at is null
-order by created_at asc`, a.OrganisationID, targetIDs)
+order by created_at asc, id asc`, a.OrganisationID, targetIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -228,7 +228,7 @@ order by created_at asc`, a.OrganisationID, targetIDs)
 	}
 	if len(findingIDs) > 0 {
 		rows, err = q.Query(ctx, `select id, finding_id, status, owner, note, created_at from remediation_updates
-where organisation_id = $1 and finding_id = any($2::uuid[]) order by created_at asc`, a.OrganisationID, findingIDs)
+where organisation_id = $1 and finding_id = any($2::uuid[]) order by created_at asc, id asc`, a.OrganisationID, findingIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -247,7 +247,7 @@ where organisation_id = $1 and finding_id = any($2::uuid[]) order by created_at 
 		// Never select the snapshots, comparison, notes or assignee: this
 		// payload goes to the client browser.
 		rows, err = q.Query(ctx, `select id, finding_id, status, outcome, scheduled_for, requested_at, completed_at from retest_attempts
-where organisation_id = $1 and finding_id = any($2::uuid[]) order by requested_at desc`, a.OrganisationID, findingIDs)
+where organisation_id = $1 and finding_id = any($2::uuid[]) order by requested_at desc, id desc`, a.OrganisationID, findingIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -270,7 +270,7 @@ where organisation_id = $1 and finding_id = any($2::uuid[]) order by requested_a
 			ids = append(ids, at.ID)
 		}
 		rows, err = q.Query(ctx, `select id, retest_attempt_id, visibility, body, created_at from retest_notes
-where organisation_id = $1 and retest_attempt_id = any($2::uuid[]) and visibility = 'client' order by created_at asc`, a.OrganisationID, ids)
+where organisation_id = $1 and retest_attempt_id = any($2::uuid[]) and visibility = 'client' order by created_at asc, id asc`, a.OrganisationID, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -556,7 +556,7 @@ where id = $1 and organisation_id = $2 and engagement_id = $3 and client_visible
 		err := q.QueryRow(ctx, `insert into retest_attempts (organisation_id, finding_id, requested_by, status, notes, original_finding_version, original_snapshot, remediation_snapshot)
 select $1::uuid, f.id, $3::uuid, 'requested', $4::text, f.version, `+findingSnapshotSQL("f")+`,
        coalesce((select `+remediationSnapshotSQL("ru")+` from remediation_updates ru
-                 where ru.organisation_id = $1 and ru.finding_id = f.id order by ru.created_at desc limit 1), '{}'::jsonb)
+                 where ru.organisation_id = $1 and ru.finding_id = f.id order by ru.created_at desc, ru.id desc limit 1), '{}'::jsonb)
 from findings f where f.id = $2 and f.organisation_id = $1 and f.deleted_at is null
 returning `+attemptColumns(""), a.OrganisationID, findingID, a.UserID, nullableString(strings.TrimSpace(note))).Scan(attempt.dest()...)
 		if db.IsNoRows(err) {

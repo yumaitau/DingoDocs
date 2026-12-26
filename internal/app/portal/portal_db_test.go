@@ -1347,4 +1347,105 @@ values ($1, $2, $3, 'F-ARC-1', 'Archived Jira Finding', 'published', 'high', tru
 		})
 		requireName(t, err, "EngagementReadOnlyError")
 	})
+
+	t.Run("enforces restricted and named-user evidence visibility in retests and blocks grants on soft-deleted clients", func(t *testing.T) {
+		consultantID := newID()
+		f.exec(`insert into users (id, name, email, email_verified) values ($1, 'Retest Consultant', $2, true)`, consultantID, consultantID+"@test.invalid")
+		f.users = append(f.users, consultantID)
+		f.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'consultant')`, ids["orgA"], consultantID)
+		f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`,
+			ids["orgA"], ids["engagementA"], consultantID)
+		consultantActor := authz.Actor{OrganisationID: ids["orgA"], UserID: consultantID, Role: "consultant", TimeZone: "UTC"}
+
+		attemptID := newID()
+		f.exec(`insert into retest_attempts (id, organisation_id, finding_id, requested_by, status, original_finding_version, original_snapshot, remediation_snapshot)
+values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], ids["findingVisible"], ids["clientUser"])
+		t.Cleanup(func() {
+			f.exec(`delete from retest_evidence where retest_attempt_id = $1`, attemptID)
+			f.exec(`delete from retest_attempts where id = $1`, attemptID)
+		})
+
+		restrictedID := newID()
+		namedOnlyID := newID()
+		f.evidenceRow(restrictedID, "secret-restricted-retest.txt", "restricted", "clean")
+		f.evidenceRow(namedOnlyID, "named-only-retest.txt", "internal", "clean")
+		// Named-user restriction belongs to consultantID (not f.tester) so f.tester cannot see or attach it.
+		f.exec(`update evidence set uploaded_by = $2::uuid, restrictions = jsonb_build_object('userIds', jsonb_build_array($3::text)) where id = $1`, namedOnlyID, consultantID, consultantID)
+		f.exec(`insert into retest_evidence (organisation_id, retest_attempt_id, evidence_id) values ($1, $2, $3), ($1, $2, $4)`,
+			ids["orgA"], attemptID, restrictedID, namedOnlyID)
+		t.Cleanup(func() {
+			f.exec(`delete from evidence where id in ($1, $2)`, restrictedID, namedOnlyID)
+		})
+
+		// Consultant lacks evidence:view_restricted: cannot see restrictedID in AvailableEvidence or Attachments,
+		// but CAN see namedOnlyID (they are the uploader and in userIds).
+		var cRetests *EngagementRetests
+		if err := f.in(consultantActor, func(ctx context.Context) (err error) {
+			cRetests, err = f.svc.GetEngagementRetestsForActor(ctx, consultantActor, ids["engagementA"])
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, opt := range cRetests.AvailableEvidence {
+			if opt.ID == restrictedID {
+				t.Fatalf("restricted evidence leaked into consultant AvailableEvidence")
+			}
+		}
+		for _, att := range cRetests.Attachments {
+			if att.EvidenceID == restrictedID {
+				t.Fatalf("restricted evidence leaked into consultant Attachments")
+			}
+		}
+
+		// Engagement manager (f.tester) holds evidence:view_restricted, so they see restrictedID,
+		// but must NOT see or attach namedOnlyID because restrictions->'userIds' excludes them.
+		var mRetests *EngagementRetests
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			mRetests, err = f.svc.GetEngagementRetestsForActor(ctx, f.tester, ids["engagementA"])
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		sawRestricted := false
+		for _, opt := range mRetests.AvailableEvidence {
+			if opt.ID == restrictedID {
+				sawRestricted = true
+			}
+			if opt.ID == namedOnlyID {
+				t.Fatalf("named-user restricted evidence leaked into excluded manager AvailableEvidence")
+			}
+		}
+		if !sawRestricted {
+			t.Fatal("expected manager with evidence:view_restricted to see restricted evidence")
+		}
+		for _, att := range mRetests.Attachments {
+			if att.EvidenceID == namedOnlyID {
+				t.Fatalf("named-user restricted evidence leaked into excluded manager Attachments")
+			}
+		}
+		err := f.in(f.tester, func(ctx context.Context) error {
+			return f.svc.AttachRetestEvidence(ctx, ta, attemptID, namedOnlyID)
+		})
+		requireName(t, err, "PortalNotFoundError")
+
+		// GrantAccess rejects engagements whose client has been soft-deleted.
+		delClient := newID()
+		delEng := newID()
+		delContact := newID()
+		f.exec(`insert into clients (id, organisation_id, name, deleted_at) values ($1, $2, 'Soft Deleted Client', now())`, delClient, ids["orgA"])
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1, $2, $3, 'Orphaned Eng', $4, 'Web')`,
+			delEng, ids["orgA"], delClient, "ORPH-"+delEng[:8])
+		f.exec(`insert into client_contacts (id, organisation_id, client_id, user_id, name, email) values ($1, $2, $3, $4, 'Orphan Contact', $5)`,
+			delContact, ids["orgA"], delClient, ids["clientUser"], delContact+"@test.invalid")
+		t.Cleanup(func() {
+			f.exec(`delete from client_contacts where id = $1`, delContact)
+			f.exec(`delete from engagements where id = $1`, delEng)
+			f.exec(`delete from clients where id = $1`, delClient)
+		})
+		err = f.in(f.tester, func(ctx context.Context) error {
+			_, err := f.svc.GrantAccess(ctx, ta, delEng, delContact, "standard")
+			return err
+		})
+		requireName(t, err, "PortalNotFoundError")
+	})
 }

@@ -176,7 +176,7 @@ func (h *handlers) securityPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// sessions: no RLS (Better Auth table), system path.
 	rows, err := h.d.DB.System().Query(r.Context(), `select id, user_agent, ip_address, created_at, updated_at, expires_at
-from sessions where user_id = $1 and impersonated_by is null order by updated_at desc`, a.UserID)
+from sessions where user_id = $1 and impersonated_by is null order by updated_at desc, id desc`, a.UserID)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -360,23 +360,24 @@ func (h *handlers) approveReport(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// requirePortalFinding mirrors the requirePortalEngagement(write) +
-// getPortalEngagement findings membership check of the Jira/upload actions.
+// requirePortalFinding verifies writable portal access to engagementID and
+// that findingID is a published, client-visible finding belonging to it.
 func (h *handlers) requirePortalFinding(ctx context.Context, a authz.Actor, engagementID, findingID string) error {
 	pa := actorOf(a)
 	if _, err := h.svc.requireWritablePortalEngagement(ctx, pa, engagementID); err != nil {
 		return err
 	}
-	portal, err := h.svc.GetEngagement(ctx, pa, engagementID)
-	if err != nil {
+	var exists bool
+	if err := h.d.DB.Q(ctx).QueryRow(ctx, `select exists(select 1 from findings
+where id = $1 and organisation_id = $2 and engagement_id = $3 and client_visible = true
+  and published_at is not null and status::text = any($4) and deleted_at is null)`,
+		findingID, pa.OrganisationID, engagementID, visibleFindingStatuses).Scan(&exists); err != nil {
 		return err
 	}
-	for _, f := range portal.Findings {
-		if f.ID == findingID {
-			return nil
-		}
+	if !exists {
+		return apperr.Domain("The requested portal resource was not found")
 	}
-	return apperr.Domain("The requested portal resource was not found")
+	return nil
 }
 
 var jiraNotConnectedPattern = regexp.MustCompile(`(?i)not (connected|configured)`)
@@ -564,7 +565,7 @@ func (h *handlers) retestsSection(w http.ResponseWriter, r *http.Request) {
 	}
 	var out *EngagementRetests
 	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
-		out, err = h.svc.GetEngagementRetests(ctx, a.OrganisationID, id)
+		out, err = h.svc.GetEngagementRetestsForActor(ctx, a, id)
 		return err
 	})
 	if err != nil {

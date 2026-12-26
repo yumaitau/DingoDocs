@@ -97,17 +97,34 @@ where ra.id = $1 and ra.organisation_id = $2 and f.deleted_at is null and e.dele
 	return r, err
 }
 
+// requireInternalRetestWithRoles authorises finding:approve against the
+// engagement that owns the attempt and returns the actor's effective roles.
+func (s *Service) requireInternalRetestWithRoles(ctx context.Context, a Actor, attemptID string) (InternalRetest, []authz.Role, error) {
+	r, err := s.loadInternalRetest(ctx, a, attemptID)
+	if err != nil {
+		return r, nil, err
+	}
+	roles, err := s.D.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, r.Finding.EngagementID)
+	if err != nil {
+		return r, nil, err
+	}
+	return r, roles, nil
+}
+
 // requireInternalRetest mirrors requireInternalRetest: authorises
 // finding:approve against the engagement that owns the attempt.
 func (s *Service) requireInternalRetest(ctx context.Context, a Actor, attemptID string) (InternalRetest, error) {
-	r, err := s.loadInternalRetest(ctx, a, attemptID)
-	if err != nil {
-		return r, err
+	r, _, err := s.requireInternalRetestWithRoles(ctx, a, attemptID)
+	return r, err
+}
+
+func hasEvidenceViewRestricted(roles []authz.Role) bool {
+	for _, r := range roles {
+		if authz.HasPermission(r, authz.EvidenceViewRestricted) {
+			return true
+		}
 	}
-	if _, err := s.D.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, r.Finding.EngagementID); err != nil {
-		return r, err
-	}
-	return r, nil
+	return false
 }
 
 type lockedRetest struct {
@@ -249,20 +266,24 @@ values ($1, $2, $3, $4, $5) returning `+retestNoteColumns, a.OrganisationID, att
 
 // AttachRetestEvidence mirrors attachRetestEvidence.
 func (s *Service) AttachRetestEvidence(ctx context.Context, a Actor, attemptID, evidenceID string) error {
-	current, err := s.requireInternalRetest(ctx, a, attemptID)
+	current, roles, err := s.requireInternalRetestWithRoles(ctx, a, attemptID)
 	if err != nil {
 		return err
 	}
+	canRestricted := hasEvidenceViewRestricted(roles)
 	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		if err := s.requireWritableInternalEngagement(ctx, a.OrganisationID, current.Finding.EngagementID); err != nil {
 			return err
 		}
+		var args db.Args
+		evID := args.Add(evidenceID)
+		org := args.Add(a.OrganisationID)
+		eng := args.Add(current.Finding.EngagementID)
+		cond := evidenceAccessCondition("ev", a.UserID, canRestricted, false, &args)
 		var id string
-		err := s.q(ctx).QueryRow(ctx, `select id from evidence
-where id = $1 and organisation_id = $2 and engagement_id = $3
-  and deleted_at is null and quarantined_at is null and malware_scan_status not in ('infected', 'pending')
-limit 1 for share`,
-			evidenceID, a.OrganisationID, current.Finding.EngagementID).Scan(&id)
+		err := s.q(ctx).QueryRow(ctx, `select ev.id from evidence ev
+where ev.id = `+evID+` and ev.organisation_id = `+org+` and ev.engagement_id = `+eng+` and `+cond+`
+limit 1 for share`, args.Values()...).Scan(&id)
 		if db.IsNoRows(err) {
 			return authz.PortalNotFound()
 		}
@@ -385,7 +406,7 @@ func (s *Service) ReviseReportAfterRetest(ctx context.Context, a authz.Actor, at
 	err := s.q(ctx).QueryRow(ctx, `select r.id from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 where r.organisation_id = $1 and r.engagement_id = $2 and r.status = 'published' and e.deleted_at is null
-order by r.updated_at desc limit 1`, pa.OrganisationID, engagementID).Scan(&publishedID)
+order by r.updated_at desc, r.id desc limit 1`, pa.OrganisationID, engagementID).Scan(&publishedID)
 	if err != nil && !db.IsNoRows(err) {
 		return InternalRetest{}, err
 	}
@@ -475,6 +496,20 @@ type EngagementRetests struct {
 
 // GetEngagementRetests mirrors getEngagementRetests.
 func (s *Service) GetEngagementRetests(ctx context.Context, organisationID, engagementID string) (*EngagementRetests, error) {
+	return s.getEngagementRetests(ctx, organisationID, engagementID, "", true)
+}
+
+// GetEngagementRetestsForActor loads engagement retests while enforcing the
+// caller's restricted and named-user evidence visibility.
+func (s *Service) GetEngagementRetestsForActor(ctx context.Context, a authz.Actor, engagementID string) (*EngagementRetests, error) {
+	roles, err := s.D.Checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	return s.getEngagementRetests(ctx, a.OrganisationID, engagementID, a.UserID, hasEvidenceViewRestricted(roles))
+}
+
+func (s *Service) getEngagementRetests(ctx context.Context, organisationID, engagementID, userID string, canViewRestricted bool) (*EngagementRetests, error) {
 	q := s.q(ctx)
 	out := &EngagementRetests{Attempts: []InternalRetest{}, Notes: []RetestNote{}, Attachments: []RetestAttachment{},
 		AvailableEvidence: []EvidenceOption{}, Members: []MemberOption{}}
@@ -483,7 +518,7 @@ from retest_attempts ra
 join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 where ra.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null
-order by ra.requested_at desc`, organisationID, engagementID)
+order by ra.requested_at desc, ra.id desc`, organisationID, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -507,7 +542,7 @@ order by ra.requested_at desc`, organisationID, engagementID)
 	}
 	if len(ids) > 0 {
 		rows, err = q.Query(ctx, `select `+retestNoteColumns+` from retest_notes where organisation_id = $1 and retest_attempt_id = any($2::uuid[])
-order by created_at asc`, organisationID, ids)
+order by created_at asc, id asc`, organisationID, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -523,9 +558,14 @@ order by created_at asc`, organisationID, ids)
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
+		var attArgs db.Args
+		attOrg := attArgs.Add(organisationID)
+		attIDs := attArgs.Add(ids)
+		attCond := evidenceAccessCondition("ev", userID, canViewRestricted, false, &attArgs)
 		rows, err = q.Query(ctx, `select re.retest_attempt_id, ev.id, ev.original_filename, ev.classification::text
 from retest_evidence re join evidence ev on ev.id = re.evidence_id and ev.organisation_id = re.organisation_id
-where re.organisation_id = $1 and re.retest_attempt_id = any($2::uuid[]) and ev.deleted_at is null and ev.quarantined_at is null and ev.malware_scan_status not in ('infected', 'pending')`, organisationID, ids)
+where re.organisation_id = `+attOrg+` and re.retest_attempt_id = any(`+attIDs+`::uuid[]) and `+attCond+`
+order by ev.created_at desc, ev.id desc`, attArgs.Values()...)
 		if err != nil {
 			return nil, err
 		}
@@ -542,8 +582,13 @@ where re.organisation_id = $1 and re.retest_attempt_id = any($2::uuid[]) and ev.
 			return nil, err
 		}
 	}
-	rows, err = q.Query(ctx, `select id, original_filename from evidence where organisation_id = $1 and engagement_id = $2
-and deleted_at is null and quarantined_at is null and malware_scan_status not in ('infected', 'pending') order by created_at desc`, organisationID, engagementID)
+	var evArgs db.Args
+	evOrg := evArgs.Add(organisationID)
+	evEng := evArgs.Add(engagementID)
+	evCond := evidenceAccessCondition("ev", userID, canViewRestricted, false, &evArgs)
+	rows, err = q.Query(ctx, `select ev.id, ev.original_filename from evidence ev
+where ev.organisation_id = `+evOrg+` and ev.engagement_id = `+evEng+` and `+evCond+`
+order by ev.created_at desc, ev.id desc`, evArgs.Values()...)
 	if err != nil {
 		return nil, err
 	}
@@ -560,7 +605,7 @@ and deleted_at is null and quarantined_at is null and malware_scan_status not in
 		return nil, err
 	}
 	rows, err = q.Query(ctx, `select em.user_id, u.name from engagement_members em join users u on u.id = em.user_id
-where em.organisation_id = $1 and em.engagement_id = $2 and em.deleted_at is null order by u.name asc`, organisationID, engagementID)
+where em.organisation_id = $1 and em.engagement_id = $2 and em.deleted_at is null order by u.name asc, em.user_id asc`, organisationID, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -626,7 +671,9 @@ type Administration struct {
 func (s *Service) GetAdministration(ctx context.Context, organisationID, engagementID string) (*Administration, error) {
 	q := s.q(ctx)
 	out := &Administration{Contacts: []AdminContact{}, Grants: []AdminGrant{}, Findings: []AdminFinding{}, Reports: []AdminReport{}}
-	err := q.QueryRow(ctx, `select client_id from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
+	err := q.QueryRow(ctx, `select e.client_id from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`,
 		engagementID, organisationID).Scan(&out.ClientID)
 	if db.IsNoRows(err) {
 		return nil, authz.PortalNotFound()
@@ -635,7 +682,7 @@ func (s *Service) GetAdministration(ctx context.Context, organisationID, engagem
 		return nil, err
 	}
 	rows, err := q.Query(ctx, `select id, name, email, role from client_contacts
-where organisation_id = $1 and client_id = $2 and user_id is not null and deleted_at is null order by name asc`, organisationID, out.ClientID)
+where organisation_id = $1 and client_id = $2 and user_id is not null and deleted_at is null order by name asc, id asc`, organisationID, out.ClientID)
 	if err != nil {
 		return nil, err
 	}
@@ -654,7 +701,7 @@ where organisation_id = $1 and client_id = $2 and user_id is not null and delete
 	rows, err = q.Query(ctx, `select ec.id, ec.contact_id, ec.access_level, cc.name, cc.email
 from engagement_contacts ec join client_contacts cc on cc.id = ec.contact_id and cc.organisation_id = ec.organisation_id
 where ec.organisation_id = $1 and ec.engagement_id = $2 and cc.client_id = $3 and cc.deleted_at is null
-order by cc.name asc`, organisationID, engagementID, out.ClientID)
+order by cc.name asc, ec.id asc`, organisationID, engagementID, out.ClientID)
 	if err != nil {
 		return nil, err
 	}
@@ -671,7 +718,7 @@ order by cc.name asc`, organisationID, engagementID, out.ClientID)
 		return nil, err
 	}
 	rows, err = q.Query(ctx, `select id, identifier, title, status::text, published_at, client_visible from findings
-where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by identifier asc`, organisationID, engagementID)
+where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by identifier asc, id asc`, organisationID, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -689,7 +736,7 @@ where organisation_id = $1 and engagement_id = $2 and deleted_at is null order b
 	}
 	rows, err = q.Query(ctx, `select r.id, r.title, r.status::text, rv.id, rv.version, rv.status::text, rv.client_visible
 from reports r join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version
-where r.organisation_id = $1 and r.engagement_id = $2 order by r.title asc`, organisationID, engagementID)
+where r.organisation_id = $1 and r.engagement_id = $2 order by r.title asc, rv.id asc`, organisationID, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -731,14 +778,29 @@ func scanGrant(row interface{ Scan(...any) error }) (Grant, error) {
 func (s *Service) GrantAccess(ctx context.Context, a Actor, engagementID, contactID, accessLevel string) (Grant, error) {
 	var g Grant
 	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
-		admin, err := s.GetAdministration(ctx, a.OrganisationID, engagementID)
+		q := s.q(ctx)
+		var clientID string
+		err := q.QueryRow(ctx, `select e.client_id from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null
+limit 1 for share of e, c`, engagementID, a.OrganisationID).Scan(&clientID)
+		if db.IsNoRows(err) {
+			return authz.PortalNotFound()
+		}
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(admin.Contacts, func(c AdminContact) bool { return c.ID == contactID }) {
+		var verifiedContact string
+		err = q.QueryRow(ctx, `select id from client_contacts
+where id = $1 and organisation_id = $2 and client_id = $3 and user_id is not null and deleted_at is null
+limit 1 for share`, contactID, a.OrganisationID, clientID).Scan(&verifiedContact)
+		if db.IsNoRows(err) {
 			return authz.PortalNotFound()
 		}
-		g, err = scanGrant(s.q(ctx).QueryRow(ctx, `insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level)
+		if err != nil {
+			return err
+		}
+		g, err = scanGrant(q.QueryRow(ctx, `insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level)
 values ($1, $2, $3, $4) on conflict (engagement_id, contact_id) do update set access_level = $4
 where engagement_contacts.organisation_id = excluded.organisation_id returning `+grantColumns,
 			a.OrganisationID, engagementID, contactID, accessLevel))
