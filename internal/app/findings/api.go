@@ -855,11 +855,16 @@ func writeEvidenceNotFound(w http.ResponseWriter) {
 }
 
 func isSafeRedirectURL(raw string) bool {
-	if raw == "" || strings.ContainsAny(raw, "\r\n") {
+	if raw == "" {
 		return false
 	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || u.User != nil {
 		return false
 	}
 	return strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")

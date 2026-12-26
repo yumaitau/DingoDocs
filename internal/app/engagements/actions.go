@@ -971,7 +971,7 @@ func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 			var engStatus string
 			var archivedAt *time.Time
 			err := q.QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
 			if db.IsNoRows(err) {
 				return errPlain("Task not found")
 			}
@@ -987,9 +987,15 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, *engagem
 				return err
 			}
 		}
-		_, err = q.Exec(ctx, `update tasks set status = $1, updated_at = $2 where id = $3 and organisation_id = $4`,
-			*status, time.Now(), *taskID, actor.OrganisationID)
-		return err
+		if _, err := q.Exec(ctx, `update tasks set status = $1, updated_at = $2 where id = $3 and organisation_id = $4`,
+			*status, time.Now(), *taskID, actor.OrganisationID); err != nil {
+			return err
+		}
+		if engagementID != nil && *engagementID != "" {
+			_, err = h.s.refreshHealth(ctx, actor.OrganisationID, *engagementID)
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		h.fail(w, r, err)
@@ -1023,8 +1029,20 @@ func (h *handlers) setEngagementRecurrence(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	err = h.tenant(r, actor, func(ctx context.Context) error {
-		_, err := h.d.DB.Q(ctx).Exec(ctx, `update engagements set recurrence = $1, updated_at = $2
-where id = $3 and organisation_id = $4 and deleted_at is null and archived_at is null and status not in ('archived', 'cancelled')`, emptyToNil(recurrence), time.Now(), *engagementID, actor.OrganisationID)
+		q := h.d.DB.Q(ctx)
+		var engStatus string
+		var archivedAt *time.Time
+		if err := q.QueryRow(ctx, `select status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt); db.IsNoRows(err) {
+			return errPlain("Engagement not found")
+		} else if err != nil {
+			return err
+		}
+		if !IsEngagementWritable(engStatus, archivedAt) {
+			return apperr.EngagementReadOnly()
+		}
+		_, err := q.Exec(ctx, `update engagements set recurrence = $1, updated_at = $2
+where id = $3 and organisation_id = $4 and deleted_at is null`, emptyToNil(recurrence), time.Now(), *engagementID, actor.OrganisationID)
 		return err
 	})
 	if err != nil {
@@ -1172,7 +1190,7 @@ func (h *handlers) createProgram(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) requireClient(ctx context.Context, actor authz.Actor, clientID string) error {
 	var found string
-	err := h.d.DB.Q(ctx).QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
+	err := h.d.DB.Q(ctx).QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
 		clientID, actor.OrganisationID).Scan(&found)
 	if db.IsNoRows(err) {
 		return errPlain("Client not found")
@@ -1204,9 +1222,20 @@ func (h *handlers) assignEngagementProgram(w http.ResponseWriter, r *http.Reques
 	}
 	err = h.tenant(r, actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
+		var engStatus string
+		var archivedAt *time.Time
+		if err := q.QueryRow(ctx, `select status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt); db.IsNoRows(err) {
+			return errPlain("Engagement not found")
+		} else if err != nil {
+			return err
+		}
+		if !IsEngagementWritable(engStatus, archivedAt) {
+			return apperr.EngagementReadOnly()
+		}
 		if *programID != "" {
 			var found string
-			err := q.QueryRow(ctx, `select id from programs where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
+			err := q.QueryRow(ctx, `select id from programs where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
 				*programID, actor.OrganisationID).Scan(&found)
 			if db.IsNoRows(err) {
 				return errPlain("Program not found")
@@ -1216,7 +1245,7 @@ func (h *handlers) assignEngagementProgram(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		_, err := q.Exec(ctx, `update engagements set program_id = $1, updated_at = $2
-where id = $3 and organisation_id = $4 and deleted_at is null and archived_at is null and status not in ('archived', 'cancelled')`, emptyToNil(programID), time.Now(), *engagementID, actor.OrganisationID)
+where id = $3 and organisation_id = $4 and deleted_at is null`, emptyToNil(programID), time.Now(), *engagementID, actor.OrganisationID)
 		return err
 	})
 	if err != nil {
@@ -1354,6 +1383,10 @@ func (h *handlers) upsertSLAPolicy(w http.ResponseWriter, r *http.Request) {
 				if err := h.requireClient(ctx, actor, *cid); err != nil {
 					return err
 				}
+			}
+			lockKey := "sla_policy:" + actor.OrganisationID + ":" + deref(cid) + ":" + *severity
+			if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+				return err
 			}
 			var existing string
 			var err error

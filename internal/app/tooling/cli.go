@@ -612,15 +612,17 @@ func exportFindings(ctx context.Context, c *cliEnv, args cliArgs) error {
 			return err
 		}
 		defer closeSQL(conn)
-		rows, err := conn.Query(ctx, `select id::text, engagement_id::text, identifier, title, severity::text, status::text,
-       likelihood, impact, cvss_vector, cvss_score::text,
-       executive_summary, technical_detail, reproduction_steps,
-       proof_of_concept, business_impact, technical_impact,
-       remediation, verification_guidance, cwe, owasp, cve
-from findings
-where engagement_id = $1
-  and deleted_at is null
-order by created_at asc`, engagementID)
+		rows, err := conn.Query(ctx, `select f.id::text, f.engagement_id::text, f.identifier, f.title, f.severity::text, f.status::text,
+       f.likelihood, f.impact, f.cvss_vector, f.cvss_score::text,
+       f.executive_summary, f.technical_detail, f.reproduction_steps,
+       f.proof_of_concept, f.business_impact, f.technical_impact,
+       f.remediation, f.verification_guidance, f.cwe, f.owasp, f.cve
+from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where f.engagement_id = $1
+  and f.deleted_at is null
+  and e.deleted_at is null
+order by f.created_at asc`, engagementID)
 		if err != nil {
 			return err
 		}
@@ -757,11 +759,13 @@ func exportTemplates(ctx context.Context, c *cliEnv, args cliArgs) error {
 		defer closeSQL(conn)
 		// Same query as the Node script: every organisation's current
 		// templates (owner connection, no tenant scope).
-		rows, err := conn.Query(ctx, `select id::text, stable_key, version::text, title, summary, severity::text,
-       technical_description, remediation, review_status
-from finding_templates
-where superseded_at is null
-order by stable_key asc, version asc`)
+		rows, err := conn.Query(ctx, `select ft.id::text, ft.stable_key, ft.version::text, ft.title, ft.summary, ft.severity::text,
+       ft.technical_description, ft.remediation, ft.review_status
+from finding_templates ft
+join organisations o on o.id = ft.organisation_id
+where ft.superseded_at is null
+  and o.deleted_at is null
+order by ft.stable_key asc, ft.version asc`)
 		if err != nil {
 			return err
 		}

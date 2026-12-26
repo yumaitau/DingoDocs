@@ -682,3 +682,47 @@ func TestParseAnnotationRejectsOversizedDrawingPayload(t *testing.T) {
 		t.Fatalf("valid drawing failed: op=%+v err=%v", op, err)
 	}
 }
+
+func TestIsSafeRedirectURL(t *testing.T) {
+	for _, good := range []string{
+		"https://s3.ap-southeast-2.amazonaws.com/bucket/key?X-Amz-Signature=abc",
+		"http://minio.internal:9000/bucket/key",
+	} {
+		if !isSafeRedirectURL(good) {
+			t.Fatalf("expected safe redirect URL %q", good)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		"javascript:alert(1)",
+		"https://",
+		"https://user:pass@storage.example/key",
+		"https://storage.example/key\r\nX-Injected: 1",
+		"https://storage.example/key\x00",
+		"https://storage.example/key\x7f",
+	} {
+		if isSafeRedirectURL(bad) {
+			t.Fatalf("accepted unsafe redirect URL %q", bad)
+		}
+	}
+}
+
+func TestRequestFindingAssistValidatesActionAndUUIDs(t *testing.T) {
+	cfg, _ := config.FromEnv(func(k string) string {
+		if k == "AI_ENABLED" {
+			return "true"
+		}
+		return ""
+	})
+	assist := &Assist{svc: &Service{d: &app.Deps{Config: cfg}}}
+	actor := authz.Actor{OrganisationID: "00000000-0000-4000-8000-000000000001", UserID: "00000000-0000-4000-8000-000000000002"}
+	if _, err := assist.RequestFindingAssist(context.Background(), actor, "00000000-0000-4000-8000-000000000003", "bogus", "", AIConfirmation); err == nil || !strings.Contains(err.Error(), "Unsupported AI assist action") {
+		t.Fatalf("expected unsupported action error, got %v", err)
+	}
+	if _, err := assist.RequestFindingAssist(context.Background(), actor, "not-a-uuid", "remediation", "", AIConfirmation); err == nil || !strings.Contains(err.Error(), "Finding is unavailable") {
+		t.Fatalf("expected invalid finding UUID error, got %v", err)
+	}
+	if _, err := assist.RequestFindingAssist(context.Background(), actor, "00000000-0000-4000-8000-000000000003", "vision_caption", "not-a-uuid", AIConfirmation); err == nil || !strings.Contains(err.Error(), "Selected evidence image is unavailable") {
+		t.Fatalf("expected invalid evidence UUID error, got %v", err)
+	}
+}

@@ -2,6 +2,7 @@ package engagements
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"dingodocs/internal/httpx"
@@ -188,6 +189,57 @@ values ($1, $2, $3, 'Recurring assessment', $4, 'Web application', '2026-01-01',
 where organisation_id = $1 and id <> $2 and name = 'Recurring assessment'`, org, engagement)
 		if got != "2026-02-01/2026-02-10/proposed" {
 			t.Fatal(got)
+		}
+	})
+
+	t.Run("refreshes health on task completion, rejects read-only recurrence/program edits, and serialises concurrent SLA upserts", func(t *testing.T) {
+		owner := e.user("Planning Owner")
+		e.member(org, owner, "organisation_owner")
+		ownerCookie := e.sessionCookie(owner, org)
+
+		// Completing the sole engagement task refreshes progress to 100%.
+		if r := update(member, "done"); r.Status != 200 {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+		if p := e.scalar(`select progress from engagements where id = $1`, engagement); p != int32(100) {
+			t.Fatalf("engagement progress after task done = %v, want 100", p)
+		}
+
+		// Archived engagement rejects recurrence and program assignment edits instead of silently succeeding.
+		archived := e.engagement(org, client, "archived", "archived")
+		programID := httpx.NewUUID()
+		e.exec(`insert into programs (id, organisation_id, client_id, name, year) values ($1, $2, $3, 'Annual', 2026)`, programID, org, client)
+		if r := e.do("POST", "/api/app/engagements/set-engagement-recurrence", map[string]any{"engagementId": archived, "recurrence": "monthly"}, ownerCookie, ""); r.Status != 409 {
+			t.Fatalf("archived set-engagement-recurrence status = %d, want 409 (%s)", r.Status, string(r.Raw))
+		}
+		if r := e.do("POST", "/api/app/engagements/assign-engagement-program", map[string]any{"engagementId": archived, "programId": programID}, ownerCookie, ""); r.Status != 409 {
+			t.Fatalf("archived assign-engagement-program status = %d, want 409 (%s)", r.Status, string(r.Raw))
+		}
+
+		// Concurrent first-time SLA policy upserts for the same (org, client, severity) must create one row.
+		const workers = 4
+		statuses := make([]int, workers)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				r := e.do("POST", "/api/app/engagements/upsert-sla-policy",
+					map[string]any{"severity": "critical", "days": "7", "clientId": client}, ownerCookie, "")
+				statuses[idx] = r.Status
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		for i, st := range statuses {
+			if st != 200 {
+				t.Fatalf("concurrent upsert-sla-policy %d status = %d", i, st)
+			}
+		}
+		if n := e.scalar(`select count(*)::int from sla_policies where organisation_id = $1 and client_id = $2 and severity = 'critical'`, org, client); n != int32(1) {
+			t.Fatalf("sla_policies row count = %v, want 1", n)
 		}
 	})
 }

@@ -360,8 +360,17 @@ func (x *Assist) RequestFindingAssist(ctx context.Context, a authz.Actor, findin
 	if x.getenv("AI_ENABLED") != "true" {
 		return AssistResult{}, apperr.Domain("AI features are disabled at the deployment level")
 	}
+	if !slices.Contains(FindingAssistActions, action) {
+		return AssistResult{}, apperr.Domain("Unsupported AI assist action")
+	}
 	if confirmation != AIConfirmation {
 		return AssistResult{}, apperr.Domain("Explicit AI data-transfer confirmation is required")
+	}
+	if !db.IsUUID(findingID) {
+		return AssistResult{}, apperr.Domain("Finding is unavailable")
+	}
+	if action == "vision_caption" && evidenceID != "" && !db.IsUUID(evidenceID) {
+		return AssistResult{}, apperr.Domain("Selected evidence image is unavailable")
 	}
 	org := a.OrganisationID
 	var (

@@ -755,6 +755,7 @@ func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) [
 		defer client.CloseIdleConnections()
 	}
 	var issues []QaLintIssue
+	urlChecked := false
 	for _, f := range rows {
 		var parts []string
 		for _, p := range []*string{f.ExecutiveSummary, f.TechnicalDetail, f.Remediation} {
@@ -766,8 +767,11 @@ func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) [
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
-		if _, err := outbound.AssertPublicHTTPURL(ctx, endpoint, opts); err != nil {
-			return issues
+		if !urlChecked {
+			if _, err := outbound.AssertPublicHTTPURL(ctx, endpoint, opts); err != nil {
+				return issues
+			}
+			urlChecked = true
 		}
 		body := url.Values{"language": {"en-US"}, "text": {utf16Slice(text, 20_000)}}.Encode()
 		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -782,6 +786,12 @@ func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) [
 			cancel()
 			return issues
 		}
+		if resp.StatusCode < 200 || resp.StatusCode > 299 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			cancel()
+			continue
+		}
 		var data struct {
 			Matches []struct {
 				Message string `json:"message"`
@@ -790,9 +800,6 @@ func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) [
 		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&data)
 		resp.Body.Close()
 		cancel()
-		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			continue
-		}
 		if decodeErr != nil {
 			return issues
 		}
