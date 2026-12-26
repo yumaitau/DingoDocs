@@ -1163,14 +1163,17 @@ func (e *Engine) magicLinkVerify(c *rc) (any, error) {
 		user, isNew = u, true
 	}
 	if !user.EmailVerified {
-		// revokeUnprovenAccountAccess: drop unproven credentials/sessions.
-		if _, err := e.q(c.ctx).Exec(c.ctx, `delete from accounts where user_id = $1`, user.ID); err != nil {
-			return nil, err
-		}
-		if err := e.deleteUserSessions(c.ctx, c.r, user.ID); err != nil {
-			return nil, err
-		}
-		if _, err := e.q(c.ctx).Exec(c.ctx, `update users set email_verified = true, updated_at = $2 where id = $1`, user.ID, e.now()); err != nil {
+		// revokeUnprovenAccountAccess: drop unproven credentials/sessions atomically.
+		if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+			if _, err := e.q(ctx).Exec(ctx, `delete from accounts where user_id = $1`, user.ID); err != nil {
+				return err
+			}
+			if err := e.deleteUserSessions(ctx, c.r, user.ID); err != nil {
+				return err
+			}
+			_, err := e.q(ctx).Exec(ctx, `update users set email_verified = true, updated_at = $2 where id = $1`, user.ID, e.now())
+			return err
+		}); err != nil {
 			return nil, err
 		}
 		user.EmailVerified = true

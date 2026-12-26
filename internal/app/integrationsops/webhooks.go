@@ -72,16 +72,17 @@ func (s *Service) CreateWebhook(ctx context.Context, a authz.Actor, in WebhookIn
 	if err != nil {
 		return CreatedWebhook{}, err
 	}
+	events := uniqueStrings(in.Events)
 	out := CreatedWebhook{Secret: secret}
 	err = s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
 		if err := q.QueryRow(ctx, `insert into webhooks (organisation_id, name, url, events, secret_encrypted, created_by)
 values ($1, $2, $3, $4, $5, $6) returning id::text`,
-			a.OrganisationID, trimSpace(in.Name), target, uniqueStrings(in.Events), encrypted, a.UserID).Scan(&out.ID); err != nil {
+			a.OrganisationID, trimSpace(in.Name), target, events, encrypted, a.UserID).Scan(&out.ID); err != nil {
 			return err
 		}
 		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "webhook.created", "webhook", out.ID,
-			map[string]any{"events": in.Events})
+			map[string]any{"events": events})
 	})
 	return out, err
 }
@@ -104,13 +105,14 @@ func (s *Service) RotateWebhookSecret(ctx context.Context, a authz.Actor, webhoo
 	if err != nil {
 		return CreatedWebhook{}, err
 	}
+	now := s.now()
 	if _, err := q.Exec(ctx, `update webhooks set
   previous_secret_encrypted = $2,
   previous_secret_expires_at = $3,
   secret_encrypted = $4,
   secret_version = secret_version + 1,
   rotated_at = $5
-where id = $1 and organisation_id = $6`, webhookID, current, s.now().Add(24*time.Hour), encrypted, s.now(), a.OrganisationID); err != nil {
+where id = $1 and organisation_id = $6`, webhookID, current, now.Add(24*time.Hour), encrypted, now, a.OrganisationID); err != nil {
 		return CreatedWebhook{}, err
 	}
 	if err := s.auditRaw(ctx, a.OrganisationID, a.UserID, "webhook.secret_rotated", "webhook", webhookID, nil); err != nil {

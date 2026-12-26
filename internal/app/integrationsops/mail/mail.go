@@ -66,24 +66,32 @@ func SMTPTransportOptions(getenv func(string) string) (SMTPOptions, error) {
 	return o, nil
 }
 
-// SendSMTP delivers one plain-text message.
-func SendSMTP(ctx context.Context, o SMTPOptions, m Message) error {
+func validateMessage(m Message) (*mail.Address, *mail.Address, error) {
 	if strings.ContainsAny(m.From, "\r\n") {
-		return errors.New("sender address contains a line break")
+		return nil, nil, errors.New("sender address contains a line break")
 	}
 	if strings.ContainsAny(m.To, "\r\n") {
-		return errors.New("recipient address contains a line break")
+		return nil, nil, errors.New("recipient address contains a line break")
 	}
 	sender, err := mail.ParseAddress(m.From)
 	if err != nil {
-		return fmt.Errorf("sender address is invalid: %w", err)
+		return nil, nil, fmt.Errorf("sender address is invalid: %w", err)
 	}
 	recipient, err := mail.ParseAddress(m.To)
 	if err != nil {
-		return fmt.Errorf("recipient address is invalid: %w", err)
+		return nil, nil, fmt.Errorf("recipient address is invalid: %w", err)
 	}
 	if strings.ContainsAny(m.Subject, "\r\n") {
-		return errors.New("subject contains a line break")
+		return nil, nil, errors.New("subject contains a line break")
+	}
+	return sender, recipient, nil
+}
+
+// SendSMTP delivers one plain-text message.
+func SendSMTP(ctx context.Context, o SMTPOptions, m Message) error {
+	sender, recipient, err := validateMessage(m)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -204,6 +212,9 @@ func (s *Sender) From() string {
 
 // SendAuthentication mirrors sendAuthenticationEmail.
 func (s *Sender) SendAuthentication(ctx context.Context, to, url string, purpose email.Purpose) error {
+	if strings.ContainsAny(to, "\r\n") {
+		return errors.New("recipient address contains a line break")
+	}
 	if strings.ContainsAny(url, "\r\n") {
 		return errors.New("authentication link contains a line break")
 	}
@@ -261,6 +272,12 @@ func (s *Sender) SendAuthentication(ctx context.Context, to, url string, purpose
 }
 
 func (s *Sender) sendWithSES(ctx context.Context, m Message) error {
+	sender, recipient, err := validateMessage(m)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	region := s.env("SES_REGION")
 	if region == "" {
 		region = s.env("AWS_REGION")
@@ -274,8 +291,8 @@ func (s *Sender) sendWithSES(ctx context.Context, m Message) error {
 		return err
 	}
 	_, err = sesv2.NewFromConfig(cfg).SendEmail(ctx, &sesv2.SendEmailInput{
-		FromEmailAddress: aws.String(m.From),
-		Destination:      &sestypes.Destination{ToAddresses: []string{m.To}},
+		FromEmailAddress: aws.String(sender.String()),
+		Destination:      &sestypes.Destination{ToAddresses: []string{recipient.Address}},
 		Content: &sestypes.EmailContent{Simple: &sestypes.Message{
 			Subject: &sestypes.Content{Data: aws.String(m.Subject), Charset: aws.String("UTF-8")},
 			Body:    &sestypes.Body{Text: &sestypes.Content{Data: aws.String(m.Text), Charset: aws.String("UTF-8")}},

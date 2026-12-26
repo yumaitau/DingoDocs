@@ -615,6 +615,22 @@ func (h *handler) exchange(ctx context.Context, p OAuthProvider, code, verifier,
 	return tokens, info, accountID, ""
 }
 
+func linkSessionValid(res *session.Result, userID string, now time.Time) bool {
+	if res == nil || res.Session.UserID != userID {
+		return false
+	}
+	if !res.Session.ExpiresAt.After(now) {
+		return false
+	}
+	if !res.Session.AbsoluteExpiresAt.IsZero() && !res.Session.AbsoluteExpiresAt.After(now) {
+		return false
+	}
+	if res.User.Banned && (res.User.BanExpires == nil || !res.User.BanExpires.Before(now)) {
+		return false
+	}
+	return true
+}
+
 // linkOAuthAccount mirrors linkOAuthAccount; returns an error code.
 func (h *handler) linkOAuthAccount(ctx context.Context, link *linkData, user OAuthUser, providerID, accountID string, tokens *OAuthTokens) (string, string) {
 	if link.EncryptedSessionToken != "" {
@@ -623,7 +639,7 @@ func (h *handler) linkOAuthAccount(ctx context.Context, link *linkData, user OAu
 			return "unable_to_link_account", ""
 		}
 		res, err := h.sessions.FindByToken(ctx, token)
-		if err != nil || res == nil || res.Session.UserID != link.UserID || !res.Session.ExpiresAt.After(h.now()) {
+		if err != nil || !linkSessionValid(res, link.UserID, h.now()) {
 			return "unable_to_link_account", ""
 		}
 	}

@@ -506,3 +506,12 @@ func TestHIBPClientRefusesRedirectsAndNon200Statuses(t *testing.T) {
 		}
 	}
 }
+
+func TestEscapeLikePattern(t *testing.T) {
+	if got := escapeLikePattern(`alice_100%\admin`); got != `alice\_100\%\\admin` {
+		t.Fatalf("escapeLikePattern = %q", got)
+	}
+	if got := escapeLikePattern("plain@example.test"); got != "plain@example.test" {
+		t.Fatalf("escapeLikePattern = %q", got)
+	}
+}

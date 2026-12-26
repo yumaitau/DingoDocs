@@ -868,3 +868,50 @@ func TestProxyFinalLocationRejectsUntrustedCallback(t *testing.T) {
 		t.Fatalf("untrusted callback = %q, want https://app.example.com", got)
 	}
 }
+
+func TestLinkSessionValidChecksExpiryAbsoluteExpiryAndBan(t *testing.T) {
+	now := time.Date(2026, 12, 27, 3, 0, 0, 0, time.UTC)
+	future := now.Add(time.Hour)
+	past := now.Add(-time.Minute)
+
+	valid := &session.Result{
+		Session: session.Session{UserID: "user-1", ExpiresAt: future, AbsoluteExpiresAt: future},
+		User:    session.User{ID: "user-1"},
+	}
+	if !linkSessionValid(valid, "user-1", now) {
+		t.Fatal("expected valid session to pass")
+	}
+	if linkSessionValid(nil, "user-1", now) {
+		t.Fatal("nil session must fail")
+	}
+	if linkSessionValid(valid, "user-2", now) {
+		t.Fatal("wrong user must fail")
+	}
+	expired := *valid
+	expired.Session.ExpiresAt = past
+	if linkSessionValid(&expired, "user-1", now) {
+		t.Fatal("expired session must fail")
+	}
+	absExpired := *valid
+	absExpired.Session.AbsoluteExpiresAt = past
+	if linkSessionValid(&absExpired, "user-1", now) {
+		t.Fatal("absolute-expired session must fail")
+	}
+	permBanned := *valid
+	permBanned.User.Banned = true
+	if linkSessionValid(&permBanned, "user-1", now) {
+		t.Fatal("permanently banned user must fail")
+	}
+	tempBanned := *valid
+	tempBanned.User.Banned = true
+	tempBanned.User.BanExpires = &future
+	if linkSessionValid(&tempBanned, "user-1", now) {
+		t.Fatal("actively banned user must fail")
+	}
+	expiredBan := *valid
+	expiredBan.User.Banned = true
+	expiredBan.User.BanExpires = &past
+	if !linkSessionValid(&expiredBan, "user-1", now) {
+		t.Fatal("user with expired ban should pass")
+	}
+}

@@ -342,13 +342,16 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 	sets, args := userAssignments(data, []any{id})
 	args = append(args, e.now())
 	sets = append(sets, "updated_at = $"+strconv.Itoa(len(args)))
-	if _, err := e.q(c.ctx).Exec(c.ctx, `update users set `+strings.Join(sets, ", ")+` where id = $1`, args...); err != nil {
-		return nil, err
-	}
-	if data["banned"] == true {
-		if err := e.deleteUserSessions(c.ctx, c.r, id); err != nil {
-			return nil, err
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		if _, err := e.q(ctx).Exec(ctx, `update users set `+strings.Join(sets, ", ")+` where id = $1`, args...); err != nil {
+			return err
 		}
+		if data["banned"] == true {
+			return e.deleteUserSessions(ctx, c.r, id)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	u, err := e.findUserByID(c.ctx, id)
 	if err != nil {
@@ -426,13 +429,14 @@ func (e *Engine) adminListUsers(c *rc) (any, error) {
 		if col == "" || (c.query.Get("searchField") != "name") {
 			col = "email"
 		}
+		escaped := escapeLikePattern(v)
 		switch c.query.Get("searchOperator") {
 		case "starts_with":
-			where = append(where, col+" like "+args.Add(v+"%"))
+			where = append(where, col+` like `+args.Add(escaped+"%")+` escape '\'`)
 		case "ends_with":
-			where = append(where, col+" like "+args.Add("%"+v))
+			where = append(where, col+` like `+args.Add("%"+escaped)+` escape '\'`)
 		default:
-			where = append(where, col+" like "+args.Add("%"+v+"%"))
+			where = append(where, col+` like `+args.Add("%"+escaped+"%")+` escape '\'`)
 		}
 	}
 	if c.query.Has("filterValue") {
@@ -561,10 +565,12 @@ func (e *Engine) adminBanUser(c *rc) (any, error) {
 			expires = &t
 		}
 	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `update users set banned = true, ban_reason = $2, ban_expires = $3, updated_at = $4 where id = $1`, id, reason, expires, e.now()); err != nil {
-		return nil, err
-	}
-	if err := e.deleteUserSessions(c.ctx, c.r, id); err != nil {
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		if _, err := e.q(ctx).Exec(ctx, `update users set banned = true, ban_reason = $2, ban_expires = $3, updated_at = $4 where id = $1`, id, reason, expires, e.now()); err != nil {
+			return err
+		}
+		return e.deleteUserSessions(ctx, c.r, id)
+	}); err != nil {
 		return nil, err
 	}
 	u, err := e.findUserByID(c.ctx, id)
@@ -736,10 +742,13 @@ func (e *Engine) adminRemoveUser(c *rc) (any, error) {
 	if _, err := e.adminTarget(c, id); err != nil {
 		return nil, err
 	}
-	if err := e.deleteUserSessions(c.ctx, c.r, id); err != nil {
-		return nil, err
-	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `delete from users where id = $1`, id); err != nil {
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		if err := e.deleteUserSessions(ctx, c.r, id); err != nil {
+			return err
+		}
+		_, err := e.q(ctx).Exec(ctx, `delete from users where id = $1`, id)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return successResponse{true}, nil
@@ -768,15 +777,16 @@ func (e *Engine) adminSetUserPassword(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	accountID, _, err := e.credentialAccount(c.ctx, user.ID)
-	if err != nil {
-		return nil, err
-	}
-	if accountID != "" {
-		err = e.updatePassword(c.ctx, user.ID, hash)
-	} else {
-		err = e.linkCredential(c.ctx, user.ID, hash)
-	}
+	err = e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		accountID, _, err := e.credentialAccount(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		if accountID != "" {
+			return e.updatePassword(ctx, user.ID, hash)
+		}
+		return e.linkCredential(ctx, user.ID, hash)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -833,6 +843,12 @@ func clampAdminListLimit(raw string) int {
 		return maxAdminListLimit
 	}
 	return limit
+}
+
+var likePatternEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func escapeLikePattern(v string) string {
+	return likePatternEscaper.Replace(v)
 }
 
 const maxBanDurationSeconds = 36500 * 86400 // ~100 years; prevents time.Duration int64 overflow

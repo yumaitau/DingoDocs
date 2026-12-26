@@ -133,4 +133,14 @@ func TestSendAuthenticationFallbackSubjectAndRejectsLineBreakURL(t *testing.T) {
 	if err := s.SendAuthentication(context.Background(), "person@example.net", "https://app.example/verify\r\nEvil", email.PurposeSignIn); err == nil || !strings.Contains(err.Error(), "line break") {
 		t.Fatalf("expected line-break URL rejection, got %v", err)
 	}
+	if err := s.SendAuthentication(context.Background(), "person@example.net\r\nBcc: evil@example.net", "https://app.example/verify", email.PurposeSignIn); err == nil || !strings.Contains(err.Error(), "line break") {
+		t.Fatalf("expected line-break recipient rejection, got %v", err)
+	}
+	// SES transport must enforce the same header-injection and address validation as SMTP before dialing AWS.
+	if err := s.sendWithSES(context.Background(), Message{From: "a@b.c", To: "u@e.test", Subject: "Hi\r\nBcc: x@y.z", Text: "Body"}); err == nil || !strings.Contains(err.Error(), "line break") {
+		t.Fatalf("expected SES header-injection rejection, got %v", err)
+	}
+	if err := s.sendWithSES(context.Background(), Message{From: "not-an-address", To: "u@e.test", Subject: "Hi", Text: "Body"}); err == nil || !strings.Contains(err.Error(), "sender address") {
+		t.Fatalf("expected SES invalid sender rejection, got %v", err)
+	}
 }
