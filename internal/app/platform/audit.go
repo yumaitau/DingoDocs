@@ -129,7 +129,7 @@ from audit_events where `+db.And(conditions...)+` order by created_at desc, id d
 	return out, rows.Err()
 }
 
-var csvFormulaPrefix = regexp.MustCompile(`^[=+\-@\t\r]`)
+var csvFormulaPrefix = regexp.MustCompile(`^([=+\-@\t\r\n]|[ \t\r\n]+[=+\-@])`)
 var csvNeedsQuotes = regexp.MustCompile(`[",\r\n]`)
 
 // CSVCell mirrors csvCell (formula-injection guard + RFC 4180 quoting).

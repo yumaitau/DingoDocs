@@ -257,6 +257,28 @@ func TestFilterClientReportModel(t *testing.T) {
 	if !reflect.DeepEqual(res.Recommendations, []Recommendation{{"PUB-001", "Published issue", "high", "Patch the published issue."}}) {
 		t.Fatal(res.Recommendations)
 	}
+
+	// Withheld finding identifiers and titles must also be redacted from
+	// section titles and the generated Table of Contents.
+	withTitled := clientModel()
+	withTitled.Sections = append(withTitled.Sections,
+		ModelSection{Definition: sec("toc", "table_of_contents", "Contents")},
+		ModelSection{
+			Definition: sec("notes", "prose", "Deep dive on DRAFT-001: Unpublished issue"),
+			Content:    ptr("Summary referencing DRAFT-001 and PUB-001."),
+		},
+	)
+	filtered := FilterClientReportModel(withTitled, map[string]bool{"PUB-001": true}, map[string]bool{})
+	html := RenderHTML(filtered)
+	md := RenderMarkdown(filtered)
+	for _, out := range []string{html, md} {
+		if strings.Contains(out, "DRAFT-001") || strings.Contains(out, "Unpublished issue") {
+			t.Fatalf("withheld finding leaked into client view:\n%s", out)
+		}
+		if !strings.Contains(out, "Deep dive on [REDACTED]: [REDACTED]") || !strings.Contains(out, "PUB-001") {
+			t.Fatalf("expected redacted heading and visible finding in client view:\n%s", out)
+		}
+	}
 }
 
 func TestDiffReportVersions(t *testing.T) {

@@ -144,6 +144,9 @@ func FilterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEv
 		} else {
 			auto = s.Content != nil && *s.Content == generated
 		}
+		if s.Definition.Title != nil && *s.Definition.Title != "" && len(withheld) > 0 {
+			s.Definition.Title = ptr(RedactReportText(*s.Definition.Title, withheld))
+		}
 		if s.Definition.Type == "executive_summary" && auto {
 			s.Content = ptr(DefaultExecutiveSummary(counts, visible))
 		} else if deref(s.Content) != "" && len(withheld) > 0 {

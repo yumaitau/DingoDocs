@@ -853,6 +853,18 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 			terms = append(terms, t)
 		}
 	}
+	for i := range scope {
+		if len(terms) > 0 {
+			scope[i].Name = RedactReportText(scope[i].Name, terms)
+			scope[i].Value = RedactReportText(scope[i].Value, terms)
+		}
+	}
+	for i := range assets {
+		if len(terms) > 0 {
+			assets[i].Name = RedactReportText(assets[i].Name, terms)
+			assets[i].Identifier = RedactReportText(assets[i].Identifier, terms)
+		}
+	}
 	findings := make([]FindingModel, 0, len(findingRows))
 	for _, f := range findingRows {
 		m := f.m
@@ -925,9 +937,15 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 			}
 			ms.AutoSummary = &auto
 		}
+		if len(terms) > 0 && content != nil && *content != "" {
+			content = ptr(RedactReportText(*content, terms))
+		}
 		d := sd
 		d.Content = nil
 		title := interpolate(sd.Title)
+		if len(terms) > 0 && title != "" {
+			title = RedactReportText(title, terms)
+		}
 		d.Title = &title
 		ms.Definition = d
 		ms.Content = content
@@ -1051,6 +1069,17 @@ func redactFinding(f FindingModel, terms []string) FindingModel {
 		r := RedactReportText(*v, terms)
 		return &r
 	}
+	redSlice := func(in []string) []string {
+		if len(in) == 0 {
+			return in
+		}
+		out := make([]string, len(in))
+		for i, item := range in {
+			out[i] = RedactReportText(item, terms)
+		}
+		return out
+	}
+	f.Title = RedactReportText(f.Title, terms)
 	f.ExecutiveSummary = red(f.ExecutiveSummary)
 	f.TechnicalDetail = red(f.TechnicalDetail)
 	f.ReproductionSteps = red(f.ReproductionSteps)
@@ -1058,6 +1087,8 @@ func redactFinding(f FindingModel, terms []string) FindingModel {
 	f.BusinessImpact = red(f.BusinessImpact)
 	f.TechnicalImpact = red(f.TechnicalImpact)
 	f.Remediation = red(f.Remediation)
+	f.AffectedAssets = redSlice(f.AffectedAssets)
+	f.References = redSlice(f.References)
 	return f
 }
 
@@ -1235,6 +1266,14 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 			}
 			d := sd
 			d.Content = nil
+			if len(v.RedactionTerms) > 0 {
+				if d.Title != nil && *d.Title != "" {
+					d.Title = ptr(RedactReportText(*d.Title, v.RedactionTerms))
+				}
+				if content != nil && *content != "" {
+					content = ptr(RedactReportText(*content, v.RedactionTerms))
+				}
+			}
 			ms.Definition = d
 			ms.Content = content
 			next.Sections = append(next.Sections, ms)

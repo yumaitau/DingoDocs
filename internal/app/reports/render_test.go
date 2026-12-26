@@ -180,6 +180,9 @@ func TestWhiteLabel(t *testing.T) {
 	if err != nil || string(pdf[:4]) != "%PDF" {
 		t.Fatal(err)
 	}
+	if dingo.Match(pdf) {
+		t.Fatal("white-labelled PDF leaked DingoDocs branding in metadata")
+	}
 }
 
 // The HTML of a model round-tripped through JSON (as stored in jsonb) must
@@ -502,5 +505,43 @@ func TestOfficeEmptySeverityBarsAndCRLFNormalisation(t *testing.T) {
 		if strings.HasPrefix(name, "ppt/slides/") && strings.Contains(content, "\r") {
 			t.Fatalf("pptx slide %s contains raw CR byte", name)
 		}
+	}
+}
+
+func TestXLSXFormulaInjectionGuardAndDOCXSafeFont(t *testing.T) {
+	m := fixtureModel()
+	m.Theme.HeadingFont = "BadFont'\"<script>"
+	m.Theme.BodyFont = strings.Repeat("A", 120)
+	m.Findings[0].Title = `=HYPERLINK("https://evil.test","click")`
+	m.Findings[0].ExecutiveSummary = ptr(" =cmd|' /C calc'!A0")
+	m.Findings[0].TechnicalDetail = ptr("+1+1")
+	m.Findings[0].Remediation = ptr("-2+3")
+	m.Findings[0].ProofOfConcept = ptr("@SUM(A1:A2)")
+
+	xlsx, err := Render(m, "xlsx")
+	if err != nil {
+		t.Fatalf("xlsx render failed: %v", err)
+	}
+	xlsxFiles := assertValidZipXML(t, xlsx)
+	sheet := xlsxFiles["xl/worksheets/sheet1.xml"]
+	for _, want := range []string{
+		`&apos;=HYPERLINK(&quot;https://evil.test&quot;,&quot;click&quot;)`,
+		`&apos; =cmd|&apos; /C calc&apos;!A0`,
+		`&apos;+1+1`,
+		`&apos;-2+3`,
+		`&apos;@SUM(A1:A2)`,
+	} {
+		if !strings.Contains(sheet, want) {
+			t.Fatalf("xlsx sheet did not guard formula cell %q:\n%s", want, sheet)
+		}
+	}
+
+	docx, err := Render(m, "docx")
+	if err != nil {
+		t.Fatalf("docx render failed: %v", err)
+	}
+	docxFiles := assertValidZipXML(t, docx)
+	if strings.Contains(docxFiles["word/styles.xml"], "BadFont") || !strings.Contains(docxFiles["word/styles.xml"], `w:ascii="Arial"`) {
+		t.Fatalf("docx did not sanitise unsafe font family:\n%s", docxFiles["word/styles.xml"])
 	}
 }

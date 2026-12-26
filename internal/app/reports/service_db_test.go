@@ -546,7 +546,14 @@ func TestReportEngine(t *testing.T) {
 		legacy := c.Model.clone()
 		legacy.Sections[0].AutoSummary = nil
 		f.exec(`update report_versions set content = $1 where id = $2`, mustJSON(legacy), c.Version.ID)
-		f.exec(`insert into findings (organisation_id, engagement_id, identifier, title, severity, status, technical_detail) values ($1,$2,'H-001','Verified issue','high','qa_approved','Observed on ALPHA-HOST')`, f.orgA, engagementID)
+		scopeVerID := uuid.NewString()
+		f.exec(`insert into scope_versions (id, organisation_id, engagement_id, version, status, created_by) values ($1, $2, $3, 1, 'approved', $4)`, scopeVerID, f.orgA, engagementID, author.UserID)
+		f.exec(`insert into scope_items (organisation_id, engagement_id, scope_version_id, name, type, value, scope_status) values ($1, $2, $3, 'ALPHA-HOST portal', 'application', 'https://ALPHA-HOST.internal', 'in_scope')`, f.orgA, engagementID, scopeVerID)
+		assetID := uuid.NewString()
+		f.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier) values ($1, $2, $3, 'ALPHA-HOST', 'application', 'ALPHA-HOST.corp')`, assetID, f.orgA, engagementID)
+		findingID := uuid.NewString()
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, severity, status, technical_detail, "references") values ($1,$2,$3,'H-001','Exposure on ALPHA-HOST','high','qa_approved','Observed on ALPHA-HOST', array['https://wiki.internal/ALPHA-HOST'])`, findingID, f.orgA, engagementID)
+		f.exec(`insert into finding_assets (organisation_id, finding_id, asset_id) values ($1, $2, $3)`, f.orgA, findingID, assetID)
 		f.exec(`update clients set report_preferences = '{}' where id = $1`, clientID)
 		refresh := func() *DocumentModel {
 			var out *DocumentModel
@@ -563,12 +570,34 @@ func TestReportEngine(t *testing.T) {
 		if !strings.Contains(deref(fresh.Sections[0].Content), "1 high") || strings.Contains(RenderHTML(fresh), "No confirmed findings") {
 			t.Fatalf("summary %q", deref(fresh.Sections[0].Content))
 		}
-		if deref(fresh.Findings[0].TechnicalDetail) != "Observed on [REDACTED]" {
-			t.Fatalf("redaction %q", deref(fresh.Findings[0].TechnicalDetail))
+		if deref(fresh.Findings[0].TechnicalDetail) != "Observed on [REDACTED]" ||
+			fresh.Findings[0].Title != "Exposure on [REDACTED]" ||
+			len(fresh.Findings[0].AffectedAssets) != 1 || fresh.Findings[0].AffectedAssets[0] != "[REDACTED]" ||
+			len(fresh.Findings[0].References) != 1 || fresh.Findings[0].References[0] != "https://wiki.internal/[REDACTED]" ||
+			len(fresh.Scope) != 1 || fresh.Scope[0].Name != "[REDACTED] portal" ||
+			len(fresh.Assets) != 1 || fresh.Assets[0].Name != "[REDACTED]" {
+			t.Fatalf("redaction leaked ALPHA-HOST: finding=%+v scope=%+v assets=%+v", fresh.Findings[0], fresh.Scope, fresh.Assets)
 		}
+		if strings.Contains(RenderHTML(fresh), "ALPHA-HOST") {
+			t.Fatal("ALPHA-HOST leaked into rendered HTML")
+		}
+		layout.Sections[0].Title = ptr("Summary for ALPHA-HOST")
+		layout.Sections[0].Content = ptr("Approved custom narrative for ALPHA-HOST")
+		var saved *DocumentModel
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			saved, err = f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *fresh.EditRevision, mustJSON(layout), nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if deref(saved.Sections[0].Definition.Title) != "Summary for [REDACTED]" || deref(saved.Sections[0].Content) != "Approved custom narrative for [REDACTED]" {
+			t.Fatalf("SaveDraft did not enforce redaction terms: title=%q content=%q", deref(saved.Sections[0].Definition.Title), deref(saved.Sections[0].Content))
+		}
+		layout.Sections[0].Title = nil
 		layout.Sections[0].Content = ptr("Approved custom narrative")
 		if err := f.in(f.orgA, func(ctx context.Context) error {
-			_, err := f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *fresh.EditRevision, mustJSON(layout), nil)
+			_, err := f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *saved.EditRevision, mustJSON(layout), nil)
 			return err
 		}); err != nil {
 			t.Fatal(err)

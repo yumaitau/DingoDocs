@@ -155,6 +155,8 @@ func TestCSVCellGuardsFormulasAndQuotes(t *testing.T) {
 	for in, want := range map[string]string{
 		"invitation.created": "invitation.created",
 		"=cmd()":             "'=cmd()",
+		" =cmd()":            "' =cmd()",
+		"\n+1+1":             "\"'\n+1+1\"",
 		"-1":                 "'-1",
 		`a,"b"`:              `"a,""b"""`,
 		"@x,y":               `"'@x,y"`,

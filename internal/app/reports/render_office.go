@@ -9,6 +9,7 @@ import (
 	_ "image/jpeg" // register decoders for screenshot dimensions
 	_ "image/png"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -100,6 +101,17 @@ const xmlHeader = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\
 
 // ---- XLSX ----------------------------------------------------------------
 
+var xlsxFormulaPrefix = regexp.MustCompile(`^([=+\-@\t\r\n]|[ \t\r\n]+[=+\-@])`)
+
+// guardSpreadsheetFormula neutralises formula injection in exported XLSX cells
+// that may be edited in spreadsheet applications or re-exported to CSV.
+func guardSpreadsheetFormula(value string) string {
+	if xlsxFormulaPrefix.MatchString(value) {
+		return "'" + value
+	}
+	return value
+}
+
 func xlsxColumn(index int) string {
 	label := ""
 	for v := index; v >= 0; v = v/26 - 1 {
@@ -140,7 +152,7 @@ func renderXLSX(m *DocumentModel) []byte {
 	for r, row := range rows {
 		fmt.Fprintf(&sheetRows, `<row r="%d">`, r+1)
 		for c, cell := range row {
-			fmt.Fprintf(&sheetRows, `<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, xlsxColumn(c), r+1, escapeXML(cell))
+			fmt.Fprintf(&sheetRows, `<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, xlsxColumn(c), r+1, escapeXML(guardSpreadsheetFormula(cell)))
 		}
 		sheetRows.WriteString("</row>")
 	}
@@ -297,7 +309,7 @@ func rPr(props string) string {
 }
 
 func fontProps(font string) string {
-	f := escapeXML(font)
+	f := escapeXML(safeFont(font))
 	return `<w:rFonts w:ascii="` + f + `" w:hAnsi="` + f + `" w:cs="` + f + `"/>`
 }
 

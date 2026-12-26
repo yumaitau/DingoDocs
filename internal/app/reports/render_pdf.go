@@ -130,8 +130,12 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 	f.SetTitle(m.Title, true)
 	f.SetAuthor(m.OrganisationName, true)
 	f.SetSubject(m.EngagementName, true)
-	f.SetCreator("DingoDocs", true)
-	f.SetProducer("DingoDocs", true)
+	creator := "DingoDocs"
+	if m.WhiteLabel != nil && *m.WhiteLabel {
+		creator = strings.TrimSpace(m.OrganisationName)
+	}
+	f.SetCreator(creator, true)
+	f.SetProducer(creator, true)
 	f.SetCreationDate(time.Now().UTC())
 	f.AddUTF8FontFromBytes("ReportCode", "", notoSansMono)
 	d := &pdfDoc{
