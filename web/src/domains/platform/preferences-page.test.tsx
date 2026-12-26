@@ -1,10 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { ApiError } from "@/lib/api";
 import { SessionProvider, type AppSession } from "@/lib/session";
-import PreferencesPage, { preferencesRedirect } from "./preferences-page";
+import PreferencesPage, {
+  preferencesRedirect,
+  TimeZoneForm,
+} from "./preferences-page";
 import { EngagementAuditSection } from "./workspace";
 
 function session(blocked: boolean): AppSession {
@@ -139,6 +148,37 @@ describe("PreferencesPage", () => {
       expect(router.state.location.pathname).toBe("/account/security"),
     );
     expect(screen.queryByText("Route error")).not.toBeInTheDocument();
+  });
+
+  it("ignores synchronous duplicate time zone submissions while saving", async () => {
+    let resolveSave!: (response: Response) => void;
+    let saveCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        saveCalls += 1;
+        return new Promise<Response>((resolve) => {
+          resolveSave = resolve;
+        });
+      }),
+    );
+    renderAt(
+      "/account/preferences",
+      <TimeZoneForm
+        timeZone="UTC"
+        timeZones={["UTC", "Australia/Sydney"]}
+        currentDisplay="1 Jan 2026"
+      />,
+    );
+    const form = screen
+      .getByRole("button", { name: "Save time zone" })
+      .closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(saveCalls).toBe(1));
+    resolveSave(respond(200, { ok: true, data: { message: "Saved" } }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+    expect(saveCalls).toBe(1);
   });
 });
 

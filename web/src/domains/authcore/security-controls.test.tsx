@@ -2,10 +2,18 @@
 // (src/app/(portal)/portal/security/page.tsx); the MFA state then comes
 // from the current session like the Next component's authClient.useSession().
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, type AppSession } from "@/lib/session";
+import AccountSecurityPage from "./account-security-page";
 import { SecurityControls } from "./index";
 import { InvitationPage } from "./onboarding-invite";
 import { ForgotPasswordPage } from "./password-pages";
@@ -133,6 +141,99 @@ describe("SecurityControls", () => {
       expect(
         screen.getByRole("button", { name: "Accept invitation" }),
       ).toBeDisabled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("ignores synchronous duplicate ForgotPasswordPage submissions", async () => {
+    let resolveReset!: (response: Response) => void;
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        calls += 1;
+        return new Promise<Response>((resolve) => {
+          resolveReset = resolve;
+        });
+      }),
+    );
+    try {
+      render(
+        <MemoryRouter>
+          <ForgotPasswordPage />
+        </MemoryRouter>,
+      );
+      const emailInput = screen.getByLabelText("Email");
+      fireEvent.change(emailInput, {
+        target: { value: "tester@example.test" },
+      });
+      const form = emailInput.closest("form")!;
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+      await waitFor(() => expect(calls).toBe(1));
+      resolveReset(
+        new Response(JSON.stringify({ status: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "reset link has been sent",
+      );
+      expect(calls).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("surfaces device revocation errors on AccountSecurityPage", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/revoke-own-session")) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "forbidden",
+                message: "Could not revoke session",
+              },
+            }),
+            { status: 403, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            timeZone: "Australia/Sydney",
+            twoFactorEnabled: false,
+            devices: [
+              {
+                id: "sess-1",
+                userAgent: "Firefox on macOS",
+                ipAddress: "203.0.113.10",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                expiresAt: "2026-01-02T00:00:00.000Z",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    try {
+      renderWith(session(false), <AccountSecurityPage />);
+      const row = (await screen.findByText("Firefox on macOS")).closest("li")!;
+      fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Sign out this device?",
+      });
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Sign out device" }),
+      );
+      expect(await within(row).findByRole("alert")).toHaveTextContent(
+        "Could not revoke session",
+      );
     } finally {
       vi.unstubAllGlobals();
     }

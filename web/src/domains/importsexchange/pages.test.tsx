@@ -368,4 +368,92 @@ describe("import preview page", () => {
     vi.stubGlobal("crypto", undefined);
     expect(newAttemptId()).toMatch(uuidV4);
   });
+
+  it("ignores synchronous duplicate submissions on preview and apply forms", async () => {
+    let resolvePreview!: (response: Response) => void;
+    let previewCalls = 0;
+    let resolveApply!: (response: Response) => void;
+    let applyCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url === "/api/app/importsexchange/imports")
+          return Promise.resolve(
+            json({
+              engagements: [
+                { id: engagementId, name: "Northstar", reference: "NS-1" },
+              ],
+              adapters: ["json"],
+              canExport: false,
+            }),
+          );
+        if (url === "/api/app/importsexchange/preview-scanner-import") {
+          previewCalls += 1;
+          return new Promise<Response>((resolve) => {
+            resolvePreview = resolve;
+          });
+        }
+        if (url.endsWith("/apply")) {
+          applyCalls += 1;
+          return new Promise<Response>((resolve) => {
+            resolveApply = resolve;
+          });
+        }
+        return Promise.resolve(
+          json({
+            run: {
+              id: runId,
+              adapter: "json",
+              sourceFilename: "f.json",
+              sourceSha256: "abc",
+              status: "previewed",
+              engagementId,
+              summary: { total: 1, new: 1, duplicate: 0, selected: 1 },
+            },
+            items: [
+              {
+                id: "i1",
+                title: "Item 1",
+                severity: "high",
+                assetIdentifier: null,
+                action: "create",
+                selected: true,
+              },
+            ],
+          }),
+        );
+      }),
+    );
+
+    const router = renderAt("/imports");
+    await screen.findByRole("heading", { name: "Imports and exports" });
+    fireEvent.change(screen.getByLabelText("Engagement"), {
+      target: { value: engagementId },
+    });
+    fireEvent.change(screen.getByLabelText("Scanner file"), {
+      target: {
+        files: [new File(["{}"], "f.json", { type: "application/json" })],
+      },
+    });
+    const previewForm = screen
+      .getByRole("button", { name: "Validate and preview" })
+      .closest("form")!;
+    fireEvent.submit(previewForm);
+    fireEvent.submit(previewForm);
+    await waitFor(() => expect(previewCalls).toBe(1));
+    resolvePreview(json({ ok: true, redirect: `/imports/${runId}` }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/imports/${runId}`),
+    );
+    expect(previewCalls).toBe(1);
+
+    const applyForm = (
+      await screen.findByRole("button", { name: "Import selected" })
+    ).closest("form")!;
+    fireEvent.submit(applyForm);
+    fireEvent.submit(applyForm);
+    await waitFor(() => expect(applyCalls).toBe(1));
+    resolveApply(json({ ok: true }));
+    await waitFor(() => expect(applyCalls).toBe(1));
+  });
 });

@@ -1,6 +1,6 @@
 // Port of src/app/(auth)/sign-in/two-factor/page.tsx + two-factor-form.tsx.
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/head";
@@ -48,10 +48,12 @@ function TwoFactorForm() {
   const [trustDevice, setTrustDevice] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (pending) return;
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
     setPending(true);
     setError("");
     const body = { code: normaliseOtpCode(code), trustDevice };
@@ -61,6 +63,7 @@ function TwoFactorForm() {
           ? await authClient.twoFactor.verifyTotp(body)
           : await authClient.twoFactor.verifyBackupCode(body);
       if (result.error) {
+        inFlight.current = false;
         setPending(false);
         setError(
           result.error.code === "INVALID_TWO_FACTOR_COOKIE"
@@ -72,6 +75,7 @@ function TwoFactorForm() {
       await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
       navigate(next, { replace: true });
     } catch {
+      inFlight.current = false;
       setPending(false);
       setError("Could not verify the code. Check your connection and retry.");
     }

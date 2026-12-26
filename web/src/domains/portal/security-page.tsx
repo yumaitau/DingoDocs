@@ -1,6 +1,6 @@
 // Port of src/app/(portal)/portal/security/page.tsx.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { action, api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
@@ -19,6 +19,7 @@ export default function PortalSecurityPage() {
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const inFlight = useRef(false);
   const query = useQuery({
     queryKey: securityKey,
     queryFn: () =>
@@ -30,6 +31,8 @@ export default function PortalSecurityPage() {
 
   async function revoke(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
     const sessionId = String(
       new FormData(event.currentTarget).get("sessionId"),
     );
@@ -48,6 +51,7 @@ export default function PortalSecurityPage() {
           : "The device could not be signed out",
       );
     } finally {
+      inFlight.current = false;
       setRevokingId(null);
     }
   }

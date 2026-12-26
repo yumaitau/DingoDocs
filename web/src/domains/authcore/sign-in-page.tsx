@@ -1,6 +1,6 @@
 // Port of src/app/(auth)/sign-in/page.tsx + sign-in-form.tsx.
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/head";
@@ -96,6 +96,7 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
   const [ssoIdentifier, setSsoIdentifier] = useState("");
   const [pending, setPending] = useState(false);
   const [magicSent, setMagicSent] = useState(false);
+  const inFlight = useRef(false);
   const callbackURL = safeInternalPath(search.get("next"));
 
   async function finish() {
@@ -104,7 +105,8 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (pending) return;
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
     setPending(true);
     setError("");
     let keepPending = false;
@@ -124,12 +126,16 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
     } catch {
       setError("Unable to reach the sign-in service. Try again.");
     } finally {
-      if (!keepPending) setPending(false);
+      if (!keepPending) {
+        inFlight.current = false;
+        setPending(false);
+      }
     }
   }
 
   async function sendMagicLink() {
-    if (pending) return;
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
     setPending(true);
     setError("");
     try {
@@ -142,12 +148,14 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
     } catch {
       setError("Unable to send sign-in link. Check your connection and retry.");
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
 
   async function signInWithProvider(provider: PublicAuthProvider) {
-    if (pending) return;
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
     setPending(true);
     setError("");
     let keepPending = false;
@@ -166,16 +174,20 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
     } catch {
       setError(`Unable to sign in with ${provider.label}. Try again.`);
     } finally {
-      if (!keepPending) setPending(false);
+      if (!keepPending) {
+        inFlight.current = false;
+        setPending(false);
+      }
     }
   }
 
   async function signInWithSso(event: FormEvent | KeyboardEvent) {
     event.preventDefault();
-    if (pending) return;
+    if (inFlight.current || pending) return;
     const value = ssoIdentifier.trim().toLowerCase();
     setError("");
     if (value.includes("@")) {
+      inFlight.current = true;
       setPending(true);
       let navigating = false;
       try {
@@ -196,7 +208,10 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
       } catch {
         setError(SSO_FAILED_MESSAGE);
       } finally {
-        if (!navigating) setPending(false);
+        if (!navigating) {
+          inFlight.current = false;
+          setPending(false);
+        }
       }
       return;
     }
@@ -204,6 +219,7 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
       setError("Enter your work email or your organisation's SSO name.");
       return;
     }
+    inFlight.current = true;
     setPending(true);
     const url = new URL(
       `${AUTH_BASE}${SAML_PATH_PREFIX}/${encodeURIComponent(value)}/login`,
@@ -214,7 +230,8 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
   }
 
   async function signInWithPasskey() {
-    if (pending) return;
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
     setPending(true);
     setError("");
     let keepPending = false;
@@ -230,7 +247,10 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
     } catch {
       setError("Passkey sign-in was cancelled or could not be completed.");
     } finally {
-      if (!keepPending) setPending(false);
+      if (!keepPending) {
+        inFlight.current = false;
+        setPending(false);
+      }
     }
   }
 

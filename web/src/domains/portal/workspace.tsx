@@ -123,6 +123,7 @@ function RetestAttempt({
               <h4 className="text-sm font-semibold">Schedule and assign</h4>
               <Field label="Assignee">
                 <select
+                  key={attempt.assignedTo ?? ""}
                   className={field}
                   name="assignedTo"
                   required

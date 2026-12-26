@@ -6,7 +6,7 @@
 // MFA-blocked user is sent to /account/security instead of an error page.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Navigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { action, api, ApiError, formObject } from "@/lib/api";
@@ -106,10 +106,12 @@ export function TimeZoneForm({
   const client = useQueryClient();
   const [state, setState] = useState<ActionState>({});
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
     setPending(true);
     try {
       const result = await action<ActionState>(
@@ -129,6 +131,7 @@ export function TimeZoneForm({
             : "Could not save time zone",
       });
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }

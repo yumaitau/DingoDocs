@@ -1,6 +1,6 @@
 // Port of src/app/(app)/imports/organisation-import-form.tsx.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { action, ApiError } from "@/lib/api";
 import { endpoints, importsKey, type OrganisationImportState } from "./api";
@@ -8,6 +8,7 @@ import { endpoints, importsKey, type OrganisationImportState } from "./api";
 export function OrganisationImportForm() {
   const queryClient = useQueryClient();
   const [state, setState] = useState<OrganisationImportState>({});
+  const inFlight = useRef(false);
   const mutation = useMutation({
     mutationFn: (data: FormData) =>
       action<OrganisationImportState>(endpoints.importOrganisationBundle, data),
@@ -22,10 +23,14 @@ export function OrganisationImportForm() {
             ? error.message
             : "Organisation import failed",
       }),
+    onSettled: () => {
+      inFlight.current = false;
+    },
   });
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (mutation.isPending) return;
+    if (inFlight.current || mutation.isPending) return;
+    inFlight.current = true;
     mutation.mutate(new FormData(event.currentTarget));
   };
   return (

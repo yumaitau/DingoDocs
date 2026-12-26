@@ -1,5 +1,5 @@
 // Ports src/app/(auth)/forgot-password/page.tsx and reset-password/page.tsx.
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/head";
@@ -13,10 +13,12 @@ export function ForgotPasswordPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
     const formData = new FormData(event.currentTarget);
     setPending(true);
     setError("");
@@ -41,6 +43,7 @@ export function ForgotPasswordPage() {
         "Could not send the reset link. Check your connection and try again.",
       );
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
@@ -102,10 +105,11 @@ function ResetPasswordForm() {
       : "",
   );
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (inFlight.current || pending) return;
     const form = event.currentTarget;
     const formData = new FormData(form);
     const token = search.get("token");
@@ -120,6 +124,7 @@ function ResetPasswordForm() {
       setError("Passwords do not match.");
       return;
     }
+    inFlight.current = true;
     setPending(true);
     try {
       const result = await authClient.resetPassword({ token, newPassword });
@@ -134,6 +139,7 @@ function ResetPasswordForm() {
         "Could not change your password. Check your connection and retry.",
       );
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }

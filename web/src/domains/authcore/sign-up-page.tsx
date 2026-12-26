@@ -1,6 +1,11 @@
 // Port of src/app/(auth)/sign-up/page.tsx + sign-up-form.tsx.
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type InputHTMLAttributes } from "react";
+import {
+  useRef,
+  useState,
+  type FormEvent,
+  type InputHTMLAttributes,
+} from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/head";
@@ -93,9 +98,11 @@ function SignUpForm({
   const [error, setError] = useState("");
   const [verificationSent, setVerificationSent] = useState(false);
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
     const form = event.currentTarget;
     setPending(true);
     setError("");
@@ -127,6 +134,7 @@ function SignUpForm({
     } catch {
       setError("Unable to create account. Check your connection and retry.");
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }

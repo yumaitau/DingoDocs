@@ -285,6 +285,54 @@ describe("RetestingSection", () => {
       await screen.findByText("No retest requests have been submitted."),
     ).toBeVisible();
   });
+
+  it("retains the saved assignee after scheduling a retest and refetching", async () => {
+    let assigned: string | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string, init: RequestInit = {}) => {
+        if (init.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { assignedTo: string };
+          assigned = body.assignedTo;
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            ...retests,
+            attempts: [
+              {
+                ...retests.attempts[0]!,
+                attempt: {
+                  ...retests.attempts[0]!.attempt,
+                  assignedTo: assigned,
+                  scheduledFor: assigned ? "2026-08-01T10:00:00.000Z" : null,
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    renderSection(<RetestingSection {...props} />);
+    const assignee = (await screen.findByLabelText(
+      "Assignee",
+    )) as HTMLSelectElement;
+    expect(assignee.value).toBe("");
+    fireEvent.change(assignee, { target: { value: "m1" } });
+    fireEvent.change(screen.getByLabelText("Scheduled for"), {
+      target: { value: "2026-08-01T10:00" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Assignee") as HTMLSelectElement).value,
+      ).toBe("m1"),
+    );
+  });
 });
 
 describe("ClientPortalSection", () => {

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { action, api } from "@/lib/api";
+import { action, api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { sessionQueryKey, useSession } from "@/lib/session";
 import { authClient } from "./auth-client";
@@ -140,22 +140,31 @@ function DeviceRow({ device, timeZone }: { device: Device; timeZone: string }) {
           {formatDateTime(device.expiresAt, timeZone)}
         </p>
       </div>
-      <form onSubmit={(event) => event.preventDefault()}>
-        <input type="hidden" name="sessionId" value={device.id} />
-        <ConfirmButton
-          title="Sign out this device?"
-          description="This session ends immediately. If it is the device you are using now, you will be signed out."
-          confirmLabel="Sign out device"
-          disabled={revoke.isPending}
-          onConfirm={() => {
-            if (inFlight.current || revoke.isPending) return;
-            inFlight.current = true;
-            revoke.mutate();
-          }}
-        >
-          Revoke
-        </ConfirmButton>
-      </form>
+      <div className="flex flex-col items-end gap-1">
+        <form onSubmit={(event) => event.preventDefault()}>
+          <input type="hidden" name="sessionId" value={device.id} />
+          <ConfirmButton
+            title="Sign out this device?"
+            description="This session ends immediately. If it is the device you are using now, you will be signed out."
+            confirmLabel="Sign out device"
+            disabled={revoke.isPending}
+            onConfirm={() => {
+              if (inFlight.current || revoke.isPending) return;
+              inFlight.current = true;
+              revoke.mutate();
+            }}
+          >
+            Revoke
+          </ConfirmButton>
+        </form>
+        {revoke.isError ? (
+          <p role="alert" className="text-xs text-red-700">
+            {revoke.error instanceof ApiError
+              ? revoke.error.message
+              : "The device could not be signed out"}
+          </p>
+        ) : null}
+      </div>
     </li>
   );
 }

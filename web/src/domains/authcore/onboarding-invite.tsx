@@ -1,6 +1,6 @@
 // Ports src/app/onboarding/page.tsx and src/app/invite/[token]/page.tsx.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { action, api, ApiError, formObject } from "@/lib/api";
@@ -18,6 +18,7 @@ export function OnboardingPage() {
   const queryClient = useQueryClient();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
   const state = useQuery({
     queryKey: ["authcore", "onboarding"],
     queryFn: () =>
@@ -28,7 +29,8 @@ export function OnboardingPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
     setPending(true);
     setError("");
     try {
@@ -40,6 +42,7 @@ export function OnboardingPage() {
       navigate(safeInternalPath(result.redirect, "/dashboard"));
     } catch (caught) {
       setError(errorMessage(caught, "Could not create the organisation"));
+      inFlight.current = false;
       setPending(false);
     }
   }
@@ -103,6 +106,7 @@ export function InvitationPage() {
   const queryClient = useQueryClient();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
   const invitation = useQuery({
     queryKey: ["authcore", "invite", token],
     queryFn: () =>
@@ -128,7 +132,8 @@ export function InvitationPage() {
 
   async function accept(event: FormEvent) {
     event.preventDefault();
-    if (pending) return;
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
     setPending(true);
     setError("");
     try {
@@ -139,6 +144,7 @@ export function InvitationPage() {
       navigate(safeInternalPath(result.redirect, "/dashboard"));
     } catch (caught) {
       setError(errorMessage(caught, "Could not accept the invitation"));
+      inFlight.current = false;
       setPending(false);
     }
   }

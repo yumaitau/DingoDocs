@@ -1,6 +1,6 @@
 // Port of src/app/(app)/imports/[id]/page.tsx.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FormEvent } from "react";
+import { useRef, type FormEvent } from "react";
 import { useParams } from "react-router";
 import { NotFound } from "@/app/router";
 import { Button } from "@/components/ui/button";
@@ -24,11 +24,14 @@ export default function ImportPreviewPage() {
     retry: (count, error) =>
       !(error instanceof ApiError && error.status === 404) && count < 2,
   });
+  const inFlight = useRef(false);
   const apply = useMutation({
     mutationFn: (itemIds: string[]) =>
       action(endpoints.applyScannerImport(id), { itemIds }),
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: importPreviewKey(id) }),
+    onSettled: () => {
+      inFlight.current = false;
+      return queryClient.invalidateQueries({ queryKey: importPreviewKey(id) });
+    },
   });
   if (query.isPending)
     return (
@@ -44,7 +47,8 @@ export default function ImportPreviewPage() {
   const preview = query.data;
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (apply.isPending) return;
+    if (inFlight.current || apply.isPending) return;
+    inFlight.current = true;
     apply.mutate(selectedItemIds(event.currentTarget));
   };
   return (

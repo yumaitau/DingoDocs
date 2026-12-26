@@ -1,6 +1,6 @@
 // Port of src/app/(app)/imports/page.tsx.
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { action, api, ApiError } from "@/lib/api";
@@ -20,6 +20,7 @@ export default function ImportsPage() {
   });
   // One attempt id per rendered form, like randomUUID() in the server page.
   const [attemptId, setAttemptId] = useState(newAttemptId);
+  const inFlight = useRef(false);
   const preview = useMutation({
     mutationFn: (data: FormData) =>
       action(endpoints.previewScannerImport, data),
@@ -27,6 +28,9 @@ export default function ImportsPage() {
       setAttemptId(newAttemptId());
       if (result.redirect && isSafeInternalPath(result.redirect))
         navigate(result.redirect);
+    },
+    onSettled: () => {
+      inFlight.current = false;
     },
   });
   if (query.isPending)
@@ -40,7 +44,8 @@ export default function ImportsPage() {
 
   const onPreview = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (preview.isPending) return;
+    if (inFlight.current || preview.isPending) return;
+    inFlight.current = true;
     preview.mutate(new FormData(event.currentTarget));
   };
 
