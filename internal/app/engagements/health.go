@@ -215,7 +215,7 @@ where s.organisation_id = $1 and r.organisation_id = $1 and r.engagement_id = $2
 	}
 	now := time.Now()
 	if _, err := q.Exec(ctx, `update engagements set health = $1, progress = $2, updated_at = $3
-where id = $4 and organisation_id = $5`, scored.Health, scored.Progress, now, engagementID, organisationID); err != nil {
+where id = $4 and organisation_id = $5 and deleted_at is null`, scored.Health, scored.Progress, now, engagementID, organisationID); err != nil {
 		return nil, err
 	}
 	return &HealthResult{Health: scored.Health, Progress: scored.Progress, UpdatedAt: now}, nil

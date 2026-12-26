@@ -53,13 +53,16 @@ func APIKeyExpiryFromDate(date string, now time.Time) (time.Time, error) {
 	if date == "" {
 		return now.Add(DefaultAPIKeyLifetimeDays * day), nil
 	}
-	maxTime := now.Add(MaxAPIKeyLifetimeDays * day)
-	if _, maxDate, _ := APIKeyDateBounds(now); date > maxDate {
-		return time.Time{}, apperr.Domain(fmt.Sprintf("API key expiry must be within %d days", MaxAPIKeyLifetimeDays))
+	if len(date) != 10 {
+		return time.Time{}, apperr.Domain("API key expiry is not a valid date")
 	}
 	endOfDay, err := time.Parse(time.RFC3339Nano, date+"T23:59:59.999Z")
 	if err != nil {
 		return time.Time{}, apperr.Domain("API key expiry is not a valid date")
+	}
+	maxTime := now.Add(MaxAPIKeyLifetimeDays * day)
+	if _, maxDate, _ := APIKeyDateBounds(now); date > maxDate {
+		return time.Time{}, apperr.Domain(fmt.Sprintf("API key expiry must be within %d days", MaxAPIKeyLifetimeDays))
 	}
 	expires := endOfDay
 	if maxTime.Before(expires) {

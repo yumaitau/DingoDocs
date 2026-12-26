@@ -482,7 +482,7 @@ join users u on u.id = m.user_id where m.organisation_id = $1 and m.deleted_at i
 		return nil, err
 	}
 	rows, err = q.Query(ctx, `select a.rules_id, a.user_id, a.acknowledged_at from rule_acknowledgements a
-join rules_of_engagement r on r.id = a.rules_id where a.organisation_id = $1 and r.engagement_id = $2`, org, engagementID)
+join rules_of_engagement r on r.id = a.rules_id and r.organisation_id = a.organisation_id where a.organisation_id = $1 and r.engagement_id = $2`, org, engagementID)
 	if ws.RuleAcknowledgements, err = collect(rows, err, func(row pgx.Row) (ackRow, error) {
 		var x ackRow
 		return x, row.Scan(&x.RulesID, &x.UserID, &x.AcknowledgedAt)
@@ -959,8 +959,11 @@ func (h *handlers) pageTasks(w http.ResponseWriter, r *http.Request) {
 		}
 		var args db.Args
 		where := db.And("t.organisation_id = "+args.Add(actor.OrganisationID), "t.status::text = any("+args.Add(statuses)+")",
+			"(t.engagement_id is null or e.deleted_at is null)",
 			authz.EngagementVisibility(actor, "t.engagement_id", &args))
-		rows, err := q.Query(ctx, `select `+prefixColumns("t", taskColumns)+` from tasks t where `+where+` order by t.due_at asc limit 100`, args.Values()...)
+		rows, err := q.Query(ctx, `select `+prefixColumns("t", taskColumns)+` from tasks t
+left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
+where `+where+` order by t.due_at asc limit 100`, args.Values()...)
 		if page.Rows, err = collect(rows, err, scanTask); err != nil {
 			return err
 		}
@@ -1032,7 +1035,7 @@ func (h *handlers) listSLAPoliciesEndpoint(w http.ResponseWriter, r *http.Reques
 	var rows []slaPolicyRow
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		res, err := h.d.DB.Q(ctx).Query(ctx, `select s.id, s.severity, s.days, s.client_id, c.name from sla_policies s
-left join clients c on c.id = s.client_id where s.organisation_id = $1 order by s.severity asc, c.name asc`, actor.OrganisationID)
+left join clients c on c.id = s.client_id and c.organisation_id = s.organisation_id where s.organisation_id = $1 order by s.severity asc, c.name asc`, actor.OrganisationID)
 		rows, err = collect(res, err, func(row pgx.Row) (slaPolicyRow, error) {
 			var x slaPolicyRow
 			return x, row.Scan(&x.ID, &x.Severity, &x.Days, &x.ClientID, &x.ClientName)

@@ -91,7 +91,7 @@ values ($1, $2, $3, $4, $5, $6) returning id::text`,
 func (s *Service) RotateWebhookSecret(ctx context.Context, a authz.Actor, webhookID string) (CreatedWebhook, error) {
 	q := s.D.DB.Q(ctx)
 	var current string
-	err := q.QueryRow(ctx, `select secret_encrypted from webhooks where id = $1 and organisation_id = $2 limit 1`,
+	err := q.QueryRow(ctx, `select secret_encrypted from webhooks where id = $1 and organisation_id = $2 limit 1 for update`,
 		webhookID, a.OrganisationID).Scan(&current)
 	if isNoRows(err) {
 		return CreatedWebhook{}, apperr.NotFound("Webhook was not found")

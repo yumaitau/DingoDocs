@@ -100,7 +100,13 @@ func orderSQL(order string) string {
 }
 
 func (h *handlers) v1Error(w http.ResponseWriter, r *http.Request, err error) {
+	httpx.NoStore(w)
 	httpx.WriteError(w, r, err)
+}
+
+func (h *handlers) v1Write(w http.ResponseWriter, status int, v any) {
+	httpx.NoStore(w)
+	httpx.WriteJSON(w, status, v)
 }
 
 // ---- GET /api/v1/clients -------------------------------------------------
@@ -149,7 +155,7 @@ func (h *handlers) listClientsV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, pageResponse{Data: data, Pagination: pagination{page, pageSize, total}, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, pageResponse{Data: data, Pagination: pagination{page, pageSize, total}, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 // ---- /api/v1/engagements -------------------------------------------------
@@ -198,7 +204,7 @@ func (h *handlers) listEngagementsV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, pageResponse{Data: data, Pagination: pagination{page, pageSize, total}, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, pageResponse{Data: data, Pagination: pagination{page, pageSize, total}, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 type notFoundBody struct {
@@ -271,20 +277,20 @@ values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, e.ID, actor.Us
 		var body notFoundBody
 		body.Error.Code, body.Error.Message = "not_found", "Client was not found"
 		body.RequestID = httpx.RequestIDOrNil(r)
-		httpx.WriteJSON(w, 404, body)
+		h.v1Write(w, 404, body)
 		return
 	}
-	httpx.WriteJSON(w, 201, dataResponse{Data: created, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 201, dataResponse{Data: created, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 func (h *handlers) getEngagementV1(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if err := uuidParam(id); err != nil {
+	actor, err := h.d.Auth.APIRead(w, r, "engagements:read")
+	if err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
-	actor, err := h.d.Auth.APIRead(w, r, "engagements:read")
-	if err != nil {
+	id := chi.URLParam(r, "id")
+	if err := uuidParam(id); err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
@@ -305,22 +311,23 @@ func (h *handlers) getEngagementV1(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if found == nil {
+		httpx.NoStore(w)
 		httpx.WriteNotFound(w, r, "Engagement was not found")
 		return
 	}
-	httpx.WriteJSON(w, 200, dataResponse{Data: found, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, dataResponse{Data: found, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 // ---- /api/v1/engagements/{id}/assets -------------------------------------
 
 func (h *handlers) listAssetsV1(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if err := uuidParam(id); err != nil {
+	actor, err := h.d.Auth.APIRead(w, r, "engagements:read")
+	if err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
-	actor, err := h.d.Auth.APIRead(w, r, "engagements:read")
-	if err != nil {
+	id := chi.URLParam(r, "id")
+	if err := uuidParam(id); err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
@@ -329,8 +336,10 @@ func (h *handlers) listAssetsV1(w http.ResponseWriter, r *http.Request) {
 		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
 			return err
 		}
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+assetColumns+` from assets where organisation_id = $1
-and engagement_id = $2 and deleted_at is null order by name asc limit 500`, actor.OrganisationID, id)
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("a", assetColumns)+` from assets a
+join engagements e on e.id = a.engagement_id and e.organisation_id = a.organisation_id
+where a.organisation_id = $1 and a.engagement_id = $2 and a.deleted_at is null and e.deleted_at is null
+order by a.name asc limit 500`, actor.OrganisationID, id)
 		data, err = collect(rows, err, scanAsset)
 		return err
 	})
@@ -338,12 +347,16 @@ and engagement_id = $2 and deleted_at is null order by name asc limit 500`, acto
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, dataResponse{Data: data, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, dataResponse{Data: data, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 func errNoOwner() error { return errPlain("API key does not have an attributable owner") }
 
 func (h *handlers) createAssetV1(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.d.Auth.APIRead(w, r, "engagements:write"); err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
 	id := chi.URLParam(r, "id")
 	if err := uuidParam(id); err != nil {
 		h.v1Error(w, r, err)
@@ -385,19 +398,19 @@ func (h *handlers) createAssetV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 201, dataResponse{Data: asset, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 201, dataResponse{Data: asset, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 // ---- /api/v1/engagements/{id}/notes --------------------------------------
 
 func (h *handlers) listNotesV1(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if err := uuidParam(id); err != nil {
+	actor, err := h.d.Auth.APIRead(w, r, "engagements:read")
+	if err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
-	actor, err := h.d.Auth.APIRead(w, r, "engagements:read")
-	if err != nil {
+	id := chi.URLParam(r, "id")
+	if err := uuidParam(id); err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
@@ -411,9 +424,11 @@ func (h *handlers) listNotesV1(w http.ResponseWriter, r *http.Request) {
 			viewer = ""
 		}
 		var args db.Args
-		where := db.And("organisation_id = "+args.Add(actor.OrganisationID), "engagement_id = "+args.Add(id),
-			authz.VisibleToAuthor("visibility", "author_id", viewer, &args), "deleted_at is null")
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+noteColumns+` from notes where `+where+` order by created_at desc limit 100`, args.Values()...)
+		where := db.And("n.organisation_id = "+args.Add(actor.OrganisationID), "n.engagement_id = "+args.Add(id),
+			authz.VisibleToAuthor("n.visibility", "n.author_id", viewer, &args), "n.deleted_at is null", "e.deleted_at is null")
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("n", noteColumns)+` from notes n
+join engagements e on e.id = n.engagement_id and e.organisation_id = n.organisation_id
+where `+where+` order by n.created_at desc limit 100`, args.Values()...)
 		data, err = collect(rows, err, scanNote)
 		return err
 	})
@@ -421,10 +436,14 @@ func (h *handlers) listNotesV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, dataResponse{Data: data, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, dataResponse{Data: data, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 func (h *handlers) createNoteV1(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.d.Auth.APIRead(w, r, "notes:write"); err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
 	id := chi.URLParam(r, "id")
 	if err := uuidParam(id); err != nil {
 		h.v1Error(w, r, err)
@@ -465,7 +484,7 @@ func (h *handlers) createNoteV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 201, dataResponse{Data: note, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 201, dataResponse{Data: note, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 // ---- POST /api/v1/engagements/{id}/runbook-steps/{stepId} ----------------
@@ -473,6 +492,10 @@ func (h *handlers) createNoteV1(w http.ResponseWriter, r *http.Request) {
 var runbookStepStatuses = []string{"not_started", "in_progress", "completed", "blocked", "not_applicable"}
 
 func (h *handlers) updateRunbookStepV1(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.d.Auth.APIRead(w, r, "engagements:write"); err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
 	id, stepID := chi.URLParam(r, "id"), chi.URLParam(r, "stepId")
 	if err := uuidParam(id); err != nil {
 		h.v1Error(w, r, err)
@@ -520,7 +543,7 @@ func (h *handlers) updateRunbookStepV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, dataResponse{Data: step, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, dataResponse{Data: step, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 // ---- GET /api/v1/engagements/{id}/scope ----------------------------------
@@ -531,13 +554,13 @@ type scopeData struct {
 }
 
 func (h *handlers) getScopeV1(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if err := uuidParam(id); err != nil {
+	actor, err := h.d.Auth.APIRead(w, r, "engagements:read")
+	if err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
-	actor, err := h.d.Auth.APIRead(w, r, "engagements:read")
-	if err != nil {
+	id := chi.URLParam(r, "id")
+	if err := uuidParam(id); err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
@@ -547,8 +570,9 @@ func (h *handlers) getScopeV1(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		q := h.d.DB.Q(ctx)
-		version, err := scanScopeVersion(q.QueryRow(ctx, `select `+scopeVersionColumns+` from scope_versions
-where organisation_id = $1 and engagement_id = $2 order by version desc limit 1`, actor.OrganisationID, id))
+		version, err := scanScopeVersion(q.QueryRow(ctx, `select `+prefixColumns("sv", scopeVersionColumns)+` from scope_versions sv
+join engagements e on e.id = sv.engagement_id and e.organisation_id = sv.organisation_id
+where sv.organisation_id = $1 and sv.engagement_id = $2 and e.deleted_at is null order by sv.version desc limit 1`, actor.OrganisationID, id))
 		if db.IsNoRows(err) {
 			return nil
 		}
@@ -557,7 +581,7 @@ where organisation_id = $1 and engagement_id = $2 order by version desc limit 1`
 		}
 		out.Version = &version
 		rows, err := q.Query(ctx, `select `+scopeItemColumns+` from scope_items where organisation_id = $1
-and scope_version_id = $2 order by name asc`, actor.OrganisationID, version.ID)
+and engagement_id = $2 and scope_version_id = $3 order by name asc`, actor.OrganisationID, id, version.ID)
 		out.Items, err = collect(rows, err, scanScopeItem)
 		return err
 	})
@@ -565,7 +589,7 @@ and scope_version_id = $2 order by name asc`, actor.OrganisationID, version.ID)
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, dataResponse{Data: out, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, dataResponse{Data: out, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 // ---- POST /api/v1/engagements/{id}/time ----------------------------------
@@ -573,6 +597,10 @@ and scope_version_id = $2 order by name asc`, actor.OrganisationID, version.ID)
 var hoursPattern = mustRegexp(`^\d{1,2}(\.\d{1,2})?$`)
 
 func (h *handlers) logTimeV1(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.d.Auth.APIRead(w, r, "engagements:write"); err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
 	id := chi.URLParam(r, "id")
 	if err := uuidParam(id); err != nil {
 		h.v1Error(w, r, err)
@@ -621,19 +649,19 @@ func (h *handlers) logTimeV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 201, dataResponse{Data: entry, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 201, dataResponse{Data: entry, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 // ---- /api/v1/engagements/{id}/timeline -----------------------------------
 
 func (h *handlers) listTimelineV1(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if err := uuidParam(id); err != nil {
+	actor, err := h.d.Auth.APIRead(w, r, "engagements:read")
+	if err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
-	actor, err := h.d.Auth.APIRead(w, r, "engagements:read")
-	if err != nil {
+	id := chi.URLParam(r, "id")
+	if err := uuidParam(id); err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
@@ -642,8 +670,9 @@ func (h *handlers) listTimelineV1(w http.ResponseWriter, r *http.Request) {
 		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
 			return err
 		}
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+timelineColumns+` from timeline_events where organisation_id = $1
-and engagement_id = $2 order by occurred_at desc limit 100`, actor.OrganisationID, id)
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("te", timelineColumns)+` from timeline_events te
+join engagements e on e.id = te.engagement_id and e.organisation_id = te.organisation_id
+where te.organisation_id = $1 and te.engagement_id = $2 and e.deleted_at is null order by te.occurred_at desc limit 100`, actor.OrganisationID, id)
 		data, err = collect(rows, err, scanTimeline)
 		return err
 	})
@@ -651,10 +680,14 @@ and engagement_id = $2 order by occurred_at desc limit 100`, actor.OrganisationI
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, dataResponse{Data: data, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, dataResponse{Data: data, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 func (h *handlers) createTimelineV1(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.d.Auth.APIRead(w, r, "notes:write"); err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
 	id := chi.URLParam(r, "id")
 	if err := uuidParam(id); err != nil {
 		h.v1Error(w, r, err)
@@ -711,7 +744,7 @@ func (h *handlers) createTimelineV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 201, dataResponse{Data: entry, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 201, dataResponse{Data: entry, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 // ---- /api/v1/tasks -------------------------------------------------------
@@ -745,7 +778,7 @@ func (h *handlers) listTasksV1(w http.ResponseWriter, r *http.Request) {
 	if status != nil {
 		conds = append(conds, "t.status = "+args.Add(*status)+"::task_status")
 	}
-	conds = append(conds, authz.EngagementVisibility(actor, "t.engagement_id", &args))
+	conds = append(conds, "(t.engagement_id is null or e.deleted_at is null)", authz.EngagementVisibility(actor, "t.engagement_id", &args))
 	where := db.And(conds...)
 	column := map[string]string{"dueAt": "t.due_at", "priority": "t.priority", "createdAt": "t.created_at"}[sort]
 	var data []Task
@@ -753,18 +786,21 @@ func (h *handlers) listTasksV1(w http.ResponseWriter, r *http.Request) {
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		qr := h.d.DB.Q(ctx)
 		offset := int64(page-1) * int64(pageSize)
-		rows, err := qr.Query(ctx, `select `+prefixColumns("t", taskColumns)+` from tasks t where `+where+
-			` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
+		rows, err := qr.Query(ctx, `select `+prefixColumns("t", taskColumns)+` from tasks t
+left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
+where `+where+` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
 		if data, err = collect(rows, err, scanTask); err != nil {
 			return err
 		}
-		return qr.QueryRow(ctx, `select count(*)::int from tasks t where `+where, args.Values()...).Scan(&total)
+		return qr.QueryRow(ctx, `select count(*)::int from tasks t
+left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
+where `+where, args.Values()...).Scan(&total)
 	})
 	if err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, pageResponse{Data: data, Pagination: pagination{page, pageSize, total}, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, pageResponse{Data: data, Pagination: pagination{page, pageSize, total}, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 func (h *handlers) createTaskV1(w http.ResponseWriter, r *http.Request) {
@@ -821,7 +857,7 @@ func (h *handlers) createTaskV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 201, dataResponse{Data: task, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 201, dataResponse{Data: task, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 // prefixColumns qualifies a comma-separated column list with alias.

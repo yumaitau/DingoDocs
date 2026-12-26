@@ -248,7 +248,7 @@ values ($1, $2, $3, 'draft', $4, $5) returning `+scopeVersionColumns, a.Organisa
  technical_criticality, scope_status, exclusion_reason, testing_restrictions, approved_methods, tags, notes)
 select $1, $2, $3, name, type, value, environment, owner, business_criticality, technical_criticality, scope_status,
  exclusion_reason, testing_restrictions, approved_methods, tags, notes
-from scope_items where organisation_id = $1 and scope_version_id = $4`, a.OrganisationID, engagementID, draft.ID, latest.ID); err != nil {
+from scope_items where organisation_id = $1 and engagement_id = $2 and scope_version_id = $4`, a.OrganisationID, engagementID, draft.ID, latest.ID); err != nil {
 				return err
 			}
 		}
@@ -382,7 +382,7 @@ func (s *Service) ApproveScopeVersion(ctx context.Context, a Actor, engagementID
 			return err
 		}
 		approved, err := scanScopeVersion(q.QueryRow(ctx, `update scope_versions set status = 'approved', approved_by = $1,
-approved_at = $2 where id = $3 and status = 'draft' returning `+scopeVersionColumns, a.UserID, time.Now(), version.ID))
+approved_at = $2 where id = $3 and organisation_id = $4 and engagement_id = $5 and status = 'draft' returning `+scopeVersionColumns, a.UserID, time.Now(), version.ID, a.OrganisationID, engagementID))
 		if db.IsNoRows(err) {
 			return errTransition("Scope version is no longer a draft")
 		}
@@ -893,7 +893,7 @@ func (s *Service) TransitionEngagement(ctx context.Context, a Actor, engagementI
 		}
 		q := s.d.DB.Q(ctx)
 		updated, err := scanEngagement(q.QueryRow(ctx, `update engagements e set status = $1, version = $2, updated_at = $3,
-archived_at = $4 where e.id = $5 and e.organisation_id = $6 and e.version = $7 returning `+engagementColumns,
+archived_at = $4 where e.id = $5 and e.organisation_id = $6 and e.deleted_at is null and e.version = $7 returning `+engagementColumns,
 			toStatus, e.Version+1, now, archivedAt, engagementID, a.OrganisationID, e.Version))
 		if db.IsNoRows(err) {
 			return errTransition("Engagement changed; reload and try again")

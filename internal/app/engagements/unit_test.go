@@ -425,3 +425,48 @@ func TestTransitionEngagementAuthenticatesBeforeDecodingBody(t *testing.T) {
 		t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
 	}
 }
+
+func TestHandlersAuthenticateBeforeUUIDValidation(t *testing.T) {
+	h := &handlers{
+		d: &app.Deps{
+			Auth: &authz.Resolver{Sessions: &session.Store{Names: session.Names(false)}},
+		},
+	}
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		fn     http.HandlerFunc
+	}{
+		{"v1 get engagement", http.MethodGet, "/api/v1/engagements/not-a-uuid", h.getEngagementV1},
+		{"v1 list assets", http.MethodGet, "/api/v1/engagements/not-a-uuid/assets", h.listAssetsV1},
+		{"v1 create asset", http.MethodPost, "/api/v1/engagements/not-a-uuid/assets", h.createAssetV1},
+		{"v1 list notes", http.MethodGet, "/api/v1/engagements/not-a-uuid/notes", h.listNotesV1},
+		{"v1 create note", http.MethodPost, "/api/v1/engagements/not-a-uuid/notes", h.createNoteV1},
+		{"v1 get scope", http.MethodGet, "/api/v1/engagements/not-a-uuid/scope", h.getScopeV1},
+		{"v1 log time", http.MethodPost, "/api/v1/engagements/not-a-uuid/time", h.logTimeV1},
+		{"v1 list timeline", http.MethodGet, "/api/v1/engagements/not-a-uuid/timeline", h.listTimelineV1},
+		{"v1 create timeline", http.MethodPost, "/api/v1/engagements/not-a-uuid/timeline", h.createTimelineV1},
+		{"v1 runbook step", http.MethodPost, "/api/v1/engagements/not-a-uuid/runbook-steps/also-bad", h.updateRunbookStepV1},
+		{"app update scope item", http.MethodPost, "/api/app/engagements/engagements/not-a-uuid/update-scope-item", h.updateScopeItem},
+		{"app transition engagement", http.MethodPost, "/api/app/engagements/engagements/not-a-uuid/transition-engagement", h.transitionEngagement},
+		{"app update runbook step", http.MethodPost, "/api/app/engagements/engagements/not-a-uuid/runbook-steps/also-bad/update", h.updateEngagementRunbookStep},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{bad"))
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", "not-a-uuid")
+			rctx.URLParams.Add("stepId", "also-bad")
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			rec := httptest.NewRecorder()
+			tc.fn(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401 before UUID check, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
+			}
+		})
+	}
+}

@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/go-chi/chi/v5"
+
 	"dingodocs/internal/app"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
@@ -46,6 +48,11 @@ func TestAPIKeyLifetime(t *testing.T) {
 	}
 	if err := AssertAPIKeyExpiry(now.Add(366*day), now); err == nil || !strings.Contains(err.Error(), "within 365 days") {
 		t.Fatalf("assert: %v", err)
+	}
+	for _, bad := range []string{"not-a-date", "2026-02-30", "2026-13-40", "9999-99-99", "2026-12-01 extra"} {
+		if _, err := APIKeyExpiryFromDate(bad, now); err == nil || !strings.Contains(err.Error(), "not a valid date") {
+			t.Fatalf("malformed date %q: %v", bad, err)
+		}
 	}
 }
 
@@ -356,5 +363,24 @@ func TestAppActionsAuthenticateBeforeReadingBody(t *testing.T) {
 				t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
 			}
 		})
+	}
+}
+
+func TestRotateWebhookAuthenticatesBeforeUUIDCheck(t *testing.T) {
+	svc := NewService(&app.Deps{
+		Auth: &authz.Resolver{Sessions: &session.Store{Names: session.Names(false)}},
+	})
+	h := v1Handlers{s: svc}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/not-a-uuid/rotate", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "not-a-uuid")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	rec := httptest.NewRecorder()
+	h.rotateWebhook(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 before UUID check, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
 	}
 }

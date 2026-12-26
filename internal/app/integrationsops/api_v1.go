@@ -26,6 +26,11 @@ func (h v1Handlers) write(w http.ResponseWriter, r *http.Request, status int, da
 	}{data, httpx.RequestIDOrNil(r)})
 }
 
+func (h v1Handlers) writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	httpx.NoStore(w)
+	httpx.WriteError(w, r, err)
+}
+
 // attributableOwner mirrors `if (!principal.userId) throw new Error(...)`.
 func attributableOwner(a authz.Actor) error {
 	if a.UserID == "" {
@@ -64,7 +69,7 @@ type webhookRow struct {
 func (h v1Handlers) listWebhooks(w http.ResponseWriter, r *http.Request) {
 	a, err := h.s.D.Auth.APIWrite(w, r, "webhooks:manage", authz.IntegrationConfigure, "")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	out := []webhookRow{}
@@ -88,7 +93,7 @@ from webhooks where organisation_id = $1 order by created_at desc`, a.Organisati
 		return rows.Err()
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.write(w, r, http.StatusOK, out)
@@ -118,39 +123,39 @@ func (h v1Handlers) createWebhook(w http.ResponseWriter, r *http.Request) {
 		err = attributableOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	body, err := decodeObject(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	in, err := parseWebhookBody(body)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	created, err := h.s.CreateWebhook(r.Context(), a, in)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.write(w, r, http.StatusCreated, created)
 }
 
 func (h v1Handlers) rotateWebhook(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if _, err := checkString([]any{}, id, true, strRule{format: "uuid"}); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	a, err := h.s.D.Auth.APIWrite(w, r, "webhooks:manage", authz.IntegrationConfigure, "")
 	if err == nil {
 		err = attributableOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if _, err := checkString([]any{}, id, true, strRule{format: "uuid"}); err != nil {
+		h.writeErr(w, r, err)
 		return
 	}
 	var out CreatedWebhook
@@ -160,7 +165,7 @@ func (h v1Handlers) rotateWebhook(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.write(w, r, http.StatusOK, out)
@@ -177,7 +182,7 @@ type channelRow struct {
 func (h v1Handlers) listChannels(w http.ResponseWriter, r *http.Request) {
 	a, err := h.s.D.Auth.APIWrite(w, r, "notifications:manage", authz.IntegrationConfigure, "")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	out := []channelRow{}
@@ -198,7 +203,7 @@ from notification_channels where organisation_id = $1 order by created_at desc`,
 		return rows.Err()
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.write(w, r, http.StatusOK, out)
@@ -249,22 +254,22 @@ func (h v1Handlers) createChannel(w http.ResponseWriter, r *http.Request) {
 		err = attributableOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	body, err := decodeObject(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	in, err := parseChannelBody(body)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	created, err := h.s.CreateNotificationChannel(r.Context(), a, in)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.write(w, r, http.StatusCreated, created)

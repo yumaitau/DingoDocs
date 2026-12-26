@@ -73,7 +73,7 @@ func (s *Service) PublishRunbookTemplate(ctx context.Context, a Actor, templateI
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
 		t, err := scanTemplate(q.QueryRow(ctx, `select `+templateColumns+` from runbook_templates
-where id = $1 and organisation_id = $2 and archived_at is null limit 1`, templateID, a.OrganisationID))
+where id = $1 and organisation_id = $2 and archived_at is null limit 1 for update`, templateID, a.OrganisationID))
 		if db.IsNoRows(err) {
 			return errRunbookScope("")
 		}
@@ -226,21 +226,26 @@ func (s *Service) UpdateEngagementRunbookStep(ctx context.Context, a Actor, in S
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
 		var current EngagementRunbookStep
-		var runbookID string
-		var runbookStarted *time.Time
+		var runbookID, engStatus string
+		var runbookStarted, engArchivedAt *time.Time
 		row := q.QueryRow(ctx, `select s.id, s.organisation_id, s.engagement_runbook_id, s.position, s.title, s.objective,
 s.procedure, s.expected_evidence, s.required, s.status, s.notes, s.finding_id, s.evidence_id, s.task_id,
-s.completed_by, s.completed_at, s.updated_at, r.id, r.started_at
-from engagement_runbook_steps s join engagement_runbooks r on r.id = s.engagement_runbook_id
-where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 limit 1`, in.StepID, a.OrganisationID, in.EngagementID)
+s.completed_by, s.completed_at, s.updated_at, r.id, r.started_at, e.status::text, e.archived_at
+from engagement_runbook_steps s
+join engagement_runbooks r on r.id = s.engagement_runbook_id and r.organisation_id = s.organisation_id
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 and e.deleted_at is null limit 1 for update of s, r`, in.StepID, a.OrganisationID, in.EngagementID)
 		err := row.Scan(&current.ID, &current.OrganisationID, &current.EngagementRunbookID, &current.Position, &current.Title,
 			&current.Objective, &current.Procedure, &current.ExpectedEvidence, &current.Required, &current.Status,
 			&current.Notes, &current.FindingID, &current.EvidenceID, &current.TaskID, &current.CompletedBy,
-			&current.CompletedAt, &current.UpdatedAt, &runbookID, &runbookStarted)
+			&current.CompletedAt, &current.UpdatedAt, &runbookID, &runbookStarted, &engStatus, &engArchivedAt)
 		if db.IsNoRows(err) {
 			return errRunbookScope("Runbook step is unavailable")
 		}
 		if err != nil {
+			return err
+		}
+		if err := AssertEngagementWritableRow(engStatus, engArchivedAt); err != nil {
 			return err
 		}
 		for _, link := range []struct {

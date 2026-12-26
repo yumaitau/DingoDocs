@@ -13,6 +13,7 @@ import (
 
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
 )
 
 // Ports of jira.ts, ado.ts, github-issues.ts and servicenow.ts. Every
@@ -194,8 +195,18 @@ func (s *Service) PushFindingToJira(ctx context.Context, a authz.Actor, findingI
 		if config, err = s.loadJira(ctx, a.OrganisationID); err != nil {
 			return err
 		}
-		err = s.D.DB.Q(ctx).QueryRow(ctx, `select id::text, title, identifier, severity, status, executive_summary, technical_detail, remediation, source_provenance
-from findings where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(
+		var args db.Args
+		where := db.And(
+			"f.id = "+args.Add(findingID),
+			"f.organisation_id = "+args.Add(a.OrganisationID),
+			"f.deleted_at is null",
+			"e.deleted_at is null",
+			authz.EngagementVisibility(a, "f.engagement_id", &args),
+		)
+		err = s.D.DB.Q(ctx).QueryRow(ctx, `select f.id::text, f.title, f.identifier, f.severity, f.status, f.executive_summary, f.technical_detail, f.remediation, f.source_provenance
+from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where `+where+` limit 1`, args.Values()...).Scan(
 			&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remedy, &f.Provenance)
 		if isNoRows(err) {
 			return apperr.Domain("Finding was not found")
@@ -266,7 +277,7 @@ from findings where id = $1 and organisation_id = $2 and deleted_at is null limi
 	}
 	err = s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		if _, err := s.D.DB.Q(ctx).Exec(ctx, `update findings set source_provenance = coalesce(source_provenance, '{}'::jsonb) || jsonb_build_object('jiraKey', $3::text), updated_at = now()
-where id = $1 and organisation_id = $2`, f.ID, a.OrganisationID, created.Key); err != nil {
+where id = $1 and organisation_id = $2 and deleted_at is null`, f.ID, a.OrganisationID, created.Key); err != nil {
 			return err
 		}
 		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.jira.issue_created", "finding", f.ID, map[string]any{"jiraKey": created.Key})
@@ -320,8 +331,18 @@ func (s *Service) PullJiraStatus(ctx context.Context, a authz.Actor, findingID s
 		if config, err = s.loadJira(ctx, a.OrganisationID); err != nil {
 			return err
 		}
-		err = s.D.DB.Q(ctx).QueryRow(ctx, `select status, source_provenance from findings
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(&status, &provenance)
+		var args db.Args
+		where := db.And(
+			"f.id = "+args.Add(findingID),
+			"f.organisation_id = "+args.Add(a.OrganisationID),
+			"f.deleted_at is null",
+			"e.deleted_at is null",
+			authz.EngagementVisibility(a, "f.engagement_id", &args),
+		)
+		err = s.D.DB.Q(ctx).QueryRow(ctx, `select f.status, f.source_provenance
+from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where `+where+` limit 1`, args.Values()...).Scan(&status, &provenance)
 		if isNoRows(err) {
 			return apperr.Domain("Finding was not found")
 		}

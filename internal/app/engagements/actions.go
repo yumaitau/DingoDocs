@@ -252,7 +252,7 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, *clientI
 				retention.set(k, *days[k])
 			}
 		}
-		_, err = q.Exec(ctx, `update clients set report_preferences = $1, retention_policy = $2, updated_at = $3 where id = $4 and organisation_id = $5`,
+		_, err = q.Exec(ctx, `update clients set report_preferences = $1, retention_policy = $2, updated_at = $3 where id = $4 and organisation_id = $5 and deleted_at is null`,
 			prefs.json(), retention.json(), time.Now(), *clientID, actor.OrganisationID)
 		return err
 	})
@@ -348,9 +348,13 @@ var (
 	optionalTextSpec = strSpec{trim: true, max: 10_000, optional: true}
 )
 
-// workspaceAction runs the shared prologue: id.parse(engagementId),
-// requirePermission(permission, {engagementId}), then parse(body).
+// workspaceAction runs the shared prologue: internal session check,
+// id.parse(engagementId), requirePermission(permission, {engagementId}), then parse(body).
 func (h *handlers) workspaceAction(w http.ResponseWriter, r *http.Request, p authz.Permission) (authz.Actor, string, input, bool) {
+	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
+		h.fail(w, r, err)
+		return authz.Actor{}, "", input{}, false
+	}
 	id, err := boundEngagement(r)
 	if err != nil {
 		h.fail(w, r, err)
@@ -706,12 +710,12 @@ func (h *handlers) logWorkspaceTime(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) transitionEngagement(w http.ResponseWriter, r *http.Request) {
-	id, err := boundEngagement(r)
-	if err != nil {
+	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
+	id, err := boundEngagement(r)
+	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -883,6 +887,10 @@ func (val *v) optionalID(in input, key string) *string {
 }
 
 func (h *handlers) updateEngagementRunbookStep(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	id, err := boundEngagement(r)
 	if err != nil {
 		h.fail(w, r, err)
@@ -1328,30 +1336,32 @@ func (h *handlers) upsertSLAPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = h.tenant(r, actor, func(ctx context.Context) error {
-		q := h.d.DB.Q(ctx)
-		cid := emptyToNil(clientID)
-		if cid != nil {
-			if err := h.requireClient(ctx, actor, *cid); err != nil {
-				return err
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			cid := emptyToNil(clientID)
+			if cid != nil {
+				if err := h.requireClient(ctx, actor, *cid); err != nil {
+					return err
+				}
 			}
-		}
-		var existing string
-		var err error
-		if cid != nil {
-			err = q.QueryRow(ctx, `select id from sla_policies where organisation_id = $1 and severity = $2 and client_id = $3 limit 1`,
-				actor.OrganisationID, *severity, *cid).Scan(&existing)
-		} else {
-			err = q.QueryRow(ctx, `select id from sla_policies where organisation_id = $1 and severity = $2 and client_id is null limit 1`,
-				actor.OrganisationID, *severity).Scan(&existing)
-		}
-		switch {
-		case err == nil:
-			_, err = q.Exec(ctx, `update sla_policies set days = $1 where id = $2 and organisation_id = $3`, days, existing, actor.OrganisationID)
-		case db.IsNoRows(err):
-			_, err = q.Exec(ctx, `insert into sla_policies (organisation_id, client_id, severity, days) values ($1, $2, $3, $4)`,
-				actor.OrganisationID, cid, *severity, days)
-		}
-		return err
+			var existing string
+			var err error
+			if cid != nil {
+				err = q.QueryRow(ctx, `select id from sla_policies where organisation_id = $1 and severity = $2 and client_id = $3 limit 1 for update`,
+					actor.OrganisationID, *severity, *cid).Scan(&existing)
+			} else {
+				err = q.QueryRow(ctx, `select id from sla_policies where organisation_id = $1 and severity = $2 and client_id is null limit 1 for update`,
+					actor.OrganisationID, *severity).Scan(&existing)
+			}
+			switch {
+			case err == nil:
+				_, err = q.Exec(ctx, `update sla_policies set days = $1 where id = $2 and organisation_id = $3`, days, existing, actor.OrganisationID)
+			case db.IsNoRows(err):
+				_, err = q.Exec(ctx, `insert into sla_policies (organisation_id, client_id, severity, days) values ($1, $2, $3, $4)`,
+					actor.OrganisationID, cid, *severity, days)
+			}
+			return err
+		})
 	})
 	if err != nil {
 		h.fail(w, r, err)
