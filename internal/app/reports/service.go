@@ -274,6 +274,36 @@ func (s *Service) lockReport(ctx context.Context, organisationID, id string) (*R
 	return s.loadReport(ctx, organisationID, id, true)
 }
 
+// lockReportAndWritableEngagement acquires locks in canonical parent-before-child
+// order (engagements FOR SHARE -> reports FOR UPDATE) so report mutations cannot
+// deadlock against engagement archival or sibling writes.
+func (s *Service) lockReportAndWritableEngagement(ctx context.Context, organisationID, id string) (*ReportRow, error) {
+	if !db.IsUUID(id) {
+		return nil, ScopeError("")
+	}
+	var engagementID string
+	err := s.q(ctx).QueryRow(ctx, `select r.engagement_id::text from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, id, organisationID).Scan(&engagementID)
+	if db.IsNoRows(err) {
+		return nil, ScopeError("")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.lockWritableEngagement(ctx, organisationID, engagementID); err != nil {
+		return nil, err
+	}
+	r, err := s.lockReport(ctx, organisationID, id)
+	if err != nil {
+		return nil, err
+	}
+	if r.EngagementID != engagementID {
+		return nil, ScopeError("")
+	}
+	return r, nil
+}
+
 func (s *Service) loadReport(ctx context.Context, organisationID, id string, forUpdate bool) (*ReportRow, error) {
 	if !db.IsUUID(id) {
 		return nil, ScopeError("")
@@ -663,7 +693,7 @@ func (s *Service) buildModel(ctx context.Context, in buildInput) (*DocumentModel
 	}
 	scope = []ScopeRow{}
 	if scopeVersionID != "" {
-		rows, err := q.Query(ctx, `select name, value, scope_status from scope_items where organisation_id = $1 and scope_version_id = $2 order by name asc`, in.OrganisationID, scopeVersionID)
+		rows, err := q.Query(ctx, `select name, value, scope_status from scope_items where organisation_id = $1 and scope_version_id = $2 order by name asc, id asc`, in.OrganisationID, scopeVersionID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -675,7 +705,7 @@ func (s *Service) buildModel(ctx context.Context, in buildInput) (*DocumentModel
 			return nil, nil, err
 		}
 	}
-	rows, err := q.Query(ctx, `select name, type, identifier, criticality from assets where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by name asc`, in.OrganisationID, in.Engagement.ID)
+	rows, err := q.Query(ctx, `select name, type, identifier, criticality from assets where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by name asc, id asc`, in.OrganisationID, in.Engagement.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -695,7 +725,7 @@ func (s *Service) buildModel(ctx context.Context, in buildInput) (*DocumentModel
 proof_of_concept, business_impact, technical_impact, remediation, "references", mappings, cwe, owasp, attack_techniques, cve, epss_score, kev,
 compliance_tags, cvss_vector, cvss_score::text
 from findings where organisation_id = $1 and engagement_id = $2 and status::text = any($3) and deleted_at is null
-order by findings.severity desc, findings.identifier asc`, in.OrganisationID, in.Engagement.ID, ReportableFindingStatuses)
+order by findings.severity desc, findings.identifier asc, findings.id asc`, in.OrganisationID, in.Engagement.ID, ReportableFindingStatuses)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -727,7 +757,7 @@ order by findings.severity desc, findings.identifier asc`, in.OrganisationID, in
 	}
 
 	rows, err = q.Query(ctx, `select id::text, original_filename, media_type, classification::text, sha256 from evidence
-where organisation_id = $1 and engagement_id = $2 and deleted_at is null and quarantined_at is null and malware_scan_status <> 'infected' order by original_filename asc`, in.OrganisationID, in.Engagement.ID)
+where organisation_id = $1 and engagement_id = $2 and deleted_at is null and quarantined_at is null and malware_scan_status <> 'infected' order by original_filename asc, id asc`, in.OrganisationID, in.Engagement.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -757,7 +787,7 @@ where organisation_id = $1 and engagement_id = $2 and deleted_at is null and qua
 			linked[id] = true
 		}
 		rows, err = q.Query(ctx, `select fa.finding_id::text, a.name from finding_assets fa join assets a on a.id = fa.asset_id and a.organisation_id = fa.organisation_id
-where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at is null`, in.OrganisationID, findingIDs)
+where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at is null order by a.name asc, a.id asc`, in.OrganisationID, findingIDs)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -786,7 +816,7 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 			args = append(args, in.Engagement.ClientID)
 		}
 		var raw []byte
-		err := q.QueryRow(ctx, `select definition from risk_matrices where organisation_id = $1 and `+clause+` and is_default = true and superseded_at is null order by version desc limit 1`, args...).Scan(&raw)
+		err := q.QueryRow(ctx, `select definition from risk_matrices where organisation_id = $1 and `+clause+` and is_default = true and superseded_at is null order by version desc, id desc limit 1`, args...).Scan(&raw)
 		if err == nil {
 			var rm RiskMatrix
 			if json.Unmarshal(raw, &rm) == nil {
@@ -1147,11 +1177,8 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 	}
 	var content *DocumentModel
 	err = s.DB.Tx(ctx, func(ctx context.Context) error {
-		r, err := s.lockReport(ctx, a.OrganisationID, reportID)
+		r, err := s.lockReportAndWritableEngagement(ctx, a.OrganisationID, reportID)
 		if err != nil {
-			return err
-		}
-		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
 			return err
 		}
 		if !db.IsUUID(versionID) {
@@ -1254,11 +1281,8 @@ func refreshSummarySections(current, fresh *DocumentModel) []ModelSection {
 func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string) (*VersionRow, error) {
 	var out *VersionRow
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
-		r, err := s.lockReport(ctx, a.OrganisationID, reportID)
+		r, err := s.lockReportAndWritableEngagement(ctx, a.OrganisationID, reportID)
 		if err != nil {
-			return err
-		}
-		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
 			return err
 		}
 		current, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, true)
@@ -1323,11 +1347,8 @@ values ($1, $2, $3, $4, 'draft', $5, $6, $7) returning `+versionCols, id, a.Orga
 func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Actor, reportID, toStatus string, comment *string) (*ReportRow, func(context.Context), error) {
 	var updated *ReportRow
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
-		r, err := s.lockReport(ctx, a.OrganisationID, reportID)
+		r, err := s.lockReportAndWritableEngagement(ctx, a.OrganisationID, reportID)
 		if err != nil {
-			return err
-		}
-		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
 			return err
 		}
 		v, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, true)
@@ -1439,11 +1460,8 @@ func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a
 	}
 	var out *VersionRow
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
-		r, err := s.lockReport(ctx, a.OrganisationID, reportID)
+		r, err := s.lockReportAndWritableEngagement(ctx, a.OrganisationID, reportID)
 		if err != nil {
-			return err
-		}
-		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
 			return err
 		}
 		v, err := scanVersion(s.q(ctx).QueryRow(ctx, `select `+versionCols+` from report_versions where report_id = $1 and version = $2 and organisation_id = $3 for update`, r.ID, r.CurrentVersion, a.OrganisationID))
@@ -1512,6 +1530,9 @@ func (s *Service) GenerateJobForOrg(ctx context.Context, organisationID, reportV
 	if err != nil {
 		return err
 	}
+	if v.Immutable {
+		return nil
+	}
 	var clientID, reportID string
 	err = s.DB.System().QueryRow(ctx, `select r.client_id::text, r.id::text from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
@@ -1522,25 +1543,50 @@ where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, v.
 	if err != nil {
 		return err
 	}
-	if _, err := s.DB.System().Exec(ctx, `update report_versions set render_status = 'running', render_error = null where id = $1 and organisation_id = $2`, v.ID, v.OrganisationID); err != nil {
+	var claimedID string
+	err = s.DB.System().QueryRow(ctx, `update report_versions set render_status = 'running', render_error = null
+where id = $1 and organisation_id = $2 and not immutable returning id::text`, v.ID, v.OrganisationID).Scan(&claimedID)
+	if db.IsNoRows(err) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	keys, sums := v.ExportKeys, v.ExportChecksums
 	var stored []string
 	provider := s.Storage()
-	fail := func(cause error) error {
+	cleanupStored := func() {
+		if provider == nil || len(stored) == 0 {
+			return
+		}
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		if provider != nil {
-			for _, k := range stored {
-				_ = provider.Delete(cleanupCtx, k)
-			}
+		for _, k := range stored {
+			_ = provider.Delete(cleanupCtx, k)
 		}
+	}
+	fail := func(cause error) error {
+		cleanupStored()
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
 		msg := sliceUTF16(cause.Error(), 2000)
-		if _, err := s.DB.System().Exec(cleanupCtx, `update report_versions set render_status = 'failed', render_error = $1 where id = $2 and organisation_id = $3`, msg, v.ID, v.OrganisationID); err != nil {
+		if _, err := s.DB.System().Exec(cleanupCtx, `update report_versions set render_status = 'failed', render_error = $1
+where id = $2 and organisation_id = $3 and not immutable and render_status = 'running'`, msg, v.ID, v.OrganisationID); err != nil {
 			logx.Error("report.render_failed_update", map[string]any{"reportVersionId": v.ID})
 		}
 		return cause
+	}
+	selected := make([]string, 0, len(formats))
+	for _, format := range formats {
+		if !IsFormat(format) {
+			return fail(fmt.Errorf("Unsupported report export format: %s", format))
+		}
+		if !slices.Contains(selected, format) {
+			selected = append(selected, format)
+		}
+	}
+	if len(selected) == 0 {
+		return fail(errors.New("No valid export formats were requested"))
 	}
 	if provider == nil {
 		return fail(errors.New("Storage provider is not configured"))
@@ -1549,7 +1595,7 @@ where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, v.
 	if err != nil {
 		return fail(err)
 	}
-	for _, format := range formats {
+	for _, format := range selected {
 		output, err := renderStored(v.Content, model, format)
 		if err != nil {
 			return fail(err)
@@ -1572,11 +1618,16 @@ where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, v.
 	if checksum == "" {
 		checksum = sums["docx"]
 	}
-	_, err = s.DB.System().Exec(ctx, `update report_versions set export_keys = $1, export_checksums = $2, storage_key_pdf = $3, storage_key_docx = $4,
-checksum = $5, render_status = 'completed', rendered_at = $6, render_error = null where id = $7 and organisation_id = $8`,
+	tag, err := s.DB.System().Exec(ctx, `update report_versions set export_keys = $1, export_checksums = $2, storage_key_pdf = $3, storage_key_docx = $4,
+checksum = $5, render_status = 'completed', rendered_at = $6, render_error = null
+where id = $7 and organisation_id = $8 and not immutable and render_status = 'running'`,
 		kb, sb, nullable(keys["pdf"]), nullable(keys["docx"]), nullable(checksum), s.now(), v.ID, v.OrganisationID)
 	if err != nil {
 		return fail(err)
+	}
+	if tag.RowsAffected() == 0 {
+		cleanupStored()
+		return nil
 	}
 	return nil
 }
@@ -1604,7 +1655,7 @@ func (s *Service) GetWorkspace(ctx context.Context, organisationID, reportID str
 		return nil, err
 	}
 	rows, err = s.q(ctx).Query(ctx, `select id::text, organisation_id::text, report_id::text, report_version_id::text, from_status::text, to_status::text, actor_id::text, comment, created_at
-from report_transitions where organisation_id = $1 and report_id = $2 order by created_at asc`, organisationID, reportID)
+from report_transitions where organisation_id = $1 and report_id = $2 order by created_at asc, id asc`, organisationID, reportID)
 	if err != nil {
 		return nil, err
 	}
@@ -1664,11 +1715,8 @@ where v.id = $1 and v.organisation_id = $2 and e.deleted_at is null limit 1`, re
 func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string) (*DocumentModel, error) {
 	var out *DocumentModel
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
-		r, err := s.lockReport(ctx, a.OrganisationID, reportID)
+		r, err := s.lockReportAndWritableEngagement(ctx, a.OrganisationID, reportID)
 		if err != nil {
-			return err
-		}
-		if err := s.lockWritableEngagement(ctx, a.OrganisationID, r.EngagementID); err != nil {
 			return err
 		}
 		v, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, true)

@@ -142,7 +142,7 @@ func (h *handlers) listFor(w http.ResponseWriter, r *http.Request, actor authz.A
 		}
 		rows, err := q.Query(ctx, `select `+reportColsR+` from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where `+where+` order by r.updated_at desc limit `+strconv.Itoa(size)+` offset `+strconv.FormatInt(offset, 10), values...)
+where `+where+` order by r.updated_at desc, r.id desc limit `+strconv.Itoa(size)+` offset `+strconv.FormatInt(offset, 10), values...)
 		if err != nil {
 			return err
 		}

@@ -386,6 +386,34 @@ values ($1, $2, $3, $4, 'draft', 1, $5, $6, $6)`,
 	}
 }
 
+func TestQueueGenerationRejectsInvalidOnlyFormatsAndListExcludesDeletedClientEngagements(t *testing.T) {
+	h := newHTTPFixture(t)
+	reportID := h.createReport(t, "Format Guard Report")
+
+	// Providing only invalid formats must fail with 422 rather than silently queuing all 7 formats.
+	w := h.do("POST", "/api/app/reports/reports/"+reportID+"/queue-generation", map[string]any{"formats": []string{"exe"}}, true)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "Select at least one valid export format") {
+		t.Fatalf("invalid-only formats => %d %s", w.Code, w.Body.String())
+	}
+
+	// Engagements belonging to soft-deleted clients must not appear in the new-report dropdown.
+	deletedClient := uuid.NewString()
+	orphanEng := uuid.NewString()
+	h.exec(`insert into clients (id, organisation_id, name, deleted_at) values ($1, $2, 'Retired Client', now())`, deletedClient, h.orgA)
+	h.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status) values ($1, $2, $3, 'Orphaned Engagement', 'ORPH-001', 'Web', 'reporting')`, orphanEng, h.orgA, deletedClient)
+
+	lw := h.do("GET", "/api/app/reports/reports", nil, false)
+	if lw.Code != 200 {
+		t.Fatalf("list page => %d %s", lw.Code, lw.Body.String())
+	}
+	list := decode[listPage](t, lw)
+	for _, e := range list.Engagements {
+		if e.ID == orphanEng {
+			t.Fatalf("soft-deleted client's engagement leaked into reports dropdown: %+v", list.Engagements)
+		}
+	}
+}
+
 func orExt(format string) string {
 	if format == "markdown" {
 		return ""

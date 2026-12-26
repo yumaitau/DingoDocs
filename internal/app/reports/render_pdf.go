@@ -77,6 +77,7 @@ func (d *pdfDoc) setFont(kind string, size float64) {
 }
 
 func (d *pdfDoc) txt(s string) string {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\x00", "")
 	if d.font == "ReportCode" {
 		return s
 	}
@@ -240,7 +241,7 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 			d.setFont("code", 9)
 			saved := d.size
 			d.f.SetX(pdfMarginSide)
-			f.MultiCell(d.contentWidth(), saved*pdfLineFactor+2, content, "", "L", false)
+			f.MultiCell(d.contentWidth(), saved*pdfLineFactor+2, d.txt(content), "", "L", false)
 			d.setFont("body", bodySize)
 		case "image":
 			img, err := loadReportImage(def.Options["imageDataUri"])

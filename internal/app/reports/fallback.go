@@ -278,7 +278,7 @@ func (s *Service) HandleJob(ctx context.Context, payload map[string]any) error {
 func (s *Service) HandleJobForOrg(ctx context.Context, organisationID string, payload map[string]any) error {
 	versionID, ok := payload["reportVersionId"].(string)
 	raw, isList := payload["formats"].([]any)
-	if !ok || !isList || (organisationID != "" && !db.IsUUID(organisationID)) {
+	if !ok || !isList || len(raw) == 0 || (organisationID != "" && !db.IsUUID(organisationID)) {
 		return errors.New("Report generation job payload is invalid")
 	}
 	formats := make([]string, 0, len(raw))

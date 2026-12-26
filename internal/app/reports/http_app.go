@@ -357,13 +357,7 @@ func (h *handlers) transitionAction(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) queueGenerationAction(w http.ResponseWriter, r *http.Request) {
 	h.withReportPermission(w, r, fixed(authz.DataExport), httpx.DefaultJSONBodyLimit,
 		func(ctx context.Context, a authz.Actor, ws *Workspace, f formFields) (string, any, func(context.Context), error) {
-			formats := []string{}
-			for _, v := range f.all("formats") {
-				if IsFormat(v) {
-					formats = append(formats, v)
-				}
-			}
-			v, err := h.svc.QueueGeneration(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, formats)
+			v, err := h.svc.QueueGeneration(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, f.all("formats"))
 			if err != nil {
 				return "", nil, nil, err
 			}
@@ -450,7 +444,7 @@ func (h *handlers) listPageData(w http.ResponseWriter, r *http.Request) {
 		where := db.And("r.organisation_id = "+a.Add(actor.OrganisationID), "e.deleted_at is null", authz.EngagementVisibility(actor, "r.engagement_id", &a))
 		rows, err := q.Query(ctx, `select r.id::text, r.title, r.status::text, r.current_version, r.updated_at from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where `+where+` order by r.updated_at desc`, a.Values()...)
+where `+where+` order by r.updated_at desc, r.id desc`, a.Values()...)
 		if err != nil {
 			return err
 		}
@@ -461,8 +455,10 @@ where `+where+` order by r.updated_at desc`, a.Values()...)
 			return err
 		}
 		var b db.Args
-		where = db.And("organisation_id = "+b.Add(actor.OrganisationID), "deleted_at is null", authz.EngagementVisibility(actor, "engagements.id", &b))
-		rows, err = q.Query(ctx, `select id::text, name from engagements where `+where+` order by created_at desc`, b.Values()...)
+		where = db.And("e.organisation_id = "+b.Add(actor.OrganisationID), "e.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &b))
+		rows, err = q.Query(ctx, `select e.id::text, e.name from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id and c.deleted_at is null
+where `+where+` order by e.created_at desc, e.id desc`, b.Values()...)
 		if err != nil {
 			return err
 		}
@@ -472,7 +468,7 @@ where `+where+` order by r.updated_at desc`, a.Values()...)
 		}); err != nil {
 			return err
 		}
-		rows, err = q.Query(ctx, `select id::text, name, version from report_templates where organisation_id = $1 and superseded_at is null order by version desc`, actor.OrganisationID)
+		rows, err = q.Query(ctx, `select id::text, name, version from report_templates where organisation_id = $1 and superseded_at is null order by version desc, id desc`, actor.OrganisationID)
 		if err != nil {
 			return err
 		}
@@ -648,7 +644,7 @@ func (h *handlers) templatesPageData(w http.ResponseWriter, r *http.Request) {
 	}
 	cards := []templateCard{}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+templateCols+` from report_templates where organisation_id = $1 order by created_at desc`, actor.OrganisationID)
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+templateCols+` from report_templates where organisation_id = $1 order by created_at desc, id desc`, actor.OrganisationID)
 		if err != nil {
 			return err
 		}
@@ -694,7 +690,7 @@ func (h *handlers) newTemplatePageData(w http.ResponseWriter, r *http.Request) {
 	copyID := r.URL.Query().Get("copy")
 	out := newTemplatePage{Clients: []optionRow{}, Starters: Starters()}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select id::text, name from clients where organisation_id = $1 and deleted_at is null order by name`, actor.OrganisationID)
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select id::text, name from clients where organisation_id = $1 and deleted_at is null order by name asc, id asc`, actor.OrganisationID)
 		if err != nil {
 			return err
 		}
@@ -788,7 +784,7 @@ func (h *handlers) engagementReportsData(w http.ResponseWriter, r *http.Request)
 		}
 		rows, err := h.d.DB.Q(ctx).Query(ctx, `select r.id::text, r.title, r.status::text, r.created_at, r.updated_at from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null order by r.updated_at desc`, actor.OrganisationID, id)
+where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null order by r.updated_at desc, r.id desc`, actor.OrganisationID, id)
 		if err != nil {
 			return err
 		}

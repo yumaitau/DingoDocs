@@ -454,4 +454,13 @@ func TestRenderEdgeCasesWhitespaceLogoWideTableAndMultilineMarkdown(t *testing.T
 	if !strings.Contains(docxFiles["word/document.xml"], "Line 1</w:t></w:r><w:r><w:br/></w:r>") {
 		t.Fatal("docx table cell did not preserve line breaks with <w:br/>")
 	}
+
+	mCode := fixtureModel()
+	mCode.Sections = []ModelSection{
+		{Definition: sec("code", "code", "Console output"), Content: ptr("echo hi\r\nnull\x00byte\r\nwhoami")},
+	}
+	pdfCode, err := Render(mCode, "pdf")
+	if err != nil || string(pdfCode[:4]) != "%PDF" {
+		t.Fatalf("pdf render with NUL/CRLF in code block failed: %v", err)
+	}
 }

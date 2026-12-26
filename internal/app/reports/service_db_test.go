@@ -782,4 +782,149 @@ values ($1,$2::uuid,$3,$4::uuid,'malware.bin','local',$2::text||'/'||$4::text||'
 			t.Fatalf("concurrent CreateTemplate versions = %v, want [1 2 3 4]", versions)
 		}
 	})
+
+	t.Run("GenerateJobForOrg protects immutable versions, rejects invalid formats, and cleans up stale renders", func(t *testing.T) {
+		var immVersionID, staleVersionID string
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Job Guard Template", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			c1, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Immutable Guard Report", "")
+			if err != nil {
+				return err
+			}
+			c2, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Stale Render Guard Report", "")
+			if err != nil {
+				return err
+			}
+			immVersionID, staleVersionID = c1.Version.ID, c2.Version.ID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// HandleJobForOrg must reject an empty formats list instead of marking completed with zero exports.
+		if err := f.svc.HandleJobForOrg(f.ctx, f.orgA, map[string]any{
+			"reportVersionId": staleVersionID,
+			"formats":         []any{},
+		}); err == nil {
+			t.Fatal("expected HandleJobForOrg to reject empty formats")
+		}
+
+		// GenerateJobForOrg must reject unknown formats cleanly and not store bogus export keys.
+		if err := f.svc.GenerateJobForOrg(f.ctx, f.orgA, staleVersionID, []string{"exe"}); err == nil {
+			t.Fatal("expected GenerateJobForOrg to reject unknown format")
+		}
+		var badStatus string
+		_ = f.pool.QueryRow(f.ctx, `select render_status from report_versions where id = $1`, staleVersionID).Scan(&badStatus)
+		if badStatus != "failed" {
+			t.Fatalf("invalid format render_status = %q, want failed", badStatus)
+		}
+
+		// Immutable version must not be touched by a replayed job.
+		f.exec(`update report_versions set status = 'published', immutable = true, render_status = 'completed', export_keys = '{"html":"orig-key"}'::jsonb where id = $1`, immVersionID)
+		putCalled := false
+		hookStore := &putHookStore{
+			base: f.store,
+			onPut: func() {
+				putCalled = true
+			},
+		}
+		svcImm := *f.svc
+		svcImm.Storage = func() storage.Provider { return hookStore }
+		if err := svcImm.GenerateJobForOrg(f.ctx, f.orgA, immVersionID, []string{"html"}); err != nil {
+			t.Fatalf("immutable GenerateJobForOrg err = %v", err)
+		}
+		if putCalled {
+			t.Fatal("immutable version should not trigger storage writes")
+		}
+		var immKeys map[string]string
+		_ = f.pool.QueryRow(f.ctx, `select export_keys from report_versions where id = $1`, immVersionID).Scan(&immKeys)
+		if immKeys["html"] != "orig-key" {
+			t.Fatalf("immutable export_keys mutated: %+v", immKeys)
+		}
+
+		// If the version becomes invalidated/immutable while rendering is in progress,
+		// GenerateJobForOrg must clean up uploaded storage objects and not overwrite the row.
+		var uploadedKey string
+		raceStore := &putHookStore{
+			base: f.store,
+			onPutKey: func(key string) {
+				uploadedKey = key
+				f.exec(`update report_versions set render_status = 'not_requested', export_keys = '{}'::jsonb where id = $1`, staleVersionID)
+			},
+		}
+		svcRace := *f.svc
+		svcRace.Storage = func() storage.Provider { return raceStore }
+		if err := svcRace.GenerateJobForOrg(f.ctx, f.orgA, staleVersionID, []string{"html"}); err != nil {
+			t.Fatalf("stale render GenerateJobForOrg err = %v", err)
+		}
+		if uploadedKey == "" {
+			t.Fatal("expected raceStore to observe uploaded key")
+		}
+		if exists, _ := f.store.Exists(f.ctx, uploadedKey); exists {
+			t.Fatalf("stale render object %q was not cleaned up", uploadedKey)
+		}
+		var afterStatus string
+		var afterKeys map[string]string
+		_ = f.pool.QueryRow(f.ctx, `select render_status, export_keys from report_versions where id = $1`, staleVersionID).Scan(&afterStatus, &afterKeys)
+		if afterStatus != "not_requested" || len(afterKeys) != 0 {
+			t.Fatalf("stale render overwrote version: status=%q keys=%+v", afterStatus, afterKeys)
+		}
+	})
+
+	t.Run("orders finding AffectedAssets deterministically by asset name", func(t *testing.T) {
+		zAsset, aAsset := uuid.NewString(), uuid.NewString()
+		f.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier, criticality) values
+($1,$2,$3,'Zeta Host','host','zeta.report.test','low'),
+($4,$2,$3,'Alpha Host','host','alpha.report.test','high')`, zAsset, f.orgA, f.engagement, aAsset)
+		f.exec(`insert into finding_assets (organisation_id, finding_id, asset_id) values ($1,$2,$3),($1,$2,$4)`, f.orgA, f.finding, zAsset, aAsset)
+		var built *Created
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Asset Order Template", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			built, err = f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Asset Order Report", "")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(built.Model.Findings) == 0 {
+			t.Fatal("missing finding")
+		}
+		got := built.Model.Findings[0].AffectedAssets
+		if !slices.IsSorted(got) || len(got) < 2 {
+			t.Fatalf("AffectedAssets not sorted deterministically: %v", got)
+		}
+	})
 }
+
+type putHookStore struct {
+	base     storage.Provider
+	onPut    func()
+	onPutKey func(string)
+}
+
+func (s *putHookStore) Name() string { return s.base.Name() }
+func (s *putHookStore) Put(ctx context.Context, in storage.PutInput) (storage.StoredObject, error) {
+	if s.onPut != nil {
+		s.onPut()
+	}
+	obj, err := s.base.Put(ctx, in)
+	if err == nil && s.onPutKey != nil {
+		s.onPutKey(obj.Key)
+	}
+	return obj, err
+}
+func (s *putHookStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	return s.base.Get(ctx, key)
+}
+func (s *putHookStore) Delete(ctx context.Context, key string) error {
+	return s.base.Delete(ctx, key)
+}
+func (s *putHookStore) Exists(ctx context.Context, key string) (bool, error) {
+	return s.base.Exists(ctx, key)
+}
+func (s *putHookStore) HealthCheck(ctx context.Context) error { return s.base.HealthCheck(ctx) }
