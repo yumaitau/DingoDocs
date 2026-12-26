@@ -1,8 +1,11 @@
 package findings
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"mime/multipart"
+	"net/textproto"
 	"net/url"
 	"regexp"
 	"strings"
@@ -302,5 +305,96 @@ func TestUploadErrorMessageSanitisesInternalErrors(t *testing.T) {
 	msg, dupID, internal = uploadErrorMessage(errors.New("open /var/lib/dingodocs/secret-path: permission denied"))
 	if !internal || dupID != nil || msg != "Evidence upload failed" {
 		t.Fatalf("os error leaked: %q %v %v", msg, dupID, internal)
+	}
+}
+
+func TestDetectMediaTypeAndContentSignatureMatrix(t *testing.T) {
+	accept := []struct {
+		name     string
+		body     []byte
+		declared string
+		detected string
+	}{
+		{"jpeg", []byte{0xff, 0xd8, 0xff, 0xe0}, "image/jpeg", "image/jpeg"},
+		{"webp", []byte("RIFF1234WEBPxxxx"), "image/webp", "image/webp"},
+		{"pdf", []byte("%PDF-1.7\n"), "application/pdf", "application/pdf"},
+		{"zip as docx", []byte{0x50, 0x4b, 0x03, 0x04, 0x14, 0x00}, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/zip"},
+		{"mp4", []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'}, "video/mp4", "video/mp4"},
+		{"pcap le", []byte{0xd4, 0xc3, 0xb2, 0xa1, 0x02, 0x00}, "application/vnd.tcpdump.pcap", "application/vnd.tcpdump.pcap"},
+		{"pcapng", []byte{0x0a, 0x0d, 0x0d, 0x0a, 0x00, 0x00}, "application/vnd.tcpdump.pcap", "application/vnd.tcpdump.pcap"},
+		{"utf8 bom json", append([]byte{0xef, 0xbb, 0xbf}, []byte(`{"ok":true}`)...), "application/json", "application/json"},
+		{"xml", []byte("  <nmaprun></nmaprun>"), "application/xml", "application/xml"},
+		{"csv as text", []byte("id,title\n1,test\n"), "text/csv", "text/plain"},
+		{"yaml as text", []byte("title: test\nseverity: high\n"), "application/yaml", "text/plain"},
+	}
+	for _, tc := range accept {
+		t.Run("accept/"+tc.name, func(t *testing.T) {
+			got, err := ValidateContentSignature(tc.body, tc.declared)
+			if err != nil || got != tc.detected {
+				t.Fatalf("got (%q, %v), want %q", got, err, tc.detected)
+			}
+		})
+	}
+
+	reject := []struct {
+		name     string
+		body     []byte
+		declared string
+	}{
+		{"invalid json disguised as json", []byte("{not json"), "application/json"},
+		{"binary with nul disguised as text", []byte("hello\x00world"), "text/plain"},
+		{"invalid utf8 disguised as text", []byte{0xff, 0xfe, 0xfd}, "text/plain"},
+		{"html disguised as png", []byte("<html><script>alert(1)</script></html>"), "image/png"},
+		{"png disguised as pdf", []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, "application/pdf"},
+	}
+	for _, tc := range reject {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			if got, err := ValidateContentSignature(tc.body, tc.declared); err == nil {
+				t.Fatalf("expected rejection for %s, got %q", tc.declared, got)
+			}
+		})
+	}
+}
+
+func TestSafeUploadFilenameEdgeCases(t *testing.T) {
+	if got := SafeUploadFilename(""); got != "evidence" {
+		t.Fatalf("empty -> %q", got)
+	}
+	if got := SafeUploadFilename(strings.Repeat("a", 200)); len(got) != 120 {
+		t.Fatalf("long length = %d", len(got))
+	}
+	if got := SafeUploadFilename("../../etc/passwd"); strings.Contains(got, "/") || strings.Contains(got, `\`) {
+		t.Fatalf("path separator remained: %q", got)
+	}
+}
+
+func TestParseMultipart(t *testing.T) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("classification", "internal")
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", `form-data; name="files"; filename="proof.png"`)
+	hdr.Set("Content-Type", "image/png")
+	pw, _ := mw.CreatePart(hdr)
+	_, _ = pw.Write([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a})
+	_ = mw.Close()
+
+	fields, files, err := parseMultipart(mw.FormDataContentType(), buf.Bytes())
+	if err != nil {
+		t.Fatalf("valid multipart failed: %v", err)
+	}
+	if len(fields["classification"]) != 1 || fields["classification"][0] != "internal" || len(files) != 1 || files[0].name != "proof.png" || files[0].mediaType != "image/png" {
+		t.Fatalf("unexpected parse result: fields=%v files=%+v", fields, files)
+	}
+
+	// Non-file string under "files" fails validation like z.instanceof(File).
+	_, _, err = parseMultipart("application/x-www-form-urlencoded", []byte("files=not-a-file"))
+	if e, ok := apperr.As(err); !ok || e.Status != 400 || e.Code != "validation_error" {
+		t.Fatalf("urlencoded files field: %v", err)
+	}
+
+	// Unsupported content type fails cleanly.
+	if _, _, err := parseMultipart("application/json", []byte(`{}`)); err == nil {
+		t.Fatal("expected error for application/json")
 	}
 }

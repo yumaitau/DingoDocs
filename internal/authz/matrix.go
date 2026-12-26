@@ -147,8 +147,13 @@ func CanSeeAllEngagements(a Actor) bool {
 	return a.Role != "" && IsOrganisationWideRole(a.Role)
 }
 
-// CanGrantRole mirrors canGrantRole.
-func CanGrantRole(actor, target Role) bool { return RoleRank[target] >= RoleRank[actor] }
+// CanGrantRole mirrors canGrantRole. Unknown roles fail closed instead of
+// resolving to zero (PlatformAdministrator's rank).
+func CanGrantRole(actor, target Role) bool {
+	ar, okA := RoleRank[actor]
+	tr, okT := RoleRank[target]
+	return okA && okT && tr >= ar
+}
 
 // GrantableRoles mirrors grantableRoles.
 func GrantableRoles(actor Role) []Role {

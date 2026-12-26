@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"dingodocs/internal/apperr"
 )
@@ -90,5 +93,170 @@ func TestWriteErrorClientGoneIsNotLogged(t *testing.T) {
 	WriteError(w, httptest.NewRequest("GET", "/x", nil), context.Canceled)
 	if w.Code != 500 {
 		t.Fatalf("live request: %d", w.Code)
+	}
+}
+
+func TestSameOriginCSRFGuard(t *testing.T) {
+	okHandler := SameOrigin([]string{"https://trusted.example.test"})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	// Safe methods pass without CSRF headers.
+	for _, method := range []string{"GET", "HEAD", "OPTIONS"} {
+		rec := httptest.NewRecorder()
+		okHandler.ServeHTTP(rec, httptest.NewRequest(method, "http://app.test/api/app/x", nil))
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("%s unexpectedly blocked: %d", method, rec.Code)
+		}
+	}
+
+	cases := []struct {
+		name    string
+		origin  string
+		sfs     string
+		proto   string
+		action  string
+		allowed bool
+	}{
+		{"same origin with action header", "http://app.test", "", "", "1", true},
+		{"same origin missing action header", "http://app.test", "", "", "", false},
+		{"https via proxy header", "https://app.test", "", "https", "1", true},
+		{"explicitly trusted origin", "https://trusted.example.test", "", "", "1", true},
+		{"cross-site origin blocked", "https://evil.example.test", "", "", "1", false},
+		{"null opaque origin blocked", "null", "", "", "1", false},
+		{"no origin with sec-fetch-site same-origin", "", "same-origin", "", "1", true},
+		{"no origin with sec-fetch-site cross-site", "", "cross-site", "", "1", false},
+		{"no origin and no sec-fetch-site", "", "", "", "1", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "http://app.test/api/app/x", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.sfs != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.sfs)
+			}
+			if tc.proto != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.proto)
+			}
+			if tc.action != "" {
+				req.Header.Set(ActionHeader, tc.action)
+			}
+			rec := httptest.NewRecorder()
+			okHandler.ServeHTTP(rec, req)
+			if tc.allowed && rec.Code != http.StatusNoContent {
+				t.Fatalf("expected allowed, got %d %s", rec.Code, rec.Body.String())
+			}
+			if !tc.allowed && (rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"csrf_failed"`)) {
+				t.Fatalf("expected 403 csrf_failed, got %d %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestSecurityHeadersAndPreviewCSP(t *testing.T) {
+	noop := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
+
+	prod := SecurityHeaders(false)(noop)
+	rec := httptest.NewRecorder()
+	prod.ServeHTTP(rec, httptest.NewRequest("GET", "/dashboard", nil))
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("missing baseline headers: %v", rec.Header())
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); strings.Contains(csp, "unsafe-eval") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("unexpected prod CSP: %s", csp)
+	}
+
+	dev := SecurityHeaders(true)(noop)
+	rec = httptest.NewRecorder()
+	dev.ServeHTTP(rec, httptest.NewRequest("GET", "/dashboard", nil))
+	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "'unsafe-eval'") {
+		t.Fatalf("dev CSP missing unsafe-eval: %s", rec.Header().Get("Content-Security-Policy"))
+	}
+
+	rec = httptest.NewRecorder()
+	prod.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/evidence/1111/preview", nil))
+	if rec.Header().Get("Content-Security-Policy") != CSPEvidencePreview {
+		t.Fatalf("evidence preview CSP mismatch: %s", rec.Header().Get("Content-Security-Policy"))
+	}
+
+	for _, path := range []string{"/api/v1/reports/1111/preview", "/api/portal/reports/1111/preview"} {
+		rec = httptest.NewRecorder()
+		prod.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Header().Get("Content-Security-Policy") != CSPReportPreview {
+			t.Fatalf("%s CSP mismatch: %s", path, rec.Header().Get("Content-Security-Policy"))
+		}
+	}
+}
+
+func TestForwardedForAndClientIP(t *testing.T) {
+	var seen string
+	h := ForwardedFor(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = ClientIP(r)
+	}))
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "203.0.113.10:54321"
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if seen != "203.0.113.10" {
+		t.Fatalf("ipv4: got %q", seen)
+	}
+
+	req = httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "[fe80::1%en0]:8443"
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if seen != "fe80::1" {
+		t.Fatalf("ipv6 zone: got %q", seen)
+	}
+
+	req = httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "10.0.0.1:1234"
+	req.Header.Set("X-Forwarded-For", "198.51.100.2, 10.0.0.1")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if seen != "198.51.100.2" {
+		t.Fatalf("existing xff: got %q", seen)
+	}
+}
+
+func TestWriteActionErrorRedactsDatabaseErrors(t *testing.T) {
+	req := httptest.NewRequest("POST", "/api/app/x", nil)
+	req.Header.Set("X-Request-Id", "act-1")
+
+	// Domain error preserves user-facing message at 422 action_failed.
+	rec := httptest.NewRecorder()
+	WriteActionError(rec, req, apperr.Domain("Finding title is required"), "Fallback")
+	if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"action_failed"`) || !strings.Contains(rec.Body.String(), "Finding title is required") {
+		t.Fatalf("domain action error: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Database errors (direct or wrapped) collapse to fallback without leaking SQL details.
+	pgErr := &pgconn.PgError{Code: "23505", Message: "duplicate key value violates unique constraint secret_idx"}
+	for _, err := range []error{pgErr, apperr.Domain("raw sql").WithCause(pgErr)} {
+		rec = httptest.NewRecorder()
+		WriteActionError(rec, req, err, "Could not save record")
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), "Could not save record") || strings.Contains(rec.Body.String(), "secret_idx") {
+			t.Fatalf("db error leaked: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// 4xx application errors keep their original status/code.
+	rec = httptest.NewRecorder()
+	WriteActionError(rec, req, apperr.NotFound("Missing item"), "Fallback")
+	if rec.Code != 404 || !strings.Contains(rec.Body.String(), `"not_found"`) {
+		t.Fatalf("4xx passthrough: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDecodeJSONInvalidUTF8AndContentLengthGuard(t *testing.T) {
+	var v map[string]any
+	req := httptest.NewRequest("POST", "/", strings.NewReader("{\"a\":\"\xff\xfe\"}"))
+	if err := DecodeJSON(req, 100, &v); err == nil || err.(*apperr.Error).Code != "invalid_json" {
+		t.Fatalf("invalid utf8: %v", err)
+	}
+	req = httptest.NewRequest("POST", "/", strings.NewReader(`{"a":"ok"}`))
+	req.Header.Set("Content-Length", "9999")
+	if err := DecodeJSON(req, 100, &v); err == nil || err.(*apperr.Error).Code != "payload_too_large" {
+		t.Fatalf("declared content-length: %v", err)
 	}
 }

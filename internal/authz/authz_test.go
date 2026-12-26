@@ -1,11 +1,14 @@
 package authz
 
 import (
+	"context"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/db"
 )
 
@@ -133,5 +136,117 @@ func TestSessionRevokedForMembership(t *testing.T) {
 	}
 	if !SessionRevokedForMembership(created, &created) {
 		t.Fatal("revoked at creation applies")
+	}
+}
+
+func TestCanGrantRoleFailsClosedOnUnknownRoles(t *testing.T) {
+	if CanGrantRole("", PlatformAdministrator) || CanGrantRole("", ReadOnly) {
+		t.Fatal("empty actor must not grant any role")
+	}
+	if CanGrantRole("unknown_role", PlatformAdministrator) || CanGrantRole("unknown_role", Consultant) {
+		t.Fatal("unknown actor must not grant any role")
+	}
+	if CanGrantRole(PlatformAdministrator, "") || CanGrantRole(PlatformAdministrator, "unknown_role") {
+		t.Fatal("unknown target role must not be grantable")
+	}
+	if got := GrantableRoles(""); len(got) != 0 {
+		t.Fatalf("empty actor should grant nothing, got %v", got)
+	}
+	if got := GrantableRoles(ReadOnly); !slices.Equal(got, []Role{ReadOnly}) {
+		t.Fatalf("read_only grantable = %v", got)
+	}
+}
+
+func TestEffectiveRolesMatrix(t *testing.T) {
+	if got := EffectiveRoles("", Consultant, "eng-1"); got != nil {
+		t.Fatalf("empty org role = %v", got)
+	}
+	if got := EffectiveRoles(ClientUser, LeadConsultant, "eng-1"); !slices.Equal(got, []Role{ClientUser}) {
+		t.Fatalf("client role must not elevate via engagement role: %v", got)
+	}
+	if got := EffectiveRoles(ClientAdministrator, "", "eng-1"); !slices.Equal(got, []Role{ClientAdministrator}) {
+		t.Fatalf("client admin = %v", got)
+	}
+	if got := EffectiveRoles(Consultant, "", ""); !slices.Equal(got, []Role{Consultant}) {
+		t.Fatalf("org-level check = %v", got)
+	}
+	if got := EffectiveRoles(OrganisationAdministrator, LeadConsultant, "eng-1"); !slices.Equal(got, []Role{OrganisationAdministrator, LeadConsultant}) {
+		t.Fatalf("org-wide + engagement role = %v", got)
+	}
+	if got := EffectiveRoles(OrganisationAdministrator, OrganisationAdministrator, "eng-1"); !slices.Equal(got, []Role{OrganisationAdministrator}) {
+		t.Fatalf("deduped org-wide role = %v", got)
+	}
+}
+
+func TestBearerTokenAndTokenHash(t *testing.T) {
+	req := httptest.NewRequest("GET", "/api/v1/findings", nil)
+	if BearerToken(req) != "" {
+		t.Fatal("missing header must return empty")
+	}
+	req.Header.Set("Authorization", "Bearer dd_pat_0123456789abcdefghij")
+	if got := BearerToken(req); got != "dd_pat_0123456789abcdefghij" {
+		t.Fatalf("got %q", got)
+	}
+	for _, bad := range []string{
+		"Basic dXNlcjpwYXNz",
+		"Bearer short",
+		"Bearer has space in token 1234567890",
+		"Bearer bad$char0123456789abcdef",
+	} {
+		req.Header.Set("Authorization", bad)
+		if got := BearerToken(req); got != "" {
+			t.Fatalf("%q should be rejected, got %q", bad, got)
+		}
+	}
+	h1 := TokenHash("dd_pat_0123456789abcdefghij")
+	h2 := TokenHash("dd_pat_0123456789abcdefghij")
+	if len(h1) != 64 || h1 != h2 || h1 == TokenHash("dd_pat_other_0123456789abcdef") {
+		t.Fatalf("unexpected token hash %q", h1)
+	}
+}
+
+func TestAuthorisePrincipalServiceAccounts(t *testing.T) {
+	c := &Checker{}
+	svc := Actor{OrganisationID: "org-1", ServiceAccountID: "svc-1", APIKeyID: "key-1"}
+	for _, allowed := range []Permission{FindingCreate, EvidenceUpload} {
+		if err := c.AuthorisePrincipal(context.Background(), svc, allowed, "eng-1"); err != nil {
+			t.Fatalf("expected service account allowed for %s, got %v", allowed, err)
+		}
+	}
+	for _, denied := range ServiceAccountDeniedPermissions() {
+		err := c.AuthorisePrincipal(context.Background(), svc, denied, "eng-1")
+		e, ok := apperr.As(err)
+		if !ok || e.Status != 403 || e.Code != "service_account_forbidden" {
+			t.Fatalf("permission %s: got %v", denied, err)
+		}
+		if (denied == FindingApprove || denied == ReportPublish) && !strings.Contains(e.Message, "approve or publish") {
+			t.Fatalf("expected approve/publish message for %s, got %q", denied, e.Message)
+		}
+	}
+	// Non-service principal without UserID fails with 401.
+	err := c.AuthorisePrincipal(context.Background(), Actor{OrganisationID: "org-1", APIKeyID: "key-2"}, FindingCreate, "eng-1")
+	if e, ok := apperr.As(err); !ok || e.Status != 401 {
+		t.Fatalf("expected 401 for missing user, got %v", err)
+	}
+}
+
+func TestClientVisibilityAndVisibleToAuthor(t *testing.T) {
+	var a db.Args
+	if frag := ClientVisibility(Actor{OrganisationID: "o", UserID: "u", Role: "consultant"}, "c.id", &a); !strings.Contains(frag, "e.client_id = c.id") || len(a.Values()) != 2 {
+		t.Fatalf("consultant client visibility: %q %v", frag, a.Values())
+	}
+	if frag := ClientVisibility(Actor{OrganisationID: "o", Role: "consultant"}, "c.id", &a); frag != "false" {
+		t.Fatalf("userless consultant: %q", frag)
+	}
+	if frag := ClientVisibility(Actor{ServiceAccountID: "svc"}, "c.id", &a); frag != "" {
+		t.Fatalf("service account client visibility: %q", frag)
+	}
+
+	var b db.Args
+	if frag := VisibleToAuthor("n.visibility", "n.author_id", "", &b); frag != "n.visibility <> 'private'" {
+		t.Fatalf("empty user: %q", frag)
+	}
+	if frag := VisibleToAuthor("n.visibility", "n.author_id", "user-1", &b); frag != "(n.visibility <> 'private' or n.author_id = $1)" || len(b.Values()) != 1 {
+		t.Fatalf("author visibility: %q %v", frag, b.Values())
 	}
 }
