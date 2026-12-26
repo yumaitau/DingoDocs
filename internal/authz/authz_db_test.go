@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"testing"
@@ -68,5 +69,74 @@ func TestRolesForOperationSkipsSoftDeletedOrganisation(t *testing.T) {
 	_, err = checker.RequireActorPermission(ctx, userID, orgID, EngagementEdit, "")
 	if e, ok := apperr.As(err); !ok || e.Status != 403 || e.Code != "permission_denied" {
 		t.Fatalf("expected 403 permission_denied for soft-deleted org, got %v", err)
+	}
+}
+
+func TestAuthenticateAPIKeyChecksOwnerBeforeScope(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	suffix := uuid.NewString()[:8]
+	var orgID, userID, keyID string
+	if err := pool.QueryRow(ctx, `insert into organisations (name, slug) values ($1, $2) returning id`,
+		"APIKey Order Org "+suffix, "apikey-order-"+suffix).Scan(&orgID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `insert into users (name, email, email_verified) values ('APIKey User', $1, true) returning id`,
+		"apikey-order-"+suffix+"@example.invalid").Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	plaintext := "dd_pat_" + uuid.NewString()[:8] + "0123456789abcdef"
+	if _, err := pool.Exec(ctx, `insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'consultant')`, orgID, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `insert into api_keys (organisation_id, user_id, created_by, name, key_prefix, key_hash, scopes)
+values ($1, $2, $2, 'Test key', 'dd_pat_test', $3, $4) returning id`, orgID, userID, TokenHash(plaintext), []string{"engagements:read"}).Scan(&keyID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from api_keys where id = $1`, keyID)
+		_, _ = pool.Exec(context.Background(), `delete from organisation_members where organisation_id = $1`, orgID)
+		_, _ = pool.Exec(context.Background(), `delete from organisations where id = $1`, orgID)
+		_, _ = pool.Exec(context.Background(), `delete from users where id = $1`, userID)
+	})
+
+	d := db.New(pool)
+	req := httptest.NewRequest("GET", "/api/v1/reports", nil)
+	req.Header.Set("Authorization", "Bearer "+plaintext)
+
+	// Active owner lacking requiredScope gets 403 insufficient_scope.
+	_, err = AuthenticateAPIKey(ctx, d, req, "reports:read")
+	if e, ok := apperr.As(err); !ok || e.Status != 403 || e.Code != "insufficient_scope" {
+		t.Fatalf("active owner missing scope: got %v, want 403 insufficient_scope", err)
+	}
+
+	// Disabled owner gets 401 before scope evaluation (no scope/key leak).
+	if _, err := pool.Exec(ctx, `update users set disabled_at = now() where id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = AuthenticateAPIKey(ctx, d, req, "reports:read")
+	if e, ok := apperr.As(err); !ok || e.Status != 401 {
+		t.Fatalf("disabled owner missing scope: got %v, want 401", err)
+	}
+
+	// Removed member also gets 401 before scope evaluation.
+	if _, err := pool.Exec(ctx, `update users set disabled_at = null where id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `update organisation_members set deleted_at = now() where organisation_id = $1 and user_id = $2`, orgID, userID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = AuthenticateAPIKey(ctx, d, req, "reports:read")
+	if e, ok := apperr.As(err); !ok || e.Status != 401 {
+		t.Fatalf("removed member missing scope: got %v, want 401", err)
 	}
 }

@@ -218,6 +218,9 @@ func (e *Engine) adminCreateUser(c *rc) (any, error) {
 			break
 		}
 	}
+	if err := validateAdminBanExpires(userData); err != nil {
+		return nil, err
+	}
 	// The core fields come from the body (createUser spreads ...userData
 	// first, then email/name/role), and the adapter keeps only schema
 	// fields; id/createdAt/updatedAt are not client-settable here.
@@ -312,6 +315,9 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 		}
 		if data["banned"] == true && id == actor.ID {
 			return nil, apiErr(400, "YOU_CANNOT_BAN_YOURSELF", "You cannot ban yourself")
+		}
+		if err := validateAdminBanExpires(data); err != nil {
+			return nil, err
 		}
 	}
 	if has("email") || has("emailVerified") {
@@ -456,13 +462,16 @@ func (e *Engine) adminListUsers(c *rc) (any, error) {
 	if len(where) > 0 {
 		cond = " where " + db.And(where...)
 	}
-	order := ""
+	order := " order by created_at asc, id asc"
 	if col := listUserFields[c.query.Get("sortBy")]; col != "" {
 		dir := "asc"
 		if c.query.Get("sortDirection") == "desc" {
 			dir = "desc"
 		}
 		order = " order by " + col + " " + dir
+		if col != "id" {
+			order += ", id " + dir
+		}
 	}
 	limit := clampAdminListLimit(c.query.Get("limit"))
 	offset, _ := strconv.Atoi(c.query.Get("offset"))
@@ -685,6 +694,16 @@ func (e *Engine) adminStopImpersonating(c *rc) (any, error) {
 	if err != nil || adminSession == nil || adminSession.UserID != admin.ID || !adminSession.ExpiresAt.After(now) || (!adminSession.AbsoluteExpiresAt.IsZero() && !adminSession.AbsoluteExpiresAt.After(now)) {
 		return nil, messageOnly(500, "Failed to find admin session")
 	}
+	revoked, err := e.isSessionTokenRevoked(c.ctx, adminSession.Token)
+	if err != nil {
+		return nil, err
+	}
+	if revoked {
+		_ = e.deleteSession(c.ctx, c.r, s.Session.Token)
+		c.deleteSessionCookie(false)
+		c.expireCookie(e.cookieName("admin_session"), e.authCookieOptions(nil))
+		return nil, apiErr(401, SessionRevokedCode, SessionRevokedMessage)
+	}
 	if err := e.deleteSession(c.ctx, c.r, s.Session.Token); err != nil {
 		return nil, err
 	}
@@ -872,4 +891,19 @@ func parseBanDuration(raw any) (time.Duration, bool, error) {
 		return 0, false, nil
 	}
 	return time.Duration(v * float64(time.Second)), true, nil
+}
+
+func validateAdminBanExpires(data map[string]any) error {
+	raw, ok := data["banExpires"]
+	if !ok || raw == nil {
+		return nil
+	}
+	s, isStr := raw.(string)
+	if !isStr || strings.TrimSpace(s) == "" {
+		return validationError("banExpires", "Invalid input: expected ISO 8601 timestamp")
+	}
+	if _, err := time.Parse(time.RFC3339Nano, s); err != nil {
+		return validationError("banExpires", "Invalid input: expected ISO 8601 timestamp")
+	}
+	return nil
 }

@@ -67,9 +67,6 @@ limit 1`, TokenHash(m[1])).Scan(&id, &orgID, &scopes, &userID, &createdBy, &serv
 	if err != nil {
 		return nil, err
 	}
-	if requiredScope != "" && !slices.Contains(scopes, requiredScope) {
-		return nil, apperr.APIAuth("API key does not grant "+requiredScope, 403, "insufficient_scope")
-	}
 	actor := &Actor{OrganisationID: orgID, APIKeyID: id, Scopes: scopes}
 	if userID != nil {
 		var role string
@@ -91,6 +88,9 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null limit 1
 			return nil, apperr.APIAuth("Client accounts must use the restricted client portal", 403, "client_portal_required")
 		}
 		actor.Role = role
+	}
+	if requiredScope != "" && !slices.Contains(scopes, requiredScope) {
+		return nil, apperr.APIAuth("API key does not grant "+requiredScope, 403, "insufficient_scope")
 	}
 	if _, err := q.Exec(ctx, `update api_keys set last_used_at = now() where id = $1 and organisation_id = $2`, id, orgID); err != nil {
 		return nil, err

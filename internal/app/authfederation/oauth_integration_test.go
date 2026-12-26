@@ -271,11 +271,34 @@ func TestOAuthOIDCIntegration(t *testing.T) {
 	})
 
 	t.Run("TOTP-enrolled users are refused (second-factor guard)", func(t *testing.T) {
-		e.exec(`insert into accounts (user_id, provider_id, account_id) values ($1, 'corp', $2)`, totpID, "sub-totp-"+run)
+		// Unlinked 2FA user must NOT be implicitly linked before being refused.
 		r, authURL := signIn("/dashboard", "")
-		cb := callback(f.authorize(t, authURL, fakeGrant{sub: "sub-totp-" + run, email: totpEmail, verified: true}), cookiePair(r.cookie("better-auth.state")))
+		cb := callback(f.authorize(t, authURL, fakeGrant{sub: "sub-totp-unlinked-" + run, email: totpEmail, verified: true}), cookiePair(r.cookie("better-auth.state")))
 		if cb.location() != e.Base+"/sign-in?error=two_factor_required" || cb.sessionCookie() != "" {
 			t.Fatal(cb.location())
+		}
+		if e.count(`select count(*)::int from accounts where user_id = $1 and provider_id = 'corp'`, totpID) != 0 {
+			t.Fatal("2FA-refused OAuth sign-in must not implicitly link an account")
+		}
+		e.exec(`insert into accounts (user_id, provider_id, account_id) values ($1, 'corp', $2)`, totpID, "sub-totp-"+run)
+		r, authURL = signIn("/dashboard", "")
+		cb = callback(f.authorize(t, authURL, fakeGrant{sub: "sub-totp-" + run, email: totpEmail, verified: true}), cookiePair(r.cookie("better-auth.state")))
+		if cb.location() != e.Base+"/sign-in?error=two_factor_required" || cb.sessionCookie() != "" {
+			t.Fatal(cb.location())
+		}
+	})
+
+	t.Run("disabled users are refused without implicitly linking an OAuth account", func(t *testing.T) {
+		disabledID := uuid.NewString()
+		disabledEmail := "oidc-disabled-" + run + "@example.com"
+		e.exec(`insert into users (id, email, name, email_verified, disabled_at) values ($1, $2, 'Disabled', true, now())`, disabledID, disabledEmail)
+		r, authURL := signIn("/dashboard", "")
+		cb := callback(f.authorize(t, authURL, fakeGrant{sub: "sub-disabled-" + run, email: disabledEmail, verified: true}), cookiePair(r.cookie("better-auth.state")))
+		if !strings.Contains(cb.location(), "error=USER_DISABLED") || cb.sessionCookie() != "" {
+			t.Fatalf("expected USER_DISABLED redirect, got %s", cb.location())
+		}
+		if e.count(`select count(*)::int from accounts where user_id = $1`, disabledID) != 0 {
+			t.Fatal("disabled OAuth sign-in must not link an account")
 		}
 	})
 

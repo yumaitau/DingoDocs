@@ -150,6 +150,14 @@ func (e *Engine) verifyTwoFactorContext(c *rc) (*twoFactorContext, error) {
 	if u == nil {
 		return nil, err2FAInvalidCookie()
 	}
+	if u.DisabledAt != nil {
+		c.expireCookie(c.twoFactorCookieName(), e.authCookieOptions(nil))
+		return nil, apiErr(403, "USER_DISABLED", "This account has been disabled.")
+	}
+	if u.Banned && (u.BanExpires == nil || !u.BanExpires.Before(e.now())) {
+		c.expireCookie(c.twoFactorCookieName(), e.authCookieOptions(nil))
+		return nil, apiErr(403, "BANNED_USER", BannedUserMessage)
+	}
 	return &twoFactorContext{user: *u, signedID: id, expires: v.ExpiresAt}, nil
 }
 
@@ -271,14 +279,17 @@ func (e *Engine) finishTwoFactor(c *rc, t *twoFactorContext, trustDevice bool) (
 
 // rotateSession mirrors createSession(user, false, activeSession) +
 // setSessionCookie + deleteSession(active) used by enable/disable/verify.
-func (e *Engine) rotateSession(c *rc, active session.Session) error {
+func (e *Engine) rotateSession(c *rc, active session.Session) (string, error) {
 	override := sessionFromResult(active)
 	ns, err := e.createSession(c, active.UserID, createSessionOpts{override: &override})
 	if err != nil {
-		return err
+		return "", err
 	}
 	c.setSessionCookie(ns.Token, nil)
-	return e.deleteSession(c.ctx, c.r, active.Token)
+	if err := e.deleteSession(c.ctx, c.r, active.Token); err != nil {
+		return "", err
+	}
+	return ns.Token, nil
 }
 
 func (e *Engine) twoFactorEnable(c *rc) (any, error) {
@@ -386,7 +397,7 @@ func (e *Engine) twoFactorDisable(c *rc) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := e.rotateSession(c, s.Session); err != nil {
+	if _, err := e.rotateSession(c, s.Session); err != nil {
 		return nil, err
 	}
 	if v, ok := c.signedCookie(c.trustDeviceCookieName()); ok {
@@ -501,9 +512,11 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 		}
 		if enableUser {
 			t.user.TwoFactorEnabled = true
-			if err := e.rotateSession(c, t.session.Session); err != nil {
+			newToken, err := e.rotateSession(c, t.session.Session)
+			if err != nil {
 				return nil, err
 			}
+			t.session.Session.Token = newToken
 		}
 	}
 	return e.finishTwoFactor(c, t, trustDevice)
@@ -595,6 +608,23 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 	}
 	if !disableSession {
 		return e.finishTwoFactor(c, t, trustDevice)
+	}
+	if t.session == nil {
+		var consumed *verification
+		if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+			v, err := e.consumeVerification(ctx, t.signedID)
+			if err != nil {
+				return err
+			}
+			consumed = v
+			return e.deleteVerification(ctx, "2fa-attempts-"+t.signedID)
+		}); err != nil {
+			return nil, err
+		}
+		c.expireCookie(c.twoFactorCookieName(), e.authCookieOptions(nil))
+		if consumed == nil || consumed.Value != t.user.ID {
+			return nil, err2FAInvalidCookie()
+		}
 	}
 	var token *string
 	if t.session != nil {

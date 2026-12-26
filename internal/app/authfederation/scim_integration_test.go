@@ -89,6 +89,14 @@ func TestSCIMIntegration(t *testing.T) {
 		return nil
 	}
 
+	t.Run("rejects malformed emails with control characters or missing local part", func(t *testing.T) {
+		for _, bad := range []string{"@" + domain, "bad\r\n@" + domain, "has space@" + domain} {
+			if _, err := create(ids["orgA"], CreateScimUserInput{UserName: bad}); !errors.Is(err, ErrScimUserNameNotEmail) {
+				t.Fatalf("userName %q: got %v, want ErrScimUserNameNotEmail", bad, err)
+			}
+		}
+	})
+
 	t.Run("rejects creates whose email domain is not verified for the organisation", func(t *testing.T) {
 		sub := "someone-" + ids["orgA"] + "@x." + domain
 		for _, u := range []string{unverifiedDomainEmail, sub} {

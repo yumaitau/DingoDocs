@@ -43,7 +43,7 @@ type (
 // ListUserDevices mirrors listUserDevices (sessions: no RLS).
 func (s *AccountSecurity) ListUserDevices(ctx context.Context, userID string) ([]Device, error) {
 	rows, err := s.d.DB.System().Query(ctx, `select id, user_agent, ip_address, created_at, updated_at, expires_at
-from sessions where user_id = $1 and impersonated_by is null and expires_at > now() and absolute_expires_at > now() order by updated_at desc`, userID)
+from sessions where user_id = $1 and impersonated_by is null and expires_at > now() and absolute_expires_at > now() order by updated_at desc, id desc`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,8 @@ func (s *AccountSecurity) ListOrganisationUsers(ctx context.Context, organisatio
 	rows, err := s.d.DB.System().Query(ctx, `select u.id, u.name, u.email, m.role, m.sessions_revoked_at,
   coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id and s.expires_at > now() and s.absolute_expires_at > now()), '{}')
 from organisation_members m join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.deleted_at is null`, organisationID)
+where m.organisation_id = $1 and m.deleted_at is null
+order by u.name asc, u.id asc`, organisationID)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +206,7 @@ values ($1, $2, $3, $4, $5, $6) returning id`, a.OrganisationID, emailAddr, role
 // ListPendingInvitations mirrors listPendingInvitations.
 func (s *AccountSecurity) ListPendingInvitations(ctx context.Context, organisationID string) ([]PendingInvitation, error) {
 	rows, err := s.d.DB.System().Query(ctx, `select id, email, role, expires_at from organisation_invitations
-where organisation_id = $1 and accepted_at is null and revoked_at is null order by created_at desc`, organisationID)
+where organisation_id = $1 and accepted_at is null and revoked_at is null order by created_at desc, id desc`, organisationID)
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +253,7 @@ returning id, organisation_id, role, invited_by`, now, sha256Hex(token), strings
 			}
 		}
 		var deletedAt *time.Time
-		err = q.QueryRow(ctx, `select deleted_at from organisation_members where organisation_id = $1 and user_id = $2 limit 1`, orgID, userID).Scan(&deletedAt)
+		err = q.QueryRow(ctx, `select deleted_at from organisation_members where organisation_id = $1 and user_id = $2 limit 1 for update`, orgID, userID).Scan(&deletedAt)
 		if err == nil && deletedAt == nil {
 			return apperr.Domain("User is already a member of this organisation")
 		}
@@ -310,6 +311,11 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.d
 		if !authz.CanGrantRole(actorRole, authz.Role(role)) {
 			return apperr.Domain("Cannot assign a more privileged role")
 		}
+		// Serialise member role mutations per organisation before taking row locks
+		// so concurrent owner demotions or SCIM deactivations cannot deadlock.
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+a.OrganisationID); err != nil {
+			return err
+		}
 		var memberID, memberRole string
 		err = q.QueryRow(ctx, `select id, role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`,
 			a.OrganisationID, userID).Scan(&memberID, &memberRole)
@@ -323,9 +329,9 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.d
 			return apperr.Domain("Cannot change a more privileged member")
 		}
 		if memberRole == "organisation_owner" && role != "organisation_owner" {
-			// Lock active owner rows in this transaction so concurrent demotions
-			// cannot leave an organisation with zero owners.
-			rows, err := q.Query(ctx, `select id from organisation_members where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null for update`, a.OrganisationID)
+			// Lock active owner rows in deterministic id order so concurrent
+			// demotions cannot leave an organisation with zero owners.
+			rows, err := q.Query(ctx, `select id from organisation_members where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null order by id asc for update`, a.OrganisationID)
 			if err != nil {
 				return err
 			}

@@ -312,6 +312,11 @@ func (s *ScimService) auditScim(ctx context.Context, organisationID, action, use
 func (s *ScimService) setScimMembershipActive(ctx context.Context, organisationID, userID string, active bool) error {
 	return s.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.DB.Q(ctx)
+		if !active {
+			if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+organisationID); err != nil {
+				return err
+			}
+		}
 		var id, role string
 		var deletedAt *time.Time
 		err := q.QueryRow(ctx, `select id, role, deleted_at from organisation_members where organisation_id = $1 and user_id = $2 limit 1 for update`, organisationID, userID).Scan(&id, &role, &deletedAt)
@@ -336,7 +341,7 @@ func (s *ScimService) setScimMembershipActive(ctx context.Context, organisationI
 			return nil
 		}
 		if role == string(authz.OrganisationOwner) {
-			rows, err := q.Query(ctx, `select id from organisation_members where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null for update`, organisationID)
+			rows, err := q.Query(ctx, `select id from organisation_members where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null order by id asc for update`, organisationID)
 			if err != nil {
 				return err
 			}
@@ -390,10 +395,19 @@ type CreateScimUserInput struct {
 // ErrScimUserNameNotEmail mirrors `throw new Error("userName must be an email")`.
 var ErrScimUserNameNotEmail = errors.New("userName must be an email")
 
+func hasControlChars(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 // CreateScimUser mirrors createScimUser.
 func (s *ScimService) CreateScimUser(ctx context.Context, organisationID string, in CreateScimUserInput) (ScimUser, error) {
 	email := strings.ToLower(jsTrim(in.UserName))
-	if !strings.Contains(email, "@") {
+	if !emailPattern.MatchString(email) || hasControlChars(email) {
 		return ScimUser{}, ErrScimUserNameNotEmail
 	}
 	q := s.DB.Q(ctx)
@@ -461,14 +475,24 @@ func (s *ScimService) CreateScimUser(ctx context.Context, organisationID string,
 		if !emailVerified {
 			return ScimUser{}, &ScimRequestError{409, "An unverified account already uses this email; it must be verified or removed before provisioning", "uniqueness"}
 		}
+		var insertedID string
 		if err := s.DB.Tx(ctx, func(ctx context.Context) error {
-			if _, err := s.DB.Q(ctx).Exec(ctx, `insert into organisation_members (organisation_id, user_id, role, joined_at, deleted_at) values ($1, $2, 'read_only', $3, $4) on conflict do nothing`,
-				organisationID, existingID, s.now(), deletedAt); err != nil {
+			err := s.DB.Q(ctx).QueryRow(ctx, `insert into organisation_members (organisation_id, user_id, role, joined_at, deleted_at) values ($1, $2, 'read_only', $3, $4) on conflict do nothing returning id`,
+				organisationID, existingID, s.now(), deletedAt).Scan(&insertedID)
+			if db.IsNoRows(err) {
+				return nil
+			}
+			if err != nil {
 				return err
 			}
 			return s.auditScim(ctx, organisationID, "scim.user.created", existingID, map[string]any{"active": active, "existingUser": true})
 		}); err != nil {
 			return ScimUser{}, err
+		}
+		if insertedID == "" {
+			if err := s.setScimMembershipActive(ctx, organisationID, existingID, active); err != nil {
+				return ScimUser{}, err
+			}
 		}
 	}
 	u, err := s.GetScimUser(ctx, organisationID, existingID)
@@ -794,25 +818,34 @@ func (s *ScimService) PatchScimGroup(ctx context.Context, sc ScimOrgContext, gro
 			}
 		}
 	}
-	q := s.DB.Q(ctx)
-	for _, userID := range memberIDs {
-		var id, role string
-		// Non-UUID values cannot match; TS would surface a cast error as a
-		// 400 "SCIM group patch failed". Keep that failure mode.
-		err := q.QueryRow(ctx, `select id, role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`, sc.OrganisationID, userID).Scan(&id, &role)
-		if db.IsNoRows(err) {
-			continue
-		}
-		if err != nil {
-			return PatchScimGroupResult{}, err
-		}
-		if role == roleName || scimProtectedRoles[role] {
-			continue
-		}
-		if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3`, id, roleName, sc.OrganisationID); err != nil {
-			return PatchScimGroupResult{}, err
-		}
-		if err := s.auditScim(ctx, sc.OrganisationID, "scim.group.role_changed", userID, map[string]any{"group": displayName, "from": role, "to": roleName}); err != nil {
+	if len(memberIDs) > 0 {
+		orderedIDs := append([]string(nil), memberIDs...)
+		sort.Strings(orderedIDs)
+		if err := s.DB.Tx(ctx, func(ctx context.Context) error {
+			q := s.DB.Q(ctx)
+			for _, userID := range orderedIDs {
+				var id, role string
+				// Non-UUID values cannot match; TS would surface a cast error as a
+				// 400 "SCIM group patch failed". Keep that failure mode.
+				err := q.QueryRow(ctx, `select id, role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`, sc.OrganisationID, userID).Scan(&id, &role)
+				if db.IsNoRows(err) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if role == roleName || scimProtectedRoles[role] {
+					continue
+				}
+				if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3`, id, roleName, sc.OrganisationID); err != nil {
+					return err
+				}
+				if err := s.auditScim(ctx, sc.OrganisationID, "scim.group.role_changed", userID, map[string]any{"group": displayName, "from": role, "to": roleName}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
 			return PatchScimGroupResult{}, err
 		}
 	}

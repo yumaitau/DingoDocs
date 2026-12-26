@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/app/authcore"
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
@@ -1022,5 +1023,113 @@ func TestDisabledUserSignInAndConcurrent2FAAttemptCap(t *testing.T) {
 	}, unique("invitee"), "consultant")
 	if err == nil {
 		t.Fatal("expected invitation creation to fail for soft-deleted organisation")
+	}
+}
+
+func TestTwoFactorRotatedTokenDisabledUserAndStopImpersonatingRevoked(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+
+	// 1. TOTP enrolment returns the rotated live session token in the JSON body.
+	email := unique("2fa-rot")
+	userID := h.createUser(email, pw, true, false)
+	c := h.signIn(email, pw, ip(130))
+	en := c.do("POST", "/api/auth/two-factor/enable", map[string]any{"password": pw}, ip(131))
+	if en.status != 200 {
+		t.Fatalf("enable: %d %s", en.status, en.raw)
+	}
+	secret := authcore.TOTPSecretFromURI(en.body["totpURI"].(string))
+	backups := en.body["backupCodes"].([]any)
+	backup0 := backups[0].(string)
+	backup1 := backups[1].(string)
+
+	ver := c.do("POST", "/api/auth/two-factor/verify-totp", map[string]any{"code": authcore.TOTPCodeForTests(secret, time.Now())}, ip(132))
+	if ver.status != 200 {
+		t.Fatalf("verify enrolment: %d %s", ver.status, ver.raw)
+	}
+	returnedToken, _ := ver.body["token"].(string)
+	var liveToken string
+	if err := h.pool.QueryRow(ctx, `select token from sessions where user_id = $1`, userID).Scan(&liveToken); err != nil {
+		t.Fatal(err)
+	}
+	if returnedToken == "" || returnedToken != liveToken {
+		t.Fatalf("expected rotated live session token %q, got %q", liveToken, returnedToken)
+	}
+
+	// 2. Disabled user holding a two_factor sign-in cookie is rejected with 403 USER_DISABLED
+	// and backup codes are NOT consumed even when disableSession=true.
+	c2 := h.client()
+	ch := c2.do("POST", "/api/auth/sign-in/email", map[string]any{"email": email, "password": pw}, ip(133))
+	if ch.status != 200 || ch.body["twoFactorRedirect"] != true {
+		t.Fatalf("challenge: %d %s", ch.status, ch.raw)
+	}
+	if _, err := h.pool.Exec(ctx, `update users set disabled_at = now() where id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if r := c2.do("POST", "/api/auth/two-factor/verify-backup-code", map[string]any{"code": backup0, "disableSession": true}, ip(134)); r.status != 403 || r.body["code"] != "USER_DISABLED" {
+		t.Fatalf("disabled 2fa backup verify: %d %s", r.status, r.raw)
+	}
+
+	// Re-enable user and verify backup0 was NOT consumed, and disableSession=true consumes the challenge cookie.
+	if _, err := h.pool.Exec(ctx, `update users set disabled_at = null where id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	c3 := h.client()
+	ch3 := c3.do("POST", "/api/auth/sign-in/email", map[string]any{"email": email, "password": pw}, ip(135))
+	var tfCookie string
+	for _, sc := range ch3.header.Values("Set-Cookie") {
+		if strings.HasPrefix(sc, "better-auth.two_factor=") {
+			tfCookie, _, _ = strings.Cut(sc, ";")
+			break
+		}
+	}
+	if tfCookie == "" {
+		t.Fatalf("missing two_factor cookie: %v", ch3.header.Values("Set-Cookie"))
+	}
+	ok := c3.do("POST", "/api/auth/two-factor/verify-backup-code", map[string]any{"code": backup0, "disableSession": true}, ip(136))
+	if ok.status != 200 || ok.body["token"] != nil {
+		t.Fatalf("backup disableSession=true: %d %s", ok.status, ok.raw)
+	}
+	// Replaying the same two_factor cookie with another backup code must fail.
+	replay := h.client().do("POST", "/api/auth/two-factor/verify-backup-code", map[string]any{"code": backup1, "disableSession": true}, map[string]string{
+		"Cookie":          tfCookie,
+		"Origin":          h.base,
+		"X-Forwarded-For": "198.18.0.137",
+	})
+	if replay.status != 401 || replay.body["code"] != "INVALID_TWO_FACTOR_COOKIE" {
+		t.Fatalf("expected consumed two_factor cookie on replay, got %d %s", replay.status, replay.raw)
+	}
+
+	// 3. admin/update-user rejects malformed banExpires with 400 VALIDATION_ERROR.
+	adminEmail := unique("admin-rev")
+	adminID := h.createUser(adminEmail, pw, true, false)
+	if _, err := h.pool.Exec(ctx, `update users set role = 'admin' where id = $1`, adminID); err != nil {
+		t.Fatal(err)
+	}
+	targetEmail := unique("target-rev")
+	targetID := h.createUser(targetEmail, pw, true, false)
+	orgID := h.createOrg("Impersonation Revoke Org")
+	h.addMember(orgID, adminID, "organisation_owner")
+	admin := h.signIn(adminEmail, pw, ip(138))
+
+	badBan := admin.do("POST", "/api/auth/admin/update-user", map[string]any{
+		"userId": targetID,
+		"data":   map[string]any{"banExpires": "not-a-timestamp"},
+	}, ip(139))
+	if badBan.status != 400 || badBan.body["code"] != "VALIDATION_ERROR" {
+		t.Fatalf("malformed banExpires: %d %s", badBan.status, badBan.raw)
+	}
+
+	// 4. admin/stop-impersonating refuses to restore an admin session revoked by an organisation.
+	imp := admin.do("POST", "/api/auth/admin/impersonate-user", map[string]any{"userId": targetID}, ip(140))
+	if imp.status != 200 {
+		t.Fatalf("impersonate: %d %s", imp.status, imp.raw)
+	}
+	if _, err := h.pool.Exec(ctx, `update organisation_members set sessions_revoked_at = now() + interval '1 second' where organisation_id = $1 and user_id = $2`, orgID, adminID); err != nil {
+		t.Fatal(err)
+	}
+	stop := admin.do("POST", "/api/auth/admin/stop-impersonating", map[string]any{}, ip(141))
+	if stop.status != 401 || stop.body["code"] != "SESSION_REVOKED" {
+		t.Fatalf("expected 401 SESSION_REVOKED on revoked admin session, got %d %s", stop.status, stop.raw)
 	}
 }

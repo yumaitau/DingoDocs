@@ -218,6 +218,20 @@ values ($1, 'Node', $2, $3, 0, 'singleDevice', false, '', now())`, legacyID, bas
 	}
 	_, _ = h.pool.Exec(context.Background(), `update users set two_factor_enabled = false where id = $1`, id)
 
+	// A disabled user is rejected with 403 USER_DISABLED without advancing the passkey counter.
+	_, _ = h.pool.Exec(context.Background(), `update users set disabled_at = now() where id = $1`, id)
+	dc := h.client()
+	ao = dc.do("GET", "/api/auth/passkey/generate-authenticate-options", nil, nil)
+	if r := dc.do("POST", "/api/auth/passkey/verify-authentication", map[string]any{"response": auth.assert(t, ao.body["challenge"].(string), h.base, 9)}, nil); r.status != 403 || r.body["code"] != "USER_DISABLED" {
+		t.Fatalf("disabled passkey auth: %d %s", r.status, r.raw)
+	}
+	var counterAfterDisabled int64
+	_ = h.pool.QueryRow(context.Background(), `select counter from passkeys where user_id = $1`, id).Scan(&counterAfterDisabled)
+	if counterAfterDisabled != 7 {
+		t.Fatalf("disabled passkey auth must not advance counter, got %d want 7", counterAfterDisabled)
+	}
+	_, _ = h.pool.Exec(context.Background(), `update users set disabled_at = null where id = $1`, id)
+
 	// list / update / delete with ownership checks.
 	list := c.do("GET", "/api/auth/passkey/list-user-passkeys", nil, nil)
 	var keys []map[string]any

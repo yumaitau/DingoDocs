@@ -327,10 +327,12 @@ func (h *handler) handleOAuthUserInfo(ctx context.Context, r *http.Request, user
 		return nil, err
 	}
 	var userID string
-	var localVerified bool
+	var localVerified, twoFactorEnabled, banned bool
+	var disabledAt, banExpires *time.Time
 	if owned != nil {
 		var exists bool
-		err := h.db.System().QueryRow(ctx, `select true, email_verified from users where id = $1`, owned.UserID).Scan(&exists, &localVerified)
+		err := h.db.System().QueryRow(ctx, `select true, email_verified, two_factor_enabled, disabled_at, banned, ban_expires from users where id = $1`, owned.UserID).
+			Scan(&exists, &localVerified, &twoFactorEnabled, &disabledAt, &banned, &banExpires)
 		if db.IsNoRows(err) {
 			return &oauthResult{errCode: "unable to link account"}, nil
 		}
@@ -339,7 +341,8 @@ func (h *handler) handleOAuthUserInfo(ctx context.Context, r *http.Request, user
 		}
 		userID = owned.UserID
 	} else {
-		err := h.db.System().QueryRow(ctx, `select id, email_verified from users where email = $1 limit 1`, email).Scan(&userID, &localVerified)
+		err := h.db.System().QueryRow(ctx, `select id, email_verified, two_factor_enabled, disabled_at, banned, ban_expires from users where email = $1 limit 1`, email).
+			Scan(&userID, &localVerified, &twoFactorEnabled, &disabledAt, &banned, &banExpires)
 		if err != nil && !db.IsNoRows(err) {
 			return nil, err
 		}
@@ -355,13 +358,24 @@ func (h *handler) handleOAuthUserInfo(ctx context.Context, r *http.Request, user
 	}
 	scope := strings.Join(tokens.Scopes, ",")
 	now := h.now()
+	var earlySess *session.Session
 	if !isRegister {
-		if owned == nil {
+		if owned == nil && (!user.EmailVerified || !localVerified) {
 			// Implicit linking: untrusted provider must assert a verified email
 			// and the local account must be verified.
-			if !user.EmailVerified || !localVerified {
-				return &oauthResult{errCode: "account not linked"}, nil
+			return &oauthResult{errCode: "account not linked"}, nil
+		}
+		// Reject disabled, actively banned, or 2FA-protected accounts BEFORE
+		// linking a new OAuth provider or mutating stored account tokens.
+		activeBan := banned && (banExpires == nil || !banExpires.Before(now))
+		if disabledAt != nil || activeBan || (twoFactorEnabled && path != "") {
+			sess, err := h.createSession(ctx, r, userID, path, nil)
+			if err != nil {
+				return nil, err
 			}
+			earlySess = sess
+		}
+		if owned == nil {
 			_, err := h.db.System().Exec(ctx, `insert into accounts (user_id, provider_id, account_id, access_token, refresh_token, id_token, access_token_expires_at, refresh_token_expires_at, scope, created_at, updated_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, accountID, nullable(accessToken), nullable(refreshToken), nullable(tokens.IDToken),
 				tokens.AccessTokenExpiresAt, tokens.RefreshTokenExpiresAt, nullable(scope), now)
@@ -436,9 +450,13 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, acco
 			}
 		}
 	}
-	sess, err := h.createSession(ctx, r, userID, path, nil)
-	if err != nil {
-		return nil, err
+	sess := earlySess
+	if sess == nil {
+		var err error
+		sess, err = h.createSession(ctx, r, userID, path, nil)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &oauthResult{session: sess, userID: userID, isRegister: isRegister}, nil
 }
@@ -639,15 +657,16 @@ func linkSessionValid(res *session.Result, userID string, now time.Time) bool {
 
 // linkOAuthAccount mirrors linkOAuthAccount; returns an error code.
 func (h *handler) linkOAuthAccount(ctx context.Context, link *linkData, user OAuthUser, providerID, accountID string, tokens *OAuthTokens) (string, string) {
-	if link.EncryptedSessionToken != "" {
-		token, err := SymmetricDecrypt(DerivePurposeKey(h.secret, "oauth-link-session-token"), link.EncryptedSessionToken)
-		if err != nil {
-			return "unable_to_link_account", ""
-		}
-		res, err := h.sessions.FindByToken(ctx, token)
-		if err != nil || !linkSessionValid(res, link.UserID, h.now()) {
-			return "unable_to_link_account", ""
-		}
+	if link.EncryptedSessionToken == "" {
+		return "unable_to_link_account", ""
+	}
+	token, err := SymmetricDecrypt(DerivePurposeKey(h.secret, "oauth-link-session-token"), link.EncryptedSessionToken)
+	if err != nil {
+		return "unable_to_link_account", ""
+	}
+	res, err := h.sessions.FindByToken(ctx, token)
+	if err != nil || !linkSessionValid(res, link.UserID, h.now()) {
+		return "unable_to_link_account", ""
 	}
 	if !user.EmailVerified {
 		return "unable_to_link_account", ""
@@ -743,7 +762,7 @@ func (h *handler) listAccounts(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	rows, err := h.db.System().Query(r.Context(), `select id, account_id, provider_id, user_id, scope, created_at, updated_at from accounts where user_id = $1`, s.User.ID)
+	rows, err := h.db.System().Query(r.Context(), `select id, account_id, provider_id, user_id, scope, created_at, updated_at from accounts where user_id = $1 order by created_at asc, id asc`, s.User.ID)
 	if err != nil {
 		h.internalError(w, r, err)
 		return

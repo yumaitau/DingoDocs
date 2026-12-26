@@ -387,6 +387,19 @@ func (e *Engine) passkeyVerifyAuthentication(c *rc) (any, error) {
 		logx.Warn("passkey.authentication.verify_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 		return nil, errPasskeyAuthFailed()
 	}
+	user, err := e.findUserByID(c.ctx, pk.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, messageOnly(500, "User not found")
+	}
+	if user.DisabledAt != nil {
+		return nil, apiErr(403, "USER_DISABLED", "This account has been disabled.")
+	}
+	if user.Banned && (user.BanExpires == nil || !user.BanExpires.Before(e.now())) {
+		return nil, apiErr(403, "BANNED_USER", BannedUserMessage)
+	}
 	newCounter := int64(parsed.Response.AuthenticatorData.Counter)
 	if (newCounter > 0 || pk.Counter > 0) && newCounter <= pk.Counter {
 		return nil, errPasskeyAuthFailed()
@@ -402,12 +415,10 @@ func (e *Engine) passkeyVerifyAuthentication(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	user, err := e.findUserByID(c.ctx, pk.UserID)
-	if err != nil {
-		return nil, err
-	}
-	if user == nil {
-		return nil, messageOnly(500, "User not found")
+	if user.Banned && user.BanExpires != nil && user.BanExpires.Before(e.now()) {
+		if refreshed, err := e.findUserByID(c.ctx, pk.UserID); err == nil && refreshed != nil {
+			user = refreshed
+		}
 	}
 	c.setSessionCookie(s.Token, nil)
 	return struct {
