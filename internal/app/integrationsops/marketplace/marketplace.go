@@ -284,7 +284,7 @@ type Lease struct {
 
 // CheckIn mirrors lease.checkIn.
 func (l *Lease) CheckIn(ctx context.Context) error {
-	if l == nil {
+	if l == nil || l.state == nil {
 		return nil
 	}
 	l.mu.Lock()
@@ -319,7 +319,14 @@ func Enforce(ctx context.Context, d Deps) *Lease {
 	}
 	sleep := d.Sleep
 	if sleep == nil {
-		sleep = time.Sleep
+		sleep = func(wait time.Duration) {
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+		}
 	}
 	attempts := d.StartupAttempts
 	if attempts <= 0 {
@@ -330,6 +337,9 @@ func Enforce(ctx context.Context, d Deps) *Lease {
 		retry = StartupRetryDelay
 	}
 	for attempt := 1; attempt <= attempts; attempt++ {
+		if ctx.Err() != nil {
+			return nil
+		}
 		logx.Info("marketplace.license.validating", map[string]any{"message": "Validating AWS Marketplace entitlement"})
 		result, err := Assert(ctx, d)
 		if err == nil {
@@ -349,6 +359,9 @@ func Enforce(ctx context.Context, d Deps) *Lease {
 			d.State = state
 			return &Lease{deps: d, state: state}
 		}
+		if ctx.Err() != nil {
+			return nil
+		}
 		mapped := mapError(err)
 		if !isTransient(mapped) || attempt == attempts {
 			logx.Error("marketplace.license.invalid", map[string]any{
@@ -367,9 +380,15 @@ func Enforce(ctx context.Context, d Deps) *Lease {
 
 // RevalidationTick mirrors runMarketplaceRevalidationTick: "ok" | "retry" | "fatal".
 func RevalidationTick(ctx context.Context, d Deps, state *RevalidationState) string {
+	if ctx.Err() != nil {
+		return "retry"
+	}
 	heartbeat := d
 	heartbeat.Check = "heartbeat"
 	_, err := Assert(ctx, heartbeat)
+	if err != nil && ctx.Err() != nil {
+		return "retry"
+	}
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if err == nil {
@@ -427,7 +446,13 @@ func StartRevalidation(ctx context.Context, d Deps, lease *Lease) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if ctx.Err() != nil {
+					return
+				}
 				if RevalidationTick(ctx, lease.deps, lease.state) == "fatal" {
+					if ctx.Err() != nil {
+						return
+					}
 					logx.Error("marketplace.license.revoked", map[string]any{"message": "AWS Marketplace entitlement is no longer valid"})
 					checkInCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 					_ = lease.CheckIn(checkInCtx)

@@ -263,3 +263,87 @@ func TestFatalRevalidationChecksInThenExits(t *testing.T) {
 		t.Fatal("no exit after revocation")
 	}
 }
+
+type blockingClient struct {
+	started chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingClient) CheckoutLicense(ctx context.Context, _ CheckoutInput) (Checkout, error) {
+	b.once.Do(func() { close(b.started) })
+	<-ctx.Done()
+	return Checkout{}, ctx.Err()
+}
+
+func (b *blockingClient) CheckInLicense(_ context.Context, _, _ string) error { return nil }
+
+func TestRevalidationIgnoresContextCancellationDuringShutdown(t *testing.T) {
+	state := &RevalidationState{
+		LicenseConsumptionToken: "consumption-token",
+		ConsecutiveTransient:    TransientFailureLimit - 1,
+	}
+	client := &blockingClient{started: make(chan struct{})}
+	d := Deps{Distribution: DistributionMarketplace, Identity: &identity, Getenv: region, Client: client}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan string, 1)
+	go func() {
+		done <- RevalidationTick(ctx, d, state)
+	}()
+	<-client.started
+	cancel()
+	if got := <-done; got != "retry" {
+		t.Fatalf("RevalidationTick on canceled ctx = %q, want retry", got)
+	}
+	if state.ConsecutiveTransient != TransientFailureLimit-1 {
+		t.Fatalf("ConsecutiveTransient mutated during shutdown cancel: got %d", state.ConsecutiveTransient)
+	}
+
+	exited := make(chan int, 1)
+	client2 := &blockingClient{started: make(chan struct{})}
+	lease := &Lease{
+		deps:  Deps{Distribution: DistributionMarketplace, Identity: &identity, Getenv: region, Client: client2},
+		state: &RevalidationState{LicenseConsumptionToken: "consumption-token", ConsecutiveTransient: TransientFailureLimit - 1},
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	StartRevalidation(ctx2, Deps{RevalidateEvery: 5 * time.Millisecond, Exit: func(code int) { exited <- code }}, lease)
+	<-client2.started
+	cancel2()
+	select {
+	case code := <-exited:
+		t.Fatalf("StartRevalidation called exit(%d) on shutdown cancel", code)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestCheckInHandlesNilStateAndEnforceStopsOnCanceledContext(t *testing.T) {
+	if err := (&Lease{}).CheckIn(context.Background()); err != nil {
+		t.Fatalf("(&Lease{}).CheckIn() = %v, want nil", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	exited := false
+	attempts := 0
+	done := make(chan *Lease, 1)
+	go func() {
+		done <- Enforce(ctx, Deps{
+			Distribution: DistributionMarketplace,
+			Identity:     &identity,
+			Getenv:       region,
+			StartupRetry: 10 * time.Second,
+			Client: &fakeClient{checkout: func(CheckoutInput) (Checkout, error) {
+				attempts++
+				cancel()
+				return Checkout{}, errors.New("network down")
+			}},
+			Exit: func(int) { exited = true },
+		})
+	}()
+	select {
+	case lease := <-done:
+		if lease != nil || exited || attempts != 1 {
+			t.Fatalf("lease=%v exited=%v attempts=%d", lease, exited, attempts)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Enforce blocked on canceled context")
+	}
+}

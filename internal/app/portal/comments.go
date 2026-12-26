@@ -107,11 +107,13 @@ func (c *Comments) targetEngagementID(ctx context.Context, organisationID, targe
 	case "finding":
 		query = `select f.engagement_id from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`
 	case "report":
 		query = `select r.engagement_id from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`
 	default:
 		return "", nil
 	}

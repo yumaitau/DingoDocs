@@ -685,6 +685,42 @@ func TestBundleImportPreservesArchivedEngagementsAndRejectsNonStringChecksum(t *
 		t.Fatalf("existing finding on archived engagement mutated: %v", title)
 	}
 
+	// A crafted bundle must not reparent or overwrite a finding from an archived or
+	// sibling engagement by targeting its ID at a different writable engagement.
+	writableEngID := newUUID()
+	otherActiveEngID := newUUID()
+	otherFindingID := newUUID()
+	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status) values
+($1, $3, $4, 'Writable Engagement', 'WRIT-1', 'Web', 'testing'),
+($2, $3, $4, 'Other Active Engagement', 'OTH-1', 'Web', 'testing')`, writableEngID, otherActiveEngID, org, clientID)
+	f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity) values ($1, $2, $3, 'OTH-1', 'Sibling draft', 'draft', 'medium')`, otherFindingID, org, otherActiveEngID)
+
+	reparentBundle := fmt.Sprintf(`{"organisation":{"id":%q},"clients":[{"id":%q,"name":"Archived Client"}],
+"engagements":[{"id":%q,"clientId":%q,"name":"Writable Engagement","reference":"WRIT-1","type":"Web","status":"testing"}],
+"findings":[
+  {"id":%q,"engagementId":%q,"identifier":"ARC-1","title":"Stolen from archived","severity":"low"},
+  {"id":%q,"engagementId":%q,"identifier":"OTH-1","title":"Stolen from sibling","severity":"low"}
+]}`, org, clientID, writableEngID, clientID, existingFindingID, writableEngID, otherFindingID, writableEngID)
+	reparentCounts, err := f.svc.ImportOrganisationBundle(f.ctx, admin, reparentBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reparentCounts.Findings != 0 || reparentCounts.FindingsSkipped != 2 {
+		t.Fatalf("reparent bundle counts = %+v, want findings=0 skipped=2", reparentCounts)
+	}
+	if gotEng := f.scalar(`select engagement_id::text from findings where id = $1`, existingFindingID); gotEng != engagementID {
+		t.Fatalf("archived finding moved to %v, want %s", gotEng, engagementID)
+	}
+	if gotTitle := f.scalar(`select title from findings where id = $1`, existingFindingID); gotTitle != "Archived draft" {
+		t.Fatalf("archived finding title mutated to %v", gotTitle)
+	}
+	if gotEng := f.scalar(`select engagement_id::text from findings where id = $1`, otherFindingID); gotEng != otherActiveEngID {
+		t.Fatalf("sibling finding moved to %v, want %s", gotEng, otherActiveEngID)
+	}
+	if gotTitle := f.scalar(`select title from findings where id = $1`, otherFindingID); gotTitle != "Sibling draft" {
+		t.Fatalf("sibling finding title mutated to %v", gotTitle)
+	}
+
 	// Non-string truthy checksum values must still be rejected cleanly.
 	for _, raw := range []string{
 		`{"checksum":true,"organisation":{"id":"` + org + `"}}`,

@@ -90,7 +90,8 @@ func (s *Service) loadInternalRetest(ctx context.Context, a Actor, attemptID str
 from retest_attempts ra
 join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where ra.id = $1 and ra.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, attemptID, a.OrganisationID).Scan(dest...)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where ra.id = $1 and ra.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`, attemptID, a.OrganisationID).Scan(dest...)
 	if db.IsNoRows(err) {
 		return r, authz.PortalNotFound()
 	}
@@ -140,7 +141,9 @@ func (s *Service) lockOpenRetest(ctx context.Context, a Actor, engagementID, fin
 	q := s.q(ctx)
 	var status string
 	var archivedAt *time.Time
-	err := q.QueryRow(ctx, `select status::text, archived_at from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+	err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`,
 		engagementID, a.OrganisationID).Scan(&status, &archivedAt)
 	if db.IsNoRows(err) {
 		return l, authz.PortalNotFound()
@@ -234,7 +237,9 @@ where id = $3 and organisation_id = $4 and status = $5 returning `+attemptColumn
 func (s *Service) requireWritableInternalEngagement(ctx context.Context, organisationID, engagementID string) error {
 	var status string
 	var archivedAt *time.Time
-	err := s.q(ctx).QueryRow(ctx, `select status::text, archived_at from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+	err := s.q(ctx).QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`,
 		engagementID, organisationID).Scan(&status, &archivedAt)
 	if db.IsNoRows(err) {
 		return authz.PortalNotFound()
@@ -513,11 +518,22 @@ func (s *Service) getEngagementRetests(ctx context.Context, organisationID, enga
 	q := s.q(ctx)
 	out := &EngagementRetests{Attempts: []InternalRetest{}, Notes: []RetestNote{}, Attachments: []RetestAttachment{},
 		AvailableEvidence: []EvidenceOption{}, Members: []MemberOption{}}
+	var active bool
+	err := q.QueryRow(ctx, `select true from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, engagementID, organisationID).Scan(&active)
+	if db.IsNoRows(err) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	rows, err := q.Query(ctx, `select `+attemptColumns("ra")+`, f.id, f.engagement_id, f.identifier, f.title, f.status::text, f.version, f.retest_status
 from retest_attempts ra
 join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where ra.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where ra.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null
 order by ra.requested_at desc, ra.id desc`, organisationID, engagementID)
 	if err != nil {
 		return nil, err
@@ -848,7 +864,8 @@ func (s *Service) SetFindingVisibility(ctx context.Context, a Actor, engagementI
 		var publishedAt *time.Time
 		err := q.QueryRow(ctx, `select f.published_at from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.deleted_at is null and e.deleted_at is null limit 1 for update of f`,
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1 for update of f`,
 			findingID, a.OrganisationID, engagementID).Scan(&publishedAt)
 		if db.IsNoRows(err) || (err == nil && visible && publishedAt == nil) {
 			return authz.PortalNotFound()
@@ -879,7 +896,8 @@ func (s *Service) SetReportVisibility(ctx context.Context, a Actor, engagementID
 		err := q.QueryRow(ctx, `select rv.status::text from report_versions rv
 join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where rv.id = $1 and rv.organisation_id = $2 and r.engagement_id = $3 and e.deleted_at is null limit 1 for update of rv`,
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where rv.id = $1 and rv.organisation_id = $2 and r.engagement_id = $3 and e.deleted_at is null and c.deleted_at is null limit 1 for update of rv`,
 			versionID, a.OrganisationID, engagementID).Scan(&status)
 		if db.IsNoRows(err) || (err == nil && visible && !slices.Contains(portalReportStatuses, status)) {
 			return authz.PortalNotFound()

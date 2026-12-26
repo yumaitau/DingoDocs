@@ -1428,16 +1428,33 @@ values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], id
 		})
 		requireName(t, err, "PortalNotFoundError")
 
-		// GrantAccess rejects engagements whose client has been soft-deleted.
+		// GrantAccess, visibility toggles, retest mutations, retest listings, and comment target routing
+		// must reject or hide engagements whose client has been soft-deleted.
 		delClient := newID()
 		delEng := newID()
 		delContact := newID()
+		delFinding := newID()
+		delAttempt := newID()
+		delReport := newID()
+		delVersion := newID()
 		f.exec(`insert into clients (id, organisation_id, name, deleted_at) values ($1, $2, 'Soft Deleted Client', now())`, delClient, ids["orgA"])
 		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1, $2, $3, 'Orphaned Eng', $4, 'Web')`,
 			delEng, ids["orgA"], delClient, "ORPH-"+delEng[:8])
 		f.exec(`insert into client_contacts (id, organisation_id, client_id, user_id, name, email) values ($1, $2, $3, $4, 'Orphan Contact', $5)`,
 			delContact, ids["orgA"], delClient, ids["clientUser"], delContact+"@test.invalid")
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, published_at) values
+($1, $2, $3, 'ORPH-1', 'Orphaned Published Finding', 'published', 'high', now())`, delFinding, ids["orgA"], delEng)
+		f.exec(`insert into retest_attempts (id, organisation_id, finding_id, requested_by, status, original_finding_version, original_snapshot, remediation_snapshot) values
+($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, delAttempt, ids["orgA"], delFinding, ids["clientUser"])
+		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, status, current_version) values
+($1, $2, $3, $4, 'Orphaned Report', 'published', 1)`, delReport, ids["orgA"], delClient, delEng)
+		f.exec(`insert into report_versions (id, organisation_id, report_id, version, status, content, client_visible) values
+($1, $2, $3, 1, 'published', '{}', false)`, delVersion, ids["orgA"], delReport)
 		t.Cleanup(func() {
+			f.exec(`delete from report_versions where id = $1`, delVersion)
+			f.exec(`delete from reports where id = $1`, delReport)
+			f.exec(`delete from retest_attempts where id = $1`, delAttempt)
+			f.exec(`delete from findings where id = $1`, delFinding)
 			f.exec(`delete from client_contacts where id = $1`, delContact)
 			f.exec(`delete from engagements where id = $1`, delEng)
 			f.exec(`delete from clients where id = $1`, delClient)
@@ -1447,5 +1464,49 @@ values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], id
 			return err
 		})
 		requireName(t, err, "PortalNotFoundError")
+		err = f.in(f.tester, func(ctx context.Context) error {
+			return f.svc.SetFindingVisibility(ctx, ta, delEng, delFinding, true)
+		})
+		requireName(t, err, "PortalNotFoundError")
+		err = f.in(f.tester, func(ctx context.Context) error {
+			return f.svc.SetReportVisibility(ctx, ta, delEng, delVersion, true)
+		})
+		requireName(t, err, "PortalNotFoundError")
+		err = f.in(f.tester, func(ctx context.Context) error {
+			_, _, err := f.svc.ScheduleRetest(ctx, ta, ScheduleInput{AttemptID: delAttempt, AssignedTo: f.tester.UserID, ScheduledFor: time.Now().Add(time.Hour)})
+			return err
+		})
+		requireName(t, err, "PortalNotFoundError")
+		err = f.in(f.tester, func(ctx context.Context) error {
+			_, err := f.svc.AddRetestNote(ctx, ta, delAttempt, "Should fail", "internal")
+			return err
+		})
+		requireName(t, err, "PortalNotFoundError")
+		err = f.in(f.tester, func(ctx context.Context) error {
+			return f.svc.requireWritableInternalEngagement(ctx, ids["orgA"], delEng)
+		})
+		requireName(t, err, "PortalNotFoundError")
+		var orphanRetests *EngagementRetests
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			orphanRetests, err = f.svc.GetEngagementRetests(ctx, ids["orgA"], delEng)
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(orphanRetests.Attempts) != 0 || len(orphanRetests.AvailableEvidence) != 0 || len(orphanRetests.Members) != 0 {
+			t.Fatalf("expected empty retests for soft-deleted client, got %+v", orphanRetests)
+		}
+		if err := f.in(f.tester, func(ctx context.Context) error {
+			c := &Comments{D: f.svc.D}
+			if eid, err := c.targetEngagementID(ctx, ids["orgA"], "finding", delFinding); err != nil || eid != "" {
+				t.Fatalf("targetEngagementID(finding) = (%q, %v), want (\"\", nil)", eid, err)
+			}
+			if eid, err := c.targetEngagementID(ctx, ids["orgA"], "report", delReport); err != nil || eid != "" {
+				t.Fatalf("targetEngagementID(report) = (%q, %v), want (\"\", nil)", eid, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	})
 }

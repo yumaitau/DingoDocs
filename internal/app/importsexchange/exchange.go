@@ -756,19 +756,31 @@ func (s *service) importBundleFinding(ctx context.Context, actor authz.Actor, ro
 		return err
 	}
 	var existing struct {
-		snapshot, status, title, severity string
-		version                           int
+		snapshot, status, title, severity, engagementID, engStatus string
+		engArchivedAt, engDeletedAt, clientDeletedAt               *time.Time
+		version                                                    int
 	}
 	found := true
-	err = q.QueryRow(ctx, `select `+rowJSON("findings", "f")+`, f.status::text, f.title, f.severity::text, f.version
-from findings f where f.id = $1 and f.organisation_id = $2 for update`, targetID, org).Scan(
-		&existing.snapshot, &existing.status, &existing.title, &existing.severity, &existing.version)
+	err = q.QueryRow(ctx, `select `+rowJSON("findings", "f")+`, f.status::text, f.title, f.severity::text, f.version,
+  f.engagement_id, e.status::text, e.archived_at, e.deleted_at, c.deleted_at
+from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.id = $1 and f.organisation_id = $2 for update of f`, targetID, org).Scan(
+		&existing.snapshot, &existing.status, &existing.title, &existing.severity, &existing.version,
+		&existing.engagementID, &existing.engStatus, &existing.engArchivedAt, &existing.engDeletedAt, &existing.clientDeletedAt)
 	if isNoRows(err) {
 		found = false
 	} else if err != nil {
 		return err
 	}
-	if found && !bundleEditableStatuses[existing.status] {
+	if found && (!bundleEditableStatuses[existing.status] ||
+		existing.engagementID != engagementID ||
+		existing.engArchivedAt != nil ||
+		existing.engDeletedAt != nil ||
+		existing.clientDeletedAt != nil ||
+		existing.engStatus == "archived" ||
+		existing.engStatus == "cancelled") {
 		counts.FindingsSkipped++
 		return nil
 	}
@@ -804,10 +816,10 @@ values ($1, $2, $3, $4::jsonb, $5, 'Before organisation bundle import') on confl
 			org, targetID, existing.version, existing.snapshot, nullable(actor.UserID)); err != nil {
 			return err
 		}
-		tag, err := q.Exec(ctx, `update findings set engagement_id = $3, identifier = $4, title = $5, severity = $6::severity,
+		tag, err := q.Exec(ctx, `update findings set identifier = $4, title = $5, severity = $6::severity,
   executive_summary = $7, technical_detail = $8, remediation = $9, source_provenance = $10::jsonb, retain_until = $11,
   version = $12, updated_at = now(), deleted_at = null
-where id = $1 and organisation_id = $2 and status = $13::finding_status and version = $14`,
+where id = $1 and organisation_id = $2 and engagement_id = $3 and status = $13::finding_status and version = $14`,
 			targetID, org, engagementID, identifier, title, severity, nullableText(g("executiveSummary")),
 			nullableText(g("technicalDetail")), nullableText(g("remediation")), provenance, retainUntil,
 			existing.version+1, existing.status, existing.version)
