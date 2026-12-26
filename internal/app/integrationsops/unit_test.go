@@ -237,7 +237,7 @@ func TestTicketingConfigValidationAndSaveSSRFGuards(t *testing.T) {
 	// GitHub Issues save rejects private and non-HTTPS custom API base URLs before DB access.
 	for _, bad := range []string{"http://github.example.com/api/v3", "https://10.0.0.5/api/v3", "https://[::1]/api/v3"} {
 		err := svc.SaveGitHubIssuesConnection(ctx, actor, GitHubConfig{
-			Owner: "acme", Repo: "app", Token: "ghp_12345678", APIBaseURL: bad,
+			Owner: "acme", Repo: "app", Token: "test-token-placeholder", APIBaseURL: bad,
 		}, nil)
 		if err == nil {
 			t.Fatalf("GitHub accepted unsafe apiBaseUrl %q", bad)

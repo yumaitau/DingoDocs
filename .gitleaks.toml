@@ -22,6 +22,21 @@ paths = [
 ]
 
 [[allowlists]]
+description = "Historical synthetic GitHub test literal in integrationsops unit_test.go (replaced on HEAD)"
+condition = "AND"
+commits = [
+  "072a9dad8c105451498eb186e4202e2786f2c216",
+  "56aad77b12d815bf693c433e31e2a5ed72cf3adf",
+]
+paths = [
+  '''internal/app/integrationsops/unit_test\.go''',
+]
+regexTarget = "line"
+regexes = [
+  '''Token:\s*"ghp_12345678"''',
+]
+
+[[allowlists]]
 description = "Azurite's published development storage account key (documented by Microsoft, not a secret)"
 regexTarget = "line"
 regexes = [
