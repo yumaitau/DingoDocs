@@ -145,7 +145,11 @@ function RetestAttempt({
                 />
               </Field>
               <ActionError error={schedule.error} />
-              <Button type="submit" variant="secondary">
+              <Button
+                type="submit"
+                variant="secondary"
+                disabled={schedule.pending}
+              >
                 Save schedule
               </Button>
             </form>
@@ -169,7 +173,7 @@ function RetestAttempt({
               <textarea className={area} name="body" required rows={3} />
             </Field>
             <ActionError error={note.error} />
-            <Button type="submit" variant="secondary">
+            <Button type="submit" variant="secondary" disabled={note.pending}>
               Add note
             </Button>
           </form>
@@ -192,7 +196,7 @@ function RetestAttempt({
               </select>
             </Field>
             <ActionError error={attach.error} />
-            <Button type="submit" variant="secondary">
+            <Button type="submit" variant="secondary" disabled={attach.pending}>
               Attach
             </Button>
           </form>
@@ -228,7 +232,9 @@ function RetestAttempt({
                 <textarea className={area} name="notes" rows={2} />
               </Field>
               <ActionError error={complete.error} />
-              <Button type="submit">Complete and create report revision</Button>
+              <Button type="submit" disabled={complete.pending}>
+                Complete and create report revision
+              </Button>
             </form>
           ) : null}
         </div>
@@ -273,7 +279,8 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
   const keys = [[...adminKey(engagementId)]];
   const grant = usePortalAction(keys);
   const revoke = usePortalAction(keys);
-  const share = usePortalAction(keys);
+  const shareFinding = usePortalAction(keys);
+  const shareReport = usePortalAction(keys);
   if (query.isError) throw query.error;
   if (!query.data) return <Loading />;
   const portal = query.data;
@@ -312,7 +319,9 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                 <option value="read_only">Read only</option>
               </select>
             </Field>
-            <Button type="submit">Grant access</Button>
+            <Button type="submit" disabled={grant.pending}>
+              Grant access
+            </Button>
             <ActionError error={grant.error} />
           </form>
         </ActionDetails>
@@ -340,6 +349,7 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                     })}
                   >
                     <ConfirmButton
+                      disabled={revoke.pending}
                       title="Revoke portal access?"
                       description={`${item.name} (${item.email}) will no longer see this engagement in the client portal.`}
                       confirmLabel="Revoke access"
@@ -357,7 +367,7 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
           )}
         </div>
       </div>
-      <ActionError error={share.error} />
+      <ActionError error={shareFinding.error ?? shareReport.error} />
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="rounded-xl border bg-paper">
           <div className="border-b p-4">
@@ -381,9 +391,12 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                   </p>
                 </div>
                 <form
-                  onSubmit={share.submit(`${base}/set-finding-visibility`, {
-                    findingId: finding.id,
-                  })}
+                  onSubmit={shareFinding.submit(
+                    `${base}/set-finding-visibility`,
+                    {
+                      findingId: finding.id,
+                    },
+                  )}
                 >
                   <input
                     type="hidden"
@@ -394,7 +407,10 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                     type="submit"
                     size="sm"
                     variant={finding.clientVisible ? "secondary" : "primary"}
-                    disabled={!finding.publishedAt && !finding.clientVisible}
+                    disabled={
+                      shareFinding.pending ||
+                      (!finding.publishedAt && !finding.clientVisible)
+                    }
                   >
                     {finding.clientVisible ? "Hide" : "Share"}
                   </Button>
@@ -432,9 +448,12 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                     </p>
                   </div>
                   <form
-                    onSubmit={share.submit(`${base}/set-report-visibility`, {
-                      reportVersionId: report.versionId,
-                    })}
+                    onSubmit={shareReport.submit(
+                      `${base}/set-report-visibility`,
+                      {
+                        reportVersionId: report.versionId,
+                      },
+                    )}
                   >
                     <input
                       type="hidden"
@@ -445,7 +464,10 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                       type="submit"
                       size="sm"
                       variant={report.clientVisible ? "secondary" : "primary"}
-                      disabled={!shareable && !report.clientVisible}
+                      disabled={
+                        shareReport.pending ||
+                        (!shareable && !report.clientVisible)
+                      }
                     >
                       {report.clientVisible ? "Hide" : "Share"}
                     </Button>

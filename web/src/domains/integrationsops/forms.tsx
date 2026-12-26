@@ -62,7 +62,7 @@ export function useSecretAction(path: string, fallback: string) {
     onError: (error) => {
       if (error instanceof ApiError && error.status === 401) {
         window.location.assign(
-          `/sign-in?next=${encodeURIComponent(window.location.pathname)}`,
+          `/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`,
         );
         return;
       }

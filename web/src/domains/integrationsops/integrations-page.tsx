@@ -1,7 +1,7 @@
 // Port of src/app/(app)/integrations/page.tsx.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { action, api } from "@/lib/api";
+import { action, api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import {
   AiConfigurationForm,
@@ -65,15 +65,24 @@ function RevokeKey({
       queryClient.invalidateQueries({ queryKey: integrationsQueryKey }),
   });
   return (
-    <ConfirmButton
-      title="Revoke API key?"
-      description={`Anything using ${apiKey.name} (${apiKey.prefix}…) will lose access immediately. This cannot be undone.`}
-      confirmLabel="Revoke key"
-      disabled={revoke.isPending}
-      onConfirm={() => revoke.mutate()}
-    >
-      Revoke
-    </ConfirmButton>
+    <div className="flex flex-col items-end gap-1">
+      <ConfirmButton
+        title="Revoke API key?"
+        description={`Anything using ${apiKey.name} (${apiKey.prefix}…) will lose access immediately. This cannot be undone.`}
+        confirmLabel="Revoke key"
+        disabled={revoke.isPending}
+        onConfirm={() => revoke.mutate()}
+      >
+        Revoke
+      </ConfirmButton>
+      {revoke.isError ? (
+        <p role="alert" className="text-xs text-red-700">
+          {revoke.error instanceof ApiError
+            ? revoke.error.message
+            : "Could not revoke API key"}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

@@ -114,7 +114,7 @@ export default function PortalPage() {
           {engagements.map((engagement) => (
             <li key={engagement.id}>
               <Link
-                to={`/portal/engagements/${engagement.id}`}
+                to={`/portal/engagements/${encodeURIComponent(engagement.id)}`}
                 className="group block h-full rounded-xl border bg-paper p-5 shadow-sm transition hover:border-[var(--harbour-300)] hover:shadow-md"
               >
                 <div className="flex items-start justify-between gap-4">

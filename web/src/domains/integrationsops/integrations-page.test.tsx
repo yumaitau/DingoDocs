@@ -183,6 +183,35 @@ describe("integrations page", () => {
       "URL cannot target a private network",
     );
   });
+
+  it("surfaces API key revocation errors in an alert", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/revoke-api-key")
+          ? Response.json(
+              {
+                error: {
+                  code: "forbidden",
+                  message: "Cannot revoke another member's API key",
+                },
+              },
+              { status: 403 },
+            )
+          : Response.json(page),
+      ),
+    );
+    renderPage();
+    const row = (await screen.findByText(/Army credential/)).closest("li")!;
+    fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Revoke API key?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
+    expect(await within(row).findByRole("alert")).toHaveTextContent(
+      "Cannot revoke another member's API key",
+    );
+  });
 });
 
 describe("api key date bounds", () => {

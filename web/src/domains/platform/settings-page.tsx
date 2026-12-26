@@ -158,6 +158,7 @@ export default function SettingsPage() {
                     value={invitation.id}
                   />
                   <ConfirmButton
+                    disabled={revokeInvite.pending}
                     title="Revoke invitation?"
                     description={`The invitation link sent to ${invitation.email} will stop working.`}
                     confirmLabel="Revoke invitation"
@@ -241,7 +242,9 @@ export default function SettingsPage() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={member.userId === data.userId}
+                    disabled={
+                      member.userId === data.userId || updateRole.pending
+                    }
                   >
                     Update role
                   </Button>
@@ -249,7 +252,7 @@ export default function SettingsPage() {
                 <form onSubmit={forceLogout.onSubmit}>
                   <input type="hidden" name="userId" value={member.userId} />
                   <ConfirmButton
-                    disabled={!member.activeSessions}
+                    disabled={!member.activeSessions || forceLogout.pending}
                     title="Force logout?"
                     description={`Every active session for ${member.email} ends immediately. They will need to sign in again.`}
                     confirmLabel="Force logout"
@@ -304,6 +307,7 @@ export default function SettingsPage() {
                 <form onSubmit={releaseHold.onSubmit}>
                   <input type="hidden" name="holdId" value={hold.id} />
                   <ConfirmButton
+                    disabled={releaseHold.pending}
                     title="Release legal hold?"
                     description={`Releasing the hold on ${hold.filename} allows scheduled retention and destruction rules to apply again.`}
                     confirmLabel="Release hold"

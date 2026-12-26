@@ -683,6 +683,7 @@ function ReportItem({
               })}
             >
               <ConfirmButton
+                disabled={approve.pending}
                 variant="primary"
                 size="md"
                 tone="primary"

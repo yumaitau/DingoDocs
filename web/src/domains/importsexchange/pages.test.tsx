@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { endpoints } from "./api";
 import ImportPreviewPage from "./import-preview-page";
 import ImportsPage from "./imports-page";
+import { newAttemptId } from "./uuid";
 
 const engagementId = "0197f30f-122c-7000-8000-000000000004";
 const runId = "0197f30f-122c-7000-8000-0000000000aa";
@@ -353,5 +354,18 @@ describe("import preview page", () => {
     expect(endpoints.applyScannerImport("a/b?c=1")).toBe(
       "/api/app/importsexchange/imports/a%2Fb%3Fc%3D1/apply",
     );
+  });
+
+  it("generates UUID v4 attempt IDs across crypto fallbacks", () => {
+    const uuidV4 =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    expect(newAttemptId()).toMatch(uuidV4);
+    const originalCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {
+      getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto),
+    });
+    expect(newAttemptId()).toMatch(uuidV4);
+    vi.stubGlobal("crypto", undefined);
+    expect(newAttemptId()).toMatch(uuidV4);
   });
 });

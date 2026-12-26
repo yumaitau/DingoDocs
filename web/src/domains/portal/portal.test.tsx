@@ -391,6 +391,40 @@ describe("portal security page", () => {
       await screen.findByRole("dialog", { name: "Sign out this device?" }),
     ).toBeVisible();
   });
+
+  it("encodes engagement IDs in portal engagement links", async () => {
+    const list: PortalListData = {
+      query: "",
+      engagements: [
+        {
+          id: "eng/1?foo=bar",
+          organisationId: "o",
+          clientId: "c",
+          name: "Encoded engagement",
+          reference: "ENC-1",
+          type: "Web",
+          status: "in_progress",
+          startDate: null,
+          endDate: null,
+          objectives: null,
+          securityClassification: null,
+          clientName: "Acme",
+          contactId: "k",
+          accessLevel: "standard",
+        },
+      ],
+      results: [],
+    };
+    mockFetch(() => list);
+    renderAt("/portal", "/portal", <PortalPage />);
+    const link = await screen.findByRole("link", {
+      name: /Encoded engagement/i,
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      "/portal/engagements/eng%2F1%3Ffoo%3Dbar",
+    );
+  });
 });
 
 describe("latestRemediation", () => {

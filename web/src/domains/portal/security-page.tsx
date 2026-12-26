@@ -18,6 +18,7 @@ export default function PortalSecurityPage() {
     session?.organisation?.timeZone ?? session?.user.timeZone ?? "UTC";
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
   const query = useQuery({
     queryKey: securityKey,
     queryFn: () =>
@@ -33,6 +34,7 @@ export default function PortalSecurityPage() {
       new FormData(event.currentTarget).get("sessionId"),
     );
     setError(null);
+    setRevokingId(sessionId);
     try {
       await action("/api/app/portal/security/revoke-session", { sessionId });
       await client.invalidateQueries({ queryKey: securityKey });
@@ -45,6 +47,8 @@ export default function PortalSecurityPage() {
           ? caught.message
           : "The device could not be signed out",
       );
+    } finally {
+      setRevokingId(null);
     }
   }
 
@@ -87,6 +91,7 @@ export default function PortalSecurityPage() {
               <form onSubmit={revoke}>
                 <input type="hidden" name="sessionId" value={device.id} />
                 <ConfirmButton
+                  disabled={revokingId !== null}
                   title="Sign out this device?"
                   description="This session ends immediately. If it is the device you are using now, you will be signed out."
                   confirmLabel="Sign out device"

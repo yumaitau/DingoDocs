@@ -646,7 +646,7 @@ function CommandPalette({
                     forceMount
                     onSelect={() => {
                       go(result.href);
-                      onOpenChange(false);
+                      handleOpenChange(false);
                     }}
                     className="flex cursor-default items-center justify-between gap-3 rounded-md px-2 py-2.5 text-sm text-slate-700 data-[selected=true]:bg-[var(--harbour-50)]"
                   >
@@ -676,7 +676,7 @@ function CommandPalette({
                       value={item.label}
                       onSelect={() => {
                         if (isSafeInternalPath(item.href)) navigate(item.href);
-                        onOpenChange(false);
+                        handleOpenChange(false);
                       }}
                       className="flex cursor-default items-center gap-2.5 rounded-md px-2 py-2.5 text-sm text-slate-700 data-[selected=true]:bg-[var(--harbour-50)] data-[selected=true]:text-[var(--harbour-700)]"
                     >
@@ -694,7 +694,7 @@ function CommandPalette({
                 <Command.Item
                   onSelect={() => {
                     navigate("/engagements/new");
-                    onOpenChange(false);
+                    handleOpenChange(false);
                   }}
                   className="flex cursor-default items-center gap-2.5 rounded-md px-2 py-2.5 text-sm text-slate-700 data-[selected=true]:bg-[var(--harbour-50)]"
                 >
