@@ -43,6 +43,7 @@ type baBody struct {
 }
 
 func writeBAError(w http.ResponseWriter, e *baError) {
+	httpx.NoStore(w)
 	for k, v := range e.Headers {
 		w.Header().Set(k, v)
 	}
@@ -56,6 +57,7 @@ func writeBAError(w http.ResponseWriter, e *baError) {
 }
 
 func writeBAJSON(w http.ResponseWriter, status int, v any) {
+	httpx.NoStore(w)
 	b, err := jsonMarshal(v)
 	if err != nil {
 		status, b = 500, []byte(`{"message":"Internal Server Error"}`)
@@ -67,6 +69,7 @@ func writeBAJSON(w http.ResponseWriter, status int, v any) {
 
 // redirect mirrors ctx.redirect: 302 with Location and no body.
 func redirect(w http.ResponseWriter, location string) {
+	httpx.NoStore(w)
 	w.Header().Set("Location", location)
 	w.WriteHeader(http.StatusFound)
 }
@@ -173,7 +176,8 @@ func (o *originPolicy) validateOrigin(r *http.Request, force bool) *baError {
 	}
 	if origin == "null" && r.Header.Get("Sec-Fetch-Site") == "same-origin" {
 		scheme := "http"
-		if r.TLS != nil {
+		xfp := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
+		if r.TLS != nil || strings.EqualFold(xfp, "https") {
 			scheme = "https"
 		}
 		origin = scheme + "://" + r.Host
@@ -367,9 +371,11 @@ func parseMultipart(r *http.Request, body []byte, out map[string]any) error {
 			return validationError("Invalid form body")
 		}
 		if part.FileName() != "" {
+			_ = part.Close()
 			continue
 		}
 		b, err := io.ReadAll(part)
+		_ = part.Close()
 		if err != nil {
 			return validationError("Invalid form body")
 		}

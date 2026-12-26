@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"regexp"
 	"slices"
@@ -1726,10 +1725,4 @@ func renderStored(raw []byte, model *DocumentModel, format string) ([]byte, erro
 		}
 	}
 	return Render(model, format)
-}
-
-// readAll drains a storage object.
-func readAll(rc io.ReadCloser) ([]byte, error) {
-	defer rc.Close()
-	return io.ReadAll(rc)
 }

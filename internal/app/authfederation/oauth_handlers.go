@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -370,7 +371,7 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, acco
 			args := []any{owned.ID, now}
 			add := func(col string, v any) {
 				args = append(args, v)
-				sets = append(sets, col+" = $"+itoa(len(args)))
+				sets = append(sets, col+" = $"+strconv.Itoa(len(args)))
 			}
 			if tokens.IDToken != "" {
 				add("id_token", tokens.IDToken)
@@ -436,14 +437,6 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, acco
 		return nil, err
 	}
 	return &oauthResult{session: sess, userID: userID, isRegister: isRegister}, nil
-}
-
-func itoa(n int) string {
-	const digits = "0123456789"
-	if n < 10 {
-		return digits[n : n+1]
-	}
-	return itoa(n/10) + digits[n%10:n%10+1]
 }
 
 // loadUserOutput returns the Better Auth user JSON (parseUserOutput).
@@ -643,8 +636,14 @@ func (h *handler) linkOAuthAccount(ctx context.Context, link *linkData, user OAu
 	if err != nil {
 		return "unable_to_link_account", ""
 	}
-	access, _ := encryptToken(h.secret, tokens.AccessToken)
-	refresh, _ := encryptToken(h.secret, tokens.RefreshToken)
+	access, err := encryptToken(h.secret, tokens.AccessToken)
+	if err != nil {
+		return "unable_to_link_account", ""
+	}
+	refresh, err := encryptToken(h.secret, tokens.RefreshToken)
+	if err != nil {
+		return "unable_to_link_account", ""
+	}
 	now := h.now()
 	if existing != nil {
 		if existing.UserID != link.UserID {
@@ -747,6 +746,10 @@ func (h *handler) listAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, a)
 	}
+	if err := rows.Err(); err != nil {
+		h.internalError(w, r, err)
+		return
+	}
 	writeBAJSON(w, 200, out)
 }
 
@@ -783,8 +786,17 @@ func (h *handler) unlinkAccount(w http.ResponseWriter, r *http.Request) {
 	var ids []string
 	for rows.Next() {
 		var id string
-		_ = rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			h.internalError(w, r, err)
+			return
+		}
 		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		h.internalError(w, r, err)
+		return
 	}
 	rows.Close()
 	if len(ids) == 1 {

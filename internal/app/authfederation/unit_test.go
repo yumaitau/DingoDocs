@@ -637,3 +637,38 @@ func TestWriteScimJSONSetsNoStore(t *testing.T) {
 		t.Fatalf("cache-control = %q", rec.Header().Get("Cache-Control"))
 	}
 }
+
+func TestFederationResponsesNoStoreAndForwardedProtoOrigin(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeBAJSON(rec, http.StatusOK, map[string]bool{"ok": true})
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("writeBAJSON cache-control = %q", rec.Header().Get("Cache-Control"))
+	}
+
+	rec = httptest.NewRecorder()
+	writeBAError(rec, errUnauthorized)
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("writeBAError cache-control = %q", rec.Header().Get("Cache-Control"))
+	}
+
+	rec = httptest.NewRecorder()
+	redirect(rec, "/dashboard")
+	if rec.Code != http.StatusFound || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("redirect status=%d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+
+	pol := originPolicy{trusted: func(u string, _ bool) bool { return u == "https://app.example.test" }}
+	req := httptest.NewRequest(http.MethodPost, "http://app.example.test/api/auth/sign-in/social", nil)
+	req.Header.Set("Cookie", "better-auth.session_token=x")
+	req.Header.Set("Origin", "null")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("X-Forwarded-Proto", "https, http")
+	if err := pol.validateOrigin(req, false); err != nil {
+		t.Fatalf("expected https proxy origin accepted, got %v", err)
+	}
+
+	req.Header.Set("X-Forwarded-Proto", "http, https")
+	if err := pol.validateOrigin(req, false); err == nil {
+		t.Fatal("expected http proxy origin rejected when only https is trusted")
+	}
+}

@@ -171,6 +171,7 @@ func writeOK(w http.ResponseWriter, data any) {
 }
 
 func writeRedirect(w http.ResponseWriter, to string) {
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true, Redirect: to})
 }
 

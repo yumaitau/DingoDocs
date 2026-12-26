@@ -2,11 +2,11 @@ package portal
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -993,7 +993,4 @@ func (h *handlers) previewReport(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-func itoa(n int) string {
-	b, _ := json.Marshal(n)
-	return string(b)
-}
+func itoa(n int) string { return strconv.Itoa(n) }

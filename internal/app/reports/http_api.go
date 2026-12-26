@@ -124,8 +124,9 @@ func (h *handlers) listFor(w http.ResponseWriter, r *http.Request, actor authz.A
 	err := h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
 		values := args.Values()
+		offset := int64(page-1) * int64(size)
 		rows, err := q.Query(ctx, `select `+reportCols+` from reports where `+where+
-			` order by updated_at desc limit `+strconv.Itoa(size)+` offset `+strconv.Itoa((page-1)*size), values...)
+			` order by updated_at desc limit `+strconv.Itoa(size)+` offset `+strconv.FormatInt(offset, 10), values...)
 		if err != nil {
 			return err
 		}
@@ -416,8 +417,10 @@ func (h *handlers) sessionWorkspace(w http.ResponseWriter, r *http.Request, id s
 	if err != nil {
 		return authz.Actor{}, nil, err
 	}
-	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.DataExport, ws.Report.EngagementID)
-	return actor, ws, err
+	if _, err := h.d.Checker.RequireActorPermission(r.Context(), org.UserID, org.OrganisationID, authz.DataExport, ws.Report.EngagementID); err != nil {
+		return authz.Actor{}, nil, err
+	}
+	return org, ws, nil
 }
 
 func writeBareError(w http.ResponseWriter, status int, message string) {
@@ -528,6 +531,7 @@ func (h *handlers) download(w http.ResponseWriter, r *http.Request) {
 	}
 	if presigner, ok := provider.(storage.Presigner); ok && examName == "" {
 		if url, err := presigner.CreateDownloadURL(r.Context(), res.Key, 120*time.Second, storage.DownloadURLOptions{Filename: filename, ContentType: res.MediaType}); err == nil && url != "" {
+			w.Header().Set("Cache-Control", "private, no-store")
 			http.Redirect(w, r, url, http.StatusSeeOther)
 			return
 		} else if err != nil {
