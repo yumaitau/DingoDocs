@@ -139,7 +139,7 @@ func renderXLSX(m *DocumentModel) []byte {
 	for r, row := range rows {
 		fmt.Fprintf(&sheetRows, `<row r="%d">`, r+1)
 		for c, cell := range row {
-			fmt.Fprintf(&sheetRows, `<c r="%s%d" t="inlineStr"><is><t>%s</t></is></c>`, xlsxColumn(c), r+1, escapeXML(cell))
+			fmt.Fprintf(&sheetRows, `<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, xlsxColumn(c), r+1, escapeXML(cell))
 		}
 		sheetRows.WriteString("</row>")
 	}

@@ -68,7 +68,7 @@ func SafeLogoDataURI(value *string) *string {
 		return nil
 	}
 	trimmed := strings.TrimSpace(*value)
-	if !logoPattern.MatchString(trimmed) || len(trimmed) > maxLogoChars {
+	if len(trimmed) > maxLogoChars || !logoPattern.MatchString(trimmed) {
 		return nil
 	}
 	return &trimmed
@@ -84,7 +84,11 @@ func LogoBytes(value *string) []byte {
 }
 
 func decodeDataURI(uri string) []byte {
-	encoded := uri[strings.Index(uri, ",")+1:]
+	comma := strings.Index(uri, ",")
+	if comma < 0 {
+		return nil
+	}
+	encoded := uri[comma+1:]
 	b, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		b, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(encoded, "="))

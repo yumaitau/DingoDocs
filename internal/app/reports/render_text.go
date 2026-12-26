@@ -436,19 +436,23 @@ func RenderMarkdown(m *DocumentModel) string {
 	return strings.Join(out, "\n")
 }
 
+var markdownCellReplacer = strings.NewReplacer("|", `\|`, "\r\n", "<br>", "\r", "<br>", "\n", "<br>")
+
 func markdownTable(headers []string, rows [][]string) []string {
 	if len(headers) == 0 {
 		return nil
 	}
+	headCells := make([]string, len(headers))
 	sep := make([]string, len(headers))
-	for i := range sep {
+	for i, h := range headers {
+		headCells[i] = markdownCellReplacer.Replace(h)
 		sep[i] = "---"
 	}
-	out := []string{"| " + strings.Join(headers, " | ") + " |", "| " + strings.Join(sep, " | ") + " |"}
+	out := []string{"| " + strings.Join(headCells, " | ") + " |", "| " + strings.Join(sep, " | ") + " |"}
 	for _, row := range rows {
 		cells := make([]string, len(row))
 		for i, c := range row {
-			cells[i] = strings.ReplaceAll(c, "|", `\|`)
+			cells[i] = markdownCellReplacer.Replace(c)
 		}
 		out = append(out, "| "+strings.Join(cells, " | ")+" |")
 	}

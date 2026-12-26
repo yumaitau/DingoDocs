@@ -393,3 +393,48 @@ func TestPDFBodySizeBoundsAndLongHeaderClipping(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderEdgeCasesWhitespaceLogoWideTableAndMultilineMarkdown(t *testing.T) {
+	m := fixtureModel()
+	m.LogoDataURI = ptr("  " + onePixelPNG + "\n")
+	impacts := make([]RiskAxis, 42)
+	for i := range impacts {
+		impacts[i] = RiskAxis{Key: "i" + strings.Repeat("x", i%3+1), Label: "Impact", Order: float64(i)}
+	}
+	m.RiskMatrix = &RiskMatrix{
+		Likelihood: []RiskAxis{{Key: "low", Label: "Low", Order: 1}},
+		Impact:     impacts,
+	}
+	m.Recommendations = []Recommendation{{
+		Identifier:  "WEB-001",
+		Title:       "Title | with pipe",
+		Severity:    "high",
+		Remediation: "Line 1\nLine 2\r\nLine 3",
+	}}
+	m.Sections = append(m.Sections,
+		ModelSection{Definition: sec("matrix", "risk_matrix", "Risk matrix")},
+		ModelSection{Definition: sec("recs", "recommendations", "Recommendations")},
+	)
+
+	pdf, err := Render(m, "pdf")
+	if err != nil || string(pdf[:4]) != "%PDF" {
+		t.Fatalf("pdf render failed: %v", err)
+	}
+	if !bytes.Contains(pdf, []byte("/Subtype /Image")) {
+		t.Fatal("pdf dropped cover logo with surrounding whitespace")
+	}
+
+	md := RenderMarkdown(m)
+	if !strings.Contains(md, `| WEB-001 | Title \| with pipe | high | Line 1<br>Line 2<br>Line 3 |`) {
+		t.Fatalf("markdown table did not neutralise newlines/pipes:\n%s", md)
+	}
+
+	xlsx, err := Render(m, "xlsx")
+	if err != nil {
+		t.Fatalf("xlsx render failed: %v", err)
+	}
+	files := assertValidZipXML(t, xlsx)
+	if !strings.Contains(files["xl/worksheets/sheet1.xml"], `<t xml:space="preserve">`) {
+		t.Fatal("xlsx missing xml:space=preserve on inline strings")
+	}
+}

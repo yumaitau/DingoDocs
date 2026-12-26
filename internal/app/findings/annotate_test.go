@@ -222,14 +222,33 @@ func TestAnnotationHugeCoordinatesAreClampedAndRejectInfNaN(t *testing.T) {
 	if r, g, _, _ := img.At(8, 8).RGBA(); r>>8 < 180 || g>>8 > 80 {
 		t.Fatalf("expected red diagonal drawing stroke at (8,8), got r=%d g=%d", r>>8, g>>8)
 	}
-	// NaN and Inf coordinates must be rejected for text and callout too.
+	// NaN and Inf coordinates must be rejected for text, callout, and blur too.
 	for _, op := range []AnnotationOperation{
 		{Type: "text", X: f64(math.NaN()), Y: f64(5), Text: strp("hi")},
 		{Type: "text", X: f64(math.Inf(1)), Y: f64(5), Text: strp("hi")},
 		{Type: "callout", X: f64(math.Inf(-1)), Y: f64(5), Number: f64(1)},
+		{Type: "blur", Sigma: f64(math.NaN())},
+		{Type: "blur", Sigma: f64(math.Inf(1))},
+		{Type: "drawing", Points: []Point{{0, 0}, {1e20, 1e20}}},
 	} {
 		if _, err := ApplyAnnotationOperations(src, []AnnotationOperation{op}); err == nil {
 			t.Fatalf("expected rejection for %+v", op)
 		}
+	}
+
+	// Off-screen huge finite coordinates and non-positive shape dimensions must
+	// not overflow int conversions or hang.
+	start = time.Now()
+	if _, err := ApplyAnnotationOperations(src, []AnnotationOperation{
+		{Type: "redaction", Left: f64(1e20), Top: f64(1e20), Width: f64(10), Height: f64(10)},
+		{Type: "rectangle", Left: f64(1e20), Top: f64(1e20), Width: f64(10), Height: f64(10)},
+		{Type: "ellipse", Left: f64(1), Top: f64(1), Width: f64(-4), Height: f64(-4)},
+		{Type: "callout", X: f64(1e20), Y: f64(1e20), Number: f64(1)},
+		{Type: "text", X: f64(1e20), Y: f64(1e20), Text: strp("offscreen")},
+	}); err != nil {
+		t.Fatalf("off-screen/degenerate shapes failed: %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("off-screen shapes took too long: %s", d)
 	}
 }

@@ -154,14 +154,13 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 			}
 		}
 		if def.Type == "cover" {
-			logo := LogoBytes(m.LogoDataURI)
 			placed := false
-			if logo != nil {
-				if img, err := loadReportImage(*m.LogoDataURI); err == nil && img != nil && img.width > 0 && img.height > 0 {
+			if logo := SafeLogoDataURI(m.LogoDataURI); logo != nil {
+				if img, err := loadReportImage(*logo); err == nil && img != nil && img.width > 0 && img.height > 0 {
 					imageSeq++
 					name := fmt.Sprintf("logo-%d", imageSeq)
 					opts := fpdf.ImageOptions{ImageType: img.kind, ReadDpi: false}
-					if info := f.RegisterImageOptionsReader(name, opts, bytes.NewReader(logo)); info != nil && !f.Err() {
+					if info := f.RegisterImageOptionsReader(name, opts, bytes.NewReader(img.bytes)); info != nil && !f.Err() {
 						h := 48.0
 						w := h * float64(img.width) / float64(img.height)
 						if maxW := d.contentWidth(); w > maxW {
@@ -347,6 +346,9 @@ func spaced(s string) string { return s }
 
 // clip shortens a single-line label to width (PDFKit lineBreak:false clips).
 func clip(d *pdfDoc, s string, width float64) string {
+	if width <= 0 {
+		return ""
+	}
 	s = strings.ReplaceAll(s, "\n", " ")
 	if s == "" || d.f.GetStringWidth(d.txt(s)) <= width {
 		return s
@@ -433,6 +435,8 @@ func pdfRows(d *pdfDoc, headers []string, rows [][]string) {
 	f := d.f
 	x := pdfMarginSide
 	colW := d.contentWidth() / float64(len(headers))
+	padX := math.Min(6, colW/4)
+	innerW := math.Max(1, colW-2*padX)
 	y := f.GetY() + 8
 	var draw func(row []string, header bool)
 	draw = func(row []string, header bool) {
@@ -447,7 +451,7 @@ func pdfRows(d *pdfDoc, headers []string, rows [][]string) {
 			if i < len(row) {
 				cell = row[i]
 			}
-			n := d.lineCount(cell, colW-12)
+			n := d.lineCount(cell, innerW)
 			if n > lines {
 				lines = n
 			}
@@ -484,8 +488,8 @@ func pdfRows(d *pdfDoc, headers []string, rows [][]string) {
 				d.color("#263746")
 			}
 			f.SetAutoPageBreak(false, 0)
-			f.SetXY(x+float64(i)*colW+6, y+7)
-			f.MultiCell(colW-12, 10, d.txt(cell), "", "L", false)
+			f.SetXY(x+float64(i)*colW+padX, y+7)
+			f.MultiCell(innerW, 10, d.txt(cell), "", "L", false)
 			f.SetAutoPageBreak(true, pdfMarginBottom)
 		}
 		y += h

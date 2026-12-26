@@ -58,8 +58,10 @@ type AnnotationOperation struct {
 	Number *float64 `json:"number,omitempty"`
 }
 
+const maxAnnotationCoordinate = float64(1 << 40)
+
 func coordinate(v float64) (int, error) {
-	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxAnnotationCoordinate {
 		return 0, errors.New("Invalid annotation coordinate")
 	}
 	return int(jsRound(v)), nil
@@ -137,7 +139,7 @@ func ApplyAnnotationOperations(input []byte, ops []AnnotationOperation) ([]byte,
 	if err != nil {
 		return nil, errors.New("Input buffer contains unsupported image format")
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > MaxAnnotationPixels {
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width) > MaxAnnotationPixels/int64(cfg.Height) {
 		return nil, errors.New("Input image exceeds pixel limit")
 	}
 	annotationSlots <- struct{}{}
@@ -145,6 +147,10 @@ func ApplyAnnotationOperations(input []byte, ops []AnnotationOperation) ([]byte,
 	decoded, _, err := image.Decode(bytes.NewReader(input))
 	if err != nil {
 		return nil, errors.New("Input buffer contains unsupported image format")
+	}
+	b := decoded.Bounds()
+	if b.Dx() <= 0 || b.Dy() <= 0 || int64(b.Dx()) > MaxAnnotationPixels/int64(b.Dy()) {
+		return nil, errors.New("Input image exceeds pixel limit")
 	}
 	current := toRGBA(decoded)
 	for _, op := range ops {
@@ -158,6 +164,9 @@ func ApplyAnnotationOperations(input []byte, ops []AnnotationOperation) ([]byte,
 		case "blur":
 			sigma := 12.0
 			if op.Sigma != nil {
+				if math.IsNaN(*op.Sigma) || math.IsInf(*op.Sigma, 0) {
+					return nil, errors.New("Invalid annotation coordinate")
+				}
 				sigma = *op.Sigma
 			}
 			sigma = math.Min(100, math.Max(0.3, sigma))
@@ -277,6 +286,9 @@ func fillRect(img *image.NRGBA, l, t, w, h float64, c color.NRGBA) {
 	maxY := math.Min(float64(b.Max.Y), math.Ceil(t+h))
 	minX := math.Max(float64(b.Min.X), math.Floor(l))
 	maxX := math.Min(float64(b.Max.X), math.Ceil(l+w))
+	if !(minX < maxX && minY < maxY) {
+		return
+	}
 	for y := int(minY); y < int(maxY); y++ {
 		for x := int(minX); x < int(maxX); x++ {
 			blendPixel(img, x, y, c)
@@ -286,10 +298,20 @@ func fillRect(img *image.NRGBA, l, t, w, h float64, c color.NRGBA) {
 
 // strokeRect draws an SVG-style stroke centred on the rectangle edge.
 func strokeRect(img *image.NRGBA, l, t, w, h, width float64, c color.NRGBA) {
+	if w <= 0 || h <= 0 || width <= 0 {
+		return
+	}
 	half := width / 2
 	b := img.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
+	minY := math.Max(float64(b.Min.Y), math.Floor(t-half))
+	maxY := math.Min(float64(b.Max.Y), math.Ceil(t+h+half))
+	minX := math.Max(float64(b.Min.X), math.Floor(l-half))
+	maxX := math.Min(float64(b.Max.X), math.Ceil(l+w+half))
+	if !(minX < maxX && minY < maxY) {
+		return
+	}
+	for y := int(minY); y < int(maxY); y++ {
+		for x := int(minX); x < int(maxX); x++ {
 			px, py := float64(x)+0.5, float64(y)+0.5
 			inOuter := px >= l-half && px <= l+w+half && py >= t-half && py <= t+h+half
 			inInner := px > l+half && px < l+w-half && py > t+half && py < t+h-half
@@ -301,10 +323,20 @@ func strokeRect(img *image.NRGBA, l, t, w, h, width float64, c color.NRGBA) {
 }
 
 func strokeEllipse(img *image.NRGBA, cx, cy, rx, ry, width float64, c color.NRGBA) {
+	if rx <= 0 || ry <= 0 || width <= 0 {
+		return
+	}
 	half := width / 2
 	b := img.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
+	minY := math.Max(float64(b.Min.Y), math.Floor(cy-ry-half))
+	maxY := math.Min(float64(b.Max.Y), math.Ceil(cy+ry+half))
+	minX := math.Max(float64(b.Min.X), math.Floor(cx-rx-half))
+	maxX := math.Min(float64(b.Max.X), math.Ceil(cx+rx+half))
+	if !(minX < maxX && minY < maxY) {
+		return
+	}
+	for y := int(minY); y < int(maxY); y++ {
+		for x := int(minX); x < int(maxX); x++ {
 			dx, dy := float64(x)+0.5-cx, float64(y)+0.5-cy
 			outer := sq(dx/(rx+half)) + sq(dy/(ry+half))
 			inner := 2.0
@@ -321,11 +353,17 @@ func strokeEllipse(img *image.NRGBA, cx, cy, rx, ry, width float64, c color.NRGB
 func sq(v float64) float64 { return v * v }
 
 func fillCircle(img *image.NRGBA, cx, cy, r float64, c color.NRGBA) {
+	if r <= 0 {
+		return
+	}
 	b := img.Bounds()
 	minY := math.Max(float64(b.Min.Y), math.Floor(cy-r))
 	maxY := math.Min(float64(b.Max.Y-1), math.Ceil(cy+r))
 	minX := math.Max(float64(b.Min.X), math.Floor(cx-r))
 	maxX := math.Min(float64(b.Max.X-1), math.Ceil(cx+r))
+	if !(minX <= maxX && minY <= maxY) {
+		return
+	}
 	for y := int(minY); y <= int(maxY); y++ {
 		for x := int(minX); x <= int(maxX); x++ {
 			if sq(float64(x)+0.5-cx)+sq(float64(y)+0.5-cy) <= r*r {
@@ -337,12 +375,18 @@ func fillCircle(img *image.NRGBA, cx, cy, r float64, c color.NRGBA) {
 
 // strokeLine draws a round-capped segment (stroke-linecap/linejoin round).
 func strokeLine(img *image.NRGBA, a, b Point, width float64, c color.NRGBA) {
+	if width <= 0 {
+		return
+	}
 	half := width / 2
 	bounds := img.Bounds()
 	minX := math.Max(float64(bounds.Min.X), math.Floor(math.Min(a.X, b.X)-half))
 	maxX := math.Min(float64(bounds.Max.X-1), math.Ceil(math.Max(a.X, b.X)+half))
 	minY := math.Max(float64(bounds.Min.Y), math.Floor(math.Min(a.Y, b.Y)-half))
 	maxY := math.Min(float64(bounds.Max.Y-1), math.Ceil(math.Max(a.Y, b.Y)+half))
+	if !(minX <= maxX && minY <= maxY) {
+		return
+	}
 	dx, dy := b.X-a.X, b.Y-a.Y
 	length := dx*dx + dy*dy
 	for y := int(minY); y <= int(maxY); y++ {
@@ -386,20 +430,26 @@ func calloutFace() font.Face { faceOnce.Do(loadFaces); return calloutFn }
 // drawText renders anti-aliased text. (x, y) is the SVG text anchor on the
 // baseline: start, or middle when centred (text-anchor="middle").
 func drawText(img *image.NRGBA, x, y float64, text string, c color.NRGBA, face font.Face, centred bool) {
-	if text == "" || math.IsNaN(x) || math.IsNaN(y) {
+	if text == "" || math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(y) || math.IsInf(y, 0) {
 		return
 	}
 	width := font.MeasureString(face, text)
 	ascent, descent := face.Metrics().Ascent.Ceil(), face.Metrics().Descent.Ceil()
 	w := width.Ceil() + 2
-	mask := image.NewAlpha(image.Rect(0, 0, w, ascent+descent))
+	h := ascent + descent
+	fx := math.Round(x) - 1
+	if centred {
+		fx = math.Round(x-float64(width)/64/2) - 1
+	}
+	fy := math.Round(y) - float64(ascent)
+	b := img.Bounds()
+	if !(fx+float64(w) > float64(b.Min.X) && fx < float64(b.Max.X) && fy+float64(h) > float64(b.Min.Y) && fy < float64(b.Max.Y)) {
+		return
+	}
+	mask := image.NewAlpha(image.Rect(0, 0, w, h))
 	d := font.Drawer{Dst: mask, Src: image.Opaque, Face: face, Dot: fixed.P(1, ascent)}
 	d.DrawString(text)
-	originX := int(math.Round(x)) - 1
-	if centred {
-		originX = int(math.Round(x-float64(width)/64/2)) - 1
-	}
-	originY := int(math.Round(y)) - ascent
+	originX, originY := int(fx), int(fy)
 	for my := 0; my < mask.Rect.Dy(); my++ {
 		for mx := 0; mx < mask.Rect.Dx(); mx++ {
 			alpha := mask.AlphaAt(mx, my).A
