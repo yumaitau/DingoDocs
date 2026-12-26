@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"math"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -68,7 +69,7 @@ func TestMFADecisions(t *testing.T) {
 	if !d.Satisfied || d.Blocked || !d.RecordEnforcedAt {
 		t.Fatal("enrolled is satisfied and stamps clock")
 	}
-	for _, g := range []any{nil, 0.0, -1.0, "3"} {
+	for _, g := range []any{nil, 0.0, -1.0, "3", math.NaN(), math.Inf(1), 1e12, 36501.0} {
 		if !DecideMFAEnforcement(MFAInput{MFAMode: "all_users_required", Role: "consultant", GraceDays: g, Now: now}).Blocked {
 			t.Fatalf("grace %v must block", g)
 		}

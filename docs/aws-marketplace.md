@@ -23,7 +23,7 @@ The build fails if a Marketplace identity value is blank, or if the compiled bin
 
 ## Runtime contract
 
-The application performs an AWS License Manager `CheckoutLicense` call before it accepts HTTP requests. Every 15 minutes it checks the non-consuming `AWS::Marketplace::Usage` entitlement so cancellations and expiry fail closed without drawing another workspace unit. The startup seat is checked in during an orderly shutdown. The bundled migrator checks out a license before it opens the migration directory and checks it in after migration. An active contract entitlement matching the compiled dimension is required.
+The application performs an AWS License Manager `CheckoutLicense` call before it accepts HTTP requests. Every 15 minutes it checks the non-consuming `AWS::Marketplace::Usage` entitlement so cancellations and expiry fail closed without drawing another workspace unit. The startup seat is checked in during an orderly shutdown. The bundled migrator checks out a licence before it opens the migration directory and checks it in after migration. An active contract entitlement matching the compiled dimension is required.
 
 Transient credential or service failures are retried three times at five-second intervals. A Marketplace container exits non-zero when validation still cannot complete, the account is not entitled, the platform is unsupported, the compiled identity is invalid, or License Manager denies the call. The application revalidates every 15 minutes and exits after three consecutive transient failures or one permanent failure.
 
@@ -36,7 +36,7 @@ The workload needs:
 
 Set `EMAIL_PROVIDER=ses`, `EMAIL_FROM` to a verified SES identity, and optionally `SES_REGION` to send authentication mail with the task or pod role. The role needs `ses:SendEmail`; no SMTP or static AWS credentials are required. For a temporary install without mail, set `EMAIL_PROVIDER=none` and `REQUIRE_EMAIL_VERIFICATION=false` together. Password-reset, invitation, verification, and magic-link messages are unavailable in that mode.
 
-Neither `DISABLE_LICENSE` nor a runtime distribution setting bypasses validation. This is deliberate: entitlement identity belongs to the seller-built artifact, not the buyer's deployment configuration.
+Neither `DISABLE_LICENSE` nor a runtime distribution setting bypasses validation. This is deliberate: entitlement identity belongs to the seller-built artefact, not the buyer's deployment configuration.
 
 ## Deployment order
 
@@ -46,7 +46,7 @@ Neither `DISABLE_LICENSE` nor a runtime distribution setting bypasses validation
 4. Start the application image and route traffic only after `/api/ready` succeeds.
 5. Keep the previous immutable image digest available for application rollback. Coordinate database and object-storage backups before every upgrade.
 
-The migrator serializes concurrent starts with a PostgreSQL advisory lock, which makes rolling Kubernetes init containers safe. The application image runs as UID/GID `1001` and writes local storage below `/app/storage`. Production deployments should use S3-compatible storage and keep the container root filesystem read-only apart from an explicitly mounted storage path when local storage is required.
+The migrator serialises concurrent starts with a PostgreSQL advisory lock, which makes rolling Kubernetes init containers safe. The application image runs as UID/GID `1001` and writes local storage below `/app/storage`. Production deployments should use S3-compatible storage and keep the container root filesystem read-only apart from an explicitly mounted storage path when local storage is required.
 
 ## Community builds
 

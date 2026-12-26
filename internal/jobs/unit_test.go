@@ -209,3 +209,29 @@ func TestOptionsFromEnvAndAuthSecret(t *testing.T) {
 		t.Fatalf("prod secret = %q, err = %v", secret, err)
 	}
 }
+
+func TestRedactNestedSlicesAndNilLog(t *testing.T) {
+	in := map[string]any{
+		"ok": "value",
+		"nested": []map[string]any{
+			{"authorization": "Bearer secret", "token": "abc", "count": 2},
+		},
+		"mixed": []any{
+			map[string]any{"password": "pw", "name": "demo"},
+		},
+	}
+	got, ok := Redact(in).(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected type %T", got)
+	}
+	nested := got["nested"].([]map[string]any)
+	if nested[0]["authorization"] != "[REDACTED]" || nested[0]["token"] != "[REDACTED]" || nested[0]["count"] != 2 {
+		t.Fatalf("nested slice not redacted: %#v", nested)
+	}
+	mixed := got["mixed"].([]any)[0].(map[string]any)
+	if mixed["password"] != "[REDACTED]" || mixed["name"] != "demo" {
+		t.Fatalf("mixed slice not redacted: %#v", mixed)
+	}
+	// Must not panic when attributes is nil.
+	Log("info", "test.nil_attributes", nil)
+}

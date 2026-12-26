@@ -50,8 +50,9 @@ func DecideMFAEnforcement(in MFAInput) MFADecision {
 	if in.TwoFactorEnabled {
 		return MFADecision{InScope: true, Satisfied: true, RecordEnforcedAt: record}
 	}
+	const maxGraceDays = 36500 // ~100 years; prevents time.Duration int64 overflow
 	grace, ok := in.GraceDays.(float64)
-	if in.Now.IsZero() || !ok || math.IsNaN(grace) || math.IsInf(grace, 0) || grace <= 0 {
+	if in.Now.IsZero() || !ok || math.IsNaN(grace) || math.IsInf(grace, 0) || grace <= 0 || grace > maxGraceDays {
 		return MFADecision{InScope: true, Blocked: true, RecordEnforcedAt: record}
 	}
 	started := in.Now

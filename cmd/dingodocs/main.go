@@ -160,8 +160,10 @@ func serve(ctx context.Context, licence *integrationsops.Licence) error {
 	logx.Info("server.listening", map[string]any{"address": addr})
 	licence.StartRevalidation(ctx)
 	if err := integrationsops.Start(ctx, deps); err != nil {
+		_ = listener.Close()
 		return err
 	}
+	defer integrationsops.Stop(deps, 15*time.Second)
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(listener) }()
 	select {

@@ -206,6 +206,10 @@ where m.user_id = $1 and m.deleted_at is null and o.deleted_at is null`, userID)
 			}
 			orgIDs = append(orgIDs, id)
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
 		rows.Close()
 	}
 	if len(orgIDs) == 0 {

@@ -224,11 +224,14 @@ func (res *Resolver) APIWrite(w http.ResponseWriter, r *http.Request, scope stri
 		}
 		return *a, nil
 	}
-	if _, err := res.InternalContext(w, r); err != nil {
+	actor, err := res.InternalContext(w, r)
+	if err != nil {
 		return Actor{}, err
 	}
-	actor, _, err := res.RequirePermission(w, r, p, engagementID)
-	return actor, err
+	if _, err := res.Checker.RequireActorPermission(r.Context(), actor.UserID, actor.OrganisationID, p, engagementID); err != nil {
+		return Actor{}, err
+	}
+	return actor, nil
 }
 
 // RequireBearer mirrors requireApiBearer().

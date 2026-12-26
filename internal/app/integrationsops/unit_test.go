@@ -263,4 +263,8 @@ func TestInternalJobRunValidationAndUTF8Truncation(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("status=%d cc=%q body=%s", rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
 	}
+
+	// Stop is safe to call on nil deps or when no job runtime was started.
+	Stop(nil, time.Second)
+	Stop(svc.D, time.Second)
 }

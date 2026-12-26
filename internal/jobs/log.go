@@ -30,6 +30,14 @@ func Redact(value any) any {
 			out[i] = Redact(item)
 		}
 		return out
+	case []map[string]any:
+		out := make([]map[string]any, len(v))
+		for i, item := range v {
+			if m, ok := Redact(item).(map[string]any); ok {
+				out[i] = m
+			}
+		}
+		return out
 	}
 	return value
 }
@@ -37,8 +45,12 @@ func Redact(value any) any {
 // Log writes one structured JSON line in the structuredLog format.
 func Log(level, event string, attributes map[string]any) {
 	entry := map[string]any{}
-	for key, value := range Redact(attributes).(map[string]any) {
-		entry[key] = value
+	if attributes != nil {
+		if redacted, ok := Redact(attributes).(map[string]any); ok {
+			for key, value := range redacted {
+				entry[key] = value
+			}
+		}
 	}
 	entry["timestamp"] = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	entry["level"] = level

@@ -207,6 +207,22 @@ func Start(ctx context.Context, d *app.Deps) error {
 	return nil
 }
 
+// Stop cancels the in-process job dispatcher (if started) and waits up to
+// timeout for in-flight jobs to finish before the database pool closes.
+func Stop(d *app.Deps, timeout time.Duration) {
+	if d == nil {
+		return
+	}
+	st := getState(d)
+	st.mu.Lock()
+	rt := st.runtime
+	st.runtime = nil
+	st.mu.Unlock()
+	if rt != nil {
+		rt.Stop(timeout)
+	}
+}
+
 // ensureRuntime starts the dispatcher once (under Start's context, or the
 // background context when /api/internal/jobs/start asks before Start ran,
 // e.g. with JOB_RUNTIME=disabled).

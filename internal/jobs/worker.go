@@ -144,9 +144,14 @@ func StartRuntime(ctx context.Context, pool *pgxpool.Pool, registry *Registry, o
 // Stop cancels claiming and waits (up to timeout) for in-flight jobs.
 func (rt *Runtime) Stop(timeout time.Duration) {
 	rt.cancel()
+	if timeout <= 0 {
+		return
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case <-rt.done:
-	case <-time.After(timeout):
+	case <-timer.C:
 	}
 }
 
