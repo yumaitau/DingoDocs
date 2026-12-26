@@ -1186,11 +1186,132 @@ values ($1,$2,$3,'INF-1','Quarantine link check','high',$4)`, linkFinding, orgA,
 			t.Fatalf("named user without restricted permission got unexpected list: %v", namedList)
 		}
 		portalActor := EvidenceActor{OrganisationID: orgA, UserID: namedID, ClientIDs: []string{clientA}, EngagementIDs: []string{engagementA}}
+		portalPendingList := must(tenant(f, orgA, func(ctx context.Context) ([]Evidence, error) {
+			return f.ev.ListEngagement(ctx, portalActor, engagementA)
+		}))
+		if hasID(portalPendingList, clientShared.ID) || hasID(portalPendingList, namedInternal.ID) {
+			t.Fatalf("portal actor list leaked pending or non-client-visible evidence: %v", portalPendingList)
+		}
+		f.exec(`update evidence set malware_scan_status = 'clean' where id = $1`, clientShared.ID)
 		portalList := must(tenant(f, orgA, func(ctx context.Context) ([]Evidence, error) {
 			return f.ev.ListEngagement(ctx, portalActor, engagementA)
 		}))
 		if hasID(portalList, namedInternal.ID) || !hasID(portalList, clientShared.ID) {
-			t.Fatalf("portal actor list leaked non-client-visible evidence: %v", portalList)
+			t.Fatalf("portal actor list leaked non-client-visible evidence or missed clean shared evidence: %v", portalList)
+		}
+	})
+	t.Run("enforces replacement access control, prevents hidden duplicate oracles, and preserves manual quarantine on clean scans", func(t *testing.T) {
+		restrictedSecret := []byte("restricted-secret-" + f.id())
+		restrictedRow, err := f.ev.UploadBytes(ctx, actor, UploadInput{
+			EngagementID: engagementA, Filename: "restricted-secret.txt", MediaType: "text/plain",
+			Bytes: restrictedSecret, Classification: "restricted",
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		namedSecret := []byte("named-secret-" + f.id())
+		namedRow, err := f.ev.UploadBytes(ctx, actor, UploadInput{
+			EngagementID: engagementA, Filename: "named-secret.txt", MediaType: "text/plain",
+			Bytes: namedSecret, Classification: "internal", RestrictedUserIDs: []string{namedID},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		noRestrictedActor := EvidenceActor{OrganisationID: orgA, UserID: f.user("Unrestricted Viewer"), CanViewRestricted: false}
+		otherAdminActor := EvidenceActor{OrganisationID: orgA, UserID: f.user("Other Admin"), CanViewRestricted: true}
+
+		// Replacement must require full access to the target evidence row and matching engagement.
+		if _, err := f.ev.UploadBytes(ctx, noRestrictedActor, UploadInput{
+			EngagementID: engagementA, Filename: "hijack.txt", MediaType: "text/plain",
+			Bytes: []byte("hijack " + f.id()), Classification: "internal", ReplaceEvidenceID: restrictedRow.ID,
+		}, nil); !IsEvidenceScopeError(err) {
+			t.Fatalf("unauthorised restricted replacement = %v, want EvidenceScopeError", err)
+		}
+		if _, err := f.ev.UploadBytes(ctx, otherAdminActor, UploadInput{
+			EngagementID: engagementA, Filename: "hijack-named.txt", MediaType: "text/plain",
+			Bytes: []byte("hijack named " + f.id()), Classification: "internal", ReplaceEvidenceID: namedRow.ID,
+		}, nil); !IsEvidenceScopeError(err) {
+			t.Fatalf("unauthorised named-user replacement = %v, want EvidenceScopeError", err)
+		}
+		if _, err := f.ev.UploadBytes(ctx, actor, UploadInput{
+			EngagementID: engagementA, Filename: "replace-infected.txt", MediaType: "text/plain",
+			Bytes: []byte("replace infected " + f.id()), Classification: "internal", ReplaceEvidenceID: sourceID,
+		}, nil); !IsEvidenceScopeError(err) {
+			t.Fatalf("replacing quarantined/infected evidence = %v, want EvidenceScopeError", err)
+		}
+		if _, err := f.ev.UploadBytes(ctx, actor, UploadInput{
+			EngagementID: engagementB, Filename: "cross-eng.txt", MediaType: "text/plain",
+			Bytes: []byte("cross eng " + f.id()), Classification: "internal", ReplaceEvidenceID: restrictedRow.ID,
+		}, nil); !IsEvidenceScopeError(err) {
+			t.Fatalf("cross-engagement replacement = %v, want EvidenceScopeError", err)
+		}
+
+		// Portal actors cannot upload non-client-visible classifications.
+		portalActor := EvidenceActor{OrganisationID: orgA, UserID: namedID, ClientIDs: []string{clientA}, EngagementIDs: []string{engagementA}}
+		if _, err := f.ev.UploadBytes(ctx, portalActor, UploadInput{
+			EngagementID: engagementA, Filename: "portal-internal.txt", MediaType: "text/plain",
+			Bytes: []byte("portal internal " + f.id()), Classification: "internal",
+		}, nil); !IsEvidenceScopeError(err) {
+			t.Fatalf("portal internal upload = %v, want EvidenceScopeError", err)
+		}
+
+		// Uploading identical bytes to hidden restricted or named-user evidence must not leak its UUID via DuplicateError.
+		if _, err := f.ev.UploadBytes(ctx, noRestrictedActor, UploadInput{
+			EngagementID: engagementA, Filename: "probe-restricted.txt", MediaType: "text/plain",
+			Bytes: restrictedSecret, Classification: "internal",
+		}, nil); err != nil {
+			t.Fatalf("duplicate check leaked hidden restricted evidence: %v", err)
+		}
+		if _, err := f.ev.UploadBytes(ctx, otherAdminActor, UploadInput{
+			EngagementID: engagementA, Filename: "probe-named.txt", MediaType: "text/plain",
+			Bytes: namedSecret, Classification: "internal",
+		}, nil); err != nil {
+			t.Fatalf("duplicate check leaked hidden named-user evidence: %v", err)
+		}
+
+		// Async clean malware scan must preserve an existing manual quarantine timestamp.
+		f.env["MALWARE_SCAN_URL"] = "https://scanner.test/scan"
+		defer delete(f.env, "MALWARE_SCAN_URL")
+		manualQ, err := f.ev.UploadBytes(ctx, actor, UploadInput{
+			EngagementID: engagementA, Filename: "manual-quarantine.txt", MediaType: "text/plain",
+			Bytes: []byte("manual quarantine " + f.id()), Classification: "internal",
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.exec(`update evidence set quarantined_at = now() - interval '5 minutes' where id = $1`, manualQ.ID)
+		f.ev.HTTPClient = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"clean":true,"engine":"clamav"}`)), Header: http.Header{}}, nil
+		})}
+		if err := f.ev.ScanJobForOrg(ctx, orgA, manualQ.ID); err != nil {
+			t.Fatal(err)
+		}
+		var stillQuarantined bool
+		if err := f.pool.QueryRow(ctx, `select quarantined_at is not null from evidence where id = $1`, manualQ.ID).Scan(&stillQuarantined); err != nil || !stillQuarantined {
+			t.Fatalf("clean scan cleared manual quarantine: stillQuarantined=%v err=%v", stillQuarantined, err)
+		}
+
+		// HTTP upload enforces restrictionReason length bound (max 500 chars).
+		f.member(orgA, actorID, "organisation_owner")
+		cookie := f.session(actorID)
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("classification", "internal")
+		_ = mw.WriteField("restrictionReason", strings.Repeat("x", 501))
+		h := make(map[string][]string)
+		h["Content-Disposition"] = []string{`form-data; name="files"; filename="reason.txt"`}
+		h["Content-Type"] = []string{"text/plain"}
+		part, _ := mw.CreatePart(h)
+		_, _ = part.Write([]byte("reason check"))
+		_ = mw.Close()
+		req := httptest.NewRequest("POST", "/api/v1/engagements/"+engagementA+"/evidence", bytes.NewReader(buf.Bytes()))
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set("Cookie", cookie)
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), "Restriction reason must be at most 500 characters") {
+			t.Fatalf("overlong restrictionReason = %d %s", rec.Code, rec.Body.String())
 		}
 	})
 	t.Run("serialises concurrent evidence replacements and maps duplicate template keys cleanly", func(t *testing.T) {

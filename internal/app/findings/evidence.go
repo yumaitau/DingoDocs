@@ -121,6 +121,9 @@ func (s *EvidenceService) UploadBytes(ctx context.Context, a EvidenceActor, in U
 		return Evidence{}, apperr.PermissionDenied(string(authz.EvidenceViewRestricted), "service accounts cannot upload client-visible evidence")
 	}
 	if a.ClientIDs != nil {
+		if in.Classification != "client_visible" {
+			return Evidence{}, EvidenceScopeError("Client portal uploads must use client-visible classification")
+		}
 		if _, err := authz.RequirePortalEngagement(ctx, s.d.DB, a.OrganisationID, a.UserID, in.EngagementID, true); err != nil {
 			return Evidence{}, err
 		}
@@ -175,8 +178,15 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 			return EvidenceScopeError("Client-visible evidence requires restricted-evidence permission")
 		}
 		var duplicate string
-		err = q.QueryRow(ctx, `select id from evidence where organisation_id = $1 and engagement_id = $2 and sha256 = $3
-and deleted_at is null limit 1`, a.OrganisationID, in.EngagementID, digest).Scan(&duplicate)
+		var dupArgs db.Args
+		dupWhere := []string{
+			"ev.organisation_id = " + dupArgs.Add(a.OrganisationID),
+			"ev.engagement_id = " + dupArgs.Add(in.EngagementID),
+			"ev.sha256 = " + dupArgs.Add(digest),
+			"ev.deleted_at is null",
+		}
+		dupWhere = append(dupWhere, evidenceVisibilitySQL(a, "ev", &dupArgs)...)
+		err = q.QueryRow(ctx, `select ev.id from evidence ev where `+db.And(dupWhere...)+` limit 1`, dupArgs.Values()...).Scan(&duplicate)
 		if err != nil && !db.IsNoRows(err) {
 			return err
 		}
@@ -184,17 +194,12 @@ and deleted_at is null limit 1`, a.OrganisationID, in.EngagementID, digest).Scan
 			return &DuplicateError{EvidenceID: duplicate}
 		}
 		if in.ReplaceEvidenceID != "" {
-			if !db.IsUUID(in.ReplaceEvidenceID) {
-				return EvidenceScopeError("")
-			}
-			var id string
-			err := q.QueryRow(ctx, `select id from evidence where id = $1 and organisation_id = $2
-and engagement_id = $3 and deleted_at is null limit 1`, in.ReplaceEvidenceID, a.OrganisationID, in.EngagementID).Scan(&id)
-			if db.IsNoRows(err) {
-				return EvidenceScopeError("")
-			}
+			target, err := s.GetForAccess(ctx, a, in.ReplaceEvidenceID)
 			if err != nil {
 				return err
+			}
+			if target.EngagementID != in.EngagementID {
+				return EvidenceScopeError("Evidence belongs to another engagement")
 			}
 		}
 		return nil
@@ -234,20 +239,16 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 		version := 1
 		var parentID *string
 		if in.ReplaceEvidenceID != "" {
-			var targetID string
-			var targetParent *string
-			var targetVersion int
-			err := q.QueryRow(ctx, `select id, parent_id, version from evidence where id = $1 and organisation_id = $2
-and engagement_id = $3 and deleted_at is null limit 1`, in.ReplaceEvidenceID, a.OrganisationID, in.EngagementID).Scan(&targetID, &targetParent, &targetVersion)
-			if db.IsNoRows(err) {
-				return EvidenceScopeError("")
-			}
+			target, err := s.GetForAccess(ctx, a, in.ReplaceEvidenceID)
 			if err != nil {
 				return err
 			}
-			rootID := targetID
-			if targetParent != nil {
-				rootID = *targetParent
+			if target.EngagementID != in.EngagementID {
+				return EvidenceScopeError("Evidence belongs to another engagement")
+			}
+			rootID := target.ID
+			if target.ParentID != nil {
+				rootID = *target.ParentID
 			}
 			// Lock the root evidence row to serialise concurrent replacements of the same chain.
 			var lockedRoot string
@@ -263,7 +264,7 @@ and engagement_id = $3 and deleted_at is null limit 1`, in.ReplaceEvidenceID, a.
 and deleted_at is null`, a.OrganisationID, rootID).Scan(&latest); err != nil {
 				return err
 			}
-			version = max(targetVersion, latest) + 1
+			version = max(target.Version, latest) + 1
 		}
 		restrictions, _ := json.Marshal(restrictionsJSON(in.RestrictionReason, in.RestrictedUserIDs))
 		encryption, _ := json.Marshal(stored.EncryptionMetadata)
@@ -514,24 +515,39 @@ values ($1,$2,$3,'evidence',$4,$5)`, a.OrganisationID, a.UserID, action, row.ID,
 	return err
 }
 
+// evidenceVisibilitySQL returns the SQL predicates restricting evidence rows to
+// those visible to actor a in listings and duplicate checks. Portal callers
+// never see quarantined, infected, or pending-scan rows; internal callers keep
+// seeing status badges in the engagement register.
+func evidenceVisibilitySQL(a EvidenceActor, alias string, args *db.Args) []string {
+	p := alias + "."
+	var where []string
+	if a.ClientIDs != nil {
+		where = append(where,
+			p+"classification = 'client_visible'",
+			p+"quarantined_at is null",
+			p+"malware_scan_status not in ('infected', 'pending')",
+		)
+	}
+	if !a.CanViewRestricted {
+		where = append(where, p+"classification <> 'restricted'")
+	}
+	named := p + "restrictions->'userIds'"
+	count := "(case when jsonb_typeof(" + named + ") = 'array' then jsonb_array_length(" + named + ") else 0 end)"
+	if a.UserID != "" {
+		u := args.Add(a.UserID)
+		where = append(where, "("+count+" = 0 or "+named+" ? "+u+"::text or "+p+"uploaded_by::text = "+u+"::text)")
+	} else {
+		where = append(where, count+" = 0")
+	}
+	return where
+}
+
 // ListEngagement mirrors listEngagementEvidence.
 func (s *EvidenceService) ListEngagement(ctx context.Context, a EvidenceActor, engagementID string) ([]Evidence, error) {
 	var args db.Args
 	where := []string{"ev.organisation_id = " + args.Add(a.OrganisationID), "ev.engagement_id = " + args.Add(engagementID), "ev.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null"}
-	if a.ClientIDs != nil {
-		where = append(where, "ev.classification = 'client_visible'")
-	}
-	if !a.CanViewRestricted {
-		where = append(where, "ev.classification <> 'restricted'")
-	}
-	named := "ev.restrictions->'userIds'"
-	count := "(case when jsonb_typeof(" + named + ") = 'array' then jsonb_array_length(" + named + ") else 0 end)"
-	if a.UserID != "" {
-		u := args.Add(a.UserID)
-		where = append(where, count+" = 0 or "+named+" ? "+u+"::text or ev.uploaded_by::text = "+u+"::text")
-	} else {
-		where = append(where, count+" = 0")
-	}
+	where = append(where, evidenceVisibilitySQL(a, "ev", &args)...)
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+evidenceColumns("ev")+` from evidence ev
 join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -747,7 +763,7 @@ where id = $2 and organisation_id = $3 and deleted_at is null`, result, evidence
 			scan["signature"] = *result.Signature
 		}
 		scanJSON, _ := json.Marshal(scan)
-		tag, err := tx.Exec(ctx, `update evidence set malware_scan_status = $1, malware_scan_result = $2, quarantined_at = $3
+		tag, err := tx.Exec(ctx, `update evidence set malware_scan_status = $1, malware_scan_result = $2, quarantined_at = coalesce(quarantined_at, $3)
 where id = $4 and organisation_id = $5 and deleted_at is null`,
 			status, scanJSON, quarantined, evidenceID, row.OrganisationID)
 		if err != nil {
