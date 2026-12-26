@@ -114,6 +114,9 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 			clients = append(clients, c)
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		matrices, err = x.svc.ListRiskMatrices(ctx, a.OrganisationID)
 		return err
 	})
@@ -121,6 +124,7 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, 200, LibraryData{
 		Templates: FilterLibrary(templates, q.Get("severity"), q.Get("tag"), q.Get("framework"), q.Get("assessmentType")),
 		Clients:   clients, Matrices: matrices, TimeZone: a.TimeZone,
@@ -502,6 +506,7 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, 200, data)
 }
 
@@ -525,6 +530,7 @@ func (x *actions) qaSection(w http.ResponseWriter, r *http.Request) {
 	if rows == nil {
 		rows = []QaFinding{}
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, 200, struct {
 		Findings []QaFinding `json:"findings"`
 	}{rows})
@@ -585,6 +591,7 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 			Classification: e.Classification, MalwareScanStatus: e.MalwareScanStatus, Version: e.Version,
 			SizeBytes: e.SizeBytes, SHA256: e.SHA256}
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, 200, data)
 }
 
@@ -717,6 +724,11 @@ func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) [
 	}
 	development := s.d.Config.Get("NODE_ENV") != "production"
 	opts := outbound.Options{AllowHTTP: development, AllowLoopback: development, Lookup: s.OutboundLookup}
+	client := s.HTTPClient
+	if client == nil {
+		client = outbound.Client(opts, 5*time.Second)
+		defer client.CloseIdleConnections()
+	}
 	var issues []QaLintIssue
 	for _, f := range rows {
 		var parts []string
@@ -740,10 +752,6 @@ func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) [
 			return issues
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		client := s.HTTPClient
-		if client == nil {
-			client = outbound.Client(opts, 5*time.Second)
-		}
 		resp, err := client.Do(req)
 		if err != nil {
 			cancel()
@@ -754,7 +762,7 @@ func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) [
 				Message string `json:"message"`
 			} `json:"matches"`
 		}
-		decodeErr := json.NewDecoder(resp.Body).Decode(&data)
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&data)
 		resp.Body.Close()
 		cancel()
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -1067,6 +1075,11 @@ func (s *Service) EnrichIntel(ctx context.Context, a authz.Actor, findingID stri
 		err    error
 	}
 	opts := outbound.Options{Lookup: s.OutboundLookup}
+	client := s.HTTPClient
+	if client == nil {
+		client = outbound.Client(opts, 8*time.Second)
+		defer client.CloseIdleConnections()
+	}
 	fetch := func(target string) fetched {
 		if _, err := outbound.AssertPublicHTTPURL(ctx8, target, opts); err != nil {
 			return fetched{err: err}
@@ -1074,10 +1087,6 @@ func (s *Service) EnrichIntel(ctx context.Context, a authz.Actor, findingID stri
 		req, err := http.NewRequestWithContext(ctx8, http.MethodGet, target, nil)
 		if err != nil {
 			return fetched{err: err}
-		}
-		client := s.HTTPClient
-		if client == nil {
-			client = outbound.Client(opts, 8*time.Second)
 		}
 		resp, err := client.Do(req)
 		if err != nil {

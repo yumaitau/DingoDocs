@@ -1227,7 +1227,7 @@ values ($1, $2, $3, $4, $5, $6)`, actor.OrganisationID, emptyToNil(clientID), *n
 }
 
 func (h *handlers) saveView(w http.ResponseWriter, r *http.Request) {
-	actor, err := h.d.Auth.OrganisationContext(w, r)
+	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
 		h.fail(w, r, err)
 		return

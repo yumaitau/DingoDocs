@@ -368,6 +368,8 @@ func (h *handlers) requirePortalFinding(ctx context.Context, a authz.Actor, enga
 	return apperr.Domain("The requested portal resource was not found")
 }
 
+var jiraNotConnectedPattern = regexp.MustCompile(`(?i)not (connected|configured)`)
+
 // pushToJira: pushFindingToJiraAction(engagementId, findingId). Returns
 // data "Jira is not connected" when Jira is not configured (the TS return value).
 func (h *handlers) pushToJira(w http.ResponseWriter, r *http.Request) {
@@ -401,9 +403,8 @@ func (h *handlers) pushToJira(w http.ResponseWriter, r *http.Request) {
 		cfg, finding, err = h.svc.loadJira(ctx, pa, findingID)
 		return err
 	})
-	notConnected := regexp.MustCompile(`(?i)not (connected|configured)`)
 	if err != nil {
-		if notConnected.MatchString(err.Error()) {
+		if jiraNotConnectedPattern.MatchString(err.Error()) {
 			writeOK(w, "Jira is not connected")
 			return
 		}
@@ -418,7 +419,7 @@ func (h *handlers) pushToJira(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err != nil {
-		if notConnected.MatchString(err.Error()) {
+		if jiraNotConnectedPattern.MatchString(err.Error()) {
 			writeOK(w, "Jira is not connected")
 			return
 		}
@@ -454,6 +455,9 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 	// malformed body is reported as a missing file AFTER the grant/finding
 	// checks, in the order uploadRemediationEvidenceAction validated.
 	parseErr := r.ParseMultipartForm(serverActionBodyLimit)
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
 	var tooLarge *http.MaxBytesError
 	if errors.As(parseErr, &tooLarge) {
 		httpx.WriteActionError(w, r, apperr.PayloadTooLarge(serverActionBodyLimit), actionFallback)

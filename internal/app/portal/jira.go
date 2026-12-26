@@ -259,7 +259,9 @@ func createJiraIssue(ctx context.Context, cfg jiraConfig, f jiraFinding) (string
 	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(cfg.Email+":"+cfg.APIToken)))
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
-	res, err := outbound.Client(jiraOutbound, 15*time.Second).Do(req)
+	client := outbound.Client(jiraOutbound, 15*time.Second)
+	defer client.CloseIdleConnections()
+	res, err := client.Do(req)
 	if err != nil {
 		return "", "", outboundError(err)
 	}

@@ -139,8 +139,8 @@ func TestReportsHTTP(t *testing.T) {
 	// Template builder page data carries the starters with the counts the
 	// acceptance tests assert after "Start from".
 	w := h.do("GET", "/api/app/reports/templates/new", nil, false)
-	if w.Code != 200 {
-		t.Fatalf("new template page %d %s", w.Code, w.Body.String())
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("new template page %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
 	page := decode[struct {
 		Starters map[string]TemplateDefinition `json:"starters"`
@@ -335,6 +335,15 @@ func TestReportsHTTP(t *testing.T) {
 	}](t, h.do("GET", "/api/app/reports/engagements/"+h.engagement+"/reports", nil, false))
 	if len(es.Reports) != 2 {
 		t.Fatalf("engagement reports %d", len(es.Reports))
+	}
+
+	// Client roles must be refused at the internal-app boundary (never leak templates).
+	clientCookie := h.cookieFor(t, h.outsider, "client_user")
+	for _, p := range []string{"/api/app/reports/reports", "/api/app/reports/reports/" + reportID} {
+		cw := h.doAs(clientCookie, "GET", p, nil, false)
+		if cw.Code != 403 || !strings.Contains(cw.Body.String(), `"code":"permission_denied"`) {
+			t.Fatalf("client_user %s => %d %s", p, cw.Code, cw.Body.String())
+		}
 	}
 
 	// Unauthenticated requests are 401.

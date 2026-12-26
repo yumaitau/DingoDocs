@@ -10,8 +10,10 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -389,17 +391,35 @@ func (h *handler) saveMFAPolicy(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, state)
 }
 
+var (
+	graceDecimalPattern = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
+	graceHexPattern     = regexp.MustCompile(`^0[xX][0-9a-fA-F]+$`)
+)
+
 // coerceGraceDays mirrors z.coerce.number().int().min(0).max(30) with the
 // action's messages.
 func coerceGraceDays(raw string) (int, string) {
 	trimmed := strings.TrimSpace(raw)
 	var v float64
-	if trimmed == "" {
+	switch {
+	case trimmed == "":
 		v = 0
-	} else if _, err := fmt.Sscanf(trimmed, "%g", &v); err != nil || fmt.Sprint(v) == "NaN" || !regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$|^0[xX][0-9a-fA-F]+$`).MatchString(trimmed) {
+	case graceHexPattern.MatchString(trimmed):
+		n, err := strconv.ParseUint(trimmed[2:], 16, 64)
+		if err != nil {
+			return 0, "Grace period must be between 0 and 30 days"
+		}
+		v = float64(n)
+	case graceDecimalPattern.MatchString(trimmed):
+		var err error
+		v, err = strconv.ParseFloat(trimmed, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, "Grace period must be a number of days"
+		}
+	default:
 		return 0, "Grace period must be a number of days"
 	}
-	if v != float64(int64(v)) {
+	if v != math.Trunc(v) {
 		return 0, "Grace period must be a whole number of days"
 	}
 	if v < 0 || v > 30 {
@@ -558,7 +578,9 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 		}
 		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(config.Email+":"+config.APIToken)))
 		req.Header.Set("Accept", "application/json")
-		resp, err := jiraOutbound.client(jiraOutbound.options, 10*time.Second).Do(req)
+		client := jiraOutbound.client(jiraOutbound.options, 10*time.Second)
+		defer client.CloseIdleConnections()
+		resp, err := client.Do(req)
 		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
 		}
@@ -715,6 +737,7 @@ func (h *handler) removeSCIMDomain(w http.ResponseWriter, r *http.Request) {
 
 var attributePattern = regexp.MustCompile(`^[^\s<>"']*$`)
 var pemBlockPattern = regexp.MustCompile(`-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----`)
+var certWhitespacePattern = regexp.MustCompile(`\s+`)
 
 // idpCertificates mirrors idpCertificates (saml-config.ts).
 func idpCertificates(value string) []string {
@@ -724,7 +747,7 @@ func idpCertificates(value string) []string {
 		}
 		return blocks
 	}
-	body := regexp.MustCompile(`\s+`).ReplaceAllString(value, "")
+	body := certWhitespacePattern.ReplaceAllString(value, "")
 	var lines []string
 	for len(body) > 64 {
 		lines = append(lines, body[:64])

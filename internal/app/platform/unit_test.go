@@ -228,9 +228,29 @@ func TestParseScimGroupRoles(t *testing.T) {
 }
 
 func TestCoerceGraceDays(t *testing.T) {
-	for in, want := range map[string]string{"": "", "0": "", "30": "", "31": "Grace period must be between 0 and 30 days", "-1": "Grace period must be between 0 and 30 days", "1.5": "Grace period must be a whole number of days", "abc": "Grace period must be a number of days"} {
-		if _, msg := coerceGraceDays(in); msg != want {
-			t.Errorf("%q: %q", in, msg)
+	cases := []struct {
+		in      string
+		wantVal int
+		wantMsg string
+	}{
+		{"", 0, ""},
+		{"0", 0, ""},
+		{"-0", 0, ""},
+		{"30", 30, ""},
+		{"0x10", 16, ""},
+		{"0x1f", 0, "Grace period must be between 0 and 30 days"},
+		{"31", 0, "Grace period must be between 0 and 30 days"},
+		{"-1", 0, "Grace period must be between 0 and 30 days"},
+		{"1.5", 0, "Grace period must be a whole number of days"},
+		{"1e309", 0, "Grace period must be a number of days"},
+		{"Infinity", 0, "Grace period must be a number of days"},
+		{"NaN", 0, "Grace period must be a number of days"},
+		{"abc", 0, "Grace period must be a number of days"},
+	}
+	for _, tc := range cases {
+		got, msg := coerceGraceDays(tc.in)
+		if msg != tc.wantMsg || (tc.wantMsg == "" && got != tc.wantVal) {
+			t.Errorf("%q: got (%d, %q), want (%d, %q)", tc.in, got, msg, tc.wantVal, tc.wantMsg)
 		}
 	}
 }

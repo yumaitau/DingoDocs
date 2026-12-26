@@ -608,6 +608,7 @@ func (s *EvidenceService) ScanJob(ctx context.Context, evidenceID string) error 
 	client := s.HTTPClient
 	if client == nil {
 		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("redirect refused") }}
+		defer client.CloseIdleConnections()
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -622,7 +623,7 @@ func (s *EvidenceService) ScanJob(ctx context.Context, evidenceID string) error 
 		Engine    *string `json:"engine"`
 		Signature *string `json:"signature"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
 		return err
 	}
 	return s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {

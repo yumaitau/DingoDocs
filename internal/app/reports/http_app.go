@@ -433,7 +433,7 @@ type listReport struct {
 
 // GET /api/app/reports/reports (ReportsPage)
 func (h *handlers) listPageData(w http.ResponseWriter, r *http.Request) {
-	actor, err := h.d.Auth.OrganisationContext(w, r)
+	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -480,6 +480,7 @@ func (h *handlers) listPageData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Reports, out.Engagements, out.Templates = emptyList(out.Reports), emptyList(out.Engagements), emptyList(out.Templates)
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -524,7 +525,7 @@ type reportPage struct {
 // GET /api/app/reports/reports/{id} (ReportPage)
 func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	actor, err := h.d.Auth.OrganisationContext(w, r)
+	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -578,6 +579,7 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 			out.ExamStem = stem
 		}
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -613,6 +615,7 @@ func (h *handlers) editPageData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	layout := LayoutFromReport(model)
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, editPage{
 		Report: ws.Report, VersionID: ws.Current.ID, ExpectedRevision: or(model.EditRevision, "initial"),
 		Editable:   !ws.Current.Immutable && (ws.Current.Status == "draft" || ws.Current.Status == "changes_requested"),
@@ -666,6 +669,7 @@ func (h *handlers) templatesPageData(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		Templates []templateCard `json:"templates"`
 	}{cards})
@@ -721,6 +725,7 @@ func (h *handlers) newTemplatePageData(w http.ResponseWriter, r *http.Request) {
 	} else {
 		out.Definition, _ = json.Marshal(ProfessionalPentestTemplate())
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -748,6 +753,7 @@ func (h *handlers) templatePageData(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		Template *TemplateRow `json:"template"`
 	}{t})
@@ -793,6 +799,7 @@ where organisation_id = $1 and engagement_id = $2 order by updated_at desc`, act
 		httpx.WriteError(w, r, err)
 		return
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		Reports []engagementReport `json:"reports"`
 	}{emptyList(out)})

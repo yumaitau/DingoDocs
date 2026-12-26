@@ -131,7 +131,11 @@ func (x *Assist) post(ctx context.Context, provider, target string, headers map[
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := x.client(provider, target).Do(req)
+	client := x.client(provider, target)
+	if x.HTTPClient == nil {
+		defer client.CloseIdleConnections()
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		// providerFetch: undici "fetch failed", the timeout abort reason,
 		// or the outbound refusal message.
