@@ -34,7 +34,7 @@
   "devDependencies": {
     "@e2e-dev/web": "^0.15.4",
     "@playwright/test": "^1.64.1",
-    "@types/node": "^26.4.1",
+    "@types/node": "^26.6.12",
     "e2e": "^0.21.2",
     "prettier": "^3.9.10",
     "tsx": "^4.23.13",
