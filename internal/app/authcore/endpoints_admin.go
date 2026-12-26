@@ -2,6 +2,7 @@ package authcore
 
 import (
 	"context"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -485,6 +486,10 @@ func (e *Engine) adminListUsers(c *rc) (any, error) {
 		}
 		users = append(users, u.out())
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return listResp{Users: []userOut{}, Total: 0}, nil
+	}
 	rows.Close()
 	var total int
 	if err := e.q(c.ctx).QueryRow(c.ctx, `select count(*) from users`+cond, args.Values()...).Scan(&total); err != nil {
@@ -546,9 +551,15 @@ func (e *Engine) adminBanUser(c *rc) (any, error) {
 		reason = "No reason"
 	}
 	var expires *time.Time
-	if v, ok := c.body["banExpiresIn"].(float64); ok && v != 0 {
-		t := e.now().Add(time.Duration(v * float64(time.Second)))
-		expires = &t
+	if raw, ok := c.body["banExpiresIn"]; ok && raw != nil {
+		dur, set, err := parseBanDuration(raw)
+		if err != nil {
+			return nil, err
+		}
+		if set {
+			t := e.now().Add(dur)
+			expires = &t
+		}
 	}
 	if _, err := e.q(c.ctx).Exec(c.ctx, `update users set banned = true, ban_reason = $2, ban_expires = $3, updated_at = $4 where id = $1`, id, reason, expires, e.now()); err != nil {
 		return nil, err
@@ -642,13 +653,16 @@ func (e *Engine) adminStopImpersonating(c *rc) (any, error) {
 	if err != nil || admin == nil {
 		return nil, messageOnly(500, "Failed to find user")
 	}
+	if admin.Banned && (admin.BanExpires == nil || !admin.BanExpires.Before(e.now())) {
+		return nil, apiErr(403, "BANNED_USER", BannedUserMessage)
+	}
 	cookie, ok := c.signedCookie(e.cookieName("admin_session"))
 	if !ok {
 		return nil, messageOnly(500, "Failed to find admin session")
 	}
 	parts := strings.SplitN(cookie, ":", 2)
 	adminSession, err := e.findSessionByToken(c.ctx, parts[0])
-	if err != nil || adminSession == nil || adminSession.UserID != admin.ID {
+	if err != nil || adminSession == nil || adminSession.UserID != admin.ID || !adminSession.ExpiresAt.After(e.now()) {
 		return nil, messageOnly(500, "Failed to find admin session")
 	}
 	if err := e.deleteSession(c.ctx, c.r, s.Session.Token); err != nil {
@@ -799,4 +813,20 @@ func (e *Engine) adminHasPermission(c *rc) (any, error) {
 // hasAdminPermissionAll checks every requested action against the role.
 func (e *Engine) hasAdminPermissionAll(userID string, role *string, perms map[string][]string) bool {
 	return e.hasAdminPermission(userID, role, perms)
+}
+
+const maxBanDurationSeconds = 36500 * 86400 // ~100 years; prevents time.Duration int64 overflow
+
+func parseBanDuration(raw any) (time.Duration, bool, error) {
+	v, ok := raw.(float64)
+	if !ok {
+		return 0, false, validationError("banExpiresIn", "Invalid input: expected number, received "+describe(raw))
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxBanDurationSeconds {
+		return 0, false, validationError("banExpiresIn", "Invalid ban duration")
+	}
+	if v == 0 {
+		return 0, false, nil
+	}
+	return time.Duration(v * float64(time.Second)), true, nil
 }

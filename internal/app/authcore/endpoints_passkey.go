@@ -122,14 +122,12 @@ func (e *Engine) passkeyRegisterOptions(c *rc) (any, error) {
 	if q := c.query.Get("name"); q != "" {
 		userName = q
 	}
-	selection := map[string]any{"residentKey": "preferred", "userVerification": "preferred"}
 	type sel struct {
 		ResidentKey             string `json:"residentKey"`
 		UserVerification        string `json:"userVerification"`
 		AuthenticatorAttachment string `json:"authenticatorAttachment,omitempty"`
 		RequireResidentKey      bool   `json:"requireResidentKey"`
 	}
-	_ = selection
 	att := c.query.Get("authenticatorAttachment")
 	if att != "" && att != "platform" && att != "cross-platform" {
 		return nil, apiErr(400, "VALIDATION_ERROR", `[query.authenticatorAttachment] Invalid option: expected one of "platform"|"cross-platform"`)

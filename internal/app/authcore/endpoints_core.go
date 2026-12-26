@@ -786,7 +786,8 @@ func (e *Engine) requestPasswordResetCallback(c *rc) (any, error) {
 		var u *url.URL
 		if callbackURL != "" {
 			u = resolveAgainst(e.authBaseURL, callbackURL)
-		} else {
+		}
+		if u == nil {
 			u, _ = url.Parse(e.authBaseURL + "/error")
 		}
 		q := u.Query()
@@ -805,6 +806,9 @@ func (e *Engine) requestPasswordResetCallback(c *rc) (any, error) {
 		return nil, redirectError()
 	}
 	u := resolveAgainst(e.authBaseURL, callbackURL)
+	if u == nil {
+		return nil, errInvalidCallback()
+	}
 	q := u.Query()
 	q.Set("token", token)
 	u.RawQuery = q.Encode()
@@ -1043,17 +1047,8 @@ func (e *Engine) signInMagicLink(c *rc) (any, error) {
 	if err := e.createVerification(c.ctx, "magic-link:"+token, string(value), e.now().Add(30*time.Minute)); err != nil {
 		return nil, err
 	}
-	q := url.Values{}
-	q.Set("token", token)
 	if cb == "" {
 		cb = "/"
-	}
-	q.Set("callbackURL", cb)
-	if newUserCB != "" {
-		q.Set("newUserCallbackURL", newUserCB)
-	}
-	if errorCB != "" {
-		q.Set("errorCallbackURL", errorCB)
 	}
 	// URLSearchParams order: token, callbackURL, newUserCallbackURL, errorCallbackURL.
 	ordered := "token=" + formEncode(token) + "&callbackURL=" + formEncode(cb)
@@ -1088,12 +1083,19 @@ func (e *Engine) magicLinkVerify(c *rc) (any, error) {
 			return nil, err
 		}
 	}
-	callback := resolveAgainst(e.authBaseURL, orDefault(c.query.Get("callbackURL"))).String()
+	callbackURL := resolveAgainst(e.authBaseURL, orDefault(c.query.Get("callbackURL")))
+	if callbackURL == nil {
+		return nil, errInvalidCallback()
+	}
+	callback := callbackURL.String()
 	errorBase := c.query.Get("errorCallbackURL")
 	if errorBase == "" {
 		errorBase = callback
 	}
 	errorURL := resolveAgainst(e.authBaseURL, errorBase)
+	if errorURL == nil {
+		return nil, errInvalidErrCB()
+	}
 	redirectWithError := func(code, description string) error {
 		q := errorURL.Query()
 		q.Set("error", code)
@@ -1107,7 +1109,11 @@ func (e *Engine) magicLinkVerify(c *rc) (any, error) {
 	if newUserBase == "" {
 		newUserBase = callback
 	}
-	newUserCallback := resolveAgainst(e.authBaseURL, newUserBase).String()
+	newUserURL := resolveAgainst(e.authBaseURL, newUserBase)
+	if newUserURL == nil {
+		return nil, errInvalidNewUserCB()
+	}
+	newUserCallback := newUserURL.String()
 	identifier := "magic-link:" + token
 	pending, err := e.findVerification(c.ctx, identifier)
 	if err != nil {

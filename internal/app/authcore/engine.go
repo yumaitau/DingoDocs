@@ -485,7 +485,7 @@ func nullableString(s string) any {
 // parsing, origin check, before hooks, endpoint and after hooks. It returns
 // the buffered response.
 func (e *Engine) route(r *http.Request, raw []byte) (int, http.Header, []byte) {
-	h := http.Header{}
+	h := http.Header{"Cache-Control": {"no-store"}}
 	full := r.URL.Path
 	if !strings.HasPrefix(full, "/api/auth/") {
 		return 404, h, nil
@@ -525,7 +525,7 @@ func (e *Engine) route(r *http.Request, raw []byte) (int, http.Header, []byte) {
 			return be.Status, c.headers, rec.buf.Bytes()
 		}
 		logx.Error("auth.endpoint.error", map[string]any{"path": ep.path, "requestId": httpx.RequestID(r), "error": err.Error()})
-		return 500, http.Header{}, nil
+		return 500, http.Header{"Cache-Control": {"no-store"}}, nil
 	}
 	if v, ok := value.(rawResponse); ok {
 		for k, vs := range v.header {
@@ -622,6 +622,7 @@ func (c *rc) parseBody(allowed []string) error {
 		if err != nil {
 			return apiErr(400, "BAD_REQUEST", "Invalid form body")
 		}
+		defer form.RemoveAll()
 		m := map[string]any{}
 		for k, vs := range form.Value {
 			m[k] = vs[len(vs)-1]

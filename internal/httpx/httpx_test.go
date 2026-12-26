@@ -121,6 +121,8 @@ func TestSameOriginCSRFGuard(t *testing.T) {
 		{"same origin with action header", "http://app.test", "", "", "1", true},
 		{"same origin missing action header", "http://app.test", "", "", "", false},
 		{"https via proxy header", "https://app.test", "", "https", "1", true},
+		{"https via chained proxy header", "https://app.test", "", "https, http", "1", true},
+		{"http client behind https hop rejected", "https://app.test", "", "http, https", "1", false},
 		{"explicitly trusted origin", "https://trusted.example.test", "", "", "1", true},
 		{"cross-site origin blocked", "https://evil.example.test", "", "", "1", false},
 		{"null opaque origin blocked", "null", "", "", "1", false},
@@ -258,5 +260,34 @@ func TestDecodeJSONInvalidUTF8AndContentLengthGuard(t *testing.T) {
 	req.Header.Set("Content-Length", "9999")
 	if err := DecodeJSON(req, 100, &v); err == nil || err.(*apperr.Error).Code != "payload_too_large" {
 		t.Fatalf("declared content-length: %v", err)
+	}
+}
+
+func TestRequestIDMiddlewareSanitisation(t *testing.T) {
+	var seenID, seenIncoming string
+	h := RequestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenID = RequestID(r)
+		seenIncoming = IncomingRequestID(r)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	// Valid ID is preserved and echoed.
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set(RequestIDHeader, "trace-abc_123.4")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if seenID != "trace-abc_123.4" || seenIncoming != "trace-abc_123.4" || rec.Header().Get(RequestIDHeader) != "trace-abc_123.4" {
+		t.Fatalf("valid id mismatch: %q %q %q", seenID, seenIncoming, rec.Header().Get(RequestIDHeader))
+	}
+
+	// Control chars, whitespace, or oversized IDs fall back to a generated UUID.
+	for _, bad := range []string{"bad id", "line1\nline2", strings.Repeat("a", 129)} {
+		req = httptest.NewRequest("GET", "/", nil)
+		req.Header.Set(RequestIDHeader, bad)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if seenIncoming != "" || seenID == bad || len(seenID) != 36 {
+			t.Fatalf("bad id %q not replaced: id=%q incoming=%q", bad, seenID, seenIncoming)
+		}
 	}
 }

@@ -194,6 +194,7 @@ func formString(body map[string]any, key string) string {
 
 // revokeOwnSession mirrors revokeOwnSessionAction.
 func (a *appAPI) revokeOwnSession(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
 	actor, err := a.d.Auth.OrganisationContext(w, r)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, "Could not revoke the session")
@@ -269,6 +270,7 @@ func jsLen(s string) int { return runeLen16(s) }
 
 // createOrganisation mirrors createOrganisation(formData).
 func (a *appAPI) createOrganisation(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
 	s, err := a.d.Auth.RequireSession(w, r)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, "")
@@ -304,7 +306,7 @@ func (a *appAPI) createOrganisation(w http.ResponseWriter, r *http.Request) {
 		if _, err := q.Exec(ctx, `insert into organisation_members (organisation_id, user_id, role, joined_at) values ($1, $2, 'organisation_owner', now())`, orgID, s.User.ID); err != nil {
 			return err
 		}
-		return a.d.Audit.Record(ctx, audit.RequestMeta{}, audit.Event{OrganisationID: orgID, ActorID: s.User.ID,
+		return a.d.Audit.Record(ctx, audit.MetaFrom(r), audit.Event{OrganisationID: orgID, ActorID: s.User.ID,
 			Action: "organisation.created", TargetType: "organisation", TargetID: orgID, Metadata: map[string]any{"name": name}})
 	})
 	if err != nil {
@@ -313,7 +315,7 @@ func (a *appAPI) createOrganisation(w http.ResponseWriter, r *http.Request) {
 	}
 	maxAge := 60 * 60 * 24 * 30
 	w.Header().Add("Set-Cookie", session.Serialize(authz.ActiveOrganisationCookie, orgID, session.CookieOptions{
-		MaxAge: &maxAge, Path: "/", HTTPOnly: true, Secure: a.d.Config.Production, SameSite: "lax"}))
+		MaxAge: &maxAge, Path: "/", HTTPOnly: true, Secure: a.d.Config.SecureCookies, SameSite: "lax"}))
 	httpx.WriteJSON(w, http.StatusOK, actionOK{OK: true, Redirect: "/dashboard"})
 }
 
@@ -334,6 +336,7 @@ func (a *appAPI) invitation(w http.ResponseWriter, r *http.Request) {
 
 // acceptInvitation mirrors acceptInvitationAction(token).
 func (a *appAPI) acceptInvitation(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
 	s, err := a.d.Auth.RequireSession(w, r)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, "")

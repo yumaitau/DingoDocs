@@ -241,7 +241,7 @@ func EmailIdentifier(pathname, contentType string, body []byte) IdentifierResult
 				return IdentifierResult{Invalid: true}
 			}
 			if part.FormName() == "email" && part.FileName() == "" {
-				v, _ := io.ReadAll(part)
+				v, _ := io.ReadAll(io.LimitReader(part, 4096))
 				email = string(v)
 				break
 			}
@@ -306,7 +306,9 @@ func TOTPSecretFromURI(uri string) string {
 	return strings.ToUpper(secret)
 }
 
+var otpStripPattern = regexp.MustCompile(`[\s-]+`)
+
 // NormaliseOTPCode mirrors normaliseOtpCode.
 func NormaliseOTPCode(v string) string {
-	return regexp.MustCompile(`[\s-]+`).ReplaceAllString(v, "")
+	return otpStripPattern.ReplaceAllString(v, "")
 }

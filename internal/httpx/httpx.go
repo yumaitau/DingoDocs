@@ -40,11 +40,29 @@ func NewUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+// isValidRequestID bounds incoming correlation IDs to printable ASCII without
+// whitespace or control characters so untrusted headers cannot stuff logs or
+// response headers.
+func isValidRequestID(id string) bool {
+	if len(id) == 0 || len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] < 0x21 || id[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // RequestIDMiddleware stores the incoming x-request-id (or a new UUID) in the
 // context and echoes it on the response, like src/proxy.ts does for pages.
 func RequestIDMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		incoming := r.Header.Get(RequestIDHeader)
+		if !isValidRequestID(incoming) {
+			incoming = ""
+		}
 		id := incoming
 		if id == "" {
 			id = NewUUID()
@@ -61,7 +79,7 @@ func RequestID(r *http.Request) string {
 	if v, ok := r.Context().Value(requestIDKey).(string); ok && v != "" {
 		return v
 	}
-	if v := r.Header.Get(RequestIDHeader); v != "" {
+	if v := r.Header.Get(RequestIDHeader); isValidRequestID(v) {
 		return v
 	}
 	return NewUUID()
@@ -74,7 +92,10 @@ func IncomingRequestID(r *http.Request) string {
 	if v, ok := r.Context().Value(incomingRequestIDKey).(string); ok {
 		return v
 	}
-	return r.Header.Get(RequestIDHeader)
+	if v := r.Header.Get(RequestIDHeader); isValidRequestID(v) {
+		return v
+	}
+	return ""
 }
 
 // RequestIDOrNil returns the raw incoming id or nil (JSON null).

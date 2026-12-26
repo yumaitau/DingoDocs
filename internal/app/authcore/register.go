@@ -52,6 +52,7 @@ func NewEngine(d *app.Deps) (*Engine, error) {
 			admins[id] = true
 		}
 	}
+	httpClient := hibpClient(d.Config.Get("NODE_EXTRA_CA_CERTS"))
 	env := d.Config.Env
 	e := &Engine{
 		d:                        d,
@@ -68,9 +69,9 @@ func NewEngine(d *app.Deps) (*Engine, error) {
 		rpID:                     rpID,
 		limiter:                  newRateLimiter(),
 		now:                      time.Now,
-		isPasswordCompromised:    pwnedPasswordsWith(hibpClient(d.Config.Get("NODE_EXTRA_CA_CERTS"))),
+		isPasswordCompromised:    pwnedPasswordsWith(httpClient),
 		providers:                providers,
-		endSession:               newEndSessionResolver(hibpClient(d.Config.Get("NODE_EXTRA_CA_CERTS"))),
+		endSession:               newEndSessionResolver(httpClient),
 	}
 	e.registerEndpoints()
 	return e, nil

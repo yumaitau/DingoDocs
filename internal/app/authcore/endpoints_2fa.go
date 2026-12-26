@@ -138,7 +138,7 @@ func (e *Engine) verifyTwoFactorContext(c *rc) (*twoFactorContext, error) {
 	if err != nil {
 		return nil, err
 	}
-	if v == nil {
+	if v == nil || !v.ExpiresAt.After(e.now()) {
 		return nil, err2FAInvalidCookie()
 	}
 	u, err := e.findUserByID(c.ctx, v.Value)

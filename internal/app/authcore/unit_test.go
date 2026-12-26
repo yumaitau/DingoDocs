@@ -3,8 +3,10 @@ package authcore
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -377,5 +379,28 @@ func TestEmailValidation(t *testing.T) {
 		if isEmail(bad) {
 			t.Fatal(bad)
 		}
+	}
+}
+
+func TestParseBanDurationAndAuthNoStore(t *testing.T) {
+	if d, set, err := parseBanDuration(0.0); err != nil || set || d != 0 {
+		t.Fatalf("zero duration = %v %v %v", d, set, err)
+	}
+	if d, set, err := parseBanDuration(3600.0); err != nil || !set || d != time.Hour {
+		t.Fatalf("valid duration = %v %v %v", d, set, err)
+	}
+	for _, bad := range []any{-10.0, math.NaN(), math.Inf(1), 1e15, "3600"} {
+		if _, _, err := parseBanDuration(bad); err == nil {
+			t.Fatalf("expected rejection for banExpiresIn=%v", bad)
+		}
+	}
+
+	e := &Engine{limiter: newRateLimiter(), now: time.Now}
+	e.registerEndpoints()
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/ok", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("/api/auth/ok status=%d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 }

@@ -105,7 +105,8 @@ func sameOriginRequest(r *http.Request, allowed map[string]bool) bool {
 		return true
 	}
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	xfp := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
+	if r.TLS != nil || strings.EqualFold(xfp, "https") {
 		scheme = "https"
 	}
 	return o == strings.ToLower(scheme+"://"+r.Host)
