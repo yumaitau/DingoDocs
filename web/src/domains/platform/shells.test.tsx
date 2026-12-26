@@ -197,6 +197,37 @@ describe("AppShell (app-shell.tsx parity)", () => {
       "1",
     );
   });
+
+  it("ignores unsafe notification action URLs", async () => {
+    mockFetch(({ init }) =>
+      init?.method === "POST"
+        ? { notifications: [], unreadCount: 0 }
+        : {
+            notifications: [
+              {
+                id: "n2",
+                title: "Unsafe redirect notification",
+                eventType: "x",
+                actionUrl: "/\\evil.example.test/phish",
+                readAt: null,
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            unreadCount: 1,
+          },
+    );
+    const router = renderShell("/dashboard");
+    const bells = await screen.findAllByRole("button", {
+      name: "Notifications, 1 unread",
+    });
+    fireEvent.click(bells[0]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Unsafe redirect notification",
+      }),
+    );
+    expect(router.state.location.pathname).toBe("/dashboard");
+  });
 });
 
 describe("ClientPortalShell", () => {

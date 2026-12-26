@@ -3,6 +3,7 @@ import { useEffect, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/head";
+import { safeInternalPath } from "@/lib/internal-path";
 import { PageHeader } from "./page-header";
 import { field, Filter, PageLoading, usePageData } from "./ui";
 
@@ -29,10 +30,13 @@ export default function AuditPage() {
     ["platform", "audit", search],
     `/api/app/platform/audit${search}`,
   );
+  const csvHref = data
+    ? safeInternalPath(data.csvHref, "/api/exports/audit?format=csv")
+    : null;
   // ?format=csv redirected to the export route in the Next page.
   useEffect(() => {
-    if (wantsCsv && data) window.location.replace(data.csvHref);
-  }, [wantsCsv, data]);
+    if (wantsCsv && csvHref) window.location.replace(csvHref);
+  }, [wantsCsv, csvHref]);
   if (!data || wantsCsv) return <PageLoading />;
   const { filters, rows } = data;
 
@@ -87,7 +91,9 @@ export default function AuditPage() {
           <div className="flex gap-2">
             <Button type="submit">Apply</Button>
             <Button asChild type="button" variant="secondary">
-              <a href={data.csvHref}>Export CSV</a>
+              <a href={csvHref ?? "/api/exports/audit?format=csv"}>
+                Export CSV
+              </a>
             </Button>
           </div>
         </form>

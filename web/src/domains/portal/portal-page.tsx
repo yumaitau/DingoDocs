@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
+import { safeInternalPath } from "@/lib/internal-path";
 import { formatDate } from "@/lib/utils";
 import { humanise } from "./format";
 import type { PortalListData } from "./types";
@@ -177,14 +178,15 @@ function ResultLink({
   href: string;
   children: React.ReactNode;
 }) {
-  if (href.startsWith("/api/"))
+  const safeHref = safeInternalPath(href, "/portal");
+  if (safeHref.startsWith("/api/"))
     return (
-      <a href={href} className={resultClass}>
+      <a href={safeHref} className={resultClass}>
         {children}
       </a>
     );
   return (
-    <Link to={href} className={resultClass}>
+    <Link to={safeHref} className={resultClass}>
       {children}
     </Link>
   );

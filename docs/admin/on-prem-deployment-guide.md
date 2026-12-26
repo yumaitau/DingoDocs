@@ -156,7 +156,7 @@ cd /opt/dingodocs-release
 
 Edit `~/dingodocs/config/dingodocs.env` (never add secrets to this file; secrets are already stored in `podman secret ls`):
 
-- Set `APP_URL`, `BETTER_AUTH_URL`, `NEXT_PUBLIC_BETTER_AUTH_URL`, and `TRUSTED_ORIGINS` to your corporate FQDN (for example `https://dingodocs.corp.internal`).
+- Set `APP_URL`, `BETTER_AUTH_URL`, and `TRUSTED_ORIGINS` to your corporate FQDN (for example `https://dingodocs.corp.internal`).
 - Configure `SMTP_HOST`, `SMTP_PORT`, and `EMAIL_FROM` (or set `EMAIL_PROVIDER=none` and `REQUIRE_EMAIL_VERIFICATION=false` for SSO-only air-gapped enclaves).
 - Update `~/dingodocs/config/Caddyfile` with your exact hostname.
 - If pulling from an internal registry (Quay/Harbor), update `Image=` in `~/.config/containers/systemd/dingodocs-app.container` and `dingodocs-migrate.container`.

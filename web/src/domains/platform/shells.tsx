@@ -36,6 +36,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api } from "@/lib/api";
+import { isSafeInternalPath } from "@/lib/internal-path";
 import { signOut as authSignOut } from "@/domains/authcore/auth-client";
 import { sessionQueryKey } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -464,10 +465,7 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
                     onClick={() => {
                       void mark({ id: item.id });
                       setOpen(false);
-                      if (
-                        item.actionUrl?.startsWith("/") &&
-                        !item.actionUrl.startsWith("//")
-                      )
+                      if (item.actionUrl && isSafeInternalPath(item.actionUrl))
                         navigate(item.actionUrl);
                     }}
                   >
@@ -552,6 +550,7 @@ function CommandPalette({
 
   function go(href: string) {
     // Search results can point at API previews (evidence, portal reports).
+    if (!isSafeInternalPath(href)) return;
     if (href.startsWith("/api/")) window.location.assign(href);
     else navigate(href);
   }

@@ -1,6 +1,6 @@
 # DingoDocs Azure deployment guide
 
-This guide gives platform engineers and cloud security administrators a complete, end-to-end procedure to deploy, harden, verify, upgrade, and operate **DingoDocs** in a customer-owned **Microsoft Azure** subscription. Two production paths are covered in full detail: **Path A — Azure Container Apps (ACA) via modular Bicep** (`deploy/azure/bicep/main.bicep`) and **Path B — Azure Kubernetes Service (AKS) via Helm** (`charts/dingodocs/values-azure-aks.yaml`). Both paths run with **zero static Azure storage or Key Vault keys** using Microsoft Entra Managed Identity / Workload Identity and DingoDocs's native **Azure Blob Storage** provider (`STORAGE_PROVIDER=azure`).
+This guide gives platform engineers and cloud security administrators a complete, end-to-end procedure to deploy, harden, verify, upgrade, and operate **DingoDocs** in a customer-owned **Microsoft Azure** subscription. Two production paths are covered in full detail: **Path A: Azure Container Apps (ACA) via modular Bicep** (`deploy/azure/bicep/main.bicep`) and **Path B: Azure Kubernetes Service (AKS) via Helm** (`charts/dingodocs/values-azure-aks.yaml`). Both paths run with **zero static Azure storage or Key Vault keys** using Microsoft Entra Managed Identity / Workload Identity and DingoDocs's native **Azure Blob Storage** provider (`STORAGE_PROVIDER=azure`).
 
 ## Document control
 
@@ -48,11 +48,11 @@ Every component runs inside the customer's own Microsoft Entra tenant and Azure 
 | **Monitoring & SIEM** | Log Analytics Workspace `law-dingo-<env>` (or existing Sentinel workspace) + workspace-based Application Insights                                                                                                                                    | `modules/monitoring.bicep`               | 90–730 day retention, `DisableLocalAuth: true` on App Insights, diagnostic settings wired from PostgreSQL, Key Vault, Blob, and ACR                                   |
 
 ::: landscape
-![DingoDocs Azure Reference Solution Architecture — Azure Container Apps with Restricted Private VNet, Private Endpoints, PostgreSQL 16 Flexible Server, and Native Azure Blob Storage](../diagrams/export/dingodocs-azure-aca-architecture.png)
+![DingoDocs Azure Reference Solution Architecture: Azure Container Apps with Restricted Private VNet, Private Endpoints, PostgreSQL 16 Flexible Server, and Native Azure Blob Storage](../diagrams/export/dingodocs-azure-aca-architecture.png)
 :::
 
 ::: landscape
-![DingoDocs Azure Enterprise Architecture — Azure Kubernetes Service (AKS) with Microsoft Entra Workload Identity, External Secrets Operator, and Multi-AZ High Availability](../diagrams/export/dingodocs-azure-aks-architecture.png)
+![DingoDocs Azure Enterprise Architecture: Azure Kubernetes Service (AKS) with Microsoft Entra Workload Identity, External Secrets Operator, and Multi-AZ High Availability](../diagrams/export/dingodocs-azure-aks-architecture.png)
 :::
 
 ---
@@ -73,7 +73,7 @@ Indicative pay-as-you-go estimates in **`australiaeast`** (USD / AUD approximate
 
 Choose `networkMode` before deploying. Changing from `Public` to `Restricted` later recreates the Container Apps Environment ingress boundary and switches ACR from `Standard` to `Premium`.
 
-| Aspect                         | `Public` mode (Evaluation / Low-cost)                                          | `Restricted` mode (Production / PROTECTED — Default)                                                                  |
+| Aspect                         | `Public` mode (Evaluation / Low-cost)                                          | `Restricted` mode (Production / PROTECTED, Default)                                                                   |
 | ------------------------------ | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
 | **Container Apps ingress**     | External HTTPS FQDN (`*.australiaeast.azurecontainerapps.io` or custom domain) | Internal VNet-only FQDN; fronted by **Azure Application Gateway + WAF v2** (or Azure Front Door Premium Private Link) |
 | **PostgreSQL Flexible Server** | Private VNet delegated subnet only (`publicNetworkAccess: Disabled`)           | Private VNet delegated subnet only (`publicNetworkAccess: Disabled`)                                                  |
@@ -86,7 +86,7 @@ Choose `networkMode` before deploying. Changing from `Public` to `Restricted` la
 
 ## 4. Path A: Azure Container Apps (Bicep) deployment
 
-### 4.1 Step 1 — Authenticate and verify subscription
+### 4.1 Step 1: Authenticate and verify subscription
 
 ```bash
 az login --tenant "<ENTRA_TENANT_GUID>"
@@ -102,7 +102,7 @@ az bicep build --file deploy/azure/bicep/main.bicep --outfile /tmp/dingodocs-che
 rm -f /tmp/dingodocs-check.json
 ```
 
-### 4.2 Step 2 — Preview changes with `--what-if` (dry run)
+### 4.2 Step 2: Preview changes with `--what-if` (dry run)
 
 `deploy/azure/deploy-azure.sh` generates high-entropy secrets in memory (never echoed to stdout), registers missing Azure resource providers, and runs `az deployment group what-if` before making any changes:
 
@@ -126,7 +126,7 @@ rm -f /tmp/dingodocs-check.json
 
 Review the `what-if` plan carefully. Confirm the region (`australiaeast`), resource group, and `Restricted` Private Endpoint resources match your design.
 
-### 4.3 Step 3 — Execute deployment and database migration
+### 4.3 Step 3: Execute deployment and database migration
 
 Remove `--what-if` to deploy the full stack and automatically trigger the one-shot Drizzle migration Container App Job (`caj-dingo-prod-migrate`):
 
@@ -160,7 +160,7 @@ az acr import --name "$ACR_NAME" \
 Then re-run `deploy-azure.sh` (or `az containerapp update`) pointing `--image "${ACR_NAME}.azurecr.io/dingodocs:1.0.0"`.
 :::
 
-### 4.4 Step 4 — Front Restricted ACA with Azure Application Gateway WAF v2
+### 4.4 Step 4: Front Restricted ACA with Azure Application Gateway WAF v2
 
 In `Restricted` mode, `cae-dingo-prod` uses an internal load balancer inside `snet-aca-infrastructure`. Connect your corporate **Azure Application Gateway + WAF v2** (placed in `snet-app-gateway`, `10.20.4.0/24`) with the following mandatory settings:
 
@@ -179,7 +179,7 @@ In `Restricted` mode, `cae-dingo-prod` uses an internal load balancer inside `sn
 
 Use this path when your organisation operates an existing private AKS cluster with **OIDC Issuer** and **Microsoft Entra Workload Identity** enabled.
 
-### 5.1 Step 1 — Create Managed Identity and Federated Identity Credential
+### 5.1 Step 1: Create Managed Identity and Federated Identity Credential
 
 ```bash
 RG="rg-dingodocs-prod"
@@ -206,7 +206,7 @@ az identity federated-credential create \
   --audience "api://AzureADTokenExchange"
 ```
 
-### 5.2 Step 2 — Assign least-privilege Azure RBAC roles
+### 5.2 Step 2: Assign least-privilege Azure RBAC roles
 
 Grant `MI_PRINCIPAL_ID` **only** the three scoped roles it requires (never Contributor/Owner):
 
@@ -222,7 +222,7 @@ az role assignment create --assignee-object-id "$MI_PRINCIPAL_ID" --assignee-pri
   --role "Key Vault Secrets User" --scope "$KV_ID"
 ```
 
-### 5.3 Step 3 — Deploy DingoDocs with Helm
+### 5.3 Step 3: Deploy DingoDocs with Helm
 
 1. Ensure External Secrets Operator (ESO) has a `ClusterSecretStore` named `azure-keyvault-store` authenticated via Workload Identity (or create `dingodocs-azure-kv-runtime` manually in namespace `dingodocs` and pass `--set externalSecret.enabled=false`).
 2. Enforce PodSecurityStandard `restricted` on the namespace and install the chart:
@@ -242,7 +242,6 @@ az role assignment create --assignee-object-id "$MI_PRINCIPAL_ID" --assignee-pri
      --set serviceAccount.annotations."azure\.workload\.identity/client-id"="$MI_CLIENT_ID" \
      --set env.APP_URL="https://dingodocs.example.com" \
      --set env.BETTER_AUTH_URL="https://dingodocs.example.com" \
-     --set env.NEXT_PUBLIC_BETTER_AUTH_URL="https://dingodocs.example.com" \
      --set env.TRUSTED_ORIGINS="https://dingodocs.example.com" \
      --set env.AZURE_STORAGE_ACCOUNT="$STORAGE_ACCT" \
      --set ingress.hosts[0].host="dingodocs.example.com" \
@@ -261,7 +260,7 @@ az role assignment create --assignee-object-id "$MI_PRINCIPAL_ID" --assignee-pri
 
 ## 6. PostgreSQL Flexible Server and Row-Level Security (RLS) DBA setup
 
-DingoDocs isolates multi-tenant organisation data with **PostgreSQL Row-Level Security** in addition to application-level tenant predicates. Inside every `withTenant()` transaction, DingoDocs executes `SET LOCAL ROLE dingodocs_tenant` and sets `app.current_organisation_id`.
+DingoDocs isolates multi-tenant organisation data with **PostgreSQL Row-Level Security** in addition to application-level tenant predicates. Inside every `db.WithTenant()` transaction, DingoDocs executes `SET LOCAL ROLE dingodocs_tenant` and sets `app.organisation_id`.
 
 On Azure Database for PostgreSQL Flexible Server, the server administrator (`azure_pg_admin`) holds `CREATEROLE`, so migration `0016` creates `dingodocs_tenant` automatically if the migration runs as the server administrator. For **strict least privilege in production**, create a dedicated non-superuser application user `dingodocs_app` and execute the following DBA script over a private VNet bastion/jump host after the initial migration:
 
@@ -306,9 +305,9 @@ DingoDocs includes a native Azure Blob Storage provider (`src/lib/storage/azure-
 
 ### 7.1 Authentication precedence
 
-1. **`AZURE_STORAGE_CONNECTION_STRING`** — Used only for local Azurite testing or legacy shared-key hosts. **Disabled in production Bicep** (`allowSharedKeyAccess: false`).
-2. **`AZURE_STORAGE_ACCOUNT` + `AZURE_STORAGE_ACCOUNT_KEY`** — Explicit SharedKey credential. Not recommended for production.
-3. **`AZURE_STORAGE_ACCOUNT` + `DefaultAzureCredential` (Recommended)** — Uses Azure Container Apps User-Assigned Managed Identity (`AZURE_CLIENT_ID`) or AKS Entra Workload Identity automatically. Zero static keys ever exist.
+1. **`AZURE_STORAGE_CONNECTION_STRING`**: Used only for local Azurite testing or legacy shared-key hosts. **Disabled in production Bicep** (`allowSharedKeyAccess: false`).
+2. **`AZURE_STORAGE_ACCOUNT` + `AZURE_STORAGE_ACCOUNT_KEY`**: Explicit SharedKey credential. Not recommended for production.
+3. **`AZURE_STORAGE_ACCOUNT` + `DefaultAzureCredential` (Recommended)**: Uses Azure Container Apps User-Assigned Managed Identity (`AZURE_CLIENT_ID`) or AKS Entra Workload Identity automatically. Zero static keys ever exist.
 
 ### 7.2 Security invariants of Azure Blob downloads and disposal
 

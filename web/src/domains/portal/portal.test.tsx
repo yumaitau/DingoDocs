@@ -320,6 +320,49 @@ describe("portal list page", () => {
       calls.some((c) => c.url.searchParams.get("q") === "nothing-here"),
     ).toBe(true);
   });
+
+  it("falls back to /portal for unsafe search result hrefs while keeping safe API and SPA links", async () => {
+    mockFetch((): PortalListData => ({
+      query: "report",
+      engagements: [],
+      results: [
+        {
+          type: "report",
+          id: "r1",
+          title: "Safe preview",
+          subtitle: "PDF",
+          href: "/api/portal/reports/r1/preview",
+          rank: 1,
+        },
+        {
+          type: "finding",
+          id: "f1",
+          title: "Unsafe external link",
+          subtitle: "Should fall back",
+          href: "javascript:alert(1)",
+          rank: 2,
+        },
+        {
+          type: "finding",
+          id: "f2",
+          title: "Unsafe protocol-relative link",
+          subtitle: "Should fall back",
+          href: "//evil.example.test/phish",
+          rank: 3,
+        },
+      ],
+    }));
+    renderAt("/portal?q=report", "/portal", <PortalPage />);
+    expect(
+      await screen.findByRole("link", { name: /Safe preview/ }),
+    ).toHaveAttribute("href", "/api/portal/reports/r1/preview");
+    expect(
+      screen.getByRole("link", { name: /Unsafe external link/ }),
+    ).toHaveAttribute("href", "/portal");
+    expect(
+      screen.getByRole("link", { name: /Unsafe protocol-relative link/ }),
+    ).toHaveAttribute("href", "/portal");
+  });
 });
 
 describe("portal security page", () => {
