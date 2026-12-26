@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -43,6 +44,7 @@ type actionOK struct {
 }
 
 func ok(w http.ResponseWriter, data any) {
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, 200, actionOK{OK: true, Data: data})
 }
 
@@ -71,6 +73,7 @@ func engagementFromForm(f form) (string, error) {
 }
 
 func (x *actions) fail(w http.ResponseWriter, r *http.Request, err error, fallback string) {
+	httpx.NoStore(w)
 	httpx.WriteActionError(w, r, err, fallback)
 }
 
@@ -1162,10 +1165,11 @@ where id = $4 and organisation_id = $5`, score, inKev, refs, f.ID, a.Organisatio
 // AbortSignal.timeout, outbound URL refusals as-is, else "fetch failed".
 func fetchError(ctx context.Context, err error) error {
 	var blocked *outbound.URLError
+	var netErr net.Error
 	switch {
 	case errors.As(err, &blocked):
 		return blocked
-	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
 		return errors.New("The operation was aborted due to timeout")
 	}
 	return errors.New("fetch failed")

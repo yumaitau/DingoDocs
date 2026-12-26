@@ -188,3 +188,28 @@ func TestLayoutErrorsKeepTSErrorKinds(t *testing.T) {
 		t.Fatalf("syntax %v", err)
 	}
 }
+
+func TestWriteBareErrorAndRedirectURLSafety(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeBareError(rec, 404, "Report was not found")
+	if rec.Code != 404 || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("writeBareError = %d Cache-Control=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+
+	okRec := httptest.NewRecorder()
+	writeOK(okRec, "/reports", nil)
+	if okRec.Code != 200 || okRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("writeOK = %d Cache-Control=%q", okRec.Code, okRec.Header().Get("Cache-Control"))
+	}
+
+	for _, good := range []string{"https://storage.example/report.pdf?sig=1", "http://127.0.0.1:9000/bucket/report.pdf"} {
+		if !isSafeRedirectURL(good) {
+			t.Fatalf("expected safe redirect URL: %q", good)
+		}
+	}
+	for _, bad := range []string{"", "javascript:alert(1)", "file:///etc/passwd", "//evil.example/a", "https://storage.example/a\r\nX-Injected: 1", "https:///no-host"} {
+		if isSafeRedirectURL(bad) {
+			t.Fatalf("expected unsafe redirect URL to be rejected: %q", bad)
+		}
+	}
+}

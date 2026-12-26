@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -124,7 +126,14 @@ func (h *handlers) listFor(w http.ResponseWriter, r *http.Request, actor authz.A
 	err := h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
 		values := args.Values()
-		offset := int64(page-1) * int64(size)
+		var offset int64
+		if page > 1 && size > 0 {
+			if int64(page-1) > math.MaxInt64/int64(size) {
+				offset = math.MaxInt64
+			} else {
+				offset = int64(page-1) * int64(size)
+			}
+		}
 		rows, err := q.Query(ctx, `select `+reportCols+` from reports where `+where+
 			` order by updated_at desc limit `+strconv.Itoa(size)+` offset `+strconv.FormatInt(offset, 10), values...)
 		if err != nil {
@@ -424,9 +433,21 @@ func (h *handlers) sessionWorkspace(w http.ResponseWriter, r *http.Request, id s
 }
 
 func writeBareError(w http.ResponseWriter, status int, message string) {
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, status, struct {
 		Error string `json:"error"`
 	}{message})
+}
+
+func isSafeRedirectURL(raw string) bool {
+	if raw == "" || strings.ContainsAny(raw, "\r\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")
 }
 
 // GET /api/v1/reports/{id}/preview
@@ -530,9 +551,14 @@ func (h *handlers) download(w http.ResponseWriter, r *http.Request) {
 		filename = safeName(ws.Report.Title) + "-v" + strconv.Itoa(ws.Current.Version) + "." + ext
 	}
 	if presigner, ok := provider.(storage.Presigner); ok && examName == "" {
-		if url, err := presigner.CreateDownloadURL(r.Context(), res.Key, 120*time.Second, storage.DownloadURLOptions{Filename: filename, ContentType: res.MediaType}); err == nil && url != "" {
+		if downloadURL, err := presigner.CreateDownloadURL(r.Context(), res.Key, 120*time.Second, storage.DownloadURLOptions{Filename: filename, ContentType: res.MediaType}); err == nil && downloadURL != "" {
+			if !isSafeRedirectURL(downloadURL) {
+				fail(errors.New("storage provider returned an invalid download URL"))
+				return
+			}
 			w.Header().Set("Cache-Control", "private, no-store")
-			http.Redirect(w, r, url, http.StatusSeeOther)
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			http.Redirect(w, r, downloadURL, http.StatusSeeOther)
 			return
 		} else if err != nil {
 			fail(err)

@@ -294,10 +294,12 @@ func (f form) entries() map[string]any {
 	return out
 }
 
+var listSplit = regexp.MustCompile(`[\n,]`)
+
 // list mirrors the actions' list(): split on newline/comma, trim, drop empty.
 func listValue(value string) []string {
 	out := []string{}
-	for _, part := range regexp.MustCompile(`[\n,]`).Split(value, -1) {
+	for _, part := range listSplit.Split(value, -1) {
 		if p := strings.TrimSpace(part); p != "" {
 			out = append(out, p)
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"mime/multipart"
+	"net/http/httptest"
 	"net/textproto"
 	"net/url"
 	"regexp"
@@ -451,5 +452,45 @@ func TestLocalStorageExistsDirectoryAndReadLimited(t *testing.T) {
 	}
 	if _, err := svc.ReadLimited(ctx, "org/sub/file.txt", 5); err == nil {
 		t.Fatal("expected error when object exceeds limit")
+	}
+}
+
+type stubFindingsTimeoutErr struct{}
+
+func (stubFindingsTimeoutErr) Error() string   { return "i/o timeout" }
+func (stubFindingsTimeoutErr) Timeout() bool   { return true }
+func (stubFindingsTimeoutErr) Temporary() bool { return true }
+
+func TestSlaBoundsAndHandlerHardening(t *testing.T) {
+	if due := DueAtFromSla("high", "client-1", []SlaPolicy{{"high", 1_000_000, ""}}, slaFrom); due != nil {
+		t.Fatalf("overflowing SLA days must return nil, got %v", due)
+	}
+	if due := DueAtFromSla("high", "client-1", []SlaPolicy{{"high", 36_500, ""}}, slaFrom); due == nil {
+		t.Fatal("max valid SLA days (36500) must succeed")
+	}
+
+	nf := httptest.NewRecorder()
+	writeEvidenceNotFound(nf)
+	if nf.Code != 404 || nf.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("writeEvidenceNotFound = %d Cache-Control=%q", nf.Code, nf.Header().Get("Cache-Control"))
+	}
+
+	okRec := httptest.NewRecorder()
+	ok(okRec, map[string]bool{"saved": true})
+	if okRec.Code != 200 || okRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("ok = %d Cache-Control=%q", okRec.Code, okRec.Header().Get("Cache-Control"))
+	}
+
+	if !isSafeRedirectURL("https://storage.example/ev.png?sig=abc") {
+		t.Fatal("valid https redirect rejected")
+	}
+	for _, bad := range []string{"", "javascript:alert(1)", "//evil.example/ev", "https://storage.example/ev\r\nX-Test: 1"} {
+		if isSafeRedirectURL(bad) {
+			t.Fatalf("unsafe redirect accepted: %q", bad)
+		}
+	}
+
+	if got := fetchError(context.Background(), stubFindingsTimeoutErr{}); got.Error() != "The operation was aborted due to timeout" {
+		t.Fatalf("fetchError(net timeout) = %q", got)
 	}
 }

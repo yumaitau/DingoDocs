@@ -76,7 +76,7 @@ func DueAtFromSla(severity, clientID string, policies []SlaPolicy, from time.Tim
 			}
 		}
 	}
-	if match == nil || match.Days <= 0 {
+	if match == nil || match.Days <= 0 || match.Days > 36_500 {
 		return nil
 	}
 	if from.IsZero() {

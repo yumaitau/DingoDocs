@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,5 +56,31 @@ func TestInternalLoopbackOriginValidatesPortRange(t *testing.T) {
 	}
 	if got := InternalLoopbackOrigin("http://127.0.0.1:8080/api/mcp", "4000"); got != "http://127.0.0.1:8080" {
 		t.Fatalf("got %q, want valid loopback port 8080", got)
+	}
+}
+
+func TestClientTrimsTrailingSlashesAndReadLineLimited(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL+"///", fixtureKey)
+	if _, err := c.ListEngagements(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/api/v1/engagements" {
+		t.Fatalf("path = %q, want /api/v1/engagements", gotPath)
+	}
+
+	line, err := readLineLimited(bufio.NewReaderSize(strings.NewReader("hello world\n"), 4), 32)
+	if err != nil || line != "hello world\n" {
+		t.Fatalf("readLineLimited multi-chunk = (%q, %v)", line, err)
+	}
+	if _, err := readLineLimited(bufio.NewReaderSize(strings.NewReader(strings.Repeat("x", 64)), 16), 32); !errors.Is(err, ErrStdioLineTooLong) {
+		t.Fatalf("readLineLimited oversized = %v, want ErrStdioLineTooLong", err)
 	}
 }

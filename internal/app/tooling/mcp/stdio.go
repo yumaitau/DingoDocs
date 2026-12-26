@@ -49,13 +49,34 @@ type StdioServer struct {
 	wg sync.WaitGroup
 }
 
+// maxStdioLineBytes caps a single newline-delimited JSON-RPC frame on stdio.
+const maxStdioLineBytes = 16 << 20
+
+// ErrStdioLineTooLong is returned when a stdio frame exceeds maxStdioLineBytes.
+var ErrStdioLineTooLong = errors.New("stdio message exceeded size limit")
+
+func readLineLimited(r *bufio.Reader, limit int) (string, error) {
+	var buf []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(buf)+len(chunk) > limit {
+			return "", ErrStdioLineTooLong
+		}
+		buf = append(buf, chunk...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		return string(buf), err
+	}
+}
+
 // Serve reads requests until in is exhausted or ctx is done, then waits
 // for in-flight tool calls.
 func (s *StdioServer) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	reader := bufio.NewReaderSize(in, 1<<20)
 	defer s.wg.Wait()
 	for {
-		line, err := reader.ReadString('\n')
+		line, err := readLineLimited(reader, maxStdioLineBytes)
 		if len(line) > 0 && (err == nil || err == io.EOF) {
 			if err == io.EOF && !strings.HasSuffix(line, "\n") {
 				// The SDK only processes newline-terminated messages.

@@ -453,7 +453,7 @@ order by version desc limit 1`, a.OrganisationID, t.StableKey).Scan(&latestID)
 		if err != nil {
 			return err
 		}
-		if _, err := s.d.DB.Q(ctx).Exec(ctx, `update finding_templates set superseded_at = now() where id = $1`, t.ID); err != nil {
+		if _, err := s.d.DB.Q(ctx).Exec(ctx, `update finding_templates set superseded_at = now() where id = $1 and organisation_id = $2`, t.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		return s.audit(ctx, a, auditRow{Action: "finding_template.revised", TargetType: "finding_template", TargetID: out.ID,
@@ -485,7 +485,7 @@ func (s *Service) TransitionTemplateReview(ctx context.Context, a Actor, templat
 			return fail("Requested changes require a reason")
 		}
 		updated, err := scanTemplate(s.d.DB.Q(ctx).QueryRow(ctx, `update finding_templates set review_status = $1
-where id = $2 and review_status = $3 returning `+templateColumns(""), toStatus, t.ID, t.ReviewStatus))
+where id = $2 and organisation_id = $3 and review_status = $4 returning `+templateColumns(""), toStatus, t.ID, a.OrganisationID, t.ReviewStatus))
 		if err == nil {
 			out = &updated
 		} else if !db.IsNoRows(err) {
@@ -895,10 +895,10 @@ func (s *Service) UpdateFromLatestTemplate(ctx context.Context, a Actor, finding
 template_snapshot = $3, title = $4, severity = $5::text::severity, likelihood = $6, executive_summary = $7, technical_detail = $8,
 business_impact = $9, technical_impact = $10, remediation = $11, verification_guidance = $12, "references" = $13,
 mappings = $14, version = $15, updated_at = now()
-where id = $16 and version = $17 and status = $18::text::finding_status returning `+findingColumns(""),
+where id = $16 and organisation_id = $17 and version = $18 and status = $19::text::finding_status returning `+findingColumns(""),
 			t.ID, t.Version, templateSnapshot(t), t.Title, t.Severity, t.Likelihood, executive, t.TechnicalDescription,
 			t.BusinessImpact, t.TechnicalImpact, t.Remediation, t.VerificationSteps, t.References, rawOrEmptyArray(t.Mappings),
-			f.Version+1, f.ID, f.Version, f.Status))
+			f.Version+1, f.ID, a.OrganisationID, f.Version, f.Status))
 		if db.IsNoRows(err) {
 			return stateChanged()
 		}
@@ -977,7 +977,7 @@ func (s *Service) UpdateNarrative(ctx context.Context, a Actor, findingID string
 		}
 		sets = append(sets, "version = "+args.Add(f.Version+1), "updated_at = now()")
 		out, err = scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `update findings set `+strings.Join(sets, ", ")+
-			` where id = `+args.Add(f.ID)+` and version = `+args.Add(f.Version)+` and status = `+args.Add(f.Status)+
+			` where id = `+args.Add(f.ID)+` and organisation_id = `+args.Add(a.OrganisationID)+` and version = `+args.Add(f.Version)+` and status = `+args.Add(f.Status)+
 			`::text::finding_status returning `+findingColumns(""), args.Values()...))
 		if db.IsNoRows(err) {
 			return stateChanged()
@@ -1096,8 +1096,8 @@ func (s *Service) transitionInTx(ctx context.Context, a Actor, in TransitionInpu
 	}
 	updated, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `update findings set status = $1::text::finding_status, reviewer_id = $2,
 approved_version = $3, published_at = case when $1 = 'published' then now() else published_at end, updated_at = now()
-where id = $4 and status = $5::text::finding_status and version = $6 returning `+findingColumns(""),
-		in.ToStatus, reviewer, approved, f.ID, f.Status, f.Version))
+where id = $4 and organisation_id = $5 and status = $6::text::finding_status and version = $7 returning `+findingColumns(""),
+		in.ToStatus, reviewer, approved, f.ID, a.OrganisationID, f.Status, f.Version))
 	if db.IsNoRows(err) {
 		return f, stateChanged()
 	}
@@ -1227,7 +1227,7 @@ where organisation_id = $1 and id = any($2::uuid[]) and deleted_at is null for u
 			}
 			if len(sets) > 0 {
 				row, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `update findings set `+strings.Join(sets, ", ")+`, updated_at = now()
-where id = `+args.Add(f.ID)+` and version = `+args.Add(f.Version)+` and status = `+args.Add(f.Status)+`::text::finding_status
+where id = `+args.Add(f.ID)+` and organisation_id = `+args.Add(a.OrganisationID)+` and version = `+args.Add(f.Version)+` and status = `+args.Add(f.Status)+`::text::finding_status
 returning `+findingColumns(""), args.Values()...))
 				if db.IsNoRows(err) {
 					return stateChanged()
@@ -1464,7 +1464,7 @@ where organisation_id = $1 and engagement_id = $2 and deleted_at is null order b
 		return out, err
 	}
 	pairs := func(sql string, assign func(i int, v string)) error {
-		r, err := q.Query(ctx, sql, ids)
+		r, err := q.Query(ctx, sql, ids, org)
 		if err != nil {
 			return err
 		}
@@ -1478,12 +1478,12 @@ where organisation_id = $1 and engagement_id = $2 and deleted_at is null order b
 		}
 		return r.Err()
 	}
-	if err := pairs(`select finding_id, asset_id from finding_assets where finding_id = any($1::uuid[])`, func(i int, v string) {
+	if err := pairs(`select finding_id, asset_id from finding_assets where finding_id = any($1::uuid[]) and organisation_id = $2`, func(i int, v string) {
 		out[i].AssetIDs = append(out[i].AssetIDs, v)
 	}); err != nil {
 		return nil, err
 	}
-	if err := pairs(`select finding_id, evidence_id from evidence_findings where finding_id = any($1::uuid[])`, func(i int, v string) {
+	if err := pairs(`select finding_id, evidence_id from evidence_findings where finding_id = any($1::uuid[]) and organisation_id = $2`, func(i int, v string) {
 		out[i].EvidenceIDs = append(out[i].EvidenceIDs, v)
 	}); err != nil {
 		return nil, err
@@ -1570,7 +1570,7 @@ func (s *Service) RequestRetestForAPI(ctx context.Context, a Actor, findingID st
 	var attempt RetestAttempt
 	err = s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
-		if _, err := q.Exec(ctx, `select id from findings where id = $1 for update`, f.ID); err != nil {
+		if _, err := q.Exec(ctx, `select id from findings where id = $1 and organisation_id = $2 for update`, f.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		var open string

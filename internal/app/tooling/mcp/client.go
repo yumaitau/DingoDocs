@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -126,7 +127,7 @@ var defaultMCPHTTPClient = &http.Client{Timeout: 30 * time.Second}
 // NewClient builds a client with a 30 s per-request timeout
 // (AbortSignal.timeout(30_000)).
 func NewClient(baseURL, apiKey string) *Client {
-	return &Client{BaseURL: baseURL, APIKey: apiKey, HTTP: defaultMCPHTTPClient, ReadFile: os.ReadFile}
+	return &Client{BaseURL: trailingSlashes.ReplaceAllString(baseURL, ""), APIKey: apiKey, HTTP: defaultMCPHTTPClient, ReadFile: os.ReadFile}
 }
 
 func withoutKey(o *jsonv.Object, keys ...string) *jsonv.Object {
@@ -414,7 +415,8 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+"/api/v1/"+path, reader)
+	base := trailingSlashes.ReplaceAllString(c.BaseURL, "")
+	req, err := http.NewRequestWithContext(ctx, method, base+"/api/v1/"+path, reader)
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +432,8 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 	res, err := client.Do(req)
 	if err != nil {
 		var ue *url.Error
-		if errors.As(err, &ue) && ue.Timeout() {
+		var ne net.Error
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ue) && ue.Timeout()) || (errors.As(err, &ne) && ne.Timeout()) {
 			return nil, errors.New("The operation was aborted due to timeout")
 		}
 		return nil, errors.New("fetch failed")

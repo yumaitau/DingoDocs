@@ -138,8 +138,8 @@ func TestMCPPostEnvelopes(t *testing.T) {
 		t.Fatalf("ping %d %s %q", rec.Code, rec.Body.String(), rec.Header().Get("Cache-Control"))
 	}
 	rec = post(t, h, `{not json`, map[string]string{"X-Request-Id": "req-1"})
-	if rec.Code != 400 || !strings.Contains(rec.Body.String(), `"code":"invalid_json"`) || !strings.Contains(rec.Body.String(), `"requestId":"req-1"`) {
-		t.Fatalf("invalid json %d %s", rec.Code, rec.Body.String())
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), `"code":"invalid_json"`) || !strings.Contains(rec.Body.String(), `"requestId":"req-1"`) || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("invalid json %d %s Cache-Control=%q", rec.Code, rec.Body.String(), rec.Header().Get("Cache-Control"))
 	}
 	rec = post(t, h, ``, nil)
 	if rec.Code != 400 {
@@ -157,7 +157,7 @@ func TestMCPPostEnvelopes(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/mcp", strings.NewReader(`{}`))
 	out := httptest.NewRecorder()
 	h.ServeHTTP(out, req)
-	if out.Code != 401 || out.Header().Get("WWW-Authenticate") != `Bearer realm="DingoDocs API"` {
+	if out.Code != 401 || out.Header().Get("WWW-Authenticate") != `Bearer realm="DingoDocs API"` || out.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("no bearer %d %v", out.Code, out.Header())
 	}
 	// Defensive: even if authenticate succeeds without a Bearer header, post returns 401 instead of 500.

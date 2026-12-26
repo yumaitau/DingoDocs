@@ -103,6 +103,7 @@ func newMCPHandler(d *app.Deps) *mcpHandler {
 }
 
 func (h *mcpHandler) post(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
 	principal, err := h.authenticate(r)
 	if err != nil {
 		httpx.WriteError(w, r, err)
@@ -138,7 +139,6 @@ func (h *mcpHandler) post(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.NoStore(w)
 	if response == nil || mcp.IsNotification(payload) {
 		w.WriteHeader(http.StatusAccepted)
 		return

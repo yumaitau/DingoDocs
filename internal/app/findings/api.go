@@ -830,7 +830,19 @@ func (h *handlers) reviseTemplate(w http.ResponseWriter, r *http.Request) {
 // ---- evidence routes -------------------------------------------------------
 
 func writeEvidenceNotFound(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.WriteJSON(w, 404, map[string]string{"error": "Evidence was not found"})
+}
+
+func isSafeRedirectURL(raw string) bool {
+	if raw == "" || strings.ContainsAny(raw, "\r\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")
 }
 
 // authoriseEvidenceAccess runs the shared download/preview authorisation.
@@ -892,15 +904,20 @@ func (h *handlers) downloadEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if signer, ok := provider.(storage.Presigner); ok {
-		url, err := signer.CreateDownloadURL(r.Context(), row.StorageKey, 120*time.Second,
+		downloadURL, err := signer.CreateDownloadURL(r.Context(), row.StorageKey, 120*time.Second,
 			storage.DownloadURLOptions{Filename: row.OriginalFilename, ContentType: row.MediaType})
 		if err != nil {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		if url != "" {
+		if downloadURL != "" {
+			if !isSafeRedirectURL(downloadURL) {
+				httpx.WriteError(w, r, errors.New("storage provider returned an invalid download URL"))
+				return
+			}
 			w.Header().Set("Cache-Control", "private, no-store")
-			w.Header().Set("Location", url)
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Location", downloadURL)
 			w.WriteHeader(http.StatusSeeOther)
 			return
 		}
@@ -968,6 +985,7 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e, ok := apperr.As(err); ok && e.Code == "payload_too_large" {
+		httpx.NoStore(w)
 		httpx.WriteJSON(w, 413, map[string]any{
 			"error":     map[string]string{"code": "payload_too_large", "message": e.Message},
 			"requestId": httpx.RequestID(r),
@@ -1091,6 +1109,7 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 	} else if failed {
 		status = 400
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, status, map[string]any{"results": results})
 	return nil
 }

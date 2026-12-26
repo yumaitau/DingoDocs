@@ -68,3 +68,33 @@ func TestHealthcheckArguments(t *testing.T) {
 		t.Fatalf("paths = %v", paths)
 	}
 }
+
+func TestHealthcheckRejectsInvalidPortPathAndRedirects(t *testing.T) {
+	t.Setenv("PORT", "99999")
+	if err := runHealthcheck(context.Background(), nil); err == nil {
+		t.Fatal("out-of-range PORT must fail")
+	}
+	t.Setenv("PORT", "notaport")
+	if err := runHealthcheck(context.Background(), nil); err == nil {
+		t.Fatal("non-numeric PORT must fail")
+	}
+
+	t.Setenv("PORT", "3000")
+	for _, bad := range [][]string{{"//evil.example/api/health"}, {"/api/health\r\nX-Bad: 1"}, {"/api/health extra"}} {
+		if err := runHealthcheck(context.Background(), bad); err == nil || err.Error() != healthcheckUsage {
+			t.Fatalf("runHealthcheck(%q) = %v, want usage error", bad, err)
+		}
+	}
+
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/ok", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	if err := healthcheck(context.Background(), target.URL+"/redirect", nil); err == nil {
+		t.Fatal("302 redirect must fail healthcheck rather than follow to 200")
+	}
+}

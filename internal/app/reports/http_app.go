@@ -33,6 +33,7 @@ type actionOK struct {
 }
 
 func writeOK(w http.ResponseWriter, redirect string, data any) {
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, actionOK{OK: true, Redirect: redirect, Data: data})
 }
 
@@ -96,6 +97,7 @@ func (h *handlers) actionError(w http.ResponseWriter, r *http.Request, err error
 		attrs["errorType"] = "UnknownError"
 	}
 	logx.Warn("reports.action_failed", attrs)
+	httpx.NoStore(w)
 	httpx.WriteActionError(w, r, err, actionFallback)
 }
 

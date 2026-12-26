@@ -162,7 +162,7 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, in.Engag
 		if prep.retentionUntil == nil {
 			var policy json.RawMessage
 			// readClientReportDefaults: a missing client was swallowed.
-			if err := q.QueryRow(ctx, `select retention_policy from clients where id = $1 and deleted_at is null limit 1`, prep.clientID).Scan(&policy); err == nil {
+			if err := q.QueryRow(ctx, `select retention_policy from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, prep.clientID, a.OrganisationID).Scan(&policy); err == nil {
 				var p map[string]any
 				_ = json.Unmarshal(policy, &p)
 				if days, ok := p["evidenceDays"].(float64); ok && !math.IsNaN(days) && !math.IsInf(days, 0) && days > 0 && days <= 36500 {
@@ -307,7 +307,8 @@ values ($1,$2,'evidence.uploaded','evidence',$3,$4)`, a.OrganisationID, uploaded
 		return nil
 	})
 	if err != nil {
-		cleanup := context.WithoutCancel(ctx)
+		cleanup, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancelCleanup()
 		if d, ok := provider.(storage.Destroyer); ok {
 			_ = d.Destroy(cleanup, stored.Key)
 		} else {

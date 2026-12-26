@@ -424,7 +424,7 @@ values ($1, $2, $3, $4, $5, $6, $7) returning `+templateCols, a.OrganisationID, 
 		if err != nil {
 			return err
 		}
-		if _, err := s.q(ctx).Exec(ctx, `update report_templates set superseded_at = $1 where id = $2`, s.now(), t.ID); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update report_templates set superseded_at = $1 where id = $2 and organisation_id = $3`, s.now(), t.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		return s.audit(ctx, meta, a, "report_template.revised", "report_template", out.ID,
@@ -447,9 +447,9 @@ type clientDefaults struct {
 	RetentionPolicy   map[string]any
 }
 
-func (s *Service) readClientDefaults(ctx context.Context, clientID string) (*clientDefaults, error) {
+func (s *Service) readClientDefaults(ctx context.Context, organisationID, clientID string) (*clientDefaults, error) {
 	var prefs, policy []byte
-	err := s.q(ctx).QueryRow(ctx, `select report_preferences, retention_policy from clients where id = $1 and deleted_at is null limit 1`, clientID).Scan(&prefs, &policy)
+	err := s.q(ctx).QueryRow(ctx, `select report_preferences, retention_policy from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, clientID, organisationID).Scan(&prefs, &policy)
 	if db.IsNoRows(err) {
 		return nil, domainErr("Client was not found")
 	}
@@ -587,7 +587,7 @@ func (s *Service) buildModel(ctx context.Context, in buildInput) (*DocumentModel
 	q := s.q(ctx)
 	prefs := in.Preferences
 	if prefs == nil {
-		d, err := s.readClientDefaults(ctx, in.Engagement.ClientID)
+		d, err := s.readClientDefaults(ctx, in.OrganisationID, in.Engagement.ClientID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -726,7 +726,7 @@ where organisation_id = $1 and engagement_id = $2 and deleted_at is null order b
 		for _, id := range ids {
 			linked[id] = true
 		}
-		rows, err = q.Query(ctx, `select fa.finding_id::text, a.name from finding_assets fa join assets a on a.id = fa.asset_id
+		rows, err = q.Query(ctx, `select fa.finding_id::text, a.name from finding_assets fa join assets a on a.id = fa.asset_id and a.organisation_id = fa.organisation_id
 where fa.organisation_id = $1 and fa.finding_id::text = any($2)`, in.OrganisationID, findingIDs)
 		if err != nil {
 			return nil, nil, err
@@ -1064,7 +1064,7 @@ func (s *Service) CreateReport(ctx context.Context, meta audit.RequestMeta, a Ac
 	if t.ClientID != nil && *t.ClientID != e.ClientID {
 		return nil, ScopeError("Template belongs to another client")
 	}
-	defaults, err := s.readClientDefaults(ctx, e.ClientID)
+	defaults, err := s.readClientDefaults(ctx, a.OrganisationID, e.ClientID)
 	if err != nil {
 		return nil, err
 	}
@@ -1185,10 +1185,10 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		next.Theme.CustomCSS = customCSS
 		stored, _ := json.Marshal(next)
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, render_status = 'not_requested', render_error = null, rendered_at = null,
-export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $2`, stored, v.ID); err != nil {
+export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $2 and organisation_id = $3`, stored, v.ID, a.OrganisationID); err != nil {
 			return err
 		}
-		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1 where id = $2`, s.now(), r.ID); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1 where id = $2 and organisation_id = $3`, s.now(), r.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		content = next
@@ -1270,7 +1270,7 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 			content.OrganisationName = previous.OrganisationName
 			content.EditRevision = ptr(uuid.NewString())
 		}
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = 'superseded' where id = $1`, current.ID); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = 'superseded' where id = $1 and organisation_id = $2`, current.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		stored, _ := json.Marshal(content)
@@ -1279,7 +1279,7 @@ values ($1, $2, $3, $4, 'draft', $5, $6, $7) returning `+versionCols, id, a.Orga
 		if err != nil {
 			return err
 		}
-		if _, err := s.q(ctx).Exec(ctx, `update reports set current_version = $1, status = 'draft', updated_at = $2 where id = $3`, version, s.now(), r.ID); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update reports set current_version = $1, status = 'draft', updated_at = $2 where id = $3 and organisation_id = $4`, version, s.now(), r.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		return s.audit(ctx, meta, a, "report.revision_created", "report", r.ID,
@@ -1323,7 +1323,7 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 			return domainErr("Generate final exports before publication")
 		}
 		now := s.now()
-		updated, err = scanReport(s.q(ctx).QueryRow(ctx, `update reports set status = $1, updated_at = $2 where id = $3 and status = $4 returning `+reportCols, toStatus, now, r.ID, r.Status))
+		updated, err = scanReport(s.q(ctx).QueryRow(ctx, `update reports set status = $1, updated_at = $2 where id = $3 and organisation_id = $4 and status = $5 returning `+reportCols, toStatus, now, r.ID, a.OrganisationID, r.Status))
 		if db.IsNoRows(err) {
 			return domainErr("Report state changed; reload and retry")
 		}
@@ -1341,8 +1341,8 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 		if toStatus == "published" {
 			publishedAt = now
 		}
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5 where id = $6`,
-			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, v.ID); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5 where id = $6 and organisation_id = $7`,
+			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, v.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `insert into report_transitions (organisation_id, report_id, report_version_id, from_status, to_status, actor_id, comment)
@@ -1424,7 +1424,7 @@ func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a
 		if v.RenderStatus == "queued" || v.RenderStatus == "running" {
 			return domainErr("Report generation is already in progress")
 		}
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set render_status = 'queued', render_error = null where id = $1`, v.ID); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set render_status = 'queued', render_error = null where id = $1 and organisation_id = $2`, v.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		anyFormats := make([]any, len(selected))
@@ -1483,13 +1483,15 @@ func (s *Service) GenerateJob(ctx context.Context, reportVersionID string, forma
 	var stored []string
 	provider := s.Storage()
 	fail := func(cause error) error {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
 		if provider != nil {
 			for _, k := range stored {
-				_ = provider.Delete(ctx, k)
+				_ = provider.Delete(cleanupCtx, k)
 			}
 		}
 		msg := sliceUTF16(cause.Error(), 2000)
-		if _, err := s.DB.System().Exec(ctx, `update report_versions set render_status = 'failed', render_error = $1 where id = $2`, msg, v.ID); err != nil {
+		if _, err := s.DB.System().Exec(cleanupCtx, `update report_versions set render_status = 'failed', render_error = $1 where id = $2`, msg, v.ID); err != nil {
 			logx.Error("report.render_failed_update", map[string]any{"reportVersionId": v.ID})
 		}
 		return cause
@@ -1659,11 +1661,11 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		next.Sections = refreshSummarySections(current, fresh)
 		stored, _ := json.Marshal(next)
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, redaction_terms = $2, render_status = 'not_requested', render_error = null,
-rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $3`,
-			stored, terms, v.ID); err != nil {
+rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $3 and organisation_id = $4`,
+			stored, terms, v.ID, a.OrganisationID); err != nil {
 			return err
 		}
-		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1 where id = $2`, s.now(), r.ID); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1 where id = $2 and organisation_id = $3`, s.now(), r.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		out = next

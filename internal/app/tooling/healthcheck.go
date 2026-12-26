@@ -8,11 +8,18 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const healthcheckUsage = "usage: dingodocs healthcheck [--print] [/path]"
+
+var healthcheckHTTPClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 // runHealthcheck is `dingodocs healthcheck [--print] [path]`: the container
 // HEALTHCHECK / compose / podman probe that replaced
@@ -27,15 +34,17 @@ func runHealthcheck(ctx context.Context, args []string) error {
 		switch {
 		case arg == "--print":
 			print = true
-		case strings.HasPrefix(arg, "/") && i == len(args)-1:
+		case strings.HasPrefix(arg, "/") && !strings.HasPrefix(arg, "//") && !strings.ContainsAny(arg, " \t\r\n") && i == len(args)-1:
 			path = arg
 		default:
 			return errors.New(healthcheckUsage)
 		}
 	}
-	port := os.Getenv("PORT")
+	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {
 		port = "3000"
+	} else if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("healthcheck invalid PORT %q", port)
 	}
 	var out io.Writer
 	if print {
@@ -51,7 +60,7 @@ func healthcheck(ctx context.Context, url string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := healthcheckHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("healthcheck %s: %w", url, err)
 	}
