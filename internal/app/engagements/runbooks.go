@@ -107,7 +107,7 @@ func (s *Service) ListRunbookTemplates(ctx context.Context, organisationID strin
 		extra = " and status = 'published'"
 	}
 	rows, err := q.Query(ctx, `select `+templateColumns+` from runbook_templates
-where organisation_id = $1 and archived_at is null`+extra+` order by updated_at desc`, organisationID)
+where organisation_id = $1 and archived_at is null`+extra+` order by updated_at desc, id desc`, organisationID)
 	templates, err := collect(rows, err, scanTemplate)
 	if err != nil || len(templates) == 0 {
 		return templates, err
@@ -117,7 +117,7 @@ where organisation_id = $1 and archived_at is null`+extra+` order by updated_at 
 		ids[i] = t.ID
 	}
 	rows, err = q.Query(ctx, `select `+templateStepColumns+` from runbook_template_steps
-where organisation_id = $1 and template_id = any($2::uuid[]) order by position asc`, organisationID, ids)
+where organisation_id = $1 and template_id = any($2::uuid[]) order by position asc, id asc`, organisationID, ids)
 	steps, err := collect(rows, err, scanTemplateStep)
 	if err != nil {
 		return nil, err
@@ -152,7 +152,7 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`
 			return err
 		}
 		t, err := scanTemplate(q.QueryRow(ctx, `select `+templateColumns+` from runbook_templates
-where id = $1 and organisation_id = $2 and status = 'published' and archived_at is null limit 1`, templateID, a.OrganisationID))
+where id = $1 and organisation_id = $2 and status = 'published' and archived_at is null limit 1 for share`, templateID, a.OrganisationID))
 		if db.IsNoRows(err) {
 			return errRunbookScope("Published runbook is unavailable")
 		}
@@ -160,7 +160,7 @@ where id = $1 and organisation_id = $2 and status = 'published' and archived_at 
 			return err
 		}
 		rows, err := q.Query(ctx, `select `+templateStepColumns+` from runbook_template_steps
-where organisation_id = $1 and template_id = $2 order by position asc`, a.OrganisationID, t.ID)
+where organisation_id = $1 and template_id = $2 order by position asc, id asc`, a.OrganisationID, t.ID)
 		steps, err := collect(rows, err, scanTemplateStep)
 		if err != nil {
 			return err
@@ -238,17 +238,17 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`
 		}
 		var current EngagementRunbookStep
 		var runbookID string
-		var runbookStarted *time.Time
+		var runbookStarted, runbookExistingCompleted *time.Time
 		row := q.QueryRow(ctx, `select s.id, s.organisation_id, s.engagement_runbook_id, s.position, s.title, s.objective,
 s.procedure, s.expected_evidence, s.required, s.status, s.notes, s.finding_id, s.evidence_id, s.task_id,
-s.completed_by, s.completed_at, s.updated_at, r.id, r.started_at
+s.completed_by, s.completed_at, s.updated_at, r.id, r.started_at, r.completed_at
 from engagement_runbook_steps s
 join engagement_runbooks r on r.id = s.engagement_runbook_id and r.organisation_id = s.organisation_id
 where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 limit 1 for update of s, r`, in.StepID, a.OrganisationID, in.EngagementID)
 		err := row.Scan(&current.ID, &current.OrganisationID, &current.EngagementRunbookID, &current.Position, &current.Title,
 			&current.Objective, &current.Procedure, &current.ExpectedEvidence, &current.Required, &current.Status,
 			&current.Notes, &current.FindingID, &current.EvidenceID, &current.TaskID, &current.CompletedBy,
-			&current.CompletedAt, &current.UpdatedAt, &runbookID, &runbookStarted)
+			&current.CompletedAt, &current.UpdatedAt, &runbookID, &runbookStarted, &runbookExistingCompleted)
 		if db.IsNoRows(err) {
 			return errRunbookScope("Runbook step is unavailable")
 		}
@@ -348,7 +348,11 @@ where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 limit 1 for 
 		}
 		var runbookCompleted *time.Time
 		if status == "complete" {
-			runbookCompleted = &now
+			if runbookExistingCompleted != nil {
+				runbookCompleted = runbookExistingCompleted
+			} else {
+				runbookCompleted = &now
+			}
 		}
 		if _, err := q.Exec(ctx, `update engagement_runbooks set status = $1, started_at = $2, completed_at = $3 where id = $4 and organisation_id = $5`,
 			status, startedAt, runbookCompleted, runbookID, a.OrganisationID); err != nil {
@@ -414,7 +418,7 @@ func (s *Service) validateLink(ctx context.Context, q db.Querier, table string, 
 func (s *Service) ListEngagementRunbooks(ctx context.Context, organisationID, engagementID string) ([]EngagementRunbook, error) {
 	q := s.d.DB.Q(ctx)
 	rows, err := q.Query(ctx, `select `+runbookColumns+` from engagement_runbooks
-where organisation_id = $1 and engagement_id = $2 order by created_at desc`, organisationID, engagementID)
+where organisation_id = $1 and engagement_id = $2 order by created_at desc, id desc`, organisationID, engagementID)
 	runbooks, err := collect(rows, err, scanRunbook)
 	if err != nil || len(runbooks) == 0 {
 		return runbooks, err
@@ -424,7 +428,7 @@ where organisation_id = $1 and engagement_id = $2 order by created_at desc`, org
 		ids[i] = r.ID
 	}
 	rows, err = q.Query(ctx, `select `+runbookStepColumns+` from engagement_runbook_steps
-where organisation_id = $1 and engagement_runbook_id = any($2::uuid[]) order by position asc`, organisationID, ids)
+where organisation_id = $1 and engagement_runbook_id = any($2::uuid[]) order by position asc, id asc`, organisationID, ids)
 	steps, err := collect(rows, err, scanRunbookStep)
 	if err != nil {
 		return nil, err
@@ -473,16 +477,16 @@ func (s *Service) GetRunbookLinkOptions(ctx context.Context, organisationID, eng
 	var out LinkOptions
 	var err error
 	rows, qerr := q.Query(ctx, `select id, identifier, title from findings where organisation_id = $1 and engagement_id = $2
-and deleted_at is null order by identifier asc`, organisationID, engagementID)
+and deleted_at is null order by identifier asc, id asc`, organisationID, engagementID)
 	if out.Findings, err = collect(rows, qerr, scanOpt(true)); err != nil {
 		return out, err
 	}
 	rows, qerr = q.Query(ctx, `select id, original_filename from evidence where organisation_id = $1 and engagement_id = $2
-and deleted_at is null and quarantined_at is null and malware_scan_status <> 'infected' order by original_filename asc`, organisationID, engagementID)
+and deleted_at is null and quarantined_at is null and malware_scan_status <> 'infected' order by original_filename asc, id asc`, organisationID, engagementID)
 	if out.Evidence, err = collect(rows, qerr, scanOpt(false)); err != nil {
 		return out, err
 	}
-	rows, qerr = q.Query(ctx, `select id, title from tasks where organisation_id = $1 and engagement_id = $2 order by title asc`,
+	rows, qerr = q.Query(ctx, `select id, title from tasks where organisation_id = $1 and engagement_id = $2 order by title asc, id asc`,
 		organisationID, engagementID)
 	out.Tasks, err = collect(rows, qerr, scanOpt(false))
 	return out, err

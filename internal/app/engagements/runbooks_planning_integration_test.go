@@ -84,6 +84,19 @@ func TestRunbooksIntegration(t *testing.T) {
 		if done.ID != applied.ID || done.Status != "complete" || done.CompletedAt == nil {
 			t.Fatal(done)
 		}
+		origCompletedAt := done.CompletedAt.Time
+		updatedNotes := "Added follow-up review note."
+		ok0(t, in(orgA, func(ctx context.Context) error {
+			_, err := s.UpdateEngagementRunbookStep(ctx, actor, StepUpdate{EngagementID: engagement, StepID: rb.Steps[0].ID, Status: "completed", Notes: &updatedNotes})
+			return err
+		}))
+		ok0(t, in(orgA, func(ctx context.Context) (err error) {
+			runbooks, err = s.ListEngagementRunbooks(ctx, orgA, engagement)
+			return err
+		}))
+		if runbooks[0].CompletedAt == nil || !runbooks[0].CompletedAt.Time.Equal(origCompletedAt) {
+			t.Fatalf("runbook completed_at changed on note edit: got %v, want %v", runbooks[0].CompletedAt, origCompletedAt)
+		}
 		for _, st := range done.Steps {
 			if st.CompletedBy == nil || *st.CompletedBy != actorID {
 				t.Fatal(st)
@@ -214,6 +227,14 @@ where organisation_id = $1 and id <> $2 and name = 'Recurring assessment'`, org,
 		}
 		if r := e.do("POST", "/api/app/engagements/assign-engagement-program", map[string]any{"engagementId": archived, "programId": programID}, ownerCookie, ""); r.Status != 409 {
 			t.Fatalf("archived assign-engagement-program status = %d, want 409 (%s)", r.Status, string(r.Raw))
+		}
+
+		// Cross-client program assignment must be rejected.
+		otherClient := e.client(org, "Other Client")
+		otherProgramID := httpx.NewUUID()
+		e.exec(`insert into programs (id, organisation_id, client_id, name, year) values ($1, $2, $3, 'Other Client Program', 2026)`, otherProgramID, org, otherClient)
+		if r := e.do("POST", "/api/app/engagements/assign-engagement-program", map[string]any{"engagementId": engagement, "programId": otherProgramID}, ownerCookie, ""); r.Status != 422 || r.errMessage() != "Program does not belong to the engagement's client" {
+			t.Fatalf("cross-client assign-engagement-program = %d %s", r.Status, string(r.Raw))
 		}
 
 		// Concurrent first-time SLA policy upserts for the same (org, client, severity) must create one row.

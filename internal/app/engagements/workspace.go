@@ -655,6 +655,9 @@ func (s *Service) CreateWorkspaceNote(ctx context.Context, a Actor, in NoteInput
 	}
 	var out Note
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if in.Visibility == "client" && a.ServiceAccountID != "" {
+			return apperr.PermissionDenied(string(authz.FindingApprove), "service accounts cannot make notes client visible")
+		}
 		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
 			return err
 		}
@@ -856,6 +859,9 @@ func (s *Service) LogWorkspaceTime(ctx context.Context, a Actor, in TimeInput) (
 		return TimeEntry{}, errTransition("Hours must be greater than 0 and at most 24")
 	}
 	fixed := strconv.FormatFloat(hours, 'f', 2, 64)
+	if fixed == "0.00" {
+		return TimeEntry{}, errTransition("Hours must be greater than 0 and at most 24")
+	}
 	billable := true
 	if in.Billable != nil {
 		billable = *in.Billable
@@ -888,7 +894,7 @@ values ($1, $2, $3, $4, $5::numeric, $6, $7, $8) returning `+timeEntryColumns,
 func (s *Service) TransitionEngagement(ctx context.Context, a Actor, engagementID, toStatus string, reason *string) (Engagement, error) {
 	var out Engagement
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
-		e, err := s.requireEngagement(ctx, a, engagementID, true)
+		e, err := s.requireEngagementWithLock(ctx, a, engagementID, true, " for update")
 		if err != nil {
 			return err
 		}

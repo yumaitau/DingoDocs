@@ -265,6 +265,32 @@ func TestWorkspaceIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("stops service principals creating client-visible notes and rejects sub-cent time", func(t *testing.T) {
+		err := f.in(f.orgA, func(ctx context.Context) error {
+			a := actor
+			a.ServiceAccountID = "00000000-0000-4000-8000-000000000001"
+			_, err := s.CreateWorkspaceNote(ctx, a, NoteInput{EngagementID: f.engagement, Title: "Agent note", Body: "Body", Kind: "note", Visibility: "client"})
+			return err
+		})
+		mustErr(t, err, "service accounts cannot make notes client visible")
+		key := f.apiKey(f.orgA, f.actor, []string{"notes:write"}, true)
+		denied := f.do("POST", "/api/v1/engagements/"+f.engagement+"/notes",
+			map[string]any{"title": "Agent note", "body": "Body", "visibility": "client"}, nil, key)
+		if denied.Status != 403 || denied.errCode() != "service_account_forbidden" {
+			t.Fatalf("service client note = %d %s", denied.Status, string(denied.Raw))
+		}
+		allowed := f.do("POST", "/api/v1/engagements/"+f.engagement+"/notes",
+			map[string]any{"title": "Agent team note", "body": "Body", "visibility": "team"}, nil, key)
+		if allowed.Status != 201 || allowed.Body["data"].(map[string]any)["visibility"] != "team" {
+			t.Fatalf("service team note = %d %s", allowed.Status, string(allowed.Raw))
+		}
+		err = f.in(f.orgA, func(ctx context.Context) error {
+			_, err := s.LogWorkspaceTime(ctx, actor, TimeInput{EngagementID: f.engagement, Category: "Testing", Hours: "0.004", StartedAt: time.Now()})
+			return err
+		})
+		mustErr(t, err, "Hours must be greater than 0 and at most 24")
+	})
+
 	t.Run("persists linked work records and audited status transitions", func(t *testing.T) {
 		var asset Asset
 		var note Note

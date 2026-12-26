@@ -496,3 +496,77 @@ func TestMutationsSurviveClientDisconnect(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestPlanningPagesEnforceClientVisibilityAndHideDeletedClients(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner, consultant := e.user("Owner"), e.user("Scoped Consultant")
+	e.member(org, owner, "organisation_owner")
+	e.member(org, consultant, "consultant")
+
+	visibleClient := e.client(org, "Visible Client")
+	hiddenClient := e.client(org, "Hidden Client")
+	deletedClient := e.client(org, "Deleted Client")
+	e.exec(`update clients set deleted_at = now() where id = $1`, deletedClient)
+
+	eng := e.engagement(org, visibleClient, "testing", "")
+	e.engagementMember(org, eng, consultant, "consultant")
+
+	e.exec(`insert into programs (organisation_id, client_id, name, year) values
+($1, $2, 'Visible Program', 2026),
+($1, $3, 'Hidden Program', 2026),
+($1, $4, 'Deleted Client Program', 2026)`, org, visibleClient, hiddenClient, deletedClient)
+
+	e.exec(`insert into opportunities (organisation_id, client_id, name, stage) values
+($1, $2, 'Visible Opp', 'lead'),
+($1, $3, 'Hidden Opp', 'proposal'),
+($1, null, 'Unassigned Opp', 'lead')`, org, visibleClient, hiddenClient)
+
+	e.exec(`insert into sla_policies (organisation_id, client_id, severity, days) values
+($1, null, 'critical', 7),
+($1, $2, 'high', 14),
+($1, $3, 'medium', 30),
+($1, $4, 'low', 60)`, org, visibleClient, hiddenClient, deletedClient)
+
+	consCookies := e.sessionCookie(consultant, org)
+
+	progs := e.do("GET", "/api/app/engagements/programs", nil, consCookies, "")
+	if progs.Status != 200 {
+		t.Fatalf("programs: %d %s", progs.Status, progs.Raw)
+	}
+	if strings.Contains(string(progs.Raw), "Hidden Client") || strings.Contains(string(progs.Raw), "Hidden Program") || strings.Contains(string(progs.Raw), "Deleted Client") {
+		t.Fatalf("programs leaked unauthorized or deleted client data: %s", progs.Raw)
+	}
+	if !strings.Contains(string(progs.Raw), "Visible Program") || !strings.Contains(string(progs.Raw), "Visible Client") {
+		t.Fatalf("programs omitted visible client data: %s", progs.Raw)
+	}
+
+	opps := e.do("GET", "/api/app/engagements/opportunities", nil, consCookies, "")
+	if opps.Status != 200 {
+		t.Fatalf("opportunities: %d %s", opps.Status, opps.Raw)
+	}
+	if strings.Contains(string(opps.Raw), "Hidden Opp") || strings.Contains(string(opps.Raw), "Hidden Client") {
+		t.Fatalf("opportunities leaked unauthorized client data: %s", opps.Raw)
+	}
+	if !strings.Contains(string(opps.Raw), "Visible Opp") || !strings.Contains(string(opps.Raw), "Unassigned Opp") {
+		t.Fatalf("opportunities omitted visible/unassigned data: %s", opps.Raw)
+	}
+
+	slas := e.do("GET", "/api/app/engagements/sla-policies", nil, consCookies, "")
+	if slas.Status != 200 {
+		t.Fatalf("sla-policies: %d %s", slas.Status, slas.Raw)
+	}
+	if strings.Contains(string(slas.Raw), "Hidden Client") || strings.Contains(string(slas.Raw), "Deleted Client") {
+		t.Fatalf("sla-policies leaked unauthorized or deleted client override: %s", slas.Raw)
+	}
+	rows := slas.Body["rows"].([]any)
+	if len(rows) != 2 {
+		t.Fatalf("consultant sla-policies count = %d, want 2 (org default + visible client): %s", len(rows), slas.Raw)
+	}
+
+	// Owner sees active clients' overrides, but still skips soft-deleted clients.
+	ownerSlas := e.do("GET", "/api/app/engagements/sla-policies", nil, e.sessionCookie(owner, org), "")
+	if ownerSlas.Status != 200 || strings.Contains(string(ownerSlas.Raw), "Deleted Client") || len(ownerSlas.Body["rows"].([]any)) != 3 {
+		t.Fatalf("owner sla-policies unexpected: %d %s", ownerSlas.Status, ownerSlas.Raw)
+	}
+}

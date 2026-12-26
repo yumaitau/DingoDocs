@@ -145,7 +145,7 @@ func (h *handlers) listClientsV1(w http.ResponseWriter, r *http.Request) {
 		qr := h.d.DB.Q(ctx)
 		offset := int64(page-1) * int64(pageSize)
 		rows, err := qr.Query(ctx, `select `+clientColumns+` from clients c where `+where+
-			` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
+			` order by `+column+` `+orderSQL(order)+`, c.id `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
 		if data, err = collect(rows, err, scanClient); err != nil {
 			return err
 		}
@@ -194,7 +194,7 @@ func (h *handlers) listEngagementsV1(w http.ResponseWriter, r *http.Request) {
 		qr := h.d.DB.Q(ctx)
 		offset := int64(page-1) * int64(pageSize)
 		rows, err := qr.Query(ctx, `select `+engagementColumns+` from engagements e where `+where+
-			` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
+			` order by `+column+` `+orderSQL(order)+`, e.id `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
 		if data, err = collect(rows, err, scanEngagement); err != nil {
 			return err
 		}
@@ -246,7 +246,7 @@ func (h *handlers) createEngagementV1(w http.ResponseWriter, r *http.Request) {
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
 		var found string
-		err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
+		err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
 			*clientID, actor.OrganisationID).Scan(&found)
 		if db.IsNoRows(err) {
 			clientMissing = true
@@ -339,7 +339,7 @@ func (h *handlers) listAssetsV1(w http.ResponseWriter, r *http.Request) {
 		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("a", assetColumns)+` from assets a
 join engagements e on e.id = a.engagement_id and e.organisation_id = a.organisation_id
 where a.organisation_id = $1 and a.engagement_id = $2 and a.deleted_at is null and e.deleted_at is null
-order by a.name asc limit 500`, actor.OrganisationID, id)
+order by a.name asc, a.id asc limit 500`, actor.OrganisationID, id)
 		data, err = collect(rows, err, scanAsset)
 		return err
 	})
@@ -428,7 +428,7 @@ func (h *handlers) listNotesV1(w http.ResponseWriter, r *http.Request) {
 			authz.VisibleToAuthor("n.visibility", "n.author_id", viewer, &args), "n.deleted_at is null", "e.deleted_at is null")
 		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("n", noteColumns)+` from notes n
 join engagements e on e.id = n.engagement_id and e.organisation_id = n.organisation_id
-where `+where+` order by n.created_at desc limit 100`, args.Values()...)
+where `+where+` order by n.created_at desc, n.id desc limit 100`, args.Values()...)
 		data, err = collect(rows, err, scanNote)
 		return err
 	})
@@ -473,9 +473,13 @@ func (h *handlers) createNoteV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
+	if visibility == "client" && actor.ServiceAccountID != "" {
+		h.v1Error(w, r, apperr.APIAuth("Service account API keys cannot make notes client visible; a human reviewer must release them", 403, "service_account_forbidden"))
+		return
+	}
 	var note Note
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		note, err = h.s.CreateWorkspaceNote(ctx, Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID}, NoteInput{
+		note, err = h.s.CreateWorkspaceNote(ctx, Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID, ServiceAccountID: actor.ServiceAccountID}, NoteInput{
 			EngagementID: id, Title: *title, Body: *body, Kind: kind, Visibility: visibility, AssetIDs: assetIDs,
 		})
 		return err
@@ -581,7 +585,7 @@ where sv.organisation_id = $1 and sv.engagement_id = $2 and e.deleted_at is null
 		}
 		out.Version = &version
 		rows, err := q.Query(ctx, `select `+scopeItemColumns+` from scope_items where organisation_id = $1
-and engagement_id = $2 and scope_version_id = $3 order by name asc`, actor.OrganisationID, id, version.ID)
+and engagement_id = $2 and scope_version_id = $3 order by name asc, id asc`, actor.OrganisationID, id, version.ID)
 		out.Items, err = collect(rows, err, scanScopeItem)
 		return err
 	})
@@ -672,7 +676,7 @@ func (h *handlers) listTimelineV1(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("te", timelineColumns)+` from timeline_events te
 join engagements e on e.id = te.engagement_id and e.organisation_id = te.organisation_id
-where te.organisation_id = $1 and te.engagement_id = $2 and e.deleted_at is null order by te.occurred_at desc limit 100`, actor.OrganisationID, id)
+where te.organisation_id = $1 and te.engagement_id = $2 and e.deleted_at is null order by te.occurred_at desc, te.id desc limit 100`, actor.OrganisationID, id)
 		data, err = collect(rows, err, scanTimeline)
 		return err
 	})
@@ -788,7 +792,7 @@ func (h *handlers) listTasksV1(w http.ResponseWriter, r *http.Request) {
 		offset := int64(page-1) * int64(pageSize)
 		rows, err := qr.Query(ctx, `select `+prefixColumns("t", taskColumns)+` from tasks t
 left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
-where `+where+` order by `+column+` `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
+where `+where+` order by `+column+` `+orderSQL(order)+`, t.id `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
 		if data, err = collect(rows, err, scanTask); err != nil {
 			return err
 		}

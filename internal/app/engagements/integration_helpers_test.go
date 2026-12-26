@@ -159,7 +159,7 @@ func (e *env) apiKey(org, owner string, scopes []string, service bool) string {
 	if service {
 		token = "dd_svc_" + strings.ReplaceAll(httpx.NewUUID()+httpx.NewUUID(), "-", "")
 		sa := httpx.NewUUID()
-		e.exec(`insert into service_accounts (id, organisation_id, name, created_by) values ($1, $2, 'svc', $3)`, sa, org, owner)
+		e.exec(`insert into service_accounts (id, organisation_id, name, created_by) values ($1, $2, $3, $4)`, sa, org, "svc-"+sa[:8], owner)
 		e.exec(`insert into api_keys (organisation_id, name, key_prefix, key_hash, scopes, created_by, kind, service_account_id, expires_at)
 values ($1, 'test', $2, $3, $4, $5, 'service', $6, now() + interval '1 day')`, org, token[:12], authz.TokenHash(token), scopes, owner, sa)
 		return token

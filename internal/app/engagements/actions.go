@@ -303,7 +303,7 @@ func (h *handlers) createEngagement(w http.ResponseWriter, r *http.Request) {
 		}
 		// readClientReportDefaults: throws "Client was not found" when deleted.
 		var retentionRaw *string
-		err = q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, *clientID, actor.OrganisationID).Scan(&retentionRaw)
+		err = q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, *clientID, actor.OrganisationID).Scan(&retentionRaw)
 		if db.IsNoRows(err) {
 			return errPlain("Client was not found")
 		}
@@ -1222,10 +1222,10 @@ func (h *handlers) assignEngagementProgram(w http.ResponseWriter, r *http.Reques
 	}
 	err = h.tenant(r, actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
-		var engStatus string
+		var engClientID, engStatus string
 		var archivedAt *time.Time
-		if err := q.QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt); db.IsNoRows(err) {
+		if err := q.QueryRow(ctx, `select client_id, status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, *engagementID, actor.OrganisationID).Scan(&engClientID, &engStatus, &archivedAt); db.IsNoRows(err) {
 			return errPlain("Engagement not found")
 		} else if err != nil {
 			return err
@@ -1234,14 +1234,17 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update
 			return apperr.EngagementReadOnly()
 		}
 		if *programID != "" {
-			var found string
-			err := q.QueryRow(ctx, `select id from programs where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
-				*programID, actor.OrganisationID).Scan(&found)
+			var programClientID string
+			err := q.QueryRow(ctx, `select client_id from programs where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+				*programID, actor.OrganisationID).Scan(&programClientID)
 			if db.IsNoRows(err) {
 				return errPlain("Program not found")
 			}
 			if err != nil {
 				return err
+			}
+			if programClientID != engClientID {
+				return errPlain("Program does not belong to the engagement's client")
 			}
 		}
 		_, err := q.Exec(ctx, `update engagements set program_id = $1, updated_at = $2
