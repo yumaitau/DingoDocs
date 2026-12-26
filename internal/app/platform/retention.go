@@ -280,7 +280,8 @@ where organisation_id = $1 and deleted_at is null and retain_until <= $2
 	}
 	out.Findings = int(tag.RowsAffected())
 	tag, err = q.Exec(ctx, `update reports set status = 'archived', updated_at = $2
-where organisation_id = $1 and retain_until <= $2 and status <> 'archived'`, organisationID, asOf)
+where organisation_id = $1 and retain_until <= $2 and status <> 'archived'
+  and not `+engagementHasHold("reports.engagement_id"), organisationID, asOf)
 	if err != nil {
 		return out, err
 	}

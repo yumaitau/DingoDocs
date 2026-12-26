@@ -128,6 +128,38 @@ func TestGenerateID(t *testing.T) {
 	}
 }
 
+func TestParseCookieHeaderAndUserInactive(t *testing.T) {
+	parsed := ParseCookieHeader(`a="quoted"; b="unclosed; a=second; c=foo%20bar`)
+	if parsed["a"] != "quoted" {
+		t.Fatalf("first quoted value = %q, want quoted", parsed["a"])
+	}
+	if parsed["b"] != `"unclosed` {
+		t.Fatalf("unclosed quote = %q, want %q", parsed["b"], `"unclosed`)
+	}
+	if parsed["c"] != "foo bar" {
+		t.Fatalf("decoded = %q, want foo bar", parsed["c"])
+	}
+
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	past := now.Add(-time.Minute)
+	future := now.Add(time.Minute)
+	if UserInactive(User{}, now) {
+		t.Fatal("active user marked inactive")
+	}
+	if !UserInactive(User{DisabledAt: &past}, now) {
+		t.Fatal("disabled user must be inactive")
+	}
+	if !UserInactive(User{Banned: true}, now) {
+		t.Fatal("permanently banned user must be inactive")
+	}
+	if !UserInactive(User{Banned: true, BanExpires: &future}, now) {
+		t.Fatal("future-banned user must be inactive")
+	}
+	if UserInactive(User{Banned: true, BanExpires: &past}, now) {
+		t.Fatal("expired ban should allow user")
+	}
+}
+
 // Integration: a cookie minted by the real better-auth JS resolves to the
 // session row through Store.Get. Needs TEST_DATABASE_URL (migrated, _e2e).
 func TestStoreGetWithBetterAuthCookie(t *testing.T) {

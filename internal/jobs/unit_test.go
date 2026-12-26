@@ -168,3 +168,44 @@ func TestQueueAndDeliveryHelpers(t *testing.T) {
 		t.Fatalf("unexpected internal token: %q", tok)
 	}
 }
+
+func TestOptionsFromEnvAndAuthSecret(t *testing.T) {
+	opts := OptionsFromEnv(func(k string) string {
+		return map[string]string{
+			"JOB_DELIVERY_CONCURRENCY": "12abc",
+			"JOB_NODE_CONCURRENCY":     "0",
+			"JOB_POLL_MS":              " 500 ",
+			"CRON_TIMEZONE":            "Not/A_Zone",
+		}[k]
+	})
+	if opts.DeliveryConcurrency != 16 {
+		t.Fatalf("DeliveryConcurrency = %d, want fallback 16 for trailing garbage", opts.DeliveryConcurrency)
+	}
+	if opts.WorkConcurrency != 2 {
+		t.Fatalf("WorkConcurrency = %d, want fallback 2 for non-positive", opts.WorkConcurrency)
+	}
+	if opts.Poll != 500*time.Millisecond {
+		t.Fatalf("Poll = %v, want 500ms", opts.Poll)
+	}
+	if opts.Location != time.UTC {
+		t.Fatalf("Location = %v, want UTC fallback", opts.Location)
+	}
+
+	t.Setenv("NODE_ENV", "development")
+	t.Setenv("BETTER_AUTH_SECRET", "")
+	if secret, err := AuthSecret(); err != nil || secret != developmentAuthSecret {
+		t.Fatalf("dev secret = %q, err = %v", secret, err)
+	}
+	t.Setenv("NODE_ENV", "production")
+	if _, err := AuthSecret(); err == nil {
+		t.Fatal("production must reject empty BETTER_AUTH_SECRET")
+	}
+	t.Setenv("BETTER_AUTH_SECRET", developmentAuthSecret)
+	if _, err := AuthSecret(); err == nil {
+		t.Fatal("production must reject placeholder BETTER_AUTH_SECRET")
+	}
+	t.Setenv("BETTER_AUTH_SECRET", "a-real-random-production-secret-value")
+	if secret, err := AuthSecret(); err != nil || secret != "a-real-random-production-secret-value" {
+		t.Fatalf("prod secret = %q, err = %v", secret, err)
+	}
+}

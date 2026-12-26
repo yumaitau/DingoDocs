@@ -123,7 +123,7 @@ func ParseCookieHeader(header string) map[string]string {
 		key := strings.TrimSpace(header[index:eq])
 		if _, seen := out[key]; !seen {
 			val := strings.TrimSpace(header[eq+1 : end])
-			if len(val) >= 2 && val[0] == '"' {
+			if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
 				val = val[1 : len(val)-1]
 			}
 			out[key] = tryDecode(val)

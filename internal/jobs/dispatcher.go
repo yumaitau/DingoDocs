@@ -58,11 +58,16 @@ func (d *Dispatcher) Run(ctx context.Context) {
 }
 
 func (d *Dispatcher) runLane(ctx context.Context, lane Lane) {
-	slots := make(chan struct{}, lane.Concurrency)
+	concurrency := max(1, lane.Concurrency)
+	poll := d.Poll
+	if poll <= 0 {
+		poll = 2 * time.Second
+	}
+	slots := make(chan struct{}, concurrency)
 	var running sync.WaitGroup
 	defer running.Wait()
 	for {
-		free := lane.Concurrency - len(slots)
+		free := concurrency - len(slots)
 		claimed, err := Claim(ctx, d.Pool, lane.Filter, free)
 		if err != nil && ctx.Err() == nil {
 			Log("error", "job.claim_failed", map[string]any{"lane": lane.Name, "errorMessage": err.Error()})
@@ -77,7 +82,7 @@ func (d *Dispatcher) runLane(ctx context.Context, lane Lane) {
 		}
 		// Claim again immediately when the lane is saturated with work;
 		// otherwise wait for the poll interval or a finished job.
-		wait := d.Poll
+		wait := poll
 		if len(claimed) > 0 && len(claimed) == free {
 			wait = 50 * time.Millisecond
 		}
@@ -105,8 +110,13 @@ func (d *Dispatcher) process(lane Lane, job Job) {
 		return lane.Handle(ctx, job)
 	}()
 	duration := time.Since(started).Milliseconds()
+	// Use a fresh context for recording completion/failure so a job that hit
+	// its lease deadline still transitions cleanly instead of failing the DB
+	// write with context.DeadlineExceeded.
+	writeCtx, writeCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer writeCancel()
 	if err == nil {
-		applied, completeErr := Complete(ctx, d.Pool, job)
+		applied, completeErr := Complete(writeCtx, d.Pool, job)
 		level := "info"
 		if !applied {
 			level = "warn"
@@ -120,7 +130,7 @@ func (d *Dispatcher) process(lane Lane, job Job) {
 		})
 		return
 	}
-	terminal, applied, failErr := Fail(ctx, d.Pool, job, err.Error())
+	terminal, applied, failErr := Fail(writeCtx, d.Pool, job, err.Error())
 	level := "warn"
 	if terminal || failErr != nil {
 		level = "error"

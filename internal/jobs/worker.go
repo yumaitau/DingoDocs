@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -157,8 +158,8 @@ func (rt *Runtime) Done() <-chan struct{} { return rt.done }
 
 // EnvInt reads a positive integer setting with a default.
 func envInt(getenv func(string) string, name string, fallback int) int {
-	var n int
-	if _, err := fmt.Sscanf(getenv(name), "%d", &n); err != nil || n <= 0 {
+	n, err := strconv.Atoi(strings.TrimSpace(getenv(name)))
+	if err != nil || n <= 0 {
 		return fallback
 	}
 	return n

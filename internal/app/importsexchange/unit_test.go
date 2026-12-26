@@ -1,8 +1,10 @@
 package importsexchange
 
 import (
+	"errors"
 	"testing"
 
+	"dingodocs/internal/app/importsexchange/scanner"
 	"dingodocs/internal/authz"
 )
 
@@ -61,5 +63,14 @@ func TestSafeUploadFilenameAndMediaType(t *testing.T) {
 func TestUserFacingError(t *testing.T) {
 	if got := userFacingError(errExchangeScope(), "fallback"); got != "The requested exchange resource was not found" {
 		t.Fatal(got)
+	}
+	if got := userFacingError(&scanner.Error{Message: "Import source is empty"}, "fallback"); got != "Import source is empty" {
+		t.Fatal(got)
+	}
+	if got := userFacingError(&errBundleDatabase{sqlState: "22P02", detail: "invalid input syntax"}, "fallback"); got != "fallback" {
+		t.Fatalf("database error leaked: %q", got)
+	}
+	if got := userFacingError(errors.New("open /var/lib/secret: permission denied"), "fallback"); got != "fallback" {
+		t.Fatalf("unexpected internal error leaked: %q", got)
 	}
 }

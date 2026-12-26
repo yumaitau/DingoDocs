@@ -294,9 +294,10 @@ values ($1,$2,$3,$4,'expired.txt','test',$5,'text/plain',7,$6,now() - interval '
 		}
 	})
 
-	t.Run("keeps findings and engagements whose evidence is under legal hold", func(t *testing.T) {
+	t.Run("keeps findings, reports, and engagements whose evidence is under legal hold", func(t *testing.T) {
 		heldEng, freeEng := httpx.NewUUID(), httpx.NewUUID()
 		linked, same, free, held := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+		heldRep, freeRep := httpx.NewUUID(), httpx.NewUUID()
 		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, retain_until) values
 ($1,$2,$3,'Held engagement',$4,'Web',now() - interval '1 minute'),($5,$2,$3,'Expired engagement',$6,'Web',now() - interval '1 minute')`,
 			heldEng, org, client, "HOLD-"+heldEng[:8], freeEng, "FREE-"+freeEng[:8])
@@ -304,6 +305,9 @@ values ($1,$2,$3,$4,'expired.txt','test',$5,'text/plain',7,$6,now() - interval '
 ($1,$2,$3,'HOLD-LINKED','Linked to held evidence','low',now() - interval '1 minute'),
 ($4,$2,$5,'HOLD-ENG','In an engagement with held evidence','low',now() - interval '1 minute'),
 ($6,$2,$7,'FREE-1','No hold','low',now() - interval '1 minute')`, linked, org, engagement, same, heldEng, free, freeEng)
+		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, retain_until) values
+($1,$2,$3,$4,'Held report',now() - interval '1 minute'),
+($5,$2,$3,$6,'Expired report',now() - interval '1 minute')`, heldRep, org, client, heldEng, freeRep, freeEng)
 		f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by)
 values ($1,$2,$3,$4,'held.txt','test',$5,'text/plain',4,$6,$7)`, held, org, client, heldEng, "retention/"+held, strings.Repeat("b", 64), actorID)
 		f.exec(`insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1,$2,$3)`, org, held, linked)
@@ -322,7 +326,8 @@ values ($1,$2,$3,$4,'held.txt','test',$5,'text/plain',4,$6,$7)`, held, org, clie
 		state := func() map[string]bool {
 			out := map[string]bool{}
 			rows, err := f.pool.Query(ctx, `select id::text, deleted_at is not null from findings where id = any($1::uuid[])
-union all select id::text, deleted_at is not null from engagements where id = any($2::uuid[])`, []string{linked, same, free}, []string{heldEng, freeEng})
+union all select id::text, deleted_at is not null from engagements where id = any($2::uuid[])
+union all select id::text, status = 'archived' from reports where id = any($3::uuid[])`, []string{linked, same, free}, []string{heldEng, freeEng}, []string{heldRep, freeRep})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -337,7 +342,7 @@ union all select id::text, deleted_at is not null from engagements where id = an
 		}
 		apply()
 		got := state()
-		want := map[string]bool{linked: false, same: false, free: true, heldEng: false, freeEng: true}
+		want := map[string]bool{linked: false, same: false, free: true, heldEng: false, freeEng: true, heldRep: false, freeRep: true}
 		for k, v := range want {
 			if got[k] != v {
 				t.Fatalf("%s: %v (all %v)", k, got[k], got)
@@ -349,7 +354,7 @@ union all select id::text, deleted_at is not null from engagements where id = an
 		apply()
 		for k, v := range state() {
 			if !v {
-				t.Fatalf("%s should be deleted after release", k)
+				t.Fatalf("%s should be deleted or archived after release", k)
 			}
 		}
 	})

@@ -220,6 +220,7 @@ func (h *handlers) postEngagementImports(w http.ResponseWriter, r *http.Request)
 			httpx.WriteError(w, r, err)
 			return
 		}
+		httpx.NoStore(w)
 		httpx.WriteJSON(w, http.StatusCreated, struct {
 			Data struct {
 				Run         Run    `json:"run"`
@@ -251,6 +252,7 @@ func (h *handlers) postEngagementImports(w http.ResponseWriter, r *http.Request)
 		Publication string                `json:"publication"`
 		Summary     scanner.IngestSummary `json:"summary"`
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusCreated, struct {
 		Data      ingestData `json:"data"`
 		RequestID any        `json:"requestId"`
@@ -285,6 +287,7 @@ func (h *handlers) getImport(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		Data      previewBody `json:"data"`
 		RequestID any         `json:"requestId"`
@@ -581,11 +584,8 @@ func userFacingError(err error, fallback string) string {
 		return fallback
 	}
 	var pe *scanner.Error
-	if errors.As(err, &pe) {
+	if errors.As(err, &pe) && pe.Message != "" {
 		return pe.Message
-	}
-	if msg := err.Error(); msg != "" {
-		return msg
 	}
 	return fallback
 }

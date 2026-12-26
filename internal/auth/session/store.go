@@ -146,6 +146,20 @@ func (s *Store) Get(ctx context.Context, w http.ResponseWriter, r *http.Request,
 		}
 		return nil, nil
 	}
+	// DingoDocs: absoluteExpiresAt caps total session life (deleted when past),
+	// and inactive users must never have their session or cookie refreshed.
+	if !result.Session.AbsoluteExpiresAt.After(now) {
+		if w != nil {
+			s.DeleteCookies(w)
+		}
+		if _, err := s.DB.System().Exec(ctx, `delete from sessions where id = $1`, result.Session.ID); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	if UserInactive(result.User, now) {
+		return nil, nil
+	}
 	dontRemember := false
 	if raw := cookies[s.Names.DontRemember]; raw != "" {
 		_, dontRemember = VerifySignedValue(raw, s.Secret)
@@ -168,16 +182,6 @@ func (s *Store) Get(ctx context.Context, w http.ResponseWriter, r *http.Request,
 			maxAge := int(ExpiresIn / time.Second)
 			SetSessionCookie(w, s.Names, s.Production, s.Secret, token, &maxAge)
 		}
-	}
-	// DingoDocs: absoluteExpiresAt caps total session life (deleted when past).
-	if !result.Session.AbsoluteExpiresAt.After(now) {
-		if _, err := s.DB.System().Exec(ctx, `delete from sessions where id = $1`, result.Session.ID); err != nil {
-			return nil, err
-		}
-		return nil, nil
-	}
-	if UserInactive(result.User, now) {
-		return nil, nil
 	}
 	return result, nil
 }
