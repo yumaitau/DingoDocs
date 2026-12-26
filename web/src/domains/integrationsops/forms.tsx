@@ -2,7 +2,7 @@
 // placeholders, labels and roles are unchanged (tests/e2e/auth.spec.ts and
 // tests/testerarmy/integrations-evidence.e2e.ts select by them).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { action, ApiError, formObject } from "@/lib/api";
@@ -52,6 +52,7 @@ export function Result({ state }: { state: SecretActionState }) {
 export function useSecretAction(path: string, fallback: string) {
   const queryClient = useQueryClient();
   const [state, setState] = useState<SecretActionState>({});
+  const inFlight = useRef(false);
   const mutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       action<SecretActionState>(`${base}/${path}`, body),
@@ -73,9 +74,14 @@ export function useSecretAction(path: string, fallback: string) {
             : fallback,
       });
     },
+    onSettled: () => {
+      inFlight.current = false;
+    },
   });
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlight.current || mutation.isPending) return;
+    inFlight.current = true;
     mutation.mutate(formObject(event.currentTarget));
   }
   return { state, pending: mutation.isPending, onSubmit };

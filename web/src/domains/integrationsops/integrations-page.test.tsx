@@ -212,6 +212,40 @@ describe("integrations page", () => {
       "Cannot revoke another member's API key",
     );
   });
+
+  it("ignores duplicate synchronous submissions while a credential request is in flight", async () => {
+    let resolveCreate!: (res: Response) => void;
+    let createCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/create-api-key")) {
+          createCalls += 1;
+          return new Promise<Response>((resolve) => {
+            resolveCreate = resolve;
+          });
+        }
+        return Promise.resolve(Response.json(page));
+      }),
+    );
+    renderPage();
+    const input = await screen.findByPlaceholderText("Credential name");
+    fireEvent.change(input, { target: { value: "Single key" } });
+    const form = input.closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(createCalls).toBe(1));
+    resolveCreate(
+      Response.json({
+        ok: true,
+        data: { secret: "dd_pat_once", message: "Created" },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("dd_pat_once")).toBeInTheDocument(),
+    );
+    expect(createCalls).toBe(1);
+  });
 });
 
 describe("api key date bounds", () => {

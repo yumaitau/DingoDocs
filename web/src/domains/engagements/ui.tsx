@@ -3,7 +3,7 @@
 // integrator may promote it to web/src/components.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, CircleAlert } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { NotFound } from "@/app/router";
 import { action, api, ApiError, formObject } from "@/lib/api";
@@ -90,13 +90,15 @@ export function ActionForm({
   const client = useQueryClient();
   const navigate = useNavigate();
   const [error, setError] = useState("");
+  const inFlight = useRef(false);
   const mutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => action(path, body as never),
   });
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (mutation.isPending) return;
+    if (inFlight.current || mutation.isPending) return;
     const form = event.currentTarget;
+    inFlight.current = true;
     setError("");
     try {
       const result = await mutation.mutateAsync(formObject(form));
@@ -111,6 +113,8 @@ export function ActionForm({
           ? err.message
           : "The action could not be completed",
       );
+    } finally {
+      inFlight.current = false;
     }
   }
   return (

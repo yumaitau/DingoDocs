@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { action, ApiError, formObject } from "@/lib/api";
 
 /**
@@ -12,6 +12,7 @@ export function usePortalAction(invalidate: readonly unknown[][]) {
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
 
   function run(
     send: (form: HTMLFormElement) => Promise<{ data?: unknown }>,
@@ -19,7 +20,9 @@ export function usePortalAction(invalidate: readonly unknown[][]) {
   ) {
     return async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
+      if (inFlight.current) return;
       const form = event.currentTarget;
+      inFlight.current = true;
       setPending(true);
       setError(null);
       try {
@@ -36,6 +39,7 @@ export function usePortalAction(invalidate: readonly unknown[][]) {
             : "The action could not be completed",
         );
       } finally {
+        inFlight.current = false;
         setPending(false);
       }
     };

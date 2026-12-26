@@ -3,7 +3,7 @@
 // the server action becomes an `onSave` callback that posts to
 // /api/app/reports/... and returns the redirect the action produced.
 import { Editor, Element, Frame, useEditor, useNode } from "@craftjs/core";
-import { memo, useState, useTransition, type ReactNode } from "react";
+import { memo, useRef, useState, useTransition, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -76,6 +76,7 @@ export function ReportLayoutEditor({
   const [generation, setGeneration] = useState(0);
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
+  const inFlight = useRef(false);
   const issues = definition.exam
     ? osaiReadiness(definition.sections, definition.exam.osid)
     : [];
@@ -92,6 +93,8 @@ export function ReportLayoutEditor({
     <form
       onSubmit={(event) => {
         event.preventDefault();
+        if (inFlight.current) return;
+        inFlight.current = true;
         const data = formObject(event.currentTarget) as Record<string, unknown>;
         data.definition = JSON.stringify(definition);
         startTransition(async () => {
@@ -118,6 +121,8 @@ export function ReportLayoutEditor({
                 ? raw
                 : "Could not save. Check the highlighted settings and try again; your edits remain in the editor.",
             );
+          } finally {
+            inFlight.current = false;
           }
         });
       }}
@@ -602,6 +607,7 @@ function BlockInspector() {
     const reader = new FileReader();
     reader.onerror = () => setError("Could not read this image.");
     reader.onload = () => {
+      if (!targetId || !query.getNodes()[targetId]) return;
       const imageDataUri = String(reader.result);
       if (
         imageDataUri.length > MAX_IMAGE_LENGTH ||
@@ -610,7 +616,7 @@ function BlockInspector() {
         setError("Invalid PNG or JPEG image.");
       else
         actions.setProp(
-          targetId!,
+          targetId,
           (props: { section: ReportSectionDefinition }) => {
             props.section = {
               ...props.section,

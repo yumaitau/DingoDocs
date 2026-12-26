@@ -11,7 +11,7 @@
 // TODO(auth-core): replace with auth-core's exported SecurityControls once
 // it exists (the account security page needs the same component).
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { sessionQueryKey, useSession } from "@/lib/session";
@@ -179,6 +179,7 @@ export function SecurityControls({
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [enrolment, setEnrolment] = useState<Enrolment | null>(null);
   const [verificationCode, setVerificationCode] = useState("");
@@ -192,6 +193,8 @@ export function SecurityControls({
   const refresh = () => client.invalidateQueries({ queryKey: sessionQueryKey });
 
   async function addPasskey() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     report("");
     try {
@@ -218,14 +221,17 @@ export function SecurityControls({
     } catch {
       report("Passkey registration was cancelled or failed.", true);
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
 
   async function enableMfa(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlight.current) return;
     const form = event.currentTarget;
     const formData = new FormData(form);
+    inFlight.current = true;
     setPending(true);
     report("");
     try {
@@ -260,12 +266,15 @@ export function SecurityControls({
         true,
       );
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
 
   async function verifyEnrolment(event: FormEvent) {
     event.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     report("");
     try {
@@ -289,14 +298,17 @@ export function SecurityControls({
         true,
       );
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
 
   async function rotateRecoveryCodes(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlight.current) return;
     const form = event.currentTarget;
     const formData = new FormData(form);
+    inFlight.current = true;
     setPending(true);
     report("");
     try {
@@ -320,12 +332,14 @@ export function SecurityControls({
         true,
       );
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
 
   async function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlight.current) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const newPassword = String(data.get("newPassword"));
@@ -333,6 +347,7 @@ export function SecurityControls({
       report("The new passwords do not match.", true);
       return;
     }
+    inFlight.current = true;
     setPending(true);
     report("");
     try {
@@ -361,6 +376,7 @@ export function SecurityControls({
         true,
       );
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }

@@ -8,7 +8,7 @@ import {
   GitBranch,
   Plus,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -57,9 +57,12 @@ function useFormAction(invalidate: readonly unknown[][]) {
   const client = useQueryClient();
   const [error, setError] = useState<unknown>(null);
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
   async function run(event: FormEvent<HTMLFormElement>, path: string) {
     event.preventDefault();
+    if (inFlight.current) return;
     const form = event.currentTarget;
+    inFlight.current = true;
     setError(null);
     setPending(true);
     try {
@@ -73,6 +76,7 @@ function useFormAction(invalidate: readonly unknown[][]) {
     } catch (caught) {
       setError(caught ?? new Error("The action could not be completed"));
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }

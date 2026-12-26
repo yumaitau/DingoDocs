@@ -18,7 +18,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { StatusPill } from "@/components/ui/status-pill";
 import { action } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -48,6 +48,7 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
+  const inFlight = useRef(false);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, {
@@ -71,6 +72,7 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
 
   function onDragEnd(event: DragEndEvent) {
     setActiveId(null);
+    if (inFlight.current) return;
     const taskId = String(event.active.id);
     const overId = event.over ? String(event.over.id) : null;
     if (!overId) return;
@@ -80,6 +82,7 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
     if (!nextStatus || !isBoardStatus(nextStatus)) return;
     const current = tasks.find((task) => task.id === taskId);
     if (!current || current.status === nextStatus) return;
+    inFlight.current = true;
     startTransition(async () => {
       try {
         await updateTaskStatus(taskId, nextStatus);
@@ -88,6 +91,8 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
         setError(
           "Could not update task status. You may lack permission for this task.",
         );
+      } finally {
+        inFlight.current = false;
       }
     });
   }
@@ -240,6 +245,7 @@ export function TaskStatusSelect({
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
+  const inFlight = useRef(false);
   const value = pendingStatus ?? status;
   return (
     <div className="min-w-0">
@@ -250,7 +256,9 @@ export function TaskStatusSelect({
           value={value}
           disabled={pending}
           onChange={(event) => {
+            if (inFlight.current) return;
             const nextStatus = event.target.value;
+            inFlight.current = true;
             setPendingStatus(nextStatus);
             setError("");
             startTransition(async () => {
@@ -260,6 +268,7 @@ export function TaskStatusSelect({
               } catch {
                 setError("Could not update status.");
               } finally {
+                inFlight.current = false;
                 setPendingStatus(null);
               }
             });
