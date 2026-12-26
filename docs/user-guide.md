@@ -12,11 +12,11 @@ The command palette searches clients, engagements, findings, templates, assets, 
 
 ## Report templates and draft writing
 
-Open **Templates → Open template builder**. Choose a blank, professional penetration-test, or OSAI exam layout. Drag blocks onto the page and use their handles to reorder them. **Move up/down**, duplicate, delete, undo and redo provide alternatives to dragging. Select a block to edit its title, text, exact commands, screenshot and caption. PNG/JPEG screenshots must be under 2 MB each; the complete layout is limited to 12 MB and 250 blocks. Screenshots are embedded, so saved templates and exported reports remain self-contained.
+Open **Templates → Open template builder**. Choose a blank, professional penetration-test, OSAI exam, CVE security advisory, or PoC exploit write-up layout. Drag blocks onto the page and use their handles to reorder them. **Move up/down**, duplicate, delete, undo and redo provide alternatives to dragging. Select a block to edit its title, text, exact commands, screenshot and caption. PNG/JPEG screenshots must be under 2 MB each; layouts support up to 400 blocks, with a 16 MiB save request limit in the web editor (and up to 40 MB layout JSON via the API). Screenshots are embedded, so saved templates and exported reports remain self-contained.
 
 Saving an existing template creates a new template version. **Use as starting point** creates an independent template. Create a report from an engagement and template, then choose **Write report** to enter assessment-specific material. Saving a draft does not change its source template. Review/published versions cannot be edited; request changes or create a revision. Conflicting saves from another window are rejected. Saving invalidates previous exports, so queue generation again before downloading.
 
-The Craft.js canvas edits ordered report blocks. HTML preview, PDF, Word and Markdown render those blocks using the existing report engine. It is not an arbitrary HTML importer or a pixel-identical PDF page designer. Advanced print CSS affects HTML only.
+The Craft.js canvas edits ordered report blocks. HTML preview, PDF, Word (DOCX), Markdown, Excel (XLSX), PowerPoint (PPTX) and JSON exports render from the report engine. It is not an arbitrary HTML importer or a pixel-identical PDF page designer. Advanced print CSS affects HTML only.
 
 ## OSAI exam reports
 

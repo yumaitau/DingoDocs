@@ -33,8 +33,8 @@ This guide provides complete, production-ready deployment procedures for hosting
 
 DingoDocs is designed from the ground up for sovereign and disconnected security assessment labs:
 
-- **Zero external SaaS dependencies:** No Redis, no external telemetry (`NEXT_TELEMETRY_DISABLED=1`), no license phone-home, and optional fully local AI via Ollama.
-- **Hardened container contract:** Every deployment runs non-root (`UID 1001`, or arbitrary namespace UID on OpenShift `restricted-v2`), drops all Linux capabilities (`ALL`), mounts a read-only root filesystem with `tmpfs` for `/tmp` and `/app/.next/cache`, and enforces PostgreSQL Row-Level Security (`dingodocs_tenant`).
+- **Zero external SaaS dependencies:** No Redis, no external telemetry, no licence phone-home, and optional fully local AI via Ollama.
+- **Hardened container contract:** Every deployment runs non-root (`UID 1001`, or arbitrary namespace UID on OpenShift `restricted-v2`), drops all Linux capabilities (`ALL`), mounts a read-only root filesystem with writable mounts only for `/tmp` and `/app/storage/data`, and enforces PostgreSQL Row-Level Security (`dingodocs_tenant`).
 
 | Capability                   | RHEL 9/10 Rootless Podman                     | VMware Tanzu (TKG / vSphere)                                  | Red Hat OpenShift (OCP)            | Single-Host Docker Compose           |
 | ---------------------------- | --------------------------------------------- | ------------------------------------------------------------- | ---------------------------------- | ------------------------------------ |
@@ -347,11 +347,11 @@ All three optional productivity and security sidecars run 100% inside your priva
 
 ## 9. Corporate SSO (Keycloak, Red Hat SSO, ADFS, Entra ID, SAML 2.0)
 
-| Provider                                 | Environment variables / UI                                                                                                                                                                      | Callback URL (Better Auth 1.7)                           |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| **Keycloak / Red Hat SSO / ADFS (OIDC)** | `OIDC_PROVIDER_ID=corp-sso`, `OIDC_PROVIDER_LABEL="Corporate SSO"`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_DISCOVERY_URL=https://sso.corp.internal/.../.well-known/openid-configuration` | `https://<FQDN>/api/auth/callback/corp-sso`              |
-| **Hybrid Microsoft Entra ID (OIDC)**     | `ENTRA_TENANT_ID=<guid>`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`                                                                                                                              | `https://<FQDN>/api/auth/callback/microsoft-entra-id`    |
-| **Per-Organisation SAML 2.0**            | Configured per org in **Settings → Security & SSO** (zero container restarts)                                                                                                                   | ACS: `https://<FQDN>/api/auth/saml2/callback/<org-slug>` |
+| Provider                                 | Environment variables / UI                                                                                                                                                                      | Callback URL (Better Auth 1.7)                         |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| **Keycloak / Red Hat SSO / ADFS (OIDC)** | `OIDC_PROVIDER_ID=corp-sso`, `OIDC_PROVIDER_LABEL="Corporate SSO"`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_DISCOVERY_URL=https://sso.corp.internal/.../.well-known/openid-configuration` | `https://<FQDN>/api/auth/callback/corp-sso`            |
+| **Hybrid Microsoft Entra ID (OIDC)**     | `ENTRA_TENANT_ID=<guid>`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`                                                                                                                              | `https://<FQDN>/api/auth/callback/microsoft-entra-id`  |
+| **Per-Organisation SAML 2.0**            | Configured per org in **Settings → Security & SSO** (zero container restarts)                                                                                                                   | ACS: `https://<FQDN>/api/auth/sso/saml/<org-slug>/acs` |
 
 Once SSO is verified for at least two platform administrators, set `SIGN_UP_MODE=closed` (for SSO/SCIM-only provisioning) or `SIGN_UP_MODE=invite`.
 
