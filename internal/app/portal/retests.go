@@ -210,9 +210,27 @@ where id = $3 and organisation_id = $4 and status = $5 returning `+attemptColumn
 	}}, nil
 }
 
+func (s *Service) requireWritableInternalEngagement(ctx context.Context, organisationID, engagementID string) error {
+	var status string
+	var archivedAt *time.Time
+	err := s.q(ctx).QueryRow(ctx, `select status::text, archived_at from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
+		engagementID, organisationID).Scan(&status, &archivedAt)
+	if db.IsNoRows(err) {
+		return authz.PortalNotFound()
+	}
+	if err != nil {
+		return err
+	}
+	return assertEngagementWritable(status, archivedAt)
+}
+
 // AddRetestNote mirrors addRetestNote.
 func (s *Service) AddRetestNote(ctx context.Context, a Actor, attemptID, body, visibility string) (RetestNote, error) {
-	if _, err := s.requireInternalRetest(ctx, a, attemptID); err != nil {
+	current, err := s.requireInternalRetest(ctx, a, attemptID)
+	if err != nil {
+		return RetestNote{}, err
+	}
+	if err := s.requireWritableInternalEngagement(ctx, a.OrganisationID, current.Finding.EngagementID); err != nil {
 		return RetestNote{}, err
 	}
 	return scanRetestNote(s.q(ctx).QueryRow(ctx, `insert into retest_notes (organisation_id, retest_attempt_id, author_id, visibility, body)
@@ -225,8 +243,11 @@ func (s *Service) AttachRetestEvidence(ctx context.Context, a Actor, attemptID, 
 	if err != nil {
 		return err
 	}
+	if err := s.requireWritableInternalEngagement(ctx, a.OrganisationID, current.Finding.EngagementID); err != nil {
+		return err
+	}
 	var id string
-	err = s.q(ctx).QueryRow(ctx, `select id from evidence where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null limit 1`,
+	err = s.q(ctx).QueryRow(ctx, `select id from evidence where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null and quarantined_at is null limit 1`,
 		evidenceID, a.OrganisationID, current.Finding.EngagementID).Scan(&id)
 	if db.IsNoRows(err) {
 		return authz.PortalNotFound()
@@ -234,7 +255,7 @@ func (s *Service) AttachRetestEvidence(ctx context.Context, a Actor, attemptID, 
 	if err != nil {
 		return err
 	}
-	_, err = s.q(ctx).Exec(ctx, `insert into retest_evidence (organisation_id, retest_attempt_id, evidence_id) values ($1, $2, $3)`,
+	_, err = s.q(ctx).Exec(ctx, `insert into retest_evidence (organisation_id, retest_attempt_id, evidence_id) values ($1, $2, $3) on conflict do nothing`,
 		a.OrganisationID, attemptID, evidenceID)
 	return err
 }

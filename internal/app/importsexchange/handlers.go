@@ -412,6 +412,10 @@ type actionResult struct {
 func (h *handlers) previewScannerImportAction(w http.ResponseWriter, r *http.Request) {
 	const fallback = "Scanner import could not be previewed"
 	httpx.NoStore(w)
+	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
 	form, err := readFormData(r, serverActionBodyLimit, busboyForm)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, fallback)
@@ -484,15 +488,15 @@ func (l *stringList) UnmarshalJSON(b []byte) error {
 func (h *handlers) applyScannerImportAction(w http.ResponseWriter, r *http.Request) {
 	const fallback = "Scanner import could not be applied"
 	httpx.NoStore(w)
+	organisation, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
 	var body struct {
 		ItemIDs stringList `json:"itemIds"`
 	}
 	if err := httpx.DecodeOptionalJSON(r, httpx.DefaultJSONBodyLimit, &body); err != nil {
-		httpx.WriteActionError(w, r, err, fallback)
-		return
-	}
-	organisation, err := h.d.Auth.InternalContext(w, r)
-	if err != nil {
 		httpx.WriteActionError(w, r, err, fallback)
 		return
 	}

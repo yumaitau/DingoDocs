@@ -301,3 +301,26 @@ func TestPortalNotFoundNoStoreAndOutboundTimeout(t *testing.T) {
 		t.Fatalf("net timeout error = %v", err)
 	}
 }
+
+func TestCheckReplyVisibilityGuards(t *testing.T) {
+	author := "user-1"
+	internalRoot := CommentRecord{ID: "c1", Visibility: "internal", AuthorID: &author}
+	privateRoot := CommentRecord{ID: "c2", Visibility: "private", AuthorID: &author}
+	clientRoot := CommentRecord{ID: "c3", Visibility: "client", AuthorID: &author}
+
+	if err := checkReplyVisibility(clientRoot, "user-2", "client"); err != nil {
+		t.Fatalf("client reply to client root rejected: %v", err)
+	}
+	if err := checkReplyVisibility(internalRoot, "user-2", "client"); err == nil {
+		t.Fatal("client reply to internal root must be rejected")
+	}
+	if err := checkReplyVisibility(privateRoot, "user-2", "client"); err == nil {
+		t.Fatal("client reply to private root must be rejected")
+	}
+	if err := checkReplyVisibility(privateRoot, "user-2", "internal"); err == nil {
+		t.Fatal("non-author reply to private root must be rejected")
+	}
+	if err := checkReplyVisibility(privateRoot, "user-1", "private"); err != nil {
+		t.Fatalf("author reply to own private root rejected: %v", err)
+	}
+}

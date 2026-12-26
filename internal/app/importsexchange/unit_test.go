@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"dingodocs/internal/app"
 	"dingodocs/internal/app/importsexchange/scanner"
+	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
 )
 
@@ -119,19 +121,19 @@ func TestImportIdentifierShortFingerprintAndActionNoStore(t *testing.T) {
 		t.Fatalf("full fingerprint = %q, want IMP-0123456789", got)
 	}
 
-	h := &handlers{}
+	h := &handlers{d: &app.Deps{Auth: &authz.Resolver{Sessions: &session.Store{Names: session.Names(false)}}}}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/app/importsexchange/preview-scanner-import", strings.NewReader("bad"))
 	req.Header.Set("Content-Type", "text/plain")
 	h.previewScannerImportAction(rec, req)
-	if rec.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("preview action error Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+	if rec.Code != 401 || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("preview action error status=%d Cache-Control=%q, want 401 no-store", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 
 	rec2 := httptest.NewRecorder()
 	req2 := httptest.NewRequest("POST", "/api/app/importsexchange/imports/x/apply", strings.NewReader("{bad"))
 	h.applyScannerImportAction(rec2, req2)
-	if rec2.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("apply action error Cache-Control = %q, want no-store", rec2.Header().Get("Cache-Control"))
+	if rec2.Code != 401 || rec2.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("apply action error status=%d Cache-Control=%q, want 401 no-store", rec2.Code, rec2.Header().Get("Cache-Control"))
 	}
 }

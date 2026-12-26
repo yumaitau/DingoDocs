@@ -237,12 +237,12 @@ func (h *handlers) clientAction(w http.ResponseWriter, r *http.Request, fn func(
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}
-	f, err := readForm(r)
+	engagementID, err := pathUUID(r, "id")
 	if err != nil {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}
-	engagementID, err := pathUUID(r, "id")
+	f, err := readForm(r)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
@@ -353,7 +353,7 @@ func (h *handlers) approveReport(w http.ResponseWriter, r *http.Request) {
 // getPortalEngagement findings membership check of the Jira/upload actions.
 func (h *handlers) requirePortalFinding(ctx context.Context, a authz.Actor, engagementID, findingID string) error {
 	pa := actorOf(a)
-	if _, err := h.svc.requirePortalEngagement(ctx, pa, engagementID, true); err != nil {
+	if _, err := h.svc.requireWritablePortalEngagement(ctx, pa, engagementID); err != nil {
 		return err
 	}
 	portal, err := h.svc.GetEngagement(ctx, pa, engagementID)
@@ -378,12 +378,12 @@ func (h *handlers) pushToJira(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}
-	f, err := readForm(r)
+	engagementID, err := pathUUID(r, "id")
 	if err != nil {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}
-	engagementID, err := pathUUID(r, "id")
+	f, err := readForm(r)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
@@ -584,17 +584,17 @@ func (h *handlers) administrationSection(w http.ResponseWriter, r *http.Request)
 // internalRetestAction: the four FormData-only retest actions. engagementId
 // is validated first (it only selected the page to refresh in TS).
 func (h *handlers) internalRetestAction(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, a authz.Actor, f form) ([]events.Event, error)) {
+	a, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
 	f, err := readForm(r)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}
 	if _, err := f.uuid("engagementId"); err != nil {
-		httpx.WriteActionError(w, r, err, actionFallback)
-		return
-	}
-	a, err := h.d.Auth.InternalContext(w, r)
-	if err != nil {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}
@@ -668,17 +668,17 @@ func (h *handlers) attachRetestEvidence(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *handlers) completeRetest(w http.ResponseWriter, r *http.Request) {
+	a, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, actionFallback)
+		return
+	}
 	f, err := readForm(r)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}
 	if _, err := f.uuid("engagementId"); err != nil {
-		httpx.WriteActionError(w, r, err, actionFallback)
-		return
-	}
-	a, err := h.d.Auth.InternalContext(w, r)
-	if err != nil {
 		httpx.WriteActionError(w, r, err, actionFallback)
 		return
 	}

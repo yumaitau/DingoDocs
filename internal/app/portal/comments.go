@@ -181,6 +181,16 @@ type ReplyInput struct {
 	ParentID, Body, TargetType, TargetID, Visibility, Title, ActionURL string
 }
 
+func checkReplyVisibility(root CommentRecord, actorUserID, replyVisibility string) error {
+	if replyVisibility == "client" && root.Visibility != "client" {
+		return &CommentError{"Comment was not found"}
+	}
+	if root.Visibility == "private" && (root.AuthorID == nil || *root.AuthorID != actorUserID) {
+		return &CommentError{"Comment was not found"}
+	}
+	return nil
+}
+
 // ReplyComment mirrors replyComment.
 func (c *Comments) ReplyComment(ctx context.Context, a Actor, in ReplyInput) (CommentRecord, []events.Event, error) {
 	body := strings.TrimSpace(in.Body)
@@ -198,6 +208,9 @@ func (c *Comments) ReplyComment(ctx context.Context, a Actor, in ReplyInput) (Co
 		if root, err = c.requireComment(ctx, a.OrganisationID, *parent.ParentID); err != nil {
 			return CommentRecord{}, nil, err
 		}
+	}
+	if err := checkReplyVisibility(root, a.UserID, in.Visibility); err != nil {
+		return CommentRecord{}, nil, err
 	}
 	if (in.TargetType != "" && root.TargetType != in.TargetType) || (in.TargetID != "" && root.TargetID != in.TargetID) {
 		return CommentRecord{}, nil, &CommentError{"Reply parent must belong to the same target"}

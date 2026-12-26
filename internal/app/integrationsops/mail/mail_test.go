@@ -119,3 +119,18 @@ func TestSendSMTPRejectsHeaderInjection(t *testing.T) {
 		})
 	}
 }
+
+func TestSendAuthenticationFallbackSubjectAndRejectsLineBreakURL(t *testing.T) {
+	var got Message
+	s := &Sender{Getenv: envOf(map[string]string{"NODE_ENV": "production", "EMAIL_PROVIDER": "smtp"})}
+	s.SendSMTP = func(_ context.Context, m Message) error { got = m; return nil }
+	if err := s.SendAuthentication(context.Background(), "person@example.net", "https://app.example/verify", email.Purpose("custom")); err != nil {
+		t.Fatal(err)
+	}
+	if got.Subject != email.Subjects[email.PurposeSignIn] {
+		t.Fatalf("unknown purpose subject = %q, want %q", got.Subject, email.Subjects[email.PurposeSignIn])
+	}
+	if err := s.SendAuthentication(context.Background(), "person@example.net", "https://app.example/verify\r\nEvil", email.PurposeSignIn); err == nil || !strings.Contains(err.Error(), "line break") {
+		t.Fatalf("expected line-break URL rejection, got %v", err)
+	}
+}

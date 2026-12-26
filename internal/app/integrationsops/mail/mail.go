@@ -204,10 +204,16 @@ func (s *Sender) From() string {
 
 // SendAuthentication mirrors sendAuthenticationEmail.
 func (s *Sender) SendAuthentication(ctx context.Context, to, url string, purpose email.Purpose) error {
+	if strings.ContainsAny(url, "\r\n") {
+		return errors.New("authentication link contains a line break")
+	}
 	if purpose == "" {
 		purpose = email.PurposeSignIn
 	}
 	subject := email.Subjects[purpose]
+	if subject == "" {
+		subject = email.Subjects[email.PurposeSignIn]
+	}
 	message := Message{
 		From:    s.From(),
 		To:      to,
