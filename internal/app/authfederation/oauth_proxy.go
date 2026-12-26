@@ -196,7 +196,8 @@ func (h *handler) oauthProxyCallback(w http.ResponseWriter, r *http.Request, pro
 }
 
 // proxyFinalLocation is the after-hook on /callback/:id: when the redirect
-// is the production origin's own proxy URL, go straight to callbackURL.
+// is the production origin's own proxy URL, go straight to callbackURL if it
+// is trusted (falling back to appOrigin rather than open-redirecting).
 func (h *handler) proxyFinalLocation(location string) string {
 	if !strings.HasPrefix(location, "http") || (!strings.Contains(location, "/oauth-proxy?callbackURL") && !strings.Contains(location, "/oauth-proxy-callback?callbackURL")) {
 		return location
@@ -206,7 +207,10 @@ func (h *handler) proxyFinalLocation(location string) string {
 		return location
 	}
 	if cb := u.Query().Get("callbackURL"); cb != "" {
-		return cb
+		if h.origins == nil || h.origins.skipAll || h.origins.isTrusted(cb, true) {
+			return cb
+		}
+		return h.appOrigin
 	}
 	return location
 }

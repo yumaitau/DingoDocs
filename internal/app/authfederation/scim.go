@@ -308,44 +308,54 @@ func (s *ScimService) auditScim(ctx context.Context, organisationID, action, use
 }
 
 func (s *ScimService) setScimMembershipActive(ctx context.Context, organisationID, userID string, active bool) error {
-	q := s.DB.Q(ctx)
-	var id, role string
-	var deletedAt *time.Time
-	err := q.QueryRow(ctx, `select id, role, deleted_at from organisation_members where organisation_id = $1 and user_id = $2 limit 1`, organisationID, userID).Scan(&id, &role, &deletedAt)
-	if db.IsNoRows(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if active {
-		if deletedAt != nil {
-			if _, err := q.Exec(ctx, `update organisation_members set deleted_at = null where id = $1`, id); err != nil {
-				return err
-			}
-			if err := s.auditScim(ctx, organisationID, "scim.user.reactivated", userID, nil); err != nil {
-				return err
-			}
+	return s.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.DB.Q(ctx)
+		var id, role string
+		var deletedAt *time.Time
+		err := q.QueryRow(ctx, `select id, role, deleted_at from organisation_members where organisation_id = $1 and user_id = $2 limit 1 for update`, organisationID, userID).Scan(&id, &role, &deletedAt)
+		if db.IsNoRows(err) {
+			return nil
 		}
-		return s.clearLegacyScimDisable(ctx, organisationID, userID)
-	}
-	if deletedAt != nil {
-		return nil
-	}
-	if role == string(authz.OrganisationOwner) {
-		var owners int
-		if err := q.QueryRow(ctx, `select count(*)::int from organisation_members where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null`, organisationID).Scan(&owners); err != nil {
+		if err != nil {
 			return err
 		}
-		if owners <= 1 {
-			return &ScimRequestError{Status: 409, Message: "Cannot deactivate the last organisation owner"}
+		if active {
+			if deletedAt != nil {
+				if _, err := q.Exec(ctx, `update organisation_members set deleted_at = null where id = $1 and organisation_id = $2`, id, organisationID); err != nil {
+					return err
+				}
+				if err := s.auditScim(ctx, organisationID, "scim.user.reactivated", userID, nil); err != nil {
+					return err
+				}
+			}
+			return s.clearLegacyScimDisable(ctx, organisationID, userID)
 		}
-	}
-	at := s.now()
-	if _, err := q.Exec(ctx, `update organisation_members set deleted_at = $2, sessions_revoked_at = $2 where id = $1`, id, at); err != nil {
-		return err
-	}
-	return s.auditScim(ctx, organisationID, "scim.user.deactivated", userID, nil)
+		if deletedAt != nil {
+			return nil
+		}
+		if role == string(authz.OrganisationOwner) {
+			rows, err := q.Query(ctx, `select id from organisation_members where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null for update`, organisationID)
+			if err != nil {
+				return err
+			}
+			owners := 0
+			for rows.Next() {
+				owners++
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if owners <= 1 {
+				return &ScimRequestError{Status: 409, Message: "Cannot deactivate the last organisation owner"}
+			}
+		}
+		at := s.now()
+		if _, err := q.Exec(ctx, `update organisation_members set deleted_at = $2, sessions_revoked_at = $2 where id = $1 and organisation_id = $3`, id, at, organisationID); err != nil {
+			return err
+		}
+		return s.auditScim(ctx, organisationID, "scim.user.deactivated", userID, nil)
+	})
 }
 
 func (s *ScimService) clearLegacyScimDisable(ctx context.Context, organisationID, userID string) error {
@@ -796,7 +806,7 @@ func (s *ScimService) PatchScimGroup(ctx context.Context, sc ScimOrgContext, gro
 		if role == roleName || scimProtectedRoles[role] {
 			continue
 		}
-		if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1`, id, roleName); err != nil {
+		if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3`, id, roleName, sc.OrganisationID); err != nil {
 			return PatchScimGroupResult{}, err
 		}
 		if err := s.auditScim(ctx, sc.OrganisationID, "scim.group.role_changed", userID, map[string]any{"group": displayName, "from": role, "to": roleName}); err != nil {

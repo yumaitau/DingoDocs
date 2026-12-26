@@ -367,8 +367,8 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, acco
 			}
 		} else {
 			// updateAccountOnSignIn: fresh tokens, scope untouched.
-			sets := []string{"updated_at = $2"}
-			args := []any{owned.ID, now}
+			sets := []string{"updated_at = $3"}
+			args := []any{owned.ID, userID, now}
 			add := func(col string, v any) {
 				args = append(args, v)
 				sets = append(sets, col+" = $"+strconv.Itoa(len(args)))
@@ -388,7 +388,7 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, acco
 			if tokens.RefreshTokenExpiresAt != nil {
 				add("refresh_token_expires_at", *tokens.RefreshTokenExpiresAt)
 			}
-			if _, err := h.db.System().Exec(ctx, `update accounts set `+strings.Join(sets, ", ")+` where id = $1`, args...); err != nil {
+			if _, err := h.db.System().Exec(ctx, `update accounts set `+strings.Join(sets, ", ")+` where id = $1 and user_id = $2`, args...); err != nil {
 				return nil, err
 			}
 		}
@@ -652,8 +652,8 @@ func (h *handler) linkOAuthAccount(ctx context.Context, link *linkData, user OAu
 		merged := mergeScopes(existing.Scope, tokens.Scopes)
 		_, err := h.db.System().Exec(ctx, `update accounts set access_token = coalesce($2, access_token), refresh_token = coalesce($3, refresh_token),
 id_token = coalesce($4, id_token), access_token_expires_at = coalesce($5, access_token_expires_at), refresh_token_expires_at = coalesce($6, refresh_token_expires_at),
-scope = coalesce($7, scope), updated_at = $8 where id = $1`, existing.ID, nullable(access), nullable(refresh), nullable(tokens.IDToken),
-			tokens.AccessTokenExpiresAt, tokens.RefreshTokenExpiresAt, nullable(merged), now)
+scope = coalesce($7, scope), updated_at = $8 where id = $1 and user_id = $9`, existing.ID, nullable(access), nullable(refresh), nullable(tokens.IDToken),
+			tokens.AccessTokenExpiresAt, tokens.RefreshTokenExpiresAt, nullable(merged), now, link.UserID)
 		if err != nil {
 			return "unable_to_link_account", ""
 		}
@@ -778,43 +778,49 @@ func (h *handler) unlinkAccount(w http.ResponseWriter, r *http.Request) {
 		writeBAError(w, errSessionNotFresh)
 		return
 	}
-	rows, err := h.db.System().Query(r.Context(), `select id from accounts where user_id = $1`, s.User.ID)
+	var baErr *baError
+	err = h.db.Tx(db.WithoutScope(r.Context()), func(ctx context.Context) error {
+		q := h.db.Q(ctx)
+		rows, err := q.Query(ctx, `select id from accounts where user_id = $1 for update`, s.User.ID)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(ids) == 1 {
+			baErr = errUnlinkLast
+			return nil
+		}
+		found := false
+		for _, id := range ids {
+			if id == accountID {
+				found = true
+			}
+		}
+		if !found {
+			baErr = errAccountNotFound
+			return nil
+		}
+		_, err = q.Exec(ctx, `delete from accounts where id = $1 and user_id = $2`, accountID, s.User.ID)
+		return err
+	})
 	if err != nil {
 		h.internalError(w, r, err)
 		return
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			h.internalError(w, r, err)
-			return
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		h.internalError(w, r, err)
-		return
-	}
-	rows.Close()
-	if len(ids) == 1 {
-		writeBAError(w, errUnlinkLast)
-		return
-	}
-	found := false
-	for _, id := range ids {
-		if id == accountID {
-			found = true
-		}
-	}
-	if !found {
-		writeBAError(w, errAccountNotFound)
-		return
-	}
-	if _, err := h.db.System().Exec(r.Context(), `delete from accounts where id = $1 and user_id = $2`, accountID, s.User.ID); err != nil {
-		h.internalError(w, r, err)
+	if baErr != nil {
+		writeBAError(w, baErr)
 		return
 	}
 	writeBAJSON(w, 200, map[string]bool{"status": true})
@@ -931,8 +937,8 @@ func (h *handler) linkWithIDToken(w http.ResponseWriter, r *http.Request, s *ses
 		Redirect bool   `json:"redirect"`
 	}{"", true, false}
 	if existing != nil && existing.UserID == s.User.ID {
-		_, err := h.db.System().Exec(ctx, `update accounts set access_token = coalesce($2, access_token), id_token = $3, refresh_token = coalesce($4, refresh_token), updated_at = $5 where id = $1`,
-			existing.ID, nullable(access), token, nullable(refresh), h.now())
+		_, err := h.db.System().Exec(ctx, `update accounts set access_token = coalesce($2, access_token), id_token = $3, refresh_token = coalesce($4, refresh_token), updated_at = $5 where id = $1 and user_id = $6`,
+			existing.ID, nullable(access), token, nullable(refresh), h.now(), s.User.ID)
 		if err != nil {
 			h.internalError(w, r, err)
 			return
@@ -989,7 +995,7 @@ func parseSelection(m map[string]any) (accountSelection, *baError) {
 }
 
 type fullAccount struct {
-	ID, ProviderID, AccountID                   string
+	ID, UserID, ProviderID, AccountID           string
 	AccessToken, RefreshToken, IDToken, Scope   *string
 	AccessTokenExpiresAt, RefreshTokenExpiresAt *time.Time
 }
@@ -1000,6 +1006,7 @@ func (h *handler) resolveAccount(ctx context.Context, userID string, sel account
 		return nil, errAccountNotFound
 	}
 	var a fullAccount
+	a.UserID = userID
 	err := h.db.System().QueryRow(ctx, `select id, provider_id, account_id, access_token, refresh_token, id_token, scope, access_token_expires_at, refresh_token_expires_at
 from accounts where user_id = $1 and id::text = $2`, userID, sel.AccountID).Scan(&a.ID, &a.ProviderID, &a.AccountID, &a.AccessToken, &a.RefreshToken, &a.IDToken, &a.Scope, &a.AccessTokenExpiresAt, &a.RefreshTokenExpiresAt)
 	if err != nil {
@@ -1080,8 +1087,8 @@ func (h *handler) validAccessToken(ctx context.Context, a *fullAccount) (*access
 		if fresh.IDToken != "" {
 			idToken = &fresh.IDToken
 		}
-		if _, err := h.db.System().Exec(ctx, `update accounts set access_token = $2, access_token_expires_at = $3, refresh_token = $4, refresh_token_expires_at = $5, id_token = $6, updated_at = $7 where id = $1`,
-			a.ID, nullable(access), fresh.AccessTokenExpiresAt, refresh, refreshExp, idToken, h.now()); err != nil {
+		if _, err := h.db.System().Exec(ctx, `update accounts set access_token = $2, access_token_expires_at = $3, refresh_token = $4, refresh_token_expires_at = $5, id_token = $6, updated_at = $7 where id = $1 and user_id = $8`,
+			a.ID, nullable(access), fresh.AccessTokenExpiresAt, refresh, refreshExp, idToken, h.now(), a.UserID); err != nil {
 			return nil, failed
 		}
 	}
@@ -1226,8 +1233,8 @@ func (h *handler) refreshToken(w http.ResponseWriter, r *http.Request) {
 	if tokens.IDToken != "" {
 		idToken = &tokens.IDToken
 	}
-	if _, err := h.db.System().Exec(ctx, `update accounts set access_token = $2, refresh_token = $3, access_token_expires_at = $4, refresh_token_expires_at = $5, id_token = $6, updated_at = $7 where id = $1`,
-		a.ID, nullable(access), storedRefresh, tokens.AccessTokenExpiresAt, refreshExp, idToken, h.now()); err != nil {
+	if _, err := h.db.System().Exec(ctx, `update accounts set access_token = $2, refresh_token = $3, access_token_expires_at = $4, refresh_token_expires_at = $5, id_token = $6, updated_at = $7 where id = $1 and user_id = $8`,
+		a.ID, nullable(access), storedRefresh, tokens.AccessTokenExpiresAt, refreshExp, idToken, h.now(), a.UserID); err != nil {
 		writeBAError(w, failed)
 		return
 	}

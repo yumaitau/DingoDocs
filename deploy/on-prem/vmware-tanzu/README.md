@@ -4,12 +4,12 @@ Enterprise Kubernetes on-premises deployment tailored for **VMware Tanzu Kuberne
 
 ## Contents
 
-- [`charts/dingodocs/values-onprem-tanzu.yaml`](../../../charts/dingodocs/values-onprem-tanzu.yaml) — Helm values overlay for Tanzu + Harbor + corporate CA + NetworkPolicy
-- `httpproxy.yaml` — Project Contour `HTTPProxy` with TLS 1.2+, 180s PDF timeout, WebSockets, and HSTS headers
-- `clusterissuer-internal-ca.yaml` — cert-manager internal corporate CA `ClusterIssuer` and `Certificate`
-- `airgap-bundle.sh` — Mirrors or exports/imports OCI archives into VMware Harbor with SHA-256 verification
-- `deploy-tanzu.sh` — Enforces PSS `restricted`, mounts corporate CA ConfigMap, installs Helm chart, applies `HTTPProxy`
-- `verify-tanzu.sh` — Verifies PSS, replicas, Contour `HTTPProxy`, `NetworkPolicy`, and `/api/ready`
+- [`charts/dingodocs/values-onprem-tanzu.yaml`](../../../charts/dingodocs/values-onprem-tanzu.yaml): Helm values overlay for Tanzu + Harbor + corporate CA + NetworkPolicy
+- `httpproxy.yaml`: Project Contour `HTTPProxy` with TLS 1.2+, 180s PDF timeout, WebSockets, and HSTS headers
+- `clusterissuer-internal-ca.yaml`: cert-manager internal corporate CA `ClusterIssuer` and `Certificate`
+- `airgap-bundle.sh`: Mirrors or exports/imports OCI archives into VMware Harbor with SHA-256 verification
+- `deploy-tanzu.sh`: Enforces PSS `restricted`, mounts corporate CA ConfigMap, installs Helm chart, applies `HTTPProxy`
+- `verify-tanzu.sh`: Verifies PSS, replicas, Contour `HTTPProxy`, `NetworkPolicy`, and `/api/ready`
 
 ## Full Documentation
 

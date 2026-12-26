@@ -851,3 +851,20 @@ func TestOriginPolicyAndCookieJarMultiHeader(t *testing.T) {
 		t.Fatalf("DontRemember Set-Cookie missing Secure in production: %v", rec.Header().Values("Set-Cookie"))
 	}
 }
+
+func TestProxyFinalLocationRejectsUntrustedCallback(t *testing.T) {
+	h := &handler{
+		appOrigin: "https://app.example.com",
+		origins: &originPolicy{trusted: func(u string, allowRelative bool) bool {
+			return u == "https://app.example.com/dashboard" || (allowRelative && strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "//"))
+		}},
+	}
+	trusted := "https://app.example.com/api/auth/callback/google/oauth-proxy?callbackURL=" + encodeURIComponent("/dashboard")
+	if got := h.proxyFinalLocation(trusted); got != "/dashboard" {
+		t.Fatalf("trusted callback = %q, want /dashboard", got)
+	}
+	untrusted := "https://app.example.com/api/auth/callback/google/oauth-proxy?callbackURL=" + encodeURIComponent("https://evil.example/phish")
+	if got := h.proxyFinalLocation(untrusted); got != "https://app.example.com" {
+		t.Fatalf("untrusted callback = %q, want https://app.example.com", got)
+	}
+}
