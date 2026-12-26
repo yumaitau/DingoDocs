@@ -2,10 +2,16 @@ package findings
 
 import (
 	"encoding/json"
+	"errors"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"dingodocs/internal/apperr"
 )
 
 // Ports src/features/findings/workflow.test.ts, src/lib/findings/*.test.ts,
@@ -237,5 +243,64 @@ func TestToFixed1(t *testing.T) {
 func TestSlugify(t *testing.T) {
 	if slugify("Broken Access — Control!") != "broken-access-control" {
 		t.Fatal(slugify("Broken Access — Control!"))
+	}
+}
+
+func TestParseListIntParam(t *testing.T) {
+	v := &validator{}
+	if got := parseListIntParam(v, url.Values{"page": {"2"}, "pageSize": {"50"}}, "page", 1, 1, 1<<31-1); got != 2 {
+		t.Fatalf("page=%d", got)
+	}
+	if got := parseListIntParam(v, url.Values{"pageSize": {"50"}}, "pageSize", 25, 1, 100); got != 50 {
+		t.Fatalf("pageSize=%d", got)
+	}
+	if err := v.err(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		val      string
+		wantCode string
+	}{
+		{"above max", "500", "too_big"},
+		{"below min", "0", "too_small"},
+		{"empty coerces to 0", "", "too_small"},
+		{"infinity", "Infinity", "invalid_type"},
+		{"nan", "NaN", "invalid_type"},
+		{"fraction", "2.5", "invalid_type"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &validator{}
+			_ = parseListIntParam(v, url.Values{"pageSize": {tc.val}}, "pageSize", 25, 1, 100)
+			e, ok := apperr.As(v.err())
+			if !ok || e.Status != 400 {
+				t.Fatalf("expected 400 validation_error, got %v", v.err())
+			}
+			issues := e.Details.([]apperr.Issue)
+			if len(issues) != 1 || issues[0].Code != tc.wantCode {
+				t.Fatalf("got issues %+v, want code %s", issues, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestUploadErrorMessageSanitisesInternalErrors(t *testing.T) {
+	msg, dupID, internal := uploadErrorMessage(&DuplicateError{EvidenceID: "ev-123"})
+	if internal || dupID == nil || *dupID != "ev-123" || !strings.Contains(msg, "ev-123") {
+		t.Fatalf("duplicate: %q %v %v", msg, dupID, internal)
+	}
+	msg, dupID, internal = uploadErrorMessage(apperr.Domain("File content does not match image/png"))
+	if internal || dupID != nil || msg != "File content does not match image/png" {
+		t.Fatalf("domain error: %q %v %v", msg, dupID, internal)
+	}
+	msg, dupID, internal = uploadErrorMessage(&pgconn.PgError{Code: "23505", Message: "duplicate key value violates unique constraint evidence_pkey"})
+	if !internal || dupID != nil || msg != "Evidence upload failed" {
+		t.Fatalf("pg error leaked: %q %v %v", msg, dupID, internal)
+	}
+	msg, dupID, internal = uploadErrorMessage(errors.New("open /var/lib/dingodocs/secret-path: permission denied"))
+	if !internal || dupID != nil || msg != "Evidence upload failed" {
+		t.Fatalf("os error leaked: %q %v %v", msg, dupID, internal)
 	}
 }

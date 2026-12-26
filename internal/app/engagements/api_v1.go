@@ -2,6 +2,7 @@ package engagements
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -47,6 +48,8 @@ func queryInput(u *url.URL) input {
 	return input{m: m}
 }
 
+const maxSafeInt = 9007199254740991 // Number.MAX_SAFE_INTEGER
+
 // coerceInt mirrors z.coerce.number().int().min(min).max(max).default(def).
 func (val *v) coerceInt(in input, key string, def, min, max int) int {
 	raw, ok := in.get(key)
@@ -56,11 +59,17 @@ func (val *v) coerceInt(in input, key string, def, min, max int) int {
 	path := []any{key}
 	n := jsNumber(jsString(raw))
 	switch {
-	case n != n:
+	case math.IsNaN(n):
 		val.add(path, "invalid_type", "Invalid input: expected number, received NaN")
 		return def
-	case n != float64(int64(n)):
+	case math.IsInf(n, 0) || n != math.Trunc(n):
 		val.add(path, "invalid_type", "Invalid input: expected int, received number")
+		return def
+	case n > maxSafeInt:
+		val.add(path, "too_big", "Too big: expected int to be <=9007199254740991")
+		return def
+	case n < -maxSafeInt:
+		val.add(path, "too_small", "Too small: expected int to be >=-9007199254740991")
 		return def
 	case n < float64(min):
 		val.add(path, "too_small", "Too small: expected number to be >="+strconv.Itoa(min))

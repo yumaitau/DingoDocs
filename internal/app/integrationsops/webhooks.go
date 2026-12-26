@@ -92,7 +92,7 @@ func (s *Service) RotateWebhookSecret(ctx context.Context, a authz.Actor, webhoo
 	err := q.QueryRow(ctx, `select secret_encrypted from webhooks where id = $1 and organisation_id = $2 limit 1`,
 		webhookID, a.OrganisationID).Scan(&current)
 	if isNoRows(err) {
-		return CreatedWebhook{}, apperr.Domain("Webhook was not found")
+		return CreatedWebhook{}, apperr.NotFound("Webhook was not found")
 	}
 	if err != nil {
 		return CreatedWebhook{}, err

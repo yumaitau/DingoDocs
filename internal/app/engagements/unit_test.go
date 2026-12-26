@@ -316,3 +316,50 @@ func TestJSONKeyOrder(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+func TestCoerceIntPaginationBounds(t *testing.T) {
+	t.Run("accepts valid page and pageSize", func(t *testing.T) {
+		var val v
+		in := input{m: map[string]any{"page": "3", "pageSize": "50"}}
+		if got := val.coerceInt(in, "page", 1, 1, 0); got != 3 {
+			t.Fatalf("page=%d", got)
+		}
+		if got := val.coerceInt(in, "pageSize", 25, 1, 100); got != 50 {
+			t.Fatalf("pageSize=%d", got)
+		}
+		if err := val.err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	cases := []struct {
+		name     string
+		raw      string
+		max      int
+		wantCode string
+	}{
+		{"overflow int64 offset", "100000000000000000", 0, "too_big"},
+		{"above max safe int", "9007199254740993", 0, "too_big"},
+		{"positive infinity", "Infinity", 0, "invalid_type"},
+		{"negative infinity", "-Infinity", 0, "invalid_type"},
+		{"nan", "abc", 0, "invalid_type"},
+		{"fraction", "1.5", 0, "invalid_type"},
+		{"below min", "0", 100, "too_small"},
+		{"above pageSize max", "500", 100, "too_big"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var val v
+			in := input{m: map[string]any{"page": tc.raw}}
+			_ = val.coerceInt(in, "page", 1, 1, tc.max)
+			e, ok := apperr.As(val.err())
+			if !ok || e.Status != 400 || e.Code != "validation_error" {
+				t.Fatalf("expected 400 validation_error, got %v", val.err())
+			}
+			issues := e.Details.([]apperr.Issue)
+			if len(issues) != 1 || issues[0].Code != tc.wantCode {
+				t.Fatalf("got issues %+v, want code %s", issues, tc.wantCode)
+			}
+		})
+	}
+}

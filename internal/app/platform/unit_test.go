@@ -166,18 +166,52 @@ func TestViewQueryMatchesURLSearchParams(t *testing.T) {
 }
 
 func TestOpenAPIDocument(t *testing.T) {
+	type op struct {
+		Security   []map[string][]string `json:"security"`
+		Parameters []struct {
+			Name   string `json:"name"`
+			Schema struct {
+				Enum []string `json:"enum"`
+			} `json:"schema"`
+		} `json:"parameters"`
+	}
 	var doc struct {
 		OpenAPI string `json:"openapi"`
 		Info    struct {
 			Title string `json:"title"`
 		} `json:"info"`
-		Paths map[string]any `json:"paths"`
+		Paths map[string]map[string]op `json:"paths"`
 	}
 	if err := json.Unmarshal(openAPIDocument, &doc); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(doc.OpenAPI, "3.") || !strings.Contains(doc.Info.Title, "DingoDocs") || doc.Paths["/clients"] == nil {
 		t.Fatal(doc.OpenAPI, doc.Info.Title)
+	}
+	hasScope := func(path, method, scope string) bool {
+		for _, sec := range doc.Paths[path][method].Security {
+			for _, s := range sec["bearerAuth"] {
+				if s == scope {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !hasScope("/imports/{id}", "get", "findings:read") {
+		t.Fatal("/imports/{id} GET must document findings:read scope")
+	}
+	if !hasScope("/notification-channels", "get", "notifications:manage") || !hasScope("/notification-channels", "post", "notifications:manage") {
+		t.Fatal("/notification-channels must document notifications:manage scope")
+	}
+	var formats []string
+	for _, p := range doc.Paths["/reports/{id}/exports/{format}"]["post"].Parameters {
+		if p.Name == "format" {
+			formats = p.Schema.Enum
+		}
+	}
+	if strings.Join(formats, ",") != "pdf,docx,html,markdown,json,xlsx,pptx" {
+		t.Fatalf("unexpected export format enum: %v", formats)
 	}
 }
 

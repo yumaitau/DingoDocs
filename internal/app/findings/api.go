@@ -2,7 +2,9 @@ package findings
 
 import (
 	"context"
+	"errors"
 	"io"
+	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
+	"dingodocs/internal/logx"
 	"dingodocs/internal/storage"
 )
 
@@ -62,6 +65,45 @@ func actorOf(a authz.Actor) Actor { return Actor{OrganisationID: a.OrganisationI
 
 var findingSorts = map[string]string{"createdAt": "created_at", "severity": "severity", "title": "title"}
 
+func parseListIntParam(v *validator, q url.Values, key string, def, lo, hi int) int {
+	raw, ok := q[key]
+	if !ok || len(raw) == 0 {
+		return def
+	}
+	s := strings.TrimSpace(raw[len(raw)-1])
+	var n float64
+	if s == "" {
+		n = 0 // Number("") === 0
+	} else {
+		var err error
+		n, err = strconv.ParseFloat(s, 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
+			v.add([]any{key}, "invalid_type", "Invalid input: expected number, received NaN")
+			return def
+		}
+	}
+	if n < float64(lo) {
+		v.add([]any{key}, "too_small", "Number out of range")
+		return def
+	}
+	if n > float64(hi) {
+		v.add([]any{key}, "too_big", "Number out of range")
+		return def
+	}
+	return int(n)
+}
+
+func uploadErrorMessage(err error) (msg string, duplicateID *string, internal bool) {
+	var dup *DuplicateError
+	if errors.As(err, &dup) {
+		return dup.Error(), &dup.EvidenceID, false
+	}
+	if e, ok := apperr.As(err); ok && e.Message != "" && !httpx.IsDatabaseError(err) {
+		return e.Message, nil, false
+	}
+	return "Evidence upload failed", nil, true
+}
+
 // GET /api/v1/findings
 func (h *handlers) listFindings(w http.ResponseWriter, r *http.Request) {
 	a, err := h.auth.APIRead(w, r, "findings:read")
@@ -71,27 +113,8 @@ func (h *handlers) listFindings(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	v := &validator{}
-	intParam := func(key string, def, lo, hi int) int {
-		raw, ok := q[key]
-		if !ok {
-			return def
-		}
-		n, err := strconv.ParseFloat(strings.TrimSpace(raw[len(raw)-1]), 64)
-		if err != nil || n != float64(int(n)) || (strings.TrimSpace(raw[len(raw)-1]) == "") {
-			if strings.TrimSpace(raw[len(raw)-1]) == "" {
-				n, err = 0, nil // Number("") === 0
-			} else {
-				v.add([]any{key}, "invalid_type", "Invalid input: expected number, received NaN")
-				return def
-			}
-		}
-		if int(n) < lo || int(n) > hi {
-			v.add([]any{key}, "too_small", "Number out of range")
-		}
-		return int(n)
-	}
-	page := intParam("page", 1, 1, 1<<31-1)
-	pageSize := intParam("pageSize", 25, 1, 100)
+	page := parseListIntParam(v, q, "page", 1, 1, 1<<31-1)
+	pageSize := parseListIntParam(v, q, "pageSize", 25, 1, 100)
 	params := map[string]any{}
 	for k, vals := range q {
 		params[k] = vals[len(vals)-1]
@@ -1055,11 +1078,11 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 			AssetIDs: nonNil(fields["assetIds"]),
 		}, nil)
 		if err != nil {
-			res := uploadResult{OK: false, Filename: f.name, Error: err.Error()}
-			if dup, ok := err.(*DuplicateError); ok {
-				res.DuplicateID = &dup.EvidenceID
+			msg, dupID, internal := uploadErrorMessage(err)
+			if internal {
+				logx.Warn("evidence.upload_failed", map[string]any{"filename": f.name, "error": err.Error()})
 			}
-			results = append(results, res)
+			results = append(results, uploadResult{OK: false, Filename: f.name, Error: msg, DuplicateID: dupID})
 			continue
 		}
 		results = append(results, uploadResult{OK: true, ID: row.ID, Filename: row.OriginalFilename, SHA256: row.SHA256, Version: row.Version})

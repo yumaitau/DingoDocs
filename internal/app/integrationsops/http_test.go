@@ -175,7 +175,7 @@ func TestV1WebhooksRoutes(t *testing.T) {
 	if r.status != 200 || keys(r.body) != "data,id,secret,requestId" || r.json(t)["data"].(map[string]any)["secret"] == created["secret"] {
 		t.Fatalf("rotate %d %s", r.status, r.body)
 	}
-	if r := do(h, "POST", "/api/v1/webhooks/"+uuid.NewString()+"/rotate", nil, bearer(token)); r.status != 500 {
+	if r := do(h, "POST", "/api/v1/webhooks/"+uuid.NewString()+"/rotate", nil, bearer(token)); r.status != 404 || !strings.Contains(r.body, `"not_found"`) {
 		t.Fatalf("rotate missing %d %s", r.status, r.body)
 	}
 	// requestId is null when the caller sent none (raw header echo).
