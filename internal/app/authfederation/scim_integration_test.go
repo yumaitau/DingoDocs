@@ -221,6 +221,33 @@ func TestSCIMIntegration(t *testing.T) {
 		if membership(ids["orgA"], ids["owner"]).DeletedAt != nil {
 			t.Fatal("owner deactivated")
 		}
+
+		// A disabled second owner must not allow deactivating the sole active owner.
+		disabledOwner := uuid.NewString()
+		e.exec(`insert into users (id, email, name, email_verified, disabled_at) values ($1, $2, 'Disabled Owner', true, now())`,
+			disabledOwner, "disabled-owner-"+disabledOwner[:8]+"@"+domain)
+		e.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'organisation_owner')`,
+			ids["orgA"], disabledOwner)
+		t.Cleanup(func() {
+			e.exec(`delete from organisation_members where organisation_id = $1 and user_id = $2`, ids["orgA"], disabledOwner)
+			e.exec(`delete from users where id = $1`, disabledOwner)
+		})
+
+		err = inOrg(ids["orgA"], func(ctx context.Context) error {
+			_, err := svc.DisableScimUser(ctx, ids["orgA"], ids["owner"])
+			return err
+		})
+		if re := reqErr(err); re == nil || re.Status != 409 {
+			t.Fatalf("expected 409 when only other owner is disabled, got %v", err)
+		}
+		if err := inOrg(ids["orgA"], func(ctx context.Context) error {
+			_, err := svc.DisableScimUser(ctx, ids["orgA"], disabledOwner)
+			return err
+		}); err != nil {
+			t.Fatalf("expected deactivating disabled second owner to succeed, got %v", err)
+		}
+		e.exec(`delete from organisation_members where organisation_id = $1 and user_id = $2`, ids["orgA"], disabledOwner)
+		e.exec(`delete from users where id = $1`, disabledOwner)
 	})
 
 	t.Run("clears a legacy global disable only for single-organisation users", func(t *testing.T) {

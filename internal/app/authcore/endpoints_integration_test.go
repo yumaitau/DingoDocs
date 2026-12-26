@@ -1179,3 +1179,110 @@ func TestDeletedOrganisationInvitationsRejected(t *testing.T) {
 		t.Fatalf("expected Active invitation was not found on soft-deleted org, got %v", err)
 	}
 }
+
+func TestDisabledAndBannedAccountGuardsAndOwnerInvariants(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+	port := securityPort(h)
+
+	// 1. Disabled user cannot reset password with an existing reset token.
+	resetEmail := unique("disabled-reset")
+	resetID := h.createUser(resetEmail, pw, true, false)
+	if r := h.client().do("POST", "/api/auth/request-password-reset", map[string]any{"email": resetEmail, "redirectTo": "/reset-password"}, ip(150)); r.status != 200 {
+		t.Fatalf("request reset: %d %s", r.status, r.raw)
+	}
+	link, _ := url.Parse(h.mail.last(resetEmail))
+	cb := h.client().do("GET", link.RequestURI(), nil, ip(151))
+	loc, _ := url.Parse(cb.header.Get("Location"))
+	resetToken := loc.Query().Get("token")
+	if resetToken == "" {
+		t.Fatalf("missing reset token: %d %v", cb.status, cb.header)
+	}
+	if _, err := h.pool.Exec(ctx, `update users set disabled_at = now() where id = $1`, resetID); err != nil {
+		t.Fatal(err)
+	}
+	res := h.client().do("POST", "/api/auth/reset-password", map[string]any{"token": resetToken, "newPassword": "Disabled-Reset-2026-New!"}, ip(152))
+	if res.status != 403 || res.body["code"] != "USER_DISABLED" {
+		t.Fatalf("expected 403 USER_DISABLED on reset-password, got %d %s", res.status, res.raw)
+	}
+
+	// 2. Disabled unverified user cannot mutate email_verified via verify-email.
+	verifyEmail := unique("disabled-verify")
+	verifyID := h.createUser(verifyEmail, pw, false, false)
+	if _, err := h.pool.Exec(ctx, `update users set disabled_at = now() where id = $1`, verifyID); err != nil {
+		t.Fatal(err)
+	}
+	verifyTok := authcore.EmailVerificationTokenForTests("integration-secret-0123456789abcdef", verifyEmail)
+	vr := h.client().do("GET", "/api/auth/verify-email?token="+verifyTok+"&callbackURL=%2Fengagements", nil, ip(153))
+	if vr.status != 403 || vr.body["code"] != "USER_DISABLED" {
+		t.Fatalf("expected 403 USER_DISABLED on verify-email, got %d %s", vr.status, vr.raw)
+	}
+	var verified bool
+	if err := h.pool.QueryRow(ctx, `select email_verified from users where id = $1`, verifyID).Scan(&verified); err != nil {
+		t.Fatal(err)
+	}
+	if verified {
+		t.Fatal("disabled user email_verified must not be mutated")
+	}
+
+	// 3. Disabled unverified user cannot wipe accounts or verify email via magic-link/verify.
+	magicEmail := unique("disabled-magic")
+	magicID := h.createUser(magicEmail, pw, false, false)
+	if r := h.client().do("POST", "/api/auth/sign-in/magic-link", map[string]any{"email": magicEmail, "callbackURL": "/engagements"}, ip(154)); r.status != 200 {
+		t.Fatalf("magic link request: %d %s", r.status, r.raw)
+	}
+	magicLink, _ := url.Parse(h.mail.last(magicEmail))
+	if _, err := h.pool.Exec(ctx, `update users set disabled_at = now() where id = $1`, magicID); err != nil {
+		t.Fatal(err)
+	}
+	mr := h.client().do("GET", magicLink.RequestURI(), nil, ip(155))
+	if mr.status != 403 || mr.body["code"] != "USER_DISABLED" {
+		t.Fatalf("expected 403 USER_DISABLED on magic-link/verify, got %d %s", mr.status, mr.raw)
+	}
+	var acctCount int
+	if err := h.pool.QueryRow(ctx, `select count(*)::int from accounts where user_id = $1`, magicID).Scan(&acctCount); err != nil {
+		t.Fatal(err)
+	}
+	if acctCount != 1 {
+		t.Fatalf("disabled user accounts must not be wiped on magic-link/verify, count=%d", acctCount)
+	}
+
+	// 4. AccountSecurity: impersonated session revocation refused, disabled inviter rejected, last active owner protected.
+	org := h.createOrg("Account Security Hardening Org")
+	ownerA := h.createUser(unique("owner-a"), pw, true, false)
+	ownerB := h.createUser(unique("owner-b"), pw, true, false)
+	platformAdmin := h.createUser(unique("plat-adm"), pw, true, false)
+	inviteeEmail := unique("inv-disabled")
+	inviteeID := h.createUser(inviteeEmail, pw, true, false)
+	h.addMember(org, ownerA, "organisation_owner")
+	h.addMember(org, ownerB, "organisation_owner")
+	h.addMember(org, platformAdmin, "platform_administrator")
+
+	// Impersonated session cannot be revoked via RevokeOwnSession.
+	var impSessionID string
+	if err := h.pool.QueryRow(ctx, `insert into sessions (user_id, token, expires_at, impersonated_by)
+values ($1, $2, now() + interval '1 hour', $3) returning id::text`, ownerA, "imp-tok-"+uuid.NewString(), platformAdmin).Scan(&impSessionID); err != nil {
+		t.Fatal(err)
+	}
+	if msg := domainMessage(port.RevokeOwnSession(ctx, authz.Actor{OrganisationID: org, UserID: ownerA}, impSessionID)); msg != "Session was not found" {
+		t.Fatalf("expected Session was not found for impersonated session, got %q", msg)
+	}
+
+	// Invitation from a now-disabled inviter is refused.
+	invToken := h.invitation(org, inviteeEmail, "consultant", ownerB)
+	if _, err := h.pool.Exec(ctx, `update users set disabled_at = now() where id = $1`, ownerB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := port.AcceptSecureInvitation(ctx, inviteeID, inviteeEmail, invToken); !strings.Contains(domainMessage(err), "invalid") {
+		t.Fatalf("expected disabled inviter invitation to fail, got %v", err)
+	}
+
+	// Demoting ownerA (the sole active owner) must fail even though disabled ownerB still has an organisation_owner row.
+	if _, err := port.UpdateOrganisationMemberRole(ctx, authz.Actor{OrganisationID: org, UserID: platformAdmin}, ownerA, "consultant"); domainMessage(err) != "Cannot demote the last organisation owner" {
+		t.Fatalf("expected last-owner refusal while other owner is disabled, got %v", err)
+	}
+	// Demoting the disabled ownerB while active ownerA remains must succeed.
+	if role, err := port.UpdateOrganisationMemberRole(ctx, authz.Actor{OrganisationID: org, UserID: ownerA}, ownerB, "consultant"); err != nil || role != "consultant" {
+		t.Fatalf("expected demoting disabled second owner to succeed, got role=%q err=%v", role, err)
+	}
+}

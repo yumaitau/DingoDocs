@@ -65,7 +65,7 @@ func (e *Engine) twoFactorSignInHook(c *rc, user *userRow, s *sessionRow) (any, 
 	if hasTrust {
 		parts := strings.SplitN(trustCookie, "!", 2)
 		if len(parts) == 2 && parts[0] != "" && parts[1] != "" && hmac.Equal([]byte(parts[0]), []byte(hmacBase64URL(e.secret, user.ID+"!"+parts[1]))) {
-			v, err := e.findVerification(c.ctx, parts[1])
+			v, err := e.consumeVerification(c.ctx, parts[1])
 			if err != nil {
 				return nil, false, err
 			}
@@ -73,10 +73,6 @@ func (e *Engine) twoFactorSignInHook(c *rc, user *userRow, s *sessionRow) (any, 
 		}
 	}
 	if !requires && hasTrust {
-		trustID := strings.SplitN(trustCookie, "!", 2)[1]
-		if err := e.deleteVerification(c.ctx, trustID); err != nil {
-			return nil, false, err
-		}
 		newID := "trust-device-" + randomFrom(32, alphaDefault)
 		token := hmacBase64URL(e.secret, user.ID+"!"+newID)
 		if err := e.createVerification(c.ctx, newID, user.ID, e.now().Add(time.Duration(trustMax)*time.Second)); err != nil {

@@ -67,7 +67,7 @@ func (s *AccountSecurity) audit(ctx context.Context, e audit.Event) error {
 func (s *AccountSecurity) RevokeOwnSession(ctx context.Context, a authz.Actor, sessionID string) error {
 	return s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
 		var id string
-		err := s.d.DB.Q(ctx).QueryRow(ctx, `delete from sessions where id = $1 and user_id = $2 returning id`, sessionID, a.UserID).Scan(&id)
+		err := s.d.DB.Q(ctx).QueryRow(ctx, `delete from sessions where id = $1 and user_id = $2 and impersonated_by is null returning id`, sessionID, a.UserID).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperr.Domain("Session was not found")
 		}
@@ -83,7 +83,9 @@ func (s *AccountSecurity) actorRole(ctx context.Context, a authz.Actor) (authz.R
 	var role string
 	err := s.d.DB.Q(ctx).QueryRow(ctx, `select m.role from organisation_members m
 join organisations o on o.id = m.organisation_id
-where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null limit 1`,
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`,
 		a.OrganisationID, a.UserID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", apperr.Domain("User is not an active organisation member")
@@ -106,6 +108,11 @@ func (s *AccountSecurity) RevokeOrganisationUserSessionsCount(ctx context.Contex
 			return err
 		}
 		q := s.d.DB.Q(ctx)
+		// Serialise member role mutations per organisation before taking row locks
+		// so concurrent owner demotions or SCIM deactivations cannot deadlock.
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+a.OrganisationID); err != nil {
+			return err
+		}
 		var memberID, memberRole string
 		err = q.QueryRow(ctx, `select id, role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`,
 			a.OrganisationID, userID).Scan(&memberID, &memberRole)
@@ -244,7 +251,10 @@ returning id, organisation_id, role, invited_by`, now, sha256Hex(token), strings
 		}
 		if invitedBy != nil {
 			var inviterRole string
-			err := q.QueryRow(ctx, `select role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for share`, orgID, *invitedBy).Scan(&inviterRole)
+			err := q.QueryRow(ctx, `select m.role from organisation_members m
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > $3)) limit 1 for share of m`, orgID, *invitedBy, now).Scan(&inviterRole)
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && !authz.CanGrantRole(authz.Role(inviterRole), authz.Role(role))) {
 				return apperr.Domain(invalidInvitation)
 			}
@@ -309,7 +319,9 @@ func (s *AccountSecurity) UpdateOrganisationMemberRole(ctx context.Context, a au
 		var actorRoleStr string
 		err := q.QueryRow(ctx, `select m.role from organisation_members m
 join organisations o on o.id = m.organisation_id
-where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null limit 1`,
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`,
 			a.OrganisationID, a.UserID).Scan(&actorRoleStr)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperr.Domain("User is not an active organisation member")
@@ -342,21 +354,25 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.d
 			return apperr.Domain("Cannot change a more privileged member")
 		}
 		if memberRole == "organisation_owner" && role != "organisation_owner" {
-			// Lock active owner rows in deterministic id order so concurrent
-			// demotions cannot leave an organisation with zero owners.
-			rows, err := q.Query(ctx, `select id from organisation_members where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null order by id asc for update`, a.OrganisationID)
+			// Lock other active owner rows in deterministic id order so concurrent
+			// demotions cannot leave an organisation with zero enabled, unbanned owners.
+			rows, err := q.Query(ctx, `select m.id from organisation_members m
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id <> $2 and m.role = 'organisation_owner' and m.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
+order by m.id asc for update of m`, a.OrganisationID, userID)
 			if err != nil {
 				return err
 			}
-			owners := 0
+			otherActiveOwners := 0
 			for rows.Next() {
-				owners++
+				otherActiveOwners++
 			}
 			rows.Close()
 			if err := rows.Err(); err != nil {
 				return err
 			}
-			if owners <= 1 {
+			if otherActiveOwners < 1 {
 				return apperr.Domain("Cannot demote the last organisation owner")
 			}
 		}

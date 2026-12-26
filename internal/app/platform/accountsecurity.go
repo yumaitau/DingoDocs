@@ -37,7 +37,9 @@ func (h *handler) requireActorRole(ctx context.Context, actor SecurityActor) (au
 	var role string
 	err := h.d.DB.Q(ctx).QueryRow(ctx, `select m.role from organisation_members m
 join organisations o on o.id = m.organisation_id
-where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null limit 1`, actor.OrganisationID, actor.UserID).Scan(&role)
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`, actor.OrganisationID, actor.UserID).Scan(&role)
 	if db.IsNoRows(err) {
 		return "", apperr.Domain("User is not an active organisation member")
 	}
@@ -257,8 +259,10 @@ returning id, organisation_id, role::text, invited_by`,
 		}
 		if invitedBy != nil {
 			var inviterRole string
-			err := q.QueryRow(ctx, `select role from organisation_members
-where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for share`, organisationID, *invitedBy).Scan(&inviterRole)
+			err := q.QueryRow(ctx, `select m.role from organisation_members m
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > $3)) limit 1 for share of m`, organisationID, *invitedBy, now).Scan(&inviterRole)
 			if db.IsNoRows(err) || (err == nil && !authz.CanGrantRole(authz.Role(inviterRole), authz.Role(role))) {
 				return apperr.Domain(invalidInvitation)
 			}
@@ -358,20 +362,23 @@ where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for u
 			return apperr.Domain("Cannot change a more privileged member")
 		}
 		if memberRole == "organisation_owner" && role != "organisation_owner" {
-			rows, err := q.Query(ctx, `select id from organisation_members
-where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null order by id asc for update`, actor.OrganisationID)
+			rows, err := q.Query(ctx, `select m.id from organisation_members m
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id <> $2 and m.role = 'organisation_owner' and m.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
+order by m.id asc for update of m`, actor.OrganisationID, userID)
 			if err != nil {
 				return err
 			}
-			owners := 0
+			otherActiveOwners := 0
 			for rows.Next() {
-				owners++
+				otherActiveOwners++
 			}
 			rows.Close()
 			if err := rows.Err(); err != nil {
 				return err
 			}
-			if owners <= 1 {
+			if otherActiveOwners < 1 {
 				return apperr.Domain("Cannot demote the last organisation owner")
 			}
 		}
@@ -390,7 +397,7 @@ where organisation_id = $1 and role = 'organisation_owner' and deleted_at is nul
 func (h *handler) RevokeOwnSession(ctx context.Context, actor SecurityActor, sessionID string) error {
 	return h.d.DB.Tx(ctx, func(ctx context.Context) error {
 		var id string
-		err := h.d.DB.Q(ctx).QueryRow(ctx, `delete from sessions where id = $1 and user_id = $2 returning id`, sessionID, actor.UserID).Scan(&id)
+		err := h.d.DB.Q(ctx).QueryRow(ctx, `delete from sessions where id = $1 and user_id = $2 and impersonated_by is null returning id`, sessionID, actor.UserID).Scan(&id)
 		if db.IsNoRows(err) {
 			return apperr.Domain("Session was not found")
 		}

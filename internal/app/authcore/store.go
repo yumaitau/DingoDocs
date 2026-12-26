@@ -201,6 +201,27 @@ func (e *Engine) createSession(c *rc, userID string, o createSessionOpts) (*sess
 	return e.createSessionFor(c.ctx, c.r, userID, c.path, nil, o)
 }
 
+// checkUserActive refuses disabled and actively banned users, clearing expired
+// bans so callers see consistent status checks before mutating account state.
+func (e *Engine) checkUserActive(ctx context.Context, u *userRow) error {
+	if u == nil {
+		return nil
+	}
+	if u.DisabledAt != nil {
+		return apiErr(403, "USER_DISABLED", "This account has been disabled.")
+	}
+	if u.Banned {
+		if u.BanExpires != nil && u.BanExpires.Before(e.now()) {
+			if _, err := e.q(ctx).Exec(ctx, `update users set banned = false, ban_reason = null, ban_expires = null, updated_at = $2 where id = $1`, u.ID, e.now()); err != nil {
+				return err
+			}
+		} else {
+			return apiErr(403, "BANNED_USER", BannedUserMessage)
+		}
+	}
+	return nil
+}
+
 // createSessionFor mirrors internalAdapter.createSession with the
 // session.create hooks in Better Auth order (runPluginInit registers plugin
 // databaseHooks before the user's): admin plugin ban check, then the
@@ -212,17 +233,8 @@ func (e *Engine) createSessionFor(ctx context.Context, r *http.Request, userID, 
 	if err != nil {
 		return nil, err
 	}
-	if u != nil && u.DisabledAt != nil {
-		return nil, apiErr(403, "USER_DISABLED", "This account has been disabled.")
-	}
-	if u != nil && u.Banned {
-		if u.BanExpires != nil && u.BanExpires.Before(e.now()) {
-			if _, err := e.q(ctx).Exec(ctx, `update users set banned = false, ban_reason = null, ban_expires = null, updated_at = $2 where id = $1`, userID, e.now()); err != nil {
-				return nil, err
-			}
-		} else {
-			return nil, apiErr(403, "BANNED_USER", BannedUserMessage)
-		}
+	if err := e.checkUserActive(ctx, u); err != nil {
+		return nil, err
 	}
 	// before (user): second-factor guard (auth.ts databaseHooks).
 	var guardCtx *SessionCreateContext

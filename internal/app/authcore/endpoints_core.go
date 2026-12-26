@@ -857,6 +857,9 @@ func (e *Engine) resetPassword(c *rc) (any, error) {
 	if user == nil {
 		return nil, errUserNotFound()
 	}
+	if err := e.checkUserActive(c.ctx, user); err != nil {
+		return nil, err
+	}
 	hash, err := c.hashPassword(newPassword)
 	if err != nil {
 		return nil, err
@@ -989,6 +992,9 @@ func (e *Engine) verifyEmail(c *rc) (any, error) {
 	}
 	if claims.UserID != "" && claims.UserID != user.ID {
 		return nil, onError("INVALID_TOKEN", "Invalid token")
+	}
+	if err := e.checkUserActive(c.ctx, user); err != nil {
+		return nil, err
 	}
 	done := func() (any, error) {
 		if callbackURL != "" {
@@ -1161,6 +1167,9 @@ func (e *Engine) magicLinkVerify(c *rc) (any, error) {
 			return nil, err
 		}
 		user, isNew = u, true
+	}
+	if err := e.checkUserActive(c.ctx, user); err != nil {
+		return nil, err
 	}
 	if !user.EmailVerified {
 		// revokeUnprovenAccountAccess: drop unproven credentials/sessions atomically.

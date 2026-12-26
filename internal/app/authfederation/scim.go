@@ -341,19 +341,23 @@ func (s *ScimService) setScimMembershipActive(ctx context.Context, organisationI
 			return nil
 		}
 		if role == string(authz.OrganisationOwner) {
-			rows, err := q.Query(ctx, `select id from organisation_members where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null order by id asc for update`, organisationID)
+			rows, err := q.Query(ctx, `select m.id from organisation_members m
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id <> $2 and m.role = 'organisation_owner' and m.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > $3))
+order by m.id asc for update of m`, organisationID, userID, s.now())
 			if err != nil {
 				return err
 			}
-			owners := 0
+			otherActiveOwners := 0
 			for rows.Next() {
-				owners++
+				otherActiveOwners++
 			}
 			rows.Close()
 			if err := rows.Err(); err != nil {
 				return err
 			}
-			if owners <= 1 {
+			if otherActiveOwners < 1 {
 				return &ScimRequestError{Status: 409, Message: "Cannot deactivate the last organisation owner"}
 			}
 		}

@@ -442,6 +442,42 @@ values ($1,$2,$3,$4,$5,now() + interval '1 minute') returning id`, org, invitedE
 			t.Fatal(err)
 		}
 	})
+
+	t.Run("protects impersonated sessions, disabled inviters, and last active owner", func(t *testing.T) {
+		owner2 := f.user("Second Owner")
+		f.member(org, owner2, "organisation_owner")
+		platAdmin := f.user("Platform Admin")
+		f.member(org, platAdmin, "platform_administrator")
+
+		// Impersonated session cannot be revoked via RevokeOwnSession.
+		var impID string
+		if err := f.pool.QueryRow(ctx, `insert into sessions (user_id, token, expires_at, impersonated_by)
+values ($1, $2, now() + interval '1 hour', $3) returning id::text`, actorID, "plat-imp-"+httpx.NewUUID(), platAdmin).Scan(&impID); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.RevokeOwnSession(ctx, actor, impID); err == nil || !strings.Contains(err.Error(), "Session was not found") {
+			t.Fatalf("expected Session was not found for impersonated session, got %v", err)
+		}
+
+		// Disable second owner: invitations sent by them fail, and demoting the sole active owner fails.
+		newInviteeEmail := "disabled-inviter-" + httpx.NewUUID()[:8] + "@test.invalid"
+		newInviteeID := f.user("Disabled Invitee")
+		f.exec(`update users set email = $1 where id = $2`, newInviteeEmail, newInviteeID)
+		tok := httpx.NewUUID() + httpx.NewUUID()
+		f.exec(`insert into organisation_invitations (organisation_id, email, role, token_hash, invited_by, expires_at)
+values ($1, $2, 'consultant', $3, $4, now() + interval '1 day')`, org, newInviteeEmail, hashOf(tok), owner2)
+		f.exec(`update users set disabled_at = now() where id = $1`, owner2)
+
+		if _, err := f.h.AcceptSecureInvitation(ctx, newInviteeID, newInviteeEmail, tok); err == nil || !strings.Contains(err.Error(), "invalid") {
+			t.Fatalf("expected disabled inviter invitation to fail, got %v", err)
+		}
+		if err := f.h.UpdateOrganisationMemberRole(ctx, SecurityActor{OrganisationID: org, UserID: platAdmin}, actorID, "consultant"); err == nil || !strings.Contains(err.Error(), "last organisation owner") {
+			t.Fatalf("expected last-owner refusal while second owner is disabled, got %v", err)
+		}
+		if err := f.h.UpdateOrganisationMemberRole(ctx, actor, owner2, "consultant"); err != nil {
+			t.Fatalf("expected demoting disabled second owner to succeed, got %v", err)
+		}
+	})
 }
 
 func hashOf(token string) string {
