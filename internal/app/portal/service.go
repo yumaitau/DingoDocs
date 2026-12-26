@@ -609,7 +609,7 @@ returning id, report_id, version, status::text, client_approved_by, client_appro
 		if err != nil {
 			return err
 		}
-		if _, err := q.Exec(ctx, `update reports set status = 'approved', updated_at = now() where id = $1`, reportID); err != nil {
+		if _, err := q.Exec(ctx, `update reports set status = 'approved', updated_at = now() where id = $1 and organisation_id = $2`, reportID, a.OrganisationID); err != nil {
 			return err
 		}
 		if _, err := q.Exec(ctx, `insert into report_reviews (organisation_id, report_version_id, reviewer_id, decision)

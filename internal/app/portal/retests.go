@@ -287,7 +287,7 @@ func (s *Service) CompleteRetest(ctx context.Context, a authz.Actor, in Complete
 			attemptNotes = &notes
 		}
 		tag, err := q.Exec(ctx, `update retest_attempts set status = 'completed', outcome = $1, notes = $2, comparison = $3, completed_at = now()
-where id = $4 and status = any($5)`, in.Outcome, attemptNotes, comparison, locked.attempt.ID, openRetestStatuses)
+where id = $4 and organisation_id = $5 and status = any($6)`, in.Outcome, attemptNotes, comparison, locked.attempt.ID, pa.OrganisationID, openRetestStatuses)
 		if err != nil {
 			return err
 		}
@@ -368,7 +368,7 @@ order by updated_at desc limit 1`, pa.OrganisationID, engagementID).Scan(&publis
 				}
 				return InternalRetest{}, err
 			}
-			if _, err := s.q(ctx).Exec(ctx, `update retest_attempts set updated_report_version_id = $1 where id = $2`, revisionID, attemptID); err != nil {
+			if _, err := s.q(ctx).Exec(ctx, `update retest_attempts set updated_report_version_id = $1 where id = $2 and organisation_id = $3`, revisionID, attemptID, pa.OrganisationID); err != nil {
 				return InternalRetest{}, err
 			}
 		case errors.As(permErr, &ae) && ae.Code == "permission_denied":
@@ -484,7 +484,7 @@ order by created_at asc`, organisationID, ids)
 			return nil, err
 		}
 		rows, err = q.Query(ctx, `select re.retest_attempt_id, ev.id, ev.original_filename, ev.classification::text
-from retest_evidence re join evidence ev on ev.id = re.evidence_id
+from retest_evidence re join evidence ev on ev.id = re.evidence_id and ev.organisation_id = re.organisation_id
 where re.organisation_id = $1 and re.retest_attempt_id = any($2::uuid[])`, organisationID, ids)
 		if err != nil {
 			return nil, err
@@ -737,7 +737,7 @@ and deleted_at is null limit 1`, findingID, a.OrganisationID, engagementID).Scan
 	if err != nil {
 		return err
 	}
-	if _, err := s.q(ctx).Exec(ctx, `update findings set client_visible = $1, updated_at = now() where id = $2`, visible, findingID); err != nil {
+	if _, err := s.q(ctx).Exec(ctx, `update findings set client_visible = $1, updated_at = now() where id = $2 and organisation_id = $3 and engagement_id = $4`, visible, findingID, a.OrganisationID, engagementID); err != nil {
 		return err
 	}
 	action := "portal.finding_hidden"
@@ -762,7 +762,7 @@ where rv.id = $1 and rv.organisation_id = $2 and r.engagement_id = $3 limit 1`, 
 	if err != nil {
 		return err
 	}
-	if _, err := s.q(ctx).Exec(ctx, `update report_versions set client_visible = $1 where id = $2`, visible, versionID); err != nil {
+	if _, err := s.q(ctx).Exec(ctx, `update report_versions set client_visible = $1 where id = $2 and organisation_id = $3`, visible, versionID, a.OrganisationID); err != nil {
 		return err
 	}
 	action := "portal.report_hidden"

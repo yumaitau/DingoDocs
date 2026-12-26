@@ -155,7 +155,8 @@ func (s *Service) TestJiraConnection(ctx context.Context, a authz.Actor) (JiraTe
 	}); err != nil {
 		return JiraTestResult{}, err
 	}
-	r, err := s.fetch(ctx, http.MethodGet, config.BaseURL+"/rest/api/3/myself", map[string]string{
+	baseURL := trailingSlashes.ReplaceAllString(config.BaseURL, "")
+	r, err := s.fetch(ctx, http.MethodGet, baseURL+"/rest/api/3/myself", map[string]string{
 		"authorization": basicAuth(config.Email, config.APIToken), "accept": "application/json",
 	}, nil, 10*time.Second, s.strictOutbound())
 	if err != nil {
@@ -239,7 +240,8 @@ from findings where id = $1 and organisation_id = $2 and deleted_at is null limi
 		}}},
 		"issuetype": map[string]any{"name": issueType},
 	}})
-	r, err := s.fetch(ctx, http.MethodPost, config.BaseURL+"/rest/api/3/issue", map[string]string{
+	baseURL := trailingSlashes.ReplaceAllString(config.BaseURL, "")
+	r, err := s.fetch(ctx, http.MethodPost, baseURL+"/rest/api/3/issue", map[string]string{
 		"authorization": basicAuth(config.Email, config.APIToken), "accept": "application/json", "content-type": "application/json",
 	}, bytes.NewReader(payload), 15*time.Second, s.strictOutbound())
 	if err != nil {
@@ -334,7 +336,8 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, findingI
 	if jiraKey == "" {
 		return JiraPullResult{}, apperr.Domain("Finding has no jiraKey in sourceProvenance")
 	}
-	r, err := s.fetch(ctx, http.MethodGet, config.BaseURL+"/rest/api/3/issue/"+encodeURIComponent(jiraKey)+"?fields=status", map[string]string{
+	baseURL := trailingSlashes.ReplaceAllString(config.BaseURL, "")
+	r, err := s.fetch(ctx, http.MethodGet, baseURL+"/rest/api/3/issue/"+encodeURIComponent(jiraKey)+"?fields=status", map[string]string{
 		"authorization": basicAuth(config.Email, config.APIToken), "accept": "application/json",
 	}, nil, 10*time.Second, s.strictOutbound())
 	if err != nil {
@@ -616,7 +619,8 @@ func (s *Service) CreateServiceNowIncident(ctx context.Context, a authz.Actor, s
 	payload, _ := marshalJS(map[string]any{
 		"short_description": truncateRunes(shortDescription, 160), "description": truncateRunes(description, 40000),
 	})
-	r, err := s.fetch(ctx, http.MethodPost, config.InstanceURL+"/api/now/table/"+encodeURIComponent(config.Table), map[string]string{
+	instanceURL := trailingSlashes.ReplaceAllString(config.InstanceURL, "")
+	r, err := s.fetch(ctx, http.MethodPost, instanceURL+"/api/now/table/"+encodeURIComponent(config.Table), map[string]string{
 		"authorization": basicAuth(config.Username, config.Password), "accept": "application/json", "content-type": "application/json",
 	}, bytes.NewReader(payload), 15*time.Second, s.strictOutbound())
 	if err != nil {

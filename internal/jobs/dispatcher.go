@@ -86,10 +86,12 @@ func (d *Dispatcher) runLane(ctx context.Context, lane Lane) {
 		if len(claimed) > 0 && len(claimed) == free {
 			wait = 50 * time.Millisecond
 		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(wait):
+		case <-timer.C:
 		}
 	}
 }
@@ -152,10 +154,12 @@ func (d *Dispatcher) runDaily(ctx context.Context) {
 		if !next.After(now) {
 			next = next.AddDate(0, 0, 1)
 		}
+		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(time.Until(next)):
+		case <-timer.C:
 		}
 		if err := d.Daily(ctx, time.Now()); err != nil && ctx.Err() == nil {
 			Log("error", "job.daily_failed", map[string]any{"errorMessage": err.Error()})

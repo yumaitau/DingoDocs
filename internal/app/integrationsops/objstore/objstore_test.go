@@ -205,11 +205,12 @@ func TestAzureSharedKeySASUsesSafeContentTypeAndAttachment(t *testing.T) {
 
 type fakeAzure struct {
 	AzureBackend
-	delegations int
-	uploads     [][]byte
-	deletes     []string
-	listings    [][]BlobItem
-	properties  int
+	delegations   int
+	uploads       [][]byte
+	deletes       []string
+	deleteCtxErrs []error
+	listings      [][]BlobItem
+	properties    int
 }
 
 func (f *fakeAzure) BlobURL(key string) string {
@@ -227,8 +228,9 @@ func (f *fakeAzure) Upload(_ context.Context, _ string, body io.Reader, _ string
 	return err
 }
 
-func (f *fakeAzure) DeleteIfExists(_ context.Context, key, versionID, snapshot string) error {
+func (f *fakeAzure) DeleteIfExists(ctx context.Context, key, versionID, snapshot string) error {
 	f.deletes = append(f.deletes, key+"|"+versionID+"|"+snapshot)
+	f.deleteCtxErrs = append(f.deleteCtxErrs, ctx.Err())
 	return nil
 }
 
@@ -275,6 +277,22 @@ func TestAzureMetersPutAndDeletesOnSizeMismatch(t *testing.T) {
 	_, err = p.Put(context.Background(), storage.PutInput{Key: "org-1/e2", Body: bytes.NewReader(payload), MediaType: "text/plain", ExpectedSize: int64(len(payload) + 10)})
 	if !errors.Is(err, ErrSizeMismatch) || len(fake.deletes) != 1 || fake.deletes[0] != "org-1/e2||" {
 		t.Fatalf("err %v deletes %v", err, fake.deletes)
+	}
+	// Rollback delete must still receive a live context even if the caller's context was cancelled.
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = p.Put(cancelled, storage.PutInput{Key: "org-1/e3", Body: bytes.NewReader(payload), MediaType: "text/plain", ExpectedSize: int64(len(payload) + 10)})
+	if !errors.Is(err, ErrSizeMismatch) || len(fake.deletes) != 2 || fake.deleteCtxErrs[1] != nil {
+		t.Fatalf("cancelled rollback: err=%v deletes=%v ctxErrs=%v", err, fake.deletes, fake.deleteCtxErrs)
+	}
+	// Case-insensitive HTTP endpoint detection allows HTTP SAS protocol for local Azurite endpoints.
+	httpAzure, err := NewAzureWithBackend("azure", "c", fake, AzureAuth{Mode: "managed-identity"}, "HTTP://127.0.0.1:10000/devstoreaccount1")
+	if err != nil || !httpAzure.isHTTPEndpoint {
+		t.Fatalf("expected HTTP endpoint detection, err=%v isHTTP=%v", err, httpAzure.isHTTPEndpoint)
+	}
+	// S3 storedVersions respects context cancellation before listing.
+	if _, _, err := NewS3WithClient("s3", "evidence-test", &fakeS3{}, nil).storedVersions(cancelled, "org/ev"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from storedVersions, got %v", err)
 	}
 }
 

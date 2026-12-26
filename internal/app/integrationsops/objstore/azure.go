@@ -62,7 +62,7 @@ func NewAzureWithBackend(name, containerName string, backend AzureBackend, auth 
 		return nil, errors.New("AZURE_STORAGE_CONTAINER is required")
 	}
 	return &Azure{name: name, containerName: containerName, backend: backend, auth: auth,
-		isHTTPEndpoint: strings.HasPrefix(endpoint, "http://"), now: time.Now}, nil
+		isHTTPEndpoint: strings.HasPrefix(strings.ToLower(strings.TrimSpace(endpoint)), "http://"), now: time.Now}, nil
 }
 
 // NewAzure reads AZURE_STORAGE_* with the same precedence as the TS
@@ -178,7 +178,9 @@ func (a *Azure) Put(ctx context.Context, in storage.PutInput) (storage.StoredObj
 		return storage.StoredObject{}, err
 	}
 	if in.ExpectedSize >= 0 && in.ExpectedSize != m.size {
-		_ = a.Delete(ctx, in.Key)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = a.Delete(cleanupCtx, in.Key)
 		return storage.StoredObject{}, ErrSizeMismatch
 	}
 	return storage.StoredObject{
@@ -348,8 +350,12 @@ func (b *sdkBackend) ListVersions(ctx context.Context, prefix string) ([]BlobIte
 		Prefix:  to.Ptr(prefix),
 		Include: container.ListBlobsInclude{Versions: true, Snapshots: true},
 	})
+	const maxAzureListPages = 10_000
 	var out []BlobItem
-	for pager.More() {
+	for pages := 0; pager.More(); pages++ {
+		if pages >= maxAzureListPages {
+			return nil, errors.New("Incomplete evidence version listing")
+		}
 		page, err := pager.NextPage(ctx)
 		if err != nil {
 			return nil, err

@@ -50,8 +50,8 @@ func (s *Service) ConfigureAIProvider(ctx context.Context, a authz.Actor, in AIC
 		return "", err
 	}
 	var apiKey any
-	if in.APIKey != "" {
-		encrypted, err := s.encrypt(strings.TrimSpace(in.APIKey))
+	if trimmedKey := strings.TrimSpace(in.APIKey); trimmedKey != "" {
+		encrypted, err := s.encrypt(trimmedKey)
 		if err != nil {
 			return "", err
 		}
@@ -97,13 +97,17 @@ func (s *Service) isOperatorOllamaOrigin(value string) bool {
 func whatwgOrigin(u *url.URL) string {
 	host := strings.ToLower(u.Hostname())
 	port := u.Port()
-	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
 	}
 	if port != "" {
 		host += ":" + port
 	}
-	return strings.ToLower(u.Scheme) + "://" + host
+	return scheme + "://" + host
 }
 
 // ProviderBaseURL mirrors providerBaseUrl.

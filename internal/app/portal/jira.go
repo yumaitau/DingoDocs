@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -246,7 +247,7 @@ func createJiraIssue(ctx context.Context, cfg jiraConfig, f jiraFinding) (string
 		}},
 		"issuetype": map[string]any{"name": issueType},
 	}})
-	endpoint := cfg.BaseURL + "/rest/api/3/issue"
+	endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/rest/api/3/issue"
 	if _, err := outbound.AssertPublicHTTPURL(ctx, endpoint, jiraOutbound); err != nil {
 		return "", "", outboundError(err)
 	}
@@ -295,9 +296,12 @@ func outboundError(err error) error {
 		return apperr.Domain(blocked.Message).WithCause(err)
 	case errors.Is(err, context.DeadlineExceeded):
 		return apperr.Domain("The operation was aborted due to timeout").WithCause(err)
-	default:
-		return apperr.Domain("fetch failed").WithCause(err)
 	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return apperr.Domain("The operation was aborted due to timeout").WithCause(err)
+	}
+	return apperr.Domain("fetch failed").WithCause(err)
 }
 
 // recordJiraIssue stores the key and audit row (tenant scope).

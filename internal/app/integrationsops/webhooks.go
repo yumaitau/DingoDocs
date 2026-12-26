@@ -32,12 +32,14 @@ func VerifyWebhookSignature(secret string, timestamp int64, body, signature stri
 	if toleranceSeconds <= 0 {
 		toleranceSeconds = 5 * 60
 	}
-	diff := now - timestamp
-	if diff < 0 {
-		diff = -diff
-	}
-	if diff > toleranceSeconds {
-		return false
+	if now >= timestamp {
+		if uint64(now)-uint64(timestamp) > uint64(toleranceSeconds) {
+			return false
+		}
+	} else {
+		if uint64(timestamp)-uint64(now) > uint64(toleranceSeconds) {
+			return false
+		}
 	}
 	expected := SignWebhookPayload(secret, timestamp, body)
 	return len(signature) == len(expected) && subtle.ConstantTimeCompare([]byte(signature), []byte(expected)) == 1

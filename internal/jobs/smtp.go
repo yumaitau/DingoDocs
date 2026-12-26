@@ -10,6 +10,7 @@ import (
 	"net/mail"
 	"net/smtp"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,13 +20,17 @@ import (
 // SMTP_REQUIRE_TLS (defaults to true when SMTP_SECURE != "true"), optional
 // SMTP_USER/SMTP_PASSWORD, and SMTP_FROM (falling back to EMAIL_FROM).
 func sendSMTP(ctx context.Context, to, subject, text string) error {
-	host := os.Getenv("SMTP_HOST")
+	host := strings.TrimSpace(os.Getenv("SMTP_HOST"))
 	if host == "" {
 		return errors.New("SMTP is not configured")
 	}
-	port := os.Getenv("SMTP_PORT")
+	port := strings.TrimSpace(os.Getenv("SMTP_PORT"))
 	if port == "" {
 		port = "587"
+	}
+	portNum, err := strconv.Atoi(port)
+	if err != nil || portNum < 1 || portNum > 65535 {
+		return fmt.Errorf("SMTP_PORT is invalid: %q", port)
 	}
 	from := os.Getenv("SMTP_FROM")
 	if from == "" {

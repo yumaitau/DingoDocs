@@ -7,6 +7,9 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -277,5 +280,24 @@ func TestCountsKeepInsertionOrder(t *testing.T) {
 	b, _ = json.Marshal(newCounts())
 	if string(b) != `{}` {
 		t.Fatal(string(b))
+	}
+}
+
+type fakeTimeoutNetErr struct{}
+
+func (fakeTimeoutNetErr) Error() string   { return "i/o timeout" }
+func (fakeTimeoutNetErr) Timeout() bool   { return true }
+func (fakeTimeoutNetErr) Temporary() bool { return true }
+
+var _ net.Error = fakeTimeoutNetErr{}
+
+func TestPortalNotFoundNoStoreAndOutboundTimeout(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writePortalNotFound(rec, "Report was not found")
+	if rec.Code != http.StatusNotFound || rec.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("status=%d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	if err := outboundError(fakeTimeoutNetErr{}); err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("net timeout error = %v", err)
 	}
 }

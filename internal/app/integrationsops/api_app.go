@@ -73,6 +73,7 @@ func readForm(r *http.Request) (form, error) {
 // stateAction wraps a useActionState action: every failure becomes {error}.
 func (h appHandlers) stateAction(fallback string, run func(w http.ResponseWriter, r *http.Request, f form) (SecretActionState, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		httpx.NoStore(w)
 		f, err := readForm(r)
 		if err != nil {
 			httpx.WriteError(w, r, err)
@@ -156,6 +157,7 @@ func (h appHandlers) createAPIKey(w http.ResponseWriter, r *http.Request, f form
 // revokeAPIKey is a plain form action (no state): errors use the action
 // error envelope.
 func (h appHandlers) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
 	f, err := readForm(r)
 	if err != nil {
 		httpx.WriteError(w, r, err)
@@ -373,6 +375,7 @@ type IntegrationsPage struct {
 }
 
 func (h appHandlers) page(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
 	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
 	if err != nil {
 		httpx.WriteError(w, r, err)

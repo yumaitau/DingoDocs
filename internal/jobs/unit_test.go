@@ -161,6 +161,20 @@ func TestQueueAndDeliveryHelpers(t *testing.T) {
 	if LeaseSeconds() != 120 {
 		t.Fatalf("custom lease = %d", LeaseSeconds())
 	}
+	t.Setenv("JOB_LEASE_SECONDS", "999999999999")
+	if LeaseSeconds() != 24*60*60 {
+		t.Fatalf("upper-clamped lease = %d, want 86400", LeaseSeconds())
+	}
+
+	// sendSMTP rejects invalid SMTP_PORT values before dialing.
+	t.Setenv("SMTP_HOST", "127.0.0.1")
+	t.Setenv("SMTP_FROM", "DingoDocs <notify@dingodocs.test>")
+	for _, badPort := range []string{"0", "-1", "65536", "not-a-port"} {
+		t.Setenv("SMTP_PORT", badPort)
+		if err := sendSMTP(context.Background(), "ops@example.test", "Subject", "Body"); err == nil || !strings.Contains(err.Error(), "SMTP_PORT") {
+			t.Fatalf("port %q accepted: %v", badPort, err)
+		}
+	}
 
 	// InternalJobToken is deterministic 64-hex SHA-256 HMAC.
 	tok := InternalJobToken("secret-key")

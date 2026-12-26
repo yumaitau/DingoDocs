@@ -45,13 +45,18 @@ func (f TypeFilter) sql() string {
 }
 
 // LeaseSeconds is how long a running claim is trusted before another worker
-// may reclaim it (JOB_LEASE_SECONDS, minimum 60, default 30 minutes).
+// may reclaim it (JOB_LEASE_SECONDS, clamped to 60..86400s, default 30 minutes).
 func LeaseSeconds() int {
+	const (
+		minLeaseSeconds     = 60
+		defaultLeaseSeconds = 30 * 60
+		maxLeaseSeconds     = 24 * 60 * 60
+	)
 	value, err := strconv.Atoi(os.Getenv("JOB_LEASE_SECONDS"))
 	if err != nil || value <= 0 {
-		value = 30 * 60
+		value = defaultLeaseSeconds
 	}
-	return max(60, value)
+	return min(maxLeaseSeconds, max(minLeaseSeconds, value))
 }
 
 // Claim marks up to limit ready jobs matching filter as running. Expired

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -267,4 +269,54 @@ func TestInternalJobRunValidationAndUTF8Truncation(t *testing.T) {
 	// Stop is safe to call on nil deps or when no job runtime was started.
 	Stop(nil, time.Second)
 	Stop(svc.D, time.Second)
+}
+
+func TestVerifyWebhookSignatureOverflowSafe(t *testing.T) {
+	secret := "whsec_test_secret"
+	body := `{"event":"finding.published"}`
+	now := int64(1700000000)
+
+	sigNow := SignWebhookPayload(secret, now, body)
+	if !VerifyWebhookSignature(secret, now, body, sigNow, now, 300) {
+		t.Fatal("valid signature rejected")
+	}
+	if !VerifyWebhookSignature(secret, now+300, body, SignWebhookPayload(secret, now+300, body), now, 300) {
+		t.Fatal("boundary future timestamp rejected")
+	}
+	if VerifyWebhookSignature(secret, now+301, body, SignWebhookPayload(secret, now+301, body), now, 300) {
+		t.Fatal("outside tolerance accepted")
+	}
+	// Extreme int64 values that previously overflowed signed subtraction must fail closed.
+	for _, ts := range []int64{math.MinInt64, math.MaxInt64, math.MinInt64 + 1} {
+		sig := SignWebhookPayload(secret, ts, body)
+		if VerifyWebhookSignature(secret, ts, body, sig, now, 300) {
+			t.Fatalf("extreme timestamp %d accepted", ts)
+		}
+		if VerifyWebhookSignature(secret, now, body, sigNow, ts, 300) {
+			t.Fatalf("extreme now %d accepted", ts)
+		}
+	}
+}
+
+func TestWhatwgOriginIPv6AndAppHandlerNoStore(t *testing.T) {
+	u, err := url.Parse("http://[::1]:11434/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := whatwgOrigin(u); got != "http://[::1]:11434" {
+		t.Fatalf("whatwgOrigin IPv6 = %q, want http://[::1]:11434", got)
+	}
+	u80, _ := url.Parse("HTTP://[::1]:80/api")
+	if got := whatwgOrigin(u80); got != "http://[::1]" {
+		t.Fatalf("whatwgOrigin default port IPv6 = %q, want http://[::1]", got)
+	}
+
+	svc := serviceWithEnv(map[string]string{})
+	h := appHandlers{s: svc}
+	req := httptest.NewRequest(http.MethodPost, "/api/app/integrationsops/revoke-api-key", strings.NewReader("{bad json"))
+	rec := httptest.NewRecorder()
+	h.revokeAPIKey(rec, req)
+	if rec.Code != http.StatusBadRequest || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("revokeAPIKey invalid json: status=%d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
 }

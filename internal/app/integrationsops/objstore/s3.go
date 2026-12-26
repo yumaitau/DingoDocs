@@ -181,8 +181,12 @@ func (p *S3) Destroy(ctx context.Context, key string) error {
 }
 
 func (p *S3) storedVersions(ctx context.Context, key string) (versions, markers []string, err error) {
+	const maxVersionPages = 10_000
 	var keyMarker, versionMarker *string
-	for {
+	for pages := 0; pages < maxVersionPages; pages++ {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		page, err := p.client.ListObjectVersions(ctx, &s3.ListObjectVersionsInput{
 			Bucket: aws.String(p.bucket), Prefix: aws.String(key),
 			KeyMarker: keyMarker, VersionIdMarker: versionMarker,
@@ -218,6 +222,7 @@ func (p *S3) storedVersions(ctx context.Context, key string) (versions, markers 
 		}
 		keyMarker, versionMarker = page.NextKeyMarker, page.NextVersionIdMarker
 	}
+	return nil, nil, errors.New("Incomplete evidence version listing")
 }
 
 func (p *S3) Exists(ctx context.Context, key string) (bool, error) {

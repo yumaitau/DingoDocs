@@ -150,6 +150,9 @@ func jsonParseError(body []byte) error {
 	dec := json.NewDecoder(strings.NewReader(text))
 	if dec.Decode(&probe) == nil {
 		offset := int(dec.InputOffset())
+		if offset < 0 || offset > len(text) {
+			offset = len(text)
+		}
 		rest := text[offset:]
 		if pos := offset + len(rest) - len(strings.TrimLeft(rest, " \t\n\r")); pos < len(text) {
 			units := utf16Len(text[:pos])

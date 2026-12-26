@@ -795,6 +795,7 @@ func (h *handlers) setReportVisibility(w http.ResponseWriter, r *http.Request) {
 // ---- /api/portal/* -----------------------------------------------------------
 
 func writePortalNotFound(w http.ResponseWriter, message string) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": message})
 }
 
