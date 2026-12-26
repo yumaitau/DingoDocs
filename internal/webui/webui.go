@@ -82,19 +82,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p := path.Clean("/" + r.URL.Path)
 	if !IsPublic(p) && !session.HasSessionCookie(r) {
-		dest := "/sign-in?next=" + url.QueryEscape(r.URL.Path+querySuffix(r))
+		dest := "/sign-in?next=" + url.QueryEscape(p+querySuffix(r))
 		http.Redirect(w, r, dest, http.StatusTemporaryRedirect)
 		return
 	}
 	if p != "/" {
 		name := strings.TrimPrefix(p, "/")
-		if st, err := fs.Stat(h.files, name); err == nil && !st.IsDir() {
-			if strings.HasPrefix(p, "/assets/") {
-				// Vite content-hashes /assets/* file names.
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		if !hasDotSegment(name) {
+			if st, err := fs.Stat(h.files, name); err == nil && !st.IsDir() {
+				if strings.HasPrefix(p, "/assets/") {
+					// Vite content-hashes /assets/* file names.
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				h.static.ServeHTTP(w, r)
+				return
 			}
-			h.static.ServeHTTP(w, r)
-			return
 		}
 		if publicFile.MatchString(p) {
 			http.NotFound(w, r)
@@ -181,6 +183,15 @@ func IsPage(p string) bool {
 			}
 		}
 		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDotSegment(name string) bool {
+	for _, seg := range strings.Split(name, "/") {
+		if strings.HasPrefix(seg, ".") {
 			return true
 		}
 	}

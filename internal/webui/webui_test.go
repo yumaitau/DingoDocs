@@ -55,6 +55,7 @@ func TestUnknownPageIs404(t *testing.T) {
 		{"/engagements/abc", true, 200},
 		{"/engagements/abc/extra", true, 404},
 		{"/reports/abc/edit", true, 200},
+		{"/.gitkeep", true, 404},
 		{"/no-such-page", false, http.StatusTemporaryRedirect},
 	}
 	for _, c := range cases {
@@ -77,5 +78,21 @@ func TestUnknownPageIs404(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestSignInRedirectCleansProtocolRelativePath(t *testing.T) {
+	h, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "http://dingodocs.test//evil.example/phish?x=1", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("status %d, want %d", rec.Code, http.StatusTemporaryRedirect)
+	}
+	if got := rec.Header().Get("Location"); got != "/sign-in?next=%2Fevil.example%2Fphish%3Fx%3D1" {
+		t.Fatalf("Location = %q", got)
 	}
 }

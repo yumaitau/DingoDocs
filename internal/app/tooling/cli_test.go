@@ -199,3 +199,21 @@ func TestYAMLEscapeRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteFileUsesOwnerOnlyPermissions(t *testing.T) {
+	dir := t.TempDir()
+	env := &cliEnv{Cwd: dir}
+	if err := env.writeFile("findings.yaml", "title: Secret PoC\n"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(dir, "findings.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("file permissions = %o, want 600", perm)
+	}
+	if defaultCLIHTTPClient.Timeout <= 0 {
+		t.Fatal("defaultCLIHTTPClient must set a non-zero timeout")
+	}
+}

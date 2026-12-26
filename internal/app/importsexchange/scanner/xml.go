@@ -176,8 +176,14 @@ var xmlEntities = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&
 
 func decodeXML(value string) string { return xmlEntities.Replace(value) }
 
+var rootPatterns sync.Map
+
 func requireRoot(xml, root string) error {
-	if !regexp.MustCompile(`(?i)<` + regexp.QuoteMeta(root) + `(?:` + jsSpace + `|>)`).MatchString(xml) {
+	v, ok := rootPatterns.Load(root)
+	if !ok {
+		v, _ = rootPatterns.LoadOrStore(root, regexp.MustCompile(`(?i)<`+regexp.QuoteMeta(root)+`(?:`+jsSpace+`|>)`))
+	}
+	if !v.(*regexp.Regexp).MatchString(xml) {
 		return errorf("Expected %s XML document", root)
 	}
 	return nil

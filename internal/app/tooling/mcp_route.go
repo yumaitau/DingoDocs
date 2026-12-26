@@ -2,7 +2,6 @@ package tooling
 
 import (
 	"bytes"
-	"errors"
 	"net"
 	"net/http"
 	"unicode/utf8"
@@ -111,7 +110,7 @@ func (h *mcpHandler) post(w http.ResponseWriter, r *http.Request) {
 	}
 	token := authz.BearerToken(r)
 	if token == "" {
-		httpx.WriteError(w, r, errors.New("Bearer API key is required"))
+		httpx.WriteError(w, r, apperr.APIAuth("Bearer API key is required", http.StatusUnauthorized, ""))
 		return
 	}
 	// Not wrapped in a tenant scope: tools call /api/v1 over HTTP, and those
@@ -139,6 +138,7 @@ func (h *mcpHandler) post(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	httpx.NoStore(w)
 	if response == nil || mcp.IsNotification(payload) {
 		w.WriteHeader(http.StatusAccepted)
 		return

@@ -109,6 +109,11 @@ func FromEnvironment(getenv func(string) string) (*Client, error) {
 	return NewClient(base, key), nil
 }
 
+// maxAPIResponseBytes caps REST responses buffered by the MCP client.
+const maxAPIResponseBytes = 32 << 20
+
+var defaultMCPHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
 // NewClient builds a client with a 30 s per-request timeout
 // (AbortSignal.timeout(30_000)).
 func NewClient(baseURL, apiKey string) *Client {
@@ -142,7 +147,7 @@ func (c *Client) ListEngagements(ctx context.Context) (any, error) {
 }
 
 func (c *Client) GetEngagement(ctx context.Context, id string) (any, error) {
-	return c.request(ctx, "engagements/"+id, "GET", nil, "")
+	return c.request(ctx, "engagements/"+url.PathEscape(id), "GET", nil, "")
 }
 
 func listQuery(engagementID string) string {
@@ -158,7 +163,7 @@ func (c *Client) ListFindings(ctx context.Context, engagementID string) (any, er
 }
 
 func (c *Client) GetFinding(ctx context.Context, id string) (any, error) {
-	return c.request(ctx, "findings/"+id, "GET", nil, "")
+	return c.request(ctx, "findings/"+url.PathEscape(id), "GET", nil, "")
 }
 
 func (c *Client) CreateFinding(ctx context.Context, input *jsonv.Object) (any, error) {
@@ -166,11 +171,11 @@ func (c *Client) CreateFinding(ctx context.Context, input *jsonv.Object) (any, e
 }
 
 func (c *Client) UpdateFinding(ctx context.Context, id string, patch *jsonv.Object) (any, error) {
-	return c.jsonRequest(ctx, "findings/"+id, "PATCH", patch)
+	return c.jsonRequest(ctx, "findings/"+url.PathEscape(id), "PATCH", patch)
 }
 
 func (c *Client) ListNotes(ctx context.Context, engagementID string) (any, error) {
-	return c.request(ctx, "engagements/"+engagementID+"/notes", "GET", nil, "")
+	return c.request(ctx, "engagements/"+url.PathEscape(engagementID)+"/notes", "GET", nil, "")
 }
 
 // AddNote sends {kind:"testing_journal", visibility:"team", ...body}.
@@ -179,27 +184,27 @@ func (c *Client) AddNote(ctx context.Context, input *jsonv.Object) (any, error) 
 	for _, m := range withoutKey(input, "engagementId").Members {
 		body.Set(m.Key, m.Value)
 	}
-	return c.jsonRequest(ctx, "engagements/"+str(input, "engagementId")+"/notes", "POST", body)
+	return c.jsonRequest(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/notes", "POST", body)
 }
 
 func (c *Client) ListTimeline(ctx context.Context, engagementID string) (any, error) {
-	return c.request(ctx, "engagements/"+engagementID+"/timeline", "GET", nil, "")
+	return c.request(ctx, "engagements/"+url.PathEscape(engagementID)+"/timeline", "GET", nil, "")
 }
 
 func (c *Client) AddTimelineEntry(ctx context.Context, input *jsonv.Object) (any, error) {
-	return c.jsonRequest(ctx, "engagements/"+str(input, "engagementId")+"/timeline", "POST", withoutKey(input, "engagementId"))
+	return c.jsonRequest(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/timeline", "POST", withoutKey(input, "engagementId"))
 }
 
 func (c *Client) ListAssets(ctx context.Context, engagementID string) (any, error) {
-	return c.request(ctx, "engagements/"+engagementID+"/assets", "GET", nil, "")
+	return c.request(ctx, "engagements/"+url.PathEscape(engagementID)+"/assets", "GET", nil, "")
 }
 
 func (c *Client) CreateAsset(ctx context.Context, input *jsonv.Object) (any, error) {
-	return c.jsonRequest(ctx, "engagements/"+str(input, "engagementId")+"/assets", "POST", withoutKey(input, "engagementId"))
+	return c.jsonRequest(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/assets", "POST", withoutKey(input, "engagementId"))
 }
 
 func (c *Client) ListScope(ctx context.Context, engagementID string) (any, error) {
-	return c.request(ctx, "engagements/"+engagementID+"/scope", "GET", nil, "")
+	return c.request(ctx, "engagements/"+url.PathEscape(engagementID)+"/scope", "GET", nil, "")
 }
 
 // errExactlyOne mirrors "Provide exactly one of content or filePath".
@@ -270,7 +275,7 @@ func (c *Client) IngestScannerResults(ctx context.Context, input *jsonv.Object, 
 		"content", content,
 		"mode", mode,
 	)
-	return c.jsonRequest(ctx, "engagements/"+str(input, "engagementId")+"/imports", "POST", body)
+	return c.jsonRequest(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/imports", "POST", body)
 }
 
 // CaptureEvidence uploads one file as multipart `files`.
@@ -312,11 +317,11 @@ func (c *Client) CaptureEvidence(ctx context.Context, input *jsonv.Object) (any,
 	if err != nil {
 		return nil, err
 	}
-	return c.request(ctx, "engagements/"+str(input, "engagementId")+"/evidence", "POST", body, contentType)
+	return c.request(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/evidence", "POST", body, contentType)
 }
 
 func (c *Client) LinkEvidence(ctx context.Context, findingID string, evidenceIDs []any) (any, error) {
-	return c.jsonRequest(ctx, "findings/"+findingID+"/evidence", "POST", jsonv.NewObject("evidenceIds", evidenceIDs))
+	return c.jsonRequest(ctx, "findings/"+url.PathEscape(findingID)+"/evidence", "POST", jsonv.NewObject("evidenceIds", evidenceIDs))
 }
 
 func (c *Client) ListTemplates(ctx context.Context, q string, approvedOnly bool) (any, error) {
@@ -338,7 +343,7 @@ func (c *Client) ListTemplates(ctx context.Context, q string, approvedOnly bool)
 func formEscape(s string) string { return url.QueryEscape(s) }
 
 func (c *Client) GetTemplate(ctx context.Context, id string) (any, error) {
-	return c.request(ctx, "templates/"+id, "GET", nil, "")
+	return c.request(ctx, "templates/"+url.PathEscape(id), "GET", nil, "")
 }
 
 func (c *Client) CreateFindingFromTemplate(ctx context.Context, input *jsonv.Object) (any, error) {
@@ -350,11 +355,11 @@ func (c *Client) CreateReport(ctx context.Context, input *jsonv.Object) (any, er
 }
 
 func (c *Client) TransitionReport(ctx context.Context, id, status string) (any, error) {
-	return c.jsonRequest(ctx, "reports/"+id+"/transition", "POST", jsonv.NewObject("status", status))
+	return c.jsonRequest(ctx, "reports/"+url.PathEscape(id)+"/transition", "POST", jsonv.NewObject("status", status))
 }
 
 func (c *Client) ExportReport(ctx context.Context, id, format string) (any, error) {
-	return c.jsonRequest(ctx, "reports/"+id+"/export", "POST", jsonv.NewObject("format", format))
+	return c.jsonRequest(ctx, "reports/"+url.PathEscape(id)+"/export", "POST", jsonv.NewObject("format", format))
 }
 
 func (c *Client) ListTasks(ctx context.Context, engagementID string) (any, error) {
@@ -371,7 +376,7 @@ func (c *Client) TransitionFinding(ctx context.Context, id, status string, reaso
 	if reason == nil {
 		reason = jsonv.Undefined
 	}
-	return c.jsonRequest(ctx, "findings/"+id+"/transition", "POST", jsonv.NewObject("status", status, "reason", reason))
+	return c.jsonRequest(ctx, "findings/"+url.PathEscape(id)+"/transition", "POST", jsonv.NewObject("status", status, "reason", reason))
 }
 
 func (c *Client) RequestRetest(ctx context.Context, id, notes string) (any, error) {
@@ -379,16 +384,16 @@ func (c *Client) RequestRetest(ctx context.Context, id, notes string) (any, erro
 	if notes != "" {
 		body.Set("notes", notes)
 	}
-	return c.jsonRequest(ctx, "findings/"+id+"/retest", "POST", body)
+	return c.jsonRequest(ctx, "findings/"+url.PathEscape(id)+"/retest", "POST", body)
 }
 
 func (c *Client) CompleteRunbookStep(ctx context.Context, input *jsonv.Object) (any, error) {
-	path := "engagements/" + str(input, "engagementId") + "/runbook-steps/" + str(input, "stepId")
+	path := "engagements/" + url.PathEscape(str(input, "engagementId")) + "/runbook-steps/" + url.PathEscape(str(input, "stepId"))
 	return c.jsonRequest(ctx, path, "POST", withoutKey(input, "engagementId", "stepId"))
 }
 
 func (c *Client) LogTime(ctx context.Context, input *jsonv.Object) (any, error) {
-	return c.jsonRequest(ctx, "engagements/"+str(input, "engagementId")+"/time", "POST", withoutKey(input, "engagementId"))
+	return c.jsonRequest(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/time", "POST", withoutKey(input, "engagementId"))
 }
 
 func (c *Client) jsonRequest(ctx context.Context, path, method string, body *jsonv.Object) (any, error) {
@@ -411,7 +416,7 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 	}
 	client := c.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = defaultMCPHTTPClient
 	}
 	res, err := client.Do(req)
 	if err != nil {
@@ -422,9 +427,12 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 		return nil, errors.New("fetch failed")
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(res.Body)
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxAPIResponseBytes+1))
 	if err != nil {
 		return nil, errors.New("fetch failed")
+	}
+	if len(raw) > maxAPIResponseBytes {
+		return nil, errors.New("DingoDocs API response exceeded size limit")
 	}
 	parsed, perr := jsonv.Decode(raw)
 	if perr != nil {

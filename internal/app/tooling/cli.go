@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -120,12 +121,16 @@ func (a cliArgs) path(key string) (string, error) {
 	return a.values[key], nil
 }
 
+const maxCLIResponseBytes = 64 << 20
+
+var defaultCLIHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
 // cliCommand adapts a CLI function to Command.Run. Non-zero exits call
 // os.Exit after the command wrote its own stderr (like process.exit).
 func cliCommand(fn func(ctx context.Context, env *cliEnv, args cliArgs) error) func(ctx context.Context, args []string) error {
 	return func(ctx context.Context, argv []string) error {
 		cwd, _ := os.Getwd()
-		env := &cliEnv{Getenv: os.Getenv, Stdout: os.Stdout, Stderr: os.Stderr, Cwd: cwd, HTTP: http.DefaultClient}
+		env := &cliEnv{Getenv: os.Getenv, Stdout: os.Stdout, Stderr: os.Stderr, Cwd: cwd, HTTP: defaultCLIHTTPClient}
 		code := runCLI(ctx, env, fn, argv)
 		if code != 0 {
 			os.Exit(code)
@@ -199,7 +204,7 @@ func (c *cliEnv) readFile(path string) (string, error) {
 
 func (c *cliEnv) writeFile(path, content string) error {
 	abs := c.resolve(path)
-	if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(abs, []byte(content), 0o600); err != nil {
 		return nodeFSError(err, abs)
 	}
 	return nil
@@ -274,7 +279,7 @@ func splitYAMLDocs(text string) []string {
 	}
 	for i, r := range text {
 		if isJSLineTerminator(r) {
-			end := i + len(string(r))
+			end := i + utf8.RuneLen(r)
 			flush(text[start:end])
 			start = end
 		}
@@ -408,16 +413,19 @@ func (c *cliEnv) httpRequest(ctx context.Context, t *transport, path, method, bo
 	}
 	client := c.HTTP
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultCLIHTTPClient
 	}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, errors.New("fetch failed")
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(res.Body)
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxCLIResponseBytes+1))
 	if err != nil {
 		return nil, errors.New("fetch failed")
+	}
+	if len(raw) > maxCLIResponseBytes {
+		return nil, errors.New("DingoDocs API response exceeded size limit")
 	}
 	text := strings.ToValidUTF8(strings.TrimPrefix(string(raw), "\uFEFF"), "�")
 	var parsed any

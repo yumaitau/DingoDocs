@@ -125,8 +125,8 @@ func TestMCPPostEnvelopes(t *testing.T) {
 	h := newTestRouter(stubHandler(&countingAPI{}, []string{"engagements:read"}))
 	// Notification -> 202 with no body.
 	rec := post(t, h, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, nil)
-	if rec.Code != 202 || rec.Body.Len() != 0 {
-		t.Fatalf("notification %d %q", rec.Code, rec.Body.String())
+	if rec.Code != 202 || rec.Body.Len() != 0 || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("notification %d %q %q", rec.Code, rec.Body.String(), rec.Header().Get("Cache-Control"))
 	}
 	// An invalid envelope without an id still gets 202 (isJsonRpcNotification).
 	rec = post(t, h, `{"jsonrpc":"1.0","method":"x"}`, nil)
@@ -134,8 +134,8 @@ func TestMCPPostEnvelopes(t *testing.T) {
 		t.Fatalf("invalid notification %d", rec.Code)
 	}
 	rec = post(t, h, `{"jsonrpc":"2.0","id":1,"method":"ping"}`, nil)
-	if rec.Code != 200 || rec.Body.String() != `{"jsonrpc":"2.0","id":1,"result":{}}` {
-		t.Fatalf("ping %d %s", rec.Code, rec.Body.String())
+	if rec.Code != 200 || rec.Body.String() != `{"jsonrpc":"2.0","id":1,"result":{}}` || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("ping %d %s %q", rec.Code, rec.Body.String(), rec.Header().Get("Cache-Control"))
 	}
 	rec = post(t, h, `{not json`, map[string]string{"X-Request-Id": "req-1"})
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), `"code":"invalid_json"`) || !strings.Contains(rec.Body.String(), `"requestId":"req-1"`) {
@@ -159,6 +159,18 @@ func TestMCPPostEnvelopes(t *testing.T) {
 	h.ServeHTTP(out, req)
 	if out.Code != 401 || out.Header().Get("WWW-Authenticate") != `Bearer realm="DingoDocs API"` {
 		t.Fatalf("no bearer %d %v", out.Code, out.Header())
+	}
+	// Defensive: even if authenticate succeeds without a Bearer header, post returns 401 instead of 500.
+	permissive := newTestRouter(&mcpHandler{
+		authenticate: func(*http.Request) (authz.Actor, error) {
+			return authz.Actor{OrganisationID: "org", APIKeyID: "key"}, nil
+		},
+		api: func(*http.Request, string) mcp.API { return &countingAPI{} },
+	})
+	out = httptest.NewRecorder()
+	permissive.ServeHTTP(out, httptest.NewRequest("POST", "/api/mcp", strings.NewReader(`{}`)))
+	if out.Code != 401 || out.Header().Get("WWW-Authenticate") != `Bearer realm="DingoDocs API"` {
+		t.Fatalf("missing bearer after auth %d %v", out.Code, out.Header())
 	}
 }
 
