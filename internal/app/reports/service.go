@@ -1488,7 +1488,7 @@ func (s *Service) GenerateJobForOrg(ctx context.Context, organisationID, reportV
 	var clientID, reportID string
 	err = s.DB.System().QueryRow(ctx, `select r.client_id::text, r.id::text from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where r.id = $1 and r.organisation_id = $2 and r.deleted_at is null and e.deleted_at is null limit 1`, v.ReportID, v.OrganisationID).Scan(&clientID, &reportID)
+where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, v.ReportID, v.OrganisationID).Scan(&clientID, &reportID)
 	if db.IsNoRows(err) {
 		return nil
 	}

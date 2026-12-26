@@ -619,8 +619,9 @@ type reportRow struct {
 
 // ListEngagementReports mirrors listEngagementReports.
 func (s *Service) ListEngagementReports(ctx context.Context, organisationID, engagementID string) ([]reportRow, error) {
-	rows, err := s.d.DB.Q(ctx).Query(ctx, `select id, title, status::text, created_at, updated_at from reports
-where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by updated_at desc`, organisationID, engagementID)
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select r.id, r.title, r.status::text, r.created_at, r.updated_at from reports r
+inner join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null order by r.updated_at desc`, organisationID, engagementID)
 	return collect(rows, err, func(row pgx.Row) (reportRow, error) {
 		var x reportRow
 		return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CreatedAt, &x.UpdatedAt)
