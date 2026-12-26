@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -745,6 +746,40 @@ values ($1,$2::uuid,$3,$4::uuid,'malware.bin','local',$2::text||'/'||$4::text||'
 		})
 		if !IsScopeError(err) {
 			t.Fatalf("soft-deleted engagement GetExport err = %v, want ScopeError", err)
+		}
+	})
+
+	t.Run("serialises concurrent first-time CreateTemplate calls with the same name", func(t *testing.T) {
+		const workers = 4
+		versions := make([]int, workers)
+		errs := make([]error, workers)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		name := "Concurrent First Template " + uuid.NewString()[:8]
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				errs[idx] = f.in(f.orgA, func(ctx context.Context) error {
+					row, err := f.svc.CreateTemplate(ctx, meta, author, name, "", mustJSON(testDefinition()), nil)
+					if row != nil {
+						versions[idx] = row.Version
+					}
+					return err
+				})
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("concurrent CreateTemplate %d failed: %v", i, err)
+			}
+		}
+		slices.Sort(versions)
+		if !slices.Equal(versions, []int{1, 2, 3, 4}) {
+			t.Fatalf("concurrent CreateTemplate versions = %v, want [1 2 3 4]", versions)
 		}
 	})
 }

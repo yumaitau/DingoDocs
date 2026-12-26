@@ -35,8 +35,9 @@ func hashToken(token string) string {
 
 func (h *handler) requireActorRole(ctx context.Context, actor SecurityActor) (authz.Role, error) {
 	var role string
-	err := h.d.DB.Q(ctx).QueryRow(ctx, `select role from organisation_members
-where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, actor.OrganisationID, actor.UserID).Scan(&role)
+	err := h.d.DB.Q(ctx).QueryRow(ctx, `select m.role from organisation_members m
+join organisations o on o.id = m.organisation_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null limit 1`, actor.OrganisationID, actor.UserID).Scan(&role)
 	if db.IsNoRows(err) {
 		return "", apperr.Domain("User is not an active organisation member")
 	}
@@ -291,7 +292,9 @@ func (h *handler) RevokeSecureInvitation(ctx context.Context, actor SecurityActo
 	return h.d.DB.Tx(ctx, func(ctx context.Context) error {
 		var id string
 		err := h.d.DB.Q(ctx).QueryRow(ctx, `update organisation_invitations set revoked_at = now()
-where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null returning id`,
+where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null
+  and exists (select 1 from organisations o where o.id = organisation_invitations.organisation_id and o.deleted_at is null)
+returning id`,
 			invitationID, actor.OrganisationID).Scan(&id)
 		if db.IsNoRows(err) {
 			return apperr.Domain("Active invitation was not found")

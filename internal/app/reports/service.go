@@ -397,13 +397,16 @@ func (s *Service) CreateTemplate(ctx context.Context, meta audit.RequestMeta, a 
 		q := s.q(ctx)
 		if clientID != "" {
 			var id string
-			err := q.QueryRow(ctx, `select id::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, clientID, a.OrganisationID).Scan(&id)
+			err := q.QueryRow(ctx, `select id::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, clientID, a.OrganisationID).Scan(&id)
 			if db.IsNoRows(err) {
 				return ScopeError("Client is unavailable")
 			}
 			if err != nil {
 				return err
 			}
+		}
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, "report_template:"+a.OrganisationID+":"+name); err != nil {
+			return err
 		}
 		var latest int
 		err := q.QueryRow(ctx, `select version from report_templates where organisation_id = $1 and name = $2 order by version desc limit 1 for update`, a.OrganisationID, name).Scan(&latest)
@@ -436,6 +439,9 @@ func (s *Service) ReviseTemplate(ctx context.Context, meta audit.RequestMeta, a 
 	err = s.DB.Tx(ctx, func(ctx context.Context) error {
 		t, err := s.requireTemplate(ctx, a.OrganisationID, templateID)
 		if err != nil {
+			return err
+		}
+		if _, err := s.q(ctx).Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, "report_template:"+a.OrganisationID+":"+t.Name); err != nil {
 			return err
 		}
 		var latestID string

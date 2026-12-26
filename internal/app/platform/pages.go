@@ -251,7 +251,7 @@ where h.organisation_id = $1 and h.released_at is null`, actor.OrganisationID)
 			return err
 		}
 		var region *string
-		err = q.QueryRow(ctx, `select data_region, security_policy from organisations where id = $1 limit 1`, actor.OrganisationID).Scan(&region, &policyRaw)
+		err = q.QueryRow(ctx, `select data_region, security_policy from organisations where id = $1 and deleted_at is null limit 1`, actor.OrganisationID).Scan(&region, &policyRaw)
 		if err != nil && !db.IsNoRows(err) {
 			return err
 		}

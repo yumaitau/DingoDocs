@@ -443,3 +443,27 @@ func TestTablesPadShortRowsToHeaderWidth(t *testing.T) {
 		t.Fatalf("markdownTable did not pad short row: %#v", md)
 	}
 }
+
+func TestIsSafeRedirectURL(t *testing.T) {
+	for _, good := range []string{
+		"https://s3.ap-southeast-2.amazonaws.com/bucket/report.pdf?X-Amz-Signature=abc",
+		"http://minio.internal:9000/bucket/report.pdf",
+	} {
+		if !isSafeRedirectURL(good) {
+			t.Fatalf("expected safe redirect URL %q", good)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		"javascript:alert(1)",
+		"https://",
+		"https://user:pass@storage.example/report.pdf",
+		"https://storage.example/report.pdf\r\nX-Injected: 1",
+		"https://storage.example/report.pdf\x00",
+		"https://storage.example/report.pdf\x7f",
+	} {
+		if isSafeRedirectURL(bad) {
+			t.Fatalf("accepted unsafe redirect URL %q", bad)
+		}
+	}
+}

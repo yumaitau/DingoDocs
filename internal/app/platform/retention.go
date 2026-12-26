@@ -263,41 +263,44 @@ type SoftDeleted struct {
 
 // ApplyRetention mirrors applyRetention(organisationId, asOf).
 func (h *handler) ApplyRetention(ctx context.Context, organisationID string, asOf time.Time) (SoftDeleted, error) {
-	q := h.d.DB.Q(ctx)
 	var out SoftDeleted
-	heldEvidence := func(column string) string {
-		return `select 1 from evidence_legal_holds lh where lh.organisation_id = $1 and lh.evidence_id = ` + column + ` and lh.released_at is null`
-	}
-	engagementHasHold := func(column string) string {
-		return `exists (select 1 from evidence ev where ev.organisation_id = $1 and ev.engagement_id = ` + column + ` and exists (` + heldEvidence("ev.id") + `))`
-	}
-	tag, err := q.Exec(ctx, `update findings set deleted_at = $2, updated_at = $2
+	err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		heldEvidence := func(column string) string {
+			return `select 1 from evidence_legal_holds lh where lh.organisation_id = $1 and lh.evidence_id = ` + column + ` and lh.released_at is null`
+		}
+		engagementHasHold := func(column string) string {
+			return `exists (select 1 from evidence ev where ev.organisation_id = $1 and ev.engagement_id = ` + column + ` and exists (` + heldEvidence("ev.id") + `))`
+		}
+		tag, err := q.Exec(ctx, `update findings set deleted_at = $2, updated_at = $2
 where organisation_id = $1 and deleted_at is null and retain_until <= $2
   and not exists (select 1 from evidence_findings ef where ef.organisation_id = $1 and ef.finding_id = findings.id and exists (`+heldEvidence("ef.evidence_id")+`))
   and not `+engagementHasHold("findings.engagement_id"), organisationID, asOf)
-	if err != nil {
-		return out, err
-	}
-	out.Findings = int(tag.RowsAffected())
-	tag, err = q.Exec(ctx, `update reports set status = 'archived', updated_at = $2
+		if err != nil {
+			return err
+		}
+		out.Findings = int(tag.RowsAffected())
+		tag, err = q.Exec(ctx, `update reports set status = 'archived', updated_at = $2
 where organisation_id = $1 and retain_until <= $2 and status <> 'archived'
   and not `+engagementHasHold("reports.engagement_id"), organisationID, asOf)
-	if err != nil {
-		return out, err
-	}
-	out.Reports = int(tag.RowsAffected())
-	tag, err = q.Exec(ctx, `update engagements set deleted_at = $2, updated_at = $2
+		if err != nil {
+			return err
+		}
+		out.Reports = int(tag.RowsAffected())
+		tag, err = q.Exec(ctx, `update engagements set deleted_at = $2, updated_at = $2
 where organisation_id = $1 and deleted_at is null and retain_until <= $2 and not `+engagementHasHold("engagements.id"), organisationID, asOf)
-	if err != nil {
-		return out, err
-	}
-	out.Engagements = int(tag.RowsAffected())
-	if out.Findings > 0 || out.Reports > 0 || out.Engagements > 0 {
-		err = h.auditDirect(ctx, audit.Event{
-			OrganisationID: organisationID, Action: "retention.apply", TargetType: "organisation", TargetID: organisationID,
-			Metadata: map[string]any{"asOf": db.JSTime(asOf), "softDeleted": out},
-		})
-	}
+		if err != nil {
+			return err
+		}
+		out.Engagements = int(tag.RowsAffected())
+		if out.Findings > 0 || out.Reports > 0 || out.Engagements > 0 {
+			return h.auditDirect(ctx, audit.Event{
+				OrganisationID: organisationID, Action: "retention.apply", TargetType: "organisation", TargetID: organisationID,
+				Metadata: map[string]any{"asOf": db.JSTime(asOf), "softDeleted": out},
+			})
+		}
+		return nil
+	})
 	return out, err
 }
 

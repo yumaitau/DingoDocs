@@ -1459,7 +1459,7 @@ func (s *Service) CreateRiskMatrix(ctx context.Context, a Actor, clientID, name 
 		var client any
 		if clientID != "" {
 			var id string
-			err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null`, clientID, a.OrganisationID).Scan(&id)
+			err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null for share`, clientID, a.OrganisationID).Scan(&id)
 			if db.IsNoRows(err) {
 				return ScopeError("Client is unavailable")
 			}
@@ -1467,6 +1467,9 @@ func (s *Service) CreateRiskMatrix(ctx context.Context, a Actor, clientID, name 
 				return err
 			}
 			client = clientID
+		}
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, "risk_matrix:"+a.OrganisationID+":"+name); err != nil {
+			return err
 		}
 		var latest int
 		err := q.QueryRow(ctx, `select version from risk_matrices where organisation_id = $1 and name = $2

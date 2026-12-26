@@ -316,12 +316,11 @@ func (h *handler) updateDataRegion(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		_, err = q.Exec(ctx, `update organisations set data_region = $2, updated_at = now() where id = $1 and deleted_at is null`, actor.OrganisationID, region)
-		return err
+		if _, err := q.Exec(ctx, `update organisations set data_region = $2, updated_at = now() where id = $1 and deleted_at is null`, actor.OrganisationID, region); err != nil {
+			return err
+		}
+		return h.d.Audit.Record(ctx, audit_meta(r), auditEvent(actor, "organisation.data_region.updated", map[string]any{"from": previous, "to": region}, nil, nil).Event)
 	})
-	if err == nil {
-		err = h.d.Audit.Record(ctx, audit_meta(r), auditEvent(actor, "organisation.data_region.updated", map[string]any{"from": previous, "to": region}, nil, nil).Event)
-	}
 	if err != nil {
 		httpx.WriteActionError(w, r, err, "")
 		return
@@ -383,13 +382,13 @@ func (h *handler) saveMFAPolicy(w http.ResponseWriter, r *http.Request) {
 			previous = current.Clone()
 			current.Set("mfaMode", mode)
 			current.Set("mfaGracePeriodDays", days)
-			return h.savePolicy(ctx, actor.OrganisationID, current)
-		})
-		if err == nil {
-			err = h.d.Audit.Record(r.Context(), audit_meta(r), auditEvent(actor, "organisation.mfa_policy.updated", nil,
+			if err := h.savePolicy(ctx, actor.OrganisationID, current); err != nil {
+				return err
+			}
+			return h.d.Audit.Record(ctx, audit_meta(r), auditEvent(actor, "organisation.mfa_policy.updated", nil,
 				map[string]any{"mfaMode": previous.GetOrNil("mfaMode"), "mfaGracePeriodDays": previous.GetOrNil("mfaGracePeriodDays")},
 				map[string]any{"mfaMode": mode, "mfaGracePeriodDays": days}).Event)
-		}
+		})
 		if err != nil {
 			return stateResult{Error: userFacing(err, "Could not save MFA requirement")}
 		}
@@ -522,6 +521,9 @@ func (h *handler) saveJiraConnection(w http.ResponseWriter, r *http.Request) {
 		}
 		err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
+			if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, "integration_connection:"+actor.OrganisationID+":jira"); err != nil {
+				return err
+			}
 			var existing string
 			err := q.QueryRow(ctx, `select id from integration_connections where organisation_id = $1 and provider = 'jira' limit 1 for update`, actor.OrganisationID).Scan(&existing)
 			switch {
@@ -1025,22 +1027,21 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			after = next
-			return h.savePolicy(ctx, actor.OrganisationID, next)
-		})
-		if err != nil {
-			return fail(err)
-		}
-		prevSummary, nextSummary := ssoAuditSummary(before), ssoAuditSummary(after)
-		changed := []string{}
-		for _, kv := range nextSummary {
-			prevRaw, _ := prevSummary.GetRaw(kv.Key)
-			if string(prevRaw) != string(kv.Value) {
-				changed = append(changed, kv.Key)
+			if err := h.savePolicy(ctx, actor.OrganisationID, next); err != nil {
+				return err
 			}
-		}
-		err = h.d.Audit.Record(r.Context(), audit_meta(r), auditEvent(actor, "organisation.sso_policy.updated",
-			map[string]any{"changed": changed, "oidcClientRotated": clientSecret != ""},
-			prevSummary.Map(), nextSummary.Map()).Event)
+			prevSummary, nextSummary := ssoAuditSummary(before), ssoAuditSummary(after)
+			changed := []string{}
+			for _, kv := range nextSummary {
+				prevRaw, _ := prevSummary.GetRaw(kv.Key)
+				if string(prevRaw) != string(kv.Value) {
+					changed = append(changed, kv.Key)
+				}
+			}
+			return h.d.Audit.Record(ctx, audit_meta(r), auditEvent(actor, "organisation.sso_policy.updated",
+				map[string]any{"changed": changed, "oidcClientRotated": clientSecret != ""},
+				prevSummary.Map(), nextSummary.Map()).Event)
+		})
 		if err != nil {
 			return fail(err)
 		}

@@ -674,6 +674,18 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 			t.Fatal(string(body))
 		}
 	})
+
+	t.Run("requireActorRole refuses soft-deleted organisations", func(t *testing.T) {
+		deletedOrg := f.org("Deleted Security Org")
+		f.member(deletedOrg, owner, "organisation_owner")
+		_, err := f.pool.Exec(context.Background(), `update organisations set deleted_at = now() where id = $1`, deletedOrg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.h.requireActorRole(context.Background(), SecurityActor{OrganisationID: deletedOrg, UserID: owner}); err == nil {
+			t.Fatal("expected soft-deleted organisation to be rejected by requireActorRole")
+		}
+	})
 }
 
 func chiRouter() chi.Router { return chi.NewRouter() }
