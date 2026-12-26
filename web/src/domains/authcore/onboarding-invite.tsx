@@ -23,7 +23,10 @@ export function OnboardingPage() {
     queryKey: ["authcore", "onboarding"],
     queryFn: () =>
       api<{ redirect: string | null }>("/api/app/authcore/onboarding"),
+    retry: false,
   });
+  if (state.error instanceof ApiError && state.error.status === 401)
+    return <Navigate to="/sign-in?next=%2Fonboarding" replace />;
   if (state.data?.redirect && isSafeInternalPath(state.data.redirect))
     return <Navigate to={state.data.redirect} replace />;
 
@@ -132,7 +135,7 @@ export function InvitationPage() {
 
   async function accept(event: FormEvent) {
     event.preventDefault();
-    if (inFlight.current || pending) return;
+    if (inFlight.current || pending || !invitation.data) return;
     inFlight.current = true;
     setPending(true);
     setError("");

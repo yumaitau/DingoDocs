@@ -12,6 +12,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FindingAssistPanel } from "./assist-panel";
 import { EvidenceUploadZone } from "./evidence-section";
+import FindingsLibraryPage from "./findings-library";
 import {
   formatBytes,
   formatDateTime,
@@ -392,5 +393,49 @@ describe("findings workspace sections", () => {
     expect(screen.getByText("pending.png")).toBeVisible();
     expect(screen.getByText("infected.png")).toBeVisible();
     expect(screen.getByText("quarantined.png")).toBeVisible();
+  });
+
+  it("shows loading state and surfaces query errors on FindingsLibraryPage", async () => {
+    let release!: () => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = () =>
+              resolve(
+                new Response(
+                  JSON.stringify({
+                    templates: [],
+                    clients: [],
+                    matrices: [],
+                    timeZone: "UTC",
+                  }),
+                  {
+                    status: 200,
+                    headers: { "content-type": "application/json" },
+                  },
+                ),
+              );
+          }),
+      ),
+    );
+    mount(<FindingsLibraryPage />);
+    expect(screen.getByText("Loading templates…")).toBeVisible();
+    release();
+    expect(
+      await screen.findByText("No templates match this search."),
+    ).toBeVisible();
+
+    cleanup();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    respond(403, {
+      error: { code: "permission_denied", message: "Access denied" },
+      requestId: "r",
+    });
+    mount(<FindingsLibraryPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "boundary: Access denied",
+    );
   });
 });

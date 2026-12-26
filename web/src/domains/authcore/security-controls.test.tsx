@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, type AppSession } from "@/lib/session";
 import AccountSecurityPage from "./account-security-page";
 import { SecurityControls } from "./index";
-import { InvitationPage } from "./onboarding-invite";
+import { InvitationPage, OnboardingPage } from "./onboarding-invite";
 import { ForgotPasswordPage } from "./password-pages";
 
 function session(twoFactorEnabled: boolean): AppSession {
@@ -234,6 +234,43 @@ describe("SecurityControls", () => {
       expect(await within(row).findByRole("alert")).toHaveTextContent(
         "Could not revoke session",
       );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("redirects OnboardingPage to sign-in when unauthenticated", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code: "authentication_required",
+                message: "Authentication required",
+              },
+            }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+    try {
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <MemoryRouter initialEntries={["/onboarding"]}>
+            <Routes>
+              <Route path="/onboarding" element={<OnboardingPage />} />
+              <Route path="/sign-in" element={<p>Sign-in route</p>} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText("Sign-in route")).toBeVisible();
     } finally {
       vi.unstubAllGlobals();
     }

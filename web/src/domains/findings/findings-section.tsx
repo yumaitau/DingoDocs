@@ -161,6 +161,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
             <input
               className={field}
               name="identifier"
+              maxLength={80}
               placeholder="F-001"
               required
             />
@@ -346,6 +347,8 @@ function FindingRecord({
               <input
                 className={field}
                 name="title"
+                minLength={2}
+                maxLength={240}
                 defaultValue={finding.title}
                 required
               />
@@ -378,6 +381,7 @@ function FindingRecord({
               <input
                 className={field}
                 name="cvssVector"
+                maxLength={180}
                 defaultValue={finding.cvssVector ?? ""}
                 placeholder="CVSS:3.1/… or CVSS:4.0/…"
               />
@@ -386,6 +390,7 @@ function FindingRecord({
               <input
                 className={field}
                 name="likelihood"
+                maxLength={120}
                 defaultValue={finding.likelihood ?? ""}
               />
             </Field>
@@ -393,6 +398,7 @@ function FindingRecord({
               <input
                 className={field}
                 name="impact"
+                maxLength={120}
                 defaultValue={finding.impact ?? ""}
               />
             </Field>

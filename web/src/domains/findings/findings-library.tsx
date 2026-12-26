@@ -67,7 +67,7 @@ export default function FindingsLibraryPage() {
   const tag = params.get("tag") ?? "";
   const framework = params.get("framework") ?? "";
   const assessmentType = params.get("assessmentType") ?? "";
-  const { data } = useQuery({
+  const { data, isPending, isError, error } = useQuery({
     queryKey: [
       "findings",
       "library",
@@ -84,6 +84,7 @@ export default function FindingsLibraryPage() {
   });
   const matrixAction = useFormAction("/api/app/findings/risk-matrices");
   const createAction = useFormAction("/api/app/findings/templates");
+  if (isError) throw error;
 
   return (
     <>
@@ -117,7 +118,13 @@ export default function FindingsLibraryPage() {
             </p>
             <form onSubmit={matrixAction.onSubmit} className="mt-4 space-y-3">
               <Field label="Matrix name">
-                <input className={field} name="name" required />
+                <input
+                  className={field}
+                  name="name"
+                  minLength={2}
+                  maxLength={120}
+                  required
+                />
               </Field>
               <Field label="Client scope">
                 <select className={field} name="clientId" defaultValue="">
@@ -178,6 +185,7 @@ export default function FindingsLibraryPage() {
               <span className="text-sm font-medium">Search templates</span>
               <input
                 name="q"
+                maxLength={200}
                 defaultValue={q}
                 placeholder="Title, stable key, CWE, OWASP, tag, or mapping"
                 className={`${field} pl-9`}
@@ -198,6 +206,7 @@ export default function FindingsLibraryPage() {
               Tag
               <input
                 name="tag"
+                maxLength={200}
                 defaultValue={tag}
                 placeholder="e.g. api, locale:en"
                 className={field}
@@ -207,6 +216,7 @@ export default function FindingsLibraryPage() {
               Framework
               <input
                 name="framework"
+                maxLength={200}
                 defaultValue={framework}
                 placeholder="e.g. OWASP, CWE-89"
                 className={field}
@@ -216,6 +226,7 @@ export default function FindingsLibraryPage() {
               Assessment type
               <input
                 name="assessmentType"
+                maxLength={200}
                 defaultValue={assessmentType}
                 placeholder="e.g. API Assessment"
                 className={field}
@@ -228,6 +239,15 @@ export default function FindingsLibraryPage() {
             </div>
           </form>
           <div className="space-y-3">
+            {isPending ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border bg-paper p-12 text-center text-sm text-slate-500"
+              >
+                Loading templates…
+              </div>
+            ) : null}
             {data?.templates.map((row) => (
               <TemplateRecord key={row.id} row={row} timeZone={data.timeZone} />
             ))}
@@ -359,6 +379,7 @@ function TemplateForm({
           <input
             className={field}
             name="stableKey"
+            maxLength={120}
             placeholder="auto-generated when blank"
           />
         </Field>
@@ -367,6 +388,8 @@ function TemplateForm({
         <input
           className={field}
           name="title"
+          minLength={2}
+          maxLength={240}
           required
           defaultValue={template?.title}
         />
@@ -386,6 +409,7 @@ function TemplateForm({
         <input
           className={field}
           name="likelihood"
+          maxLength={120}
           defaultValue={template?.likelihood ?? ""}
         />
       </Field>
@@ -506,6 +530,7 @@ function ReviewForm({ id, option }: { id: string; option: string }) {
         <textarea
           className={area}
           name="reason"
+          maxLength={4000}
           required
           placeholder="Required changes"
         />
