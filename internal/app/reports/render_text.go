@@ -324,7 +324,11 @@ func htmlTable(headers []string, rows [][]string) string {
 	b.WriteString("</tr></thead><tbody>")
 	for _, row := range rows {
 		b.WriteString("<tr>")
-		for _, c := range row {
+		for i := range headers {
+			c := ""
+			if i < len(row) {
+				c = row[i]
+			}
 			b.WriteString("<td>" + escapeHTML(c) + "</td>")
 		}
 		b.WriteString("</tr>")
@@ -455,9 +459,11 @@ func markdownTable(headers []string, rows [][]string) []string {
 	}
 	out := []string{"| " + strings.Join(headCells, " | ") + " |", "| " + strings.Join(sep, " | ") + " |"}
 	for _, row := range rows {
-		cells := make([]string, len(row))
-		for i, c := range row {
-			cells[i] = markdownCellReplacer.Replace(c)
+		cells := make([]string, len(headers))
+		for i := range headers {
+			if i < len(row) {
+				cells[i] = markdownCellReplacer.Replace(row[i])
+			}
 		}
 		out = append(out, "| "+strings.Join(cells, " | ")+" |")
 	}

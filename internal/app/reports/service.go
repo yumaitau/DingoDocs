@@ -213,6 +213,8 @@ type VersionRow struct {
 
 const versionCols = `id::text, organisation_id::text, report_id::text, version, status::text, content, redaction_terms, immutable, client_visible, storage_key_pdf, storage_key_docx, export_keys, export_checksums, render_status, render_error, rendered_at, checksum, created_by::text, approved_by::text, approved_at, client_approved_by::text, client_approved_at, published_at, created_at`
 
+const versionColsV = `v.id::text, v.organisation_id::text, v.report_id::text, v.version, v.status::text, v.content, v.redaction_terms, v.immutable, v.client_visible, v.storage_key_pdf, v.storage_key_docx, v.export_keys, v.export_checksums, v.render_status, v.render_error, v.rendered_at, v.checksum, v.created_by::text, v.approved_by::text, v.approved_at, v.client_approved_by::text, v.client_approved_at, v.published_at, v.created_at`
+
 func scanVersion(row pgx.Row) (*VersionRow, error) {
 	var v VersionRow
 	var content, keys, sums []byte
@@ -265,12 +267,24 @@ func (s *Service) requireTemplate(ctx context.Context, organisationID, id string
 }
 
 func (s *Service) requireReport(ctx context.Context, organisationID, id string) (*ReportRow, error) {
+	return s.loadReport(ctx, organisationID, id, false)
+}
+
+func (s *Service) lockReport(ctx context.Context, organisationID, id string) (*ReportRow, error) {
+	return s.loadReport(ctx, organisationID, id, true)
+}
+
+func (s *Service) loadReport(ctx context.Context, organisationID, id string, forUpdate bool) (*ReportRow, error) {
 	if !db.IsUUID(id) {
 		return nil, ScopeError("")
 	}
+	lock := ""
+	if forUpdate {
+		lock = " for update of r"
+	}
 	r, err := scanReport(s.q(ctx).QueryRow(ctx, `select `+reportColsR+` from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, id, organisationID))
+where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`+lock, id, organisationID))
 	if db.IsNoRows(err) {
 		return nil, ScopeError("")
 	}
@@ -376,35 +390,40 @@ func (s *Service) CreateTemplate(ctx context.Context, meta audit.RequestMeta, a 
 	if err != nil {
 		return nil, err
 	}
-	if clientID != "" {
-		var id string
-		err := s.q(ctx).QueryRow(ctx, `select id::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, clientID, a.OrganisationID).Scan(&id)
-		if db.IsNoRows(err) {
-			return nil, ScopeError("Client is unavailable")
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
 	name = strings.TrimSpace(name)
-	var latest int
-	err = s.q(ctx).QueryRow(ctx, `select coalesce(max(version), 0) from report_templates where organisation_id = $1 and name = $2`, a.OrganisationID, name).Scan(&latest)
-	if err != nil {
-		return nil, err
-	}
 	stored, _ := json.Marshal(def)
-	row, err := scanTemplate(s.q(ctx).QueryRow(ctx, `insert into report_templates (organisation_id, client_id, name, version, definition, custom_css, created_by)
+	var row *TemplateRow
+	err = s.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.q(ctx)
+		if clientID != "" {
+			var id string
+			err := q.QueryRow(ctx, `select id::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, clientID, a.OrganisationID).Scan(&id)
+			if db.IsNoRows(err) {
+				return ScopeError("Client is unavailable")
+			}
+			if err != nil {
+				return err
+			}
+		}
+		var latest int
+		err := q.QueryRow(ctx, `select version from report_templates where organisation_id = $1 and name = $2 order by version desc limit 1 for update`, a.OrganisationID, name).Scan(&latest)
+		if err != nil && !db.IsNoRows(err) {
+			return err
+		}
+		row, err = scanTemplate(q.QueryRow(ctx, `insert into report_templates (organisation_id, client_id, name, version, definition, custom_css, created_by)
 values ($1, $2, $3, $4, $5, $6, $7) returning `+templateCols,
-		a.OrganisationID, nullable(clientID), name, latest+1, stored, customCSS, a.UserID))
-	if err != nil {
-		return nil, err
-	}
-	var client any
-	if clientID != "" {
-		client = clientID
-	}
-	return row, s.audit(ctx, meta, a, "report_template.created", "report_template", row.ID,
-		map[string]any{"name": name, "version": row.Version, "clientId": client}, nil, nil)
+			a.OrganisationID, nullable(clientID), name, latest+1, stored, customCSS, a.UserID))
+		if err != nil {
+			return err
+		}
+		var client any
+		if clientID != "" {
+			client = clientID
+		}
+		return s.audit(ctx, meta, a, "report_template.created", "report_template", row.ID,
+			map[string]any{"name": name, "version": row.Version, "clientId": client}, nil, nil)
+	})
+	return row, err
 }
 
 // ReviseTemplate mirrors reviseReportTemplate.
@@ -420,7 +439,7 @@ func (s *Service) ReviseTemplate(ctx context.Context, meta audit.RequestMeta, a 
 			return err
 		}
 		var latestID string
-		if err := s.q(ctx).QueryRow(ctx, `select id::text from report_templates where organisation_id = $1 and name = $2 order by version desc limit 1`, a.OrganisationID, t.Name).Scan(&latestID); err != nil || latestID != t.ID {
+		if err := s.q(ctx).QueryRow(ctx, `select id::text from report_templates where organisation_id = $1 and name = $2 order by version desc limit 1 for update`, a.OrganisationID, t.Name).Scan(&latestID); err != nil || latestID != t.ID {
 			return domainErr("Only the latest report template can be revised")
 		}
 		stored, _ := json.Marshal(def)
@@ -610,7 +629,7 @@ func (s *Service) buildModel(ctx context.Context, in buildInput) (*DocumentModel
 	var orgName string
 	var orgBrand orgBranding
 	var orgBrandRaw []byte
-	if err := q.QueryRow(ctx, `select name, branding from organisations where id = $1 limit 1`, in.OrganisationID).Scan(&orgName, &orgBrandRaw); err != nil && !db.IsNoRows(err) {
+	if err := q.QueryRow(ctx, `select name, branding from organisations where id = $1 and deleted_at is null limit 1`, in.OrganisationID).Scan(&orgName, &orgBrandRaw); err != nil && !db.IsNoRows(err) {
 		return nil, nil, err
 	}
 	_ = json.Unmarshal(orgBrandRaw, &orgBrand)
@@ -618,7 +637,7 @@ func (s *Service) buildModel(ctx context.Context, in buildInput) (*DocumentModel
 	var clientAddress, clientIndustry *string
 	var clientBrandRaw []byte
 	clientFound := true
-	err = q.QueryRow(ctx, `select name, branding, address, industry from clients where id = $1 and organisation_id = $2 limit 1`, in.Engagement.ClientID, in.OrganisationID).
+	err = q.QueryRow(ctx, `select name, branding, address, industry from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, in.Engagement.ClientID, in.OrganisationID).
 		Scan(&clientName, &clientBrandRaw, &clientAddress, &clientIndustry)
 	if db.IsNoRows(err) {
 		clientFound = false
@@ -702,7 +721,7 @@ order by findings.severity desc, findings.identifier asc`, in.OrganisationID, in
 	}
 
 	rows, err = q.Query(ctx, `select id::text, original_filename, media_type, classification::text, sha256 from evidence
-where organisation_id = $1 and engagement_id = $2 and deleted_at is null order by original_filename asc`, in.OrganisationID, in.Engagement.ID)
+where organisation_id = $1 and engagement_id = $2 and deleted_at is null and quarantined_at is null and malware_scan_status <> 'infected' order by original_filename asc`, in.OrganisationID, in.Engagement.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -732,7 +751,7 @@ where organisation_id = $1 and engagement_id = $2 and deleted_at is null order b
 			linked[id] = true
 		}
 		rows, err = q.Query(ctx, `select fa.finding_id::text, a.name from finding_assets fa join assets a on a.id = fa.asset_id and a.organisation_id = fa.organisation_id
-where fa.organisation_id = $1 and fa.finding_id::text = any($2)`, in.OrganisationID, findingIDs)
+where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at is null`, in.OrganisationID, findingIDs)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1122,7 +1141,7 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 	}
 	var content *DocumentModel
 	err = s.DB.Tx(ctx, func(ctx context.Context) error {
-		r, err := s.requireReport(ctx, a.OrganisationID, reportID)
+		r, err := s.lockReport(ctx, a.OrganisationID, reportID)
 		if err != nil {
 			return err
 		}
@@ -1229,7 +1248,7 @@ func refreshSummarySections(current, fresh *DocumentModel) []ModelSection {
 func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string) (*VersionRow, error) {
 	var out *VersionRow
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
-		r, err := s.requireReport(ctx, a.OrganisationID, reportID)
+		r, err := s.lockReport(ctx, a.OrganisationID, reportID)
 		if err != nil {
 			return err
 		}
@@ -1298,7 +1317,7 @@ values ($1, $2, $3, $4, 'draft', $5, $6, $7) returning `+versionCols, id, a.Orga
 func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Actor, reportID, toStatus string, comment *string) (*ReportRow, func(context.Context), error) {
 	var updated *ReportRow
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
-		r, err := s.requireReport(ctx, a.OrganisationID, reportID)
+		r, err := s.lockReport(ctx, a.OrganisationID, reportID)
 		if err != nil {
 			return err
 		}
@@ -1403,16 +1422,18 @@ func nilTime(t *db.Time) any {
 func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string, formats []string) (*VersionRow, error) {
 	selected := []string{}
 	for _, f := range formats {
-		if !slices.Contains(selected, f) {
+		if IsFormat(f) && !slices.Contains(selected, f) {
 			selected = append(selected, f)
 		}
 	}
 	if len(formats) == 0 {
 		selected = append(selected, Formats...)
+	} else if len(selected) == 0 {
+		return nil, domainErr("Select at least one valid export format")
 	}
 	var out *VersionRow
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
-		r, err := s.requireReport(ctx, a.OrganisationID, reportID)
+		r, err := s.lockReport(ctx, a.OrganisationID, reportID)
 		if err != nil {
 			return err
 		}
@@ -1612,7 +1633,10 @@ func (s *Service) GetExport(ctx context.Context, meta audit.RequestMeta, a Actor
 	if !db.IsUUID(reportVersionID) {
 		return nil, ScopeError("Report export is unavailable")
 	}
-	v, err := scanVersion(s.q(ctx).QueryRow(ctx, `select `+versionCols+` from report_versions where id = $1 and organisation_id = $2 limit 1`, reportVersionID, a.OrganisationID))
+	v, err := scanVersion(s.q(ctx).QueryRow(ctx, `select `+versionColsV+` from report_versions v
+join reports r on r.id = v.report_id and r.organisation_id = v.organisation_id
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where v.id = $1 and v.organisation_id = $2 and e.deleted_at is null limit 1`, reportVersionID, a.OrganisationID))
 	if db.IsNoRows(err) {
 		return nil, ScopeError("Report export is unavailable")
 	}
@@ -1634,7 +1658,7 @@ func (s *Service) GetExport(ctx context.Context, meta audit.RequestMeta, a Actor
 func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string) (*DocumentModel, error) {
 	var out *DocumentModel
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
-		r, err := s.requireReport(ctx, a.OrganisationID, reportID)
+		r, err := s.lockReport(ctx, a.OrganisationID, reportID)
 		if err != nil {
 			return err
 		}

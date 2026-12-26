@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -603,5 +604,147 @@ func TestReportEngine(t *testing.T) {
 			}
 			return nil
 		})
+	})
+
+	t.Run("excludes soft-deleted assets and quarantined evidence from built models", func(t *testing.T) {
+		deletedAsset := uuid.NewString()
+		quarantinedEv := uuid.NewString()
+		f.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier, criticality, deleted_at)
+values ($1,$2,$3,'Retired Host','host','retired.report.test','medium',now())`, deletedAsset, f.orgA, f.engagement)
+		f.exec(`insert into finding_assets (organisation_id, finding_id, asset_id) values ($1,$2,$3)`, f.orgA, f.finding, deletedAsset)
+		f.exec(`insert into finding_assets (organisation_id, finding_id, asset_id) values ($1,$2,$3)`, f.orgA, f.finding, f.asset)
+		f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status, quarantined_at)
+values ($1,$2::uuid,$3,$4::uuid,'malware.bin','local',$2::text||'/'||$4::text||'/malware.bin','application/octet-stream',12,repeat('e',64),$5,'client_visible','infected',now())`, quarantinedEv, f.orgA, f.client, f.engagement, f.author)
+		var built *Created
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Clean Model Check", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			built, err = f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Clean Snapshot", "")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(built.Model.Findings) == 0 {
+			t.Fatal("expected findings in built model")
+		}
+		for _, a := range built.Model.Findings[0].AffectedAssets {
+			if a == "Retired Host" {
+				t.Fatalf("soft-deleted asset leaked into AffectedAssets: %v", built.Model.Findings[0].AffectedAssets)
+			}
+		}
+		for _, ev := range built.Model.Evidence {
+			if ev.Filename == "malware.bin" {
+				t.Fatalf("quarantined/infected evidence leaked into report register: %+v", ev)
+			}
+		}
+	})
+
+	t.Run("serialises concurrent template revisions and report revisions cleanly", func(t *testing.T) {
+		var tplID string
+		var pubReportID string
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Race Template", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			tplID = tpl.ID
+			c, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Race Report", "")
+			if err != nil {
+				return err
+			}
+			pubReportID = c.Report.ID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.exec(`update reports set status = 'published' where id = $1`, pubReportID)
+		f.exec(`update report_versions set status = 'published', immutable = true where report_id = $1`, pubReportID)
+
+		// Concurrent ReviseTemplate: exactly one succeeds, the other gets the domain error.
+		var wg sync.WaitGroup
+		tplErrs := make([]error, 2)
+		for i := range tplErrs {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				tplErrs[i] = f.in(f.orgA, func(ctx context.Context) error {
+					_, err := f.svc.ReviseTemplate(ctx, meta, author, tplID, mustJSON(testDefinition()), nil)
+					return err
+				})
+			}(i)
+		}
+		wg.Wait()
+		tplOK := 0
+		for _, err := range tplErrs {
+			if err == nil {
+				tplOK++
+			} else if !strings.Contains(err.Error(), "Only the latest report template") {
+				t.Fatalf("unexpected concurrent ReviseTemplate err: %v", err)
+			}
+		}
+		if tplOK != 1 {
+			t.Fatalf("expected 1 winning template revision, got %d (%v)", tplOK, tplErrs)
+		}
+
+		// Concurrent CreateRevision: exactly one succeeds, the other gets the domain error.
+		revErrs := make([]error, 2)
+		for i := range revErrs {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				revErrs[i] = f.in(f.orgA, func(ctx context.Context) error {
+					_, err := f.svc.CreateRevision(ctx, meta, author, pubReportID)
+					return err
+				})
+			}(i)
+		}
+		wg.Wait()
+		revOK := 0
+		for _, err := range revErrs {
+			if err == nil {
+				revOK++
+			} else if !strings.Contains(err.Error(), "after a report has been published") {
+				t.Fatalf("unexpected concurrent CreateRevision err: %v", err)
+			}
+		}
+		if revOK != 1 {
+			t.Fatalf("expected 1 winning report revision, got %d (%v)", revOK, revErrs)
+		}
+
+		// QueueGeneration rejects invalid formats cleanly.
+		err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.QueueGeneration(ctx, meta, author, pubReportID, []string{"exe"})
+			return err
+		})
+		wantErr(t, err, "valid export format")
+	})
+
+	t.Run("GetExport hides exports belonging to a soft-deleted engagement", func(t *testing.T) {
+		var versionID string
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			ws, err := f.svc.GetWorkspace(ctx, f.orgA, reportID)
+			if err != nil {
+				return err
+			}
+			for _, v := range ws.Versions {
+				if v.Version == 1 {
+					versionID = v.ID
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.exec(`update engagements set deleted_at = now() where id = $1`, f.engagement)
+		defer f.exec(`update engagements set deleted_at = null where id = $1`, f.engagement)
+		err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.GetExport(ctx, meta, author, versionID, "pdf")
+			return err
+		})
+		if !IsScopeError(err) {
+			t.Fatalf("soft-deleted engagement GetExport err = %v, want ScopeError", err)
+		}
 	})
 }

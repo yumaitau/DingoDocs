@@ -430,3 +430,16 @@ func TestLocalStoreRejectsSymlinksAndCapsOversizedUploads(t *testing.T) {
 		t.Fatalf("oversized stream read %d bytes, expected bounded read", r.read)
 	}
 }
+
+func TestTablesPadShortRowsToHeaderWidth(t *testing.T) {
+	headers := []string{"Col A", "Col B", "Col C"}
+	rows := [][]string{{"only-one"}}
+	html := htmlTable(headers, rows)
+	if strings.Count(html, "<td>") != 3 {
+		t.Fatalf("htmlTable did not pad short row: %s", html)
+	}
+	md := markdownTable(headers, rows)
+	if len(md) < 3 || md[2] != "| only-one |  |  |" {
+		t.Fatalf("markdownTable did not pad short row: %#v", md)
+	}
+}
