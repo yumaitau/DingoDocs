@@ -32,7 +32,7 @@ func (h *handler) loadInbox(ctx context.Context, userID, organisationID string) 
 	q := h.d.DB.Q(ctx)
 	rows, err := q.Query(ctx, `select id, title, event_type, action_url, read_at, created_at
 from notifications where organisation_id = $1 and user_id = $2
-order by created_at desc limit 20`, organisationID, userID)
+order by created_at desc, id desc limit 20`, organisationID, userID)
 	if err != nil {
 		return inbox{}, err
 	}

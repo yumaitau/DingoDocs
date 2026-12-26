@@ -345,6 +345,27 @@ func TestRetentionJobsRejectCrossOrganisationPayload(t *testing.T) {
 	}); err == nil || err.Error() != "Retention job payload is invalid" {
 		t.Fatalf("retention.process cross-org = %v", err)
 	}
+	validOrg := "00000000-0000-4000-8000-000000000001"
+	validEv := "00000000-0000-4000-8000-000000000002"
+	if err := jobs.handlers["retention.delete"](context.Background(), validOrg, map[string]any{
+		"organisationId": validOrg,
+		"evidenceId":     "not-a-uuid",
+	}); err == nil || err.Error() != "Invalid evidence deletion job" {
+		t.Fatalf("retention.delete malformed evidenceId = %v", err)
+	}
+	if err := jobs.handlers["retention.delete"](context.Background(), validOrg, map[string]any{
+		"organisationId": validOrg,
+		"evidenceId":     validEv,
+		"actorId":        "not-a-uuid",
+	}); err == nil || err.Error() != "Invalid evidence deletion job" {
+		t.Fatalf("retention.delete malformed actorId = %v", err)
+	}
+	if err := jobs.handlers["retention.process"](context.Background(), "", map[string]any{
+		"organisationId": "not-a-uuid",
+		"asOf":           time.Now().UTC().Format(time.RFC3339Nano),
+	}); err == nil || err.Error() != "Retention job payload is invalid" {
+		t.Fatalf("retention.process malformed org = %v", err)
+	}
 }
 
 type stubUserFacingErr string

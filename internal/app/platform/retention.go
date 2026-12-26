@@ -31,7 +31,8 @@ type retentionCandidate struct {
 func (h *handler) PreviewRetention(ctx context.Context, organisationID string, asOf time.Time, timeZone string) ([]retentionCandidate, error) {
 	rows, err := h.d.DB.Q(ctx).Query(ctx, `select e.id, e.original_filename, e.retention_until, e.size_bytes from evidence e
 where e.organisation_id = $1 and e.deleted_at is null and e.retention_status = 'active' and e.retention_until <= $2
-  and not exists (select 1 from evidence_legal_holds h where h.organisation_id = e.organisation_id and h.evidence_id = e.id and h.released_at is null)`, organisationID, asOf)
+  and not exists (select 1 from evidence_legal_holds h where h.organisation_id = e.organisation_id and h.evidence_id = e.id and h.released_at is null)
+order by e.retention_until asc, e.id asc`, organisationID, asOf)
 	if err != nil {
 		return nil, err
 	}
@@ -317,10 +318,10 @@ func registerRetentionJobs(d *app.Deps) {
 	jobs.RegisterHandler("retention.delete", func(ctx context.Context, organisationID string, payload map[string]any) error {
 		org, _ := payload["organisationId"].(string)
 		evidenceID, _ := payload["evidenceId"].(string)
-		if org == "" || evidenceID == "" || (organisationID != "" && org != organisationID) {
+		actorID, _ := payload["actorId"].(string)
+		if !db.IsUUID(org) || !db.IsUUID(evidenceID) || (actorID != "" && !db.IsUUID(actorID)) || (organisationID != "" && org != organisationID) {
 			return errors.New("Invalid evidence deletion job")
 		}
-		actorID, _ := payload["actorId"].(string)
 		scheduled, _ := payload["scheduled"].(bool)
 		// The TS job runner used the owner connection (no tenant scope).
 		_, err := h.FinishEvidenceDeletion(db.WithoutScope(ctx), org, evidenceID, actorID, scheduled, d.Storage)
@@ -329,7 +330,7 @@ func registerRetentionJobs(d *app.Deps) {
 	jobs.RegisterHandler("retention.process", func(ctx context.Context, organisationID string, payload map[string]any) error {
 		org, _ := payload["organisationId"].(string)
 		asOf, _ := payload["asOf"].(string)
-		if org == "" || asOf == "" || (organisationID != "" && org != organisationID) {
+		if !db.IsUUID(org) || asOf == "" || (organisationID != "" && org != organisationID) {
 			return errors.New("Retention job payload is invalid")
 		}
 		when, err := time.Parse(time.RFC3339Nano, asOf)

@@ -74,24 +74,29 @@ func (h *handler) dashboardData(ctx context.Context, actor authz.Actor, now time
 		RecentFindings: []dashboardFinding{},
 		AssignedTasks:  []dashboardTask{},
 	}
-	count := func(dst *int, table, column string, conditions ...string) error {
+	{
 		var a db.Args
-		where := db.And(append([]string{table + ".organisation_id = " + a.Add(org)}, append(conditions, authz.EngagementVisibility(actor, table+"."+column, &a))...)...)
-		return q.QueryRow(ctx, "select count(*)::int from "+table+" where "+where, a.Values()...).Scan(dst)
-	}
-	if err := count(&out.Metrics.ActiveEngagements, "engagements", "id",
-		"engagements.status in ('ready','testing','reporting','peer_review','quality_assurance','client_review','retesting')",
-		"engagements.deleted_at is null"); err != nil {
-		return out, err
+		where := db.And("e.organisation_id = "+a.Add(org),
+			"e.status in ('ready','testing','reporting','peer_review','quality_assurance','client_review','retesting')",
+			"e.deleted_at is null",
+			"c.deleted_at is null",
+			authz.EngagementVisibility(actor, "e.id", &a))
+		if err := q.QueryRow(ctx, `select count(*)::int from engagements e
+inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where, a.Values()...).Scan(&out.Metrics.ActiveEngagements); err != nil {
+			return out, err
+		}
 	}
 	{
 		var a db.Args
 		where := db.And("reports.organisation_id = "+a.Add(org),
 			"reports.status in ('internal_review','client_review','qa_approved')",
 			"e.deleted_at is null",
+			"c.deleted_at is null",
 			authz.EngagementVisibility(actor, "reports.engagement_id", &a))
 		if err := q.QueryRow(ctx, `select count(*)::int from reports
 inner join engagements e on e.id = reports.engagement_id and e.organisation_id = reports.organisation_id
+inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where, a.Values()...).Scan(&out.Metrics.ReportsInReview); err != nil {
 			return out, err
 		}
@@ -103,9 +108,11 @@ where `+where, a.Values()...).Scan(&out.Metrics.ReportsInReview); err != nil {
 			"findings.status in ('published','remediation_in_progress','ready_for_retest')",
 			"findings.deleted_at is null",
 			"e.deleted_at is null",
+			"c.deleted_at is null",
 			authz.EngagementVisibility(actor, "findings.engagement_id", &a))
 		if err := q.QueryRow(ctx, `select count(*)::int from findings
 inner join engagements e on e.id = findings.engagement_id and e.organisation_id = findings.organisation_id
+inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where, a.Values()...).Scan(&out.Metrics.HighRiskFindings); err != nil {
 			return out, err
 		}
@@ -114,10 +121,11 @@ where `+where, a.Values()...).Scan(&out.Metrics.HighRiskFindings); err != nil {
 		var a db.Args
 		where := db.And("tasks.organisation_id = "+a.Add(org), "tasks.due_at <= "+a.Add(now),
 			"tasks.status in ('todo','in_progress','blocked')",
-			"(tasks.engagement_id is null or e.deleted_at is null)",
+			"(tasks.engagement_id is null or (e.deleted_at is null and c.deleted_at is null))",
 			authz.EngagementVisibility(actor, "tasks.engagement_id", &a))
 		if err := q.QueryRow(ctx, `select count(*)::int from tasks
 left join engagements e on e.id = tasks.engagement_id and e.organisation_id = tasks.organisation_id
+left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where, a.Values()...).Scan(&out.Metrics.OverdueTasks); err != nil {
 			return out, err
 		}
@@ -133,7 +141,7 @@ where `+where, a.Values()...).Scan(&out.Metrics.OverdueTasks); err != nil {
 			authz.EngagementVisibility(actor, "e.id", &a))
 		rows, err := q.Query(ctx, `select e.id, e.name, e.reference, e.status::text, e.health::text, e.progress, e.start_date, e.end_date, c.name
 from engagements e inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where `+where+` order by e.start_date asc limit 5`, a.Values()...)
+where `+where+` order by e.start_date asc, e.id asc limit 5`, a.Values()...)
 		if err != nil {
 			return out, err
 		}
@@ -156,11 +164,12 @@ where `+where+` order by e.start_date asc limit 5`, a.Values()...)
 
 	{
 		var a db.Args
-		where := db.And("f.organisation_id = "+a.Add(org), "f.deleted_at is null", "e.deleted_at is null", authz.EngagementVisibility(actor, "f.engagement_id", &a))
+		where := db.And("f.organisation_id = "+a.Add(org), "f.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "f.engagement_id", &a))
 		rows, err := q.Query(ctx, `select f.id, f.engagement_id, f.identifier, f.title, f.severity::text, f.status::text, f.updated_at
 from findings f
 inner join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where `+where+` order by f.updated_at desc limit 5`, a.Values()...)
+inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where+` order by f.updated_at desc, f.id desc limit 5`, a.Values()...)
 		if err != nil {
 			return out, err
 		}
@@ -182,12 +191,13 @@ where `+where+` order by f.updated_at desc limit 5`, a.Values()...)
 	{
 		var a db.Args
 		where := db.And("t.organisation_id = "+a.Add(org), "t.status in ('todo','in_progress','blocked')",
-			"(t.engagement_id is null or e.deleted_at is null)",
+			"(t.engagement_id is null or (e.deleted_at is null and c.deleted_at is null))",
 			authz.EngagementVisibility(actor, "t.engagement_id", &a))
 		rows, err := q.Query(ctx, `select t.id, t.title, t.status::text, t.priority::text, t.due_at
 from tasks t
 left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
-where `+where+` order by t.due_at asc nulls last limit 5`, a.Values()...)
+left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where+` order by t.due_at asc nulls last, t.id asc limit 5`, a.Values()...)
 		if err != nil {
 			return out, err
 		}

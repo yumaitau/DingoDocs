@@ -109,7 +109,7 @@ func loadAuditEvents(ctx context.Context, q db.Querier, organisationID string, f
 	}
 	rows, err := q.Query(ctx, `select id, organisation_id, actor_id, action, target_type, target_id, ip_address,
   user_agent, request_id, metadata, previous_values, new_values, created_at
-from audit_events where `+db.And(conditions...)+` order by created_at desc limit 200`, a.Values()...)
+from audit_events where `+db.And(conditions...)+` order by created_at desc, id desc limit 200`, a.Values()...)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +250,7 @@ where a.organisation_id = $1 and (
   or (a.target_type = 'task' and a.target_id in (select id::text from tasks where organisation_id = $1 and engagement_id = $3))
   or (a.target_type = 'asset' and a.target_id in (select id::text from assets where organisation_id = $1 and engagement_id = $3))
 )
-order by a.created_at desc limit 100`, organisationID, engagementID, engagementID)
+order by a.created_at desc, a.id desc limit 100`, organisationID, engagementID, engagementID)
 	if err != nil {
 		return nil, err
 	}

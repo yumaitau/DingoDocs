@@ -126,7 +126,8 @@ func (h *handler) ListOrganisationUsers(ctx context.Context, organisationID stri
 	rows, err := q.Query(ctx, `select u.id, u.name, u.email, m.role::text, m.sessions_revoked_at,
   coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id and s.expires_at > now() and s.absolute_expires_at > now()), '{}')
 from organisation_members m inner join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.deleted_at is null`, organisationID)
+where m.organisation_id = $1 and m.deleted_at is null
+order by u.name asc, u.id asc`, organisationID)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +212,7 @@ type pendingInvitation struct {
 // ListPendingInvitations mirrors listPendingInvitations.
 func (h *handler) ListPendingInvitations(ctx context.Context, organisationID, timeZone string) ([]pendingInvitation, error) {
 	rows, err := h.d.DB.Q(ctx).Query(ctx, `select id, email, role::text, expires_at from organisation_invitations
-where organisation_id = $1 and accepted_at is null and revoked_at is null order by created_at desc`, organisationID)
+where organisation_id = $1 and accepted_at is null and revoked_at is null order by created_at desc, id desc`, organisationID)
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +253,7 @@ returning id, organisation_id, role::text, invited_by`,
 		if invitedBy != nil {
 			var inviterRole string
 			err := q.QueryRow(ctx, `select role from organisation_members
-where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, organisationID, *invitedBy).Scan(&inviterRole)
+where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for share`, organisationID, *invitedBy).Scan(&inviterRole)
 			if db.IsNoRows(err) || (err == nil && !authz.CanGrantRole(authz.Role(inviterRole), authz.Role(role))) {
 				return apperr.Domain(invalidInvitation)
 			}
@@ -262,7 +263,7 @@ where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, org
 		}
 		var deletedAt *time.Time
 		err = q.QueryRow(ctx, `select deleted_at from organisation_members
-where organisation_id = $1 and user_id = $2 limit 1`, organisationID, userID).Scan(&deletedAt)
+where organisation_id = $1 and user_id = $2 limit 1 for update`, organisationID, userID).Scan(&deletedAt)
 		if err == nil && deletedAt == nil {
 			return apperr.Domain("User is already a member of this organisation")
 		}
@@ -337,7 +338,7 @@ where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for u
 		}
 		if memberRole == "organisation_owner" && role != "organisation_owner" {
 			rows, err := q.Query(ctx, `select id from organisation_members
-where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null for update`, actor.OrganisationID)
+where organisation_id = $1 and role = 'organisation_owner' and deleted_at is null order by id asc for update`, actor.OrganisationID)
 			if err != nil {
 				return err
 			}

@@ -244,7 +244,7 @@ from findings f
 inner join engagements e on e.id = f.engagement_id and e.organisation_id = `+op+`
 inner join clients c on c.id = e.client_id and c.organisation_id = `+op+`
 where `+db.And(conditions...)+`
-order by f.updated_at desc`, a.Values()...)
+order by f.updated_at desc, f.id desc`, a.Values()...)
 	if err != nil {
 		return out, err
 	}
@@ -290,7 +290,7 @@ where ce.organisation_id = `+cOrg+`
   and cem.user_id = `+ca.Add(actor.UserID)+`
   and cem.deleted_at is null)`)
 		}
-		rows, err := q.Query(ctx, `select c.id, c.name from clients c where `+db.And(clientConds...)+` order by c.name asc`, ca.Values()...)
+		rows, err := q.Query(ctx, `select c.id, c.name from clients c where `+db.And(clientConds...)+` order by c.name asc, c.id asc`, ca.Values()...)
 		if err != nil {
 			return out, err
 		}
@@ -351,7 +351,7 @@ where `+rWhere, ra.Values()...).Scan(&retestTotal, &retestPassed); err != nil {
 
 	slaBySeverity := map[string]int{}
 	{
-		rows, err := q.Query(ctx, `select severity, days from sla_policies where organisation_id = $1 and client_id is null`, org)
+		rows, err := q.Query(ctx, `select severity, days from sla_policies where organisation_id = $1 and client_id is null order by created_at asc, id asc`, org)
 		if err != nil {
 			return out, err
 		}
@@ -384,7 +384,8 @@ from time_entries t
 inner join users u on u.id = t.user_id
 inner join engagements e on e.id = t.engagement_id and e.organisation_id = `+op+`
 inner join clients c on c.id = e.client_id and c.organisation_id = `+op+`
-where `+where, a.Values()...)
+where `+where+`
+order by t.created_at asc, t.id asc`, a.Values()...)
 		if err != nil {
 			return out, err
 		}
@@ -611,7 +612,15 @@ group by date_trunc('month', f.created_at) order by date_trunc('month', f.create
 		u.Hours, u.Billable, u.NonBillable = round(u.Hours, 100), round(u.Billable, 100), round(u.NonBillable, 100)
 		out.TimeByUser = append(out.TimeByUser, u)
 	}
-	sort.SliceStable(out.TimeByUser, func(i, j int) bool { return out.TimeByUser[i].Hours > out.TimeByUser[j].Hours })
+	sort.SliceStable(out.TimeByUser, func(i, j int) bool {
+		if out.TimeByUser[i].Hours != out.TimeByUser[j].Hours {
+			return out.TimeByUser[i].Hours > out.TimeByUser[j].Hours
+		}
+		if c := compare(out.TimeByUser[i].UserName, out.TimeByUser[j].UserName); c != 0 {
+			return c < 0
+		}
+		return out.TimeByUser[i].UserID < out.TimeByUser[j].UserID
+	})
 	out.TimeByEngagement = []timeByEngagement{}
 	for _, id := range engagementOrder {
 		e := *engagementTotals[id]
@@ -619,7 +628,13 @@ group by date_trunc('month', f.created_at) order by date_trunc('month', f.create
 		out.TimeByEngagement = append(out.TimeByEngagement, e)
 	}
 	sort.SliceStable(out.TimeByEngagement, func(i, j int) bool {
-		return out.TimeByEngagement[i].Hours > out.TimeByEngagement[j].Hours
+		if out.TimeByEngagement[i].Hours != out.TimeByEngagement[j].Hours {
+			return out.TimeByEngagement[i].Hours > out.TimeByEngagement[j].Hours
+		}
+		if c := compare(out.TimeByEngagement[i].EngagementName, out.TimeByEngagement[j].EngagementName); c != 0 {
+			return c < 0
+		}
+		return out.TimeByEngagement[i].EngagementID < out.TimeByEngagement[j].EngagementID
 	})
 
 	out.Clients = []clientRisk{}
@@ -634,7 +649,10 @@ group by date_trunc('month', f.created_at) order by date_trunc('month', f.create
 		if l.PastDue != r.PastDue {
 			return l.PastDue > r.PastDue
 		}
-		return compare(l.Name, r.Name) < 0
+		if c := compare(l.Name, r.Name); c != 0 {
+			return c < 0
+		}
+		return l.ID < r.ID
 	})
 
 	for _, f := range findings {
@@ -752,7 +770,7 @@ func (h *handler) analytics(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		rows, err := q.Query(ctx, `select id, name, filters, created_at from saved_views
-where organisation_id = $1 and user_id = $2 and resource = 'analytics' order by name asc`, actor.OrganisationID, actor.UserID)
+where organisation_id = $1 and user_id = $2 and resource = 'analytics' order by name asc, id asc`, actor.OrganisationID, actor.UserID)
 		if err != nil {
 			return err
 		}
@@ -790,7 +808,7 @@ where ce.organisation_id = `+sOrg+`
 		}
 		rows, err = q.Query(ctx, `select s.id, s.severity, s.days, s.client_id, c.name from sla_policies s
 left join clients c on c.id = s.client_id and c.organisation_id = s.organisation_id
-where `+db.And(slaConds...)+` order by s.severity asc, c.name asc`, sa.Values()...)
+where `+db.And(slaConds...)+` order by s.severity asc, c.name asc, s.id asc`, sa.Values()...)
 		if err != nil {
 			return err
 		}

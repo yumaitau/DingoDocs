@@ -750,6 +750,73 @@ values ($1, $2, $3, 'Testing', 4.5, now(), true)`, org, engID, owner)
 			}
 		}
 	})
+
+	t.Run("dashboard and internal GlobalSearch exclude soft-deleted clients and superseded templates", func(t *testing.T) {
+		softClientID := httpx.NewUUID()
+		softEngID := httpx.NewUUID()
+		softFindingID := httpx.NewUUID()
+		softReportID := httpx.NewUUID()
+		softTaskID := httpx.NewUUID()
+		supersededTplID := httpx.NewUUID()
+		activeTplID := httpx.NewUUID()
+
+		f.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'SoftDelClientNeedle88')`, softClientID, org)
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status, start_date)
+values ($1, $2, $3, 'SoftDelEngNeedle88', $4, 'Web', 'testing', current_date + 1)`,
+			softEngID, org, softClientID, "SDEL-"+softEngID[:8])
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, client_visible, published_at)
+values ($1, $2, $3, 'SD-01', 'SoftDelFindingNeedle88', 'published', 'critical', true, now())`,
+			softFindingID, org, softEngID)
+		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, status)
+values ($1, $2, $3, $4, 'SoftDelReportNeedle88', 'internal_review')`,
+			softReportID, org, softClientID, softEngID)
+		f.exec(`insert into tasks (id, organisation_id, engagement_id, title, status, priority, due_at)
+values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 hours')`,
+			softTaskID, org, softEngID)
+		f.exec(`insert into finding_templates (id, organisation_id, stable_key, version, title, summary, technical_description, severity, remediation, superseded_at) values
+($1, $3, 'tpl-search-needle', 1, 'SupersededTplNeedle88', 'old summary', 'old tech', 'medium', 'old fix', now()),
+($2, $3, 'tpl-search-needle', 2, 'ActiveTplNeedle88', 'new summary', 'new tech', 'medium', 'new fix', null)`,
+			supersededTplID, activeTplID, org)
+
+		ownerActor := authz.Actor{OrganisationID: org, UserID: owner, Role: "organisation_owner", TimeZone: "UTC"}
+		// Soft-delete the client; none of its engagements, reports, findings, or tasks should remain in dashboard or GlobalSearch.
+		f.exec(`update clients set deleted_at = now() where id = $1`, softClientID)
+
+		var dash dashboardData
+		var softSearch, tplSearch []SearchResult
+		if err := f.d.Auth.RunInOrganisation(context.Background(), ownerActor, func(ctx context.Context) error {
+			var err error
+			if dash, err = f.h.dashboardData(ctx, ownerActor, time.Now()); err != nil {
+				return err
+			}
+			if softSearch, err = f.h.GlobalSearch(ctx, ownerActor, "SoftDelEngNeedle88 OR SoftDelFindingNeedle88 OR SoftDelReportNeedle88 OR SoftDelTaskNeedle88", 30); err != nil {
+				return err
+			}
+			tplSearch, err = f.h.GlobalSearch(ctx, ownerActor, "SupersededTplNeedle88 OR ActiveTplNeedle88", 30)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if dash.Metrics.ActiveEngagements != 0 || dash.Metrics.ReportsInReview != 0 || dash.Metrics.HighRiskFindings != 0 || dash.Metrics.OverdueTasks != 0 {
+			t.Fatalf("soft-deleted client metrics leaked into dashboard: %+v", dash.Metrics)
+		}
+		for _, rf := range dash.RecentFindings {
+			if rf.ID == softFindingID {
+				t.Fatalf("soft-deleted client finding leaked into dashboard RecentFindings: %+v", rf)
+			}
+		}
+		for _, tk := range dash.AssignedTasks {
+			if tk.ID == softTaskID {
+				t.Fatalf("soft-deleted client task leaked into dashboard AssignedTasks: %+v", tk)
+			}
+		}
+		if len(softSearch) != 0 {
+			t.Fatalf("soft-deleted client records leaked into GlobalSearch: %+v", softSearch)
+		}
+		if len(tplSearch) != 1 || tplSearch[0].ID != activeTplID {
+			t.Fatalf("expected only active template in GlobalSearch, got %+v", tplSearch)
+		}
+	})
 }
 
 func chiRouter() chi.Router { return chi.NewRouter() }
