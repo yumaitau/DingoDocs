@@ -282,11 +282,12 @@ function MethodologySection({ engagementId }: SectionProps) {
                       Update execution record
                     </summary>
                     <ActionForm
-                      key={`${step.id}-${step.status}-${step.notes ?? ""}`}
+                      key={`${step.id}-${step.status}-${step.notes ?? ""}-${step.findingId ?? ""}-${step.evidenceId ?? ""}-${step.taskId ?? ""}`}
                       path={action(
                         engagementId,
                         `runbook-steps/${encodeURIComponent(step.id)}/update`,
                       )}
+                      reset={false}
                       className="grid gap-3 border-t p-4 lg:grid-cols-2"
                     >
                       <Field label="Execution status">
@@ -505,7 +506,9 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                   Edit item
                 </summary>
                 <ActionForm
+                  key={`${item.id}-${item.name}-${item.value}-${item.scopeStatus}-${item.exclusionReason ?? ""}-${item.testingRestrictions ?? ""}`}
                   path={action(engagementId, "update-scope-item")}
+                  reset={false}
                   className="mt-3 grid gap-3 sm:grid-cols-2"
                 >
                   <input type="hidden" name="scopeVersionId" value={draft.id} />

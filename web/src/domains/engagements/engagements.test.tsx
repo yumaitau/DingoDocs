@@ -1,5 +1,13 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AttackChain, groupByTechnique } from "./attack-chain";
 import {
   capacityWeeks,
@@ -18,7 +26,12 @@ import {
 } from "./planning-utils";
 import { slug, tabs } from "./engagement-page";
 import { titleCase } from "./task-board";
-import { formatDateTime } from "./ui";
+import { ActionForm, formatDateTime } from "./ui";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("schedule month navigation", () => {
   it("parses months and shifts across year boundaries", () => {
@@ -153,5 +166,55 @@ describe("engagement workspace", () => {
       },
     ]);
     expect(groups.map((g) => g.techniqueId)).toEqual(["T1190", "T1059"]);
+  });
+
+  it("preserves edited values when ActionForm reset={false} and ignores same-tick double submits", async () => {
+    let release!: () => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = () =>
+            resolve(
+              new Response(JSON.stringify({ ok: true }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              }),
+            );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ActionForm
+            path="/api/app/engagements/test/update-scope-item"
+            reset={false}
+          >
+            <input
+              aria-label="Target"
+              name="value"
+              defaultValue="old.example.invalid"
+            />
+            <button type="submit">Save changes</button>
+          </ActionForm>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const input = screen.getByLabelText("Target") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "new.example.invalid" } });
+    const form = input.closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    release();
+    await waitFor(() => expect(form).not.toHaveAttribute("aria-busy"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe("new.example.invalid");
   });
 });

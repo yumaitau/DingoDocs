@@ -287,7 +287,7 @@ function FindingRecord({
 }) {
   const base = `/api/app/findings/findings/${encodeURIComponent(finding.id)}`;
   const bound = { engagementId };
-  const narrative = useFormAction(`${base}/narrative`, bound);
+  const narrative = useFormAction(`${base}/narrative`, bound, { reset: false });
   const applyTemplate = useFormAction(`${base}/apply-template`, bound);
   const link = useFormAction(`${base}/evidence-links`, bound);
   const comment = useFormAction(`${base}/comments`, bound);

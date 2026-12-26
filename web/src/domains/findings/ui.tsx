@@ -1,7 +1,7 @@
 // Shared findings-domain UI helpers (local copies; the integrator may
 // promote PageHeader/time formatting to shared components).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { action, ApiError, formObject } from "@/lib/api";
 
 export const field =
@@ -130,8 +130,13 @@ export function errorText(error: unknown) {
  * `extra`, the bound arguments) and invalidates findings queries, which is
  * what revalidatePath did.
  */
-export function useFormAction(path: string, extra?: Record<string, string>) {
+export function useFormAction(
+  path: string,
+  extra?: Record<string, string>,
+  options?: { reset?: boolean },
+) {
   const queryClient = useQueryClient();
+  const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const mutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => action(path, body),
@@ -141,18 +146,24 @@ export function useFormAction(path: string, extra?: Record<string, string>) {
     },
     onError: (e) => setError(errorText(e)),
   });
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (mutation.isPending) return;
+    if (inFlight.current || mutation.isPending) return;
     const form = event.currentTarget;
-    mutation.mutate(
-      { ...formObject(new FormData(form)), ...extra } as Record<
-        string,
-        unknown
-      >,
-      // React 19 resets an uncontrolled <form action> after it succeeds.
-      { onSuccess: () => form.reset() },
-    );
+    inFlight.current = true;
+    try {
+      await mutation.mutateAsync({
+        ...formObject(new FormData(form)),
+        ...extra,
+      } as Record<string, unknown>);
+      // React 19 resets an uncontrolled <form action> after it succeeds; edit
+      // forms opt out so saved values do not snap back to stale defaults.
+      if (options?.reset !== false) form.reset();
+    } catch {
+      // Error state is handled by mutation.onError.
+    } finally {
+      inFlight.current = false;
+    }
   }
   return { onSubmit, pending: mutation.isPending, error, mutation };
 }

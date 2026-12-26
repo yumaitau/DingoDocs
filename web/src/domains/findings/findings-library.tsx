@@ -252,6 +252,8 @@ function TemplateRecord({
 }) {
   const revise = useFormAction(
     `/api/app/findings/templates/${encodeURIComponent(row.id)}/revise`,
+    undefined,
+    { reset: false },
   );
   return (
     <article className="rounded-xl border bg-paper">

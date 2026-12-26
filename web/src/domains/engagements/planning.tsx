@@ -370,6 +370,7 @@ export function SchedulePage() {
                 <ActionForm
                   key={`${row.id}-${row.recurrence ?? ""}`}
                   path={`${P}/set-engagement-recurrence`}
+                  reset={false}
                   className="flex flex-wrap items-end gap-2"
                 >
                   <input type="hidden" name="engagementId" value={row.id} />
@@ -581,6 +582,7 @@ export function ProgramsPage() {
                 <ActionForm
                   key={`${engagement.id}-${engagement.programId ?? ""}`}
                   path={`${P}/assign-engagement-program`}
+                  reset={false}
                   className="contents"
                 >
                   <input

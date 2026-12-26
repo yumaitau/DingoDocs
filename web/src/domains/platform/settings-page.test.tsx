@@ -139,4 +139,96 @@ describe("settings page member roles", () => {
       expect(updatedSelect.value).toBe("lead_consultant");
     });
   });
+
+  it("keeps the saved data region in the input while settings refetch is in flight", async () => {
+    let dataRegion = "ap-southeast-2";
+    let settingsCalls = 0;
+    let releaseRefetch!: () => void;
+    const basePayload = () => ({
+      organisationName: "Redbank Security",
+      userId: "admin-1",
+      grantableRoles: ["organisation_administrator", "consultant"],
+      members: [],
+      pendingInvitations: [],
+      retentionPreview: [],
+      retentionBytesLabel: "0",
+      activeHolds: [],
+      dataRegion,
+      mfaMode: "optional",
+      mfaGracePeriodDays: 0,
+      jira: { configured: false },
+      scimDomains: [],
+      saml: {
+        entityId: "https://app.example.invalid/saml/redbank",
+        acsUrl: "https://app.example.invalid/api/auth/sso/saml/redbank/acs",
+        metadataUrl:
+          "https://app.example.invalid/api/auth/sso/saml/redbank/metadata",
+        loginUrl: "https://app.example.invalid/api/auth/sso/saml/redbank/login",
+      },
+      sso: {
+        protocol: null,
+        issuer: null,
+        clientId: null,
+        entryPoint: null,
+        hasCertificate: false,
+        scimGroupRolesJson: null,
+        groupRolesJson: null,
+        emailAttribute: null,
+        groupsAttribute: null,
+        jitProvisioning: false,
+        allowIdpInitiated: false,
+        idpEnforcesMfa: false,
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/app/platform/settings") {
+          settingsCalls += 1;
+          if (settingsCalls === 1) return json(basePayload());
+          return await new Promise<Response>((resolve) => {
+            releaseRefetch = () => resolve(json(basePayload()));
+          });
+        }
+        if (url === "/api/app/platform/update-data-region") {
+          const body = JSON.parse(String(init?.body)) as { dataRegion: string };
+          dataRegion = body.dataRegion;
+          return json({ ok: true });
+        }
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/settings"]}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const input = (await screen.findByLabelText(
+      "Data region",
+    )) as HTMLInputElement;
+    expect(input.value).toBe("ap-southeast-2");
+
+    fireEvent.change(input, { target: { value: "ap-southeast-4" } });
+    fireEvent.submit(input.closest("form")!);
+
+    await waitFor(() => expect(settingsCalls).toBe(2));
+    // Must not snap back to ap-southeast-2 while the refetch is pending.
+    expect(
+      (screen.getByLabelText("Data region") as HTMLInputElement).value,
+    ).toBe("ap-southeast-4");
+
+    releaseRefetch();
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Data region") as HTMLInputElement).value,
+      ).toBe("ap-southeast-4"),
+    );
+  });
 });

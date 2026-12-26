@@ -12,7 +12,12 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FindingAssistPanel } from "./assist-panel";
 import { EvidenceUploadZone } from "./evidence-section";
-import { formatBytes, formatDateTime, refreshEngagementQueries } from "./ui";
+import {
+  formatBytes,
+  formatDateTime,
+  refreshEngagementQueries,
+  useFormAction,
+} from "./ui";
 import { EngagementQaSection, EvidenceSection } from "./workspace";
 
 const props = {
@@ -192,5 +197,57 @@ describe("findings workspace sections", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Archived engagements cannot be modified",
     );
+  });
+
+  it("blocks same-tick double submits and preserves edit form values when useFormAction sets reset: false", async () => {
+    let release!: () => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = () =>
+            resolve(
+              new Response(JSON.stringify({ ok: true }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              }),
+            );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    function Harness() {
+      const edit = useFormAction(
+        "/api/app/findings/findings/f1/narrative",
+        { engagementId: props.engagementId },
+        { reset: false },
+      );
+      return (
+        <form onSubmit={edit.onSubmit}>
+          <input
+            aria-label="Finding title"
+            name="title"
+            defaultValue="Old title"
+          />
+          <button type="submit" disabled={edit.pending}>
+            Save
+          </button>
+        </form>
+      );
+    }
+
+    mount(<Harness />);
+    const input = screen.getByLabelText("Finding title") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Updated title" } });
+    const form = input.closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    release();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe("Updated title");
   });
 });

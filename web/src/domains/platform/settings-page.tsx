@@ -88,12 +88,16 @@ export default function SettingsPage() {
   }, [data, hash]);
   const invite = useFormAction(A("create-invitation"), queryKey);
   const revokeInvite = useFormAction(A("revoke-invitation"), queryKey);
-  const updateRole = useFormAction(A("update-member-role"), queryKey);
+  const updateRole = useFormAction(A("update-member-role"), queryKey, {
+    reset: false,
+  });
   const forceLogout = useFormAction(A("revoke-user-sessions"), queryKey);
   const placeHold = useFormAction(A("place-legal-hold"), queryKey);
   const releaseHold = useFormAction(A("release-legal-hold"), queryKey);
   const purge = useFormAction(A("purge-retention"), queryKey);
-  const region = useFormAction(A("update-data-region"), queryKey);
+  const region = useFormAction(A("update-data-region"), queryKey, {
+    reset: false,
+  });
   if (!data) return <PageLoading />;
   const roles = data.grantableRoles;
 

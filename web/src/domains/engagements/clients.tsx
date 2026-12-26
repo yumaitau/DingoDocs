@@ -265,6 +265,7 @@ export function ClientPage() {
           <ActionForm
             key={client.updatedAt}
             path={`${P}/save-client-defaults`}
+            reset={false}
             className="grid gap-4 p-5 sm:grid-cols-2"
           >
             <input name="clientId" type="hidden" value={client.id} />

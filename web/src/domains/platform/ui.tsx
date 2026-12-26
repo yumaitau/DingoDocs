@@ -46,7 +46,11 @@ function messageOf(error: unknown) {
  * A plain server-action form: POST formObject(form) and refresh the page
  * data. Failures render inline (role="alert").
  */
-export function useFormAction(path: string, invalidate: QueryKey) {
+export function useFormAction(
+  path: string,
+  invalidate: QueryKey,
+  options?: { reset?: boolean },
+) {
   const client = useQueryClient();
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
@@ -60,8 +64,8 @@ export function useFormAction(path: string, invalidate: QueryKey) {
     setError(null);
     try {
       await action(path, formObject(form));
-      form.reset();
       await client.invalidateQueries({ queryKey: invalidate });
+      if (options?.reset !== false) form.reset();
     } catch (err) {
       setError(messageOf(err));
     } finally {
