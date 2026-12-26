@@ -410,8 +410,9 @@ func (x *actions) workspaceActor(w http.ResponseWriter, r *http.Request) (authz.
 	// id.
 	var exists bool
 	if err := x.run(r, a, func(ctx context.Context) error {
-		return x.db.Q(ctx).QueryRow(ctx, `select exists(select 1 from engagements where id = $1 and organisation_id = $2
-and deleted_at is null)`, engagementID, a.OrganisationID).Scan(&exists)
+		return x.db.Q(ctx).QueryRow(ctx, `select exists(select 1 from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null)`, engagementID, a.OrganisationID).Scan(&exists)
 	}); err != nil {
 		return a, "", err
 	}

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"dingodocs/internal/authz"
 	"dingodocs/internal/integrationcrypto"
 	"dingodocs/internal/storage"
 )
@@ -804,4 +805,123 @@ func encryptForTest(t *testing.T, material, plaintext string) string {
 		t.Fatal("round trip", err)
 	}
 	return out
+}
+
+func TestFindingsAndEvidenceEnforceActiveClient(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Active Client Findings Tenant")
+	ownerID := f.user("Owner")
+	f.member(org, ownerID, "organisation_owner")
+	owner := f.session(ownerID)
+
+	activeClient := f.client(org)
+	activeEng := f.engagement(org, activeClient)
+	deletedClient := f.client(org)
+	orphanEng := f.engagement(org, deletedClient)
+
+	ctx := context.Background()
+	actor := Actor{OrganisationID: org, UserID: ownerID}
+	evActor := EvidenceActor{OrganisationID: org, UserID: ownerID, CanViewRestricted: true}
+
+	activeFinding := must(tenant(f, org, func(ctx context.Context) (Finding, error) {
+		return f.svc.CreateDraft(ctx, actor, DraftInput{EngagementID: activeEng, Identifier: "ACT-001", NarrativeInput: NarrativeInput{Title: "Active client finding", Severity: "high"}})
+	}))
+	orphanFinding := must(tenant(f, org, func(ctx context.Context) (Finding, error) {
+		return f.svc.CreateDraft(ctx, actor, DraftInput{EngagementID: orphanEng, Identifier: "DEL-001", NarrativeInput: NarrativeInput{Title: "Deleted client finding", Severity: "high"}})
+	}))
+	f.exec(`update findings set status = 'ready_for_review' where id = $1`, orphanFinding.ID)
+	orphanEvidence, err := f.ev.UploadBytes(ctx, evActor, UploadInput{
+		EngagementID: orphanEng, Filename: "orphan.txt", MediaType: "text/plain",
+		Bytes: []byte("orphan evidence " + f.id()), Classification: "internal",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Soft-delete the second client while leaving its engagement, finding, and evidence rows in place.
+	f.exec(`update clients set deleted_at = now() where id = $1`, deletedClient)
+
+	// /api/v1/findings excludes findings under soft-deleted clients and handles max int32 page without overflow.
+	listRec := f.get("/api/v1/findings", owner)
+	if listRec.Code != 200 {
+		t.Fatalf("list findings => %d %s", listRec.Code, listRec.Body.String())
+	}
+	var listBody struct {
+		Data       []Finding `json:"data"`
+		Pagination struct {
+			Total int `json:"total"`
+		} `json:"pagination"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listBody); err != nil {
+		t.Fatal(err)
+	}
+	if listBody.Pagination.Total != 1 || len(listBody.Data) != 1 || listBody.Data[0].ID != activeFinding.ID {
+		t.Fatalf("unexpected findings list: %+v", listBody)
+	}
+	if bigPage := f.get("/api/v1/findings?page=2147483647&pageSize=100", owner); bigPage.Code != 200 {
+		t.Fatalf("large page => %d %s", bigPage.Code, bigPage.Body.String())
+	}
+
+	// Direct /api/v1 finding and evidence routes return 404 for soft-deleted clients.
+	for _, tc := range []struct {
+		method, path string
+		body         any
+		want         int
+	}{
+		{"GET", "/api/v1/findings/" + orphanFinding.ID, nil, 404},
+		{"PATCH", "/api/v1/findings/" + orphanFinding.ID, map[string]any{"title": "Mutated", "changeSummary": "edit"}, 404},
+		{"POST", "/api/v1/findings/" + orphanFinding.ID + "/transition", map[string]any{"status": "draft"}, 404},
+		{"POST", "/api/v1/findings/" + orphanFinding.ID + "/retest", map[string]any{"notes": "retest"}, 404},
+		{"GET", "/api/v1/evidence/" + orphanEvidence.ID + "/preview", nil, 404},
+		{"POST", "/api/v1/evidence/" + orphanEvidence.ID + "/download", nil, 404},
+	} {
+		if rec := f.do(tc.method, tc.path, owner, tc.body, nil); rec.Code != tc.want {
+			t.Fatalf("%s %s => %d %s, want %d", tc.method, tc.path, rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+
+	// Internal SPA findings panel rejects soft-deleted client engagements.
+	if rec := f.get("/api/app/findings/engagements/"+orphanEng+"/findings", owner); rec.Code != 404 {
+		t.Fatalf("workspace findings => %d %s, want 404", rec.Code, rec.Body.String())
+	}
+
+	// Service-layer finding and evidence guards block reads and writes for soft-deleted clients.
+	if err := f.deps.DB.WithTenant(ctx, org, func(ctx context.Context) error {
+		if _, err := f.svc.CreateDraft(ctx, actor, DraftInput{EngagementID: orphanEng, Identifier: "DEL-002", NarrativeInput: NarrativeInput{Title: "Blocked", Severity: "low"}}); !IsScopeError(err) {
+			t.Fatalf("CreateDraft err = %v, want FindingScopeError", err)
+		}
+		if rows, err := f.svc.EngagementFindings(ctx, org, orphanEng, ownerID); err != nil || len(rows) != 0 {
+			t.Fatalf("EngagementFindings = %v, %v", rows, err)
+		}
+		if rows, err := f.svc.QaFindings(ctx, org, orphanEng); err != nil || len(rows) != 0 {
+			t.Fatalf("QaFindings = %v, %v", rows, err)
+		}
+		if _, err := f.ev.GetForAccess(ctx, evActor, orphanEvidence.ID); !IsEvidenceScopeError(err) {
+			t.Fatalf("GetForAccess err = %v, want EvidenceScopeError", err)
+		}
+		if _, err := f.ev.Locator(ctx, org, orphanEvidence.ID); !IsEvidenceScopeError(err) {
+			t.Fatalf("Locator err = %v, want EvidenceScopeError", err)
+		}
+		if rows, err := f.ev.ListEngagement(ctx, evActor, orphanEng); err != nil || len(rows) != 0 {
+			t.Fatalf("ListEngagement = %v, %v", rows, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ev.UploadBytes(ctx, evActor, UploadInput{
+		EngagementID: orphanEng, Filename: "blocked.txt", MediaType: "text/plain",
+		Bytes: []byte("blocked " + f.id()), Classification: "internal",
+	}, nil); !IsEvidenceScopeError(err) {
+		t.Fatalf("UploadBytes err = %v, want EvidenceScopeError", err)
+	}
+
+	// AI assist rejects findings belonging to soft-deleted clients.
+	f.env["AI_ENABLED"] = "true"
+	defer delete(f.env, "AI_ENABLED")
+	f.exec(`insert into ai_configurations (organisation_id, provider, model, enabled) values ($1, 'ollama', 'llama3', true)`, org)
+	assist := &Assist{svc: f.svc, evidence: f.ev}
+	if _, err := assist.RequestFindingAssist(ctx, authz.Actor{OrganisationID: org, UserID: ownerID}, orphanFinding.ID, "remediation", "", AIConfirmation); err == nil || !strings.Contains(err.Error(), "Finding is unavailable") {
+		t.Fatalf("RequestFindingAssist err = %v, want Finding is unavailable", err)
+	}
 }

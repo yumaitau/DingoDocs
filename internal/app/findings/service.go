@@ -131,7 +131,8 @@ func (s *Service) requireFinding(ctx context.Context, org, id string) (Finding, 
 	}
 	f, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `select `+findingColumns("f")+` from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, id, org))
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`, id, org))
 	if db.IsNoRows(err) {
 		return f, ScopeError("")
 	}
@@ -150,8 +151,9 @@ func (s *Service) requireEngagement(ctx context.Context, org, id string) (engage
 	if !db.IsUUID(id) {
 		return e, errInvalidUUID
 	}
-	err := s.d.DB.Q(ctx).QueryRow(ctx, `select id, client_id, status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, id, org).Scan(&e.ID, &e.ClientID, &e.Status, &e.ArchivedAt)
+	err := s.d.DB.Q(ctx).QueryRow(ctx, `select e.id, e.client_id, e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, id, org).Scan(&e.ID, &e.ClientID, &e.Status, &e.ArchivedAt)
 	if db.IsNoRows(err) {
 		return e, ScopeError("")
 	}
@@ -1023,7 +1025,8 @@ func (s *Service) PatchNarrative(ctx context.Context, a Actor, findingID string,
 		var engagementID string
 		err := s.d.DB.Q(ctx).QueryRow(ctx, `select f.engagement_id from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(&engagementID)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(&engagementID)
 		if db.IsNoRows(err) {
 			return ScopeError("")
 		}
@@ -1546,7 +1549,8 @@ func (s *Service) EngagementFindings(ctx context.Context, org, engagementID, use
 	q := s.d.DB.Q(ctx)
 	rows, err := q.Query(ctx, `select `+findingColumns("f")+` from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null order by f.created_at desc, f.id desc`, org, engagementID)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null order by f.created_at desc, f.id desc`, org, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -1643,7 +1647,8 @@ type QaFinding struct {
 func (s *Service) QaFindings(ctx context.Context, org, engagementID string) ([]QaFinding, error) {
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select f.id, f.identifier, f.title, f.severity::text, f.status::text from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null
 and f.status in ('ready_for_review','changes_requested','peer_reviewed','qa_approved') order by f.updated_at desc, f.id desc`, org, engagementID)
 	if err != nil {
 		return nil, err
@@ -1676,7 +1681,8 @@ func (s *Service) RequestRetestForAPI(ctx context.Context, a Actor, findingID st
 		var engagementID string
 		err := q.QueryRow(ctx, `select f.engagement_id from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(&engagementID)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(&engagementID)
 		if db.IsNoRows(err) {
 			return ScopeError("Finding was not found")
 		}

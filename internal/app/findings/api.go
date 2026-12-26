@@ -148,7 +148,7 @@ func (h *handlers) listFindings(w http.ResponseWriter, r *http.Request) {
 		order = "desc"
 	}
 	var args db.Args
-	where := []string{"f.organisation_id = " + args.Add(a.OrganisationID), "f.deleted_at is null", "e.deleted_at is null"}
+	where := []string{"f.organisation_id = " + args.Add(a.OrganisationID), "f.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null"}
 	if engagementID != nil {
 		where = append(where, "f.engagement_id = "+args.Add(*engagementID))
 	}
@@ -164,9 +164,10 @@ func (h *handlers) listFindings(w http.ResponseWriter, r *http.Request) {
 	var total int
 	err = h.auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 		qq := h.db.Q(ctx)
-		limit, offset := args.Add(pageSize), args.Add((page-1)*pageSize)
+		limit, offset := args.Add(pageSize), args.Add(int64(page-1)*int64(pageSize))
 		rows, err := qq.Query(ctx, `select `+findingColumns("f")+` from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+cond+` order by f.`+findingSorts[sort]+` `+order+`, f.id `+order+` limit `+limit+` offset `+offset, args.Values()...)
 		if err != nil {
 			return err
@@ -186,6 +187,7 @@ where `+cond+` order by f.`+findingSorts[sort]+` `+order+`, f.id `+order+` limit
 		countArgs := args.Values()[:len(args.Values())-2]
 		return qq.QueryRow(ctx, `select count(*)::int from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+cond, countArgs...).Scan(&total)
 	})
 	if err != nil {
@@ -329,10 +331,11 @@ func (h *handlers) visibleFindingEngagement(ctx context.Context, a authz.Actor, 
 	var engagementID string
 	err := h.auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
 		var args db.Args
-		cond := db.And("f.id = "+args.Add(id), "f.organisation_id = "+args.Add(a.OrganisationID), "f.deleted_at is null", "e.deleted_at is null",
+		cond := db.And("f.id = "+args.Add(id), "f.organisation_id = "+args.Add(a.OrganisationID), "f.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null",
 			authz.EngagementVisibility(a, "f.engagement_id", &args))
 		err := h.db.Q(ctx).QueryRow(ctx, `select f.engagement_id from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+cond+` limit 1`, args.Values()...).Scan(&engagementID)
 		if db.IsNoRows(err) {
 			return nil
@@ -357,10 +360,11 @@ func (h *handlers) getFinding(w http.ResponseWriter, r *http.Request) {
 	var finding *Finding
 	err = h.auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 		var args db.Args
-		cond := db.And("f.id = "+args.Add(id), "f.organisation_id = "+args.Add(a.OrganisationID), "f.deleted_at is null", "e.deleted_at is null",
+		cond := db.And("f.id = "+args.Add(id), "f.organisation_id = "+args.Add(a.OrganisationID), "f.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null",
 			authz.EngagementVisibility(a, "f.engagement_id", &args))
 		f, err := scanFinding(h.db.Q(ctx).QueryRow(ctx, `select `+findingColumns("f")+` from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+cond+` limit 1`, args.Values()...))
 		if db.IsNoRows(err) {
 			return nil

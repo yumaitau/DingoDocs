@@ -143,8 +143,9 @@ func (s *EvidenceService) UploadBytes(ctx context.Context, a EvidenceActor, in U
 		q := s.d.DB.Q(ctx)
 		var status string
 		var archived *time.Time
-		err := q.QueryRow(ctx, `select client_id, status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, in.EngagementID, a.OrganisationID).Scan(&prep.clientID, &status, &archived)
+		err := q.QueryRow(ctx, `select e.client_id, e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, in.EngagementID, a.OrganisationID).Scan(&prep.clientID, &status, &archived)
 		if db.IsNoRows(err) {
 			return EvidenceScopeError("")
 		}
@@ -220,8 +221,9 @@ and engagement_id = $3 and deleted_at is null limit 1`, in.ReplaceEvidenceID, a.
 		q := s.d.DB.Q(ctx)
 		var engStatus string
 		var engArchived *time.Time
-		if err := q.QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, in.EngagementID, a.OrganisationID).Scan(&engStatus, &engArchived); db.IsNoRows(err) {
+		if err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, in.EngagementID, a.OrganisationID).Scan(&engStatus, &engArchived); db.IsNoRows(err) {
 			return EvidenceScopeError("")
 		} else if err != nil {
 			return err
@@ -371,7 +373,8 @@ func (s *EvidenceService) GetForAccess(ctx context.Context, a EvidenceActor, evi
 	}
 	row, err := scanEvidence(s.d.DB.Q(ctx).QueryRow(ctx, `select `+evidenceColumns("ev")+` from evidence ev
 join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
-where ev.id = $1 and ev.organisation_id = $2 and ev.deleted_at is null and e.deleted_at is null limit 1`, evidenceID, a.OrganisationID))
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where ev.id = $1 and ev.organisation_id = $2 and ev.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`, evidenceID, a.OrganisationID))
 	if db.IsNoRows(err) {
 		return row, EvidenceScopeError("")
 	}
@@ -450,7 +453,8 @@ func (s *EvidenceService) ScopedActor(ctx context.Context, organisationID, userI
 		if !orgWide {
 			rows, err := q.Query(ctx, `select em.engagement_id from engagement_members em
 join engagements e on e.id = em.engagement_id and e.organisation_id = em.organisation_id
-where em.organisation_id = $1 and em.user_id = $2 and em.deleted_at is null and e.deleted_at is null`, organisationID, userID)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where em.organisation_id = $1 and em.user_id = $2 and em.deleted_at is null and e.deleted_at is null and c.deleted_at is null`, organisationID, userID)
 			if err != nil {
 				return a, err
 			}
@@ -494,7 +498,8 @@ func (s *EvidenceService) Locator(ctx context.Context, org, evidenceID string) (
 	var engagementID string
 	err := s.d.DB.Q(ctx).QueryRow(ctx, `select ev.engagement_id from evidence ev
 join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
-where ev.id = $1 and ev.organisation_id = $2 and ev.deleted_at is null and e.deleted_at is null limit 1`, evidenceID, org).Scan(&engagementID)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where ev.id = $1 and ev.organisation_id = $2 and ev.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`, evidenceID, org).Scan(&engagementID)
 	if db.IsNoRows(err) {
 		return "", EvidenceScopeError("")
 	}
@@ -512,7 +517,7 @@ values ($1,$2,$3,'evidence',$4,$5)`, a.OrganisationID, a.UserID, action, row.ID,
 // ListEngagement mirrors listEngagementEvidence.
 func (s *EvidenceService) ListEngagement(ctx context.Context, a EvidenceActor, engagementID string) ([]Evidence, error) {
 	var args db.Args
-	where := []string{"ev.organisation_id = " + args.Add(a.OrganisationID), "ev.engagement_id = " + args.Add(engagementID), "ev.deleted_at is null", "e.deleted_at is null"}
+	where := []string{"ev.organisation_id = " + args.Add(a.OrganisationID), "ev.engagement_id = " + args.Add(engagementID), "ev.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null"}
 	if a.ClientIDs != nil {
 		where = append(where, "ev.classification = 'client_visible'")
 	}
@@ -529,6 +534,7 @@ func (s *EvidenceService) ListEngagement(ctx context.Context, a EvidenceActor, e
 	}
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+evidenceColumns("ev")+` from evidence ev
 join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+db.And(where...)+` order by ev.created_at desc, ev.id desc`, args.Values()...)
 	if err != nil {
 		return nil, err
@@ -593,8 +599,9 @@ func (s *EvidenceService) CreateAnnotation(ctx context.Context, a EvidenceActor,
 		}
 		var status string
 		var archived *time.Time
-		err = s.d.DB.Q(ctx).QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, source.EngagementID, a.OrganisationID).Scan(&status, &archived)
+		err = s.d.DB.Q(ctx).QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, source.EngagementID, a.OrganisationID).Scan(&status, &archived)
 		if db.IsNoRows(err) {
 			return EvidenceScopeError("")
 		}
