@@ -290,7 +290,7 @@ func ForwardedFor(next http.Handler) http.Handler {
 func peerIP(remoteAddr string) string {
 	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
-		host = remoteAddr
+		host = strings.TrimPrefix(strings.TrimSuffix(remoteAddr, "]"), "[")
 	}
 	// Drop an IPv6 zone ("fe80::1%en0"); Node's remoteAddress omits it too
 	// for non-link-local peers, and getIP rejects zoned addresses.
@@ -303,10 +303,10 @@ func peerIP(remoteAddr string) string {
 	return host
 }
 
-// ClientIP is the first x-forwarded-for entry (recordAudit / auth route).
+// ClientIP is the validated first x-forwarded-for IP address (recordAudit / auth route).
 func ClientIP(r *http.Request) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return strings.TrimSpace(strings.Split(xff, ",")[0])
+		return peerIP(strings.TrimSpace(strings.Split(xff, ",")[0]))
 	}
 	return ""
 }

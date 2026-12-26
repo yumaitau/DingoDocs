@@ -50,16 +50,18 @@ func AuthenticateAPIKey(ctx context.Context, d *db.DB, r *http.Request, required
 	// hash before any organisation is known — system path, as in TS.
 	q := d.System()
 	var (
-		id, orgID                           string
-		scopes                              []string
-		userID, createdBy, serviceAccountID *string
-		serviceDisabledAt                   *time.Time
+		id, orgID                                     string
+		scopes                                        []string
+		userID, createdBy, serviceAccountID, saRecord *string
+		serviceDisabledAt                             *time.Time
 	)
-	err := q.QueryRow(ctx, `select k.id, k.organisation_id, k.scopes, k.user_id, k.created_by, k.service_account_id, sa.disabled_at
-from api_keys k left join service_accounts sa on sa.id = k.service_account_id
-where k.key_hash = $1 and k.revoked_at is null and (k.expires_at is null or k.expires_at > now())
-limit 1`, TokenHash(m[1])).Scan(&id, &orgID, &scopes, &userID, &createdBy, &serviceAccountID, &serviceDisabledAt)
-	if db.IsNoRows(err) || (err == nil && serviceAccountID != nil && serviceDisabledAt != nil) {
+	err := q.QueryRow(ctx, `select k.id, k.organisation_id, k.scopes, k.user_id, k.created_by, k.service_account_id, sa.id, sa.disabled_at
+from api_keys k
+join organisations o on o.id = k.organisation_id
+left join service_accounts sa on sa.id = k.service_account_id and sa.organisation_id = k.organisation_id
+where k.key_hash = $1 and o.deleted_at is null and k.revoked_at is null and (k.expires_at is null or k.expires_at > now())
+limit 1`, TokenHash(m[1])).Scan(&id, &orgID, &scopes, &userID, &createdBy, &serviceAccountID, &saRecord, &serviceDisabledAt)
+	if db.IsNoRows(err) || (err == nil && serviceAccountID != nil && (saRecord == nil || serviceDisabledAt != nil)) {
 		return nil, apperr.APIAuth("API key is invalid or expired", 401, "")
 	}
 	if err != nil {

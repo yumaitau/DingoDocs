@@ -93,6 +93,16 @@ func TestEncryptRoundTripsAndUsesFreshIV(t *testing.T) {
 	if strings.Contains(a, "whsec") {
 		t.Fatal("plaintext leaked")
 	}
+	emptyEnc, err := EncryptWithKey(k, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DecryptWithKey(k, emptyEnc); err != nil || got != "" {
+		t.Fatalf("empty plaintext round trip: %q %v", got, err)
+	}
+	if _, err := DecryptWithKey(k, "v1.a.b."); err == nil {
+		t.Fatal("accepted invalid empty-ciphertext envelope")
+	}
 }
 
 // crypto.test.ts "uses development fallbacks and warns once" / "prefers

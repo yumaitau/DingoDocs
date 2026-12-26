@@ -171,10 +171,11 @@ func (l *Logger) forward(payload map[string]any) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if _, err := outbound.AssertPublicHTTPURL(ctx, l.SIEMWebhookURL, outbound.Options{}); err != nil {
+	u, err := outbound.AssertPublicHTTPURL(ctx, l.SIEMWebhookURL, outbound.Options{})
+	if err != nil {
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.SIEMWebhookURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return
 	}

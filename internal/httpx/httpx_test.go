@@ -219,6 +219,18 @@ func TestForwardedForAndClientIP(t *testing.T) {
 	if seen != "198.51.100.2" {
 		t.Fatalf("existing xff: got %q", seen)
 	}
+
+	req = httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("X-Forwarded-For", "[2001:db8::5], 10.0.0.1")
+	if got := ClientIP(req); got != "2001:db8::5" {
+		t.Fatalf("bracketed ipv6 xff: got %q", got)
+	}
+
+	req = httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("X-Forwarded-For", "spoofed-not-an-ip\r\ninjected, 10.0.0.1")
+	if got := ClientIP(req); got != "" {
+		t.Fatalf("non-IP xff must return empty, got %q", got)
+	}
 }
 
 func TestWriteActionErrorRedactsDatabaseErrors(t *testing.T) {

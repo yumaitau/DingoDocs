@@ -249,3 +249,24 @@ func TestRedactNestedSlicesAndNilLog(t *testing.T) {
 	// Must not panic when attributes is nil.
 	Log("info", "test.nil_attributes", nil)
 }
+
+func TestProviderSendSMTPBlankRecipientFallsBackToChannel(t *testing.T) {
+	var sentTo string
+	d := &Delivery{
+		SendMail: func(_ context.Context, to, _, _ string) error {
+			sentTo = to
+			return nil
+		},
+	}
+	blank := "   "
+	err := d.providerSend(context.Background(), "smtp", channelConfiguration{To: "alerts@example.test"}, notificationMessage{
+		title:     "New finding",
+		recipient: &blank,
+	})
+	if err != nil {
+		t.Fatalf("providerSend: %v", err)
+	}
+	if sentTo != "alerts@example.test" {
+		t.Fatalf("expected fallback to channel recipient, got %q", sentTo)
+	}
+}

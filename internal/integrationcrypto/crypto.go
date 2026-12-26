@@ -120,7 +120,7 @@ func Decrypt(value string) (string, error) {
 func DecryptWithKey(k []byte, value string) (string, error) {
 	invalid := errors.New("encrypted integration value is invalid")
 	parts := strings.Split(value, ".")
-	if len(parts) != 4 || parts[0] != "v1" || parts[1] == "" || parts[2] == "" || parts[3] == "" {
+	if len(parts) != 4 || parts[0] != "v1" || parts[1] == "" || parts[2] == "" {
 		return "", invalid
 	}
 	decode := base64.RawURLEncoding.DecodeString

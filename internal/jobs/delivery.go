@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -148,8 +149,9 @@ func (d *Delivery) DeliverWebhook(ctx context.Context, deliveryID string) error 
 		  w.url, w.enabled, w.secret_encrypted,
 		  w.previous_secret_encrypted, w.previous_secret_expires_at
 		from webhook_deliveries d
-		join webhooks w on w.id = d.webhook_id
-		where d.id = $1
+		join webhooks w on w.id = d.webhook_id and w.organisation_id = d.organisation_id
+		join organisations o on o.id = w.organisation_id
+		where d.id = $1 and o.deleted_at is null
 		limit 1`, deliveryID).Scan(&eventID, &eventType, &payload, &attempts,
 		&url, &enabled, &secretEncrypted, &previousSecret, &previousExpires)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !enabled) {
@@ -269,8 +271,9 @@ func (d *Delivery) DeliverNotification(ctx context.Context, deliveryID string) e
 		select d.organisation_id::text, d.event_type, d.recipient, d.title, d.action_url,
 		  d.attempts, c.provider, c.configuration_encrypted, c.enabled
 		from notification_deliveries d
-		join notification_channels c on c.id = d.channel_id
-		where d.id = $1
+		join notification_channels c on c.id = d.channel_id and c.organisation_id = d.organisation_id
+		join organisations o on o.id = c.organisation_id
+		where d.id = $1 and o.deleted_at is null
 		limit 1`, deliveryID).Scan(&message.organisationID, &message.eventType, &message.recipient,
 		&message.title, &message.actionURL, &attempts, &provider, &configurationEncrypted, &enabled)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !enabled) {
@@ -337,7 +340,7 @@ func (d *Delivery) providerSend(ctx context.Context, provider string, configurat
 		return nil
 	case "smtp":
 		to := configuration.To
-		if message.recipient != nil {
+		if message.recipient != nil && strings.TrimSpace(*message.recipient) != "" {
 			to = *message.recipient
 		}
 		text := message.title
