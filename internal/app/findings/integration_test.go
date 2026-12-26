@@ -1135,6 +1135,63 @@ func TestEvidenceLifecycle(t *testing.T) {
 		if n != 1 {
 			t.Fatal("quarantine audit", n)
 		}
+
+		// Quarantined/infected evidence cannot be linked to a finding.
+		linkFinding := f.id()
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, severity, author_id)
+values ($1,$2,$3,'INF-1','Quarantine link check','high',$4)`, linkFinding, orgA, engagementA, actorID)
+		_, err = tenant(f, orgA, func(ctx context.Context) ([]IDRow, error) {
+			return f.svc.LinkEvidence(ctx, Actor{OrganisationID: orgA, UserID: actorID}, linkFinding, []string{sourceID})
+		})
+		if !IsScopeError(err) {
+			t.Fatalf("linking infected evidence = %v, want FindingScopeError", err)
+		}
+
+		// ListEngagement enforces named-user restrictions even for CanViewRestricted callers,
+		// enforces classification <> 'restricted' without permission, and enforces client_visible for portal callers.
+		namedInternal, err := f.ev.UploadBytes(ctx, actor, UploadInput{
+			EngagementID: engagementA, Filename: "named-only.txt", MediaType: "text/plain",
+			Bytes: []byte("named-only " + f.id()), Classification: "internal", RestrictedUserIDs: []string{namedID},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clientShared, err := f.ev.UploadBytes(ctx, actor, UploadInput{
+			EngagementID: engagementA, Filename: "client-shared.txt", MediaType: "text/plain",
+			Bytes: []byte("client-shared " + f.id()), Classification: "client_visible",
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasID := func(rows []Evidence, id string) bool {
+			for _, r := range rows {
+				if r.ID == id {
+					return true
+				}
+			}
+			return false
+		}
+		otherAdmin := EvidenceActor{OrganisationID: orgA, UserID: f.id(), CanViewRestricted: true}
+		adminList := must(tenant(f, orgA, func(ctx context.Context) ([]Evidence, error) {
+			return f.ev.ListEngagement(ctx, otherAdmin, engagementA)
+		}))
+		if hasID(adminList, namedInternal.ID) || hasID(adminList, sourceID) || !hasID(adminList, clientShared.ID) {
+			t.Fatalf("other admin saw named-only evidence or missed shared evidence: %v", adminList)
+		}
+		namedNoRestricted := EvidenceActor{OrganisationID: orgA, UserID: namedID, CanViewRestricted: false}
+		namedList := must(tenant(f, orgA, func(ctx context.Context) ([]Evidence, error) {
+			return f.ev.ListEngagement(ctx, namedNoRestricted, engagementA)
+		}))
+		if !hasID(namedList, namedInternal.ID) || hasID(namedList, sourceID) {
+			t.Fatalf("named user without restricted permission got unexpected list: %v", namedList)
+		}
+		portalActor := EvidenceActor{OrganisationID: orgA, UserID: namedID, ClientIDs: []string{clientA}, EngagementIDs: []string{engagementA}}
+		portalList := must(tenant(f, orgA, func(ctx context.Context) ([]Evidence, error) {
+			return f.ev.ListEngagement(ctx, portalActor, engagementA)
+		}))
+		if hasID(portalList, namedInternal.ID) || !hasID(portalList, clientShared.ID) {
+			t.Fatalf("portal actor list leaked non-client-visible evidence: %v", portalList)
+		}
 	})
 	t.Run("serialises concurrent evidence replacements and maps duplicate template keys cleanly", func(t *testing.T) {
 		root, err := f.ev.UploadBytes(ctx, actor, UploadInput{

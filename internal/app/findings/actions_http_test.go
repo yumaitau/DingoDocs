@@ -442,6 +442,44 @@ values ($1,$2,$3,$4,'shot.png','local',$5,'image/png',68,$6,$7,'internal','clean
 		if got := f.scalar(`select string_agg(version::text || ':' || is_default::text || ':' || coalesce(client_id::text,'-'), ',' order by version) from risk_matrices where organisation_id = $1 and name = 'Org'`, org); got != "1:true:-,2:false:"+client {
 			t.Fatal(got)
 		}
+
+		// Library page enforces ClientVisibility and omits soft-deleted clients and their risk matrices.
+		hiddenClient := f.id()
+		deletedClient := f.id()
+		f.exec(`insert into clients (id, organisation_id, name) values ($1,$2,'Hidden Matrix Client'), ($3,$2,'Deleted Matrix Client')`, hiddenClient, org, deletedClient)
+		wantOK(t, f.act(matrices, owner, map[string]any{"name": "Hidden Client Matrix", "definition": good, "clientId": hiddenClient}))
+		wantOK(t, f.act(matrices, owner, map[string]any{"name": "Deleted Client Matrix", "definition": good, "clientId": deletedClient}))
+		f.exec(`update clients set deleted_at = now() where id = $1`, deletedClient)
+
+		consLib := f.get(P+"/library", consultant)
+		if consLib.Code != 200 {
+			t.Fatalf("consultant library: %d %s", consLib.Code, consLib.Body.String())
+		}
+		for _, forbidden := range []string{"Hidden Matrix Client", "Hidden Client Matrix", "Deleted Matrix Client", "Deleted Client Matrix"} {
+			if strings.Contains(consLib.Body.String(), forbidden) {
+				t.Fatalf("consultant library leaked %q: %s", forbidden, consLib.Body.String())
+			}
+		}
+		if !strings.Contains(consLib.Body.String(), `"name":"Org"`) || !strings.Contains(consLib.Body.String(), client) {
+			t.Fatalf("consultant library omitted visible matrix/client: %s", consLib.Body.String())
+		}
+		ownerLib := f.get(P+"/library", owner)
+		if ownerLib.Code != 200 || strings.Contains(ownerLib.Body.String(), "Deleted Client Matrix") || strings.Contains(ownerLib.Body.String(), "Deleted Matrix Client") {
+			t.Fatalf("owner library leaked deleted client data: %d %s", ownerLib.Code, ownerLib.Body.String())
+		}
+
+		// Infected evidence is omitted from findingsSection link options (but still shown in evidenceSection).
+		infectedID := f.id()
+		f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status, quarantined_at)
+values ($1,$2,$3,$4,'bad.bin','local',$5,'application/octet-stream',10,$6,$7,'internal','infected',now())`, infectedID, org, client, engagement, org+"/x/bad.bin", strings.Repeat("d", 64), ownerID)
+		sec := f.get(P+"/engagements/"+engagement+"/findings", owner)
+		if sec.Code != 200 || strings.Contains(sec.Body.String(), infectedID) {
+			t.Fatalf("findingsSection offered infected evidence as link option: %d %s", sec.Code, sec.Body.String())
+		}
+		evSec := f.get(P+"/engagements/"+engagement+"/evidence", owner)
+		if evSec.Code != 200 || !strings.Contains(evSec.Body.String(), infectedID) {
+			t.Fatalf("evidenceSection hid infected evidence status: %d %s", evSec.Code, evSec.Body.String())
+		}
 	})
 
 	t.Run("annotation action (staff only)", func(t *testing.T) {

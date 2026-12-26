@@ -513,13 +513,23 @@ values ($1,$2,$3,'evidence',$4,$5)`, a.OrganisationID, a.UserID, action, row.ID,
 func (s *EvidenceService) ListEngagement(ctx context.Context, a EvidenceActor, engagementID string) ([]Evidence, error) {
 	var args db.Args
 	where := []string{"ev.organisation_id = " + args.Add(a.OrganisationID), "ev.engagement_id = " + args.Add(engagementID), "ev.deleted_at is null", "e.deleted_at is null"}
+	if a.ClientIDs != nil {
+		where = append(where, "ev.classification = 'client_visible'")
+	}
 	if !a.CanViewRestricted {
+		where = append(where, "ev.classification <> 'restricted'")
+	}
+	named := "ev.restrictions->'userIds'"
+	count := "(case when jsonb_typeof(" + named + ") = 'array' then jsonb_array_length(" + named + ") else 0 end)"
+	if a.UserID != "" {
 		u := args.Add(a.UserID)
-		where = append(where, "ev.classification <> 'restricted' or ev.uploaded_by::text = "+u+"::text or coalesce(ev.restrictions->'userIds','[]'::jsonb) ? "+u+"::text")
+		where = append(where, count+" = 0 or "+named+" ? "+u+"::text or ev.uploaded_by::text = "+u+"::text")
+	} else {
+		where = append(where, count+" = 0")
 	}
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+evidenceColumns("ev")+` from evidence ev
 join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
-where `+db.And(where...)+` order by ev.created_at desc`, args.Values()...)
+where `+db.And(where...)+` order by ev.created_at desc, ev.id desc`, args.Values()...)
 	if err != nil {
 		return nil, err
 	}

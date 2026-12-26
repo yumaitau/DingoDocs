@@ -167,7 +167,7 @@ func (h *handlers) listFindings(w http.ResponseWriter, r *http.Request) {
 		limit, offset := args.Add(pageSize), args.Add((page-1)*pageSize)
 		rows, err := qq.Query(ctx, `select `+findingColumns("f")+` from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where `+cond+` order by f.`+findingSorts[sort]+` `+order+` limit `+limit+` offset `+offset, args.Values()...)
+where `+cond+` order by f.`+findingSorts[sort]+` `+order+`, f.id `+order+` limit `+limit+` offset `+offset, args.Values()...)
 		if err != nil {
 			return err
 		}

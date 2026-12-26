@@ -234,7 +234,7 @@ values ($1, $2, $3, $4, $5, $6) on conflict do nothing`, a.OrganisationID, f.ID,
 // ScheduleDefaults mirrors findingScheduleDefaults.
 func (s *Service) ScheduleDefaults(ctx context.Context, org, clientID, severity string, dueAt *time.Time) (*time.Time, *time.Time, error) {
 	q := s.d.DB.Q(ctx)
-	rows, err := q.Query(ctx, `select severity, days, client_id from sla_policies where organisation_id = $1`, org)
+	rows, err := q.Query(ctx, `select severity, days, client_id from sla_policies where organisation_id = $1 order by id asc`, org)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -520,7 +520,7 @@ func (s *Service) SearchTemplates(ctx context.Context, org, query string, approv
 		where = append(where, fmt.Sprintf("title ilike %[1]s or summary ilike %[1]s or stable_key ilike %[1]s or tags::text ilike %[1]s or mappings::text ilike %[1]s", p))
 	}
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+templateColumns("")+` from finding_templates where `+db.And(where...)+`
-order by title asc, version desc limit 200`, args.Values()...)
+order by title asc, version desc, id desc limit 200`, args.Values()...)
 	if err != nil {
 		return nil, err
 	}
@@ -695,14 +695,14 @@ func (s *Service) loadDefaultRiskMatrix(ctx context.Context, org, clientID strin
 	var raw json.RawMessage
 	if clientID != "" {
 		err := q.QueryRow(ctx, `select definition from risk_matrices where organisation_id = $1 and client_id = $2
-and is_default = true and superseded_at is null order by version desc limit 1`, org, clientID).Scan(&raw)
+and is_default = true and superseded_at is null order by version desc, id desc limit 1`, org, clientID).Scan(&raw)
 		if err != nil && !db.IsNoRows(err) {
 			return nil, err
 		}
 	}
 	if raw == nil {
 		err := q.QueryRow(ctx, `select definition from risk_matrices where organisation_id = $1 and client_id is null
-and is_default = true and superseded_at is null order by version desc limit 1`, org).Scan(&raw)
+and is_default = true and superseded_at is null order by version desc, id desc limit 1`, org).Scan(&raw)
 		if db.IsNoRows(err) {
 			return nil, nil
 		}
@@ -844,7 +844,7 @@ func (s *Service) compareFor(ctx context.Context, org string, f Finding) (*Templ
 	}
 	latest, err := scanTemplate(s.d.DB.Q(ctx).QueryRow(ctx, `select `+templateColumns("")+` from finding_templates
 where organisation_id = $1 and stable_key = $2 and version > $3 and review_status = 'approved'
-order by version desc limit 1`, org, source.StableKey, *f.TemplateVersion))
+order by version desc, id desc limit 1`, org, source.StableKey, *f.TemplateVersion))
 	if db.IsNoRows(err) {
 		return nil, nil
 	}
@@ -1381,7 +1381,7 @@ func (s *Service) LinkEvidence(ctx context.Context, a Actor, findingID string, e
 		}
 		if len(ids) > 0 {
 			rows, err := s.d.DB.Q(ctx).Query(ctx, `select id from evidence where organisation_id = $1 and engagement_id = $2
-and id = any($3::uuid[]) and deleted_at is null`, a.OrganisationID, f.EngagementID, ids)
+and id = any($3::uuid[]) and deleted_at is null and quarantined_at is null and malware_scan_status <> 'infected' order by id asc for share`, a.OrganisationID, f.EngagementID, ids)
 			if err != nil {
 				return err
 			}
@@ -1473,7 +1473,7 @@ func (s *Service) CreateRiskMatrix(ctx context.Context, a Actor, clientID, name 
 		}
 		var latest int
 		err := q.QueryRow(ctx, `select version from risk_matrices where organisation_id = $1 and name = $2
-order by version desc limit 1 for update`, a.OrganisationID, name).Scan(&latest)
+order by version desc, id desc limit 1 for update`, a.OrganisationID, name).Scan(&latest)
 		if err != nil && !db.IsNoRows(err) {
 			return err
 		}
@@ -1487,7 +1487,37 @@ returning `+riskMatrixColumns, a.OrganisationID, client, name, definition, isDef
 
 // ListRiskMatrices is the findings-library page query (newest first).
 func (s *Service) ListRiskMatrices(ctx context.Context, org string) ([]RiskMatrix, error) {
-	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+riskMatrixColumns+` from risk_matrices where organisation_id = $1 order by created_at desc`, org)
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+riskMatrixColumns+` from risk_matrices where organisation_id = $1 order by created_at desc, id desc`, org)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RiskMatrix{}
+	for rows.Next() {
+		m, err := scanRiskMatrix(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ListVisibleRiskMatrices returns organisation-wide risk matrices plus active
+// client-specific matrices visible to the actor.
+func (s *Service) ListVisibleRiskMatrices(ctx context.Context, a authz.Actor) ([]RiskMatrix, error) {
+	var args db.Args
+	conds := []string{
+		"rm.organisation_id = " + args.Add(a.OrganisationID),
+		"(rm.client_id is null or c.id is not null)",
+	}
+	if vis := authz.ClientVisibility(a, "rm.client_id", &args); vis != "" {
+		conds = append(conds, "(rm.client_id is null or "+vis+")")
+	}
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select rm.id, rm.organisation_id, rm.client_id, rm.name, rm.definition, rm.is_default, rm.version,
+rm.created_by, rm.created_at, rm.superseded_at from risk_matrices rm
+left join clients c on c.id = rm.client_id and c.organisation_id = rm.organisation_id and c.deleted_at is null
+where `+db.And(conds...)+` order by rm.created_at desc, rm.id desc`, args.Values()...)
 	if err != nil {
 		return nil, err
 	}
@@ -1516,7 +1546,7 @@ func (s *Service) EngagementFindings(ctx context.Context, org, engagementID, use
 	q := s.d.DB.Q(ctx)
 	rows, err := q.Query(ctx, `select `+findingColumns("f")+` from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null order by f.created_at desc`, org, engagementID)
+where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null order by f.created_at desc, f.id desc`, org, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -1554,14 +1584,14 @@ where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null a
 	}
 	if err := pairs(`select fa.finding_id, fa.asset_id from finding_assets fa
 join assets a on a.id = fa.asset_id and a.organisation_id = fa.organisation_id
-where fa.finding_id = any($1::uuid[]) and fa.organisation_id = $2 and a.deleted_at is null`, func(i int, v string) {
+where fa.finding_id = any($1::uuid[]) and fa.organisation_id = $2 and a.deleted_at is null order by a.name asc, fa.asset_id asc`, func(i int, v string) {
 		out[i].AssetIDs = append(out[i].AssetIDs, v)
 	}); err != nil {
 		return nil, err
 	}
 	if err := pairs(`select ef.finding_id, ef.evidence_id from evidence_findings ef
 join evidence ev on ev.id = ef.evidence_id and ev.organisation_id = ef.organisation_id
-where ef.finding_id = any($1::uuid[]) and ef.organisation_id = $2 and ev.deleted_at is null`, func(i int, v string) {
+where ef.finding_id = any($1::uuid[]) and ef.organisation_id = $2 and ev.deleted_at is null order by ev.created_at asc, ef.evidence_id asc`, func(i int, v string) {
 		out[i].EvidenceIDs = append(out[i].EvidenceIDs, v)
 	}); err != nil {
 		return nil, err
@@ -1571,7 +1601,7 @@ where ef.finding_id = any($1::uuid[]) and ef.organisation_id = $2 and ev.deleted
 	visible := authz.VisibleToAuthor("visibility", "author_id", userID, &args)
 	cr, err := q.Query(ctx, `select `+commentColumns+` from comments where organisation_id = `+org1+
 		` and target_type = 'finding' and target_id = any(`+ids2+`::uuid[]) and deleted_at is null and `+visible+
-		` order by created_at asc`, args.Values()...)
+		` order by created_at asc, id asc`, args.Values()...)
 	if err != nil {
 		return nil, err
 	}
@@ -1614,7 +1644,7 @@ func (s *Service) QaFindings(ctx context.Context, org, engagementID string) ([]Q
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select f.id, f.identifier, f.title, f.severity::text, f.status::text from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null
-and f.status in ('ready_for_review','changes_requested','peer_reviewed','qa_approved') order by f.updated_at desc`, org, engagementID)
+and f.status in ('ready_for_review','changes_requested','peer_reviewed','qa_approved') order by f.updated_at desc, f.id desc`, org, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -1681,7 +1711,7 @@ and status in ('requested','scheduled') limit 1`, a.OrganisationID, findingID).S
 		err = q.QueryRow(ctx, `select json_build_object('id', id, 'organisationId', organisation_id, 'findingId', finding_id,
 'submittedBy', submitted_by, 'status', status, 'owner', owner, 'note', note,
 'createdAt', to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
-from remediation_updates where organisation_id = $1 and finding_id = $2 order by created_at desc limit 1`,
+from remediation_updates where organisation_id = $1 and finding_id = $2 order by created_at desc, id desc limit 1`,
 			a.OrganisationID, findingID).Scan(&latest)
 		if err == nil {
 			remediation = latest

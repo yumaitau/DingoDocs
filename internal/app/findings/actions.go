@@ -110,7 +110,10 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 		if templates, err = x.svc.SearchTemplates(ctx, a.OrganisationID, q.Get("q"), false); err != nil {
 			return err
 		}
-		rows, err := x.db.Q(ctx).Query(ctx, `select id, name from clients where organisation_id = $1 and deleted_at is null`, a.OrganisationID)
+		var cargs db.Args
+		cWhere := db.And("c.organisation_id = "+cargs.Add(a.OrganisationID), "c.deleted_at is null",
+			authz.ClientVisibility(a, "c.id", &cargs))
+		rows, err := x.db.Q(ctx).Query(ctx, `select c.id, c.name from clients c where `+cWhere+` order by c.name asc, c.id asc`, cargs.Values()...)
 		if err != nil {
 			return err
 		}
@@ -126,7 +129,7 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		matrices, err = x.svc.ListRiskMatrices(ctx, a.OrganisationID)
+		matrices, err = x.svc.ListVisibleRiskMatrices(ctx, a)
 		return err
 	})
 	if err != nil {
@@ -372,7 +375,7 @@ type engagementAsset struct {
 
 func (x *actions) engagementAssets(ctx context.Context, org, engagementID string) ([]engagementAsset, error) {
 	rows, err := x.db.Q(ctx).Query(ctx, `select id, name from assets where organisation_id = $1 and engagement_id = $2
-and deleted_at is null order by name asc`, org, engagementID)
+and deleted_at is null order by name asc, id asc`, org, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -492,9 +495,12 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		ids := make([]string, len(evidence))
-		for i, e := range evidence {
-			ids[i] = e.ID
+		ids := make([]string, 0, len(evidence))
+		for _, e := range evidence {
+			if e.QuarantinedAt != nil || e.MalwareScanStatus == "infected" {
+				continue
+			}
+			ids = append(ids, e.ID)
 			data.Evidence = append(data.Evidence, EvidenceOption{e.ID, e.OriginalFilename, e.Version, e.Classification})
 		}
 		if data.CaptionImages, err = x.assist.ListCaptionImages(ctx, a.OrganisationID, a.UserID, actor.CanViewRestricted, engagementID); err != nil {

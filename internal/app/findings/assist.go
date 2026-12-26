@@ -315,7 +315,7 @@ from evidence_findings ef
 join evidence ev on ev.id = ef.evidence_id and ev.organisation_id = ef.organisation_id
 join findings f on f.id = ef.finding_id and f.organisation_id = ef.organisation_id and f.engagement_id = ev.engagement_id
 join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
-where `+db.And(where...)+` order by ev.original_filename asc`, args.Values()...)
+where `+db.And(where...)+` order by ev.original_filename asc, ev.id asc`, args.Values()...)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +442,7 @@ where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.delete
 		}
 		if action == "executive_summary" {
 			rows, err := x.svc.d.DB.Q(ctx).Query(ctx, `select identifier, title, severity::text, executive_summary from findings
-where organisation_id = $1 and engagement_id = $2 and status = 'published' and deleted_at is null`, org, finding.engagementID)
+where organisation_id = $1 and engagement_id = $2 and status = 'published' and deleted_at is null order by identifier asc, id asc`, org, finding.engagementID)
 			if err != nil {
 				return err
 			}
