@@ -54,7 +54,8 @@ func (h *handler) team(w http.ResponseWriter, r *http.Request) {
 	// organisation_members/users: no RLS (system path).
 	rows, err := h.d.DB.System().Query(r.Context(), `select u.id, u.name, u.email, m.role::text, m.joined_at
 from organisation_members m inner join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.deleted_at is null`, actor.OrganisationID)
+where m.organisation_id = $1 and m.deleted_at is null
+order by u.name asc, u.id asc`, actor.OrganisationID)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -234,7 +235,8 @@ func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
 		q := h.d.DB.Q(ctx)
 		rows, err := q.Query(ctx, `select h.id, h.evidence_id, h.reason, e.original_filename
 from evidence_legal_holds h inner join evidence e on e.id = h.evidence_id and e.organisation_id = h.organisation_id
-where h.organisation_id = $1 and h.released_at is null`, actor.OrganisationID)
+where h.organisation_id = $1 and h.released_at is null
+order by h.created_at desc, h.id desc`, actor.OrganisationID)
 		if err != nil {
 			return err
 		}

@@ -686,6 +686,70 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 			t.Fatal("expected soft-deleted organisation to be rejected by requireActorRole")
 		}
 	})
+
+	t.Run("client GlobalSearch excludes draft findings and analytics/dashboard exclude soft-deleted clients", func(t *testing.T) {
+		clientUser := f.user("Portal Search Client")
+		f.member(org, clientUser, "client_user")
+		clientID := httpx.NewUUID()
+		contactID := httpx.NewUUID()
+		engID := httpx.NewUUID()
+		draftFindingID := httpx.NewUUID()
+		f.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Search Client')`, clientID, org)
+		f.exec(`insert into client_contacts (id, organisation_id, client_id, user_id, name, email) values ($1, $2, $3, $4, 'Portal Search Client', $5)`,
+			contactID, org, clientID, clientUser, clientUser+"@test.invalid")
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, start_date) values ($1, $2, $3, 'Search Eng', $4, 'Web', current_date + 2)`,
+			engID, org, clientID, "SRCH-"+engID[:8])
+		f.exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level) values ($1, $2, $3, 'standard')`,
+			org, engID, contactID)
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, client_visible, published_at)
+values ($1, $2, $3, 'S-01', 'PlatformDraftSearchNeedle99', 'draft', 'high', true, now())`, draftFindingID, org, engID)
+
+		clientActor := authz.Actor{OrganisationID: org, UserID: clientUser, Role: "client_user", TimeZone: "UTC"}
+		var results []SearchResult
+		if err := f.d.Auth.RunInOrganisation(context.Background(), clientActor, func(ctx context.Context) (err error) {
+			results, err = f.h.GlobalSearch(ctx, clientActor, "PlatformDraftSearchNeedle99", 30)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 0 {
+			t.Fatalf("draft finding leaked into platform clientSearch: %+v", results)
+		}
+
+		// Soft-deleting the client excludes its engagement/time/retests/monthly findings from dashboard & analytics.
+		f.exec(`insert into retest_attempts (organisation_id, finding_id, requested_by, status, outcome, original_finding_version, original_snapshot, remediation_snapshot)
+values ($1, $2, $3, 'completed', 'fixed', 1, '{}', '{}')`, org, draftFindingID, clientUser)
+		f.exec(`insert into time_entries (organisation_id, engagement_id, user_id, category, hours, started_at, billable)
+values ($1, $2, $3, 'Testing', 4.5, now(), true)`, org, engID, owner)
+		f.exec(`update clients set deleted_at = now() where id = $1`, clientID)
+
+		ownerActor := authz.Actor{OrganisationID: org, UserID: owner, Role: "organisation_owner", TimeZone: "UTC"}
+		var dash dashboardData
+		var anal RiskAnalytics
+		if err := f.d.Auth.RunInOrganisation(context.Background(), ownerActor, func(ctx context.Context) error {
+			var err error
+			if dash, err = f.h.dashboardData(ctx, ownerActor, time.Now()); err != nil {
+				return err
+			}
+			anal, err = GetRiskAnalytics(ctx, f.d.DB.Q(ctx), ownerActor, RiskAnalyticsFilters{Period: "all", Severity: "all", Status: "all"}, time.Now())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range dash.Upcoming {
+			if u.ID == engID {
+				t.Fatalf("soft-deleted client engagement appeared in dashboard Upcoming: %+v", u)
+			}
+		}
+		if anal.Metrics.RetestTotal != 0 || len(anal.TimeByEngagement) != 0 {
+			t.Fatalf("soft-deleted client data leaked into analytics: retests=%d time=%+v", anal.Metrics.RetestTotal, anal.TimeByEngagement)
+		}
+		for _, m := range anal.MonthlyCounts {
+			if m.Value != 0 {
+				t.Fatalf("soft-deleted client finding leaked into analytics MonthlyCounts: %+v", anal.MonthlyCounts)
+			}
+		}
+	})
 }
 
 func chiRouter() chi.Router { return chi.NewRouter() }

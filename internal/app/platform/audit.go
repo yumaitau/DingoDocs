@@ -276,6 +276,10 @@ func (h *handler) engagementAudit(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	if actor.IsClient() {
+		httpx.WriteError(w, r, apperr.EngagementAccess())
+		return
+	}
 	engagementID := chi.URLParam(r, "id")
 	if !db.IsUUID(engagementID) {
 		httpx.WriteError(w, r, apperr.EngagementAccess())
@@ -290,7 +294,7 @@ func (h *handler) engagementAudit(w http.ResponseWriter, r *http.Request) {
 		if err := h.d.DB.Q(ctx).QueryRow(ctx, "select exists(select 1 from engagements e where "+where+")", a.Values()...).Scan(&exists); err != nil {
 			return err
 		}
-		if !exists || actor.IsClient() {
+		if !exists {
 			return apperr.EngagementAccess()
 		}
 		events, err = listEngagementAuditEvents(ctx, h.d.DB.Q(ctx), actor.OrganisationID, engagementID, actor.TimeZone)

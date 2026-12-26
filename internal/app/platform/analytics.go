@@ -337,12 +337,13 @@ where organisation_id = $1 and to_status in ('resolved','closed')`, org)
 	{
 		var ra db.Args
 		rOrg := ra.Add(org)
-		rWhere := db.And("ra.organisation_id = "+rOrg, "ra.outcome is not null", "f.deleted_at is null", "e.deleted_at is null",
+		rWhere := db.And("ra.organisation_id = "+rOrg, "ra.outcome is not null", "f.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null",
 			authz.EngagementVisibility(actor, "f.engagement_id", &ra))
 		if err := q.QueryRow(ctx, `select count(*)::int, count(*) filter (where ra.outcome = 'fixed')::int
 from retest_attempts ra
 inner join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
 inner join engagements e on e.id = f.engagement_id and e.organisation_id = ra.organisation_id
+inner join clients c on c.id = e.client_id and c.organisation_id = ra.organisation_id
 where `+rWhere, ra.Values()...).Scan(&retestTotal, &retestPassed); err != nil {
 			return out, err
 		}
@@ -377,11 +378,12 @@ where `+rWhere, ra.Values()...).Scan(&retestTotal, &retestPassed); err != nil {
 	{
 		var a db.Args
 		op := a.Add(org)
-		where := db.And("t.organisation_id = "+op, "e.deleted_at is null", authz.EngagementVisibility(actor, "t.engagement_id", &a))
+		where := db.And("t.organisation_id = "+op, "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "t.engagement_id", &a))
 		rows, err := q.Query(ctx, `select t.user_id, u.name, t.engagement_id, e.name, t.hours::float8, t.billable
 from time_entries t
 inner join users u on u.id = t.user_id
 inner join engagements e on e.id = t.engagement_id and e.organisation_id = `+op+`
+inner join clients c on c.id = e.client_id and c.organisation_id = `+op+`
 where `+where, a.Values()...)
 		if err != nil {
 			return out, err
@@ -427,10 +429,12 @@ where `+where, a.Values()...)
 	{
 		var a db.Args
 		op := a.Add(org)
-		where := db.And("f.organisation_id = "+op, "f.deleted_at is null", "e.deleted_at is null",
+		where := db.And("f.organisation_id = "+op, "f.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null",
 			"f.created_at >= "+a.Add(StartOfUTCMonthsAgo(now, 5)), authz.EngagementVisibility(actor, "f.engagement_id", &a))
 		rows, err := q.Query(ctx, `select to_char(date_trunc('month', f.created_at), 'YYYY-MM'), count(*)::int
-from findings f inner join engagements e on e.id = f.engagement_id and e.organisation_id = `+op+`
+from findings f
+inner join engagements e on e.id = f.engagement_id and e.organisation_id = `+op+`
+inner join clients c on c.id = e.client_id and c.organisation_id = `+op+`
 where `+where+`
 group by date_trunc('month', f.created_at) order by date_trunc('month', f.created_at)`, a.Values()...)
 		if err != nil {
