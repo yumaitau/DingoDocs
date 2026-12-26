@@ -2,6 +2,7 @@ package authfederation
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -181,7 +182,7 @@ func (h *handler) samlAcs(w http.ResponseWriter, r *http.Request) {
 	inResponseTo := profile.InResponseTo
 	if inResponseTo != "" {
 		bound, ok := h.jar.getSigned(r, SAMLRequestCookie)
-		if !ok || bound != inResponseTo {
+		if !ok || subtle.ConstantTimeCompare([]byte(bound), []byte(inResponseTo)) != 1 {
 			rejectWith("request_not_bound_to_browser", "", SSOFailedError)
 			return
 		}

@@ -3,6 +3,7 @@ package authfederation
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -307,6 +308,22 @@ func (c *idTokenConfig) keySet(ctx context.Context, refresh bool) (*jose.JSONWeb
 
 var defaultIDTokenAlgs = []jose.SignatureAlgorithm{jose.RS256, jose.RS384, jose.RS512, jose.ES256, jose.ES384, jose.ES512, jose.PS256, jose.PS384, jose.PS512, jose.EdDSA}
 
+// filterIDTokenAlgs restricts OIDC discovery id_token_signing_alg_values_supported
+// to asymmetric signature algorithms in defaultIDTokenAlgs (never "none" or HS*).
+func filterIDTokenAlgs(advertised []string) []jose.SignatureAlgorithm {
+	var out []jose.SignatureAlgorithm
+	for _, raw := range advertised {
+		alg := jose.SignatureAlgorithm(raw)
+		for _, allowed := range defaultIDTokenAlgs {
+			if alg == allowed {
+				out = append(out, alg)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // verify mirrors verifyIdToken: signature (JWKS), iss, aud, exp/nbf/iat
 // with 30s tolerance, required claims, maxTokenAge, nonce.
 func (c *idTokenConfig) verify(ctx context.Context, token, nonce string) (map[string]any, error) {
@@ -365,7 +382,7 @@ func (c *idTokenConfig) verify(ctx context.Context, token, nonce string) (map[st
 		return nil, errors.New("id token too old")
 	}
 	if nonce != "" {
-		if n, _ := raw["nonce"].(string); n != nonce {
+		if n, _ := raw["nonce"].(string); subtle.ConstantTimeCompare([]byte(n), []byte(nonce)) != 1 {
 			return nil, errors.New("ID token nonce does not match")
 		}
 	}
@@ -643,9 +660,7 @@ func buildGeneric(ctx context.Context, cfg ProviderConfig, h *oauthHTTP) (*gener
 			}
 			var algs []jose.SignatureAlgorithm
 			if g.isOIDC {
-				for _, a := range doc.SigningAlgs {
-					algs = append(algs, jose.SignatureAlgorithm(a))
-				}
+				algs = filterIDTokenAlgs(doc.SigningAlgs)
 			}
 			g.id = &idTokenConfig{jwksURL: base.ResolveReference(ref).String(), issuers: []string{doc.Issuer}, audience: cfg.ClientID, algorithms: algs, http: h}
 		}

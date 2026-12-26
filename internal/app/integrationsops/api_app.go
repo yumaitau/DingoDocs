@@ -52,6 +52,7 @@ func userFacingError(err error, fallback string) string {
 }
 
 func writeState(w http.ResponseWriter, state SecretActionState) {
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		OK   bool              `json:"ok"`
 		Data SecretActionState `json:"data"`

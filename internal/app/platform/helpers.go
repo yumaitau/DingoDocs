@@ -166,6 +166,7 @@ type actionResult struct {
 }
 
 func writeOK(w http.ResponseWriter, data any) {
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true, Data: data})
 }
 

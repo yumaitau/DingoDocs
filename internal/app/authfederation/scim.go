@@ -137,6 +137,7 @@ func writeScimJSON(w http.ResponseWriter, status int, v any) {
 		status, b = 500, []byte(`{"schemas":["`+scimErrorSchema+`"],"status":"500","detail":"SCIM response failed"}`)
 	}
 	w.Header().Set("Content-Type", "application/scim+json")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(status)
 	_, _ = w.Write(b)
 }
@@ -206,6 +207,36 @@ type ScimListQuery struct {
 
 const scimUserColumns = `u.id, u.email, u.name, (m.deleted_at is null and u.disabled_at is null)`
 
+// clampScimPagination normalises SCIM startIndex (1-based) and count into
+// safe int32 bounds so huge floats such as 1e20 never overflow int64 OFFSET.
+func clampScimPagination(rawStart, rawCount *float64) (int, *int) {
+	startIndex := 1
+	if rawStart != nil {
+		v := math.Floor(*rawStart)
+		if !math.IsNaN(v) && v != 0 {
+			switch {
+			case math.IsInf(v, 1) || v >= math.MaxInt32:
+				startIndex = math.MaxInt32
+			case !math.IsInf(v, -1) && v > 1:
+				startIndex = int(v)
+			}
+		}
+	}
+	var limit *int
+	if rawCount != nil && !math.IsNaN(*rawCount) {
+		v := math.Floor(*rawCount)
+		c := 0
+		switch {
+		case math.IsInf(v, 1) || v >= math.MaxInt32:
+			c = math.MaxInt32
+		case !math.IsInf(v, -1) && v > 0:
+			c = int(v)
+		}
+		limit = &c
+	}
+	return startIndex, limit
+}
+
 // ListScimUsers mirrors listScimUsers.
 func (s *ScimService) ListScimUsers(ctx context.Context, organisationID string, query ScimListQuery) (ScimUserList, error) {
 	var email string
@@ -216,20 +247,7 @@ func (s *ScimService) ListScimUsers(ctx context.Context, organisationID string, 
 		}
 		email = e
 	}
-	startIndex := 1
-	if query.StartIndex != nil {
-		v := math.Floor(*query.StartIndex)
-		if !math.IsNaN(v) && v != 0 && !math.IsInf(v, 0) {
-			startIndex = int(math.Max(1, v))
-		} else if math.IsInf(v, 1) {
-			startIndex = math.MaxInt32
-		}
-	}
-	var limit *int
-	if query.Count != nil && !math.IsNaN(*query.Count) {
-		c := int(math.Max(0, math.Floor(math.Min(*query.Count, math.MaxInt32))))
-		limit = &c
-	}
+	startIndex, limit := clampScimPagination(query.StartIndex, query.Count)
 	var args db.Args
 	where := "m.organisation_id = " + args.Add(organisationID)
 	if email != "" {

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/auth/session"
@@ -577,5 +580,60 @@ func TestOriginPolicyUsesAuthCoreMatcher(t *testing.T) {
 	}
 	if len(seen) != 2 {
 		t.Fatal(seen)
+	}
+}
+
+func TestFilterIDTokenAlgsDropsNoneAndSymmetric(t *testing.T) {
+	got := filterIDTokenAlgs([]string{"none", "HS256", "HS384", "HS512", "RS256", "ES256", "EdDSA", "BOGUS"})
+	want := []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.EdDSA}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if onlyUnsafe := filterIDTokenAlgs([]string{"none", "HS256"}); len(onlyUnsafe) != 0 {
+		t.Fatalf("expected empty list for unsafe algs, got %v", onlyUnsafe)
+	}
+}
+
+func TestClampScimPaginationBoundsOverflow(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	cases := []struct {
+		name      string
+		start     *float64
+		count     *float64
+		wantStart int
+		wantCount *int
+	}{
+		{"defaults", nil, nil, 1, nil},
+		{"negative", f(-5), f(-10), 1, ptrInt(0)},
+		{"zero", f(0), f(0), 1, ptrInt(0)},
+		{"fractional", f(3.9), f(10.8), 3, ptrInt(10)},
+		{"nan", f(math.NaN()), f(math.NaN()), 1, nil},
+		{"pos_inf", f(math.Inf(1)), f(math.Inf(1)), math.MaxInt32, ptrInt(math.MaxInt32)},
+		{"neg_inf", f(math.Inf(-1)), f(math.Inf(-1)), 1, ptrInt(0)},
+		{"huge_float_no_overflow", f(1e20), f(1e20), math.MaxInt32, ptrInt(math.MaxInt32)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotStart, gotCount := clampScimPagination(tc.start, tc.count)
+			if gotStart != tc.wantStart {
+				t.Fatalf("start = %d, want %d", gotStart, tc.wantStart)
+			}
+			if (gotCount == nil) != (tc.wantCount == nil) || (gotCount != nil && *gotCount != *tc.wantCount) {
+				t.Fatalf("count = %v, want %v", gotCount, tc.wantCount)
+			}
+		})
+	}
+}
+
+func ptrInt(v int) *int { return &v }
+
+func TestWriteScimJSONSetsNoStore(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeScimJSON(rec, http.StatusOK, map[string]string{"ok": "true"})
+	if rec.Header().Get("Content-Type") != "application/scim+json" {
+		t.Fatalf("content-type = %q", rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("cache-control = %q", rec.Header().Get("Cache-Control"))
 	}
 }

@@ -19,6 +19,7 @@ import (
 type v1Handlers struct{ s *Service }
 
 func (h v1Handlers) write(w http.ResponseWriter, r *http.Request, status int, data any) {
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, status, struct {
 		Data      any `json:"data"`
 		RequestID any `json:"requestId"`

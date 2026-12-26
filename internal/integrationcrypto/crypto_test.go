@@ -1,7 +1,10 @@
 package integrationcrypto
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/sha256"
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -33,6 +36,23 @@ func TestDecryptRejectsTampering(t *testing.T) {
 	other := sha256.Sum256([]byte("other-key"))
 	if _, err := DecryptWithKey(other[:], tsCiphertext); err == nil {
 		t.Fatal("decrypted with the wrong key")
+	}
+	// Non-12-byte GCM nonces must be rejected even if cryptographically sealed with that IV size.
+	block, err := aes.NewCipher(sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortGCM, err := cipher.NewGCMWithNonceSize(block, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortIV := []byte("12345678")
+	sealed := shortGCM.Seal(nil, shortIV, []byte("secret"), nil)
+	body, tag := sealed[:len(sealed)-shortGCM.Overhead()], sealed[len(sealed)-shortGCM.Overhead():]
+	enc := base64.RawURLEncoding.EncodeToString
+	shortNoncePayload := strings.Join([]string{"v1", enc(shortIV), enc(tag), enc(body)}, ".")
+	if _, err := DecryptWithKey(sum[:], shortNoncePayload); err == nil {
+		t.Fatal("accepted non-12-byte GCM nonce")
 	}
 }
 

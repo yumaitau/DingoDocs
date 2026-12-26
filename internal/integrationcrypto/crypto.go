@@ -140,8 +140,8 @@ func DecryptWithKey(k []byte, value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	gcm, err := cipher.NewGCMWithNonceSize(block, len(iv))
-	if err != nil || len(tag) != gcm.Overhead() {
+	gcm, err := cipher.NewGCM(block)
+	if err != nil || len(iv) != gcm.NonceSize() || len(tag) != gcm.Overhead() {
 		return "", invalid
 	}
 	plaintext, err := gcm.Open(nil, iv, append(ciphertext, tag...), nil)
