@@ -47,8 +47,9 @@ type Checker struct{ DB *db.DB }
 func (c *Checker) RolesForOperation(ctx context.Context, userID, organisationID, engagementID string) ([]Role, error) {
 	q := c.DB.Q(ctx)
 	var orgRole string
-	err := q.QueryRow(ctx, `select role from organisation_members
-where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, organisationID, userID).Scan(&orgRole)
+	err := q.QueryRow(ctx, `select m.role from organisation_members m
+join organisations o on o.id = m.organisation_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null limit 1`, organisationID, userID).Scan(&orgRole)
 	if err != nil && !db.IsNoRows(err) {
 		return nil, err
 	}

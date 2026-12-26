@@ -18,7 +18,18 @@ import (
 
 func testDeps(t *testing.T, env map[string]string) *app.Deps {
 	t.Helper()
-	cfg, err := config.FromEnv(func(k string) string { return env[k] })
+	lookup := func(k string) string {
+		if env != nil {
+			if v, ok := env[k]; ok {
+				return v
+			}
+		}
+		if k == "LOCAL_STORAGE_ROOT" {
+			return t.TempDir()
+		}
+		return ""
+	}
+	cfg, err := config.FromEnv(lookup)
 	if err != nil {
 		t.Fatal(err)
 	}

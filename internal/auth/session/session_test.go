@@ -217,6 +217,41 @@ func TestStoreGetWithBetterAuthCookie(t *testing.T) {
 		t.Fatalf("refresh cookie %q", sc)
 	}
 
+	// Sliding refresh near absolute_expires_at must cap both expires_at and cookie Max-Age.
+	if _, err := pool.Exec(ctx, `update sessions set expires_at = now() + interval '30 minutes', absolute_expires_at = now() + interval '45 minutes' where token = $1`, c.Token); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	got, err = store.Get(ctx, rec, req, Options{})
+	if err != nil || got == nil {
+		t.Fatalf("capped refresh lookup failed: %v", err)
+	}
+	if got.Session.ExpiresAt.After(got.Session.AbsoluteExpiresAt) {
+		t.Fatalf("expires_at %v exceeded absolute_expires_at %v", got.Session.ExpiresAt, got.Session.AbsoluteExpiresAt)
+	}
+	if time.Until(got.Session.ExpiresAt) > 46*time.Minute {
+		t.Fatalf("capped expires_at was not bounded by absolute_expires_at: %v", got.Session.ExpiresAt)
+	}
+	sc := rec.Header().Get("Set-Cookie")
+	if sc == "" || strings.Contains(sc, "Max-Age=28800") {
+		t.Fatalf("expected capped Max-Age, got %q", sc)
+	}
+	var maxAge int
+	if _, rest, ok := strings.Cut(sc, "Max-Age="); !ok {
+		t.Fatalf("missing Max-Age in %q", sc)
+	} else {
+		val, _, _ := strings.Cut(rest, ";")
+		for _, ch := range val {
+			if ch < '0' || ch > '9' {
+				t.Fatalf("invalid Max-Age %q in %q", val, sc)
+			}
+			maxAge = maxAge*10 + int(ch-'0')
+		}
+	}
+	if maxAge < 2500 || maxAge > 2705 {
+		t.Fatalf("expected capped Max-Age near 2700s, got %d (%q)", maxAge, sc)
+	}
+
 	// Banned user => no session.
 	_, _ = pool.Exec(ctx, `update users set banned = true where id = $1`, userID)
 	if got, _ := store.Get(ctx, nil, req, Options{}); got != nil {

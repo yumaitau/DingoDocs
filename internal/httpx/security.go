@@ -69,11 +69,37 @@ func SecurityHeaders(development bool) func(http.Handler) http.Handler {
 //     cross-site HTML form cannot send.
 //
 // Failure is 403 {"error":{"code":"csrf_failed",...}}.
+func canonicalOrigin(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", false
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host, true
+}
+
 func SameOrigin(allowed []string) func(http.Handler) http.Handler {
 	set := map[string]bool{}
 	for _, o := range allowed {
-		if u, err := url.Parse(o); err == nil && u.Host != "" && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
-			set[strings.ToLower(u.Scheme+"://"+u.Host)] = true
+		if norm, ok := canonicalOrigin(o); ok {
+			set[norm] = true
 		}
 	}
 	return func(next http.Handler) http.Handler {
@@ -96,18 +122,30 @@ func SameOrigin(allowed []string) func(http.Handler) http.Handler {
 const ActionHeader = "X-DingoDocs-Action"
 
 func sameOriginRequest(r *http.Request, allowed map[string]bool) bool {
-	origin := r.Header.Get("Origin")
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
 		return strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "same-origin")
 	}
-	o := strings.ToLower(origin)
+	// An Origin header must be a bare scheme://host[:port] with no path, query, fragment or userinfo.
+	u, err := url.Parse(origin)
+	if err != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return false
+	}
+	o, ok := canonicalOrigin(origin)
+	if !ok {
+		return false
+	}
 	if allowed[o] {
 		return true
+	}
+	if strings.TrimSpace(r.Host) == "" {
+		return false
 	}
 	scheme := "http"
 	xfp := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
 	if r.TLS != nil || strings.EqualFold(xfp, "https") {
 		scheme = "https"
 	}
-	return o == strings.ToLower(scheme+"://"+r.Host)
+	selfOrigin, ok := canonicalOrigin(scheme + "://" + r.Host)
+	return ok && o == selfOrigin
 }

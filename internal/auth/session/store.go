@@ -167,6 +167,9 @@ func (s *Store) Get(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	if !dontRemember && !opts.DisableRefresh &&
 		!result.Session.ExpiresAt.Add(-ExpiresIn).Add(UpdateAge).After(now) {
 		newExpiry := now.Add(ExpiresIn)
+		if result.Session.AbsoluteExpiresAt.Before(newExpiry) {
+			newExpiry = result.Session.AbsoluteExpiresAt
+		}
 		tag, err := s.DB.System().Exec(ctx, `update sessions set expires_at = $2, updated_at = $3 where token = $1`, token, newExpiry, now)
 		if err != nil {
 			return nil, err
@@ -179,7 +182,7 @@ func (s *Store) Get(ctx context.Context, w http.ResponseWriter, r *http.Request,
 		}
 		result.Session.ExpiresAt, result.Session.UpdatedAt = newExpiry, now
 		if w != nil {
-			maxAge := int(ExpiresIn / time.Second)
+			maxAge := max(1, int(newExpiry.Sub(now)/time.Second))
 			SetSessionCookie(w, s.Names, s.Production, s.Secret, token, &maxAge)
 		}
 	}

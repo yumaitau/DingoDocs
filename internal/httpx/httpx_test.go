@@ -334,3 +334,51 @@ func TestReadBodyNegativeLimitAndSameOriginSchemeFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestSameOriginCanonicalAndHostGuards(t *testing.T) {
+	okHandler := SameOrigin([]string{"https://trusted.example.test:443/"})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	cases := []struct {
+		name    string
+		host    string
+		origin  string
+		proto   string
+		allowed bool
+	}{
+		{"empty host with bare scheme origin blocked", "", "http://", "", false},
+		{"empty host with host origin blocked", "", "http://app.test", "", false},
+		{"origin with path blocked", "app.test", "http://app.test/evil", "", false},
+		{"origin with query blocked", "app.test", "http://app.test?a=1", "", false},
+		{"origin with fragment blocked", "app.test", "http://app.test#x", "", false},
+		{"origin with userinfo blocked", "app.test", "http://user@app.test", "", false},
+		{"http host default port normalised", "app.test:80", "http://app.test", "", true},
+		{"http origin default port normalised", "app.test", "http://app.test:80", "", true},
+		{"https host default port normalised", "app.test:443", "https://app.test", "https", true},
+		{"https origin default port normalised", "app.test", "https://app.test:443", "https", true},
+		{"non-default port mismatch blocked", "app.test:8080", "http://app.test", "", false},
+		{"allowed list default port normalised", "app.test", "https://trusted.example.test", "", true},
+		{"ipv6 host and port matched", "[::1]:3000", "http://[::1]:3000", "", true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "http://app.test/api/app/x", nil)
+			req.Host = tc.host
+			req.Header.Set("Origin", tc.origin)
+			if tc.proto != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.proto)
+			}
+			req.Header.Set(ActionHeader, "1")
+			rec := httptest.NewRecorder()
+			okHandler.ServeHTTP(rec, req)
+			if tc.allowed && rec.Code != http.StatusNoContent {
+				t.Fatalf("expected allowed, got %d %s", rec.Code, rec.Body.String())
+			}
+			if !tc.allowed && (rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"csrf_failed"`)) {
+				t.Fatalf("expected 403 csrf_failed, got %d %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
