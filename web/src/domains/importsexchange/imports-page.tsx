@@ -5,6 +5,7 @@ import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { action, api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
+import { isSafeInternalPath } from "@/lib/internal-path";
 import { endpoints, importsKey, type ImportsPageData } from "./api";
 import { OrganisationImportForm } from "./organisation-import-form";
 import { PageHeader } from "./page-header";
@@ -24,7 +25,8 @@ export default function ImportsPage() {
       action(endpoints.previewScannerImport, data),
     onSuccess: (result) => {
       setAttemptId(newAttemptId());
-      if (result.redirect) navigate(result.redirect);
+      if (result.redirect && isSafeInternalPath(result.redirect))
+        navigate(result.redirect);
     },
   });
   if (query.isPending)

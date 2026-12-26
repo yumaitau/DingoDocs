@@ -215,6 +215,44 @@ describe("imports page", () => {
       screen.queryByRole("heading", { name: "Organisation import" }),
     ).not.toBeInTheDocument();
   });
+
+  it("ignores unsafe external redirect targets returned by preview", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/app/importsexchange/imports")
+          return json({
+            engagements: [
+              { id: engagementId, name: "Northstar", reference: "NS-1" },
+            ],
+            adapters: ["json"],
+            canExport: false,
+          });
+        return json({ ok: true, redirect: "//evil.example.test/phish" });
+      }),
+    );
+    const router = renderAt("/imports");
+    await screen.findByRole("heading", { name: "Imports and exports" });
+    fireEvent.change(screen.getByLabelText("Engagement"), {
+      target: { value: engagementId },
+    });
+    fireEvent.change(screen.getByLabelText("Scanner file"), {
+      target: {
+        files: [new File(["{}"], "f.json", { type: "application/json" })],
+      },
+    });
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Validate and preview" })
+        .closest("form")!,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Validate and preview" }),
+      ).not.toBeDisabled(),
+    );
+    expect(router.state.location.pathname).toBe("/imports");
+  });
 });
 
 describe("import preview page", () => {

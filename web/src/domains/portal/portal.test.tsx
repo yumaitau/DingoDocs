@@ -11,7 +11,8 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, type AppSession } from "@/lib/session";
 import PortalEngagementPage from "./engagement-page";
-import { latestRemediation } from "./format";
+import { formatDate } from "@/lib/utils";
+import { formatDateTime, latestRemediation } from "./format";
 import PortalPage from "./portal-page";
 import PortalSecurityPage from "./security-page";
 import type { PortalEngagementData, PortalListData } from "./types";
@@ -407,5 +408,14 @@ describe("latestRemediation", () => {
       },
     ]);
     expect(latest.get("a")).toBe("remediated");
+  });
+
+  it("handles invalid dates and unknown time zones without throwing", () => {
+    expect(formatDate("not-a-date")).toBe("Not set");
+    expect(formatDate("2026-07-01")).toContain("2026");
+    expect(formatDateTime("not-a-date", "Australia/Sydney")).toBe("Not set");
+    expect(formatDateTime("2026-07-01T00:00:00Z", "Invalid/Zone")).toBe(
+      "2026-07-01T00:00:00.000Z",
+    );
   });
 });

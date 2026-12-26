@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { Component, type ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { refreshEngagementQueries } from "./ui";
+import { formatBytes, formatDateTime, refreshEngagementQueries } from "./ui";
 import { EngagementQaSection, EvidenceSection } from "./workspace";
 
 const props = {
@@ -59,6 +59,7 @@ function respond(status: number, body: unknown) {
 }
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -108,5 +109,15 @@ describe("findings workspace sections", () => {
       ["findings"],
       ["engagements"],
     ]);
+  });
+
+  it("handles invalid dates, invalid time zones, and negative byte sizes safely", () => {
+    expect(formatDateTime("not-a-date", "Australia/Sydney")).toBe("Not set");
+    expect(formatDateTime("2026-07-01T00:00:00Z", "Invalid/Zone")).toBe(
+      "2026-07-01T00:00:00.000Z",
+    );
+    expect(formatBytes(-5)).toBe("0 B");
+    expect(formatBytes(Number.NaN)).toBe("0 B");
+    expect(formatBytes(2048)).toBe("2.0 KB");
   });
 });

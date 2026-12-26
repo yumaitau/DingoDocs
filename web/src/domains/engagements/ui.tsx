@@ -7,6 +7,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { NotFound } from "@/app/router";
 import { action, api, ApiError, formObject } from "@/lib/api";
+import { isSafeInternalPath } from "@/lib/internal-path";
 import { StatusPill } from "@/components/ui/status-pill";
 
 export function PageHeader({
@@ -101,7 +102,8 @@ export function ActionForm({
       await client.invalidateQueries({ queryKey: ["engagements"] });
       if (reset) form.reset();
       onDone?.();
-      if (result.redirect) navigate(result.redirect);
+      if (result.redirect && isSafeInternalPath(result.redirect))
+        navigate(result.redirect);
     } catch (err) {
       setError(
         err instanceof ApiError

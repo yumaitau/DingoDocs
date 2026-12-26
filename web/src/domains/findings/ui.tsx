@@ -70,6 +70,8 @@ export function formatDateTime(
   timeZone: string,
 ) {
   if (!value) return "Not set";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not set";
   try {
     return new Intl.DateTimeFormat("en-AU", {
       day: "numeric",
@@ -79,13 +81,14 @@ export function formatDateTime(
       minute: "2-digit",
       timeZone,
       timeZoneName: "short",
-    }).format(new Date(value));
+    }).format(date);
   } catch {
-    return new Date(value).toISOString();
+    return date.toISOString();
   }
 }
 
 export function formatBytes(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
   if (bytes < 1_024) return `${bytes} B`;
   if (bytes < 1_048_576) return `${(bytes / 1_024).toFixed(1)} KB`;
   return `${(bytes / 1_048_576).toFixed(1)} MB`;

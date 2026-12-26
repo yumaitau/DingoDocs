@@ -161,7 +161,9 @@ export function EngagementsPage() {
                       <div className="h-1.5 rounded-full bg-muted">
                         <div
                           className="h-full rounded-full bg-[var(--harbour-500)]"
-                          style={{ width: `${engagement.progress}%` }}
+                          style={{
+                            width: `${Math.max(0, Math.min(100, Number(engagement.progress) || 0))}%`,
+                          }}
                         />
                       </div>
                     </div>

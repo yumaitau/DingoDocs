@@ -5,6 +5,7 @@ import { Navigate, useNavigate, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { action, api, ApiError, formObject } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
+import { isSafeInternalPath, safeInternalPath } from "@/lib/internal-path";
 import { sessionQueryKey } from "@/lib/session";
 
 function errorMessage(error: unknown, fallback: string) {
@@ -22,7 +23,7 @@ export function OnboardingPage() {
     queryFn: () =>
       api<{ redirect: string | null }>("/api/app/authcore/onboarding"),
   });
-  if (state.data?.redirect)
+  if (state.data?.redirect && isSafeInternalPath(state.data.redirect))
     return <Navigate to={state.data.redirect} replace />;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -35,7 +36,7 @@ export function OnboardingPage() {
         formObject(event.currentTarget),
       );
       await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
-      navigate(result.redirect ?? "/dashboard");
+      navigate(safeInternalPath(result.redirect, "/dashboard"));
     } catch (caught) {
       setError(errorMessage(caught, "Could not create the organisation"));
       setPending(false);
@@ -126,7 +127,7 @@ export function InvitationPage() {
         `/api/app/authcore/invite/${encodeURIComponent(token)}/accept`,
       );
       await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
-      navigate(result.redirect ?? "/dashboard");
+      navigate(safeInternalPath(result.redirect, "/dashboard"));
     } catch (caught) {
       setError(errorMessage(caught, "Could not accept the invitation"));
       setPending(false);
