@@ -232,7 +232,11 @@ function AnnotationForm({
         <div className="sm:col-span-2">
           <ActionError error={annotate.error} />
         </div>
-        <Button type="submit" className="sm:col-span-2">
+        <Button
+          type="submit"
+          className="sm:col-span-2"
+          disabled={annotate.pending}
+        >
           Save as new evidence version
         </Button>
       </form>
@@ -307,6 +311,7 @@ export function EvidenceUploadZone({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending || !files.length) return;
     const formData = new FormData(event.currentTarget);
     // One request per file keeps each request within the server's upload cap.
     startTransition(async () => {

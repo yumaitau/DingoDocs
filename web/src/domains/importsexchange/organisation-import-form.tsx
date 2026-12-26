@@ -25,6 +25,7 @@ export function OrganisationImportForm() {
   });
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (mutation.isPending) return;
     mutation.mutate(new FormData(event.currentTarget));
   };
   return (

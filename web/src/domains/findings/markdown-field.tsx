@@ -196,7 +196,7 @@ export function htmlToMarkdown(html: string) {
       continue;
     }
     if (tag === "pre") {
-      blocks.push("```", walkInline(child), "```");
+      blocks.push("```\n" + walkInline(child) + "\n```");
       continue;
     }
     if (tag === "blockquote") {

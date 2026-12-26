@@ -243,7 +243,11 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
             <div className="md:col-span-3">
               <ActionError error={bulk.error} />
             </div>
-            <Button type="submit" className="md:col-span-3 md:w-fit">
+            <Button
+              type="submit"
+              disabled={bulk.pending}
+              className="md:col-span-3 md:w-fit"
+            >
               Apply bulk update
             </Button>
           </form>
@@ -545,7 +549,11 @@ function FindingRecord({
               </ul>
               <form onSubmit={applyTemplate.onSubmit} className="mt-3">
                 <ActionError error={applyTemplate.error} />
-                <Button type="submit" size="sm">
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={applyTemplate.pending}
+                >
                   Apply latest approved template
                 </Button>
               </form>
@@ -593,7 +601,11 @@ function FindingRecord({
                 ) : null}
               </div>
               <ActionError error={link.error} />
-              <Button type="submit" size="sm" disabled={!evidence.length}>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={!evidence.length || link.pending}
+              >
                 Link selected evidence
               </Button>
             </form>
@@ -625,7 +637,7 @@ function FindingRecord({
                 <option value="client">Client</option>
               </select>
               <ActionError error={comment.error} />
-              <Button type="submit" size="sm">
+              <Button type="submit" size="sm" disabled={comment.pending}>
                 <MessageSquareText className="size-4" />
                 Add comment
               </Button>

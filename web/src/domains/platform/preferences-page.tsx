@@ -109,6 +109,7 @@ export function TimeZoneForm({
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     setPending(true);
     try {
       const result = await action<ActionState>(

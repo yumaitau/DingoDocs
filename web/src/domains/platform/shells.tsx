@@ -90,6 +90,7 @@ function useSignOut() {
   const client = useQueryClient();
   const [signingOut, setSigningOut] = useState(false);
   async function signOut() {
+    if (signingOut) return;
     setSigningOut(true);
     try {
       // auth-core's signOut() follows an identity-provider logout URL

@@ -23,7 +23,7 @@ export function EngagementAuditSection({
     queryKey: ["platform", "engagement-audit", engagementId],
     queryFn: () =>
       api<{ events: AuditEvent[] }>(
-        `/api/app/platform/engagements/${engagementId}/audit`,
+        `/api/app/platform/engagements/${encodeURIComponent(engagementId)}/audit`,
       ),
   });
   if (query.isError) throw query.error;

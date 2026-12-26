@@ -143,6 +143,7 @@ export function useFormAction(path: string, extra?: Record<string, string>) {
   });
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (mutation.isPending) return;
     const form = event.currentTarget;
     mutation.mutate(
       { ...formObject(new FormData(form)), ...extra } as Record<

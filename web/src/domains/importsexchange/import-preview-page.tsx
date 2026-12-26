@@ -44,6 +44,7 @@ export default function ImportPreviewPage() {
   const preview = query.data;
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (apply.isPending) return;
     apply.mutate(selectedItemIds(event.currentTarget));
   };
   return (

@@ -40,6 +40,7 @@ export default function ImportsPage() {
 
   const onPreview = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (preview.isPending) return;
     preview.mutate(new FormData(event.currentTarget));
   };
 

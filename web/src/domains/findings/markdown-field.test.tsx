@@ -103,4 +103,13 @@ describe("MarkdownField conversion", () => {
       (window as unknown as Record<string, unknown>)[marker],
     ).toBeUndefined();
   });
+
+  it("round-trips fenced code blocks without injecting blank lines", () => {
+    const fenced = "```\ncurl -i https://example.test/api\n```";
+    const html = markdownToHtml(fenced);
+    expect(html).toBe(
+      "<pre><code>curl -i https://example.test/api</code></pre>",
+    );
+    expect(htmlToMarkdown(html)).toBe(fenced);
+  });
 });

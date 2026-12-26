@@ -2,7 +2,7 @@
 // promote them). Action helpers wrap the /api/app/platform/* endpoints that
 // replace the Next server actions.
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { action, ApiError, formObject } from "@/lib/api";
 
 export const field =
@@ -48,11 +48,14 @@ function messageOf(error: unknown) {
  */
 export function useFormAction(path: string, invalidate: QueryKey) {
   const client = useQueryClient();
+  const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlight.current) return;
     const form = event.currentTarget;
+    inFlight.current = true;
     setPending(true);
     setError(null);
     try {
@@ -62,6 +65,7 @@ export function useFormAction(path: string, invalidate: QueryKey) {
     } catch (err) {
       setError(messageOf(err));
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
@@ -71,9 +75,12 @@ export function useFormAction(path: string, invalidate: QueryKey) {
 /** useActionState replacement: the endpoint returns the state as `data`. */
 export function useStateAction(path: string, invalidate?: QueryKey) {
   const client = useQueryClient();
+  const inFlight = useRef(false);
   const [state, setState] = useState<ActionState>({});
   const [pending, setPending] = useState(false);
   async function run(body: Record<string, unknown>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     try {
       const result = await action<ActionState>(path, body);
@@ -82,6 +89,7 @@ export function useStateAction(path: string, invalidate?: QueryKey) {
     } catch (err) {
       setState({ error: messageOf(err) });
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }

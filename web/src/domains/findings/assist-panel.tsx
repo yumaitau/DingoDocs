@@ -47,6 +47,7 @@ export function FindingAssistPanel({
 
   async function request(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     setPending(true);
     try {
       const result = await action<FindingAssistState>(
@@ -63,6 +64,7 @@ export function FindingAssistPanel({
 
   async function accept(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (acceptPending) return;
     setAcceptPending(true);
     setAcceptError(null);
     try {
@@ -76,6 +78,7 @@ export function FindingAssistPanel({
   }
 
   async function enrich() {
+    if (intelPending) return;
     setIntelPending(true);
     setIntelError(null);
     try {

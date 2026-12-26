@@ -101,6 +101,7 @@ export default function FindingsLibraryPage() {
             <TemplateForm
               onSubmit={createAction.onSubmit}
               error={createAction.error}
+              pending={createAction.pending}
               submit="Create draft template"
               includeStableKey
             />
@@ -141,7 +142,9 @@ export default function FindingsLibraryPage() {
                 Default matrix for this scope
               </label>
               <ActionError error={matrixAction.error} />
-              <Button type="submit">Save risk matrix version</Button>
+              <Button type="submit" disabled={matrixAction.pending}>
+                Save risk matrix version
+              </Button>
             </form>
             {data?.matrices.length ? (
               <ul className="mt-5 divide-y border-t text-sm">
@@ -319,6 +322,7 @@ function TemplateRecord({
               <TemplateForm
                 onSubmit={revise.onSubmit}
                 error={revise.error}
+                pending={revise.pending}
                 submit={`Create v${row.version + 1}`}
                 template={row}
               />
@@ -334,12 +338,14 @@ function TemplateRecord({
 function TemplateForm({
   onSubmit,
   error,
+  pending,
   submit,
   includeStableKey = false,
   template,
 }: {
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
   error: string | null;
+  pending: boolean;
   submit: string;
   includeStableKey?: boolean;
   template?: Template;
@@ -446,7 +452,11 @@ function TemplateForm({
       <div className="sm:col-span-2">
         <ActionError error={error} />
       </div>
-      <Button type="submit" className="sm:col-span-2 sm:w-fit">
+      <Button
+        type="submit"
+        disabled={pending}
+        className="sm:col-span-2 sm:w-fit"
+      >
         {submit}
       </Button>
     </form>
@@ -502,6 +512,7 @@ function ReviewForm({ id, option }: { id: string; option: string }) {
       <Button
         type="submit"
         size="sm"
+        disabled={review.pending}
         variant={option === "approved" ? "primary" : "secondary"}
       >
         {option.replaceAll("_", " ")}
