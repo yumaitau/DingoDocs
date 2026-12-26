@@ -90,7 +90,7 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null limit 1
 		}
 		actor.Role = role
 	}
-	if _, err := q.Exec(ctx, `update api_keys set last_used_at = now() where id = $1`, id); err != nil {
+	if _, err := q.Exec(ctx, `update api_keys set last_used_at = now() where id = $1 and organisation_id = $2`, id, orgID); err != nil {
 		return nil, err
 	}
 	switch {

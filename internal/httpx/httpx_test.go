@@ -291,3 +291,26 @@ func TestRequestIDMiddlewareSanitisation(t *testing.T) {
 		}
 	}
 }
+
+func TestReadBodyNegativeLimitAndSameOriginSchemeFilter(t *testing.T) {
+	if _, err := ReadBody(httptest.NewRequest("POST", "/", strings.NewReader("a")), -5); err == nil {
+		t.Fatal("negative limit must reject non-empty body")
+	}
+	if b, err := ReadBody(httptest.NewRequest("POST", "/", strings.NewReader("")), -5); err != nil || len(b) != 0 {
+		t.Fatalf("empty body with negative limit: %q %v", b, err)
+	}
+
+	guarded := SameOrigin([]string{"javascript://evil.test", "ftp://files.test", "https://trusted.test"})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, origin := range []string{"javascript://evil.test", "ftp://files.test"} {
+		req := httptest.NewRequest("POST", "http://app.test/api/app/x", nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set(ActionHeader, "1")
+		rec := httptest.NewRecorder()
+		guarded.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("non-HTTP origin %q allowed: %d", origin, rec.Code)
+		}
+	}
+}

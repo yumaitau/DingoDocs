@@ -136,7 +136,10 @@ type PreviewInput struct {
 }
 
 func importIdentifier(fingerprint string) string {
-	return "IMP-" + strings.ToUpper(fingerprint[:10])
+	if len(fingerprint) > 10 {
+		fingerprint = fingerprint[:10]
+	}
+	return "IMP-" + strings.ToUpper(fingerprint)
 }
 
 var errAlreadyStaged = errors.New("import already staged")
@@ -194,14 +197,14 @@ where id = $1 and organisation_id = $2 and engagement_id = $3 and created_by = $
 	}
 	source := evidenceRecord{}
 	err = q.QueryRow(ctx, `select id, client_id, original_filename, sha256, classification::text, immutable from evidence
-where id = $1 and deleted_at is null`, run.SourceEvidenceID).Scan(&source.ID, &source.ClientID, &source.OriginalFilename, &source.SHA256, &source.Classification, &source.Immutable)
+where id = $1 and organisation_id = $2 and deleted_at is null`, run.SourceEvidenceID, actor.OrganisationID).Scan(&source.ID, &source.ClientID, &source.OriginalFilename, &source.SHA256, &source.Classification, &source.Immutable)
 	if isNoRows(err) {
 		return nil, errExchangeScope()
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `select `+itemColumns+` from import_items where import_run_id = $1`, run.ID)
+	rows, err := q.Query(ctx, `select `+itemColumns+` from import_items where import_run_id = $1 and organisation_id = $2`, run.ID, actor.OrganisationID)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +260,7 @@ func (s *service) PreviewScannerImport(ctx context.Context, actor authz.Actor, i
 				return err
 			}
 			q := s.d.DB.Q(ctx)
-			if _, err := q.Exec(ctx, `update evidence set immutable = true where id = $1`, source.ID); err != nil {
+			if _, err := q.Exec(ctx, `update evidence set immutable = true where id = $1 and organisation_id = $2`, source.ID, actor.OrganisationID); err != nil {
 				return err
 			}
 			fingerprints := make([]string, len(normalized))
@@ -462,7 +465,7 @@ where organisation_id = $1 and import_run_id = $2 and id = any($3::uuid[]) and a
 		// holding an identifier is skipped rather than aborting.
 		taken := map[string]bool{}
 		if len(allIdentifiers) > 0 {
-			rows, err := q.Query(ctx, `select identifier from findings where engagement_id = $1 and identifier = any($2)`, run.EngagementID, allIdentifiers)
+			rows, err := q.Query(ctx, `select identifier from findings where organisation_id = $1 and engagement_id = $2 and identifier = any($3)`, actor.OrganisationID, run.EngagementID, allIdentifiers)
 			if err != nil {
 				return err
 			}
@@ -607,21 +610,21 @@ where item.id = applied.id and item.organisation_id = $4`, itemIDs, doneFindings
 			}
 		}
 		if len(skippedIDs) > 0 {
-			if _, err := q.Exec(ctx, `update import_items set action = 'duplicate', selected = false where id = any($1::uuid[])`, skippedIDs); err != nil {
+			if _, err := q.Exec(ctx, `update import_items set action = 'duplicate', selected = false where organisation_id = $1 and id = any($2::uuid[])`, actor.OrganisationID, skippedIDs); err != nil {
 				return err
 			}
 		}
 		if len(selectedIDs) > 0 {
 			_, err = q.Exec(ctx, `update import_items set selected = false
-where import_run_id = $1 and action = 'create' and not (id = any($2::uuid[]))`, run.ID, selectedIDs)
+where organisation_id = $1 and import_run_id = $2 and action = 'create' and not (id = any($3::uuid[]))`, actor.OrganisationID, run.ID, selectedIDs)
 		} else {
-			_, err = q.Exec(ctx, `update import_items set selected = false where import_run_id = $1 and action = 'create'`, run.ID)
+			_, err = q.Exec(ctx, `update import_items set selected = false where organisation_id = $1 and import_run_id = $2 and action = 'create'`, actor.OrganisationID, run.ID)
 		}
 		if err != nil {
 			return err
 		}
 		if _, err := q.Exec(ctx, `update import_runs set status = 'applied', applied_at = now(),
-  summary = summary || jsonb_build_object('selected', $2::int) where id = $1`, run.ID, len(applied)); err != nil {
+  summary = summary || jsonb_build_object('selected', $3::int) where id = $1 and organisation_id = $2`, run.ID, actor.OrganisationID, len(applied)); err != nil {
 			return err
 		}
 		if err := insertAudit(ctx, s.d, auditRow{

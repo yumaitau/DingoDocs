@@ -258,7 +258,7 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, in.Engag
 		if err := assertWritable(status, archivedAt); err != nil {
 			return err
 		}
-		retentionUntil = s.evidenceRetention(ctx, clientID)
+		retentionUntil = s.evidenceRetention(ctx, actor.OrganisationID, clientID)
 		return nil
 	})
 	if err != nil {
@@ -321,11 +321,11 @@ values ($1, 'evidence.scan', $2::jsonb, $3)`, actor.OrganisationID, `{"evidenceI
 
 // evidenceRetention mirrors readClientReportDefaults + retentionUntilFromPolicy
 // (errors yield no retention date).
-func (s *service) evidenceRetention(ctx context.Context, clientID string) *time.Time {
+func (s *service) evidenceRetention(ctx context.Context, organisationID, clientID string) *time.Time {
 	var days *float64
 	err := s.d.DB.Q(ctx).QueryRow(ctx, `select case when jsonb_typeof(retention_policy->'evidenceDays') = 'number'
   then (retention_policy->>'evidenceDays')::float8 end
-from clients where id = $1 and deleted_at is null limit 1`, clientID).Scan(&days)
+from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, clientID, organisationID).Scan(&days)
 	if err != nil || days == nil || math.IsNaN(*days) || math.IsInf(*days, 0) || *days <= 0 || *days > 36500 {
 		return nil
 	}

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,5 +108,30 @@ func TestUserFacingError(t *testing.T) {
 	}
 	if got := userFacingError(errors.New("open /var/lib/secret: permission denied"), "fallback"); got != "fallback" {
 		t.Fatalf("unexpected internal error leaked: %q", got)
+	}
+}
+
+func TestImportIdentifierShortFingerprintAndActionNoStore(t *testing.T) {
+	if got := importIdentifier("abc"); got != "IMP-ABC" {
+		t.Fatalf("short fingerprint = %q, want IMP-ABC", got)
+	}
+	if got := importIdentifier("0123456789abcdef"); got != "IMP-0123456789" {
+		t.Fatalf("full fingerprint = %q, want IMP-0123456789", got)
+	}
+
+	h := &handlers{}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/app/importsexchange/preview-scanner-import", strings.NewReader("bad"))
+	req.Header.Set("Content-Type", "text/plain")
+	h.previewScannerImportAction(rec, req)
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("preview action error Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+	}
+
+	rec2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest("POST", "/api/app/importsexchange/imports/x/apply", strings.NewReader("{bad"))
+	h.applyScannerImportAction(rec2, req2)
+	if rec2.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("apply action error Cache-Control = %q, want no-store", rec2.Header().Get("Cache-Control"))
 	}
 }

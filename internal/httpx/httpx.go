@@ -34,7 +34,9 @@ const RequestIDHeader = "X-Request-Id"
 // NewUUID returns a random RFC 4122 v4 UUID (crypto.randomUUID()).
 func NewUUID() string {
 	var b [16]byte
-	_, _ = rand.Read(b[:])
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(fmt.Errorf("httpx: entropy read failed: %w", err))
+	}
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
@@ -202,6 +204,9 @@ const DefaultJSONBodyLimit int64 = 1_048_576
 // ReadBody reads at most limit bytes; a larger declared or actual body is
 // apperr.PayloadTooLarge.
 func ReadBody(r *http.Request, limit int64) ([]byte, error) {
+	if limit < 0 {
+		limit = 0
+	}
 	if declared := r.Header.Get("Content-Length"); declared != "" {
 		if n, err := strconv.ParseInt(declared, 10, 64); err == nil && n > limit {
 			return nil, apperr.PayloadTooLarge(limit)

@@ -318,9 +318,10 @@ func (h *handlers) exportOrganisation(w http.ResponseWriter, r *http.Request) {
 	}
 	header := w.Header()
 	header.Set("Content-Type", "application/json")
-	header.Set("Content-Disposition", `attachment; filename="dingodocs-`+mode+`-`+actor.OrganisationID+`.json"`)
+	header.Set("Content-Disposition", `attachment; filename="dingodocs-`+mode+`-`+safeUploadFilename(actor.OrganisationID)+`.json"`)
 	header.Set("X-Content-Sha256", result.Checksum)
 	header.Set("Cache-Control", "private, no-store")
+	header.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, result.JSON)
 }
@@ -410,6 +411,7 @@ type actionResult struct {
 // engagementId, adapter, attemptId, file) and redirects to the preview.
 func (h *handlers) previewScannerImportAction(w http.ResponseWriter, r *http.Request) {
 	const fallback = "Scanner import could not be previewed"
+	httpx.NoStore(w)
 	form, err := readFormData(r, serverActionBodyLimit, busboyForm)
 	if err != nil {
 		httpx.WriteActionError(w, r, err, fallback)
@@ -481,6 +483,7 @@ func (l *stringList) UnmarshalJSON(b []byte) error {
 // applyScannerImportAction mirrors applyScannerImportAction(importRunId, formData).
 func (h *handlers) applyScannerImportAction(w http.ResponseWriter, r *http.Request) {
 	const fallback = "Scanner import could not be applied"
+	httpx.NoStore(w)
 	var body struct {
 		ItemIDs stringList `json:"itemIds"`
 	}

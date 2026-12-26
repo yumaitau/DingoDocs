@@ -84,7 +84,23 @@ func run(ctx context.Context, args []string) error {
 	return usage()
 }
 
+func parseMigrateArgs(args []string) (statusOnly bool, err error) {
+	switch len(args) {
+	case 0:
+		return false, nil
+	case 1:
+		if args[0] == "status" {
+			return true, nil
+		}
+	}
+	return false, errors.New("usage: dingodocs migrate [status]")
+}
+
 func runMigrate(ctx context.Context, args []string) error {
+	statusOnly, err := parseMigrateArgs(args)
+	if err != nil {
+		return err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -97,7 +113,7 @@ func runMigrate(ctx context.Context, args []string) error {
 		return err
 	}
 	defer database.Close()
-	if len(args) > 0 && args[0] == "status" {
+	if statusOnly {
 		pending, err := migrate.Pending(ctx, database.Pool, migrations.FS)
 		if err != nil {
 			return err

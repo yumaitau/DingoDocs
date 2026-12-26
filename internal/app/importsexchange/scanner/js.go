@@ -7,11 +7,13 @@ package scanner
 // Node implementation, so duplicates are detected across the rewrite.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -65,12 +67,9 @@ func (o *Obj) Keys() []string {
 			rest = append(rest, k)
 		}
 	}
-	// insertion sort by numeric value (few keys)
-	for i := 1; i < len(idx); i++ {
-		for j := i; j > 0 && arrayIndex(idx[j]) < arrayIndex(idx[j-1]); j-- {
-			idx[j], idx[j-1] = idx[j-1], idx[j]
-		}
-	}
+	slices.SortFunc(idx, func(a, b string) int {
+		return cmp.Compare(arrayIndex(a), arrayIndex(b))
+	})
 	return append(idx, rest...)
 }
 
@@ -101,6 +100,9 @@ func isNullish(v any) bool { return v == nil || v == undef }
 
 // coalesce is `a ?? b ?? ...`.
 func coalesce(values ...any) any {
+	if len(values) == 0 {
+		return undef
+	}
 	for _, v := range values[:len(values)-1] {
 		if !isNullish(v) {
 			return v
@@ -214,7 +216,25 @@ func stringToNumber(s string) float64 {
 	}
 	if m := radixLiteral.FindStringSubmatch(s); m != nil {
 		base := map[byte]int{'x': 16, 'X': 16, 'o': 8, 'O': 8, 'b': 2, 'B': 2}[m[1][0]]
-		n, ok := new(big.Int).SetString(m[2], base)
+		if base < 16 {
+			maxDigit := byte('0' + base - 1)
+			for i := 0; i < len(m[2]); i++ {
+				if m[2][i] < '0' || m[2][i] > maxDigit {
+					return math.NaN()
+				}
+			}
+		}
+		digits := strings.TrimLeft(m[2], "0")
+		if digits == "" {
+			return 0
+		}
+		// Any integer >= 2^1024 overflows float64 to +Inf; short-circuit before
+		// parsing arbitrarily long literals into big.Int.
+		maxDigits := map[int]int{16: 256, 8: 342, 2: 1024}[base]
+		if len(digits) > maxDigits {
+			return math.Inf(1)
+		}
+		n, ok := new(big.Int).SetString(digits, base)
 		if !ok {
 			return math.NaN()
 		}
@@ -792,6 +812,9 @@ func Get(v any, key string) any { return get(v, key) }
 // Without returns a copy of o without key (`const { key, ...rest } = o`).
 func (o *Obj) Without(key string) *Obj {
 	out := newObj()
+	if o == nil {
+		return out
+	}
 	for _, k := range o.keys {
 		if k != key {
 			out.Set(k, o.vals[k])

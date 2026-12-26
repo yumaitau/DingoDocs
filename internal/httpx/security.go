@@ -72,7 +72,7 @@ func SecurityHeaders(development bool) func(http.Handler) http.Handler {
 func SameOrigin(allowed []string) func(http.Handler) http.Handler {
 	set := map[string]bool{}
 	for _, o := range allowed {
-		if u, err := url.Parse(o); err == nil && u.Host != "" {
+		if u, err := url.Parse(o); err == nil && u.Host != "" && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
 			set[strings.ToLower(u.Scheme+"://"+u.Host)] = true
 		}
 	}
@@ -98,7 +98,7 @@ const ActionHeader = "X-DingoDocs-Action"
 func sameOriginRequest(r *http.Request, allowed map[string]bool) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		return r.Header.Get("Sec-Fetch-Site") == "same-origin"
+		return strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "same-origin")
 	}
 	o := strings.ToLower(origin)
 	if allowed[o] {

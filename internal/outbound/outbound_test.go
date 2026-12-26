@@ -210,3 +210,12 @@ func TestClientRefusesBlockedHostDirectlyAtConnect(t *testing.T) {
 		}
 	}
 }
+
+func TestClientDefaultsNonPositiveTimeout(t *testing.T) {
+	if c := Client(Options{}, 0); c.Timeout != 15*time.Second {
+		t.Fatalf("zero timeout = %v, want 15s", c.Timeout)
+	}
+	if c := Client(Options{}, -time.Second); c.Timeout != 15*time.Second {
+		t.Fatalf("negative timeout = %v, want 15s", c.Timeout)
+	}
+}

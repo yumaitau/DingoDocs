@@ -109,6 +109,9 @@ func resolve(ctx context.Context, host string, options Options) ([]netip.Addr, e
 // Client returns an HTTP client that re-validates resolved addresses when it
 // dials, pins the connection to them and refuses redirects.
 func Client(options Options, timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
 	dialer := &net.Dialer{Timeout: timeout}
 	transport := &http.Transport{
 		Proxy: nil,

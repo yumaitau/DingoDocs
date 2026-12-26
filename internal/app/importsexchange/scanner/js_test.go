@@ -2,7 +2,9 @@ package scanner
 
 import (
 	"encoding/json"
+	"math"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -62,5 +64,33 @@ func TestParseJSONMatchesV8(t *testing.T) {
 		case c.Error == "" && Stringify(v) != *c.Value:
 			t.Errorf("%q: got %s want %s", c.Source, Stringify(v), *c.Value)
 		}
+	}
+}
+
+func TestRadixLiteralBoundsAndNilObjWithout(t *testing.T) {
+	if got := stringToNumber("0x" + strings.Repeat("f", 500)); !math.IsInf(got, 1) {
+		t.Fatalf("huge hex = %v, want +Inf", got)
+	}
+	if got := stringToNumber("0b" + strings.Repeat("1", 1500)); !math.IsInf(got, 1) {
+		t.Fatalf("huge binary = %v, want +Inf", got)
+	}
+	if got := stringToNumber("0o" + strings.Repeat("7", 400)); !math.IsInf(got, 1) {
+		t.Fatalf("huge octal = %v, want +Inf", got)
+	}
+	if got := stringToNumber("0b" + strings.Repeat("2", 1500)); !math.IsNaN(got) {
+		t.Fatalf("invalid huge binary = %v, want NaN", got)
+	}
+	if got := stringToNumber("0o" + strings.Repeat("9", 400)); !math.IsNaN(got) {
+		t.Fatalf("invalid huge octal = %v, want NaN", got)
+	}
+	if got := stringToNumber("0x" + strings.Repeat("0", 1000)); got != 0 {
+		t.Fatalf("all-zero hex = %v, want 0", got)
+	}
+	var nilObj *Obj
+	if out := nilObj.Without("x"); out == nil || out.Len() != 0 {
+		t.Fatalf("nil Without = %v", out)
+	}
+	if got := coalesce(); got != undef {
+		t.Fatalf("empty coalesce = %v, want undef", got)
 	}
 }
