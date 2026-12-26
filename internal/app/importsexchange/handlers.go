@@ -186,26 +186,35 @@ func (h *handlers) scannerImportFromForm(r *http.Request) (scannerImportRequest,
 	})
 }
 
+func writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	httpx.NoStore(w)
+	httpx.WriteError(w, r, err)
+}
+
 func (h *handlers) postEngagementImports(w http.ResponseWriter, r *http.Request) {
 	requestID := httpx.RequestIDOrNil(r)
+	if _, err := h.d.Auth.APIRead(w, r, "imports:write"); err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	engagementID := chi.URLParam(r, "id")
 	if _, err := parseUUID(engagementID); err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	principal, err := h.d.Auth.APIWrite(w, r, "imports:write", authz.FindingCreate, engagementID)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	if principal.UserID == "" {
-		httpx.WriteError(w, r, apperr.Domain("API key does not have an attributable owner"))
+		writeErr(w, r, apperr.Domain("API key does not have an attributable owner"))
 		return
 	}
 	actor := authz.Actor{OrganisationID: principal.OrganisationID, UserID: principal.UserID, Role: principal.Role, ServiceAccountID: principal.ServiceAccountID}
 	parsed, err := h.readScannerImportRequest(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	content := []byte(parsed.Content)
@@ -217,7 +226,7 @@ func (h *handlers) postEngagementImports(w http.ResponseWriter, r *http.Request)
 			Filename: parsed.Filename, MediaType: mediaTypeForImport(parsed.Filename, content), Bytes: content,
 		}, "preview")
 		if err != nil {
-			httpx.WriteError(w, r, err)
+			writeErr(w, r, err)
 			return
 		}
 		httpx.NoStore(w)
@@ -240,7 +249,7 @@ func (h *handlers) postEngagementImports(w http.ResponseWriter, r *http.Request)
 		Filename: parsed.Filename, Bytes: content,
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	type ingestData struct {
@@ -267,14 +276,14 @@ type previewBody struct {
 }
 
 func (h *handlers) getImport(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if _, err := parseUUID(id); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	principal, err := h.d.Auth.APIRead(w, r, "findings:read")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if _, err := parseUUID(id); err != nil {
+		writeErr(w, r, err)
 		return
 	}
 	var body previewBody
@@ -284,7 +293,7 @@ func (h *handlers) getImport(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	httpx.NoStore(w)
@@ -299,7 +308,7 @@ func (h *handlers) getImport(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) exportOrganisation(w http.ResponseWriter, r *http.Request) {
 	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.OrganisationExport, "")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	mode := "data"
@@ -313,7 +322,7 @@ func (h *handlers) exportOrganisation(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	header := w.Header()
@@ -345,7 +354,7 @@ type PageEngagement struct {
 func (h *handlers) importsPage(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	data := ImportsPageData{Engagements: []PageEngagement{}, Adapters: scanner.AdapterNames,
@@ -369,7 +378,7 @@ func (h *handlers) importsPage(w http.ResponseWriter, r *http.Request) {
 		return rows.Err()
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	httpx.NoStore(w)
@@ -379,12 +388,12 @@ func (h *handlers) importsPage(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) importPreviewPage(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	id := chi.URLParam(r, "id")
 	if !db.IsUUID(id) {
-		httpx.WriteError(w, r, errExchangeScope())
+		writeErr(w, r, errExchangeScope())
 		return
 	}
 	var body previewBody
@@ -394,7 +403,7 @@ func (h *handlers) importPreviewPage(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	httpx.NoStore(w)

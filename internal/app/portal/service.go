@@ -391,7 +391,7 @@ func (s *Service) AddComment(ctx context.Context, a Actor, in CommentInput) (Com
 	} else {
 		var engagementID string
 		err := s.q(ctx).QueryRow(ctx, `select r.engagement_id from reports r
-join report_versions rv on rv.report_id = r.id and rv.version = r.current_version and r.status <> 'archived' and rv.client_visible = true
+join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version and r.status <> 'archived' and rv.client_visible = true
 where r.id = $1 and r.organisation_id = $2 and rv.status::text in ('client_review', 'approved', 'published') limit 1`,
 			in.TargetID, a.OrganisationID).Scan(&engagementID)
 		if db.IsNoRows(err) {
@@ -477,7 +477,7 @@ values ($1, $2, $3, $4, $5, $6) returning `+remediationColumns, a.OrganisationID
 			retestStatus = &v
 		}
 		tag, err := q.Exec(ctx, `update findings set client_owner = $1, status = $2, retest_status = $3, updated_at = now()
-where id = $4 and organisation_id = $5 and status::text = $6 and version = $7`,
+where id = $4 and organisation_id = $5 and status::text = $6 and version = $7 and deleted_at is null`,
 			clientOwner, next, retestStatus, f.ID, a.OrganisationID, f.Status, f.Version)
 		if err != nil {
 			return err
@@ -527,7 +527,7 @@ func (s *Service) RequestRetest(ctx context.Context, a Actor, findingID, note st
 select $1::uuid, f.id, $3::uuid, 'requested', $4::text, f.version, `+findingSnapshotSQL("f")+`,
        coalesce((select `+remediationSnapshotSQL("ru")+` from remediation_updates ru
                  where ru.organisation_id = $1 and ru.finding_id = f.id order by ru.created_at desc limit 1), '{}'::jsonb)
-from findings f where f.id = $2 and f.organisation_id = $1
+from findings f where f.id = $2 and f.organisation_id = $1 and f.deleted_at is null
 returning `+attemptColumns(""), a.OrganisationID, findingID, a.UserID, nullableString(strings.TrimSpace(note))).Scan(attempt.dest()...)
 	if err != nil {
 		return RetestAttempt{}, nil, err

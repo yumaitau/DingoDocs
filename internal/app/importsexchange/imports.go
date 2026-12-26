@@ -60,6 +60,9 @@ func (r Run) ParsedSummary() Summary {
 const runColumns = `id, organisation_id, engagement_id, source_evidence_id, adapter, source_filename,
   source_sha256, status, summary, created_by, created_at, applied_at`
 
+const runColumnsIR = `ir.id, ir.organisation_id, ir.engagement_id, ir.source_evidence_id, ir.adapter, ir.source_filename,
+  ir.source_sha256, ir.status, ir.summary, ir.created_by, ir.created_at, ir.applied_at`
+
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
 	var summary []byte
@@ -787,7 +790,9 @@ func (s *service) localScheduleDefaults(ctx context.Context, organisationID, cli
 // GetImportPreview mirrors getImportPreview (items ordered by title, id).
 func (s *service) GetImportPreview(ctx context.Context, actor authz.Actor, importRunID string) (Run, []Item, error) {
 	q := s.d.DB.Q(ctx)
-	run, err := scanRun(q.QueryRow(ctx, `select `+runColumns+` from import_runs where id = $1 and organisation_id = $2 limit 1`, importRunID, actor.OrganisationID))
+	run, err := scanRun(q.QueryRow(ctx, `select `+runColumnsIR+` from import_runs ir
+join engagements e on e.id = ir.engagement_id and e.organisation_id = ir.organisation_id
+where ir.id = $1 and ir.organisation_id = $2 and e.deleted_at is null limit 1`, importRunID, actor.OrganisationID))
 	if isNoRows(err) {
 		return Run{}, nil, errExchangeScope()
 	}

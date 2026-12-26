@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/app/importsexchange/scanner"
@@ -135,5 +138,25 @@ func TestImportIdentifierShortFingerprintAndActionNoStore(t *testing.T) {
 	h.applyScannerImportAction(rec2, req2)
 	if rec2.Code != 401 || rec2.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("apply action error status=%d Cache-Control=%q, want 401 no-store", rec2.Code, rec2.Header().Get("Cache-Control"))
+	}
+
+	for name, tc := range map[string]struct {
+		method, path string
+		fn           func(*httptest.ResponseRecorder, *http.Request)
+	}{
+		"post imports": {"POST", "/api/v1/engagements/not-a-uuid/imports", func(w *httptest.ResponseRecorder, r *http.Request) { h.postEngagementImports(w, r) }},
+		"get import":   {"GET", "/api/v1/imports/not-a-uuid", func(w *httptest.ResponseRecorder, r *http.Request) { h.getImport(w, r) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{bad"))
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", "not-a-uuid")
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			tc.fn(rec, req)
+			if rec.Code != 401 || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("expected 401 no-store before UUID check, got %d %q", rec.Code, rec.Header().Get("Cache-Control"))
+			}
+		})
 	}
 }

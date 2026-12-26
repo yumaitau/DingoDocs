@@ -3,6 +3,7 @@ package portal
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -14,7 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
+	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 )
 
@@ -322,5 +328,41 @@ func TestCheckReplyVisibilityGuards(t *testing.T) {
 	}
 	if err := checkReplyVisibility(privateRoot, "user-1", "private"); err != nil {
 		t.Fatalf("author reply to own private root rejected: %v", err)
+	}
+}
+
+func TestPortalHandlersAuthenticateBeforeUUIDAndSetNoStore(t *testing.T) {
+	h := &handlers{
+		d: &app.Deps{
+			Auth: &authz.Resolver{Sessions: &session.Store{Names: session.Names(false)}},
+		},
+	}
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		fn     http.HandlerFunc
+	}{
+		{"export findings", http.MethodGet, "/api/portal/engagements/not-a-uuid/findings/export?format=bad", h.exportFindings},
+		{"export report", http.MethodGet, "/api/portal/reports/not-a-uuid/export?format=bad", h.exportReport},
+		{"preview report", http.MethodGet, "/api/portal/reports/not-a-uuid/preview", h.previewReport},
+		{"grant access", http.MethodPost, "/api/app/portal/engagements/not-a-uuid/grant-access", h.grantAccess},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{bad"))
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", "not-a-uuid")
+			rctx.URLParams.Add("versionId", "not-a-uuid")
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			rec := httptest.NewRecorder()
+			tc.fn(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401 before UUID/format check, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
+			}
+		})
 	}
 }
