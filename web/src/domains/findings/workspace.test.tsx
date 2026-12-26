@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Component, type ReactNode } from "react";
 import { MemoryRouter } from "react-router";
@@ -437,5 +438,100 @@ describe("findings workspace sections", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "boundary: Access denied",
     );
+  });
+
+  it("submits template search filters via SPA navigation without blank params", async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        requestedUrls.push(String(input));
+        return new Response(
+          JSON.stringify({
+            templates: [],
+            clients: [],
+            matrices: [],
+            timeZone: "UTC",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    mount(<FindingsLibraryPage />);
+    expect(
+      await screen.findByText("No templates match this search."),
+    ).toBeVisible();
+    const searchForm = screen
+      .getByRole("button", { name: "Search" })
+      .closest("form")!;
+    fireEvent.change(within(searchForm).getByLabelText("Search templates"), {
+      target: { value: "  SQL injection  " },
+    });
+    fireEvent.change(within(searchForm).getByLabelText("Severity"), {
+      target: { value: "high" },
+    });
+    fireEvent.change(within(searchForm).getByLabelText("Tag"), {
+      target: { value: "   " },
+    });
+    fireEvent.submit(searchForm);
+    await waitFor(() =>
+      expect(requestedUrls).toContain(
+        "/api/app/findings/library?q=SQL+injection&severity=high",
+      ),
+    );
+  });
+
+  it("clears the draft and shows status confirmation after accepting an AI draft", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).endsWith("/assist")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                draft: "Use parameterised queries.",
+                field: "remediation",
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    mount(
+      <FindingAssistPanel
+        engagementId={props.engagementId}
+        findingId="22222222-2222-4222-8222-222222222222"
+        images={[]}
+      />,
+    );
+    fireEvent.click(screen.getByText("AI assist and intel"));
+    fireEvent.change(screen.getByLabelText("Confirmation"), {
+      target: {
+        value: "I confirm this data may be sent to the configured AI provider",
+      },
+    });
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Generate untrusted draft" })
+        .closest("form")!,
+    );
+    expect(
+      await screen.findByText("Use parameterised queries."),
+    ).toBeInTheDocument();
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Accept into remediation" })
+        .closest("form")!,
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Draft accepted into remediation.",
+    );
+    expect(screen.queryByText("Use parameterised queries.")).toBeNull();
   });
 });

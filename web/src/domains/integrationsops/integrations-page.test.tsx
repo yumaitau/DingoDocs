@@ -246,6 +246,20 @@ describe("integrations page", () => {
     );
     expect(createCalls).toBe(1);
   });
+
+  it("explains the 24-hour overlap window when rotating a webhook secret", async () => {
+    mockFetch(() => page);
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Rotate secret" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Rotate webhook secret?",
+    });
+    expect(dialog).toHaveTextContent(
+      "The previous secret remains valid for 24 hours",
+    );
+  });
 });
 
 describe("api key date bounds", () => {

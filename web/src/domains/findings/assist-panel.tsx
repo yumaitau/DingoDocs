@@ -42,6 +42,7 @@ export function FindingAssistPanel({
   const [intelError, setIntelError] = useState<string | null>(null);
   const [intelPending, setIntelPending] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
+  const [acceptMessage, setAcceptMessage] = useState<string | null>(null);
   const [acceptPending, setAcceptPending] = useState(false);
   const requestInFlight = useRef(false);
   const acceptInFlight = useRef(false);
@@ -53,6 +54,8 @@ export function FindingAssistPanel({
     if (requestInFlight.current || pending) return;
     requestInFlight.current = true;
     setPending(true);
+    setAcceptMessage(null);
+    setAcceptError(null);
     try {
       const result = await action<FindingAssistState>(
         `${base}/assist`,
@@ -73,8 +76,14 @@ export function FindingAssistPanel({
     acceptInFlight.current = true;
     setAcceptPending(true);
     setAcceptError(null);
+    setAcceptMessage(null);
+    const targetField = state.field;
     try {
       await action(`${base}/assist/accept`, formObject(event.currentTarget));
+      setState({});
+      setAcceptMessage(
+        targetField ? `Draft accepted into ${targetField}.` : "Draft accepted.",
+      );
       await refreshEngagementQueries(queryClient);
     } catch (error) {
       setAcceptError(errorText(error));
@@ -172,6 +181,11 @@ export function FindingAssistPanel({
         {state.error ? (
           <p role="alert" className="text-sm text-red-700">
             {state.error}
+          </p>
+        ) : null}
+        {acceptMessage ? (
+          <p role="status" className="text-sm text-emerald-800">
+            {acceptMessage}
           </p>
         ) : null}
         {state.draft ? (

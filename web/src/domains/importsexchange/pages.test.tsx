@@ -456,4 +456,35 @@ describe("import preview page", () => {
     resolveApply(json({ ok: true }));
     await waitFor(() => expect(applyCalls).toBe(1));
   });
+
+  it("renders organisation bundle import status and error alerts", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/app/importsexchange/imports")
+          return json({ engagements: [], adapters: ["json"], canExport: true });
+        if (url === "/api/app/importsexchange/import-organisation-bundle")
+          return json({
+            ok: true,
+            data: { message: "Imported clients=1 engagements=0" },
+          });
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+    renderAt("/imports");
+    const fileInput = await screen.findByLabelText("Organisation export JSON");
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["{}"], "bundle.json", { type: "application/json" })],
+      },
+    });
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Import organisation bundle" })
+        .closest("form")!,
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Imported clients=1 engagements=0",
+    );
+  });
 });

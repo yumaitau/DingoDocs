@@ -16,13 +16,24 @@ export function OrganisationImportForm() {
       setState(result.data ?? {});
       void queryClient.invalidateQueries({ queryKey: importsKey });
     },
-    onError: (error) =>
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 401) {
+        window.location.assign(
+          `/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`,
+        );
+        return;
+      }
+      if (error instanceof ApiError && error.code === "mfa_required") {
+        window.location.assign("/account/security");
+        return;
+      }
       setState({
         error:
           error instanceof ApiError
             ? error.message
             : "Organisation import failed",
-      }),
+      });
+    },
     onSettled: () => {
       inFlight.current = false;
     },

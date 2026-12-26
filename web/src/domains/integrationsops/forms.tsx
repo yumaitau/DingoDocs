@@ -67,6 +67,10 @@ export function useSecretAction(path: string, fallback: string) {
         );
         return;
       }
+      if (error instanceof ApiError && error.code === "mfa_required") {
+        window.location.assign("/account/security");
+        return;
+      }
       setState({
         error:
           error instanceof ApiError && error.status < 500
@@ -212,7 +216,7 @@ export function RotateWebhookForm({ webhookId }: { webhookId: string }) {
       <ConfirmButton
         disabled={pending}
         title="Rotate webhook secret?"
-        description="The current signing secret stops working immediately. Update the receiver with the new secret straight away."
+        description="A new signing secret will be issued. The previous secret remains valid for 24 hours so you can update your receiver without downtime."
         confirmLabel="Rotate secret"
       >
         Rotate secret

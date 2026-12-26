@@ -1,6 +1,7 @@
 // Port of src/app/(app)/findings-library/page.tsx.
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Search, SlidersHorizontal } from "lucide-react";
+import type { FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -61,7 +62,7 @@ export default function FindingsLibraryPage() {
   // The Next page exported no metadata, so the title was the root default
   // "DingoDocs" (usePageTitle() with no title).
   usePageTitle();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const severity = params.get("severity") ?? "";
   const tag = params.get("tag") ?? "";
@@ -85,6 +86,16 @@ export default function FindingsLibraryPage() {
   const matrixAction = useFormAction("/api/app/findings/risk-matrices");
   const createAction = useFormAction("/api/app/findings/templates");
   if (isError) throw error;
+
+  function onSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const next = new URLSearchParams();
+    for (const [key, value] of new FormData(event.currentTarget).entries()) {
+      const trimmed = String(value).trim();
+      if (trimmed) next.set(key, trimmed);
+    }
+    setParams(next);
+  }
 
   return (
     <>
@@ -179,6 +190,7 @@ export default function FindingsLibraryPage() {
             className="mb-4 grid max-w-4xl gap-2 sm:grid-cols-2 lg:grid-cols-3"
             method="get"
             key={params.toString()}
+            onSubmit={onSearch}
           >
             <label className="relative block sm:col-span-2 lg:col-span-3">
               <Search className="absolute bottom-3 left-3 size-4 text-slate-400" />
