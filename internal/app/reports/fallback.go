@@ -184,7 +184,7 @@ func (s *Service) drainReportJobs(pool *pgxpool.Pool) {
 	for {
 		claimed, err := jobs.Claim(ctx, pool, reportJobFilter, 4)
 		if err != nil {
-			logx.Error("job.claim_failed", map[string]any{"lane": "reports-inline", "errorMessage": err.Error()})
+			logx.Error("job.claim_failed", map[string]any{"lane": "reports-inline", "errorType": fmt.Sprintf("%T", err)})
 			return
 		}
 		if len(claimed) == 0 {

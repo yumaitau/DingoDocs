@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -133,7 +134,7 @@ func (r *endSessionResolver) discover(ctx context.Context, p genericOAuthProvide
 	req.Header.Set("Accept", "application/json")
 	resp, err := r.client.Do(req)
 	if err != nil {
-		logx.Warn("auth.oidc.discovery_failed", map[string]any{"providerId": p.ID, "error": err.Error()})
+		logx.Warn("auth.oidc.discovery_failed", map[string]any{"providerId": p.ID, "errorType": fmt.Sprintf("%T", err)})
 		return discoveryResult{}, false
 	}
 	defer resp.Body.Close()
@@ -255,7 +256,7 @@ func (e *Engine) providerLogoutURL(ctx context.Context, userID, callbackURL, sta
 	}
 	rows, err := e.d.DB.System().Query(ctx, `select provider_id, id_token from accounts where user_id = $1 order by updated_at desc`, userID)
 	if err != nil {
-		logx.Error("auth.sign_out.provider_logout_failed", map[string]any{"error": err.Error()})
+		logx.Error("auth.sign_out.provider_logout_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 		return ""
 	}
 	type account struct {

@@ -109,7 +109,7 @@ func pwnedPasswords(ctx context.Context, client *http.Client, password string) (
 	req.Header.Set("User-Agent", "BetterAuth Password Checker")
 	resp, err := client.Do(req)
 	if err != nil {
-		logx.Warn("auth.hibp.unavailable", map[string]any{"error": err.Error()})
+		logx.Warn("auth.hibp.unavailable", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 		return false, messageOnly(500, "Failed to check password. Please try again later.")
 	}
 	defer resp.Body.Close()
@@ -176,7 +176,7 @@ func (c *rc) validatePassword(userID, password string) (bool, error) {
 // sendResetPassword): awaited, failures logged and swallowed.
 func (c *rc) sendAuthEmail(to, link string, purpose email.Purpose) {
 	if err := c.e.d.Email.SendAuthentication(c.ctx, to, link, purpose); err != nil {
-		logx.Error("auth.email.failed", map[string]any{"purpose": string(purpose), "error": err.Error()})
+		logx.Error("auth.email.failed", map[string]any{"purpose": string(purpose), "errorType": fmt.Sprintf("%T", err)})
 	}
 }
 
@@ -437,11 +437,11 @@ func (e *Engine) signOut(c *rc) (any, error) {
 	token, ok := c.signedCookie(e.names.SessionToken)
 	if ok {
 		if current, err = e.findSessionByToken(c.ctx, token); err != nil {
-			logx.Error("auth.sign_out.read_failed", map[string]any{"error": err.Error()})
+			logx.Error("auth.sign_out.read_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 			current = nil
 		}
 		if err := e.deleteSession(c.ctx, c.r, token); err != nil {
-			logx.Error("auth.sign_out.delete_failed", map[string]any{"error": err.Error()})
+			logx.Error("auth.sign_out.delete_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 		}
 	}
 	c.deleteSessionCookie(false)
@@ -1073,7 +1073,7 @@ func (e *Engine) signInMagicLink(c *rc) (any, error) {
 	// sendMagicLink is awaited without runInBackgroundOrAwait, so a delivery
 	// failure fails the request (500) instead of reporting success.
 	if err := e.d.Email.SendAuthentication(c.ctx, emailAddr, e.origin+"/api/auth/magic-link/verify?"+ordered, email.PurposeSignIn); err != nil {
-		logx.Error("auth.email.failed", map[string]any{"purpose": string(email.PurposeSignIn), "error": err.Error()})
+		logx.Error("auth.email.failed", map[string]any{"purpose": string(email.PurposeSignIn), "errorType": fmt.Sprintf("%T", err)})
 		return nil, err
 	}
 	return statusResponse{true}, nil

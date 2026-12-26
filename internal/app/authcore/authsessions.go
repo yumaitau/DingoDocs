@@ -3,6 +3,7 @@ package authcore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -76,7 +77,7 @@ func (a authSessions) IsTrustedOrigin(url string, allowRelativePaths bool) bool 
 func (a authSessions) SendVerificationEmail(ctx context.Context, r *http.Request, userID, to, callbackURL string) {
 	token, err := createEmailVerificationToken(a.e.secret, to, userID, time.Hour, a.e.now())
 	if err != nil {
-		logx.Error("auth.email.failed", map[string]any{"purpose": string(email.PurposeVerifyEmail), "error": err.Error()})
+		logx.Error("auth.email.failed", map[string]any{"purpose": string(email.PurposeVerifyEmail), "errorType": fmt.Sprintf("%T", err)})
 		return
 	}
 	c := &rc{e: a.e, r: r, ctx: ctx}

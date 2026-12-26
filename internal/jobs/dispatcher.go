@@ -70,7 +70,7 @@ func (d *Dispatcher) runLane(ctx context.Context, lane Lane) {
 		free := concurrency - len(slots)
 		claimed, err := Claim(ctx, d.Pool, lane.Filter, free)
 		if err != nil && ctx.Err() == nil {
-			Log("error", "job.claim_failed", map[string]any{"lane": lane.Name, "errorMessage": err.Error()})
+			Log("error", "job.claim_failed", map[string]any{"lane": lane.Name, "errorType": fmt.Sprintf("%T", err)})
 		}
 		for _, job := range claimed {
 			slots <- struct{}{}
@@ -162,7 +162,7 @@ func (d *Dispatcher) runDaily(ctx context.Context) {
 		case <-timer.C:
 		}
 		if err := d.Daily(ctx, time.Now()); err != nil && ctx.Err() == nil {
-			Log("error", "job.daily_failed", map[string]any{"errorMessage": err.Error()})
+			Log("error", "job.daily_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 		}
 	}
 }

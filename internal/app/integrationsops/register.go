@@ -8,6 +8,7 @@ package integrationsops
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -96,7 +97,7 @@ func Provide(d *app.Deps) error {
 		// is an objstore.Unavailable that returns the same error from every
 		// call, so readiness reports not_ready and uploads fail with the
 		// configuration error rather than a nil dereference.
-		logx.Error("storage.unavailable", map[string]any{"errorMessage": err.Error()})
+		logx.Error("storage.unavailable", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 	}
 	d.Storage = store
 	d.Email = mail.NewSender(d.Config.Get)

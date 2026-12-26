@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -298,11 +299,11 @@ func (e *Engine) passkeyVerifyRegistration(c *rc) (any, error) {
 	raw, _ := json.Marshal(resp)
 	parsed, err := protocol.ParseCredentialCreationResponseBytes(raw)
 	if err != nil {
-		logx.Warn("passkey.registration.parse_failed", map[string]any{"error": err.Error()})
+		logx.Warn("passkey.registration.parse_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 		return nil, errPasskeyRegFailed()
 	}
 	if _, err := parsed.Verify(challenge, e.rpID, e.expectedOrigins(), nil, nil, protocol.TopOriginDefaultVerificationMode, false, false, true, nil, credParams, attestationPolicy, signaturePolicy); err != nil {
-		logx.Warn("passkey.registration.verify_failed", map[string]any{"error": err.Error()})
+		logx.Warn("passkey.registration.verify_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 		return nil, errPasskeyRegFailed()
 	}
 	authData := parsed.Response.AttestationObject.AuthData
@@ -383,7 +384,7 @@ func (e *Engine) passkeyVerifyAuthentication(c *rc) (any, error) {
 		return nil, errPasskeyAuthFailed()
 	}
 	if err := parsed.Verify(challenge, e.rpID, "", e.expectedOrigins(), nil, nil, protocol.TopOriginDefaultVerificationMode, false, false, true, key, signaturePolicy); err != nil {
-		logx.Warn("passkey.authentication.verify_failed", map[string]any{"error": err.Error()})
+		logx.Warn("passkey.authentication.verify_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 		return nil, errPasskeyAuthFailed()
 	}
 	newCounter := int64(parsed.Response.AuthenticatorData.Counter)

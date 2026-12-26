@@ -132,3 +132,21 @@ func TestStdioServerLogsToolFailures(t *testing.T) {
 		t.Fatalf("stdout = %s", stdout.String())
 	}
 }
+
+type panickingAPI struct{ API }
+
+func (panickingAPI) ListEngagements(context.Context) (any, error) {
+	panic("unexpected nil dereference")
+}
+
+func TestStdioServerRecoversToolPanic(t *testing.T) {
+	var stdout strings.Builder
+	s := &StdioServer{API: panickingAPI{}}
+	input := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_engagements","arguments":{}}}` + "\n"
+	if err := s.Serve(context.Background(), strings.NewReader(input), &stdout); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), `"isError":true`) || !strings.Contains(stdout.String(), "DingoDocs MCP request failed") {
+		t.Fatalf("expected recovered tool error, got %s", stdout.String())
+	}
+}

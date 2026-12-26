@@ -45,12 +45,24 @@ type StdioServer struct {
 	// src/mcp/server.ts did with console.error(error). nil discards.
 	Stderr io.Writer
 
-	mu sync.Mutex
-	wg sync.WaitGroup
+	mu      sync.Mutex
+	wg      sync.WaitGroup
+	semOnce sync.Once
+	sem     chan struct{}
 }
 
 // maxStdioLineBytes caps a single newline-delimited JSON-RPC frame on stdio.
-const maxStdioLineBytes = 16 << 20
+const (
+	maxStdioLineBytes       = 16 << 20
+	maxStdioConcurrentTools = 16
+)
+
+func (s *StdioServer) toolSemaphore() chan struct{} {
+	s.semOnce.Do(func() {
+		s.sem = make(chan struct{}, maxStdioConcurrentTools)
+	})
+	return s.sem
+}
 
 // ErrStdioLineTooLong is returned when a stdio frame exceeds maxStdioLineBytes.
 var ErrStdioLineTooLong = errors.New("stdio message exceeded size limit")
@@ -173,10 +185,27 @@ func (s *StdioServer) dispatch(ctx context.Context, line string, out io.Writer) 
 			s.write(out, rpcError(id, -32603, zodIssuesJSON(issues)))
 			return
 		}
+		sem := s.toolSemaphore()
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
 		s.wg.Add(1)
 		go func() {
-			defer s.wg.Done()
-			s.write(out, stdioResult(id, s.callTool(ctx, params)))
+			defer func() {
+				<-sem
+				s.wg.Done()
+			}()
+			res := func() (result *jsonv.Object) {
+				defer func() {
+					if recover() != nil {
+						result = stdioToolError("DingoDocs MCP request failed")
+					}
+				}()
+				return s.callTool(ctx, params)
+			}()
+			s.write(out, stdioResult(id, res))
 		}()
 	default:
 		s.write(out, rpcError(id, -32601, "Method not found"))

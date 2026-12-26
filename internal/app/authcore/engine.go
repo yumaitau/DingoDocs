@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -410,7 +411,7 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 			// login_attempts has no RLS (system path).
 			if _, err := e.d.DB.System().Exec(ctx, `insert into login_attempts (identifier, ip_address, succeeded) values ($1, $2, $3)`,
 				sha256Hex(identifier), nullableString(httpx.ClientIP(r)), succeeded); err != nil {
-				logx.Error("auth.login_attempt.failed", map[string]any{"error": err.Error()})
+				logx.Error("auth.login_attempt.failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 			}
 		}
 		action := "authentication.rejected"
@@ -452,7 +453,7 @@ func readLimited(r *http.Request) ([]byte, error) {
 }
 
 func (e *Engine) internalError(w http.ResponseWriter, r *http.Request, err error) {
-	logx.Error("auth.error", map[string]any{"requestId": httpx.RequestID(r), "error": err.Error()})
+	logx.Error("auth.error", map[string]any{"requestId": httpx.RequestID(r), "errorType": fmt.Sprintf("%T", err)})
 	httpx.NoStore(w)
 	w.WriteHeader(http.StatusInternalServerError)
 }
@@ -529,7 +530,7 @@ func (e *Engine) route(r *http.Request, raw []byte) (int, http.Header, []byte) {
 			}
 			return be.Status, c.headers, rec.buf.Bytes()
 		}
-		logx.Error("auth.endpoint.error", map[string]any{"path": ep.path, "requestId": httpx.RequestID(r), "error": err.Error()})
+		logx.Error("auth.endpoint.error", map[string]any{"path": ep.path, "requestId": httpx.RequestID(r), "errorType": fmt.Sprintf("%T", err)})
 		return 500, http.Header{"Cache-Control": {"no-store"}}, nil
 	}
 	if v, ok := value.(rawResponse); ok {

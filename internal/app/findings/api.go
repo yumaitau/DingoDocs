@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"mime"
@@ -1110,7 +1111,7 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			msg, dupID, internal := uploadErrorMessage(err)
 			if internal {
-				logx.Warn("evidence.upload_failed", map[string]any{"filename": f.name, "error": err.Error()})
+				logx.Warn("evidence.upload_failed", map[string]any{"filename": f.name, "errorType": fmt.Sprintf("%T", err)})
 			}
 			results = append(results, uploadResult{OK: false, Filename: f.name, Error: msg, DuplicateID: dupID})
 			continue
