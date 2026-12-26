@@ -189,13 +189,10 @@ func (e *Engine) assertNotLocked(c *rc, tf *twoFactorRow) error {
 }
 
 func (e *Engine) recordFailure(c *rc, tf *twoFactorRow) {
-	var count int
-	if err := e.q(c.ctx).QueryRow(c.ctx, `update two_factor set failed_verification_count = failed_verification_count + 1 where id = $1 and user_id = $2 returning failed_verification_count`, tf.ID, tf.UserID).Scan(&count); err != nil {
-		return
-	}
-	if count >= 10 {
-		_, _ = e.q(c.ctx).Exec(c.ctx, `update two_factor set locked_until = $3 where id = $1 and user_id = $2 and failed_verification_count >= 10`, tf.ID, tf.UserID, e.now().Add(15*time.Minute))
-	}
+	_, _ = e.q(c.ctx).Exec(c.ctx, `update two_factor
+set failed_verification_count = failed_verification_count + 1,
+    locked_until = case when failed_verification_count + 1 >= 10 then $3 else locked_until end
+where id = $1 and user_id = $2`, tf.ID, tf.UserID, e.now().Add(15*time.Minute))
 }
 
 func (e *Engine) resetFailures(c *rc, tf *twoFactorRow) error {

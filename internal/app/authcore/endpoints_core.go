@@ -80,7 +80,13 @@ func hibpClient(extraCAFile string) *http.Client {
 			}
 		}
 	}
-	return &http.Client{Timeout: 10 * time.Second, Transport: transport}
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 // pwnedPasswordsWith returns the isPasswordCompromised implementation.
@@ -107,7 +113,7 @@ func pwnedPasswords(ctx context.Context, client *http.Client, password string) (
 		return false, messageOnly(500, "Failed to check password. Please try again later.")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode != http.StatusOK {
 		return false, messageOnly(500, fmt.Sprintf("Failed to check password. Status: %d", resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))

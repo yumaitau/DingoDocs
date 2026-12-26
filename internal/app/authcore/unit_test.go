@@ -2,7 +2,9 @@ package authcore
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"math"
 	"mime/multipart"
 	"net/http"
@@ -474,5 +476,33 @@ func TestOriginCheckAndCookieSecurity(t *testing.T) {
 	}
 	if !e.authCookieOptions(nil).Secure {
 		t.Fatal("authCookieOptions must set Secure in production")
+	}
+}
+
+type stubRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f stubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestHIBPClientRefusesRedirectsAndNon200Statuses(t *testing.T) {
+	c := hibpClient("")
+	if c.CheckRedirect == nil {
+		t.Fatal("hibpClient must set CheckRedirect")
+	}
+	if err := c.CheckRedirect(httptest.NewRequest("GET", "https://evil.example", nil), nil); err != http.ErrUseLastResponse {
+		t.Fatalf("hibpClient CheckRedirect = %v, want ErrUseLastResponse", err)
+	}
+	for _, code := range []int{http.StatusFound, http.StatusNoContent, http.StatusInternalServerError} {
+		stub := &http.Client{
+			Transport: stubRoundTripper(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: code,
+					Body:       io.NopCloser(strings.NewReader("")),
+					Header:     http.Header{"Location": []string{"https://evil.example"}},
+				}, nil
+			}),
+		}
+		if compromised, err := pwnedPasswords(context.Background(), stub, "Test-Password-2026!"); err == nil || compromised {
+			t.Fatalf("status %d: expected fail-closed error, got compromised=%v err=%v", code, compromised, err)
+		}
 	}
 }
