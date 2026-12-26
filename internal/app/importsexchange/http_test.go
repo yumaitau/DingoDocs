@@ -350,4 +350,21 @@ func TestPageDataAndActions(t *testing.T) {
 	if got := bundleUpload(owner, `not json`); !strings.Contains(got, `"error":"Unexpected token`) {
 		t.Fatal(got)
 	}
+
+	// Engagements whose client was soft-deleted must be excluded from the imports dropdown.
+	deletedClient := newUUID()
+	orphanEng := newUUID()
+	h.exec(`insert into clients (id, organisation_id, name, deleted_at) values ($1, $2, 'Retired Client', now())`, deletedClient, org)
+	h.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1, $2, $3, 'Orphan Import Eng', 'ORPH-IMP', 'Web')`, orphanEng, org, deletedClient)
+	rec = h.do("GET", "/api/app/importsexchange/imports", nil, map[string]string{"Cookie": owner})
+	if rec.Code != 200 {
+		t.Fatalf("imports page: %d %s", rec.Code, rec.Body.String())
+	}
+	page = ImportsPageData{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &page)
+	for _, e := range page.Engagements {
+		if e.ID == orphanEng {
+			t.Fatalf("soft-deleted client engagement leaked into imports dropdown: %+v", page.Engagements)
+		}
+	}
 }

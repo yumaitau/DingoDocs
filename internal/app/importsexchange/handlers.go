@@ -363,7 +363,9 @@ func (h *handlers) importsPage(w http.ResponseWriter, r *http.Request) {
 		var args db.Args
 		where := db.And("e.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null",
 			authz.EngagementVisibility(actor, "e.id", &args))
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select e.id, e.name, e.reference from engagements e where `+where+` order by e.name asc`, args.Values()...)
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select e.id, e.name, e.reference from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id and c.deleted_at is null
+where `+where+` order by e.name asc, e.id asc`, args.Values()...)
 		if err != nil {
 			return err
 		}

@@ -644,3 +644,77 @@ func TestPreviewRefusesArchivedEngagementAndParseErrors(t *testing.T) {
 		t.Fatal("unexpected")
 	}
 }
+
+func TestBundleImportPreservesArchivedEngagementsAndRejectsNonStringChecksum(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Bundle Archived")
+	adminID := f.user(org, "organisation_owner")
+	clientID, engagementID := f.engagement(org)
+	admin := authz.Actor{OrganisationID: org, UserID: adminID, Role: "organisation_owner"}
+
+	f.exec(`update engagements set name = 'Frozen Engagement', status = 'archived', archived_at = now() where id = $1`, engagementID)
+	existingFindingID := newUUID()
+	f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity) values ($1, $2, $3, 'ARC-1', 'Archived draft', 'draft', 'high')`, existingFindingID, org, engagementID)
+
+	bundle := fmt.Sprintf(`{"organisation":{"id":%q},"clients":[{"id":%q,"name":"Archived Client"}],
+"engagements":[{"id":%q,"clientId":%q,"name":"Reopened Engagement","reference":"REOPEN","type":"Web","status":"testing"}],
+"findings":[
+  {"id":%q,"engagementId":%q,"identifier":"ARC-1","title":"Tampered archived draft","severity":"low"},
+  {"id":%q,"engagementId":%q,"identifier":"ARC-2","title":"Injected finding","severity":"critical"}
+]}`, org, clientID, engagementID, clientID, existingFindingID, engagementID, newUUID(), engagementID)
+
+	counts, err := f.svc.ImportOrganisationBundle(f.ctx, admin, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.Clients != 1 || counts.Engagements != 0 || counts.Findings != 0 || counts.FindingsSkipped != 2 {
+		t.Fatalf("archived bundle counts = %+v, want clients=1 engagements=0 findings=0 skipped=2", counts)
+	}
+	var engName, engStatus string
+	var archivedAt *time.Time
+	if err := f.pool.QueryRow(f.ctx, `select name, status::text, archived_at from engagements where id = $1`, engagementID).Scan(&engName, &engStatus, &archivedAt); err != nil {
+		t.Fatal(err)
+	}
+	if engName != "Frozen Engagement" || engStatus != "archived" || archivedAt == nil {
+		t.Fatalf("archived engagement mutated: name=%q status=%q archivedAt=%v", engName, engStatus, archivedAt)
+	}
+	if n := f.scalar(`select count(*) from findings where engagement_id = $1`, engagementID); n.(int64) != 1 {
+		t.Fatalf("findings injected into archived engagement: count=%v", n)
+	}
+	if title := f.scalar(`select title from findings where id = $1`, existingFindingID); title != "Archived draft" {
+		t.Fatalf("existing finding on archived engagement mutated: %v", title)
+	}
+
+	// Non-string truthy checksum values must still be rejected cleanly.
+	for _, raw := range []string{
+		`{"checksum":true,"organisation":{"id":"` + org + `"}}`,
+		`{"checksum":123,"organisation":{"id":"` + org + `"}}`,
+		`{"checksum":["abc"],"organisation":{"id":"` + org + `"}}`,
+	} {
+		if _, err := f.svc.ImportOrganisationBundle(f.ctx, admin, raw); err == nil || err.Error() != "Organisation bundle checksum mismatch" {
+			t.Fatalf("checksum %s => %v", raw, err)
+		}
+	}
+}
+
+func TestApplyRefusesEngagementArchivedAfterPreview(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Apply Archived")
+	adminID := f.user(org, "organisation_owner")
+	_, engagementID := f.engagement(org)
+	admin := authz.Actor{OrganisationID: org, UserID: adminID, Role: "organisation_owner"}
+
+	p := f.preview(admin, engagementID, csvBytes("arch-1,Archived after preview,high,arch.test,Detail"), "")
+	f.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, engagementID)
+
+	_, err := f.svc.ApplyScannerImport(f.ctx, admin, p.Run.ID, []string{p.Items[0].ID})
+	if e, ok := apperr.As(err); !ok || e.Name != "EngagementReadOnlyError" || e.Status != 409 {
+		t.Fatalf("apply on archived engagement = %v, want 409 EngagementReadOnlyError", err)
+	}
+	if status := f.scalar(`select status from import_runs where id = $1`, p.Run.ID); status != "previewed" {
+		t.Fatalf("run status changed to %v", status)
+	}
+	if n := f.scalar(`select count(*) from findings where engagement_id = $1`, engagementID); n.(int64) != 0 {
+		t.Fatalf("unexpected findings created: %v", n)
+	}
+}

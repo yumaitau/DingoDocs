@@ -181,7 +181,12 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 		payload.Set("clientContacts", keep(tables["client_contacts"]))
 		payload.Set("engagementContacts", keep(tables["engagement_contacts"]))
 		payload.Set("engagementMembers", keep(tables["engagement_members"]))
-		commentTargets := map[string]map[string]bool{"finding": live["findingId"], "report": live["reportId"]}
+		commentTargets := map[string]map[string]bool{
+			"finding":    live["findingId"],
+			"report":     live["reportId"],
+			"engagement": live["engagementId"],
+			"evidence":   live["evidenceId"],
+		}
 		comments := []any{}
 		for _, row := range keep(tables["comments"]) {
 			c := row.(*scanner.Obj)
@@ -228,7 +233,8 @@ func (s *service) members(ctx context.Context, organisationID string) ([]any, er
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select json_build_object('userId', m.user_id, 'role', m.role, 'name', u.name,
   'email', u.email, 'joinedAt', `+jsTimeSQL("m.joined_at")+`)::text
 from organisation_members m join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.deleted_at is null`, organisationID)
+where m.organisation_id = $1 and m.deleted_at is null
+order by u.name asc, m.user_id asc`, organisationID)
 	if err != nil {
 		return nil, err
 	}
@@ -458,7 +464,8 @@ func (s *service) ImportOrganisationBundle(ctx context.Context, actor authz.Acto
 			rest = o.Without("checksum")
 		}
 		sum := sha256.Sum256([]byte(scanner.Stringify(rest)))
-		if hex.EncodeToString(sum[:]) != checksum {
+		expected, ok := checksum.(string)
+		if !ok || hex.EncodeToString(sum[:]) != expected {
 			return counts, apperr.Domain("Organisation bundle checksum mismatch")
 		}
 	}
@@ -474,6 +481,7 @@ func (s *service) ImportOrganisationBundle(ctx context.Context, actor authz.Acto
 		q := s.d.DB.Q(ctx)
 		clientIDMap := map[string]string{}
 		engagementIDMap := map[string]string{}
+		writableEngagements := map[string]bool{}
 
 		clients, err := jsIterate(scanner.Get(bundle, "clients"), "bundle.clients")
 		if err != nil {
@@ -543,7 +551,7 @@ where clients.organisation_id = excluded.organisation_id`,
 			if err != nil {
 				return err
 			}
-			if _, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status, objectives,
+			tag, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status, objectives,
   assumptions, constraints, dependencies, security_classification, health, progress, tags, retain_until, updated_at, deleted_at)
 values ($1, $2, $3, $4, $5, $6, $7::engagement_status, $8, $9, $10, $11, $12, $13, $14, $15, $16, now(), null)
 on conflict (id) do update set client_id = excluded.client_id, name = excluded.name, reference = excluded.reference,
@@ -551,15 +559,21 @@ on conflict (id) do update set client_id = excluded.client_id, name = excluded.n
   constraints = excluded.constraints, dependencies = excluded.dependencies,
   security_classification = excluded.security_classification, health = excluded.health, progress = excluded.progress,
   tags = excluded.tags, retain_until = excluded.retain_until, updated_at = excluded.updated_at, deleted_at = null
-where engagements.organisation_id = excluded.organisation_id`,
+where engagements.organisation_id = excluded.organisation_id
+  and engagements.archived_at is null
+  and engagements.status not in ('archived', 'cancelled')`,
 				targetID, org, clientID, textOr(g("name"), "Imported engagement"), textOr(g("reference"), "IMP-"+targetID[:8]),
 				textOr(g("type"), "assessment"), textOr(g("status"), "proposed"), nullableText(g("objectives")),
 				nullableText(g("assumptions")), nullableText(g("constraints")), nullableText(g("dependencies")),
 				textOr(g("securityClassification"), "Confidential"), textOr(g("health"), "on_track"), progress,
-				stringArray(g("tags")), retainUntil); err != nil {
+				stringArray(g("tags")), retainUntil)
+			if err != nil {
 				return err
 			}
-			counts.Engagements++
+			if tag.RowsAffected() > 0 {
+				writableEngagements[targetID] = true
+				counts.Engagements++
+			}
 		}
 
 		var templateRows []any
@@ -611,7 +625,7 @@ where finding_templates.organisation_id = excluded.organisation_id`,
 			return err
 		}
 		for _, row := range findingRows {
-			if err := s.importBundleFinding(ctx, actor, row, engagementIDMap, &counts); err != nil {
+			if err := s.importBundleFinding(ctx, actor, row, engagementIDMap, writableEngagements, &counts); err != nil {
 				return err
 			}
 		}
@@ -718,7 +732,7 @@ where risk_matrices.organisation_id = excluded.organisation_id`,
 
 // importBundleFinding imports one bundle finding as a draft and never
 // rewrites reviewed, approved or published work.
-func (s *service) importBundleFinding(ctx context.Context, actor authz.Actor, row any, engagementIDMap map[string]string, counts *ImportCounts) error {
+func (s *service) importBundleFinding(ctx context.Context, actor authz.Actor, row any, engagementIDMap map[string]string, writableEngagements map[string]bool, counts *ImportCounts) error {
 	org := actor.OrganisationID
 	q := s.d.DB.Q(ctx)
 	id, err := field(row, "id")
@@ -731,6 +745,10 @@ func (s *service) importBundleFinding(ctx context.Context, actor authz.Actor, ro
 	}
 	engagementID := engagementIDMap[asUUID(scanner.Get(row, "engagementId"))]
 	if engagementID == "" {
+		return nil
+	}
+	if !writableEngagements[engagementID] {
+		counts.FindingsSkipped++
 		return nil
 	}
 	targetID, err := s.resolveImportID(ctx, org, "findings", sourceID)

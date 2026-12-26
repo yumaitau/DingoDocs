@@ -207,7 +207,7 @@ where id = $1 and organisation_id = $2 and deleted_at is null`, run.SourceEviden
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `select `+itemColumns+` from import_items where import_run_id = $1 and organisation_id = $2`, run.ID, actor.OrganisationID)
+	rows, err := q.Query(ctx, `select `+itemColumns+` from import_items where import_run_id = $1 and organisation_id = $2 order by title asc, id asc`, run.ID, actor.OrganisationID)
 	if err != nil {
 		return nil, err
 	}
@@ -412,22 +412,24 @@ func (s *service) applyInScope(ctx context.Context, actor authz.Actor, importRun
 	var engagementID string
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
-		// Lock the run so concurrent applies serialise; re-check status under lock.
-		run, err := scanRun(q.QueryRow(ctx, `select `+runColumns+` from import_runs
-where id = $1 and organisation_id = $2 limit 1 for update`, importRunID, actor.OrganisationID))
+		// Acquire parent-before-child lock order (engagements FOR SHARE -> import_runs FOR UPDATE)
+		// so concurrent applies cannot deadlock against engagement archival.
+		var runEngagementID, runStatus string
+		err := q.QueryRow(ctx, `select engagement_id, status from import_runs
+where id = $1 and organisation_id = $2 limit 1`, importRunID, actor.OrganisationID).Scan(&runEngagementID, &runStatus)
 		if isNoRows(err) {
 			return errExchangeScope()
 		}
 		if err != nil {
 			return err
 		}
-		if run.Status != "previewed" {
+		if runStatus != "previewed" {
 			return errExchangeScope()
 		}
 		var clientID, status string
 		var archivedAt *time.Time
 		err = q.QueryRow(ctx, `select client_id, status, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, run.EngagementID, actor.OrganisationID).Scan(&clientID, &status, &archivedAt)
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, runEngagementID, actor.OrganisationID).Scan(&clientID, &status, &archivedAt)
 		if isNoRows(err) {
 			return errExchangeScope()
 		}
@@ -438,11 +440,24 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`
 		if err := assertWritable(status, archivedAt); err != nil {
 			return err
 		}
+		// Lock the run so concurrent applies serialise; re-check status under lock.
+		run, err := scanRun(q.QueryRow(ctx, `select `+runColumns+` from import_runs
+where id = $1 and organisation_id = $2 limit 1 for update`, importRunID, actor.OrganisationID))
+		if isNoRows(err) {
+			return errExchangeScope()
+		}
+		if err != nil {
+			return err
+		}
+		if run.Status != "previewed" || run.EngagementID != runEngagementID {
+			return errExchangeScope()
+		}
 		selectedIDs := dedupe(selectedItemIDs)
 		rowsByID := []Item{}
 		if len(selectedIDs) > 0 {
 			rows, err := q.Query(ctx, `select `+itemColumns+` from import_items
-where organisation_id = $1 and import_run_id = $2 and id = any($3::uuid[]) and action = 'create'`, actor.OrganisationID, run.ID, selectedIDs)
+where organisation_id = $1 and import_run_id = $2 and id = any($3::uuid[]) and action = 'create'
+order by id asc`, actor.OrganisationID, run.ID, selectedIDs)
 			if err != nil {
 				return err
 			}
@@ -753,7 +768,7 @@ func (s *service) localScheduleDefaults(ctx context.Context, organisationID, cli
 	var entry scheduleEntry
 	now := time.Now()
 	q := s.d.DB.Q(ctx)
-	rows, err := q.Query(ctx, `select severity, days, client_id from sla_policies where organisation_id = $1`, organisationID)
+	rows, err := q.Query(ctx, `select severity, days, client_id from sla_policies where organisation_id = $1 order by id asc`, organisationID)
 	if err != nil {
 		return entry, err
 	}
@@ -857,6 +872,20 @@ func (s *service) IngestScannerImport(ctx context.Context, actor authz.Actor, in
 	var event *events.Event
 	err = s.d.DB.WithTenant(ctx, actor.OrganisationID, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
+		// Lock engagement FOR SHARE before locking import_runs FOR UPDATE so
+		// ingest follows canonical parent-before-child lock order.
+		var engStatus string
+		var archivedAt *time.Time
+		if err := q.QueryRow(ctx, `select status, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, preview.Run.EngagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt); err != nil {
+			if isNoRows(err) {
+				return errExchangeScope()
+			}
+			return err
+		}
+		if err := assertWritable(engStatus, archivedAt); err != nil {
+			return err
+		}
 		var runID string
 		err := q.QueryRow(ctx, `select id from import_runs where organisation_id = $1 and id = $2 for update`, actor.OrganisationID, preview.Run.ID).Scan(&runID)
 		if isNoRows(err) {
@@ -976,7 +1005,7 @@ func (s *service) requireWorkspaceEngagement(ctx context.Context, actor authz.Ac
 	var status string
 	var archivedAt *time.Time
 	err := s.d.DB.Q(ctx).QueryRow(ctx, `select status, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, engagementID, actor.OrganisationID).Scan(&status, &archivedAt)
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, engagementID, actor.OrganisationID).Scan(&status, &archivedAt)
 	if isNoRows(err) {
 		return workspaceScopeError()
 	}
