@@ -246,8 +246,9 @@ func (s *service) uploadSourceLocal(ctx context.Context, actor authz.Actor, in u
 	err = s.d.DB.WithTenant(ctx, actor.OrganisationID, func(ctx context.Context) error {
 		var status string
 		var archivedAt *time.Time
-		err := s.d.DB.Q(ctx).QueryRow(ctx, `select client_id, status, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, in.EngagementID, actor.OrganisationID).Scan(&clientID, &status, &archivedAt)
+		err := s.d.DB.Q(ctx).QueryRow(ctx, `select e.client_id, e.status, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, in.EngagementID, actor.OrganisationID).Scan(&clientID, &status, &archivedAt)
 		if isNoRows(err) {
 			// EvidenceScopeError is not mapped by apiError (a 500); actions
 			// show its message.

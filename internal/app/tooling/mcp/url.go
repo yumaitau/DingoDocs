@@ -1,9 +1,9 @@
 package mcp
 
 import (
-	"math/big"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -91,10 +91,15 @@ func parseAuthority(rest string, special, allowEmptyHost bool) bool {
 				return false
 			}
 		}
-		n := new(big.Int)
-		n.SetString(port, 10)
-		if n.Cmp(big.NewInt(65535)) > 0 {
+		trimmedPort := strings.TrimLeft(port, "0")
+		if len(trimmedPort) > 5 {
 			return false
+		}
+		if trimmedPort != "" {
+			n, err := strconv.ParseUint(trimmedPort, 10, 64)
+			if err != nil || n > 65535 {
+				return false
+			}
 		}
 	}
 	if host == "" {
@@ -167,9 +172,13 @@ func endsInNumber(host string) bool {
 	return ok
 }
 
-func ipv4Number(s string) (*big.Int, bool) {
+// ipv4Overflow is strictly >= 256^4 so validIPv4 rejects any overflowing
+// label immediately in O(N) time without big.Int allocation or quadratic parsing.
+const ipv4Overflow uint64 = 1 << 32
+
+func ipv4Number(s string) (uint64, bool) {
 	if s == "" {
-		return nil, false
+		return 0, false
 	}
 	base := 10
 	switch {
@@ -179,27 +188,44 @@ func ipv4Number(s string) (*big.Int, bool) {
 		s, base = s[1:], 8
 	}
 	if s == "" {
-		return big.NewInt(0), true
+		return 0, true
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch base {
 		case 8:
 			if c < '0' || c > '7' {
-				return nil, false
+				return 0, false
 			}
 		case 10:
 			if c < '0' || c > '9' {
-				return nil, false
+				return 0, false
 			}
 		case 16:
 			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-				return nil, false
+				return 0, false
 			}
 		}
 	}
-	n, ok := new(big.Int).SetString(s, base)
-	return n, ok
+	digits := strings.TrimLeft(s, "0")
+	if digits == "" {
+		return 0, true
+	}
+	// Max digits that can represent a value < 2^32 (0xffffffff / 4294967295 / 037777777777).
+	maxDigits := 10
+	if base == 16 {
+		maxDigits = 8
+	} else if base == 8 {
+		maxDigits = 11
+	}
+	if len(digits) > maxDigits {
+		return ipv4Overflow, true
+	}
+	n, err := strconv.ParseUint(digits, base, 64)
+	if err != nil || n >= ipv4Overflow {
+		return ipv4Overflow, true
+	}
+	return n, true
 }
 
 func validIPv4(host string) bool {
@@ -207,7 +233,7 @@ func validIPv4(host string) bool {
 	if len(parts) > 4 {
 		return false
 	}
-	nums := make([]*big.Int, len(parts))
+	nums := make([]uint64, len(parts))
 	for i, p := range parts {
 		n, ok := ipv4Number(p)
 		if !ok {
@@ -216,10 +242,10 @@ func validIPv4(host string) bool {
 		nums[i] = n
 	}
 	for _, n := range nums[:len(nums)-1] {
-		if n.Cmp(big.NewInt(255)) > 0 {
+		if n > 255 {
 			return false
 		}
 	}
-	limit := new(big.Int).Exp(big.NewInt(256), big.NewInt(int64(5-len(nums))), nil)
-	return nums[len(nums)-1].Cmp(limit) < 0
+	limit := uint64(1) << (8 * uint(5-len(nums)))
+	return nums[len(nums)-1] < limit
 }

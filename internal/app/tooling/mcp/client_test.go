@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"dingodocs/internal/app/tooling/jsonv"
 )
@@ -124,6 +125,11 @@ func TestCanParseURLIPv4NumberValidation(t *testing.T) {
 		"https://example.com/path",
 		"http://127.0.0.1:8080/",
 		"http://0x7f.1/",
+		"http://255.255.255.255/",
+		"http://0xffffffff/",
+		"http://0377.0377.0377.0377/",
+		"http://0000000000000001.2.3.4/",
+		"http://example.com:00000000080/",
 		"https://a.b.c.d.-1/",
 		"http://[::1]:8080/",
 	} {
@@ -133,6 +139,9 @@ func TestCanParseURLIPv4NumberValidation(t *testing.T) {
 	}
 	for _, invalid := range []string{
 		"http://999.1.2.3/",
+		"http://1.2.3.256/",
+		"http://0x100000000/",
+		"http://040000000000/",
 		"http://1.2.3.4.5/",
 		"http://1.0x+1.3.4/",
 		"http://1.-2.3.4/",
@@ -141,5 +150,19 @@ func TestCanParseURLIPv4NumberValidation(t *testing.T) {
 		if CanParseURL(invalid) {
 			t.Errorf("CanParseURL(%q) = true, want false", invalid)
 		}
+	}
+
+	// Huge digit runs in ports or IPv4 labels must be rejected in linear time.
+	started := time.Now()
+	hugePort := "http://example.com:" + strings.Repeat("9", 200_000) + "/"
+	hugeIPv4 := "http://" + strings.Repeat("9", 200_000) + "/"
+	hugeHex := "http://1.2.3.0x" + strings.Repeat("f", 200_000) + "/"
+	for _, u := range []string{hugePort, hugeIPv4, hugeHex} {
+		if CanParseURL(u) {
+			t.Fatalf("expected huge numeric URL (len=%d) to be rejected", len(u))
+		}
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("CanParseURL on huge numeric inputs took %s (expected linear time)", elapsed)
 	}
 }

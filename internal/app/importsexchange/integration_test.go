@@ -718,3 +718,41 @@ func TestApplyRefusesEngagementArchivedAfterPreview(t *testing.T) {
 		t.Fatalf("unexpected findings created: %v", n)
 	}
 }
+
+func TestImportsEnforceEngagementAccessAndActiveClient(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Import Access")
+	adminID := f.user(org, "organisation_owner")
+	unassignedID := f.user(org, "consultant")
+	clientID, engagementID := f.engagement(org)
+	admin := authz.Actor{OrganisationID: org, UserID: adminID, Role: "organisation_owner"}
+	unassigned := authz.Actor{OrganisationID: org, UserID: unassignedID, Role: "consultant"}
+
+	p := f.preview(admin, engagementID, csvBytes("acc-1,Scoped finding,high,app.test,Detail"), "")
+
+	// An unassigned consultant must not be able to apply an import run directly.
+	if _, err := f.svc.ApplyScannerImport(f.ctx, unassigned, p.Run.ID, []string{p.Items[0].ID}); err == nil {
+		t.Fatal("unassigned consultant applied scanner import")
+	}
+
+	// Soft-deleting the client must block preview lookup, apply, new previews, and ingest.
+	f.exec(`update clients set deleted_at = now() where id = $1`, clientID)
+	if err := f.deps.DB.WithTenant(f.ctx, org, func(ctx context.Context) error {
+		_, _, err := f.svc.GetImportPreview(ctx, admin, p.Run.ID)
+		return err
+	}); !isExchangeScope(err) {
+		t.Fatalf("GetImportPreview on deleted client = %v, want ExchangeScopeError", err)
+	}
+	if _, err := f.svc.ApplyScannerImport(f.ctx, admin, p.Run.ID, []string{p.Items[0].ID}); !isExchangeScope(err) {
+		t.Fatalf("ApplyScannerImport on deleted client = %v, want ExchangeScopeError", err)
+	}
+	if _, err := f.svc.PreviewScannerImport(f.ctx, admin, PreviewInput{
+		EngagementID: engagementID, Adapter: "csv", Filename: "scan2.csv", MediaType: "text/csv",
+		Bytes: csvBytes("acc-2,Deleted client scan,low,app.test,Detail"),
+	}, "preview"); !isExchangeScope(err) {
+		t.Fatalf("PreviewScannerImport on deleted client = %v, want ExchangeScopeError", err)
+	}
+	if n := f.scalar(`select count(*) from findings where engagement_id = $1`, engagementID); n.(int64) != 0 {
+		t.Fatalf("findings created on deleted client engagement: %v", n)
+	}
+}

@@ -619,9 +619,13 @@ func exportFindings(ctx context.Context, c *cliEnv, args cliArgs) error {
        f.remediation, f.verification_guidance, f.cwe, f.owasp, f.cve
 from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+join organisations o on o.id = f.organisation_id
 where f.engagement_id = $1
   and f.deleted_at is null
   and e.deleted_at is null
+  and c.deleted_at is null
+  and o.deleted_at is null
 order by f.created_at asc, f.id asc`, engagementID)
 		if err != nil {
 			return err

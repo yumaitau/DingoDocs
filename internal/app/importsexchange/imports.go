@@ -151,8 +151,9 @@ var errAlreadyStaged = errors.New("import already staged")
 func (s *service) requireWritableImportEngagement(ctx context.Context, actor authz.Actor, engagementID string) error {
 	var status string
 	var archivedAt *time.Time
-	err := s.d.DB.Q(ctx).QueryRow(ctx, `select status, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null for share`, engagementID, actor.OrganisationID).Scan(&status, &archivedAt)
+	err := s.d.DB.Q(ctx).QueryRow(ctx, `select e.status, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null for share of e, c`, engagementID, actor.OrganisationID).Scan(&status, &archivedAt)
 	if isNoRows(err) {
 		return errExchangeScope()
 	}
@@ -428,12 +429,16 @@ where id = $1 and organisation_id = $2 limit 1`, importRunID, actor.Organisation
 		}
 		var clientID, status string
 		var archivedAt *time.Time
-		err = q.QueryRow(ctx, `select client_id, status, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, runEngagementID, actor.OrganisationID).Scan(&clientID, &status, &archivedAt)
+		err = q.QueryRow(ctx, `select e.client_id, e.status, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, runEngagementID, actor.OrganisationID).Scan(&clientID, &status, &archivedAt)
 		if isNoRows(err) {
 			return errExchangeScope()
 		}
 		if err != nil {
+			return err
+		}
+		if err := s.d.Checker.AssertActorEngagementAccess(ctx, actor, runEngagementID); err != nil {
 			return err
 		}
 		// The engagement may have been archived between preview and apply.
@@ -807,7 +812,8 @@ func (s *service) GetImportPreview(ctx context.Context, actor authz.Actor, impor
 	q := s.d.DB.Q(ctx)
 	run, err := scanRun(q.QueryRow(ctx, `select `+runColumnsIR+` from import_runs ir
 join engagements e on e.id = ir.engagement_id and e.organisation_id = ir.organisation_id
-where ir.id = $1 and ir.organisation_id = $2 and e.deleted_at is null limit 1`, importRunID, actor.OrganisationID))
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where ir.id = $1 and ir.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, importRunID, actor.OrganisationID))
 	if isNoRows(err) {
 		return Run{}, nil, errExchangeScope()
 	}
@@ -876,8 +882,9 @@ func (s *service) IngestScannerImport(ctx context.Context, actor authz.Actor, in
 		// ingest follows canonical parent-before-child lock order.
 		var engStatus string
 		var archivedAt *time.Time
-		if err := q.QueryRow(ctx, `select status, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, preview.Run.EngagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt); err != nil {
+		if err := q.QueryRow(ctx, `select e.status, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, preview.Run.EngagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt); err != nil {
 			if isNoRows(err) {
 				return errExchangeScope()
 			}
@@ -1004,8 +1011,9 @@ func (s *service) requireWorkspaceEngagement(ctx context.Context, actor authz.Ac
 	}
 	var status string
 	var archivedAt *time.Time
-	err := s.d.DB.Q(ctx).QueryRow(ctx, `select status, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, engagementID, actor.OrganisationID).Scan(&status, &archivedAt)
+	err := s.d.DB.Q(ctx).QueryRow(ctx, `select e.status, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, engagementID, actor.OrganisationID).Scan(&status, &archivedAt)
 	if isNoRows(err) {
 		return workspaceScopeError()
 	}
