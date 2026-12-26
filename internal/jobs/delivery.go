@@ -364,8 +364,9 @@ func (d *Delivery) providerSend(ctx context.Context, provider string, configurat
 			insert into notifications (organisation_id, user_id, event_type, title, action_url)
 			select $1, $2, $3, $4, $5
 			where exists (
-			  select 1 from organisation_members
-			  where organisation_id = $1 and user_id = $2 and deleted_at is null)`,
+			  select 1 from organisation_members m join users u on u.id = m.user_id
+			  where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
+			    and u.disabled_at is null and u.banned = false)`,
 			message.organisationID, configuration.UserID, message.eventType, message.title, message.actionURL)
 		if err != nil {
 			return err

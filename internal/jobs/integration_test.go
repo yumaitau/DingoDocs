@@ -439,6 +439,21 @@ func TestDeliverNotificationProviders(t *testing.T) {
 	if status != "retrying" || attempts != 1 || lastError != "Connection failed" {
 		t.Fatalf("recorded %s %d %q", status, attempts, lastError)
 	}
+
+	// Disabled or banned org members must not receive in-app deliveries either.
+	disabledUser := uuid(t, f.pool)
+	mustExec(t, f.pool, `insert into users (id, name, email, email_verified, disabled_at) values ($1::uuid, 'Disabled Member', $1::text || '@test.invalid', true, now())`, disabledUser)
+	mustExec(t, f.pool, `insert into organisation_members (organisation_id, user_id, role, joined_at) values ($1, $2, 'consultant', now())`, f.organisation, disabledUser)
+	t.Cleanup(func() { f.pool.Exec(ctx, "delete from users where id = $1", disabledUser) })
+	disabledDelivery := queue("in_app", map[string]string{"userId": disabledUser})
+	if err := d.DeliverNotification(ctx, disabledDelivery); err == nil {
+		t.Fatal("delivered an in-app notification to a disabled member")
+	}
+	var disabledCount int
+	f.pool.QueryRow(ctx, `select count(*) from notifications where organisation_id = $1 and user_id = $2`, f.organisation, disabledUser).Scan(&disabledCount)
+	if disabledCount != 0 {
+		t.Fatalf("expected 0 notifications for disabled member, got %d", disabledCount)
+	}
 }
 
 func TestEnqueueScheduledRetentionIsIdempotent(t *testing.T) {

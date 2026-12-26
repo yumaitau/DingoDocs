@@ -141,14 +141,14 @@ func (s *Service) insertInbox(ctx context.Context, organisationID, actorUserID, 
 	if len(audience) == 0 {
 		return nil
 	}
-	where := "m.organisation_id = " + org + " and m.deleted_at is null and (" + strings.Join(audience, " or ") + ")"
+	where := "m.organisation_id = " + org + " and m.deleted_at is null and u.disabled_at is null and u.banned = false and (" + strings.Join(audience, " or ") + ")"
 	if actorUserID != "" {
 		where += " and m.user_id <> " + args.Add(actorUserID)
 	}
 	q := s.D.DB.Q(ctx)
 	_, err := q.Exec(ctx, `insert into notifications (organisation_id, user_id, event_type, title, action_url)
 select `+org+`, r.user_id, `+args.Add(eventType)+`, `+args.Add(title)+`, `+args.Add(actionURL)+`
-from (select m.user_id from organisation_members m where `+where+` order by m.created_at asc, m.user_id asc limit `+fmt.Sprint(recipientCap)+`) r`,
+from (select m.user_id from organisation_members m join users u on u.id = m.user_id where `+where+` order by m.created_at asc, m.user_id asc limit `+fmt.Sprint(recipientCap)+`) r`,
 		args.Values()...)
 	return err
 }

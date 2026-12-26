@@ -242,6 +242,20 @@ func TestNotificationContentMinimalAndQueued(t *testing.T) {
 		err.Error() != "in-app notifications require an organisation member" {
 		t.Fatalf("non-member in-app: %v", err)
 	}
+	disabled := f.user()
+	f.member(f.org, disabled, "consultant")
+	f.exec(`update users set disabled_at = now() where id = $1`, disabled)
+	if _, err := f.svc.CreateNotificationChannel(ctx, f.actor(), ChannelInput{Name: "disabled in-app", Provider: "in_app", Configuration: ChannelConfiguration{UserID: disabled}}); err == nil ||
+		err.Error() != "in-app notifications require an organisation member" {
+		t.Fatalf("disabled member in-app accepted: %v", err)
+	}
+	banned := f.user()
+	f.member(f.org, banned, "consultant")
+	f.exec(`update users set banned = true where id = $1`, banned)
+	if _, err := f.svc.CreateNotificationChannel(ctx, f.actor(), ChannelInput{Name: "banned in-app", Provider: "in_app", Configuration: ChannelConfiguration{UserID: banned}}); err == nil ||
+		err.Error() != "in-app notifications require an organisation member" {
+		t.Fatalf("banned member in-app accepted: %v", err)
+	}
 	if _, err := f.svc.CreateNotificationChannel(ctx, f.actor(), ChannelInput{Name: "private", Provider: "slack", Configuration: ChannelConfiguration{URL: "https://10.0.0.1/hook"}}); err == nil {
 		t.Fatal("private URL accepted")
 	}

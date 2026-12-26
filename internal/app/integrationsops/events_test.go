@@ -157,3 +157,23 @@ func TestEmitIsGuardedInsideTenantScopeAndFansOut(t *testing.T) {
 		t.Fatalf("webhooks %d channels %d action %v", webhookDeliveries, channelDeliveries, actionURL)
 	}
 }
+
+func TestInboxSkipsDisabledAndBannedMembers(t *testing.T) {
+	a := newAudienceFixture(t)
+	disabledUser, bannedUser := a.user(), a.user()
+	a.fixture.member(a.org, disabledUser, "consultant")
+	a.fixture.member(a.org, bannedUser, "consultant")
+	a.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant'), ($1, $2, $4, 'consultant')`,
+		a.org, a.engagementA, disabledUser, bannedUser)
+	a.exec(`update users set disabled_at = now() where id = $1`, disabledUser)
+	a.exec(`update users set banned = true where id = $1`, bannedUser)
+
+	title := "Active-only inbox " + uuid.NewString()
+	(&Emitter{S: a.svc}).Emit(context.Background(), events.Event{
+		OrganisationID: a.org, ActorUserID: a.actor, EventType: "finding.transitioned", Title: title, EngagementID: a.engagementA,
+	})
+	got := a.recipients(title)
+	if !sameSet(got, a.owner, a.member) {
+		t.Fatalf("expected disabled/banned members excluded, got %v", got)
+	}
+}

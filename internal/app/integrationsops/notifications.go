@@ -72,8 +72,8 @@ func (s *Service) CreateNotificationChannel(ctx context.Context, a authz.Actor, 
 		q := s.D.DB.Q(ctx)
 		if in.Provider == "in_app" && in.Configuration.UserID != "" {
 			var exists bool
-			if err := q.QueryRow(ctx, `select exists(select 1 from organisation_members
-where organisation_id = $1 and user_id = $2 and deleted_at is null)`, a.OrganisationID, in.Configuration.UserID).Scan(&exists); err != nil {
+			if err := q.QueryRow(ctx, `select exists(select 1 from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and u.disabled_at is null and u.banned = false)`, a.OrganisationID, in.Configuration.UserID).Scan(&exists); err != nil {
 				return err
 			}
 			if !exists {
