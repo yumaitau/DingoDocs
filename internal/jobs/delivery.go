@@ -57,17 +57,17 @@ func (d *Delivery) httpClient() *http.Client {
 func (d *Delivery) Install(r *Registry) {
 	r.Register("webhook.deliver", func(ctx context.Context, job Job) error {
 		id, ok := job.Payload["deliveryId"].(string)
-		if !ok {
+		if !ok || strings.TrimSpace(id) == "" {
 			return errors.New("Webhook job payload is invalid")
 		}
-		return d.DeliverWebhook(ctx, id)
+		return d.deliverWebhook(ctx, job.OrganisationID, id)
 	})
 	r.Register("notification.deliver", func(ctx context.Context, job Job) error {
 		id, ok := job.Payload["deliveryId"].(string)
-		if !ok {
+		if !ok || strings.TrimSpace(id) == "" {
 			return errors.New("Notification job payload is invalid")
 		}
-		return d.DeliverNotification(ctx, id)
+		return d.deliverNotification(ctx, job.OrganisationID, id)
 	})
 }
 
@@ -136,6 +136,10 @@ func (d *Delivery) post(ctx context.Context, target string, headers map[string]s
 
 // DeliverWebhook sends one signed webhook delivery and records the attempt.
 func (d *Delivery) DeliverWebhook(ctx context.Context, deliveryID string) error {
+	return d.deliverWebhook(ctx, "", deliveryID)
+}
+
+func (d *Delivery) deliverWebhook(ctx context.Context, organisationID, deliveryID string) error {
 	var (
 		eventID, eventType, url, secretEncrypted string
 		payload                                  json.RawMessage
@@ -151,8 +155,8 @@ func (d *Delivery) DeliverWebhook(ctx context.Context, deliveryID string) error 
 		from webhook_deliveries d
 		join webhooks w on w.id = d.webhook_id and w.organisation_id = d.organisation_id
 		join organisations o on o.id = w.organisation_id
-		where d.id = $1 and o.deleted_at is null
-		limit 1`, deliveryID).Scan(&eventID, &eventType, &payload, &attempts,
+		where d.id = $1 and o.deleted_at is null and ($2 = '' or d.organisation_id = $2::uuid)
+		limit 1`, deliveryID, organisationID).Scan(&eventID, &eventType, &payload, &attempts,
 		&url, &enabled, &secretEncrypted, &previousSecret, &previousExpires)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !enabled) {
 		return errors.New("Webhook is unavailable")
@@ -220,18 +224,19 @@ func (d *Delivery) DeliverWebhook(ctx context.Context, deliveryID string) error 
 			  next_attempt_at = case when $6 then next_attempt_at
 			    else now() + ($7 * interval '1 second') end,
 			  last_error = $8
-			where id = $1`,
-			deliveryID, attempts, timestamp, responseStatus, state, ok, backoffSeconds(attempts), lastError)
+			where id = $1 and ($9 = '' or organisation_id = $9::uuid)`,
+			deliveryID, attempts, timestamp, responseStatus, state, ok, backoffSeconds(attempts), lastError, organisationID)
 		return err
 	}
 	status, err := d.post(ctx, url, headers, body)
 	if err != nil {
 		// Store only a generic category: the raw error would tell a tenant
 		// whether an internal port refused or timed out.
+		category := outbound.ErrorCategory(err)
 		Log("warn", "webhook.delivery_failed", map[string]any{
-			"deliveryId": deliveryID, "errorType": fmt.Sprintf("%T", err), "errorMessage": err.Error(),
+			"deliveryId": deliveryID, "errorType": fmt.Sprintf("%T", err), "category": category,
 		})
-		if recordErr := record(0, outbound.ErrorCategory(err)); recordErr != nil {
+		if recordErr := record(0, category); recordErr != nil {
 			return errors.Join(err, recordErr)
 		}
 		return err
@@ -261,6 +266,10 @@ type notificationMessage struct {
 
 // DeliverNotification sends one notification delivery through its channel.
 func (d *Delivery) DeliverNotification(ctx context.Context, deliveryID string) error {
+	return d.deliverNotification(ctx, "", deliveryID)
+}
+
+func (d *Delivery) deliverNotification(ctx context.Context, organisationID, deliveryID string) error {
 	var (
 		message                          notificationMessage
 		attempts                         int
@@ -273,8 +282,8 @@ func (d *Delivery) DeliverNotification(ctx context.Context, deliveryID string) e
 		from notification_deliveries d
 		join notification_channels c on c.id = d.channel_id and c.organisation_id = d.organisation_id
 		join organisations o on o.id = c.organisation_id
-		where d.id = $1 and o.deleted_at is null
-		limit 1`, deliveryID).Scan(&message.organisationID, &message.eventType, &message.recipient,
+		where d.id = $1 and o.deleted_at is null and ($2 = '' or d.organisation_id = $2::uuid)
+		limit 1`, deliveryID, organisationID).Scan(&message.organisationID, &message.eventType, &message.recipient,
 		&message.title, &message.actionURL, &attempts, &provider, &configurationEncrypted, &enabled)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !enabled) {
 		return errors.New("Notification delivery is unavailable")
@@ -292,9 +301,10 @@ func (d *Delivery) DeliverNotification(ctx context.Context, deliveryID string) e
 	}
 	if sendErr := d.providerSend(ctx, provider, configuration, message); sendErr != nil {
 		// Store only a generic category so the delivery log cannot be used
-		// to probe internal ports; the detail stays in the server log.
+		// to probe internal ports.
+		category := outbound.ErrorCategory(sendErr)
 		Log("warn", "notification.delivery_failed", map[string]any{
-			"deliveryId": deliveryID, "errorType": fmt.Sprintf("%T", sendErr), "errorMessage": sendErr.Error(),
+			"deliveryId": deliveryID, "errorType": fmt.Sprintf("%T", sendErr), "category": category,
 		})
 		state := "retrying"
 		if attempts+1 >= 5 {
@@ -302,7 +312,7 @@ func (d *Delivery) DeliverNotification(ctx context.Context, deliveryID string) e
 		}
 		if _, err := d.Pool.Exec(ctx, `
 			update notification_deliveries set status = $2, attempts = $3, last_error = $4
-			where id = $1`, deliveryID, state, attempts+1, outbound.ErrorCategory(sendErr)); err != nil {
+			where id = $1 and ($5 = '' or organisation_id = $5::uuid)`, deliveryID, state, attempts+1, category, organisationID); err != nil {
 			return errors.Join(sendErr, err)
 		}
 		return sendErr
@@ -310,7 +320,7 @@ func (d *Delivery) DeliverNotification(ctx context.Context, deliveryID string) e
 	_, err = d.Pool.Exec(ctx, `
 		update notification_deliveries set
 		  status = 'delivered', attempts = $2, delivered_at = now(), last_error = null
-		where id = $1`, deliveryID, attempts+1)
+		where id = $1 and ($3 = '' or organisation_id = $3::uuid)`, deliveryID, attempts+1, organisationID)
 	return err
 }
 

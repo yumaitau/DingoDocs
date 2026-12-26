@@ -226,7 +226,10 @@ func TestOptionsFromEnvAndAuthSecret(t *testing.T) {
 
 func TestRedactNestedSlicesAndNilLog(t *testing.T) {
 	in := map[string]any{
-		"ok": "value",
+		"ok":         "value",
+		"apiKey":     "dd_pat_secret",
+		"api_key":    "dd_svc_secret",
+		"passphrase": "horse battery staple",
 		"nested": []map[string]any{
 			{"authorization": "Bearer secret", "token": "abc", "count": 2},
 		},
@@ -237,6 +240,9 @@ func TestRedactNestedSlicesAndNilLog(t *testing.T) {
 	got, ok := Redact(in).(map[string]any)
 	if !ok {
 		t.Fatalf("unexpected type %T", got)
+	}
+	if got["apiKey"] != "[REDACTED]" || got["api_key"] != "[REDACTED]" || got["passphrase"] != "[REDACTED]" {
+		t.Fatalf("api keys/passphrase not redacted: %#v", got)
 	}
 	nested := got["nested"].([]map[string]any)
 	if nested[0]["authorization"] != "[REDACTED]" || nested[0]["token"] != "[REDACTED]" || nested[0]["count"] != 2 {
@@ -268,5 +274,17 @@ func TestProviderSendSMTPBlankRecipientFallsBackToChannel(t *testing.T) {
 	}
 	if sentTo != "alerts@example.test" {
 		t.Fatalf("expected fallback to channel recipient, got %q", sentTo)
+	}
+}
+
+func TestDeliveryInstallRejectsBlankDeliveryID(t *testing.T) {
+	reg := NewRegistry()
+	(&Delivery{}).Install(reg)
+	for _, jobType := range []string{"webhook.deliver", "notification.deliver"} {
+		for _, payload := range []map[string]any{nil, {}, {"deliveryId": "   "}} {
+			if err := reg.Handle(context.Background(), Job{Type: jobType, Payload: payload}); err == nil {
+				t.Fatalf("%s with payload %#v should fail", jobType, payload)
+			}
+		}
 	}
 }

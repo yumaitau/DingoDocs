@@ -8,6 +8,7 @@ package authfederation
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ func (h *handler) now() time.Time {
 }
 
 func (h *handler) internalError(w http.ResponseWriter, r *http.Request, err error) {
-	logx.Error("auth.federation.error", map[string]any{"path": r.URL.Path, "error": err.Error(), "requestId": httpx.RequestID(r)})
+	logx.Error("auth.federation.error", map[string]any{"path": r.URL.Path, "errorType": fmt.Sprintf("%T", err), "requestId": httpx.RequestID(r)})
 	writeBAJSON(w, 500, baBody{Message: "Internal Server Error"})
 }
 

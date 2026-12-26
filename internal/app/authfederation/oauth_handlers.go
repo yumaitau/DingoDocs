@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -362,7 +363,7 @@ func (h *handler) handleOAuthUserInfo(ctx context.Context, r *http.Request, user
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, accountID, nullable(accessToken), nullable(refreshToken), nullable(tokens.IDToken),
 				tokens.AccessTokenExpiresAt, tokens.RefreshTokenExpiresAt, nullable(scope), now)
 			if err != nil {
-				logx.Error("oauth.link_account_failed", map[string]any{"error": err.Error()})
+				logx.Error("oauth.link_account_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 				return &oauthResult{errCode: "unable to link account"}, nil
 			}
 		} else {
@@ -421,7 +422,7 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`, userID, providerID, acco
 			if errors.As(err, &be) {
 				return nil, be
 			}
-			logx.Error("oauth.create_user_failed", map[string]any{"error": err.Error()})
+			logx.Error("oauth.create_user_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 			return &oauthResult{errCode: "unable to create user"}, nil
 		}
 		if !user.EmailVerified {

@@ -9,7 +9,7 @@ import (
 )
 
 // Same key filter as redactSensitive in src/lib/observability/logger.ts.
-var sensitiveKey = regexp.MustCompile(`(?i)authorization|cookie|password|secret|token|credential|private.?key|payload|body`)
+var sensitiveKey = regexp.MustCompile(`(?i)authorization|cookie|password|passphrase|secret|token|credential|api.?key|private.?key|payload|body`)
 
 // Redact replaces values under sensitive keys, recursively.
 func Redact(value any) any {

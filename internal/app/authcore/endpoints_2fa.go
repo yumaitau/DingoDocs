@@ -281,13 +281,6 @@ func (e *Engine) twoFactorEnable(c *rc) (any, error) {
 	if method == "otp" {
 		return nil, err2FAOTPAvailable()
 	}
-	existing, err := e.findTwoFactor(c.ctx, s.User.ID)
-	if err != nil {
-		return nil, err
-	}
-	if existing != nil && existing.Verified {
-		return nil, err2FATOTPAlreadyEnabled()
-	}
 	codes, encCodes, err := e.generateBackupCodes()
 	if err != nil {
 		return nil, err
@@ -297,11 +290,25 @@ func (e *Engine) twoFactorEnable(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if existing != nil {
-		_, err = e.q(c.ctx).Exec(c.ctx, `update two_factor set secret = $2, backup_codes = $3, verified = false, failed_verification_count = 0, locked_until = null where id = $1 and user_id = $4`, existing.ID, encSecret, encCodes, s.User.ID)
-	} else {
-		_, err = e.q(c.ctx).Exec(c.ctx, `insert into two_factor (user_id, secret, backup_codes, verified) values ($1, $2, $3, false)`, s.User.ID, encSecret, encCodes)
-	}
+	err = e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		var uid string
+		if err := e.q(ctx).QueryRow(ctx, `select id from users where id = $1 for update`, s.User.ID).Scan(&uid); err != nil {
+			return err
+		}
+		existing, err := e.findTwoFactor(ctx, s.User.ID)
+		if err != nil {
+			return err
+		}
+		if existing != nil && existing.Verified {
+			return err2FATOTPAlreadyEnabled()
+		}
+		if existing != nil {
+			_, err = e.q(ctx).Exec(ctx, `update two_factor set secret = $2, backup_codes = $3, verified = false, failed_verification_count = 0, locked_until = null where id = $1 and user_id = $4`, existing.ID, encSecret, encCodes, s.User.ID)
+		} else {
+			_, err = e.q(ctx).Exec(ctx, `insert into two_factor (user_id, secret, backup_codes, verified) values ($1, $2, $3, false)`, s.User.ID, encSecret, encCodes)
+		}
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -334,10 +341,13 @@ func (e *Engine) twoFactorDisable(c *rc) (any, error) {
 	if !ok {
 		return nil, errInvalidPassword()
 	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `update users set two_factor_enabled = false, updated_at = $2 where id = $1`, s.User.ID, e.now()); err != nil {
-		return nil, err
-	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `delete from two_factor where user_id = $1`, s.User.ID); err != nil {
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		if _, err := e.q(ctx).Exec(ctx, `update users set two_factor_enabled = false, updated_at = $2 where id = $1`, s.User.ID, e.now()); err != nil {
+			return err
+		}
+		_, err := e.q(ctx).Exec(ctx, `delete from two_factor where user_id = $1`, s.User.ID)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	if err := e.rotateSession(c, s.Session); err != nil {
@@ -441,17 +451,23 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 		}
 	}
 	if !tf.Verified {
-		if !t.user.TwoFactorEnabled {
-			if _, err := e.q(c.ctx).Exec(c.ctx, `update users set two_factor_enabled = true, updated_at = $2 where id = $1`, t.user.ID, e.now()); err != nil {
-				return nil, err
+		enableUser := !t.user.TwoFactorEnabled
+		if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+			if enableUser {
+				if _, err := e.q(ctx).Exec(ctx, `update users set two_factor_enabled = true, updated_at = $2 where id = $1`, t.user.ID, e.now()); err != nil {
+					return err
+				}
 			}
+			_, err := e.q(ctx).Exec(ctx, `update two_factor set verified = true where id = $1 and user_id = $2`, tf.ID, t.user.ID)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		if enableUser {
 			t.user.TwoFactorEnabled = true
 			if err := e.rotateSession(c, t.session.Session); err != nil {
 				return nil, err
 			}
-		}
-		if _, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set verified = true where id = $1 and user_id = $2`, tf.ID, t.user.ID); err != nil {
-			return nil, err
 		}
 	}
 	return e.finishTwoFactor(c, t, trustDevice)

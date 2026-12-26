@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -97,6 +98,7 @@ func (h *handler) samlLogin(w http.ResponseWriter, r *http.Request) {
 func (h *handler) samlMetadata(w http.ResponseWriter, r *http.Request) {
 	slug := chi.URLParam(r, "orgSlug")
 	if !OrganisationSlugPattern.MatchString(slug) {
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/plain;charset=UTF-8")
 		w.WriteHeader(404)
 		_, _ = w.Write([]byte("Not found"))
@@ -229,7 +231,7 @@ func (h *handler) samlAcs(w http.ResponseWriter, r *http.Request) {
 			redirect(w, guard.Location)
 			return
 		}
-		logx.Warn("sso.saml.session_refused", map[string]any{"error": err.Error()})
+		logx.Warn("sso.saml.session_refused", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 		rejectWith("session_refused", resolution.UserID, SSOFailedError)
 		return
 	}

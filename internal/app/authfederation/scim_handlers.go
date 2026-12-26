@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -44,7 +45,7 @@ func (h *handler) scimContext(w http.ResponseWriter, r *http.Request) (ScimOrgCo
 		if errors.As(err, &ae) {
 			WriteScimError(w, 401, ae.Message, "")
 		} else {
-			logx.Error("scim.auth_failed", map[string]any{"error": err.Error()})
+			logx.Error("scim.auth_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 			WriteScimError(w, 500, "SCIM authentication failed", "")
 		}
 		return sc, false
@@ -74,7 +75,7 @@ func scimFailure(w http.ResponseWriter, err error, fallbackStatus int, fallback 
 			return
 		}
 	}
-	logx.Warn("scim.request_failed", map[string]any{"error": err.Error()})
+	logx.Warn("scim.request_failed", map[string]any{"errorType": fmt.Sprintf("%T", err)})
 	WriteScimError(w, fallbackStatus, fallback, "")
 }
 
