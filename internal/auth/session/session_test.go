@@ -248,3 +248,28 @@ func TestGenerateIDNonPositiveSize(t *testing.T) {
 		t.Fatalf("GenerateRandomString(0) = %q, want empty", got)
 	}
 }
+
+func TestMultiHeaderCookieParsing(t *testing.T) {
+	const secret = "test-secret-for-multi-header-cookies"
+	names := Names(false)
+	signed := SignCookieValue("tok-multi-header", secret)
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Add("Cookie", "   ")
+	req.Header.Add("Cookie", "other=1")
+	req.Header.Add("Cookie", names.SessionToken+"="+signed)
+
+	if got := CookieHeader(req); got != "other=1; "+names.SessionToken+"="+signed {
+		t.Fatalf("CookieHeader = %q", got)
+	}
+	if !HasSessionCookie(req) {
+		t.Fatal("HasSessionCookie must detect session cookie on later Cookie header")
+	}
+	token, ok := ReadSignedToken(req, names, secret)
+	if !ok || token != "tok-multi-header" {
+		t.Fatalf("ReadSignedToken = (%q, %v), want (tok-multi-header, true)", token, ok)
+	}
+	if got := CookieHeader(nil); got != "" {
+		t.Fatalf("CookieHeader(nil) = %q, want empty", got)
+	}
+}

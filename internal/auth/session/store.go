@@ -121,7 +121,7 @@ type Options struct {
 // refresh) followed by DingoDocs' absolute expiry and inactive-user checks.
 // w may be nil (no cookie writes). Returns nil when there is no valid session.
 func (s *Store) Get(ctx context.Context, w http.ResponseWriter, r *http.Request, opts Options) (*Result, error) {
-	cookies := ParseCookieHeader(r.Header.Get("Cookie"))
+	cookies := ParseCookieHeader(CookieHeader(r))
 	if w != nil && cookies[s.Names.SessionData] != "" {
 		// cookieCache disabled: Better Auth clears a stray session_data cookie.
 		ExpireCookie(w, s.Names.SessionData, s.cookieOptions())

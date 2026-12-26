@@ -451,3 +451,28 @@ func TestParseBanDurationAndAuthNoStore(t *testing.T) {
 		t.Fatal("clampAdminListLimit bounds failed")
 	}
 }
+
+func TestOriginCheckAndCookieSecurity(t *testing.T) {
+	e := &Engine{
+		origin:         "https://app.example.com",
+		trustedOrigins: []string{"https://app.example.com"},
+		production:     true,
+		limiter:        newRateLimiter(),
+		now:            time.Now,
+	}
+	// An empty first Cookie header followed by a second Cookie header must still
+	// trigger origin checks on both validateOrigin and formCsrf.
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/sign-in/email", nil)
+	req.Header.Add("Cookie", "")
+	req.Header.Add("Cookie", "better-auth.session_token=abc")
+	c := &rc{e: e, r: req}
+	if err := e.validateOrigin(c, false); err == nil {
+		t.Fatal("validateOrigin bypassed when first Cookie header was empty")
+	}
+	if err := e.formCsrf(c); err == nil {
+		t.Fatal("formCsrf bypassed when first Cookie header was empty")
+	}
+	if !e.authCookieOptions(nil).Secure {
+		t.Fatal("authCookieOptions must set Secure in production")
+	}
+}

@@ -718,10 +718,26 @@ func TestTokenExpiresAtBoundsOverflowAndInvalidValues(t *testing.T) {
 	}
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestBuildGenericRejectsUnsafeDiscoveryURLs(t *testing.T) {
+	jsonClient := func(doc map[string]any) *oauthHTTP {
+		body, _ := json.Marshal(doc)
+		return newOAuthHTTP(&http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				rec := httptest.NewRecorder()
+				rec.Header().Set("Content-Type", "application/json")
+				_, _ = rec.Write(body)
+				return rec.Result(), nil
+			}),
+		})
+	}
 	cases := []struct {
-		name string
-		doc  map[string]any
+		name    string
+		doc     map[string]any
+		wantErr string
 	}{
 		{
 			name: "javascript authorization endpoint",
@@ -731,6 +747,7 @@ func TestBuildGenericRejectsUnsafeDiscoveryURLs(t *testing.T) {
 				"token_endpoint":         "https://idp.example/token",
 				"jwks_uri":               "https://idp.example/jwks",
 			},
+			wantErr: "no usable authorization endpoint",
 		},
 		{
 			name: "file token endpoint",
@@ -740,6 +757,7 @@ func TestBuildGenericRejectsUnsafeDiscoveryURLs(t *testing.T) {
 				"token_endpoint":         "file:///etc/passwd",
 				"jwks_uri":               "https://idp.example/jwks",
 			},
+			wantErr: "no usable authorization endpoint",
 		},
 		{
 			name: "data jwks_uri",
@@ -749,44 +767,41 @@ func TestBuildGenericRejectsUnsafeDiscoveryURLs(t *testing.T) {
 				"token_endpoint":         "https://idp.example/token",
 				"jwks_uri":               "data:application/json,{}",
 			},
+			wantErr: "invalid jwks_uri",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(tc.doc)
-			}))
-			defer srv.Close()
 			cfg := ProviderConfig{
 				ID:                         "custom-oidc",
 				Kind:                       "oidc",
 				ClientID:                   "cid",
 				ClientSecret:               "csec",
-				DiscoveryURL:               srv.URL,
+				DiscoveryURL:               "https://idp.example/.well-known/openid-configuration",
 				RequireIDTokenVerification: true,
 			}
-			if _, err := buildGeneric(context.Background(), cfg, newOAuthHTTP(srv.Client())); err == nil {
-				t.Fatalf("expected %s to be rejected", tc.name)
+			_, err := buildGeneric(context.Background(), cfg, jsonClient(tc.doc))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected %s to fail with %q, got %v", tc.name, tc.wantErr, err)
 			}
 		})
 	}
 
 	// Non-HTTP userinfo_endpoint is cleared instead of being called.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"issuer":                 "https://idp.example",
-			"authorization_endpoint": "https://idp.example/auth",
-			"token_endpoint":         "https://idp.example/token",
-			"userinfo_endpoint":      "file:///etc/passwd",
-			"jwks_uri":               "https://idp.example/jwks",
-		})
-	}))
-	defer srv.Close()
 	g, err := buildGeneric(context.Background(), ProviderConfig{
-		ID: "custom-oidc", Kind: "oidc", ClientID: "cid", ClientSecret: "csec", DiscoveryURL: srv.URL, RequireIDTokenVerification: true,
-	}, newOAuthHTTP(srv.Client()))
+		ID:                         "custom-oidc",
+		Kind:                       "oidc",
+		ClientID:                   "cid",
+		ClientSecret:               "csec",
+		DiscoveryURL:               "https://idp.example/.well-known/openid-configuration",
+		RequireIDTokenVerification: true,
+	}, jsonClient(map[string]any{
+		"issuer":                 "https://idp.example",
+		"authorization_endpoint": "https://idp.example/auth",
+		"token_endpoint":         "https://idp.example/token",
+		"userinfo_endpoint":      "file:///etc/passwd",
+		"jwks_uri":               "https://idp.example/jwks",
+	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -804,5 +819,35 @@ func TestVerifyRelayStateRejectsOverflowExpiry(t *testing.T) {
 	signed := payload + "." + relaySignature(testSecret, org+":"+payload)
 	if got := VerifyRelayState(testSecret, org, signed, now); got != "/dashboard" {
 		t.Fatalf("expected overflow expiry to fall back to /dashboard, got %q", got)
+	}
+}
+
+func TestOriginPolicyAndCookieJarMultiHeader(t *testing.T) {
+	policy := &originPolicy{trusted: func(u string, _ bool) bool { return u == "https://app.example.com" }}
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/sign-in/social", nil)
+	req.Header.Add("Cookie", "")
+	req.Header.Add("Cookie", "better-auth.session_token=abc")
+	if err := policy.validateOrigin(req, false); err == nil {
+		t.Fatal("validateOrigin bypassed when first Cookie header was empty")
+	}
+
+	jar := cookieJar{names: session.Names(false), production: true, secret: testSecret}
+	signed := session.SignCookieValue("true", testSecret)
+	req2 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req2.Header.Add("Cookie", "other=1")
+	req2.Header.Add("Cookie", jar.names.DontRemember+"="+signed)
+	if val, ok := jar.getSigned(req2, jar.names.DontRemember); !ok || val != "true" {
+		t.Fatalf("getSigned multi-header = (%q, %v), want (true, true)", val, ok)
+	}
+	rec := httptest.NewRecorder()
+	jar.setSessionCookie(rec, req2, "sess-tok")
+	foundDontRememberSecure := false
+	for _, sc := range rec.Header().Values("Set-Cookie") {
+		if strings.HasPrefix(sc, jar.names.DontRemember+"=") && strings.Contains(sc, "; Secure") {
+			foundDontRememberSecure = true
+		}
+	}
+	if !foundDontRememberSecure {
+		t.Fatalf("DontRemember Set-Cookie missing Secure in production: %v", rec.Header().Values("Set-Cookie"))
 	}
 }

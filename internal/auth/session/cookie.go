@@ -144,9 +144,32 @@ func tryDecode(s string) string {
 	return d
 }
 
+// CookieHeader joins all Cookie request header lines (RFC 9110 / HTTP/2
+// multi-header requests) so later headers cannot be dropped or bypass
+// cookie-presence checks when an earlier Cookie header is empty.
+func CookieHeader(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	values := r.Header.Values("Cookie")
+	switch len(values) {
+	case 0:
+		return ""
+	case 1:
+		return strings.TrimSpace(values[0])
+	}
+	parts := make([]string, 0, len(values))
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
 // ReadSignedToken returns the verified session token from a request.
 func ReadSignedToken(r *http.Request, names CookieNames, secret string) (string, bool) {
-	cookies := ParseCookieHeader(r.Header.Get("Cookie"))
+	cookies := ParseCookieHeader(CookieHeader(r))
 	raw, ok := cookies[names.SessionToken]
 	if !ok || raw == "" {
 		return "", false
@@ -158,7 +181,7 @@ func ReadSignedToken(r *http.Request, names CookieNames, secret string) (string,
 // by src/proxy.ts: presence only (no signature check), accepting either the
 // __Secure- or plain name and the legacy "better-auth-session_token".
 func HasSessionCookie(r *http.Request) bool {
-	cookies := ParseCookieHeader(r.Header.Get("Cookie"))
+	cookies := ParseCookieHeader(CookieHeader(r))
 	get := func(name string) string {
 		if v := cookies[SecurePrefix+name]; v != "" {
 			return v

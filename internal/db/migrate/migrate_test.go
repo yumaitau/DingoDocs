@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -80,6 +81,33 @@ func TestReadHashesFileBytes(t *testing.T) {
 		if ms[i].FolderMillis <= ms[i-1].FolderMillis {
 			t.Fatalf("journal 'when' must increase: %s", ms[i].Tag)
 		}
+	}
+}
+
+func TestReadErrorsAndStatementBreakpoints(t *testing.T) {
+	if _, err := Read(fstest.MapFS{}); err == nil {
+		t.Fatal("expected error when meta/_journal.json is missing")
+	}
+	if _, err := Read(fstest.MapFS{
+		"meta/_journal.json": &fstest.MapFile{Data: []byte("{invalid")},
+	}); err == nil {
+		t.Fatal("expected error on invalid _journal.json")
+	}
+	if _, err := Read(fstest.MapFS{
+		"meta/_journal.json": &fstest.MapFile{Data: []byte(`{"entries":[{"idx":0,"when":1,"tag":"0000_missing","breakpoints":true}]}`)},
+	}); err == nil {
+		t.Fatal("expected error when referenced sql file is missing")
+	}
+
+	ms, err := Read(fstest.MapFS{
+		"meta/_journal.json": &fstest.MapFile{Data: []byte(`{"entries":[{"idx":0,"when":42,"tag":"0000_init","breakpoints":true}]}`)},
+		"0000_init.sql":      &fstest.MapFile{Data: []byte("create table a (id int);--> statement-breakpoint\ncreate table b (id int);")},
+	})
+	if err != nil {
+		t.Fatalf("Read valid synthetic fs: %v", err)
+	}
+	if len(ms) != 1 || len(ms[0].Statements) != 2 || ms[0].FolderMillis != 42 {
+		t.Fatalf("unexpected migration result: %+v", ms)
 	}
 }
 

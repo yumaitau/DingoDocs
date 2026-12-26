@@ -94,7 +94,9 @@ func (c *rc) sink() http.ResponseWriter { return headerSink{c.headers} }
 
 // ---- cookies ----
 
-func (c *rc) cookies() map[string]string { return session.ParseCookieHeader(c.r.Header.Get("Cookie")) }
+func (c *rc) cookies() map[string]string {
+	return session.ParseCookieHeader(session.CookieHeader(c.r))
+}
 
 func (c *rc) signedCookie(name string) (string, bool) {
 	raw, ok := c.cookies()[name]
@@ -114,7 +116,7 @@ func (e *Engine) cookieName(name string) string {
 
 // authCookieOptions mirrors createCookie attributes for non-session cookies.
 func (e *Engine) authCookieOptions(maxAge *int) session.CookieOptions {
-	return session.CookieOptions{MaxAge: maxAge, Path: "/", HTTPOnly: true, Secure: e.names.Secure, SameSite: "lax"}
+	return session.CookieOptions{MaxAge: maxAge, Path: "/", HTTPOnly: true, Secure: e.names.Secure || e.production, SameSite: "lax"}
 }
 
 func (c *rc) setSignedCookie(name, value string, o session.CookieOptions) {
@@ -675,7 +677,7 @@ func (e *Engine) validateOrigin(c *rc, force bool) error {
 	if originHeader == "" {
 		originHeader = h.Get("Referer")
 	}
-	useCookies := h.Get("Cookie") != ""
+	useCookies := session.CookieHeader(c.r) != ""
 	if !force && !useCookies {
 		return nil
 	}
@@ -739,7 +741,7 @@ func (e *Engine) originCheckMiddleware(c *rc) error {
 // sign-in/magic-link).
 func (e *Engine) formCsrf(c *rc) error {
 	h := c.r.Header
-	if h.Get("Cookie") != "" {
+	if session.CookieHeader(c.r) != "" {
 		return e.validateOrigin(c, false)
 	}
 	site, mode, dest := h.Get("Sec-Fetch-Site"), h.Get("Sec-Fetch-Mode"), h.Get("Sec-Fetch-Dest")

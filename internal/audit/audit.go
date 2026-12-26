@@ -225,9 +225,9 @@ where m.user_id = $1 and m.deleted_at is null and o.deleted_at is null`, userID)
 	return nil
 }
 
-// insertRaw writes without redaction (authentication audit inserted raw).
+// insertRaw writes an authentication audit row with redacted metadata.
 func (l *Logger) insertRaw(ctx context.Context, meta RequestMeta, e Event) error {
-	metadata := e.Metadata
+	metadata := Redact(e.Metadata)
 	if metadata == nil {
 		metadata = map[string]any{}
 	}

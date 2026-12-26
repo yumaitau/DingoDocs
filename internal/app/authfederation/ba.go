@@ -175,7 +175,7 @@ func (o *originPolicy) validateOrigin(r *http.Request, force bool) *baError {
 	if o.skipAll {
 		return nil
 	}
-	if !force && r.Header.Get("Cookie") == "" {
+	if !force && session.CookieHeader(r) == "" {
 		return nil
 	}
 	origin := r.Header.Get("Origin")
@@ -242,7 +242,7 @@ func (c cookieJar) setSigned(w http.ResponseWriter, name, value string, o sessio
 }
 
 func (c cookieJar) getSigned(r *http.Request, name string) (string, bool) {
-	raw := session.ParseCookieHeader(r.Header.Get("Cookie"))[name]
+	raw := session.ParseCookieHeader(session.CookieHeader(r))[name]
 	if raw == "" {
 		return "", false
 	}
@@ -254,7 +254,7 @@ func (c cookieJar) setSessionCookie(w http.ResponseWriter, r *http.Request, toke
 	_, dontRemember := c.getSigned(r, c.names.DontRemember)
 	if dontRemember {
 		session.SetSessionCookie(w, c.names, c.production, c.secret, token, nil)
-		c.setSigned(w, c.names.DontRemember, "true", session.CookieOptions{Path: "/", HTTPOnly: true, Secure: c.names.Secure, SameSite: "lax"})
+		c.setSigned(w, c.names.DontRemember, "true", session.CookieOptions{Path: "/", HTTPOnly: true, Secure: c.names.Secure || c.production, SameSite: "lax"})
 		return
 	}
 	maxAge := int(session.ExpiresIn / time.Second)

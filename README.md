@@ -67,7 +67,7 @@ Report templates ship with a full pentest structure: cover, document control, co
 
 ## Quick start
 
-Requirements: Go 1.27 (see `go.mod`), Node.js (`^22.23.4`, `^24.22.1`, or `>=26.15.1`; see `.nvmrc`) and pnpm 10 for the web UI and test tooling, and Docker.
+Requirements: Go 1.26+ (see `go.mod`; the Docker image builds with Go 1.27), Node.js (`^22.23.4`, `^24.22.1`, or `>=26.15.1`; see `.nvmrc`) and pnpm 10 for the web UI and test tooling, and Docker.
 
 ```bash
 cp .env.example .env
