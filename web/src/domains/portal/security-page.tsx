@@ -81,30 +81,38 @@ export default function PortalSecurityPage() {
           </p>
         ) : null}
         <ul className="divide-y">
-          {(query.data?.devices ?? []).map((device) => (
-            <li key={device.id} className="flex items-center gap-4 p-5">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">
-                  {device.userAgent || "Unknown browser"}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  {device.ipAddress || "Unknown network"} · expires{" "}
-                  {formatDateTime(device.expiresAt, timeZone)}
-                </p>
-              </div>
-              <form onSubmit={revoke}>
-                <input type="hidden" name="sessionId" value={device.id} />
-                <ConfirmButton
-                  disabled={revokingId !== null}
-                  title="Sign out this device?"
-                  description="This session ends immediately. If it is the device you are using now, you will be signed out."
-                  confirmLabel="Sign out device"
-                >
-                  Revoke
-                </ConfirmButton>
-              </form>
+          {query.isPending ? (
+            <li className="p-5 text-sm text-slate-500">
+              Loading signed-in devices…
             </li>
-          ))}
+          ) : (query.data?.devices ?? []).length === 0 ? (
+            <li className="p-5 text-sm text-slate-500">No active sessions.</li>
+          ) : (
+            (query.data?.devices ?? []).map((device) => (
+              <li key={device.id} className="flex items-center gap-4 p-5">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">
+                    {device.userAgent || "Unknown browser"}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {device.ipAddress || "Unknown network"} · expires{" "}
+                    {formatDateTime(device.expiresAt, timeZone)}
+                  </p>
+                </div>
+                <form onSubmit={revoke}>
+                  <input type="hidden" name="sessionId" value={device.id} />
+                  <ConfirmButton
+                    disabled={revokingId !== null}
+                    title="Sign out this device?"
+                    description="This session ends immediately. If it is the device you are using now, you will be signed out."
+                    confirmLabel="Sign out device"
+                  >
+                    Revoke
+                  </ConfirmButton>
+                </form>
+              </li>
+            ))
+          )}
         </ul>
       </section>
     </div>

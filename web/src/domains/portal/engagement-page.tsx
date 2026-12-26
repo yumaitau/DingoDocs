@@ -463,7 +463,7 @@ function FindingCard({
                 >
                   <option value="in_progress">In progress</option>
                   <option value="remediated">
-                    Remediated — ready for retest
+                    Remediated (ready for retest)
                   </option>
                   <option value="partially_remediated">
                     Partially remediated

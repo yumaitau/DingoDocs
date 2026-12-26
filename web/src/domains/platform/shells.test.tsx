@@ -228,6 +228,114 @@ describe("AppShell (app-shell.tsx parity)", () => {
     );
     expect(router.state.location.pathname).toBe("/dashboard");
   });
+
+  it("surfaces command palette search failures and caps query length at 200 characters", async () => {
+    const searchUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/search")) {
+          searchUrls.push(url);
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "internal_error",
+                message: "Search index unavailable",
+              },
+            }),
+            { status: 503, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ notifications: [], unreadCount: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    renderShell("/dashboard");
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+    const input = (await screen.findByPlaceholderText(
+      "Search pages, clients, engagements, or actions",
+    )) as HTMLInputElement;
+    expect(input).toHaveAttribute("maxLength", "200");
+    const longQuery = "a".repeat(250);
+    fireEvent.change(input, { target: { value: longQuery } });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Search index unavailable",
+    );
+    expect(screen.queryByText("No matching commands")).toBeNull();
+    expect(searchUrls).toHaveLength(1);
+    const parsed = new URL(searchUrls[0], "http://localhost");
+    expect(parsed.searchParams.get("q")).toHaveLength(200);
+  });
+
+  it("does not refetch notifications when closing the popover and surfaces mark-read failures", async () => {
+    const calls: FetchCall[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        if (init?.method === "POST") {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "service_unavailable",
+                message: "Notifications could not be updated",
+              },
+            }),
+            { status: 503, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            notifications: [
+              {
+                id: "n1",
+                title: "Unread alert",
+                eventType: "x",
+                actionUrl: "/clients",
+                readAt: null,
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            unreadCount: 1,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    renderShell("/dashboard");
+    const bells = await screen.findAllByRole("button", {
+      name: "Notifications, 1 unread",
+    });
+    const getCountBeforeOpen = calls.filter(
+      (c) => !c.init?.method || c.init.method === "GET",
+    ).length;
+    fireEvent.click(bells[0]);
+    await screen.findByRole("button", { name: "Unread alert" });
+    const getCountAfterOpen = calls.filter(
+      (c) => !c.init?.method || c.init.method === "GET",
+    ).length;
+    expect(getCountAfterOpen).toBe(getCountBeforeOpen + 1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Notifications could not be updated",
+    );
+
+    fireEvent.click(bells[0]);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Mark all read" }),
+      ).toBeNull(),
+    );
+    const getCountAfterClose = calls.filter(
+      (c) => !c.init?.method || c.init.method === "GET",
+    ).length;
+    expect(getCountAfterClose).toBe(getCountAfterOpen);
+  });
 });
 
 describe("ClientPortalShell", () => {

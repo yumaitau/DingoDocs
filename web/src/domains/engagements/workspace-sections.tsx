@@ -620,7 +620,7 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
               name="scopeItemIds"
               options={workspace.currentScopeItems.map((item) => ({
                 value: item.id,
-                label: `${item.name} — ${item.value}`,
+                label: `${item.name} (${item.value})`,
               }))}
             />
           ) : null}

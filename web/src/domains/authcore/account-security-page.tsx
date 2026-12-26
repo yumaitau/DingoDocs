@@ -103,13 +103,23 @@ export default function AccountSecurityPage() {
             </p>
           </div>
           <ul className="divide-y">
-            {(data?.devices ?? []).map((device) => (
-              <DeviceRow
-                key={device.id}
-                device={device}
-                timeZone={data?.timeZone ?? "Australia/Sydney"}
-              />
-            ))}
+            {query.isPending ? (
+              <li className="p-5 text-sm text-slate-500">
+                Loading signed-in devices…
+              </li>
+            ) : (data?.devices ?? []).length === 0 ? (
+              <li className="p-5 text-sm text-slate-500">
+                No active sessions.
+              </li>
+            ) : (
+              (data?.devices ?? []).map((device) => (
+                <DeviceRow
+                  key={device.id}
+                  device={device}
+                  timeZone={data?.timeZone ?? "Australia/Sydney"}
+                />
+              ))
+            )}
           </ul>
         </section>
       </div>

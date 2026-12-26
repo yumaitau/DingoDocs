@@ -35,7 +35,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { safeInternalPath } from "@/lib/internal-path";
 import { signOut as authSignOut } from "@/domains/authcore/auth-client";
 import { sessionQueryKey } from "@/lib/session";
@@ -110,6 +110,8 @@ function useSignOut() {
       client.setQueryData(sessionQueryKey, null);
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== "app" });
       void client.invalidateQueries({ queryKey: sessionQueryKey });
+      inFlight.current = false;
+      setSigningOut(false);
     }
   }
   return { signingOut, signOut };
@@ -366,9 +368,13 @@ type InboxPayload = { notifications?: InboxItem[]; unreadCount?: number };
 function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   const navigate = useNavigate();
   const rootRef = useRef<HTMLDivElement>(null);
+  const hasLoadedRef = useRef(false);
+  const markInFlightRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<InboxItem[]>([]);
   const [unread, setUnread] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [marking, setMarking] = useState(false);
 
   function applyPayload(body: InboxPayload) {
     setItems(body.notifications ?? []);
@@ -376,12 +382,25 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   }
 
   useEffect(() => {
+    if (hasLoadedRef.current && !open) return;
+    hasLoadedRef.current = true;
     let cancelled = false;
     api<InboxPayload>("/api/notifications")
       .then((body) => {
-        if (!cancelled && body) applyPayload(body);
+        if (!cancelled && body) {
+          applyPayload(body);
+          setError(null);
+        }
       })
-      .catch(() => undefined);
+      .catch((caught) => {
+        if (!cancelled && open) {
+          setError(
+            caught instanceof ApiError
+              ? caught.message
+              : "Could not load notifications.",
+          );
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -404,6 +423,11 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   }, [open]);
 
   async function mark(body: { id?: string; all?: true }) {
+    if (body.all && markInFlightRef.current) return;
+    if (body.all) {
+      markInFlightRef.current = true;
+      setMarking(true);
+    }
     try {
       applyPayload(
         await api<InboxPayload>("/api/notifications", {
@@ -411,8 +435,18 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
           body,
         }),
       );
-    } catch {
-      /* the TS bell ignored failed marks */
+      setError(null);
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : "Could not update notifications.",
+      );
+    } finally {
+      if (body.all) {
+        markInFlightRef.current = false;
+        setMarking(false);
+      }
     }
   }
 
@@ -445,12 +479,21 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
             <span className="text-sm font-semibold">Notifications</span>
             <button
               type="button"
-              className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
+              disabled={marking}
+              className="text-xs font-medium text-[var(--harbour-700)] hover:underline disabled:opacity-50"
               onClick={() => void mark({ all: true })}
             >
               Mark all read
             </button>
           </div>
+          {error ? (
+            <p
+              role="alert"
+              className="border-b bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              {error}
+            </p>
+          ) : null}
           <ul className="scrollbar-subtle max-h-80 overflow-y-auto">
             {items.length === 0 ? (
               <li className="px-3 py-6 text-center text-sm text-slate-500">
@@ -540,6 +583,7 @@ function CommandPalette({
   );
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -567,6 +611,7 @@ function CommandPalette({
       searchTimerRef.current = null;
       setResults([]);
       setSearching(false);
+      setSearchError(null);
     }
     onOpenChange(nextOpen);
   }
@@ -576,7 +621,9 @@ function CommandPalette({
     searchAbortRef.current = null;
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     searchTimerRef.current = null;
-    if (query.trim().length < 2) {
+    setSearchError(null);
+    const bounded = query.slice(0, 200);
+    if (bounded.trim().length < 2) {
       setSearching(false);
       return setResults([]);
     }
@@ -584,20 +631,40 @@ function CommandPalette({
     searchTimerRef.current = setTimeout(() => {
       const controller = new AbortController();
       searchAbortRef.current = controller;
-      fetch(`/api/search?q=${encodeURIComponent(query)}`, {
+      fetch(`/api/search?q=${encodeURIComponent(bounded)}`, {
         signal: controller.signal,
         credentials: "same-origin",
       })
-        .then((response) => (response.ok ? response.json() : { results: [] }))
-        .then((value: { results?: SearchHit[] }) => {
+        .then(async (response) => {
+          if (response.ok) {
+            return (await response.json()) as { results?: SearchHit[] };
+          }
+          let message = "Search is temporarily unavailable. Try again.";
+          try {
+            const payload = (await response.json()) as {
+              error?: { message?: string };
+            };
+            if (payload.error?.message) message = payload.error.message;
+          } catch {
+            // Fall back to generic search error message.
+          }
+          throw new Error(message);
+        })
+        .then((value) => {
           if (!controller.signal.aborted) {
             setResults(value.results ?? []);
+            setSearchError(null);
             setSearching(false);
           }
         })
-        .catch(() => {
+        .catch((caught: unknown) => {
           if (!controller.signal.aborted) {
             setResults([]);
+            setSearchError(
+              caught instanceof Error && caught.message
+                ? caught.message
+                : "Search is temporarily unavailable. Try again.",
+            );
             setSearching(false);
           }
         });
@@ -618,6 +685,7 @@ function CommandPalette({
               <Search aria-hidden="true" className="size-4 text-slate-400" />
               <Command.Input
                 autoFocus
+                maxLength={200}
                 placeholder="Search pages, clients, engagements, or actions"
                 onValueChange={search}
                 className="h-13 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
@@ -627,11 +695,19 @@ function CommandPalette({
               </kbd>
             </div>
             <Command.List className="scrollbar-subtle max-h-[min(420px,60vh)] overflow-y-auto p-2">
+              {searchError ? (
+                <p
+                  role="alert"
+                  className="mx-2 my-1 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                >
+                  {searchError}
+                </p>
+              ) : null}
               {searching ? (
                 <div className="px-3 py-4 text-center text-xs text-slate-500">
                   Searching…
                 </div>
-              ) : results.length ? null : (
+              ) : results.length || searchError ? null : (
                 <Command.Empty className="px-3 py-10 text-center text-sm text-slate-500">
                   No matching commands
                 </Command.Empty>

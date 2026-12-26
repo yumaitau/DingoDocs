@@ -299,6 +299,7 @@ export function EvidenceUploadZone({
 }) {
   const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
+  const inFlight = useRef(false);
   const [files, setFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
   const [results, setResults] = useState<UploadResult[]>([]);
@@ -311,45 +312,50 @@ export function EvidenceUploadZone({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || !files.length) return;
+    if (inFlight.current || pending || !files.length) return;
+    inFlight.current = true;
     const formData = new FormData(event.currentTarget);
     // One request per file keeps each request within the server's upload cap.
     startTransition(async () => {
-      const collected: UploadResult[] = [];
-      const failedFiles: File[] = [];
-      for (const file of files) {
-        const body = new FormData();
-        for (const [key, value] of formData) body.append(key, value);
-        body.append("files", file);
-        let payload: UploadResponse;
-        try {
-          const response = await fetch(
-            `/api/v1/engagements/${encodeURIComponent(engagementId)}/evidence`,
-            { method: "POST", body, credentials: "same-origin" },
-          );
-          payload = await readUploadResponse(response);
-        } catch {
-          payload = {
-            error:
-              "Network error. Check your connection and try the upload again.",
-          };
+      try {
+        const collected: UploadResult[] = [];
+        const failedFiles: File[] = [];
+        for (const file of files) {
+          const body = new FormData();
+          for (const [key, value] of formData) body.append(key, value);
+          body.append("files", file);
+          let payload: UploadResponse;
+          try {
+            const response = await fetch(
+              `/api/v1/engagements/${encodeURIComponent(engagementId)}/evidence`,
+              { method: "POST", body, credentials: "same-origin" },
+            );
+            payload = await readUploadResponse(response);
+          } catch {
+            payload = {
+              error:
+                "Network error. Check your connection and try the upload again.",
+            };
+          }
+          const batch = payload.results ?? [
+            {
+              ok: false,
+              filename: file.name,
+              error: errorMessage(payload.error) ?? "Upload failed",
+            },
+          ];
+          collected.push(...batch);
+          if (!batch.every((result) => result.ok)) failedFiles.push(file);
         }
-        const batch = payload.results ?? [
-          {
-            ok: false,
-            filename: file.name,
-            error: errorMessage(payload.error) ?? "Upload failed",
-          },
-        ];
-        collected.push(...batch);
-        if (!batch.every((result) => result.ok)) failedFiles.push(file);
-      }
-      setResults(collected);
-      if (collected.some((result) => result.ok)) {
-        setFiles(failedFiles);
-        if (!failedFiles.length && inputRef.current)
-          inputRef.current.value = "";
-        await refreshEngagementQueries(queryClient);
+        setResults(collected);
+        if (collected.some((result) => result.ok)) {
+          setFiles(failedFiles);
+          if (!failedFiles.length && inputRef.current)
+            inputRef.current.value = "";
+          await refreshEngagementQueries(queryClient);
+        }
+      } finally {
+        inFlight.current = false;
       }
     });
   }

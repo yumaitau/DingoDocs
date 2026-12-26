@@ -1,6 +1,6 @@
 // Port of src/features/findings/finding-assist-panel.tsx.
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { action, ApiError, formObject } from "@/lib/api";
 import { errorText, field, refreshEngagementQueries } from "./ui";
@@ -43,11 +43,15 @@ export function FindingAssistPanel({
   const [intelPending, setIntelPending] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
   const [acceptPending, setAcceptPending] = useState(false);
+  const requestInFlight = useRef(false);
+  const acceptInFlight = useRef(false);
+  const intelInFlight = useRef(false);
   const base = `/api/app/findings/findings/${encodeURIComponent(findingId)}`;
 
   async function request(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (requestInFlight.current || pending) return;
+    requestInFlight.current = true;
     setPending(true);
     try {
       const result = await action<FindingAssistState>(
@@ -58,13 +62,15 @@ export function FindingAssistPanel({
     } catch (error) {
       setState({ error: errorText(error) });
     } finally {
+      requestInFlight.current = false;
       setPending(false);
     }
   }
 
   async function accept(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (acceptPending) return;
+    if (acceptInFlight.current || acceptPending) return;
+    acceptInFlight.current = true;
     setAcceptPending(true);
     setAcceptError(null);
     try {
@@ -73,12 +79,14 @@ export function FindingAssistPanel({
     } catch (error) {
       setAcceptError(errorText(error));
     } finally {
+      acceptInFlight.current = false;
       setAcceptPending(false);
     }
   }
 
   async function enrich() {
-    if (intelPending) return;
+    if (intelInFlight.current || intelPending) return;
+    intelInFlight.current = true;
     setIntelPending(true);
     setIntelError(null);
     try {
@@ -94,6 +102,7 @@ export function FindingAssistPanel({
           : "Enrichment failed. Try again in a moment.",
       );
     } finally {
+      intelInFlight.current = false;
       setIntelPending(false);
     }
   }

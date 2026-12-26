@@ -250,4 +250,87 @@ describe("findings workspace sections", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(input.value).toBe("Updated title");
   });
+
+  it("blocks same-tick double submits in EvidenceUploadZone", async () => {
+    let release!: () => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = () =>
+            resolve(
+              new Response(
+                JSON.stringify({
+                  results: [{ ok: true, filename: "one.txt" }],
+                }),
+                {
+                  status: 201,
+                  headers: { "content-type": "application/json" },
+                },
+              ),
+            );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <EvidenceUploadZone engagementId={props.engagementId} assets={[]} />
+      </QueryClientProvider>,
+    );
+    const input = container.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["data"], "one.txt", { type: "text/plain" })],
+      },
+    });
+    const form = input.closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    release();
+    expect(await screen.findByText("one.txt uploaded")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks same-tick double clicks on intel enrichment", async () => {
+    let release!: () => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = () =>
+            resolve(
+              new Response(JSON.stringify({ ok: true, data: {} }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              }),
+            );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    mount(
+      <FindingAssistPanel
+        engagementId={props.engagementId}
+        findingId="22222222-2222-4222-8222-222222222222"
+        images={[]}
+      />,
+    );
+    const button = screen.getByRole("button", {
+      name: "Enrich EPSS / KEV / Exploit-DB",
+    });
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    release();
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

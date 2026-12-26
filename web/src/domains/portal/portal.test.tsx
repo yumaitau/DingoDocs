@@ -392,6 +392,15 @@ describe("portal security page", () => {
     ).toBeVisible();
   });
 
+  it("shows an empty state when there are no active sessions", async () => {
+    mockFetch(() => ({
+      devices: [],
+      currentSessionId: "",
+    }));
+    renderAt("/portal/security", "/portal/security", <PortalSecurityPage />);
+    expect(await screen.findByText("No active sessions.")).toBeVisible();
+  });
+
   it("encodes engagement IDs in portal engagement links", async () => {
     const list: PortalListData = {
       query: "",
