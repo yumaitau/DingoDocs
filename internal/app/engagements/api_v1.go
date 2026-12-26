@@ -99,6 +99,20 @@ func orderSQL(order string) string {
 	return "desc"
 }
 
+func safeOffset(page, pageSize int) int64 {
+	if page <= 1 || pageSize <= 0 {
+		return 0
+	}
+	if int64(page-1) > math.MaxInt64/int64(pageSize) {
+		return math.MaxInt64
+	}
+	return int64(page-1) * int64(pageSize)
+}
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func escapeLike(s string) string { return likeEscaper.Replace(s) }
+
 func (h *handlers) v1Error(w http.ResponseWriter, r *http.Request, err error) {
 	httpx.NoStore(w)
 	httpx.WriteError(w, r, err)
@@ -131,7 +145,7 @@ func (h *handlers) listClientsV1(w http.ResponseWriter, r *http.Request) {
 	var args db.Args
 	conds := []string{"c.organisation_id = " + args.Add(actor.OrganisationID), "c.deleted_at is null"}
 	if q != nil && *q != "" {
-		conds = append(conds, "c.name ilike "+args.Add("%"+*q+"%"))
+		conds = append(conds, "c.name ilike "+args.Add("%"+escapeLike(*q)+"%")+` escape '\'`)
 	}
 	conds = append(conds, authz.ClientVisibility(actor, "c.id", &args))
 	where := db.And(conds...)
@@ -143,7 +157,7 @@ func (h *handlers) listClientsV1(w http.ResponseWriter, r *http.Request) {
 	var total int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		qr := h.d.DB.Q(ctx)
-		offset := int64(page-1) * int64(pageSize)
+		offset := safeOffset(page, pageSize)
 		rows, err := qr.Query(ctx, `select `+clientColumns+` from clients c where `+where+
 			` order by `+column+` `+orderSQL(order)+`, c.id `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
 		if data, err = collect(rows, err, scanClient); err != nil {
@@ -192,7 +206,7 @@ func (h *handlers) listEngagementsV1(w http.ResponseWriter, r *http.Request) {
 	var total int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		qr := h.d.DB.Q(ctx)
-		offset := int64(page-1) * int64(pageSize)
+		offset := safeOffset(page, pageSize)
 		rows, err := qr.Query(ctx, `select `+engagementColumns+` from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where+
@@ -799,7 +813,7 @@ func (h *handlers) listTasksV1(w http.ResponseWriter, r *http.Request) {
 	var total int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		qr := h.d.DB.Q(ctx)
-		offset := int64(page-1) * int64(pageSize)
+		offset := safeOffset(page, pageSize)
 		rows, err := qr.Query(ctx, `select `+prefixColumns("t", taskColumns)+` from tasks t
 left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
 left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id

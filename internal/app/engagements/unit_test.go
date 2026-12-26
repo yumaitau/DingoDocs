@@ -199,6 +199,21 @@ func TestParseAttackMappings(t *testing.T) {
 	}
 }
 
+func TestSafeOffsetAndEscapeLike(t *testing.T) {
+	if got := safeOffset(1, 25); got != 0 {
+		t.Fatalf("page 1 offset = %d", got)
+	}
+	if got := safeOffset(3, 25); got != 50 {
+		t.Fatalf("page 3 offset = %d", got)
+	}
+	if got := safeOffset(math.MaxInt, 100); got != math.MaxInt64 {
+		t.Fatalf("overflow offset = %d, want MaxInt64", got)
+	}
+	if got := escapeLike(`100%_test\path`); got != `100\%\_test\\path` {
+		t.Fatalf("escapeLike = %q", got)
+	}
+}
+
 func itoa(i int) string { b, _ := json.Marshal(i); return string(b) }
 
 func TestParseDateTimeInTimeZone(t *testing.T) {

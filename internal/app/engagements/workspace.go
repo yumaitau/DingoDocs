@@ -615,10 +615,12 @@ func (s *Service) AssignEngagementMember(ctx context.Context, a Actor, engagemen
 		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
 			return err
 		}
-		// organisation_members has no RLS.
+		// organisation_members/users have no RLS.
 		var memberRole string
-		err := s.d.DB.Q(ctx).QueryRow(ctx, `select role::text from organisation_members
-where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, a.OrganisationID, userID).Scan(&memberRole)
+		err := s.d.DB.Q(ctx).QueryRow(ctx, `select m.role::text from organisation_members m
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
+  and u.disabled_at is null and u.banned = false limit 1`, a.OrganisationID, userID).Scan(&memberRole)
 		if db.IsNoRows(err) {
 			return errScope("User is not an active member")
 		}
@@ -807,8 +809,12 @@ func (s *Service) CreateWorkspaceTask(ctx context.Context, a Actor, in TaskInput
 		var assignee *string
 		if in.AssigneeID != "" {
 			var id string
-			err := q.QueryRow(ctx, `select id from engagement_members where organisation_id = $1 and engagement_id = $2
-and user_id = $3 and deleted_at is null limit 1`, a.OrganisationID, in.EngagementID, in.AssigneeID).Scan(&id)
+			err := q.QueryRow(ctx, `select em.id from engagement_members em
+join organisation_members m on m.organisation_id = em.organisation_id and m.user_id = em.user_id
+join users u on u.id = em.user_id
+where em.organisation_id = $1 and em.engagement_id = $2 and em.user_id = $3
+  and em.deleted_at is null and m.deleted_at is null
+  and u.disabled_at is null and u.banned = false limit 1`, a.OrganisationID, in.EngagementID, in.AssigneeID).Scan(&id)
 			if db.IsNoRows(err) {
 				return errScope("Assignee is not on the engagement")
 			}

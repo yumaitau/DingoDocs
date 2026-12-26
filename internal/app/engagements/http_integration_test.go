@@ -566,6 +566,46 @@ func TestEngagementsAndAuthzEnforceActiveClient(t *testing.T) {
 	if r := e.do("POST", "/api/app/engagements/engagements/"+orphanEng+"/transition-engagement", map[string]any{"toStatus": "reporting"}, ownerCookies, ""); r.Status != 422 && r.Status != 404 {
 		t.Fatalf("transition-engagement => %d %s, want 422 or 404", r.Status, string(r.Raw))
 	}
+
+	// Unauthorised non-members receive 403 permission_denied (not 409 archived state) when attempting to update a task on an archived engagement.
+	archEng := e.engagement(org, activeClient, "archived", "")
+	archTaskID := httpx.NewUUID()
+	e.exec(`insert into tasks (id, organisation_id, engagement_id, title, status, priority) values ($1, $2, $3, 'Archived Task', 'todo', 'normal')`, archTaskID, org, archEng)
+	consultantCookies := e.sessionCookie(consultant, org)
+	if r := e.do("POST", "/api/app/engagements/update-task-status", map[string]any{"taskId": archTaskID, "status": "done"}, consultantCookies, ""); r.Status != 403 || r.errCode() != "permission_denied" {
+		t.Fatalf("non-member on archived task => %d %s, want 403 permission_denied", r.Status, string(r.Raw))
+	}
+
+	// Disabled and banned org members cannot be assigned to engagements or tasks and are omitted from availableMembers.
+	disabledUser := e.user("Disabled Member")
+	e.member(org, disabledUser, "consultant")
+	e.exec(`update users set disabled_at = now() where id = $1`, disabledUser)
+	if r := e.do("POST", "/api/app/engagements/engagements/"+activeEng+"/assign-engagement-member", map[string]any{"userId": disabledUser, "role": "consultant"}, ownerCookies, ""); r.Status != 404 || r.errMessage() != "User is not an active member" {
+		t.Fatalf("assign disabled member => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	e.engagementMember(org, activeEng, disabledUser, "consultant")
+	if r := e.do("POST", "/api/app/engagements/engagements/"+activeEng+"/create-workspace-task", map[string]any{"title": "Disabled Assignee Task", "priority": "normal", "assigneeId": disabledUser}, ownerCookies, ""); r.Status != 404 || r.errMessage() != "Assignee is not on the engagement" {
+		t.Fatalf("assign task to disabled member => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	wsResp := e.do("GET", "/api/app/engagements/engagements/"+activeEng+"/workspace", nil, ownerCookies, "")
+	if wsResp.Status != 200 {
+		t.Fatalf("workspace => %d %s", wsResp.Status, string(wsResp.Raw))
+	}
+	for _, raw := range wsResp.Body["availableMembers"].([]any) {
+		if raw.(map[string]any)["userId"] == disabledUser {
+			t.Fatalf("disabled user leaked into availableMembers: %v", raw)
+		}
+	}
+
+	// /api/v1/clients?q= escapes LIKE wildcards literally.
+	percentClient := e.client(org, "100%_Literal Corp")
+	_ = percentClient
+	if r := e.do("GET", "/api/v1/clients?q=100%25_", nil, ownerCookies, ""); r.Status != 200 || len(r.Body["data"].([]any)) != 1 {
+		t.Fatalf("escaped LIKE query => %d %s, want 1 match", r.Status, string(r.Raw))
+	}
+	if r := e.do("GET", "/api/v1/clients?q=%25", nil, ownerCookies, ""); r.Status != 200 || len(r.Body["data"].([]any)) != 1 {
+		t.Fatalf("literal %% query matched non-%% clients => %d %s, want 1 match", r.Status, string(r.Raw))
+	}
 }
 
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }

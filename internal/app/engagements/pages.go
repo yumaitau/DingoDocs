@@ -500,7 +500,9 @@ order by u.name asc, m.id asc`, org, engagementID)
 		return nil, err
 	}
 	rows, err = q.Query(ctx, `select m.user_id, m.role::text, u.name, u.email from organisation_members m
-join users u on u.id = m.user_id where m.organisation_id = $1 and m.deleted_at is null order by u.name asc, m.user_id asc`, org)
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.deleted_at is null and u.disabled_at is null and u.banned = false
+order by u.name asc, m.user_id asc`, org)
 	if ws.AvailableMembers, err = collect(rows, err, func(row pgx.Row) (availableMember, error) {
 		var m availableMember
 		return m, row.Scan(&m.UserID, &m.Role, &m.Name, &m.Email)

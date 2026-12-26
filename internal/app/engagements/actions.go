@@ -979,12 +979,16 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 			if err != nil {
 				return err
 			}
+			if assigneeID == nil || *assigneeID != actor.UserID {
+				if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, *engagementID); err != nil {
+					return err
+				}
+			}
 			if !IsEngagementWritable(engStatus, archivedAt) {
 				return apperr.EngagementReadOnly()
 			}
-		}
-		if assigneeID == nil || *assigneeID != actor.UserID {
-			if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, deref(engagementID)); err != nil {
+		} else if assigneeID == nil || *assigneeID != actor.UserID {
+			if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, ""); err != nil {
 				return err
 			}
 		}
