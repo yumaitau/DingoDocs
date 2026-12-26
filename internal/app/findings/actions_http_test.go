@@ -924,4 +924,39 @@ func TestFindingsAndEvidenceEnforceActiveClient(t *testing.T) {
 	if _, err := assist.RequestFindingAssist(ctx, authz.Actor{OrganisationID: org, UserID: ownerID}, orphanFinding.ID, "remediation", "", AIConfirmation); err == nil || !strings.Contains(err.Error(), "Finding is unavailable") {
 		t.Fatalf("RequestFindingAssist err = %v, want Finding is unavailable", err)
 	}
+
+	// AI assist applies client redactionTerms to prompts and rejects archived engagements.
+	redClient := f.client(org)
+	f.exec(`update clients set report_preferences = '{"redactionTerms":"SECRET-HOST-01, secret-host"}' where id = $1`, redClient)
+	redEng := f.engagement(org, redClient)
+	redFinding := must(tenant(f, org, func(ctx context.Context) (Finding, error) {
+		return f.svc.CreateDraft(ctx, Actor{OrganisationID: org, UserID: ownerID}, DraftInput{
+			EngagementID: redEng, Identifier: "AI-RED-1",
+			NarrativeInput: NarrativeInput{
+				Title:           "Exposure on SECRET-HOST-01",
+				Severity:        "high",
+				TechnicalDetail: strp("Observed secret-host credentials on SECRET-HOST-01"),
+			},
+		})
+	}))
+	var capturedBody string
+	assist.HTTPClient = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		b, _ := io.ReadAll(req.Body)
+		capturedBody = string(b)
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"message":{"content":"Redacted draft"}}`)),
+		}, nil
+	})}
+	if _, err := assist.RequestFindingAssist(ctx, authz.Actor{OrganisationID: org, UserID: ownerID}, redFinding.ID, "remediation", "", AIConfirmation); err != nil {
+		t.Fatalf("RequestFindingAssist on active redacted engagement failed: %v", err)
+	}
+	if strings.Contains(strings.ToLower(capturedBody), "secret-host") || !strings.Contains(capturedBody, "[REDACTED]") {
+		t.Fatalf("AI prompt leaked client redaction terms: %s", capturedBody)
+	}
+	f.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, redEng)
+	if _, err := assist.RequestFindingAssist(ctx, authz.Actor{OrganisationID: org, UserID: ownerID}, redFinding.ID, "remediation", "", AIConfirmation); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("RequestFindingAssist on archived engagement = %v, want read-only error", err)
+	}
 }

@@ -274,6 +274,42 @@ func TestFindingAssistPromptAuditAndVisionCaption(t *testing.T) {
 		t.Fatal("expected unassigned consultant to be denied finding assist")
 	}
 
+	// Unsupported actions and non-UUID identifiers return domain errors without hitting SQLSTATE 22P02.
+	if _, err := x.svc.RequestFindingAssist(ctx, author, x.finding, "bogus", "", AIConfirmation); errText(err) != "Unsupported AI assist action" {
+		t.Fatalf("unsupported action: %v", err)
+	}
+	if _, err := x.svc.RequestFindingAssist(ctx, author, "not-a-uuid", "remediation", "", AIConfirmation); errText(err) != "Finding is unavailable" {
+		t.Fatalf("invalid finding uuid: %v", err)
+	}
+	if _, err := x.svc.RequestFindingAssist(ctx, author, x.finding, "vision_caption", "not-a-uuid", AIConfirmation); errText(err) != "Selected evidence image is unavailable" {
+		t.Fatalf("invalid evidence uuid: %v", err)
+	}
+
+	// Client redactionTerms are scrubbed from prompts sent to external AI providers.
+	var redactedPrompt string
+	x.provider.reply = func(req captured) (int, string) {
+		var body map[string]any
+		_ = json.Unmarshal(req.Body, &body)
+		if input, ok := body["input"].(string); ok {
+			redactedPrompt = input
+		}
+		return 200, `{"output_text":"Redacted output"}`
+	}
+	x.exec(`update clients set report_preferences = '{"language":"fr-FR","redactionTerms":"Invoices, invoice"}' where id = (select client_id from engagements where id = $1)`, x.engagement)
+	if _, err := x.svc.RequestFindingAssist(ctx, author, x.finding, "translate", "", AIConfirmation); err != nil {
+		t.Fatalf("redacted translate failed: %v", err)
+	}
+	if strings.Contains(strings.ToLower(redactedPrompt), "invoice") || !strings.Contains(redactedPrompt, "[REDACTED]") {
+		t.Fatalf("prompt leaked client redaction terms: %q", redactedPrompt)
+	}
+
+	// Archived engagements reject AI finding assist requests.
+	x.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, x.engagement)
+	if _, err := x.svc.RequestFindingAssist(ctx, author, x.finding, "remediation", "", AIConfirmation); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("archived engagement assist = %v, want read-only error", err)
+	}
+	x.exec(`update engagements set status = 'testing', archived_at = null where id = $1`, x.engagement)
+
 	// Soft-deleted finding must not appear in caption image listings.
 	x.exec(`update findings set deleted_at = now() where id = $1`, x.finding)
 	if got, err := x.svc.ListCaptionImages(ctx, x.actor(), true, x.engagement); err != nil || len(got) != 0 {

@@ -12,13 +12,16 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
 	"dingodocs/internal/outbound"
 )
 
@@ -436,7 +439,8 @@ type FindingAssistResult struct {
 type assistFinding struct {
 	ID, Title, Severity, Status                                       string
 	ExecutiveSummary, TechnicalDetail, ReproductionSteps, Remediation *string
-	EngagementID, EngagementName, ClientName                          string
+	EngagementID, EngagementName, EngagementStatus, ClientName        string
+	EngagementArchivedAt                                              *time.Time
 	ClientPreferences                                                 json.RawMessage
 }
 
@@ -450,6 +454,15 @@ func deref(s *string) string {
 // RequestFindingAssist mirrors requestFindingAssist. Exposed to the
 // findings domain through the extended Jobs port (port.go).
 func (s *Service) RequestFindingAssist(ctx context.Context, a authz.Actor, findingID, action, evidenceID, confirmation string) (FindingAssistResult, error) {
+	if !slices.Contains(FindingAssistActions, action) {
+		return FindingAssistResult{}, apperr.Domain("Unsupported AI assist action")
+	}
+	if !db.IsUUID(findingID) {
+		return FindingAssistResult{}, apperr.Domain("Finding is unavailable")
+	}
+	if action == "vision_caption" && evidenceID != "" && !db.IsUUID(evidenceID) {
+		return FindingAssistResult{}, apperr.Domain("Selected evidence image is unavailable")
+	}
 	cfg, apiKey, err := s.aiPreflight(ctx, a.OrganisationID, confirmation)
 	if err != nil {
 		return FindingAssistResult{}, err
@@ -460,18 +473,21 @@ func (s *Service) RequestFindingAssist(ctx context.Context, a authz.Actor, findi
 	err = s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
 		err := q.QueryRow(ctx, `select f.id::text, f.title, f.severity, f.status, f.executive_summary, f.technical_detail,
-  f.reproduction_steps, f.remediation, f.engagement_id::text, e.name, c.name, coalesce(c.report_preferences, 'null'::jsonb)
+  f.reproduction_steps, f.remediation, f.engagement_id::text, e.name, e.status::text, e.archived_at, c.name, coalesce(c.report_preferences, 'null'::jsonb)
 from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(
 			&f.ID, &f.Title, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.ReproductionSteps,
-			&f.Remediation, &f.EngagementID, &f.EngagementName, &f.ClientName, &f.ClientPreferences)
+			&f.Remediation, &f.EngagementID, &f.EngagementName, &f.EngagementStatus, &f.EngagementArchivedAt, &f.ClientName, &f.ClientPreferences)
 		if isNoRows(err) {
 			return apperr.Domain("Finding is unavailable")
 		}
 		if err != nil {
 			return err
+		}
+		if f.EngagementArchivedAt != nil || f.EngagementStatus == "archived" || f.EngagementStatus == "cancelled" {
+			return apperr.EngagementReadOnly()
 		}
 		roles, err = s.D.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingCreate, f.EngagementID)
 		if err != nil {
@@ -524,7 +540,7 @@ order by identifier asc, id asc`, a.OrganisationID, f.EngagementID)
 		}
 		system = append(system, "write in the client's language if known, else English. Client: "+f.ClientName+". Language hint: "+hint)
 	}
-	prompt := strings.Join(system, "\n") + "\n\n" + buildAssistPrompt(action, f, published)
+	prompt := redactPromptText(strings.Join(system, "\n")+"\n\n"+buildAssistPrompt(action, f, published), prefs)
 	base := ""
 	if cfg.BaseURL != nil {
 		base = *cfg.BaseURL
@@ -708,4 +724,37 @@ type argList struct{ values []any }
 func (a *argList) Add(v any) string {
 	a.values = append(a.values, v)
 	return fmt.Sprintf("$%d", len(a.values))
+}
+
+func redactPromptText(value string, prefs map[string]any) string {
+	if value == "" || len(prefs) == 0 {
+		return value
+	}
+	var phrases []string
+	switch raw := prefs["redactionTerms"].(type) {
+	case string:
+		for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
+			if p := strings.TrimSpace(part); p != "" {
+				phrases = append(phrases, p)
+			}
+		}
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok {
+				if p := strings.TrimSpace(s); p != "" {
+					phrases = append(phrases, p)
+				}
+			}
+		}
+	}
+	if len(phrases) == 0 {
+		return value
+	}
+	sort.SliceStable(phrases, func(i, j int) bool { return len(phrases[i]) > len(phrases[j]) })
+	patterns := make([]string, len(phrases))
+	for i, p := range phrases {
+		patterns[i] = regexp.QuoteMeta(p)
+	}
+	re := regexp.MustCompile("(?i)" + strings.Join(patterns, "|"))
+	return re.ReplaceAllLiteralString(value, "[REDACTED]")
 }

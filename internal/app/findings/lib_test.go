@@ -725,4 +725,16 @@ func TestRequestFindingAssistValidatesActionAndUUIDs(t *testing.T) {
 	if _, err := assist.RequestFindingAssist(context.Background(), actor, "00000000-0000-4000-8000-000000000003", "vision_caption", "not-a-uuid", AIConfirmation); err == nil || !strings.Contains(err.Error(), "Selected evidence image is unavailable") {
 		t.Fatalf("expected invalid evidence UUID error, got %v", err)
 	}
+	got := redactPromptText("Host ALPHA-HOST-01 and alpha-host leaked REDACT token", map[string]any{
+		"redactionTerms": "alpha-host, ALPHA-HOST-01\nredact",
+	})
+	if got != "Host [REDACTED] and [REDACTED] leaked [REDACTED] token" {
+		t.Fatalf("redactPromptText = %q", got)
+	}
+	gotArr := redactPromptText("Secret prod.internal host", map[string]any{
+		"redactionTerms": []any{"prod.internal"},
+	})
+	if gotArr != "Secret [REDACTED] host" {
+		t.Fatalf("redactPromptText array = %q", gotArr)
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -12,7 +13,9 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -49,13 +52,17 @@ const (
 	maxCaptionImageBytes = 20 << 20
 )
 
-var defaultOllamaHTTPClient = &http.Client{
-	Timeout:   60 * time.Second,
-	Transport: http.DefaultTransport.(*http.Transport).Clone(),
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return fmt.Errorf("redirects are not permitted")
-	},
-}
+var defaultOllamaHTTPClient = func() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	return &http.Client{
+		Timeout:   60 * time.Second,
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return fmt.Errorf("redirects are not permitted")
+		},
+	}
+}()
 
 // Assist runs the AI requests. HTTPClient overrides the provider client
 // (tests).
@@ -377,9 +384,10 @@ func (x *Assist) RequestFindingAssist(ctx context.Context, a authz.Actor, findin
 	var (
 		cfg     *aiConfig
 		finding struct {
-			title, severity, engagementID, engagementName, clientName string
-			executive, technical, reproduction, remediation           *string
-			prefs                                                     json.RawMessage
+			title, severity, engagementID, engagementName, engagementStatus, clientName string
+			engagementArchivedAt                                                        *time.Time
+			executive, technical, reproduction, remediation                             *string
+			prefs                                                                       json.RawMessage
 		}
 		published []string
 		selected  *captionRow
@@ -399,18 +407,21 @@ func (x *Assist) RequestFindingAssist(ctx context.Context, a authz.Actor, findin
 			return apperr.Validation(apperr.Issue{Code: "invalid_value", Path: []any{}, Message: enumMessage(aiProviders)})
 		}
 		err = x.svc.d.DB.Q(ctx).QueryRow(ctx, `select f.title, f.severity::text, f.executive_summary, f.technical_detail,
-f.reproduction_steps, f.remediation, f.engagement_id, e.name, c.name, c.report_preferences
+f.reproduction_steps, f.remediation, f.engagement_id, e.name, e.status::text, e.archived_at, c.name, c.report_preferences
 from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`, findingID, org).Scan(
 			&finding.title, &finding.severity, &finding.executive, &finding.technical, &finding.reproduction, &finding.remediation,
-			&finding.engagementID, &finding.engagementName, &finding.clientName, &finding.prefs)
+			&finding.engagementID, &finding.engagementName, &finding.engagementStatus, &finding.engagementArchivedAt, &finding.clientName, &finding.prefs)
 		if db.IsNoRows(err) {
 			return apperr.Domain("Finding is unavailable")
 		}
 		if err != nil {
 			return err
+		}
+		if finding.engagementArchivedAt != nil || finding.engagementStatus == "archived" || finding.engagementStatus == "cancelled" {
+			return apperr.EngagementReadOnly()
 		}
 		roles, err := x.svc.d.Checker.RequireActorPermission(ctx, a.UserID, org, authz.FindingCreate, finding.engagementID)
 		if err != nil {
@@ -518,7 +529,7 @@ where organisation_id = $1 and engagement_id = $2 and status = 'published' and d
 	case "vision_caption":
 		user = "Write a short evidence caption suitable for a finding note. Describe only what is visible."
 	}
-	prompt := strings.Join(system, "\n") + "\n\n" + user
+	prompt := redactPromptText(strings.Join(system, "\n")+"\n\n"+user, prefs)
 	apiKey := ""
 	if cfg.apiKey != nil {
 		// decryptIntegrationSecret with the configured key material
@@ -564,4 +575,40 @@ values ($1,$2,'ai.draft.generated','ai_assist_run',$3,$4)`, org, a.UserID, runID
 		return AssistResult{}, err
 	}
 	return AssistResult{ID: runID, Draft: output, Field: assistField[action]}, nil
+}
+
+// redactPromptText applies client-configured redactionTerms from
+// clients.report_preferences in a single case-insensitive pass so sensitive
+// hostnames or tokens are never sent to AI providers.
+func redactPromptText(value string, prefs map[string]any) string {
+	if value == "" || len(prefs) == 0 {
+		return value
+	}
+	var phrases []string
+	switch raw := prefs["redactionTerms"].(type) {
+	case string:
+		for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
+			if p := strings.TrimSpace(part); p != "" {
+				phrases = append(phrases, p)
+			}
+		}
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok {
+				if p := strings.TrimSpace(s); p != "" {
+					phrases = append(phrases, p)
+				}
+			}
+		}
+	}
+	if len(phrases) == 0 {
+		return value
+	}
+	sort.SliceStable(phrases, func(i, j int) bool { return len(phrases[i]) > len(phrases[j]) })
+	patterns := make([]string, len(phrases))
+	for i, p := range phrases {
+		patterns[i] = regexp.QuoteMeta(p)
+	}
+	re := regexp.MustCompile("(?i)" + strings.Join(patterns, "|"))
+	return re.ReplaceAllLiteralString(value, "[REDACTED]")
 }
