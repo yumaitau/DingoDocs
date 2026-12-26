@@ -914,7 +914,13 @@ func (e *Engine) sendVerificationEmail(c *rc) (any, error) {
 			}
 		}
 		if remaining := 500*time.Millisecond - e.now().Sub(start); remaining > 0 {
-			time.Sleep(remaining)
+			timer := time.NewTimer(remaining)
+			select {
+			case <-c.ctx.Done():
+				timer.Stop()
+				return nil, c.ctx.Err()
+			case <-timer.C:
+			}
 		}
 		return statusResponse{true}, nil
 	}
@@ -990,14 +996,14 @@ func (e *Engine) verifyEmail(c *rc) (any, error) {
 	if user.EmailVerified {
 		return done()
 	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `update users set email_verified = true, updated_at = $2 where email = $1`, claims.Email, e.now()); err != nil {
+	if _, err := e.q(c.ctx).Exec(c.ctx, `update users set email_verified = true, updated_at = $2 where id = $1`, user.ID, e.now()); err != nil {
 		return nil, err
 	}
 	current, err := c.currentSession()
 	if err != nil {
 		return nil, err
 	}
-	if current == nil || current.User.Email != claims.Email {
+	if current == nil || current.User.ID != user.ID {
 		s, err := e.createSession(c, user.ID, createSessionOpts{})
 		if err != nil {
 			return nil, err

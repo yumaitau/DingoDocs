@@ -390,8 +390,12 @@ func (e *Engine) passkeyVerifyAuthentication(c *rc) (any, error) {
 	if (newCounter > 0 || pk.Counter > 0) && newCounter <= pk.Counter {
 		return nil, errPasskeyAuthFailed()
 	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `update passkeys set counter = $2 where id = $1`, pk.ID, newCounter); err != nil {
+	tag, err := e.q(c.ctx).Exec(c.ctx, `update passkeys set counter = $3 where id = $1 and user_id = $2 and (counter < $3 or (counter = 0 and $3 = 0))`, pk.ID, pk.UserID, newCounter)
+	if err != nil {
 		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, errPasskeyAuthFailed()
 	}
 	s, err := e.createSession(c, pk.UserID, createSessionOpts{})
 	if err != nil {
@@ -470,7 +474,7 @@ func (e *Engine) passkeyDelete(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `delete from passkeys where id = $1`, p.ID); err != nil {
+	if _, err := e.q(c.ctx).Exec(c.ctx, `delete from passkeys where id = $1 and user_id = $2`, p.ID, p.UserID); err != nil {
 		return nil, err
 	}
 	return statusResponse{true}, nil
@@ -485,7 +489,7 @@ func (e *Engine) passkeyUpdate(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `update passkeys set name = $2 where id = $1`, p.ID, name); err != nil {
+	if _, err := e.q(c.ctx).Exec(c.ctx, `update passkeys set name = $2 where id = $1 and user_id = $3`, p.ID, name, p.UserID); err != nil {
 		return nil, apiErr(500, "FAILED_TO_UPDATE_PASSKEY", "Failed to update passkey")
 	}
 	p.Name = &name

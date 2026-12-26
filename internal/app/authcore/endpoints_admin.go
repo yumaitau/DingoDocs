@@ -458,7 +458,7 @@ func (e *Engine) adminListUsers(c *rc) (any, error) {
 		}
 		order = " order by " + col + " " + dir
 	}
-	limit, _ := strconv.Atoi(c.query.Get("limit"))
+	limit := clampAdminListLimit(c.query.Get("limit"))
 	offset, _ := strconv.Atoi(c.query.Get("offset"))
 	page := ""
 	if limit > 0 {
@@ -621,7 +621,13 @@ func (e *Engine) adminImpersonate(c *rc) (any, error) {
 	if isAdmin && !e.hasAdminPermission(actor.ID, actor.Role, map[string][]string{"user": {"impersonate-admins"}}) {
 		return nil, apiErr(403, "YOU_CANNOT_IMPERSONATE_ADMINS", "You cannot impersonate admins")
 	}
-	cur, _ := c.currentSession()
+	cur, err := c.currentSession()
+	if err != nil {
+		return nil, err
+	}
+	if cur == nil {
+		return nil, statusOnly(401)
+	}
 	expires := e.now().Add(time.Hour)
 	s, err := e.createSession(c, target.ID, createSessionOpts{dontRemember: true, impersonatedBy: &actor.ID, expiresAt: &expires})
 	if err != nil {
@@ -662,7 +668,8 @@ func (e *Engine) adminStopImpersonating(c *rc) (any, error) {
 	}
 	parts := strings.SplitN(cookie, ":", 2)
 	adminSession, err := e.findSessionByToken(c.ctx, parts[0])
-	if err != nil || adminSession == nil || adminSession.UserID != admin.ID || !adminSession.ExpiresAt.After(e.now()) {
+	now := e.now()
+	if err != nil || adminSession == nil || adminSession.UserID != admin.ID || !adminSession.ExpiresAt.After(now) || (!adminSession.AbsoluteExpiresAt.IsZero() && !adminSession.AbsoluteExpiresAt.After(now)) {
 		return nil, messageOnly(500, "Failed to find admin session")
 	}
 	if err := e.deleteSession(c.ctx, c.r, s.Session.Token); err != nil {
@@ -813,6 +820,19 @@ func (e *Engine) adminHasPermission(c *rc) (any, error) {
 // hasAdminPermissionAll checks every requested action against the role.
 func (e *Engine) hasAdminPermissionAll(userID string, role *string, perms map[string][]string) bool {
 	return e.hasAdminPermission(userID, role, perms)
+}
+
+const maxAdminListLimit = 1000
+
+func clampAdminListLimit(raw string) int {
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit <= 0 {
+		return 0
+	}
+	if limit > maxAdminListLimit {
+		return maxAdminListLimit
+	}
+	return limit
 }
 
 const maxBanDurationSeconds = 36500 * 86400 // ~100 years; prevents time.Duration int64 overflow

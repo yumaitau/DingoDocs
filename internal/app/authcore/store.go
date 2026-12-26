@@ -72,15 +72,16 @@ func userFromSession(u session.User) userRow {
 
 // sessionRow is a sessions row as Better Auth sees it.
 type sessionRow struct {
-	ID             string
-	UserID         string
-	Token          string
-	ExpiresAt      time.Time
-	IPAddress      *string
-	UserAgent      *string
-	ImpersonatedBy *string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID                string
+	UserID            string
+	Token             string
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	IPAddress         *string
+	UserAgent         *string
+	ImpersonatedBy    *string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 // sessionOut is parseSessionOutput (core order + admin impersonatedBy).
@@ -291,14 +292,14 @@ func (e *Engine) auditSession(ctx context.Context, r *http.Request, action strin
 	})
 }
 
-const sessionColumns = `id, user_id, token, expires_at, ip_address, user_agent, impersonated_by, created_at, updated_at`
+const sessionColumns = `id, user_id, token, expires_at, absolute_expires_at, ip_address, user_agent, impersonated_by, created_at, updated_at`
 
 func scanSessions(rows pgx.Rows) ([]sessionRow, error) {
 	defer rows.Close()
 	var out []sessionRow
 	for rows.Next() {
 		var s sessionRow
-		if err := rows.Scan(&s.ID, &s.UserID, &s.Token, &s.ExpiresAt, &s.IPAddress, &s.UserAgent, &s.ImpersonatedBy, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.UserID, &s.Token, &s.ExpiresAt, &s.AbsoluteExpiresAt, &s.IPAddress, &s.UserAgent, &s.ImpersonatedBy, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

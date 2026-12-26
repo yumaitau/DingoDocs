@@ -138,7 +138,7 @@ func (r *endSessionResolver) discover(ctx context.Context, p genericOAuthProvide
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil || resp.StatusCode >= 300 {
+	if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return discoveryResult{}, false
 	}
 	var doc struct {
@@ -152,13 +152,19 @@ func (r *endSessionResolver) discover(ctx context.Context, p genericOAuthProvide
 		return discoveryResult{}, false
 	}
 	if doc.Issuer != "" {
-		if u, err := url.Parse(doc.Issuer); err != nil || u.Scheme == "" {
+		if u, err := url.Parse(doc.Issuer); err != nil || !isHTTPURL(u) {
 			return discoveryResult{}, false
+		}
+	}
+	endSession := ""
+	if doc.EndSessionEndpoint != "" {
+		if u, err := url.Parse(doc.EndSessionEndpoint); err == nil && isHTTPURL(u) {
+			endSession = doc.EndSessionEndpoint
 		}
 	}
 	// requireIdTokenVerification: the provider is skipped without a usable
 	// issuer + jwks_uri; and without authorization/token endpoints.
-	res := discoveryResult{endSession: doc.EndSessionEndpoint,
+	res := discoveryResult{endSession: endSession,
 		usable: doc.AuthorizationEndpoint != "" && doc.TokenEndpoint != "" && doc.Issuer != "" && doc.JWKSURI != ""}
 	r.mu.Lock()
 	r.cache[p.ID] = res
@@ -166,10 +172,18 @@ func (r *endSessionResolver) discover(ctx context.Context, p genericOAuthProvide
 	return res, true
 }
 
+func isHTTPURL(u *url.URL) bool {
+	if u == nil || u.Host == "" {
+		return false
+	}
+	s := strings.ToLower(u.Scheme)
+	return s == "http" || s == "https"
+}
+
 // endSessionURL mirrors createEndSessionURL({idToken, postLogoutRedirectURI, state}).
 func endSessionURL(endpoint, clientID, idToken, postLogoutRedirectURI, state string) string {
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	if err != nil || !isHTTPURL(u) {
 		return ""
 	}
 	params := newSearchParams(u.RawQuery)

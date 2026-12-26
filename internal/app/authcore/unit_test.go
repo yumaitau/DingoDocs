@@ -446,4 +446,8 @@ func TestParseBanDurationAndAuthNoStore(t *testing.T) {
 	if ok, _ := rl.consume("ip3|/a", rateRule{10, 3}); !ok {
 		t.Fatal("ip3 allowed after expired entries pruned")
 	}
+
+	if clampAdminListLimit("") != 0 || clampAdminListLimit("-5") != 0 || clampAdminListLimit("50") != 50 || clampAdminListLimit("999999") != maxAdminListLimit {
+		t.Fatal("clampAdminListLimit bounds failed")
+	}
 }

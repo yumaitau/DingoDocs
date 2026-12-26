@@ -453,7 +453,7 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 				return nil, err
 			}
 		}
-		if _, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set verified = true where id = $1`, tf.ID); err != nil {
+		if _, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set verified = true where id = $1 and user_id = $2`, tf.ID, t.user.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -485,7 +485,7 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if tf == nil {
+	if tf == nil || (signIn && !tf.Verified) {
 		return nil, err2FABackupNotEnabled()
 	}
 	var fail func()
@@ -523,7 +523,7 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	tag, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set backup_codes = $3 where id = $1 and backup_codes = $2`, tf.ID, tf.BackupCodes, enc)
+	tag, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set backup_codes = $3 where id = $1 and backup_codes = $2 and user_id = $4`, tf.ID, tf.BackupCodes, enc, t.user.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -581,7 +581,7 @@ func (e *Engine) twoFactorGenerateBackupCodes(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set backup_codes = $2 where id = $1`, tf.ID, enc); err != nil {
+	if _, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set backup_codes = $2 where id = $1 and user_id = $3`, tf.ID, enc, s.User.ID); err != nil {
 		return nil, err
 	}
 	return struct {

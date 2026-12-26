@@ -1,7 +1,10 @@
 package authcore
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -48,10 +51,31 @@ func TestEndSessionURL(t *testing.T) {
 		{"https://idp/logout", "tok", "", "s", "https://idp/logout?id_token_hint=tok"},
 		{"https://idp/logout?client_id=old&x=1", "", "https://app/a b", "s t", "https://idp/logout?client_id=cid&x=1&post_logout_redirect_uri=https%3A%2F%2Fapp%2Fa+b&state=s+t"},
 		{"not a url", "", "", "", ""},
+		{"javascript://idp/logout", "", "", "", ""},
+		{"data://idp/logout", "", "", "", ""},
+		{"ftp://idp/logout", "", "", "", ""},
 	}
 	for _, c := range cases {
 		if got := endSessionURL(c.endpoint, "cid", c.idToken, c.post, c.state); got != c.want {
 			t.Errorf("%+v: got %q", c, got)
 		}
+	}
+
+	// Discovery ignores non-HTTP(S) end_session_endpoint and rejects non-HTTP(S) issuer.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/bad-end":
+			_, _ = w.Write([]byte(`{"issuer":"https://idp.example","authorization_endpoint":"https://idp.example/auth","token_endpoint":"https://idp.example/token","jwks_uri":"https://idp.example/jwks","end_session_endpoint":"javascript://idp.example/logout"}`))
+		case "/bad-issuer":
+			_, _ = w.Write([]byte(`{"issuer":"javascript://idp.example","authorization_endpoint":"https://idp.example/auth","token_endpoint":"https://idp.example/token","jwks_uri":"https://idp.example/jwks"}`))
+		}
+	}))
+	defer srv.Close()
+	res := newEndSessionResolver(srv.Client())
+	if got, ok := res.discover(context.Background(), genericOAuthProvider{ID: "p1", DiscoveryURL: srv.URL + "/bad-end"}); !ok || got.endSession != "" {
+		t.Fatalf("bad end_session_endpoint = %+v %v", got, ok)
+	}
+	if _, ok := res.discover(context.Background(), genericOAuthProvider{ID: "p2", DiscoveryURL: srv.URL + "/bad-issuer"}); ok {
+		t.Fatal("non-HTTP issuer must be rejected")
 	}
 }
