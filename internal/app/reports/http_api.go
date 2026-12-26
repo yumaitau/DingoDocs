@@ -123,6 +123,7 @@ func (h *handlers) listFor(w http.ResponseWriter, r *http.Request, actor authz.A
 	where := db.And(
 		"r.organisation_id = "+args.Add(actor.OrganisationID),
 		"e.deleted_at is null",
+		"c.deleted_at is null",
 		cond(engagementID != "", func() string { return "r.engagement_id = " + args.Add(engagementID) }),
 		cond(status != "", func() string { return "r.status::text = " + args.Add(status) }),
 		authz.EngagementVisibility(actor, "r.engagement_id", &args),
@@ -142,6 +143,7 @@ func (h *handlers) listFor(w http.ResponseWriter, r *http.Request, actor authz.A
 		}
 		rows, err := q.Query(ctx, `select `+reportColsR+` from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where+` order by r.updated_at desc, r.id desc limit `+strconv.Itoa(size)+` offset `+strconv.FormatInt(offset, 10), values...)
 		if err != nil {
 			return err
@@ -159,6 +161,7 @@ where `+where+` order by r.updated_at desc, r.id desc limit `+strconv.Itoa(size)
 		}
 		return q.QueryRow(ctx, `select count(*)::int from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where, values...).Scan(&out.Pagination.Total)
 	})
 	if err != nil {
@@ -252,10 +255,11 @@ func (h *handlers) visibleReportEngagement(r *http.Request, actor authz.Actor, i
 	var engagementID string
 	err := h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		var args db.Args
-		where := db.And("r.id = "+args.Add(id), "r.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null",
+		where := db.And("r.id = "+args.Add(id), "r.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null", "c.deleted_at is null",
 			authz.EngagementVisibility(actor, "r.engagement_id", &args))
 		err := h.d.DB.Q(ctx).QueryRow(ctx, `select r.engagement_id::text from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where+` limit 1`, args.Values()...).Scan(&engagementID)
 		if db.IsNoRows(err) {
 			return nil

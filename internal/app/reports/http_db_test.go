@@ -412,6 +412,78 @@ func TestQueueGenerationRejectsInvalidOnlyFormatsAndListExcludesDeletedClientEng
 			t.Fatalf("soft-deleted client's engagement leaked into reports dropdown: %+v", list.Engagements)
 		}
 	}
+
+	// Reports attached to a soft-deleted client must be hidden across list, detail,
+	// preview, export, transition, create, and background generation paths.
+	orphanReport := uuid.NewString()
+	orphanVersion := uuid.NewString()
+	h.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, status, current_version, created_by)
+values ($1, $2, $3, $4, 'Retired Client Report', 'draft', 1, $5)`,
+		orphanReport, h.orgA, deletedClient, orphanEng, h.author)
+	h.exec(`insert into report_versions (id, organisation_id, report_id, version, status, content, export_keys, export_checksums, render_status, created_by)
+values ($1, $2, $3, 1, 'draft', '{}'::jsonb, '{"pdf":"retired/report.pdf"}'::jsonb, '{}'::jsonb, 'completed', $4)`,
+		orphanVersion, h.orgA, orphanReport, h.author)
+
+	lw = h.do("GET", "/api/app/reports/reports", nil, false)
+	if lw.Code != 200 {
+		t.Fatalf("list page after orphan report => %d %s", lw.Code, lw.Body.String())
+	}
+	for _, r := range decode[listPage](t, lw).Reports {
+		if r.ID == orphanReport {
+			t.Fatalf("soft-deleted client report leaked into app list: %+v", r)
+		}
+	}
+	v1List := decode[listResponse](t, h.do("GET", "/api/v1/reports", nil, false))
+	for _, r := range v1List.Data {
+		if r.ID == orphanReport {
+			t.Fatalf("soft-deleted client report leaked into v1 list: %+v", r)
+		}
+	}
+	engReports := decode[struct {
+		Reports []engagementReport `json:"reports"`
+	}](t, h.do("GET", "/api/app/reports/engagements/"+orphanEng+"/reports", nil, false))
+	if len(engReports.Reports) != 0 {
+		t.Fatalf("soft-deleted client report leaked into engagement reports: %+v", engReports.Reports)
+	}
+	if len(list.Templates) == 0 {
+		t.Fatalf("expected template from createReport, got %+v", list.Templates)
+	}
+	templateID := list.Templates[0].ID
+	for _, tc := range []struct {
+		method, path string
+		body         any
+		action       bool
+		want         int
+	}{
+		{"GET", "/api/app/reports/reports/" + orphanReport, nil, false, 404},
+		{"GET", "/api/app/reports/reports/" + orphanReport + "/edit", nil, false, 404},
+		{"GET", "/api/v1/reports/" + orphanReport + "/preview", nil, false, 404},
+		{"POST", "/api/v1/reports/" + orphanReport + "/transition", map[string]any{"status": "internal_review"}, false, 404},
+		{"POST", "/api/v1/reports/" + orphanReport + "/export", map[string]any{"format": "pdf"}, false, 404},
+		{"POST", "/api/v1/reports/" + orphanReport + "/exports/pdf", nil, false, 404},
+		{"POST", "/api/v1/reports", map[string]any{"engagementId": orphanEng, "templateId": templateID, "title": "Blocked Report"}, false, 404},
+		{"POST", "/api/app/reports/create-report", map[string]any{"engagementId": orphanEng, "templateId": templateID, "title": "Blocked Report"}, true, 404},
+	} {
+		if rw := h.do(tc.method, tc.path, tc.body, tc.action); rw.Code != tc.want {
+			t.Fatalf("%s %s => %d %s, want %d", tc.method, tc.path, rw.Code, rw.Body.String(), tc.want)
+		}
+	}
+	if err := h.in(h.orgA, func(ctx context.Context) error {
+		_, err := h.svc.GetExport(ctx, audit.RequestMeta{}, Actor{OrganisationID: h.orgA, UserID: h.author}, orphanVersion, "pdf")
+		return err
+	}); !IsScopeError(err) {
+		t.Fatalf("soft-deleted client GetExport err = %v, want ScopeError", err)
+	}
+	if err := h.svc.GenerateJobForOrg(context.Background(), h.orgA, orphanVersion, []string{"pdf"}); err != nil {
+		t.Fatalf("soft-deleted client GenerateJobForOrg err = %v, want nil skip", err)
+	}
+	var status string
+	if err := h.deps.DB.System().QueryRow(context.Background(), `select render_status from report_versions where id = $1`, orphanVersion).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "completed" {
+		t.Fatalf("soft-deleted client GenerateJobForOrg mutated render_status to %q", status)
+	}
 }
 
 func orExt(format string) string {

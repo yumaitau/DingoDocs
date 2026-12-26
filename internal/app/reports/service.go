@@ -284,7 +284,8 @@ func (s *Service) lockReportAndWritableEngagement(ctx context.Context, organisat
 	var engagementID string
 	err := s.q(ctx).QueryRow(ctx, `select r.engagement_id::text from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, id, organisationID).Scan(&engagementID)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, id, organisationID).Scan(&engagementID)
 	if db.IsNoRows(err) {
 		return nil, ScopeError("")
 	}
@@ -314,7 +315,8 @@ func (s *Service) loadReport(ctx context.Context, organisationID, id string, for
 	}
 	r, err := scanReport(s.q(ctx).QueryRow(ctx, `select `+reportColsR+` from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`+lock, id, organisationID))
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`+lock, id, organisationID))
 	if db.IsNoRows(err) {
 		return nil, ScopeError("")
 	}
@@ -335,9 +337,11 @@ func (s *Service) requireCurrentVersion(ctx context.Context, organisationID stri
 
 func (s *Service) requireEngagement(ctx context.Context, organisationID, id string) (*engagementRow, error) {
 	var e engagementRow
-	err := s.q(ctx).QueryRow(ctx, `select id::text, organisation_id::text, client_id::text, name, reference, type, status::text,
-objectives, constraints, start_date::text, end_date::text, archived_at
-from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, id, organisationID).
+	err := s.q(ctx).QueryRow(ctx, `select e.id::text, e.organisation_id::text, e.client_id::text, e.name, e.reference, e.type, e.status::text,
+e.objectives, e.constraints, e.start_date::text, e.end_date::text, e.archived_at
+from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, id, organisationID).
 		Scan(&e.ID, &e.OrganisationID, &e.ClientID, &e.Name, &e.Reference, &e.Type, &e.Status, &e.Objectives, &e.Constraints, &e.StartDate, &e.EndDate, &e.ArchivedAt)
 	if db.IsNoRows(err) {
 		return nil, ScopeError("")
@@ -356,8 +360,9 @@ func assertWritable(status string, archivedAt *time.Time) error {
 func (s *Service) lockWritableEngagement(ctx context.Context, organisationID, engagementID string) error {
 	var status string
 	var archivedAt *time.Time
-	err := s.q(ctx).QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null for share`, engagementID, organisationID).Scan(&status, &archivedAt)
+	err := s.q(ctx).QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null for share of e, c`, engagementID, organisationID).Scan(&status, &archivedAt)
 	if db.IsNoRows(err) {
 		return ScopeError("")
 	}
@@ -1536,7 +1541,8 @@ func (s *Service) GenerateJobForOrg(ctx context.Context, organisationID, reportV
 	var clientID, reportID string
 	err = s.DB.System().QueryRow(ctx, `select r.client_id::text, r.id::text from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, v.ReportID, v.OrganisationID).Scan(&clientID, &reportID)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, v.ReportID, v.OrganisationID).Scan(&clientID, &reportID)
 	if db.IsNoRows(err) {
 		return nil
 	}
@@ -1693,7 +1699,8 @@ func (s *Service) GetExport(ctx context.Context, meta audit.RequestMeta, a Actor
 	v, err := scanVersion(s.q(ctx).QueryRow(ctx, `select `+versionColsV+` from report_versions v
 join reports r on r.id = v.report_id and r.organisation_id = v.organisation_id
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where v.id = $1 and v.organisation_id = $2 and e.deleted_at is null limit 1`, reportVersionID, a.OrganisationID))
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where v.id = $1 and v.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, reportVersionID, a.OrganisationID))
 	if db.IsNoRows(err) {
 		return nil, ScopeError("Report export is unavailable")
 	}
@@ -1777,7 +1784,8 @@ func (s *Service) PresentClientReport(ctx context.Context, organisationID string
 	var engagementID string
 	err := s.q(ctx).QueryRow(ctx, `select r.engagement_id::text from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where r.id::text = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, model.ReportID, organisationID).Scan(&engagementID)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where r.id::text = $1 and r.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, model.ReportID, organisationID).Scan(&engagementID)
 	if db.IsNoRows(err) {
 		return FilterClientReportModel(model, map[string]bool{}, map[string]bool{}), nil
 	}
