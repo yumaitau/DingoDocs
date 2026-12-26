@@ -54,7 +54,7 @@ func SMTPTransportOptions(getenv func(string) string) (SMTPOptions, error) {
 	port := 587
 	if raw := getenv("SMTP_PORT"); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil {
+		if err != nil || n <= 0 || n > 65535 {
 			return SMTPOptions{}, fmt.Errorf("SMTP_PORT is invalid")
 		}
 		port = n
@@ -175,9 +175,15 @@ func NewSender(getenv func(string) string) *Sender {
 }
 
 func recipientDomain(to string) string {
-	if _, domain, ok := strings.Cut(to, "@"); ok {
+	addr := to
+	if parsed, err := mail.ParseAddress(to); err == nil {
+		addr = parsed.Address
+	}
+	if _, domain, ok := strings.Cut(addr, "@"); ok {
 		domain, _, _ = strings.Cut(domain, "@")
-		return domain
+		if domain != "" {
+			return domain
+		}
 	}
 	return "invalid"
 }

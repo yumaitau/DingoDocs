@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -111,6 +112,7 @@ func allowedCallback(origin, configured string) bool {
 }
 
 func (h internalHandlers) run(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
 	if !h.s.verifyInternalToken(r.Header.Get("Authorization")) {
 		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
 		return
@@ -126,7 +128,7 @@ func (h internalHandlers) run(w http.ResponseWriter, r *http.Request) {
 	payload, okPayload := body["payload"].(map[string]any)
 	attempt, okAttempt := body["attempt"].(float64)
 	if len(body) != 4 || !uuidPattern.MatchString(id) || jobType == "" || len(jobType) > 80 || !okPayload ||
-		!okAttempt || attempt < 0 || attempt != float64(int(attempt)) {
+		!okAttempt || attempt < 0 || attempt > 1_000_000 || math.Trunc(attempt) != attempt {
 		invalid()
 		return
 	}
@@ -134,13 +136,20 @@ func (h internalHandlers) run(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	err := h.reg.Handle(ctx, jobs.Job{ID: id, Type: jobType, Payload: payload, Attempts: int(attempt), MaxAttempts: int(attempt)})
 	if err != nil {
-		message := err.Error()
-		if len(message) > 2000 {
-			message = message[:2000]
-		}
+		message := truncateUTF8(err.Error(), 2000)
 		httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": message})
 		return
 	}
 	logx.Info("job.node_handler_completed", map[string]any{"jobId": id, "jobType": jobType, "attempt": int(attempt)})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && s[maxBytes]&0xc0 == 0x80 {
+		maxBytes--
+	}
+	return s[:maxBytes]
 }

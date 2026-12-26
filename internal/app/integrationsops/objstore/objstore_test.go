@@ -343,6 +343,9 @@ func TestLocalProviderRoundTripAndKeyGuards(t *testing.T) {
 	if ok, _ := p.Exists(ctx, "org/ev/1"); ok {
 		t.Fatal("not deleted")
 	}
+	if ok, _ := p.Exists(ctx, "org/ev"); ok {
+		t.Fatal("directory prefix must not report as an existing object")
+	}
 	if err := p.Delete(ctx, "org/ev/1"); err != nil {
 		t.Fatal("delete of missing key must be a no-op")
 	}

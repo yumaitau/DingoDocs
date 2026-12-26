@@ -90,6 +90,14 @@ func TestRequiresSTARTTLSWhenSMTPDoesNotUseImplicitTLS(t *testing.T) {
 	if _, err := SMTPTransportOptions(envOf(nil)); err == nil || err.Error() != "SMTP_HOST is required for SMTP email delivery" {
 		t.Fatalf("got %v", err)
 	}
+	for _, bad := range []string{"0", "-1", "65536", "abc"} {
+		if _, err := SMTPTransportOptions(envOf(map[string]string{"SMTP_HOST": "smtp.example.com", "SMTP_PORT": bad})); err == nil {
+			t.Fatalf("accepted invalid SMTP_PORT %q", bad)
+		}
+	}
+	if got := recipientDomain("Alice <alice@example.test>"); got != "example.test" {
+		t.Fatalf("recipientDomain = %q, want example.test", got)
+	}
 }
 
 func TestSendSMTPRejectsHeaderInjection(t *testing.T) {

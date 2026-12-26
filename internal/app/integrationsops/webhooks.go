@@ -108,7 +108,7 @@ func (s *Service) RotateWebhookSecret(ctx context.Context, a authz.Actor, webhoo
   secret_encrypted = $4,
   secret_version = secret_version + 1,
   rotated_at = $5
-where id = $1`, webhookID, current, s.now().Add(24*time.Hour), encrypted, s.now()); err != nil {
+where id = $1 and organisation_id = $6`, webhookID, current, s.now().Add(24*time.Hour), encrypted, s.now(), a.OrganisationID); err != nil {
 		return CreatedWebhook{}, err
 	}
 	if err := s.auditRaw(ctx, a.OrganisationID, a.UserID, "webhook.secret_rotated", "webhook", webhookID, nil); err != nil {

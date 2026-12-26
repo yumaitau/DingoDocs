@@ -21,7 +21,14 @@ import (
 	"dingodocs/internal/outbound"
 )
 
-const defaultOllamaBaseURL = "http://127.0.0.1:11434"
+const (
+	defaultOllamaBaseURL = "http://127.0.0.1:11434"
+	maxCaptionImageBytes = 20 << 20
+)
+
+var defaultOllamaHTTPClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+	return &outbound.URLError{Message: "Redirects are not permitted"}
+}}
 
 // AIConfigInput mirrors configureAiProvider's input.
 type AIConfigInput struct {
@@ -239,9 +246,7 @@ func (s *Service) providerPost(ctx context.Context, provider, target string, hea
 		}
 		client := s.PlainHTTPClient
 		if client == nil {
-			client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
-				return &outbound.URLError{Message: "Redirects are not permitted"}
-			}}
+			client = defaultOllamaHTTPClient
 		}
 		resp, err := client.Do(req)
 		if err != nil {
@@ -629,12 +634,15 @@ func (s *Service) captionImage(ctx context.Context, a authz.Actor, provider stri
 		return nil, err
 	}
 	defer r.Close()
-	data, err := io.ReadAll(r)
+	data, err := io.ReadAll(io.LimitReader(r, maxCaptionImageBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) == 0 {
 		return nil, apperr.Domain("Selected evidence image is empty")
+	}
+	if len(data) > maxCaptionImageBytes {
+		return nil, apperr.Domain("Selected evidence image exceeds the 20 MB vision caption limit")
 	}
 	return &aiImage{MediaType: selected.MediaType, Base64: base64.StdEncoding.EncodeToString(data)}, nil
 }

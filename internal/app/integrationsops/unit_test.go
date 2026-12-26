@@ -4,14 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/config"
+	"dingodocs/internal/jobs"
 	"dingodocs/internal/outbound"
 )
 
@@ -236,5 +240,27 @@ func TestTicketingConfigValidationAndSaveSSRFGuards(t *testing.T) {
 	}
 	if _, err := validateServiceNow(ServiceNowConfig{InstanceURL: "https://acme.service-now.com", Username: "   ", Password: "secret"}); err == nil {
 		t.Fatal("expected blank username rejection")
+	}
+}
+
+func TestInternalJobRunValidationAndUTF8Truncation(t *testing.T) {
+	multi := "err:" + strings.Repeat("é", 1200)
+	cut := truncateUTF8(multi, 2000)
+	if len(cut) > 2000 || !utf8.ValidString(cut) {
+		t.Fatalf("truncateUTF8 produced invalid string of length %d", len(cut))
+	}
+
+	svc := serviceWithEnv(map[string]string{"BETTER_AUTH_SECRET": "test-internal-job-secret-1234567890"})
+	h := internalHandlers{s: svc, reg: jobs.NewRegistry()}
+	token := jobs.InternalJobToken(svc.D.Config.AuthSecret)
+
+	// Overflowing attempt value must be rejected as 400 and carry Cache-Control: no-store.
+	req := httptest.NewRequest(http.MethodPost, "/api/internal/jobs/run",
+		strings.NewReader(`{"id":"11111111-1111-4111-8111-111111111111","type":"health.noop","payload":{},"attempt":1e20}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	h.run(rec, req)
+	if rec.Code != http.StatusBadRequest || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("status=%d cc=%q body=%s", rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
 	}
 }

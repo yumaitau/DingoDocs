@@ -103,8 +103,8 @@ func (l *Local) Exists(_ context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	_, err = os.Stat(path)
-	return err == nil, nil
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir(), nil
 }
 
 func (l *Local) HealthCheck(context.Context) error {
