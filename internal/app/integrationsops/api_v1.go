@@ -75,7 +75,7 @@ func (h v1Handlers) listWebhooks(w http.ResponseWriter, r *http.Request) {
 	out := []webhookRow{}
 	err = h.s.D.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 		rows, err := h.s.D.DB.Q(ctx).Query(ctx, `select id::text, name, url, events, enabled, secret_version, created_at, rotated_at
-from webhooks where organisation_id = $1 order by created_at desc`, a.OrganisationID)
+from webhooks where organisation_id = $1 order by created_at desc, id desc`, a.OrganisationID)
 		if err != nil {
 			return err
 		}
@@ -188,7 +188,7 @@ func (h v1Handlers) listChannels(w http.ResponseWriter, r *http.Request) {
 	out := []channelRow{}
 	err = h.s.D.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 		rows, err := h.s.D.DB.Q(ctx).Query(ctx, `select id::text, name, provider, enabled, created_at
-from notification_channels where organisation_id = $1 order by created_at desc`, a.OrganisationID)
+from notification_channels where organisation_id = $1 order by created_at desc, id desc`, a.OrganisationID)
 		if err != nil {
 			return err
 		}

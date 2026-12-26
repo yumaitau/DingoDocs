@@ -147,7 +147,7 @@ func (s *Service) insertInbox(ctx context.Context, organisationID, actorUserID, 
 	q := s.D.DB.Q(ctx)
 	_, err := q.Exec(ctx, `insert into notifications (organisation_id, user_id, event_type, title, action_url)
 select `+org+`, r.user_id, `+args.Add(eventType)+`, `+args.Add(title)+`, `+args.Add(actionURL)+`
-from (select m.user_id from organisation_members m where `+where+` order by m.created_at asc limit `+fmt.Sprint(recipientCap)+`) r`,
+from (select m.user_id from organisation_members m where `+where+` order by m.created_at asc, m.user_id asc limit `+fmt.Sprint(recipientCap)+`) r`,
 		args.Values()...)
 	return err
 }
@@ -163,7 +163,7 @@ func canQueueWithoutExtraConfig(provider string) bool {
 func (s *Service) queueChannels(ctx context.Context, organisationID, eventType, title string, actionURL *string) error {
 	q := s.D.DB.Q(ctx)
 	rows, err := q.Query(ctx, `select id::text, provider from notification_channels
-where organisation_id = $1 and enabled = true order by created_at asc limit $2`, organisationID, recipientCap)
+where organisation_id = $1 and enabled = true order by created_at asc, id asc limit $2`, organisationID, recipientCap)
 	if err != nil {
 		return err
 	}

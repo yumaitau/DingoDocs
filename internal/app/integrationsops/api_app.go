@@ -396,7 +396,7 @@ func (s *Service) LoadIntegrationsPage(ctx context.Context, a authz.Actor) (Inte
 		q := s.D.DB.Q(ctx)
 		rows, err := q.Query(ctx, `select k.id::text, k.name, k.kind, k.key_prefix, k.scopes, k.expires_at, sa.name
 from api_keys k left join service_accounts sa on sa.id = k.service_account_id and sa.organisation_id = k.organisation_id
-where k.organisation_id = $1 and k.revoked_at is null order by k.created_at desc`, a.OrganisationID)
+where k.organisation_id = $1 and k.revoked_at is null order by k.created_at desc, k.id desc`, a.OrganisationID)
 		if err != nil {
 			return err
 		}

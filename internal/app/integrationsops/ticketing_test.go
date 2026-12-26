@@ -481,17 +481,40 @@ func TestPushFindingToJiraRejectsArchivedAndGitHubRejectsControlChars(t *testing
 	}); err != nil {
 		t.Fatal(err)
 	}
-	finding := f.finding("draft", `{}`, strp("Summary"), strp("Detail"), strp("Fix"))
+	finding := f.finding("draft", `{"jiraKey":"SEC-99"}`, strp("Summary"), strp("Detail"), strp("Fix"))
 	f.exec(`update engagements set archived_at = now() where id = (select engagement_id from findings where id = $1)`, finding)
 
 	if _, err := f.svc.PushFindingToJira(ctx, a, finding); errText(err) != "Archived engagements cannot be modified" {
 		t.Fatalf("archived push: %v", err)
 	}
+	if _, err := f.svc.PullJiraStatus(ctx, a, finding); errText(err) != "Archived engagements cannot be modified" {
+		t.Fatalf("archived pull: %v", err)
+	}
+
+	// Cancelled engagement (even without archived_at) is also read-only for Jira push/pull.
+	f.exec(`update engagements set archived_at = null, status = 'cancelled' where id = (select engagement_id from findings where id = $1)`, finding)
+	if _, err := f.svc.PushFindingToJira(ctx, a, finding); errText(err) != "Archived engagements cannot be modified" {
+		t.Fatalf("cancelled push: %v", err)
+	}
+	if _, err := f.svc.PullJiraStatus(ctx, a, finding); errText(err) != "Archived engagements cannot be modified" {
+		t.Fatalf("cancelled pull: %v", err)
+	}
+
+	// Soft-deleted client makes finding invisible to Jira push/pull before any outbound call.
+	f.exec(`update engagements set status = 'testing' where id = (select engagement_id from findings where id = $1)`, finding)
+	f.exec(`update clients set deleted_at = now() where id = (select client_id from engagements where id = (select engagement_id from findings where id = $1))`, finding)
+	if _, err := f.svc.PushFindingToJira(ctx, a, finding); errText(err) != "Finding was not found" {
+		t.Fatalf("soft-deleted client push: %v", err)
+	}
+	if _, err := f.svc.PullJiraStatus(ctx, a, finding); errText(err) != "Finding was not found" {
+		t.Fatalf("soft-deleted client pull: %v", err)
+	}
+
 	s.mu.Lock()
 	calls := len(s.requests)
 	s.mu.Unlock()
 	if calls != 0 {
-		t.Fatalf("expected 0 outbound Jira calls for archived engagement, got %d", calls)
+		t.Fatalf("expected 0 outbound Jira calls for read-only/deleted engagements, got %d", calls)
 	}
 
 	if err := f.scoped(func(ctx context.Context) error {

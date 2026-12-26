@@ -146,13 +146,14 @@ func (s *Service) QueueNotification(ctx context.Context, organisationID, channel
 	var id string
 	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
-		var exists bool
-		if err := q.QueryRow(ctx, `select exists(select 1 from notification_channels
-where id = $1 and organisation_id = $2 and enabled = true)`, channelID, organisationID).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
+		var channelRowID string
+		err := q.QueryRow(ctx, `select id::text from notification_channels
+where id = $1 and organisation_id = $2 and enabled = true limit 1 for share`, channelID, organisationID).Scan(&channelRowID)
+		if isNoRows(err) {
 			return apperr.Domain("Notification channel is unavailable")
+		}
+		if err != nil {
+			return err
 		}
 		if err := q.QueryRow(ctx, `insert into notification_deliveries (organisation_id, channel_id, event_type, recipient, title, action_url)
 values ($1, $2, $3, $4, $5, $6) returning id::text`, organisationID, channelID, m.EventType, m.Recipient, m.Title, m.ActionURL).Scan(&id); err != nil {

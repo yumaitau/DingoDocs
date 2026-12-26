@@ -481,7 +481,8 @@ where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.delete
 			return nil
 		}
 		rows, err := q.Query(ctx, `select identifier, title, severity, coalesce(executive_summary, '') from findings
-where organisation_id = $1 and engagement_id = $2 and status = 'published' and deleted_at is null`, a.OrganisationID, f.EngagementID)
+where organisation_id = $1 and engagement_id = $2 and status = 'published' and deleted_at is null
+order by identifier asc, id asc`, a.OrganisationID, f.EngagementID)
 		if err != nil {
 			return err
 		}
@@ -606,6 +607,7 @@ func (s *Service) captionImages(ctx context.Context, viewer app.EvidenceViewer, 
 		"ev.media_type like 'image/%'",
 		"f.deleted_at is null",
 		"e.deleted_at is null",
+		"c.deleted_at is null",
 		"(" + ev.AccessCondition(viewer, "ev", &args) + ")",
 	}
 	if findingID != "" {
@@ -618,7 +620,8 @@ from evidence_findings ef
 join evidence ev on ev.id = ef.evidence_id and ev.organisation_id = ef.organisation_id
 join findings f on f.id = ef.finding_id and f.organisation_id = ef.organisation_id and f.engagement_id = ev.engagement_id
 join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
-where `+strings.Join(where, " and ")+` order by ev.original_filename asc`, args.values...)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+strings.Join(where, " and ")+` order by ev.original_filename asc, ev.id asc`, args.values...)
 		if err != nil {
 			return err
 		}
