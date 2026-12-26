@@ -15,12 +15,25 @@ func TestBrandingLogos(t *testing.T) {
 	if got := SafeLogoDataURI(&png); got == nil || *got != png {
 		t.Fatal("png rejected")
 	}
+	jpeg := "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+	if got := SafeLogoDataURI(&jpeg); got == nil || *got != jpeg {
+		t.Fatal("jpeg rejected")
+	}
 	if b := LogoBytes(&png); !bytes.Equal(b[:8], []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}) {
 		t.Fatal("png bytes")
 	}
-	for _, bad := range []string{"https://evil.example/logo.png", "data:image/svg+xml;base64,PHN2Zz4="} {
+	for _, bad := range []string{
+		"https://evil.example/logo.png",
+		"data:image/svg+xml;base64,PHN2Zz4=",
+		"data:image/png;base64,PHNjcmlwdD4=",
+		"data:image/jpeg;base64,iVBORw0KGgoAAAANSUhEUg==",
+		"data:image/png;base64,/9j/4AAQSkZJRg==",
+	} {
 		if SafeLogoDataURI(&bad) != nil {
 			t.Fatalf("accepted %s", bad)
+		}
+		if SafeReportImage(bad) != "" {
+			t.Fatalf("SafeReportImage accepted %s", bad)
 		}
 	}
 }
@@ -140,11 +153,20 @@ func TestRedaction(t *testing.T) {
 		{"acme-dc01 and ACME-DC01", "acme-dc01", "[REDACTED] and [REDACTED]"},
 		{"classified classification", "class", "classified classification"},
 		{"Observed on ALPHA-HOST", "ALPHA-HOST", "Observed on [REDACTED]"},
+		{"café ACME-DC01 café", "ACME-DC01", "café [REDACTED] café"},
+		{"§ACME-DC01§", "ACME-DC01", "§[REDACTED]§"},
+		{"prefix\xffACME-DC01\xffsuffix", "ACME-DC01", "prefix\xff[REDACTED]\xffsuffix"},
 	}
 	for _, c := range cases {
 		if got := RedactReportText(c.in, []string{c.term}); got != c.want {
 			t.Fatalf("%q -> %q", c.in, got)
 		}
+	}
+	// Large report with many matches must complete in linear time.
+	large := strings.Repeat("Host ACME-DC01 and acme-dc01x in log.\n", 4000)
+	redacted := RedactReportText(large, []string{"ACME-DC01"})
+	if strings.Count(redacted, "[REDACTED]") != 4000 || strings.Count(redacted, "acme-dc01x") != 4000 {
+		t.Fatalf("unexpected redaction counts on large input")
 	}
 	if got := ParseRedactionTerms(" alpha, beta , ,gamma "); !reflect.DeepEqual(got, []string{"alpha", "beta", "gamma"}) {
 		t.Fatal(got)

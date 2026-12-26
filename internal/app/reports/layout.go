@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
@@ -33,8 +34,8 @@ const (
 )
 
 var (
-	imagePattern = regexp.MustCompile(`^data:image/(?:png|jpeg);base64,(?:iVBORw0KGgo|/9j/)[A-Za-z0-9+/]+=*$`)
-	logoPattern  = regexp.MustCompile(`^data:image/(png|jpeg);base64,[A-Za-z0-9+/]+=*$`)
+	imagePattern = regexp.MustCompile(`^data:image/(?:png;base64,iVBORw0KGgo|jpeg;base64,/9j/)[A-Za-z0-9+/]+=*$`)
+	logoPattern  = imagePattern
 	osidPattern  = regexp.MustCompile(`^OS-\d{3,12}$`)
 	starterText  = regexp.MustCompile(`\[Write |\[Paste |\[Enter |HOSTNAME|X\.X\.X\.X`)
 	hexColour    = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -337,18 +338,18 @@ func lastRune(s string) rune {
 	if s == "" {
 		return 0
 	}
-	r := []rune(s)
-	return r[len(r)-1]
+	r, _ := utf8.DecodeLastRuneInString(s)
+	return r
 }
 func firstRune(s string) rune {
 	r, _ := firstRuneSize(s)
 	return r
 }
 func firstRuneSize(s string) (rune, int) {
-	for _, r := range s {
-		return r, len(string(r))
+	if s == "" {
+		return 0, 0
 	}
-	return 0, 0
+	return utf8.DecodeRuneInString(s)
 }
 
 // ParseRedactionTerms mirrors parseRedactionTerms.
