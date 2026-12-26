@@ -233,6 +233,9 @@ array_to_string(compliance_tags, ','), array_to_string("references", ','), array
 		if strings.Join(emitted, ",") != "comment.created:team" {
 			t.Fatal("events", emitted)
 		}
+		// Client-visible comments require finding:approve; consultants cannot release them.
+		wantAction(t, f.act(comments, consultant, map[string]any{"engagementId": engagement, "body": "Consultant client note", "visibility": "client"}), 403, "permission_denied", "")
+		wantOK(t, f.act(comments, owner, map[string]any{"engagementId": engagement, "body": "Approved client note", "visibility": "client"}))
 
 		links := P + "/findings/" + findingID + "/evidence-links"
 		evidenceID := f.id()
@@ -247,6 +250,21 @@ values ($1,$2,$3,$4,'shot.png','local',$5,'image/png',68,$6,$7,'internal','clean
 			"Finding record is not available in the active organisation")
 		wantAction(t, f.act(links, owner, map[string]any{"engagementId": engagement, "evidenceIds": []string{"bad"}}), 422, "action_failed",
 			"Evidence could not be linked")
+
+		// Linking enforces restricted-evidence, named-user, and pending-scan access boundaries.
+		restrictedEvID, namedEvID, pendingEvID := f.id(), f.id(), f.id()
+		f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, restrictions, malware_scan_status)
+values ($1,$2,$3,$4,'restricted.png','local',$5,'image/png',68,repeat('e',64),$6,'restricted','{}'::jsonb,'clean'),
+       ($7,$2,$3,$4,'named.png','local',$8,'image/png',68,repeat('f',64),$6,'internal',jsonb_build_object('userIds',jsonb_build_array($6::text)),'clean'),
+       ($9,$2,$3,$4,'pending.png','local',$10,'image/png',68,repeat('1',64),$6,'internal','{}'::jsonb,'pending')`,
+			restrictedEvID, org, client, engagement, org+"/x/restricted.png", ownerID, namedEvID, org+"/x/named.png", pendingEvID, org+"/x/pending.png")
+		for _, blockedID := range []string{restrictedEvID, namedEvID, pendingEvID} {
+			wantAction(t, f.act(links, consultant, map[string]any{"engagementId": engagement, "evidenceIds": []string{blockedID}}), 422, "action_failed",
+				"Finding record is not available in the active organisation")
+		}
+		wantAction(t, f.act(links, owner, map[string]any{"engagementId": engagement, "evidenceIds": []string{pendingEvID}}), 422, "action_failed",
+			"Finding record is not available in the active organisation")
+		wantOK(t, f.act(links, owner, map[string]any{"engagementId": engagement, "evidenceIds": []string{restrictedEvID, namedEvID}}))
 
 		apply := P + "/findings/" + findingID + "/apply-template"
 		wantAction(t, f.act(apply, owner, map[string]any{"engagementId": engagement}), 422, "action_failed", "No newer approved template is available")

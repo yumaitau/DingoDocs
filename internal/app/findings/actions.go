@@ -498,7 +498,7 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 		}
 		ids := make([]string, 0, len(evidence))
 		for _, e := range evidence {
-			if e.QuarantinedAt != nil || e.MalwareScanStatus == "infected" {
+			if e.QuarantinedAt != nil || e.MalwareScanStatus == "infected" || e.MalwareScanStatus == "pending" {
 				continue
 			}
 			ids = append(ids, e.ID)
@@ -1052,8 +1052,13 @@ func (x *actions) linkEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
 	if err == nil {
+		evidenceIDs := f.all("evidenceIds")
+		if len(evidenceIDs) > 100 {
+			x.writeErr(w, r, apperr.Validation(apperr.Issue{Code: "too_big", Origin: "array", Maximum: apperr.Int(100), Inclusive: apperr.Bool(true), Path: []any{"evidenceIds"}, Message: "A maximum of 100 evidence items is allowed"}))
+			return
+		}
 		err = x.run(r, a, func(ctx context.Context) error {
-			_, err := x.svc.LinkEvidence(ctx, actorOf(a), findingID, f.all("evidenceIds"))
+			_, err := x.svc.LinkEvidence(ctx, actorOf(a), findingID, evidenceIDs)
 			return err
 		})
 	}

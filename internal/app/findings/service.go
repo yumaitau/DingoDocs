@@ -1343,6 +1343,11 @@ func (s *Service) AddComment(ctx context.Context, a Actor, findingID, body, visi
 		if _, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
 			return err
 		}
+		if visibility == "client" {
+			if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, f.EngagementID); err != nil {
+				return err
+			}
+		}
 		c, err = scanComment(s.d.DB.Q(ctx).QueryRow(ctx, `insert into comments
 (organisation_id, target_type, target_id, body, visibility, author_id) values ($1,'finding',$2,$3,$4,$5)
 returning `+commentColumns, a.OrganisationID, f.ID, body, visibility, a.UserID))
@@ -1379,12 +1384,34 @@ func (s *Service) LinkEvidence(ctx context.Context, a Actor, findingID string, e
 			return err
 		}
 		ids := uniqueStrings(evidenceIDs)
+		if len(ids) > 100 {
+			return fail("A maximum of 100 evidence items can be linked at once")
+		}
 		if !allUUIDs(ids) {
 			return errInvalidUUID
 		}
 		if len(ids) > 0 {
-			rows, err := s.d.DB.Q(ctx).Query(ctx, `select id from evidence where organisation_id = $1 and engagement_id = $2
-and id = any($3::uuid[]) and deleted_at is null and quarantined_at is null and malware_scan_status <> 'infected' order by id asc for share`, a.OrganisationID, f.EngagementID, ids)
+			canViewRestricted := false
+			if a.UserID != "" {
+				roles, err := s.d.Checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, f.EngagementID)
+				if err != nil {
+					return err
+				}
+				for _, r := range roles {
+					if authz.HasPermission(r, authz.EvidenceViewRestricted) {
+						canViewRestricted = true
+						break
+					}
+				}
+			}
+			var args db.Args
+			where := db.And(
+				"ev.organisation_id = "+args.Add(a.OrganisationID),
+				"ev.engagement_id = "+args.Add(f.EngagementID),
+				"ev.id = any("+args.Add(ids)+"::uuid[])",
+				AccessConditionSQL(app.EvidenceViewer{UserID: a.UserID, CanViewRestricted: canViewRestricted}, "ev", &args),
+			)
+			rows, err := s.d.DB.Q(ctx).Query(ctx, `select ev.id from evidence ev where `+where+` order by ev.id asc for share`, args.Values()...)
 			if err != nil {
 				return err
 			}
