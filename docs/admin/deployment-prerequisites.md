@@ -121,9 +121,9 @@ Install these tools on the administrator workstation (macOS, Linux, or Windows W
 
 | Tool                 | Minimum version        | Azure ACA | Azure AKS | RHEL Podman | VMware Tanzu | Purpose                                                                 |
 | -------------------- | ---------------------- | --------- | --------- | ----------- | ------------ | ----------------------------------------------------------------------- |
-| **Azure CLI (`az`)** | 2.65+ (with Bicep CLI) | Required  | Required  | —           | —            | Bicep `what-if`/deploy, ACR import, migration job trigger, verification |
-| **kubectl**          | 1.29+                  | —         | Required  | —           | Required     | Namespace PSS labels, Secrets, `HTTPProxy`, pod probes                  |
-| **Helm**             | 3.14+                  | —         | Required  | —           | Required     | Chart lint, template, install, and zero-downtime upgrade                |
+| **Azure CLI (`az`)** | 2.65+ (with Bicep CLI) | Required  | Required  | N/A         | N/A          | Bicep `what-if`/deploy, ACR import, migration job trigger, verification |
+| **kubectl**          | 1.29+                  | N/A       | Required  | N/A         | Required     | Namespace PSS labels, Secrets, `HTTPProxy`, pod probes                  |
+| **Helm**             | 3.14+                  | N/A       | Required  | N/A         | Required     | Chart lint, template, install, and zero-downtime upgrade                |
 | **skopeo**           | 1.14+                  | Optional  | Optional  | Air-gap     | Air-gap      | Mirror or export/import multi-arch OCI bundles without Docker daemon    |
 | **psql / pg_dump**   | 16+                    | Required  | Required  | Optional    | Required     | RLS DBA bootstrap, coordinated backups, and restore verification        |
 | **openssl**          | 3.0+                   | Required  | Required  | Required    | Required     | High-entropy secret generation and TLS certificate chain checks         |
@@ -160,7 +160,7 @@ Install these tools on the administrator workstation (macOS, Linux, or Windows W
 
 ## 7. Hardware, compute, and storage sizing matrix
 
-| Tier                         | Concurrent users / engagements                      | App Compute (Next.js + Go Dispatcher)                                                       | PostgreSQL 16                                                                               | Object Storage (Evidence & Reports)                                 |
+| Tier                         | Concurrent users / engagements                      | App Compute (Go Server + Embedded SPA)                                                      | PostgreSQL 16                                                                               | Object Storage (Evidence & Reports)                                 |
 | ---------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | **Evaluation / Small**       | Up to 15 staff · 10 active engagements              | 1 replica · 1 vCPU · 2 GiB RAM (Azure ACA Consumption / 1 RHEL VM: 4 vCPU, 8 GiB RAM total) | 2 vCPU · 4 GiB RAM · 32 GiB SSD (`Standard_B2s`)                                            | 50 GiB (Azure Blob LRS / MinIO)                                     |
 | **Production Standard**      | 15–75 staff · 50 active engagements · Client Portal | 2–4 replicas · 1–2 vCPU · 2 GiB RAM each (Multi-AZ / 2+ ESXi hosts)                         | 2–4 vCPU · 8–16 GiB RAM · 128 GiB SSD Zone-Redundant HA (`Standard_D2ds_v4`)                | 250 GiB–1 TiB (Azure Blob ZRS with versioning / Enterprise S3)      |
@@ -198,7 +198,7 @@ Fill in this worksheet before beginning deployment so no values are improvised m
 :::
 
 1. **Placeholder secrets are rejected in production.** Both `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY` must be distinct, cryptographically random values of at least 32 bytes (`openssl rand -hex 32`). Reusing sample values causes immediate startup failure when `NODE_ENV=production`.
-2. **Better Auth 1.7 callback paths changed.** Register `/api/auth/callback/microsoft-entra-id` (Entra) and `/api/auth/callback/oidc` (or `/api/auth/callback/<OIDC_PROVIDER_ID>`) — **not** the legacy `/api/auth/oauth2/callback/...` paths. Entra requires a concrete tenant GUID (`common` is rejected).
+2. **Better Auth 1.7 callback paths changed.** Register `/api/auth/callback/microsoft-entra-id` (Entra) and `/api/auth/callback/oidc` (or `/api/auth/callback/<OIDC_PROVIDER_ID>`), **not** the legacy `/api/auth/oauth2/callback/...` paths. Entra requires a concrete tenant GUID (`common` is rejected).
 3. **Upload body limits default too low on proxies.** Nginx, Contour, Envoy, and Application Gateway often default to 1–32 MiB. DingoDocs defaults `MAX_UPLOAD_BYTES` to `104857600` (100 MiB); set reverse proxy body limits to **`110m` / `110MB`** and proxy read timeouts to **`180s`** for large evidence archives and PDF reports.
 4. **Managed PostgreSQL RLS role (`dingodocs_tenant`).** If the connecting DB user lacks `CREATEROLE`, migration `0016` prints a warning and RLS remains inactive (`db.tenant_rls.inactive`). Always run the DBA role grant script and confirm `SELECT pg_has_role(current_user, 'dingodocs_tenant', 'SET');` returns `t`.
 5. **Azure Blob Storage requires `Storage Blob Delegator` for Managed Identity downloads.** In addition to `Storage Blob Data Contributor`, DingoDocs's User Delegation SAS generator requires `Storage Blob Delegator` on the storage account (provisioned automatically by `deploy/azure/bicep/modules/storage.bicep`).

@@ -38,4 +38,4 @@ Set `DINGODOCS_API_URL` (or `DINGODOCS_URL`) and `DINGODOCS_API_KEY` for `/api/v
 
 ## Free tier (Apache-2.0)
 
-The free, self-hosted tier includes review separation of duties, SSO, audit log, multi-org, client portal, and retest. Local AI via Ollama is supported alongside optional cloud providers — keep assessment data on your own hardware when you need it.
+The free, self-hosted tier includes review separation of duties, SSO, audit log, multi-org, client portal, and retest. Local AI via Ollama is supported alongside optional cloud providers, so you can keep assessment data on your own hardware when you need it.

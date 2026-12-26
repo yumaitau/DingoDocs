@@ -94,13 +94,13 @@ Transfer `./dingodocs-airgap-1.0.0/` (plus the DingoDocs Git archive or `deploy/
 
 ## 3. Path A: Red Hat Enterprise Linux 9/10 (Rootless Podman & Systemd Quadlets)
 
-RHEL 9 and RHEL 10 ship with native **Podman Quadlets** (`podman-systemd-unit`), allowing systemd to manage rootless containers with automatic dependency ordering, restart policies, SELinux MCS isolation, and `podman secret` injection — with zero root container daemon.
+RHEL 9 and RHEL 10 ship with native **Podman Quadlets** (`podman-systemd-unit`), allowing systemd to manage rootless containers with automatic dependency ordering, restart policies, SELinux MCS isolation, and `podman secret` injection, with zero root container daemon.
 
 ::: landscape
-![DingoDocs On-Premises Reference Architecture — RHEL 9/10 Rootless Podman, Systemd Quadlets, SELinux Enforcing, Corporate PKI, and Air-Gapped Local AI](../diagrams/export/dingodocs-onprem-rhel-architecture.png)
+![DingoDocs On-Premises Reference Architecture: RHEL 9/10 Rootless Podman, Systemd Quadlets, SELinux Enforcing, Corporate PKI, and Air-Gapped Local AI](../diagrams/export/dingodocs-onprem-rhel-architecture.png)
 :::
 
-### 3.1 Step 1 — Host preparation (one-time `sudo` tasks)
+### 3.1 Step 1: Host preparation (one-time `sudo` tasks)
 
 Run these commands once as an administrator on the RHEL 9/10 server:
 
@@ -133,9 +133,9 @@ sudo firewall-cmd --reload
 **Encrypted host storage:** Place `/home/dingodocs/dingodocs/data` on a **LUKS-encrypted XFS/ext4 volume** (or encrypted SAN LUN) with at least 100 GiB free space. Do **not** place rootless Podman overlay storage on NFS.
 :::
 
-### 3.2 Step 2 — Place corporate TLS certificates and install Quadlets
+### 3.2 Step 2: Place corporate TLS certificates and install Quadlets
 
-Switch to the `dingodocs` service user (use `machinectl shell dingodocs@` or SSH directly as `dingodocs` so `XDG_RUNTIME_DIR` and the user systemd bus are properly initialised — avoid plain `su -`):
+Switch to the `dingodocs` service user (use `machinectl shell dingodocs@` or SSH directly as `dingodocs` so `XDG_RUNTIME_DIR` and the user systemd bus are properly initialised; avoid plain `su -`):
 
 ```bash
 # Verify systemd --user bus works
@@ -152,7 +152,7 @@ cd /opt/dingodocs-release
 ./deploy/on-prem/rhel-podman/install-rhel.sh
 ```
 
-### 3.3 Step 3 — Customise non-secret runtime config and create MinIO bucket
+### 3.3 Step 3: Customise non-secret runtime config and create MinIO bucket
 
 Edit `~/dingodocs/config/dingodocs.env` (never add secrets to this file; secrets are already stored in `podman secret ls`):
 
@@ -201,10 +201,10 @@ systemctl --user restart dingodocs-app.service dingodocs-caddy.service
 VMware Tanzu deployments use DingoDocs's official Helm chart with the **`values-onprem-tanzu.yaml`** overlay plus Project Contour `HTTPProxy` and cert-manager corporate CA manifests in `deploy/on-prem/vmware-tanzu/`.
 
 ::: landscape
-![DingoDocs On-Premises Enterprise Architecture — VMware Tanzu (TKG / vSphere with Tanzu), VMware Harbor Private Registry, Project Contour HTTPProxy, Antrea NetworkPolicy, and vSphere CSI](../diagrams/export/dingodocs-onprem-tanzu-architecture.png)
+![DingoDocs On-Premises Enterprise Architecture: VMware Tanzu (TKG / vSphere with Tanzu), VMware Harbor Private Registry, Project Contour HTTPProxy, Antrea NetworkPolicy, and vSphere CSI](../diagrams/export/dingodocs-onprem-tanzu-architecture.png)
 :::
 
-### 4.1 Step 1 — Mirror images into VMware Harbor and configure pull secret
+### 4.1 Step 1: Mirror images into VMware Harbor and configure pull secret
 
 1. Create a private Harbor project named `dingodocs` with **Vulnerability Scanning (Trivy) on push** and **Prevent vulnerable images from running (Critical)** enabled.
 2. Mirror or import the OCI bundle (`airgap-bundle.sh mirror` or `import`; see Section 2).
@@ -218,7 +218,7 @@ kubectl -n dingodocs create secret docker-registry harbor-pull-secret \
   --docker-password='<robot-token>'
 ```
 
-### 4.2 Step 2 — Provision PostgreSQL 16 and Object Storage (S3 or vSphere File RWX)
+### 4.2 Step 2: Provision PostgreSQL 16 and Object Storage (S3 or vSphere File RWX)
 
 - **Database (Recommended: VMware Tanzu for Postgres or external HA Patroni PostgreSQL 16):**
   Provision a TLS-enabled PostgreSQL 16 database `dingodocs` backed by an encrypted vSphere CSI `StorageClass` (`vsphere-block-encrypted`). Run the non-superuser + `dingodocs_tenant` RLS DBA SQL script (identical to Azure Guide Section 6) so tenant RLS is active from day one.
@@ -226,7 +226,7 @@ kubectl -n dingodocs create secret docker-registry harbor-pull-secret \
   - _Option 1 (Recommended for HA):_ On-premises S3-compatible store (MinIO operator, Ceph RGW, NetApp StorageGRID, or Dell ECS) with bucket `dingodocs-evidence`, versioning enabled, and TLS signed by your corporate CA.
   - _Option 2 (vSphere File Service RWX):_ Set `env.STORAGE_PROVIDER=local` and `persistence.enabled=true` with `persistence.storageClassName=vsphere-file-rwx` and `accessModes: [ReadWriteMany]` in your values override.
 
-### 4.3 Step 3 — Create runtime secrets and TLS certificate
+### 4.3 Step 3: Create runtime secrets and TLS certificate
 
 Never place passwords or keys in Helm values files committed to Git. Create `dingodocs-runtime-secrets` directly (or sync via External Secrets Operator from HashiCorp Vault):
 
@@ -248,7 +248,7 @@ kubectl apply -f deploy/on-prem/vmware-tanzu/clusterissuer-internal-ca.yaml
 kubectl -n dingodocs wait --for=condition=Ready certificate/dingodocs-tls --timeout=120s
 ```
 
-### 4.4 Step 4 — Deploy with Helm + Project Contour `HTTPProxy`
+### 4.4 Step 4: Deploy with Helm + Project Contour `HTTPProxy`
 
 Customise `charts/dingodocs/values-onprem-tanzu.yaml` (domain, Harbor repository, PostgreSQL/S3 egress CIDRs in `networkPolicy.egressRules`) and `deploy/on-prem/vmware-tanzu/httpproxy.yaml` (`fqdn`), then deploy:
 

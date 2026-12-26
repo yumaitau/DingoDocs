@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
   B[Browser] -->|TLS, session cookie, request ID| P[Reverse proxy]
-  P --> N[Next.js server]
+  P --> N[DingoDocs Go server]
   N -->|tenant-scoped SQL| D[(PostgreSQL)]
   N -->|opaque object keys| S[(Private object storage)]
   N -->|links only| M[SMTP provider]

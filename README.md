@@ -6,7 +6,7 @@
 
 DingoDocs is an open source, self-hosted penetration testing engagement and reporting platform. It keeps scope, assets, evidence, findings, review, reporting, client remediation, and retesting inside one auditable organisation boundary.
 
-The game-changing workflow is the built-in MCP server: pen testers and automated scanners can stay in the CLI and send terminal output, files, testing-journal notes, timeline events, finding write-ups, and evidence into DingoDocs as the engagement happens. Stdio MCP (`pnpm mcp`) and HTTP MCP (`POST /api/mcp`) are facades over the tenant-scoped REST API. Scanner ingest creates **draft** findings only — nothing is auto-published to the client.
+The game-changing workflow is the built-in MCP server: pen testers and automated scanners can stay in the CLI and send terminal output, files, testing-journal notes, timeline events, finding write-ups, and evidence into DingoDocs as the engagement happens. Stdio MCP (`pnpm mcp`) and HTTP MCP (`POST /api/mcp`) are facades over the tenant-scoped REST API. Scanner ingest creates **draft** findings only; nothing is auto-published to the client.
 
 The platform also provides the complete assessment workflow: a Go server with an embedded React SPA, Better Auth–compatible authentication, PostgreSQL with row-level security, organisation-aware RBAC, tenant-scoped repositories, append-only audit events, local/S3-compatible storage, background jobs, engagement delivery, white-label professional reporting, and a restricted client remediation and retesting portal.
 
@@ -42,7 +42,7 @@ From the terminal, the server exposes 29 tools covering engagements (`list_engag
 
 ## White-label penetration test reports
 
-Report templates ship with a full pentest structure: cover, document control, confidentiality notice, table of contents, executive summary, severity classification, scope, methodology, technical findings, prioritised recommendations, assessed assets, evidence register, glossary, and contacts. Set `branding.whiteLabel`, consultancy colours, and PNG/JPEG logo data URIs so client-facing PDF, DOCX, HTML, and Markdown exports carry your brand — not a product mark. Logos are accepted as data URIs only; remote URLs are rejected.
+Report templates ship with a full pentest structure: cover, document control, confidentiality notice, table of contents, executive summary, severity classification, scope, methodology, technical findings, prioritised recommendations, assessed assets, evidence register, glossary, and contacts. Set `branding.whiteLabel`, consultancy colours, and PNG/JPEG logo data URIs so client-facing PDF, DOCX, HTML, and Markdown exports carry your brand, not a product mark. Logos are accepted as data URIs only; remote URLs are rejected.
 
 ## Interface preview
 
