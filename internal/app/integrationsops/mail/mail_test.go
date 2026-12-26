@@ -91,3 +91,23 @@ func TestRequiresSTARTTLSWhenSMTPDoesNotUseImplicitTLS(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestSendSMTPRejectsHeaderInjection(t *testing.T) {
+	opts := SMTPOptions{Host: "127.0.0.1", Port: 1}
+	cases := []struct {
+		name string
+		msg  Message
+	}{
+		{"sender crlf", Message{From: "\"Dingo\r\nBcc: x@y.z\" <a@b.c>", To: "user@example.test", Subject: "Hi", Text: "Body"}},
+		{"recipient crlf", Message{From: "a@b.c", To: "\"User\r\nBcc: x@y.z\" <u@e.test>", Subject: "Hi", Text: "Body"}},
+		{"subject crlf", Message{From: "a@b.c", To: "u@e.test", Subject: "Hi\r\nBcc: x@y.z", Text: "Body"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := SendSMTP(context.Background(), opts, tc.msg)
+			if err == nil || !strings.Contains(err.Error(), "line break") {
+				t.Fatalf("expected header injection rejection, got %v", err)
+			}
+		})
+	}
+}

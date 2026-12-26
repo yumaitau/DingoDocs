@@ -1,0 +1,170 @@
+package jobs
+
+import (
+	"bufio"
+	"context"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+func startMockSMTP(t *testing.T) (host, port string, captured func() string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var mu sync.Mutex
+	var data strings.Builder
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				_, _ = c.Write([]byte("220 mock.local ESMTP\r\n"))
+				inData := false
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if inData {
+						if line == ".\r\n" {
+							inData = false
+							_, _ = c.Write([]byte("250 OK\r\n"))
+							continue
+						}
+						mu.Lock()
+						data.WriteString(line)
+						mu.Unlock()
+						continue
+					}
+					upper := strings.ToUpper(strings.TrimSpace(line))
+					switch {
+					case strings.HasPrefix(upper, "EHLO"), strings.HasPrefix(upper, "HELO"):
+						_, _ = c.Write([]byte("250-mock.local\r\n250 8BITMIME\r\n"))
+					case strings.HasPrefix(upper, "MAIL FROM:"):
+						_, _ = c.Write([]byte("250 OK\r\n"))
+					case strings.HasPrefix(upper, "RCPT TO:"):
+						_, _ = c.Write([]byte("250 OK\r\n"))
+					case upper == "DATA":
+						inData = true
+						_, _ = c.Write([]byte("354 End data with <CR><LF>.<CR><LF>\r\n"))
+					case upper == "QUIT":
+						_, _ = c.Write([]byte("221 Bye\r\n"))
+						return
+					default:
+						_, _ = c.Write([]byte("500 Unknown command\r\n"))
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	h, p, _ := net.SplitHostPort(ln.Addr().String())
+	return h, p, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return data.String()
+	}
+}
+
+func TestSendSMTPRequiresSTARTTLSByDefault(t *testing.T) {
+	host, port, captured := startMockSMTP(t)
+	t.Setenv("SMTP_HOST", host)
+	t.Setenv("SMTP_PORT", port)
+	t.Setenv("SMTP_SECURE", "false")
+	t.Setenv("SMTP_REQUIRE_TLS", "")
+	t.Setenv("SMTP_FROM", "DingoDocs <notify@dingodocs.test>")
+
+	err := sendSMTP(context.Background(), "ops@example.test", "Finding published", "Body")
+	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
+		t.Fatalf("expected STARTTLS refusal by default, got %v", err)
+	}
+	if captured() != "" {
+		t.Fatalf("unexpected data sent without STARTTLS: %q", captured())
+	}
+
+	t.Setenv("SMTP_REQUIRE_TLS", "false")
+	if err := sendSMTP(context.Background(), "ops@example.test", "Finding published", "Line 1\rLine 2\nLine 3"); err != nil {
+		t.Fatalf("expected send with SMTP_REQUIRE_TLS=false, got %v", err)
+	}
+	got := captured()
+	if !strings.Contains(got, "Line 1\r\nLine 2\r\nLine 3") {
+		t.Fatalf("expected normalised CRLF body, got %q", got)
+	}
+	if strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\r") {
+		t.Fatalf("bare CR remained in SMTP payload: %q", got)
+	}
+}
+
+func TestSendSMTPRejectsHeaderInjection(t *testing.T) {
+	t.Setenv("SMTP_HOST", "127.0.0.1")
+	t.Setenv("SMTP_PORT", "1")
+	t.Setenv("SMTP_FROM", "DingoDocs <notify@dingodocs.test>")
+
+	if err := sendSMTP(context.Background(), "ops@example.test", "Subject\r\nBcc: evil@example.test", "Body"); err == nil || !strings.Contains(err.Error(), "line break") {
+		t.Fatalf("subject injection accepted: %v", err)
+	}
+	if err := sendSMTP(context.Background(), "\"Ops\r\nBcc: evil@example.test\" <ops@example.test>", "Subject", "Body"); err == nil || !strings.Contains(err.Error(), "line break") {
+		t.Fatalf("recipient injection accepted: %v", err)
+	}
+	t.Setenv("SMTP_FROM", "\"Dingo\r\nBcc: evil@example.test\" <notify@dingodocs.test>")
+	if err := sendSMTP(context.Background(), "ops@example.test", "Subject", "Body"); err == nil || !strings.Contains(err.Error(), "line break") {
+		t.Fatalf("sender injection accepted: %v", err)
+	}
+}
+
+func TestQueueAndDeliveryHelpers(t *testing.T) {
+	// SignWebhookPayload matches expected prefix and length.
+	sig := SignWebhookPayload("whsec_test", 1700000000, []byte(`{"id":"1"}`))
+	if !strings.HasPrefix(sig, "v1=") || len(sig) != 67 {
+		t.Fatalf("unexpected signature: %q", sig)
+	}
+	if sig != SignWebhookPayload("whsec_test", 1700000000, []byte(`{"id":"1"}`)) || sig == SignWebhookPayload("whsec_other", 1700000000, []byte(`{"id":"1"}`)) {
+		t.Fatal("signature determinism/key binding failed")
+	}
+
+	// RetryDelay grows exponentially and caps at 3600s.
+	if RetryDelay(1) != 30*time.Second || RetryDelay(2) != 60*time.Second || RetryDelay(20) != 3600*time.Second {
+		t.Fatalf("unexpected retry delays: %v %v %v", RetryDelay(1), RetryDelay(2), RetryDelay(20))
+	}
+
+	// truncate preserves valid UTF-8 boundaries.
+	multi := "ab" + strings.Repeat("é", 10)
+	for limit := 1; limit <= len(multi); limit++ {
+		cut := truncate(multi, limit)
+		if len(cut) > limit || !utf8.ValidString(cut) {
+			t.Fatalf("truncate(%d) = %q invalid", limit, cut)
+		}
+	}
+
+	// LeaseSeconds enforces 60s minimum and 1800s default.
+	t.Setenv("JOB_LEASE_SECONDS", "")
+	if LeaseSeconds() != 1800 {
+		t.Fatalf("default lease = %d", LeaseSeconds())
+	}
+	t.Setenv("JOB_LEASE_SECONDS", "15")
+	if LeaseSeconds() != 60 {
+		t.Fatalf("clamped lease = %d", LeaseSeconds())
+	}
+	t.Setenv("JOB_LEASE_SECONDS", "120")
+	if LeaseSeconds() != 120 {
+		t.Fatalf("custom lease = %d", LeaseSeconds())
+	}
+
+	// InternalJobToken is deterministic 64-hex SHA-256 HMAC.
+	tok := InternalJobToken("secret-key")
+	if len(tok) != 64 || tok != InternalJobToken("secret-key") || tok == InternalJobToken("other-key") {
+		t.Fatalf("unexpected internal token: %q", tok)
+	}
+}

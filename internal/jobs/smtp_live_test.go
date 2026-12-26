@@ -21,6 +21,7 @@ func TestNotificationSMTPLive(t *testing.T) {
 	host, port, _ := strings.Cut(addr, ":")
 	t.Setenv("SMTP_HOST", host)
 	t.Setenv("SMTP_PORT", port)
+	t.Setenv("SMTP_REQUIRE_TLS", "false")
 	t.Setenv("SMTP_FROM", "DingoDocs <notify@dingodocs.test>")
 	to := "ops-" + time.Now().Format("150405.000000") + "@example.com"
 	if err := sendSMTP(context.Background(), to, "Finding published: Ünicode", "Line one\nLine two"); err != nil {

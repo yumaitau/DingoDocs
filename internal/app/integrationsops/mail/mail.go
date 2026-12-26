@@ -68,6 +68,12 @@ func SMTPTransportOptions(getenv func(string) string) (SMTPOptions, error) {
 
 // SendSMTP delivers one plain-text message.
 func SendSMTP(ctx context.Context, o SMTPOptions, m Message) error {
+	if strings.ContainsAny(m.From, "\r\n") {
+		return errors.New("sender address contains a line break")
+	}
+	if strings.ContainsAny(m.To, "\r\n") {
+		return errors.New("recipient address contains a line break")
+	}
 	sender, err := mail.ParseAddress(m.From)
 	if err != nil {
 		return fmt.Errorf("sender address is invalid: %w", err)
@@ -135,7 +141,7 @@ func SendSMTP(ctx context.Context, o SMTPOptions, m Message) error {
 		"Content-Type: text/plain; charset=utf-8",
 		"Content-Transfer-Encoding: 8bit",
 		"",
-		strings.ReplaceAll(strings.ReplaceAll(m.Text, "\r\n", "\n"), "\n", "\r\n"),
+		strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(m.Text, "\r\n", "\n"), "\r", "\n"), "\n", "\r\n"),
 	}, "\r\n")
 	if _, err := writer.Write([]byte(body)); err != nil {
 		return err

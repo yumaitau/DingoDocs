@@ -15,8 +15,9 @@ import (
 )
 
 // sendSMTP mirrors the nodemailer transport the Node worker used: SMTP_HOST,
-// SMTP_PORT (587), SMTP_SECURE ("true" = implicit TLS, otherwise STARTTLS
-// when offered), optional SMTP_USER/SMTP_PASSWORD, and SMTP_FROM.
+// SMTP_PORT (587), SMTP_SECURE ("true" = implicit TLS, otherwise STARTTLS),
+// SMTP_REQUIRE_TLS (defaults to true when SMTP_SECURE != "true"), optional
+// SMTP_USER/SMTP_PASSWORD, and SMTP_FROM (falling back to EMAIL_FROM).
 func sendSMTP(ctx context.Context, to, subject, text string) error {
 	host := os.Getenv("SMTP_HOST")
 	if host == "" {
@@ -28,7 +29,16 @@ func sendSMTP(ctx context.Context, to, subject, text string) error {
 	}
 	from := os.Getenv("SMTP_FROM")
 	if from == "" {
+		from = os.Getenv("EMAIL_FROM")
+	}
+	if from == "" {
 		from = "DingoDocs <noreply@localhost>"
+	}
+	if strings.ContainsAny(from, "\r\n") {
+		return errors.New("SMTP_FROM contains a line break")
+	}
+	if strings.ContainsAny(to, "\r\n") {
+		return errors.New("notification recipient contains a line break")
 	}
 	sender, err := mail.ParseAddress(from)
 	if err != nil {
@@ -42,12 +52,21 @@ func sendSMTP(ctx context.Context, to, subject, text string) error {
 		return errors.New("notification subject contains a line break")
 	}
 
+	secure := os.Getenv("SMTP_SECURE") == "true"
+	requireTLS := !secure
+	switch os.Getenv("SMTP_REQUIRE_TLS") {
+	case "false":
+		requireTLS = false
+	case "true":
+		requireTLS = true
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	address := net.JoinHostPort(host, port)
 	dialer := &net.Dialer{}
 	var conn net.Conn
-	if os.Getenv("SMTP_SECURE") == "true" {
+	if secure {
 		conn, err = (&tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}).DialContext(ctx, "tcp", address)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", address)
@@ -64,11 +83,13 @@ func sendSMTP(ctx context.Context, to, subject, text string) error {
 		return err
 	}
 	defer client.Close()
-	if os.Getenv("SMTP_SECURE") != "true" {
+	if !secure {
 		if ok, _ := client.Extension("STARTTLS"); ok {
 			if err := client.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
 				return err
 			}
+		} else if requireTLS {
+			return errors.New("SMTP server does not support STARTTLS")
 		}
 	}
 	if user, password := os.Getenv("SMTP_USER"), os.Getenv("SMTP_PASSWORD"); user != "" && password != "" {
@@ -95,7 +116,7 @@ func sendSMTP(ctx context.Context, to, subject, text string) error {
 		"Content-Type: text/plain; charset=utf-8",
 		"Content-Transfer-Encoding: 8bit",
 		"",
-		strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n"),
+		strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), "\n", "\r\n"),
 	}, "\r\n")
 	if _, err := writer.Write([]byte(message)); err != nil {
 		return err
