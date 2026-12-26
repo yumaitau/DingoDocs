@@ -99,14 +99,18 @@ describe("api client", () => {
     expect(await api("/api/app/noop")).toBeNull();
   });
 
-  it("collects repeated FormData keys as arrays", () => {
+  it("collects repeated FormData keys as arrays without prototype collisions", () => {
     const fd = new FormData();
     fd.append("scope", "engagements:read");
     fd.append("scope", "findings:read");
     fd.append("name", "Scanner key");
-    expect(formObject(fd)).toEqual({
-      scope: ["engagements:read", "findings:read"],
-      name: "Scanner key",
-    });
+    fd.append("toString", "custom");
+    fd.append("__proto__", "safe");
+    const obj = formObject(fd);
+    expect(obj.scope).toEqual(["engagements:read", "findings:read"]);
+    expect(obj.name).toBe("Scanner key");
+    expect(obj.toString).toBe("custom");
+    expect(Object.prototype.hasOwnProperty.call(obj, "__proto__")).toBe(true);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });

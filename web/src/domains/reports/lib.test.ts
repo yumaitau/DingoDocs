@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { label } from "./layout-editor";
-import { osaiFileStem, osaiReadiness, safeReportImage } from "./lib";
+import {
+  formatDateTime,
+  newBlockId,
+  osaiFileStem,
+  osaiReadiness,
+  safeExternalHttpUrl,
+  safeReportImage,
+} from "./lib";
 
 // Client-side ports of src/lib/reports/layout.test.ts (the editor runs
 // osaiReadiness/safeReportImage in the browser; Go tests cover the server).
@@ -53,5 +60,38 @@ describe("report layout client helpers", () => {
       "page break",
       "table of contents",
     ]);
+  });
+
+  it("handles invalid dates/time zones, validates external URLs, and generates fallback block IDs", () => {
+    expect(formatDateTime(null, "Australia/Sydney")).toBe("Not set");
+    expect(formatDateTime("invalid-date", "Australia/Sydney")).toBe("Not set");
+    expect(formatDateTime("2026-07-01T00:00:00Z", "Invalid/Zone")).toBe(
+      "2026-07-01T00:00:00.000Z",
+    );
+
+    expect(safeExternalHttpUrl("https://help.offsec.com/hc/en-us")).toBe(
+      "https://help.offsec.com/hc/en-us",
+    );
+    for (const bad of [
+      "",
+      "javascript:alert(1)",
+      "https:evil.example",
+      "file:///etc/passwd",
+    ]) {
+      expect(safeExternalHttpUrl(bad)).toBeNull();
+    }
+
+    const uuidPattern =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    expect(newBlockId()).toMatch(uuidPattern);
+    const originalCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {
+      getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto),
+    });
+    try {
+      expect(newBlockId()).toMatch(uuidPattern);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

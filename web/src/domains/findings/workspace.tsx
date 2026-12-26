@@ -21,12 +21,13 @@ type QaFinding = {
 
 /** Port of EngagementQaSection (src/features/engagements/engagement-panels.tsx). */
 export function EngagementQaSection({ engagementId }: WorkspaceSectionProps) {
+  const encodedEngagementId = encodeURIComponent(engagementId);
   const { data } = useQuery({
     ...sectionQueryOptions,
     queryKey: ["findings", "engagement", engagementId, "qa"],
     queryFn: () =>
       api<{ findings: QaFinding[] }>(
-        `/api/app/findings/engagements/${engagementId}/qa`,
+        `/api/app/findings/engagements/${encodedEngagementId}/qa`,
       ),
   });
   if (!data) return null;
@@ -52,7 +53,7 @@ export function EngagementQaSection({ engagementId }: WorkspaceSectionProps) {
               <div>
                 <h3 className="font-medium">
                   <Link
-                    to={`/engagements/${engagementId}?view=findings`}
+                    to={`/engagements/${encodedEngagementId}?view=findings`}
                     className="hover:underline"
                   >
                     {finding.identifier}

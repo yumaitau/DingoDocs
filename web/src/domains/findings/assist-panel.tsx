@@ -42,7 +42,8 @@ export function FindingAssistPanel({
   const [intelError, setIntelError] = useState<string | null>(null);
   const [intelPending, setIntelPending] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
-  const base = `/api/app/findings/findings/${findingId}`;
+  const [acceptPending, setAcceptPending] = useState(false);
+  const base = `/api/app/findings/findings/${encodeURIComponent(findingId)}`;
 
   async function request(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -62,12 +63,15 @@ export function FindingAssistPanel({
 
   async function accept(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setAcceptPending(true);
     setAcceptError(null);
     try {
       await action(`${base}/assist/accept`, formObject(event.currentTarget));
       await refreshEngagementQueries(queryClient);
     } catch (error) {
       setAcceptError(errorText(error));
+    } finally {
+      setAcceptPending(false);
     }
   }
 
@@ -150,7 +154,9 @@ export function FindingAssistPanel({
           </Button>
         </form>
         {state.error ? (
-          <p className="text-sm text-red-700">{state.error}</p>
+          <p role="alert" className="text-sm text-red-700">
+            {state.error}
+          </p>
         ) : null}
         {state.draft ? (
           <div className="space-y-2 rounded border bg-muted p-3">
@@ -165,11 +171,13 @@ export function FindingAssistPanel({
                 <input type="hidden" name="findingId" value={findingId} />
                 <input type="hidden" name="field" value={state.field} />
                 <input type="hidden" name="draft" value={state.draft} />
-                <Button type="submit" size="sm">
+                <Button type="submit" size="sm" disabled={acceptPending}>
                   Accept into {state.field}
                 </Button>
                 {acceptError ? (
-                  <p className="mt-2 text-sm text-red-700">{acceptError}</p>
+                  <p role="alert" className="mt-2 text-sm text-red-700">
+                    {acceptError}
+                  </p>
                 ) : null}
               </form>
             ) : (
@@ -189,7 +197,9 @@ export function FindingAssistPanel({
           {intelPending ? "Enriching…" : "Enrich EPSS / KEV / Exploit-DB"}
         </Button>
         {intelError ? (
-          <p className="text-sm text-red-700">{intelError}</p>
+          <p role="alert" className="text-sm text-red-700">
+            {intelError}
+          </p>
         ) : null}
       </div>
     </details>

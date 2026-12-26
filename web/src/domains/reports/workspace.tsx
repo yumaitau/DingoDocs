@@ -19,7 +19,7 @@ export function EngagementReportsSection({
     queryKey: ["reports", "engagement", engagementId],
     queryFn: () =>
       api<{ reports: Row[] }>(
-        `/api/app/reports/engagements/${engagementId}/reports`,
+        `/api/app/reports/engagements/${encodeURIComponent(engagementId)}/reports`,
       ),
   });
   const rows = data?.reports ?? [];
@@ -44,7 +44,7 @@ export function EngagementReportsSection({
               <div>
                 <h3 className="font-medium">
                   <Link
-                    to={`/reports/${report.id}`}
+                    to={`/reports/${encodeURIComponent(report.id)}`}
                     className="hover:underline"
                   >
                     {report.title}

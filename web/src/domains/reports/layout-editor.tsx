@@ -20,6 +20,7 @@ import { formObject } from "@/lib/api";
 import { isSafeInternalPath } from "@/lib/internal-path";
 import {
   MAX_IMAGE_LENGTH,
+  newBlockId,
   osaiReadiness,
   safeReportImage,
   sectionTypes,
@@ -519,7 +520,7 @@ function BlockPalette() {
     return (
       <ReportBlock
         section={{
-          id: crypto.randomUUID(),
+          id: newBlockId(),
           type,
           title: label(type),
           content: "",
@@ -597,6 +598,7 @@ function BlockInspector() {
       setError("Choose a PNG or JPEG screenshot under 2 MB.");
       return;
     }
+    const targetId = selectedId;
     const reader = new FileReader();
     reader.onerror = () => setError("Could not read this image.");
     reader.onload = () => {
@@ -606,7 +608,16 @@ function BlockInspector() {
         !safeReportImage(imageDataUri)
       )
         setError("Invalid PNG or JPEG image.");
-      else update({ options: { ...section!.options, imageDataUri } });
+      else
+        actions.setProp(
+          targetId!,
+          (props: { section: ReportSectionDefinition }) => {
+            props.section = {
+              ...props.section,
+              options: { ...props.section.options, imageDataUri },
+            };
+          },
+        );
     };
     reader.readAsDataURL(file);
   }
@@ -740,7 +751,7 @@ function BlockInspector() {
               query
                 .parseReactElement(
                   <ReportBlock
-                    section={{ ...section, id: crypto.randomUUID() }}
+                    section={{ ...clone(section), id: newBlockId() }}
                   />,
                 )
                 .toNodeTree(),

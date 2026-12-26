@@ -27,6 +27,7 @@ import {
   formatDateTime,
   PageHeader,
   PageLoading,
+  safeExternalHttpUrl,
   throwIfNotFound,
   type ReportExam,
   type ReportTemplateDefinition,
@@ -223,7 +224,9 @@ export function ReportsPage() {
                     {report.status.replaceAll("_", " ")}
                   </StatusPill>
                   <Button asChild variant="secondary" size="sm">
-                    <Link to={`/reports/${report.id}`}>Open</Link>
+                    <Link to={`/reports/${encodeURIComponent(report.id)}`}>
+                      Open
+                    </Link>
                   </Button>
                 </div>
               ))}
@@ -305,6 +308,7 @@ export function ReportPage() {
   } = data;
   const encodedReportId = encodeURIComponent(report.id);
   const base = `/api/app/reports/reports/${encodedReportId}`;
+  const guideHref = safeExternalHttpUrl(data.guideUrl);
   return (
     <>
       <PageHeader
@@ -388,10 +392,10 @@ export function ReportPage() {
               <pre className="mt-3 overflow-x-auto rounded bg-white p-3 text-xs">{`7z a ${data.examStem}.7z ${data.examStem}.pdf\n7z l ${data.examStem}.7z\nstat -c %s ${data.examStem}.7z\nmd5sum ${data.examStem}.7z`}</pre>
               <p className="mt-2 text-sm">
                 Compare the local archive MD5 with the portal hash after upload.{" "}
-                {/^https?:\/\//i.test(data.guideUrl) ? (
+                {guideHref ? (
                   <a
                     className="underline"
-                    href={data.guideUrl}
+                    href={guideHref}
                     target="_blank"
                     rel="noreferrer"
                   >

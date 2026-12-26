@@ -157,12 +157,18 @@ export function formObject(form: HTMLFormElement | FormData) {
   const data = form instanceof FormData ? form : new FormData(form);
   const out: Record<string, FormDataEntryValue | FormDataEntryValue[]> = {};
   for (const [key, value] of data.entries()) {
-    const existing = out[key];
-    if (existing === undefined) out[key] = value;
-    else
-      out[key] = Array.isArray(existing)
-        ? [...existing, value]
-        : [existing, value];
+    const hasOwn = Object.prototype.hasOwnProperty.call(out, key);
+    const next = hasOwn
+      ? Array.isArray(out[key])
+        ? [...out[key], value]
+        : [out[key], value]
+      : value;
+    Object.defineProperty(out, key, {
+      value: next,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return out;
 }

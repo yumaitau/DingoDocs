@@ -71,12 +71,26 @@ describe("MarkdownField conversion", () => {
 
   it("drops malformed or script links during markdown and HTML conversion", () => {
     expect(markdownToHtml("[click](https:evil.example)")).not.toContain("<a ");
+    expect(markdownToHtml("[empty](https://)")).not.toContain("<a ");
     expect(
       htmlToMarkdown('<p><a href="javascript:alert(1)">Click</a></p>'),
     ).toBe("Click");
     expect(
+      htmlToMarkdown('<p><a href="/\\evil.example">Backslash</a></p>'),
+    ).toBe("Backslash");
+    expect(
       htmlToMarkdown('<p><a href="https://example.com/ref">Ref</a></p>'),
     ).toBe("[Ref](https://example.com/ref)");
+  });
+
+  it("preserves formatting tokens inside link URLs without corrupting href", () => {
+    const html = markdownToHtml(
+      "Check [**bold** link](https://example.com/*wild*/`code`?a=1&b=2)",
+    );
+    expect(html).toContain(
+      'href="https://example.com/*wild*/%60code%60?a=1&amp;b=2"',
+    );
+    expect(html).toContain("<strong>bold</strong> link</a>");
   });
 
   it("parses HTML inertly in htmlToMarkdown without executing inline handlers", () => {

@@ -103,19 +103,40 @@ function safeImageUrl(value: string) {
 function safeLinkUrl(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  if (
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !/[\0-\x1f\x7f\s\\]/.test(trimmed)
+  ) {
+    return trimmed;
+  }
   return safeImageUrl(trimmed);
 }
 
-function inlineMarkdown(value: string) {
+function formatPlainInline(value: string) {
   return escapeHtml(value)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
-    .replace(
-      /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
-      '<a href="$2" rel="noopener noreferrer nofollow">$1</a>',
-    );
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+}
+
+function inlineMarkdown(value: string) {
+  const linkPattern = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  let out = "";
+  let lastIndex = 0;
+  for (const match of value.matchAll(linkPattern)) {
+    const start = match.index ?? 0;
+    out += formatPlainInline(value.slice(lastIndex, start));
+    const safe = safeImageUrl(match[2]);
+    if (safe) {
+      out += `<a href="${escapeHtml(safe)}" rel="noopener noreferrer nofollow">${formatPlainInline(match[1])}</a>`;
+    } else {
+      out += formatPlainInline(match[0]);
+    }
+    lastIndex = start + match[0].length;
+  }
+  out += formatPlainInline(value.slice(lastIndex));
+  return out;
 }
 
 export function htmlToMarkdown(html: string) {
