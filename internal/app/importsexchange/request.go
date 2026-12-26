@@ -248,6 +248,7 @@ func parseFormData(body []byte, contentType string, flavour formFlavour) (*formD
 		if flavour == undiciForm {
 			var ok bool
 			if name, filename, hasFilename, ok = undiciDisposition(part.Header.Get("Content-Disposition")); !ok {
+				_ = part.Close()
 				return nil, errFormData
 			}
 		} else {
@@ -255,11 +256,13 @@ func parseFormData(body []byte, contentType string, flavour formFlavour) (*formD
 			var hasName bool
 			name, hasName = dparams["name"]
 			if err != nil || disposition != "form-data" || !hasName {
+				_ = part.Close()
 				return nil, errFormData
 			}
 			filename, hasFilename = dparams["filename"] // filename* is decoded into it
 		}
 		data, err := io.ReadAll(part)
+		_ = part.Close()
 		if err != nil {
 			return nil, errFormData
 		}

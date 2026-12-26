@@ -142,8 +142,10 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 	primary := safeColour(m.Theme.PrimaryColour, "#174b6b")
 	accent := safeColour(m.Theme.AccentColour, "#d59b2d")
 	bodySize := m.Theme.BodySize
-	if bodySize <= 0 {
+	if math.IsNaN(bodySize) || math.IsInf(bodySize, 0) || bodySize <= 0 {
 		bodySize = 11
+	} else if bodySize > 72 {
+		bodySize = 72
 	}
 	d.setFont("body", bodySize)
 	d.addPage()
@@ -160,7 +162,7 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 			logo := LogoBytes(m.LogoDataURI)
 			placed := false
 			if logo != nil {
-				if img, err := loadReportImage(*m.LogoDataURI); err == nil && img != nil {
+				if img, err := loadReportImage(*m.LogoDataURI); err == nil && img != nil && img.width > 0 && img.height > 0 {
 					imageSeq++
 					name := fmt.Sprintf("logo-%d", imageSeq)
 					opts := fpdf.ImageOptions{ImageType: img.kind, ReadDpi: false}
@@ -251,7 +253,7 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			if img != nil {
+			if img != nil && img.width > 0 && img.height > 0 {
 				scale := math.Min(math.Min(d.contentWidth()/float64(img.width), 430/float64(img.height)), 1)
 				h := float64(img.height) * scale
 				d.ensureSpace(h + 40)
@@ -259,9 +261,10 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 				imageSeq++
 				name := fmt.Sprintf("img-%d", imageSeq)
 				opts := fpdf.ImageOptions{ImageType: img.kind}
-				f.RegisterImageOptionsReader(name, opts, bytes.NewReader(img.bytes))
-				f.ImageOptions(name, 72, y, float64(img.width)*scale, h, false, opts, 0, "")
-				f.SetY(y + h + 10)
+				if info := f.RegisterImageOptionsReader(name, opts, bytes.NewReader(img.bytes)); info != nil && !f.Err() {
+					f.ImageOptions(name, 72, y, float64(img.width)*scale, h, false, opts, 0, "")
+					f.SetY(y + h + 10)
+				}
 			}
 			if content != "" {
 				d.text(content, 8, "L")
@@ -350,11 +353,20 @@ func spaced(s string) string { return s }
 // clip shortens a single-line label to width (PDFKit lineBreak:false clips).
 func clip(d *pdfDoc, s string, width float64) string {
 	s = strings.ReplaceAll(s, "\n", " ")
-	for s != "" && d.f.GetStringWidth(d.txt(s)) > width {
-		r := []rune(s)
-		s = string(r[:len(r)-1])
+	if s == "" || d.f.GetStringWidth(d.txt(s)) <= width {
+		return s
 	}
-	return s
+	r := []rune(s)
+	lo, hi := 0, len(r)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if d.f.GetStringWidth(d.txt(string(r[:mid]))) <= width {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return string(r[:lo])
 }
 
 func pdfDataSection(d *pdfDoc, m *DocumentModel, t, primary, accent string) {

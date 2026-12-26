@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"strings"
@@ -354,5 +355,18 @@ func TestPDFMultiPageTableAndEmptyGuards(t *testing.T) {
 	w.table(nil, [][]string{{"a"}}, "174B6B")
 	if w.body.Len() != 0 {
 		t.Fatal("expected empty docx table for nil headers")
+	}
+}
+
+func TestPDFBodySizeBoundsAndLongHeaderClipping(t *testing.T) {
+	for _, size := range []float64{math.NaN(), math.Inf(1), -5, 0, 500} {
+		m := fixtureModel()
+		m.Theme.BodySize = size
+		m.Theme.HeaderLeft = ptr(strings.Repeat("Very Long Organisation Header ", 200))
+		m.Theme.FooterLeft = ptr(strings.Repeat("Very Long Footer Reference ", 200))
+		pdf, err := Render(m, "pdf")
+		if err != nil || string(pdf[:4]) != "%PDF" {
+			t.Fatalf("pdf render failed for BodySize=%v: %v", size, err)
+		}
 	}
 }

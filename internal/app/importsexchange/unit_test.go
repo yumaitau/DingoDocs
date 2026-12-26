@@ -1,8 +1,13 @@
 package importsexchange
 
 import (
+	"context"
 	"errors"
+	"math"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"dingodocs/internal/app/importsexchange/scanner"
 	"dingodocs/internal/authz"
@@ -25,10 +30,39 @@ func TestAttemptRunIDMatchesUUIDv5(t *testing.T) {
 
 func TestToFixed1MatchesJavaScript(t *testing.T) {
 	// (x).toFixed(1) in Node.
-	for in, want := range map[float64]string{0: "0.0", 7.25: "7.3", 7.35: "7.3", 9.8: "9.8", 10: "10.0", 0.05: "0.1", 0.04: "0.0", 5.55: "5.5"} {
+	for in, want := range map[float64]string{0: "0.0", 7.25: "7.3", 7.35: "7.3", 9.8: "9.8", 10: "10.0", 0.05: "0.1", 0.04: "0.0", 5.55: "5.5", -0.1: "-0.1", -7.25: "-7.3"} {
 		if got := toFixed1(in); got != want {
 			t.Errorf("toFixed1(%v) = %s, want %s", in, got, want)
 		}
+	}
+	if got := toFixed1(math.NaN()); got != "NaN" {
+		t.Fatalf("toFixed1(NaN) = %q", got)
+	}
+	if got := toFixed1(math.Inf(1)); got != "Infinity" {
+		t.Fatalf("toFixed1(+Inf) = %q", got)
+	}
+	if got := toFixed1(math.Inf(-1)); got != "-Infinity" {
+		t.Fatalf("toFixed1(-Inf) = %q", got)
+	}
+}
+
+func TestDueAtFromSlaBoundsOverflowAndLocalStorageExistsRejectsDirs(t *testing.T) {
+	now := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	if got := dueAtFromSla("high", "c1", []slaPolicy{{severity: "high", days: 999_999}}, now); got != nil {
+		t.Fatalf("overflowing SLA days must return nil, got %v", *got)
+	}
+	if got := dueAtFromSla("high", "c1", []slaPolicy{{severity: "high", days: 30}}, now); got == nil || !got.Equal(now.Add(30*24*time.Hour)) {
+		t.Fatalf("expected +30d, got %v", got)
+	}
+
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "org", "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store := &localStorage{root: root}
+	exists, err := store.Exists(context.Background(), "org/sub")
+	if err != nil || exists {
+		t.Fatalf("directory key must not report Exists=true: exists=%v err=%v", exists, err)
 	}
 }
 

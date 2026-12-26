@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -307,10 +308,12 @@ values ($1, 'evidence.scan', $2::jsonb, $3)`, actor.OrganisationID, `{"evidenceI
 		return onStored(ctx, row)
 	})
 	if err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
 		if d, ok := provider.(storage.Destroyer); ok {
-			_ = d.Destroy(context.WithoutCancel(ctx), stored.Key)
+			_ = d.Destroy(cleanupCtx, stored.Key)
 		} else {
-			_ = provider.Delete(context.WithoutCancel(ctx), stored.Key)
+			_ = provider.Delete(cleanupCtx, stored.Key)
 		}
 	}
 	return err
@@ -323,7 +326,7 @@ func (s *service) evidenceRetention(ctx context.Context, clientID string) *time.
 	err := s.d.DB.Q(ctx).QueryRow(ctx, `select case when jsonb_typeof(retention_policy->'evidenceDays') = 'number'
   then (retention_policy->>'evidenceDays')::float8 end
 from clients where id = $1 and deleted_at is null limit 1`, clientID).Scan(&days)
-	if err != nil || days == nil || *days <= 0 {
+	if err != nil || days == nil || math.IsNaN(*days) || math.IsInf(*days, 0) || *days <= 0 || *days > 36500 {
 		return nil
 	}
 	t := time.Now().Add(time.Duration(*days * float64(24*time.Hour)))
@@ -429,8 +432,8 @@ func (l *localStorage) Exists(_ context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, err = os.Stat(path)
-	return err == nil, nil
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir(), nil
 }
 
 func (l *localStorage) HealthCheck(context.Context) error { return os.MkdirAll(l.root, 0o700) }

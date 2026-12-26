@@ -1357,9 +1357,9 @@ func MapSeverity(value any) string {
 	return "informational"
 }
 
-// NumberValue returns the float behind an optional Num.
+// NumberValue returns the finite float behind an optional Num.
 func NumberValue(n *Num) (float64, bool) {
-	if n == nil || math.IsNaN(float64(*n)) {
+	if n == nil || math.IsNaN(float64(*n)) || math.IsInf(float64(*n), 0) {
 		return 0, false
 	}
 	return float64(*n), true

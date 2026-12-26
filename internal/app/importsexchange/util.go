@@ -84,21 +84,38 @@ func assertWritable(status string, archivedAt *time.Time) error {
 	return nil
 }
 
-// toFixed1 is Number.prototype.toFixed(1) for x >= 0 (ties round up, using
-// the exact binary value like ECMAScript).
+// toFixed1 is Number.prototype.toFixed(1) (ties round away from zero, using
+// the exact binary value like ECMAScript) with guards against non-finite inputs.
 func toFixed1(x float64) string {
-	if x >= 1e21 {
+	if math.IsNaN(x) {
+		return "NaN"
+	}
+	if math.IsInf(x, 1) {
+		return "Infinity"
+	}
+	if math.IsInf(x, -1) {
+		return "-Infinity"
+	}
+	if math.Abs(x) >= 1e21 {
 		return strconv.FormatFloat(x, 'g', -1, 64)
+	}
+	neg := x < 0
+	if neg {
+		x = -x
 	}
 	r := new(big.Rat).SetFloat64(x)
 	r.Mul(r, big.NewRat(10, 1))
 	r.Add(r, big.NewRat(1, 2))
-	n := new(big.Int).Quo(r.Num(), r.Denom()) // floor for positive values
+	n := new(big.Int).Quo(r.Num(), r.Denom()) // floor for non-negative values
 	s := n.String()
 	if len(s) == 1 {
 		s = "0" + s
 	}
-	return s[:len(s)-1] + "." + s[len(s)-1:]
+	out := s[:len(s)-1] + "." + s[len(s)-1:]
+	if neg && n.Sign() > 0 {
+		return "-" + out
+	}
+	return out
 }
 
 // positiveDays mirrors positiveDays (src/lib/clients/policy.ts):

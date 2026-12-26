@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -97,7 +98,9 @@ func Run(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) (Result, error) {
 		return Result{}, err
 	}
 	defer func() {
-		_, _ = conn.Exec(context.WithoutCancel(ctx), "select pg_advisory_unlock($1)", LockID)
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, _ = conn.Exec(unlockCtx, "select pg_advisory_unlock($1)", LockID)
 	}()
 	return apply(ctx, conn.Conn(), migrations)
 }

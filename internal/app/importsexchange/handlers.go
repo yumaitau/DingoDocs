@@ -457,6 +457,7 @@ func (h *handlers) previewScannerImportAction(w http.ResponseWriter, r *http.Req
 		httpx.WriteActionError(w, r, err, fallback)
 		return
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true, Redirect: "/imports/" + preview.Run.ID})
 }
 
@@ -522,6 +523,7 @@ func (h *handlers) applyScannerImportAction(w http.ResponseWriter, r *http.Reque
 		httpx.WriteActionError(w, r, err, fallback)
 		return
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true})
 }
 
@@ -535,6 +537,7 @@ type OrganisationImportState struct {
 // failure is returned as {error} state (200), never thrown.
 func (h *handlers) importOrganisationBundleAction(w http.ResponseWriter, r *http.Request) {
 	state := h.importOrganisationBundle(w, r)
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true, Data: state})
 }
 

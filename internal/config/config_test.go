@@ -76,4 +76,20 @@ func TestConfigValidationAndAccessors(t *testing.T) {
 	if !IsPlaceholderAuthSecret("  REPLACE-WITH-AT-LEAST-32-RANDOM-BYTES ") || IsPlaceholderAuthSecret("real-random-secret") {
 		t.Fatal("placeholder check mismatch")
 	}
+
+	upperHTTPS, err := FromEnv(env(map[string]string{"BETTER_AUTH_URL": "HTTPS://dd.example.com/path"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !upperHTTPS.SecureCookies || upperHTTPS.AuthOrigin() != "https://dd.example.com" {
+		t.Fatalf("uppercase HTTPS scheme not handled: %+v origin=%q", upperHTTPS, upperHTTPS.AuthOrigin())
+	}
+
+	noScheme, err := FromEnv(env(map[string]string{"BETTER_AUTH_URL": "not-a-url"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noScheme.SecureCookies || noScheme.AuthOrigin() != "" {
+		t.Fatalf("expected empty origin for schemeless URL, got %q", noScheme.AuthOrigin())
+	}
 }

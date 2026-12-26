@@ -204,7 +204,7 @@ func isLoopbackHost(host string) bool {
 		return true
 	}
 	a, ok := literalIP(host)
-	return ok && a.IsLoopback()
+	return ok && a.Unmap().IsLoopback()
 }
 
 // literalIP accepts dotted, IPv6, decimal, octal, hex and shorthand IPv4 host
@@ -387,6 +387,10 @@ func isPrivateIPv6(g [8]uint16) bool {
 	case first&0xff00 == 0xff00:
 		return true
 	case first == 0x2001 && (second == 0x0db8 || second == 0):
+		return true
+	case first == 0x2001 && second == 0x0002 && third == 0:
+		return true
+	case first == 0x3fff && second&0xf000 == 0:
 		return true
 	case first == 0x0100 && second == 0 && third == 0 && fourth == 0:
 		return true

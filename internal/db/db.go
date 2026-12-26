@@ -88,7 +88,11 @@ func Open(ctx context.Context, databaseURL string, production bool) (*DB, error)
 func New(pool *pgxpool.Pool) *DB { return &DB{Pool: pool} }
 
 // Close closes the pool.
-func (d *DB) Close() { d.Pool.Close() }
+func (d *DB) Close() {
+	if d != nil && d.Pool != nil {
+		d.Pool.Close()
+	}
+}
 
 type scopeKey struct{}
 

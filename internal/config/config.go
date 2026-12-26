@@ -68,10 +68,11 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 	c.Host = orDefault(getenv("HOSTNAME"), "0.0.0.0")
 	c.DatabaseURL = getenv("DATABASE_URL")
 	c.AuthURL = orDefault(getenv("BETTER_AUTH_URL"), "http://localhost:3000")
-	if _, err := url.Parse(c.AuthURL); err != nil {
+	parsedAuthURL, err := url.Parse(c.AuthURL)
+	if err != nil {
 		return nil, fmt.Errorf("BETTER_AUTH_URL is invalid: %w", err)
 	}
-	c.SecureCookies = strings.HasPrefix(c.AuthURL, "https://")
+	c.SecureCookies = parsedAuthURL.Scheme == "https"
 	c.TrustedOrigins = splitList(orDefault(getenv("TRUSTED_ORIGINS"), "http://localhost:3000"))
 	c.AuthSecret = ResolveAuthSecret(getenv)
 	c.MigrateOnServe = getenv("DINGODOCS_MIGRATE_ON_SERVE") == "true"
@@ -133,7 +134,7 @@ func (c *Config) Int(name string, fallback int) int {
 // AuthOrigin is the origin of BETTER_AUTH_URL.
 func (c *Config) AuthOrigin() string {
 	u, err := url.Parse(c.AuthURL)
-	if err != nil {
+	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host

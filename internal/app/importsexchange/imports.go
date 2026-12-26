@@ -734,7 +734,7 @@ func dueAtFromSla(severity, clientID string, policies []slaPolicy, from time.Tim
 			}
 		}
 	}
-	if match == nil || match.days <= 0 {
+	if match == nil || match.days <= 0 || match.days > 36500 {
 		return nil
 	}
 	t := from.Add(time.Duration(match.days) * 24 * time.Hour)

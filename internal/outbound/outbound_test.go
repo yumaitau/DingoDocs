@@ -60,7 +60,7 @@ func TestAddressBlocklist(t *testing.T) {
 		"[64:ff9b::a9fe:a9fe]", "[64:ff9b::7f00:1]", "[::a9fe:a9fe]", "[::169.254.169.254]",
 		"[::ffff:169.254.169.254]", "[::ffff:a9fe:a9fe]", "[::ffff:0:a9fe:a9fe]", "[2002:a9fe:a9fe::1]",
 		"[2002:0a00:0001::]", "[fec0::1]", "[fe80::1]", "[fd00::1]", "[ff02::1]", "[2001:db8::1]",
-		"[100::1]", "[::]", "[::1]", "[0:0:0:0:0:0:0:1]", "192.0.0.170", "192.0.2.10",
+		"[100::1]", "[::]", "[::1]", "[0:0:0:0:0:0:0:1]", "[2001:2::1]", "[3fff::1]", "192.0.0.170", "192.0.2.10",
 		"198.51.100.7", "203.0.113.9", "240.0.0.1", "255.255.255.255", "100.64.0.1",
 	}
 	for _, host := range blockedHosts {
@@ -189,7 +189,7 @@ func TestUnspecifiedAddressBlockedEvenWithAllowLoopback(t *testing.T) {
 			t.Errorf("accepted unspecified address %s with AllowLoopback", value)
 		}
 	}
-	for _, value := range []string{"http://[::1]:11434/", "http://[0:0:0:0:0:0:0:1]:11434/", "http://127.1:11434/"} {
+	for _, value := range []string{"http://[::1]:11434/", "http://[0:0:0:0:0:0:0:1]:11434/", "http://[::ffff:127.0.0.1]:11434/", "http://127.1:11434/"} {
 		if _, err := AssertPublicHTTPURL(context.Background(), value, opts); err != nil {
 			t.Errorf("rejected loopback %s with AllowLoopback: %v", value, err)
 		}
