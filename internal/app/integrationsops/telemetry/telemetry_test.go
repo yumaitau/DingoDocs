@@ -53,4 +53,7 @@ func TestWithSpanStatusAndAttributes(t *testing.T) {
 	if s := spans[2].Status(); s.Code != codes.Error || s.Description != "errorString" {
 		t.Fatalf("plain error span %+v", s)
 	}
+	if got := errorName(nil); got != "UnknownError" {
+		t.Fatalf("errorName(nil) = %q, want UnknownError", got)
+	}
 }

@@ -98,6 +98,26 @@ func TestRunbooksIntegration(t *testing.T) {
 		if p := e.scalar(`select progress from engagements where id = $1`, engagement); p != int32(100) {
 			t.Fatal(p)
 		}
+
+		// Quarantined/infected evidence must be omitted from link options and rejected when linking.
+		cleanEvID, infectedEvID := httpx.NewUUID(), httpx.NewUUID()
+		e.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, malware_scan_status)
+values ($1, $2, $3, $4, 'clean.txt', 'local', 'k1', 'text/plain', 5, repeat('a', 64), 'clean'),
+       ($5, $2, $3, $4, 'infected.txt', 'local', 'k2', 'text/plain', 5, repeat('b', 64), 'infected')`,
+			cleanEvID, orgA, client, engagement, infectedEvID)
+		var opts LinkOptions
+		ok0(t, in(orgA, func(ctx context.Context) (err error) {
+			opts, err = s.GetRunbookLinkOptions(ctx, orgA, engagement)
+			return err
+		}))
+		if len(opts.Evidence) != 1 || opts.Evidence[0].ID != cleanEvID {
+			t.Fatalf("unexpected evidence link options: %+v", opts.Evidence)
+		}
+		err = in(orgA, func(ctx context.Context) error {
+			_, err := s.UpdateEngagementRunbookStep(ctx, actor, StepUpdate{EngagementID: engagement, StepID: rb.Steps[0].ID, Status: "completed", EvidenceID: &infectedEvID})
+			return err
+		})
+		mustErr(t, err, "Linked record is unavailable")
 	})
 }
 

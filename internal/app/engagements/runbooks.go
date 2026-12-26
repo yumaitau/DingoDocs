@@ -141,7 +141,7 @@ func (s *Service) ApplyRunbookTemplate(ctx context.Context, a Actor, engagementI
 		var status string
 		var archivedAt *time.Time
 		err := q.QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, engagementID, a.OrganisationID).Scan(&status, &archivedAt)
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, engagementID, a.OrganisationID).Scan(&status, &archivedAt)
 		if db.IsNoRows(err) {
 			return errRunbookScope("Engagement is unavailable")
 		}
@@ -225,27 +225,34 @@ func (s *Service) UpdateEngagementRunbookStep(ctx context.Context, a Actor, in S
 	var out EngagementRunbookStep
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
+		var engStatus string
+		var engArchivedAt *time.Time
+		if err := q.QueryRow(ctx, `select status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, in.EngagementID, a.OrganisationID).Scan(&engStatus, &engArchivedAt); db.IsNoRows(err) {
+			return errRunbookScope("Runbook step is unavailable")
+		} else if err != nil {
+			return err
+		}
+		if err := AssertEngagementWritableRow(engStatus, engArchivedAt); err != nil {
+			return err
+		}
 		var current EngagementRunbookStep
-		var runbookID, engStatus string
-		var runbookStarted, engArchivedAt *time.Time
+		var runbookID string
+		var runbookStarted *time.Time
 		row := q.QueryRow(ctx, `select s.id, s.organisation_id, s.engagement_runbook_id, s.position, s.title, s.objective,
 s.procedure, s.expected_evidence, s.required, s.status, s.notes, s.finding_id, s.evidence_id, s.task_id,
-s.completed_by, s.completed_at, s.updated_at, r.id, r.started_at, e.status::text, e.archived_at
+s.completed_by, s.completed_at, s.updated_at, r.id, r.started_at
 from engagement_runbook_steps s
 join engagement_runbooks r on r.id = s.engagement_runbook_id and r.organisation_id = s.organisation_id
-join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 and e.deleted_at is null limit 1 for update of s, r`, in.StepID, a.OrganisationID, in.EngagementID)
+where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 limit 1 for update of s, r`, in.StepID, a.OrganisationID, in.EngagementID)
 		err := row.Scan(&current.ID, &current.OrganisationID, &current.EngagementRunbookID, &current.Position, &current.Title,
 			&current.Objective, &current.Procedure, &current.ExpectedEvidence, &current.Required, &current.Status,
 			&current.Notes, &current.FindingID, &current.EvidenceID, &current.TaskID, &current.CompletedBy,
-			&current.CompletedAt, &current.UpdatedAt, &runbookID, &runbookStarted, &engStatus, &engArchivedAt)
+			&current.CompletedAt, &current.UpdatedAt, &runbookID, &runbookStarted)
 		if db.IsNoRows(err) {
 			return errRunbookScope("Runbook step is unavailable")
 		}
 		if err != nil {
-			return err
-		}
-		if err := AssertEngagementWritableRow(engStatus, engArchivedAt); err != nil {
 			return err
 		}
 		for _, link := range []struct {
@@ -391,6 +398,9 @@ func (s *Service) validateLink(ctx context.Context, q db.Querier, table string, 
 	if deleted {
 		extra = " and deleted_at is null"
 	}
+	if table == "evidence" {
+		extra += " and quarantined_at is null and malware_scan_status <> 'infected'"
+	}
 	var found string
 	err := q.QueryRow(ctx, `select id from `+table+` where id = $1 and organisation_id = $2 and engagement_id = $3`+extra+` limit 1`,
 		*id, organisationID, engagementID).Scan(&found)
@@ -468,7 +478,7 @@ and deleted_at is null order by identifier asc`, organisationID, engagementID)
 		return out, err
 	}
 	rows, qerr = q.Query(ctx, `select id, original_filename from evidence where organisation_id = $1 and engagement_id = $2
-and deleted_at is null order by original_filename asc`, organisationID, engagementID)
+and deleted_at is null and quarantined_at is null and malware_scan_status <> 'infected' order by original_filename asc`, organisationID, engagementID)
 	if out.Evidence, err = collect(rows, qerr, scanOpt(false)); err != nil {
 		return out, err
 	}

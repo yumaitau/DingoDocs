@@ -2,7 +2,9 @@ package engagements
 
 import (
 	"context"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -380,5 +382,68 @@ values ($1, $2, 1, $3) returning id`, f.orgA, f.archived, f.actor).Scan(&rulesID
 			}
 			return err
 		}))
+	})
+
+	t.Run("serialises concurrent scope draft and rules version creation", func(t *testing.T) {
+		fresh := f.env.engagement(f.orgA, f.client, "scoping", "")
+		f.engagementMember(f.orgA, fresh, f.actor, "engagement_manager")
+
+		const workers = 4
+		draftIDs := make([]string, workers)
+		draftErrs := make([]error, workers)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				draftErrs[idx] = f.in(f.orgA, func(ctx context.Context) error {
+					v, err := s.CreateScopeDraft(ctx, actor, fresh, "Concurrent draft")
+					draftIDs[idx] = v.ID
+					return err
+				})
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		for i, err := range draftErrs {
+			if err != nil {
+				t.Fatalf("concurrent CreateScopeDraft %d failed: %v", i, err)
+			}
+			if draftIDs[i] == "" || draftIDs[i] != draftIDs[0] {
+				t.Fatalf("concurrent CreateScopeDraft IDs diverged: %v", draftIDs)
+			}
+		}
+		if n := f.scalar(`select count(*)::int from scope_versions where engagement_id = $1`, fresh); n != int32(1) {
+			t.Fatalf("scope_versions count = %v, want 1", n)
+		}
+
+		rulesVersions := make([]int, workers)
+		rulesErrs := make([]error, workers)
+		rulesStart := make(chan struct{})
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-rulesStart
+				rulesErrs[idx] = f.in(f.orgA, func(ctx context.Context) error {
+					r, err := s.CreateRulesVersion(ctx, actor, RulesInput{EngagementID: fresh})
+					rulesVersions[idx] = r.Version
+					return err
+				})
+			}(i)
+		}
+		close(rulesStart)
+		wg.Wait()
+		for i, err := range rulesErrs {
+			if err != nil {
+				t.Fatalf("concurrent CreateRulesVersion %d failed: %v", i, err)
+			}
+		}
+		slices.Sort(rulesVersions)
+		if !slices.Equal(rulesVersions, []int{1, 2, 3, 4}) {
+			t.Fatalf("rules versions = %v, want [1 2 3 4]", rulesVersions)
+		}
 	})
 }

@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1132,6 +1134,84 @@ func TestEvidenceLifecycle(t *testing.T) {
 		_ = f.pool.QueryRow(ctx, `select count(*) from audit_events where action = 'evidence.quarantined' and target_id = $1`, sourceID).Scan(&n)
 		if n != 1 {
 			t.Fatal("quarantine audit", n)
+		}
+	})
+	t.Run("serialises concurrent evidence replacements and maps duplicate template keys cleanly", func(t *testing.T) {
+		root, err := f.ev.UploadBytes(ctx, actor, UploadInput{
+			EngagementID: engagementA, Filename: "chain-root.txt", MediaType: "text/plain",
+			Bytes: []byte("chain root " + f.id()), Classification: "internal",
+		}, nil)
+		if err != nil || root.Version != 1 {
+			t.Fatalf("root upload = (%+v, %v)", root, err)
+		}
+		const workers = 4
+		versions := make([]int, workers)
+		errs := make([]error, workers)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				ev, err := f.ev.UploadBytes(ctx, actor, UploadInput{
+					EngagementID: engagementA, Filename: "chain-next.txt", MediaType: "text/plain",
+					Bytes:             []byte("chain next " + strconv.Itoa(idx) + " " + f.id()),
+					Classification:    "internal",
+					ReplaceEvidenceID: root.ID,
+				}, nil)
+				versions[idx] = ev.Version
+				errs[idx] = err
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("replacement %d failed: %v", i, err)
+			}
+		}
+		slices.Sort(versions)
+		if !slices.Equal(versions, []int{2, 3, 4, 5}) {
+			t.Fatalf("replacement versions = %v, want [2 3 4 5]", versions)
+		}
+
+		// Concurrent CreateTemplate with identical stableKey must yield 1 success
+		// and domain errors (never raw SQLSTATE unique violations) for the rest.
+		key := "concurrent-key-" + f.id()[:8]
+		title, summary, tech, sev, rem := "Concurrent Template", "Summary", "Detail", "medium", "Fix"
+		tplErrs := make([]error, workers)
+		tplStart := make(chan struct{})
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-tplStart
+				_, err := tenant(f, orgA, func(ctx context.Context) (Template, error) {
+					return f.svc.CreateTemplate(ctx, Actor{OrganisationID: orgA, UserID: actor.UserID}, TemplateInput{
+						StableKey: &key, Title: &title, Summary: &summary,
+						TechnicalDescription: &tech, Severity: &sev, Remediation: &rem,
+					})
+				})
+				tplErrs[idx] = err
+			}(i)
+		}
+		close(tplStart)
+		wg.Wait()
+		var okCount, dupCount int
+		for _, err := range tplErrs {
+			if err == nil {
+				okCount++
+				continue
+			}
+			if strings.Contains(err.Error(), "A template with this stable key already exists") {
+				dupCount++
+				continue
+			}
+			t.Fatalf("unexpected concurrent CreateTemplate error: %v", err)
+		}
+		if okCount != 1 || dupCount != workers-1 {
+			t.Fatalf("concurrent CreateTemplate: ok=%d dup=%d", okCount, dupCount)
 		}
 	})
 }

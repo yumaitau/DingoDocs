@@ -19,6 +19,13 @@ func TestRedact(t *testing.T) {
 		"records": []map[string]any{
 			{"webhookSecret": "whsec_1", "id": "w1"},
 		},
+		"headers": map[string]string{
+			"Authorization": "Bearer secret-tok",
+			"X-Request-Id":  "req-1",
+		},
+		"headerList": []map[string]string{
+			{"cookie": "sid=abc", "accept": "application/json"},
+		},
 	}
 	out := Redact(input)
 	if out["apiKey"] != "[REDACTED]" || out["name"] != "x" {
@@ -44,8 +51,18 @@ func TestRedact(t *testing.T) {
 	if recs[0]["webhookSecret"] != "[REDACTED]" || recs[0]["id"] != "w1" {
 		t.Fatalf("[]map[string]any not redacted: %v", recs)
 	}
+	hdrs := out["headers"].(map[string]string)
+	if hdrs["Authorization"] != "[REDACTED]" || hdrs["X-Request-Id"] != "req-1" {
+		t.Fatalf("map[string]string not redacted: %v", hdrs)
+	}
+	hdrList := out["headerList"].([]map[string]string)
+	if hdrList[0]["cookie"] != "[REDACTED]" || hdrList[0]["accept"] != "application/json" {
+		t.Fatalf("[]map[string]string not redacted: %v", hdrList)
+	}
 	// Original input must not be mutated.
-	if input["records"].([]map[string]any)[0]["webhookSecret"] != "whsec_1" {
+	if input["records"].([]map[string]any)[0]["webhookSecret"] != "whsec_1" ||
+		input["headers"].(map[string]string)["Authorization"] != "Bearer secret-tok" ||
+		input["headerList"].([]map[string]string)[0]["cookie"] != "sid=abc" {
 		t.Fatal("caller input mutated")
 	}
 	if Redact(nil) != nil {

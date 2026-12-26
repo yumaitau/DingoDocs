@@ -54,7 +54,13 @@ func WithSpan(ctx context.Context, name string, attrs map[string]any, operation 
 }
 
 func errorName(err error) string {
+	if err == nil {
+		return "UnknownError"
+	}
 	t := reflect.TypeOf(err)
+	if t == nil {
+		return "UnknownError"
+	}
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}

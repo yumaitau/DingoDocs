@@ -1192,18 +1192,17 @@ func (s *Service) EnrichIntel(ctx context.Context, a authz.Actor, findingID stri
 	err = auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
 		return s.d.DB.Tx(ctx, func(ctx context.Context) error {
 			q := s.d.DB.Q(ctx)
+			if _, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
+				return err
+			}
 			var currentRefs []string
 			var currentEpss *string
-			var engagementID string
-			err := q.QueryRow(ctx, `select "references", epss_score, engagement_id from findings
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, f.ID, a.OrganisationID).Scan(&currentRefs, &currentEpss, &engagementID)
+			err := q.QueryRow(ctx, `select "references", epss_score from findings
+where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null limit 1 for update`, f.ID, a.OrganisationID, f.EngagementID).Scan(&currentRefs, &currentEpss)
 			if db.IsNoRows(err) {
 				return ScopeError("")
 			}
 			if err != nil {
-				return err
-			}
-			if _, err := s.requireEngagement(ctx, a.OrganisationID, engagementID); err != nil {
 				return err
 			}
 			finalScore := score

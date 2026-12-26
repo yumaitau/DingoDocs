@@ -39,9 +39,18 @@ type SMTPOptions struct {
 
 // SMTPTransportOptions mirrors smtpTransportOptions(env).
 func SMTPTransportOptions(getenv func(string) string) (SMTPOptions, error) {
-	host := getenv("SMTP_HOST")
+	rawHost := getenv("SMTP_HOST")
+	if strings.ContainsAny(rawHost, "\r\n\x00") {
+		return SMTPOptions{}, errors.New("SMTP_HOST is invalid")
+	}
+	host := strings.TrimSpace(rawHost)
 	if host == "" {
 		return SMTPOptions{}, errors.New("SMTP_HOST is required for SMTP email delivery")
+	}
+	for _, r := range host {
+		if r <= 0x20 || r == 0x7f {
+			return SMTPOptions{}, errors.New("SMTP_HOST is invalid")
+		}
 	}
 	secure := getenv("SMTP_SECURE") == "true"
 	requireTLS := !secure
@@ -70,8 +79,14 @@ func validateMessage(m Message) (*mail.Address, *mail.Address, error) {
 	if strings.ContainsAny(m.From, "\r\n") {
 		return nil, nil, errors.New("sender address contains a line break")
 	}
+	if strings.ContainsRune(m.From, 0) {
+		return nil, nil, errors.New("sender address contains a null byte")
+	}
 	if strings.ContainsAny(m.To, "\r\n") {
 		return nil, nil, errors.New("recipient address contains a line break")
+	}
+	if strings.ContainsRune(m.To, 0) {
+		return nil, nil, errors.New("recipient address contains a null byte")
 	}
 	sender, err := mail.ParseAddress(m.From)
 	if err != nil {
@@ -83,6 +98,9 @@ func validateMessage(m Message) (*mail.Address, *mail.Address, error) {
 	}
 	if strings.ContainsAny(m.Subject, "\r\n") {
 		return nil, nil, errors.New("subject contains a line break")
+	}
+	if strings.ContainsRune(m.Subject, 0) {
+		return nil, nil, errors.New("subject contains a null byte")
 	}
 	return sender, recipient, nil
 }
@@ -215,8 +233,14 @@ func (s *Sender) SendAuthentication(ctx context.Context, to, url string, purpose
 	if strings.ContainsAny(to, "\r\n") {
 		return errors.New("recipient address contains a line break")
 	}
+	if strings.ContainsRune(to, 0) {
+		return errors.New("recipient address contains a null byte")
+	}
 	if strings.ContainsAny(url, "\r\n") {
 		return errors.New("authentication link contains a line break")
+	}
+	if strings.ContainsRune(url, 0) {
+		return errors.New("authentication link contains a null byte")
 	}
 	if purpose == "" {
 		purpose = email.PurposeSignIn

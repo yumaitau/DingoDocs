@@ -110,8 +110,6 @@ func (s *EvidenceService) assertActorScope(a EvidenceActor, clientID, engagement
 type uploadPrep struct {
 	clientID       string
 	retentionUntil *time.Time
-	parentID       *string
-	version        int
 }
 
 // UploadBytes mirrors uploadEvidenceWith with an in-memory body: two short
@@ -184,30 +182,19 @@ and deleted_at is null limit 1`, a.OrganisationID, in.EngagementID, digest).Scan
 		if duplicate != "" && !in.AllowDuplicate && in.ReplaceEvidenceID == "" {
 			return &DuplicateError{EvidenceID: duplicate}
 		}
-		prep.version = 1
 		if in.ReplaceEvidenceID != "" {
-			var parentID, parentParent *string
-			var parentVersion int
+			if !db.IsUUID(in.ReplaceEvidenceID) {
+				return EvidenceScopeError("")
+			}
 			var id string
-			err := q.QueryRow(ctx, `select id, parent_id, version from evidence where id = $1 and organisation_id = $2
-and engagement_id = $3 and deleted_at is null limit 1`, in.ReplaceEvidenceID, a.OrganisationID, in.EngagementID).Scan(&id, &parentParent, &parentVersion)
+			err := q.QueryRow(ctx, `select id from evidence where id = $1 and organisation_id = $2
+and engagement_id = $3 and deleted_at is null limit 1`, in.ReplaceEvidenceID, a.OrganisationID, in.EngagementID).Scan(&id)
 			if db.IsNoRows(err) {
 				return EvidenceScopeError("")
 			}
 			if err != nil {
 				return err
 			}
-			parentID = &id
-			if parentParent != nil {
-				parentID = parentParent
-			}
-			prep.parentID = parentID
-			var latest int
-			if err := q.QueryRow(ctx, `select coalesce(max(version), 0) from evidence where organisation_id = $1 and parent_id = $2
-and deleted_at is null`, a.OrganisationID, *parentID).Scan(&latest); err != nil {
-				return err
-			}
-			prep.version = max(parentVersion, latest) + 1
 		}
 		return nil
 	})
@@ -231,6 +218,51 @@ and deleted_at is null`, a.OrganisationID, *parentID).Scan(&latest); err != nil 
 	var row Evidence
 	err = s.d.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
+		var engStatus string
+		var engArchived *time.Time
+		if err := q.QueryRow(ctx, `select status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, in.EngagementID, a.OrganisationID).Scan(&engStatus, &engArchived); db.IsNoRows(err) {
+			return EvidenceScopeError("")
+		} else if err != nil {
+			return err
+		}
+		if engArchived != nil || engStatus == "archived" || engStatus == "cancelled" {
+			return apperr.EngagementReadOnly()
+		}
+		version := 1
+		var parentID *string
+		if in.ReplaceEvidenceID != "" {
+			var targetID string
+			var targetParent *string
+			var targetVersion int
+			err := q.QueryRow(ctx, `select id, parent_id, version from evidence where id = $1 and organisation_id = $2
+and engagement_id = $3 and deleted_at is null limit 1`, in.ReplaceEvidenceID, a.OrganisationID, in.EngagementID).Scan(&targetID, &targetParent, &targetVersion)
+			if db.IsNoRows(err) {
+				return EvidenceScopeError("")
+			}
+			if err != nil {
+				return err
+			}
+			rootID := targetID
+			if targetParent != nil {
+				rootID = *targetParent
+			}
+			// Lock the root evidence row to serialise concurrent replacements of the same chain.
+			var lockedRoot string
+			if err := q.QueryRow(ctx, `select id from evidence where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for update`,
+				rootID, a.OrganisationID, in.EngagementID).Scan(&lockedRoot); db.IsNoRows(err) {
+				return EvidenceScopeError("")
+			} else if err != nil {
+				return err
+			}
+			parentID = &rootID
+			var latest int
+			if err := q.QueryRow(ctx, `select coalesce(max(version), 0) from evidence where organisation_id = $1 and (id = $2 or parent_id = $2)
+and deleted_at is null`, a.OrganisationID, rootID).Scan(&latest); err != nil {
+				return err
+			}
+			version = max(targetVersion, latest) + 1
+		}
 		restrictions, _ := json.Marshal(restrictionsJSON(in.RestrictionReason, in.RestrictedUserIDs))
 		encryption, _ := json.Marshal(stored.EncryptionMetadata)
 		if stored.EncryptionMetadata == nil {
@@ -252,9 +284,9 @@ and deleted_at is null`, a.OrganisationID, *parentID).Scan(&latest); err != nil 
  malware_scan_status, malware_scan_result)
 values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text::evidence_classification,$13,$14,$15,$16,$17,$18)
 returning `+evidenceColumns(""),
-			a.OrganisationID, prep.clientID, in.EngagementID, prep.parentID, upload.SafeName, provider.Name(), stored.Key,
+			a.OrganisationID, prep.clientID, in.EngagementID, parentID, upload.SafeName, provider.Name(), stored.Key,
 			strings.ToLower(in.MediaType), stored.Size, stored.SHA256, uploadedBy, in.Classification, restrictions,
-			prep.retentionUntil, encryption, prep.version, scanStatus, scanResult))
+			prep.retentionUntil, encryption, version, scanStatus, scanResult))
 		if err != nil {
 			return err
 		}
@@ -297,7 +329,7 @@ values ($1, 'evidence.scan', $2, $3)`, a.OrganisationID, payload, "evidence.scan
 			return err
 		}
 		metadata, _ := json.Marshal(map[string]any{"engagementId": in.EngagementID, "classification": in.Classification,
-			"sha256": stored.SHA256, "version": prep.version})
+			"sha256": stored.SHA256, "version": version})
 		if _, err := q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
 values ($1,$2,'evidence.uploaded','evidence',$3,$4)`, a.OrganisationID, uploadedBy, row.ID, metadata); err != nil {
 			return err
@@ -598,15 +630,11 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, source.E
 		EngagementID: source.EngagementID, Filename: base + "-annotated.png", MediaType: "image/png", Bytes: output,
 		Classification: source.Classification, RestrictionReason: r.Reason, RestrictedUserIDs: r.UserIDs,
 		RetentionUntil: retention, ReplaceEvidenceID: source.ID, AllowDuplicate: true,
-	}, nil)
-	if err != nil {
-		return Evidence{}, err
-	}
-	err = s.d.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
+	}, func(ctx context.Context, row Evidence) error {
 		q := s.d.DB.Q(ctx)
 		data, _ := json.Marshal(map[string]any{"operations": ops})
 		if _, err := q.Exec(ctx, `insert into evidence_annotations (organisation_id, source_evidence_id, output_evidence_id, author_id, annotation_data)
-values ($1,$2,$3,$4,$5)`, a.OrganisationID, source.ID, derived.ID, a.UserID, data); err != nil {
+values ($1,$2,$3,$4,$5)`, a.OrganisationID, source.ID, row.ID, a.UserID, data); err != nil {
 			return err
 		}
 		types := make([]string, len(ops))
@@ -615,7 +643,7 @@ values ($1,$2,$3,$4,$5)`, a.OrganisationID, source.ID, derived.ID, a.UserID, dat
 		}
 		metadata, _ := json.Marshal(map[string]any{"sourceEvidenceId": source.ID, "operationTypes": types})
 		_, err := q.Exec(ctx, `insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
-values ($1,$2,'evidence.annotation.created','evidence',$3,$4)`, a.OrganisationID, a.UserID, derived.ID, metadata)
+values ($1,$2,'evidence.annotation.created','evidence',$3,$4)`, a.OrganisationID, a.UserID, row.ID, metadata)
 		return err
 	})
 	return derived, err

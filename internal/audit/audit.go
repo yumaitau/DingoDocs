@@ -42,10 +42,27 @@ func Redact(value map[string]any) map[string]any {
 	return out
 }
 
+func redactStringMap(value map[string]string) map[string]string {
+	if value == nil {
+		return nil
+	}
+	out := make(map[string]string, len(value))
+	for k, v := range value {
+		if sensitiveKeys.MatchString(k) {
+			out[k] = "[REDACTED]"
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
 func redactValue(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
 		return Redact(t)
+	case map[string]string:
+		return redactStringMap(t)
 	case []any:
 		out := make([]any, len(t))
 		for i, item := range t {
@@ -56,6 +73,12 @@ func redactValue(v any) any {
 		out := make([]map[string]any, len(t))
 		for i, item := range t {
 			out[i] = Redact(item)
+		}
+		return out
+	case []map[string]string:
+		out := make([]map[string]string, len(t))
+		for i, item := range t {
+			out[i] = redactStringMap(item)
 		}
 		return out
 	default:

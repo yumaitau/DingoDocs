@@ -125,11 +125,19 @@ func jsonValue(m map[string]any) any {
 
 // requireEngagement mirrors the private requireEngagement helper.
 func (s *Service) requireEngagement(ctx context.Context, a Actor, engagementID string, allowReadOnly bool) (Engagement, error) {
+	lockClause := ""
+	if !allowReadOnly {
+		lockClause = " for share"
+	}
+	return s.requireEngagementWithLock(ctx, a, engagementID, allowReadOnly, lockClause)
+}
+
+func (s *Service) requireEngagementWithLock(ctx context.Context, a Actor, engagementID string, allowReadOnly bool, lockClause string) (Engagement, error) {
 	if _, err := s.d.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID); err != nil {
 		return Engagement{}, err
 	}
 	e, err := scanEngagement(s.d.DB.Q(ctx).QueryRow(ctx, `select `+engagementColumns+` from engagements e
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null limit 1`, engagementID, a.OrganisationID))
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null limit 1`+lockClause, engagementID, a.OrganisationID))
 	if db.IsNoRows(err) {
 		return Engagement{}, errScope("")
 	}
@@ -149,7 +157,7 @@ func (s *Service) requireDraftScope(ctx context.Context, a Actor, engagementID, 
 		return ScopeVersion{}, err
 	}
 	v, err := scanScopeVersion(s.d.DB.Q(ctx).QueryRow(ctx, `select `+scopeVersionColumns+` from scope_versions
-where id = $1 and organisation_id = $2 and engagement_id = $3 and status = 'draft' limit 1`,
+where id = $1 and organisation_id = $2 and engagement_id = $3 and status = 'draft' limit 1 for update`,
 		scopeVersionID, a.OrganisationID, engagementID))
 	if db.IsNoRows(err) {
 		return ScopeVersion{}, errTransition("Scope version is not editable")
@@ -218,7 +226,7 @@ func collectStrings(rows interface {
 func (s *Service) CreateScopeDraft(ctx context.Context, a Actor, engagementID, changeSummary string) (ScopeVersion, error) {
 	var out ScopeVersion
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
-		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+		if _, err := s.requireEngagementWithLock(ctx, a, engagementID, false, " for update"); err != nil {
 			return err
 		}
 		q := s.d.DB.Q(ctx)
@@ -456,7 +464,7 @@ type RulesInput struct {
 func (s *Service) CreateRulesVersion(ctx context.Context, a Actor, in RulesInput) (Rules, error) {
 	var out Rules
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
-		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
+		if _, err := s.requireEngagementWithLock(ctx, a, in.EngagementID, false, " for update"); err != nil {
 			return err
 		}
 		q := s.d.DB.Q(ctx)

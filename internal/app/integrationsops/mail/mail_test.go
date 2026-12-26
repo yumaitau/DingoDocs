@@ -95,6 +95,14 @@ func TestRequiresSTARTTLSWhenSMTPDoesNotUseImplicitTLS(t *testing.T) {
 			t.Fatalf("accepted invalid SMTP_PORT %q", bad)
 		}
 	}
+	for _, badHost := range []string{"   ", "smtp.example.com\r\n", "smtp.example.com bad", "smtp.example.com\x00"} {
+		if _, err := SMTPTransportOptions(envOf(map[string]string{"SMTP_HOST": badHost})); err == nil {
+			t.Fatalf("accepted invalid SMTP_HOST %q", badHost)
+		}
+	}
+	if o, err := SMTPTransportOptions(envOf(map[string]string{"SMTP_HOST": " smtp.example.com "})); err != nil || o.Host != "smtp.example.com" {
+		t.Fatalf("trimmed host = (%+v, %v)", o, err)
+	}
 	if got := recipientDomain("Alice <alice@example.test>"); got != "example.test" {
 		t.Fatalf("recipientDomain = %q, want example.test", got)
 	}
@@ -139,6 +147,15 @@ func TestSendAuthenticationFallbackSubjectAndRejectsLineBreakURL(t *testing.T) {
 	// SES transport must enforce the same header-injection and address validation as SMTP before dialing AWS.
 	if err := s.sendWithSES(context.Background(), Message{From: "a@b.c", To: "u@e.test", Subject: "Hi\r\nBcc: x@y.z", Text: "Body"}); err == nil || !strings.Contains(err.Error(), "line break") {
 		t.Fatalf("expected SES header-injection rejection, got %v", err)
+	}
+	if err := s.sendWithSES(context.Background(), Message{From: "a@b.c", To: "u@e.test", Subject: "Hi\x00Evil", Text: "Body"}); err == nil || !strings.Contains(err.Error(), "null byte") {
+		t.Fatalf("expected SES null-byte rejection, got %v", err)
+	}
+	if err := s.SendAuthentication(context.Background(), "person@example.net\x00", "https://app.example/verify", email.PurposeSignIn); err == nil || !strings.Contains(err.Error(), "null byte") {
+		t.Fatalf("expected null-byte recipient rejection, got %v", err)
+	}
+	if err := s.SendAuthentication(context.Background(), "person@example.net", "https://app.example/verify\x00", email.PurposeSignIn); err == nil || !strings.Contains(err.Error(), "null byte") {
+		t.Fatalf("expected null-byte URL rejection, got %v", err)
 	}
 	if err := s.sendWithSES(context.Background(), Message{From: "not-an-address", To: "u@e.test", Subject: "Hi", Text: "Body"}); err == nil || !strings.Contains(err.Error(), "sender address") {
 		t.Fatalf("expected SES invalid sender rejection, got %v", err)

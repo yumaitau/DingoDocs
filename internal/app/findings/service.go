@@ -151,7 +151,7 @@ func (s *Service) requireEngagement(ctx context.Context, org, id string) (engage
 		return e, errInvalidUUID
 	}
 	err := s.d.DB.Q(ctx).QueryRow(ctx, `select id, client_id, status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, id, org).Scan(&e.ID, &e.ClientID, &e.Status, &e.ArchivedAt)
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, id, org).Scan(&e.ID, &e.ClientID, &e.Status, &e.ArchivedAt)
 	if db.IsNoRows(err) {
 		return e, ScopeError("")
 	}
@@ -380,6 +380,9 @@ func (s *Service) CreateTemplate(ctx context.Context, a Actor, in TemplateInput)
 		}
 		out, err = s.insertTemplate(ctx, a, stableKey, 1, normaliseTemplate(in))
 		if err != nil {
+			if db.IsUniqueViolation(err) {
+				return fail("A template with this stable key already exists")
+			}
 			return err
 		}
 		return s.audit(ctx, a, auditRow{Action: "finding_template.created", TargetType: "finding_template", TargetID: out.ID,
@@ -901,7 +904,7 @@ func (s *Service) UpdateFromLatestTemplate(ctx context.Context, a Actor, finding
 template_snapshot = $3, title = $4, severity = $5::text::severity, likelihood = $6, executive_summary = $7, technical_detail = $8,
 business_impact = $9, technical_impact = $10, remediation = $11, verification_guidance = $12, "references" = $13,
 mappings = $14, version = $15, updated_at = now()
-where id = $16 and organisation_id = $17 and version = $18 and status = $19::text::finding_status returning `+findingColumns(""),
+where id = $16 and organisation_id = $17 and version = $18 and status = $19::text::finding_status and deleted_at is null returning `+findingColumns(""),
 			t.ID, t.Version, templateSnapshot(t), t.Title, t.Severity, t.Likelihood, executive, t.TechnicalDescription,
 			t.BusinessImpact, t.TechnicalImpact, t.Remediation, t.VerificationSteps, t.References, rawOrEmptyArray(t.Mappings),
 			f.Version+1, f.ID, a.OrganisationID, f.Version, f.Status))
@@ -984,7 +987,7 @@ func (s *Service) UpdateNarrative(ctx context.Context, a Actor, findingID string
 		sets = append(sets, "version = "+args.Add(f.Version+1), "updated_at = now()")
 		out, err = scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `update findings set `+strings.Join(sets, ", ")+
 			` where id = `+args.Add(f.ID)+` and organisation_id = `+args.Add(a.OrganisationID)+` and version = `+args.Add(f.Version)+` and status = `+args.Add(f.Status)+
-			`::text::finding_status returning `+findingColumns(""), args.Values()...))
+			`::text::finding_status and deleted_at is null returning `+findingColumns(""), args.Values()...))
 		if db.IsNoRows(err) {
 			return stateChanged()
 		}
@@ -1017,9 +1020,21 @@ func (s *Service) PatchNarrative(ctx context.Context, a Actor, findingID string,
 	}
 	var out Finding
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
-		cur, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `select `+findingColumns("f")+` from findings f
+		var engagementID string
+		err := s.d.DB.Q(ctx).QueryRow(ctx, `select f.engagement_id from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1 for update of f`, findingID, a.OrganisationID))
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(&engagementID)
+		if db.IsNoRows(err) {
+			return ScopeError("")
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := s.requireEngagement(ctx, a.OrganisationID, engagementID); err != nil {
+			return err
+		}
+		cur, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `select `+findingColumns("f")+` from findings f
+where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.deleted_at is null limit 1 for update`, findingID, a.OrganisationID, engagementID))
 		if db.IsNoRows(err) {
 			return ScopeError("")
 		}
@@ -1115,7 +1130,7 @@ func (s *Service) transitionInTx(ctx context.Context, a Actor, in TransitionInpu
 	}
 	updated, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `update findings set status = $1::text::finding_status, reviewer_id = $2,
 approved_version = $3, published_at = case when $1 = 'published' then now() else published_at end, updated_at = now()
-where id = $4 and organisation_id = $5 and status = $6::text::finding_status and version = $7 returning `+findingColumns(""),
+where id = $4 and organisation_id = $5 and status = $6::text::finding_status and version = $7 and deleted_at is null returning `+findingColumns(""),
 		in.ToStatus, reviewer, approved, f.ID, a.OrganisationID, f.Status, f.Version))
 	if db.IsNoRows(err) {
 		return f, stateChanged()
@@ -1198,8 +1213,33 @@ func (s *Service) BulkUpdate(ctx context.Context, a Actor, in BulkInput) ([]Find
 	}
 	var updated, transitioned []Finding
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		engRows, err := s.d.DB.Q(ctx).Query(ctx, `select distinct engagement_id from findings
+where organisation_id = $1 and id = any($2::uuid[]) and deleted_at is null order by engagement_id asc`, a.OrganisationID, ids)
+		if err != nil {
+			return err
+		}
+		var engIDs []string
+		for engRows.Next() {
+			var engID string
+			if err := engRows.Scan(&engID); err != nil {
+				engRows.Close()
+				return err
+			}
+			engIDs = append(engIDs, engID)
+		}
+		engRows.Close()
+		if err := engRows.Err(); err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, engID := range engIDs {
+			seen[engID] = true
+			if _, err := s.requireEngagement(ctx, a.OrganisationID, engID); err != nil {
+				return err
+			}
+		}
 		rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+findingColumns("")+` from findings
-where organisation_id = $1 and id = any($2::uuid[]) and deleted_at is null for update`, a.OrganisationID, ids)
+where organisation_id = $1 and id = any($2::uuid[]) and deleted_at is null order by id asc for update`, a.OrganisationID, ids)
 		if err != nil {
 			return err
 		}
@@ -1219,7 +1259,6 @@ where organisation_id = $1 and id = any($2::uuid[]) and deleted_at is null for u
 		if len(list) != len(ids) {
 			return ScopeError("")
 		}
-		seen := map[string]bool{}
 		for _, f := range list {
 			if !seen[f.EngagementID] {
 				seen[f.EngagementID] = true
@@ -1246,7 +1285,7 @@ where organisation_id = $1 and id = any($2::uuid[]) and deleted_at is null for u
 			}
 			if len(sets) > 0 {
 				row, err := scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `update findings set `+strings.Join(sets, ", ")+`, updated_at = now()
-where id = `+args.Add(f.ID)+` and organisation_id = `+args.Add(a.OrganisationID)+` and version = `+args.Add(f.Version)+` and status = `+args.Add(f.Status)+`::text::finding_status
+where id = `+args.Add(f.ID)+` and organisation_id = `+args.Add(a.OrganisationID)+` and version = `+args.Add(f.Version)+` and status = `+args.Add(f.Status)+`::text::finding_status and deleted_at is null
 returning `+findingColumns(""), args.Values()...))
 				if db.IsNoRows(err) {
 					return stateChanged()
@@ -1290,18 +1329,24 @@ returning `+findingColumns(""), args.Values()...))
 
 // AddComment mirrors addFindingComment.
 func (s *Service) AddComment(ctx context.Context, a Actor, findingID, body, visibility string) (Comment, error) {
-	f, err := s.requireFinding(ctx, a.OrganisationID, findingID)
-	if err != nil {
-		return Comment{}, err
-	}
-	if _, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
-		return Comment{}, err
-	}
-	c, err := scanComment(s.d.DB.Q(ctx).QueryRow(ctx, `insert into comments
+	var f Finding
+	var c Comment
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		var err error
+		f, err = s.requireFinding(ctx, a.OrganisationID, findingID)
+		if err != nil {
+			return err
+		}
+		if _, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
+			return err
+		}
+		c, err = scanComment(s.d.DB.Q(ctx).QueryRow(ctx, `insert into comments
 (organisation_id, target_type, target_id, body, visibility, author_id) values ($1,'finding',$2,$3,$4,$5)
 returning `+commentColumns, a.OrganisationID, f.ID, body, visibility, a.UserID))
+		return err
+	})
 	if err != nil {
-		return c, err
+		return Comment{}, err
 	}
 	if visibility != "private" {
 		s.d.Events.Emit(ctx, events.Event{
@@ -1595,17 +1640,25 @@ func (s *Service) RequestRetestForAPI(ctx context.Context, a Actor, findingID st
 	var attempt RetestAttempt
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
-		var err error
-		f, err = scanFinding(q.QueryRow(ctx, `select `+findingColumns("f")+` from findings f
+		var engagementID string
+		err := q.QueryRow(ctx, `select f.engagement_id from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
-where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1 for update of f`, findingID, a.OrganisationID))
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(&engagementID)
 		if db.IsNoRows(err) {
 			return ScopeError("Finding was not found")
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
+		if _, err := s.requireEngagement(ctx, a.OrganisationID, engagementID); err != nil {
+			return err
+		}
+		f, err = scanFinding(q.QueryRow(ctx, `select `+findingColumns("f")+` from findings f
+where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.deleted_at is null limit 1 for update`, findingID, a.OrganisationID, engagementID))
+		if db.IsNoRows(err) {
+			return ScopeError("Finding was not found")
+		}
+		if err != nil {
 			return err
 		}
 		if !slices.Contains(retestableStatuses, f.Status) {
