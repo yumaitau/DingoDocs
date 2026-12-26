@@ -69,6 +69,16 @@ describe("MarkdownField conversion", () => {
     expect(markdownToHtml("![x](javascript:alert(1))")).not.toContain("<img");
   });
 
+  it("drops malformed or script links during markdown and HTML conversion", () => {
+    expect(markdownToHtml("[click](https:evil.example)")).not.toContain("<a ");
+    expect(
+      htmlToMarkdown('<p><a href="javascript:alert(1)">Click</a></p>'),
+    ).toBe("Click");
+    expect(
+      htmlToMarkdown('<p><a href="https://example.com/ref">Ref</a></p>'),
+    ).toBe("[Ref](https://example.com/ref)");
+  });
+
   it("parses HTML inertly in htmlToMarkdown without executing inline handlers", () => {
     const marker = "__dingodocs_xss_probe__";
     const result = htmlToMarkdown(

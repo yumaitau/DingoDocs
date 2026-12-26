@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AttackChain, groupByTechnique } from "./attack-chain";
 import {
   capacityWeeks,
+  chunk,
   coversDay,
   eachDay,
   endOfMonth,
@@ -25,7 +26,10 @@ describe("schedule month navigation", () => {
     expect(isoMonth(shiftMonth(jan, -1))).toBe("2025-12");
     expect(isoMonth(shiftMonth(jan, 1))).toBe("2026-02");
     expect(parseMonth("2026-1")).toBeNull();
+    expect(parseMonth("2026-00")).toBeNull();
+    expect(parseMonth("2026-13")).toBeNull();
     expect(parseMonth(undefined)).toBeNull();
+    expect(chunk([1, 2, 3], 0)).toEqual([]);
   });
 
   it("builds Monday-first week grids and weekly capacity", () => {

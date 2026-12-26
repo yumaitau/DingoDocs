@@ -3,6 +3,7 @@
 export function parseMonth(value?: string) {
   if (!value || !/^\d{4}-\d{2}$/.test(value)) return null;
   const [year, month] = value.split("-").map(Number);
+  if (month! < 1 || month! > 12) return null;
   return new Date(Date.UTC(year!, month! - 1, 1));
 }
 
@@ -40,6 +41,7 @@ export function eachDay(start: Date, end: Date) {
 }
 
 export function chunk<T>(items: T[], size: number) {
+  if (size <= 0) return [];
   const groups: T[][] = [];
   for (let index = 0; index < items.length; index += size)
     groups.push(items.slice(index, index + size));

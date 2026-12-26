@@ -68,11 +68,23 @@ export async function authFetch<T>(
   return { data: parsed as T, error: null };
 }
 
+/** Allows same-origin relative paths (never protocol-relative) and http(s) URLs. */
+export function isSafeAuthRedirect(url: string) {
+  return !/[\0\r\n\t\\]/.test(url) && /^(\/(?!\/)|https?:\/\/)/.test(url);
+}
+
+/** Navigation seam used by followRedirect so tests work without redefining jsdom's unforgeable window.location. */
+export const authNavigation = {
+  navigate(url: string) {
+    window.location.href = url;
+  },
+};
+
 /** better-auth redirectPlugin: follow `{ redirect: true, url }` responses. */
 function followRedirect(data: unknown) {
   const value = data as { redirect?: boolean; url?: string } | null;
-  if (value?.redirect && value.url && /^(\/|https?:)/.test(value.url))
-    window.location.href = value.url;
+  if (value?.redirect && value.url && isSafeAuthRedirect(value.url))
+    authNavigation.navigate(value.url);
 }
 
 /** twoFactorClient onTwoFactorRedirect from src/lib/auth/client.ts. */

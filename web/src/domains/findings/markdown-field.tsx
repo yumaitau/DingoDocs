@@ -100,13 +100,20 @@ function safeImageUrl(value: string) {
   }
 }
 
+function safeLinkUrl(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  return safeImageUrl(trimmed);
+}
+
 function inlineMarkdown(value: string) {
   return escapeHtml(value)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>")
     .replace(
-      /\[([^\]]+)\]\((https?:[^)\s]+)\)/g,
+      /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
       '<a href="$2" rel="noopener noreferrer nofollow">$1</a>',
     );
 }
@@ -133,7 +140,7 @@ export function htmlToMarkdown(html: string) {
           ? inner
           : `\`${inner}\``;
       case "a": {
-        const href = node.getAttribute("href") ?? "";
+        const href = safeLinkUrl(node.getAttribute("href") ?? "");
         return href ? `[${inner}](${href})` : inner;
       }
       case "br":

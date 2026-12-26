@@ -3,8 +3,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   authClient,
+  authNavigation,
   base64urlToBuffer,
   bufferToBase64url,
+  isSafeAuthRedirect,
   signOut,
 } from "./auth-client";
 import { initialSignInError } from "./sign-in-page";
@@ -163,38 +165,72 @@ describe("auth client", () => {
       ),
     );
     vi.stubGlobal("fetch", fetch);
-    const location = { href: "http://localhost/dashboard" };
-    vi.stubGlobal("location", location);
-    const original = window.location;
-    Object.defineProperty(window, "location", {
-      value: location,
-      configurable: true,
-    });
+    const navigateSpy = vi
+      .spyOn(authNavigation, "navigate")
+      .mockImplementation(() => {});
     try {
       const result = await signOut({ callbackURL: "/sign-in" });
       expect(result.error).toBeNull();
-      expect(location.href).toBe("https://idp.example/logout?id_token_hint=x");
+      expect(navigateSpy).toHaveBeenCalledWith(
+        "https://idp.example/logout?id_token_hint=x",
+      );
       const [url, options] = fetch.mock.calls[0];
       expect(String(url)).toMatch(/\/api\/auth\/sign-out$/);
       expect(JSON.parse(options.body)).toEqual({ callbackURL: "/sign-in" });
     } finally {
-      Object.defineProperty(window, "location", {
-        value: original,
-        configurable: true,
-      });
+      navigateSpy.mockRestore();
     }
   });
 
-  it("does not navigate when sign-out returns no provider URL", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(new Response(JSON.stringify({ success: true }))),
-    );
-    const before = window.location.href;
-    const result = await signOut();
-    expect(result.data).toEqual({ success: true });
-    expect(window.location.href).toBe(before);
+  it("does not navigate when sign-out returns no provider URL or an unsafe URL", async () => {
+    const navigateSpy = vi
+      .spyOn(authNavigation, "navigate")
+      .mockImplementation(() => {});
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockResolvedValue(new Response(JSON.stringify({ success: true }))),
+      );
+      const result = await signOut();
+      expect(result.data).toEqual({ success: true });
+      expect(navigateSpy).not.toHaveBeenCalled();
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              success: true,
+              url: "//evil.example/phish",
+              redirect: true,
+            }),
+          ),
+        ),
+      );
+      await signOut();
+      expect(navigateSpy).not.toHaveBeenCalled();
+    } finally {
+      navigateSpy.mockRestore();
+    }
+  });
+
+  it("rejects protocol-relative, malformed, and script auth redirects", () => {
+    for (const safe of [
+      "/dashboard",
+      "/sign-in?next=%2Fclients",
+      "https://idp.example/logout",
+      "http://localhost:3000/callback",
+    ])
+      expect(isSafeAuthRedirect(safe)).toBe(true);
+    for (const unsafe of [
+      "//evil.example/phish",
+      "https:evil.example",
+      "javascript:alert(1)",
+      "/ok\r\nSet-Cookie: x=1",
+      "/\\evil.example",
+    ])
+      expect(isSafeAuthRedirect(unsafe)).toBe(false);
   });
 });

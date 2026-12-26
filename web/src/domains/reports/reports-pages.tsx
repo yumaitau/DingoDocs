@@ -12,8 +12,15 @@ import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
-import { action, api, formObject, type ActionResult } from "@/lib/api";
+import {
+  action,
+  api,
+  fitsKeepalive,
+  formObject,
+  type ActionResult,
+} from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
+import { isSafeInternalPath } from "@/lib/internal-path";
 import { ReportLayoutEditor } from "./layout-editor";
 import {
   field,
@@ -37,10 +44,11 @@ const area = `${field} min-h-24 py-2`;
  * these small forms never approach (layout saves use the editor instead).
  */
 export function submitFormAction(path: string, form: HTMLFormElement) {
+  const payload = formObject(form);
   return api<ActionResult>(path, {
     method: "POST",
-    body: formObject(form),
-    keepalive: true,
+    body: payload,
+    keepalive: fitsKeepalive(payload),
   });
 }
 
@@ -59,7 +67,8 @@ function useFormAction(invalidate: readonly unknown[][]) {
       await Promise.all(
         invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
       );
-      if (result.redirect) window.location.assign(result.redirect);
+      if (result.redirect && isSafeInternalPath(result.redirect))
+        window.location.assign(result.redirect);
     } catch (caught) {
       setError(caught ?? new Error("The action could not be completed"));
     } finally {

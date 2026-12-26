@@ -16,11 +16,16 @@ describe("report layout client helpers", () => {
       "https://internal/image.png",
       "data:image/svg+xml;base64,PHN2Zz4=",
       "javascript:alert(1)",
+      "data:image/png;base64,/9j/AAAA",
+      "data:image/jpeg;base64,iVBORw0KGgoAAAA",
       "data:image/png;base64,iVBORw0KGgo" + "A".repeat(9_000_000),
     ])
       expect(safeReportImage(uri)).toBeUndefined();
     expect(safeReportImage("data:image/png;base64,iVBORw0KGgoAAAA")).toBe(
       "data:image/png;base64,iVBORw0KGgoAAAA",
+    );
+    expect(safeReportImage("data:image/jpeg;base64,/9j/4AAQ")).toBe(
+      "data:image/jpeg;base64,/9j/4AAQ",
     );
   });
 

@@ -86,7 +86,7 @@ export const MAX_IMAGE_LENGTH = 8_000_000;
 export function safeReportImage(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > MAX_IMAGE_LENGTH)
     return undefined;
-  return /^data:image\/(?:png|jpeg);base64,(?:iVBORw0KGgo|\/9j\/)[A-Za-z0-9+/]+=*$/.test(
+  return /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+=*$/.test(
     value,
   )
     ? value

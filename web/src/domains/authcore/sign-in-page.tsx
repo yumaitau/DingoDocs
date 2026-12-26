@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
 import { sessionQueryKey } from "@/lib/session";
-import { AUTH_BASE, authClient } from "./auth-client";
+import { AUTH_BASE, authClient, isSafeAuthRedirect } from "./auth-client";
 import {
   ORGANISATION_SLUG_PATTERN,
   SAML_PATH_PREFIX,
@@ -171,7 +171,11 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
           SSO_DISCOVER_PATH,
           { method: "POST", body: { email: value, callbackURL } },
         );
-        if (result.error || !result.data?.url) {
+        if (
+          result.error ||
+          !result.data?.url ||
+          !isSafeAuthRedirect(result.data.url)
+        ) {
           setError(SSO_FAILED_MESSAGE);
           return;
         }
