@@ -363,12 +363,13 @@ func isMFAPath(p string) bool {
 func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 	raw, err := readLimited(r)
 	if err != nil {
-		writeResponse(w, http.StatusRequestEntityTooLarge, http.Header{}, nil)
+		writeResponse(w, http.StatusRequestEntityTooLarge, http.Header{"Cache-Control": {"no-store"}}, nil)
 		return
 	}
 	ctx := r.Context()
 	idr := EmailIdentifier(r.URL.Path, r.Header.Get("Content-Type"), raw)
 	if idr.Invalid {
+		httpx.NoStore(w)
 		httpx.WriteJSON(w, 400, struct {
 			Message string `json:"message"`
 		}{"Send the sign-in email as JSON or form data."})
@@ -383,6 +384,7 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 		}
 		if locked {
 			e.auditAuthentication(ctx, r, "authentication.locked_out", identifier, "", 429)
+			httpx.NoStore(w)
 			w.Header().Set("retry-after", "900")
 			httpx.WriteJSON(w, 429, struct {
 				Message string `json:"message"`
@@ -449,6 +451,7 @@ func readLimited(r *http.Request) ([]byte, error) {
 
 func (e *Engine) internalError(w http.ResponseWriter, r *http.Request, err error) {
 	logx.Error("auth.error", map[string]any{"requestId": httpx.RequestID(r), "error": err.Error()})
+	httpx.NoStore(w)
 	w.WriteHeader(http.StatusInternalServerError)
 }
 

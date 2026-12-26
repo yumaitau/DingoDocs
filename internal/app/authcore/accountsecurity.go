@@ -43,7 +43,7 @@ type (
 // ListUserDevices mirrors listUserDevices (sessions: no RLS).
 func (s *AccountSecurity) ListUserDevices(ctx context.Context, userID string) ([]Device, error) {
 	rows, err := s.d.DB.System().Query(ctx, `select id, user_agent, ip_address, created_at, updated_at, expires_at
-from sessions where user_id = $1 and impersonated_by is null order by updated_at desc`, userID)
+from sessions where user_id = $1 and impersonated_by is null and expires_at > now() and absolute_expires_at > now() order by updated_at desc`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -113,10 +113,10 @@ func (s *AccountSecurity) RevokeOrganisationUserSessionsCount(ctx context.Contex
 	}
 	revokedAt := time.Now()
 	var count int
-	if err := s.d.DB.System().QueryRow(ctx, `select count(*) from sessions where user_id = $1 and created_at <= $2 and expires_at > $2`, userID, revokedAt).Scan(&count); err != nil {
+	if err := s.d.DB.System().QueryRow(ctx, `select count(*) from sessions where user_id = $1 and created_at <= $2 and expires_at > $2 and absolute_expires_at > $2`, userID, revokedAt).Scan(&count); err != nil {
 		return 0, err
 	}
-	if _, err := s.d.DB.System().Exec(ctx, `update organisation_members set sessions_revoked_at = $2 where id = $1`, memberID, revokedAt); err != nil {
+	if _, err := s.d.DB.System().Exec(ctx, `update organisation_members set sessions_revoked_at = $2 where id = $1 and organisation_id = $3`, memberID, revokedAt, a.OrganisationID); err != nil {
 		return 0, err
 	}
 	err = s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "authentication.sessions.admin_revoked",
@@ -127,7 +127,7 @@ func (s *AccountSecurity) RevokeOrganisationUserSessionsCount(ctx context.Contex
 // ListOrganisationUsers mirrors listOrganisationUsers.
 func (s *AccountSecurity) ListOrganisationUsers(ctx context.Context, organisationID string) ([]OrganisationUser, error) {
 	rows, err := s.d.DB.System().Query(ctx, `select u.id, u.name, u.email, m.role, m.sessions_revoked_at,
-  coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id), '{}')
+  coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id and s.expires_at > now() and s.absolute_expires_at > now()), '{}')
 from organisation_members m join users u on u.id = m.user_id
 where m.organisation_id = $1 and m.deleted_at is null`, organisationID)
 	if err != nil {
@@ -309,7 +309,7 @@ func (s *AccountSecurity) UpdateOrganisationMemberRole(ctx context.Context, a au
 		}
 	}
 	var updated string
-	if err := s.d.DB.System().QueryRow(ctx, `update organisation_members set role = $2 where id = $1 returning role`, memberID, role).Scan(&updated); err != nil {
+	if err := s.d.DB.System().QueryRow(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3 returning role`, memberID, role, a.OrganisationID).Scan(&updated); err != nil {
 		return "", err
 	}
 	return updated, s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "organisation.member.role_changed",

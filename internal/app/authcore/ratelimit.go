@@ -18,10 +18,11 @@ type rateRule struct {
 // rateLimiter mirrors better-auth's in-memory rate limiter (storage
 // "memory": no secondaryStorage configured). Key = "<ip>|<path>".
 type rateLimiter struct {
-	mu        sync.Mutex
-	entries   map[string]rateEntry
-	lastPrune int64 // ms
-	now       func() time.Time
+	mu         sync.Mutex
+	entries    map[string]rateEntry
+	lastPrune  int64 // ms
+	now        func() time.Time
+	maxEntries int
 }
 
 type rateEntry struct {
@@ -68,13 +69,19 @@ func ruleFor(path string) rateRule {
 	return r
 }
 
+const maxRateLimitEntries = 200_000
+
 // consume mirrors the memory storage consume + decideConsume. Returns
 // (allowed, retryAfterSeconds).
 func (l *rateLimiter) consume(key string, rule rateRule) (bool, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	limit := l.maxEntries
+	if limit <= 0 {
+		limit = maxRateLimitEntries
+	}
 	now := l.now().UnixMilli()
-	if len(l.entries) > 100000 && now-l.lastPrune >= 10000 {
+	if (len(l.entries) > 100000 && now-l.lastPrune >= 10000) || len(l.entries) >= limit {
 		l.lastPrune = now
 		for k, e := range l.entries {
 			if now >= e.expiresAt {
@@ -86,6 +93,13 @@ func (l *rateLimiter) consume(key string, rule rateRule) (bool, int) {
 	e, ok := l.entries[key]
 	if ok && now >= e.expiresAt {
 		ok = false
+	}
+	if !ok && len(l.entries) >= limit {
+		retry := rule.window
+		if retry < 1 {
+			retry = 1
+		}
+		return false, retry
 	}
 	ttl := now + windowMs
 	switch {

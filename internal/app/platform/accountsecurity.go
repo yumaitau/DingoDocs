@@ -95,10 +95,10 @@ where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, act
 	revokedAt := time.Now()
 	var revoked int
 	if err := q.QueryRow(ctx, `select count(*)::int from sessions
-where user_id = $1 and created_at <= $2 and expires_at > $2`, targetUserID, revokedAt).Scan(&revoked); err != nil {
+where user_id = $1 and created_at <= $2 and expires_at > $2 and absolute_expires_at > $2`, targetUserID, revokedAt).Scan(&revoked); err != nil {
 		return 0, err
 	}
-	if _, err := q.Exec(ctx, `update organisation_members set sessions_revoked_at = $2 where id = $1`, memberID, revokedAt); err != nil {
+	if _, err := q.Exec(ctx, `update organisation_members set sessions_revoked_at = $2 where id = $1 and organisation_id = $3`, memberID, revokedAt, actor.OrganisationID); err != nil {
 		return 0, err
 	}
 	err = h.auditDirect(ctx, audit.Event{
@@ -121,7 +121,7 @@ type orgUser struct {
 func (h *handler) ListOrganisationUsers(ctx context.Context, organisationID string) ([]orgUser, error) {
 	q := h.d.DB.Q(ctx)
 	rows, err := q.Query(ctx, `select u.id, u.name, u.email, m.role::text, m.sessions_revoked_at,
-  coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id), '{}')
+  coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id and s.expires_at > now() and s.absolute_expires_at > now()), '{}')
 from organisation_members m inner join users u on u.id = m.user_id
 where m.organisation_id = $1 and m.deleted_at is null`, organisationID)
 	if err != nil {
@@ -334,7 +334,7 @@ where organisation_id = $1 and role = 'organisation_owner' and deleted_at is nul
 			return apperr.Domain("Cannot demote the last organisation owner")
 		}
 	}
-	if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1`, memberID, role); err != nil {
+	if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3`, memberID, role, actor.OrganisationID); err != nil {
 		return err
 	}
 	return h.auditDirect(ctx, audit.Event{

@@ -344,7 +344,8 @@ func (e *Engine) findSessionByToken(ctx context.Context, token string) (*session
 }
 
 func (e *Engine) listActiveSessions(ctx context.Context, userID string) ([]sessionRow, error) {
-	rows, err := e.q(ctx).Query(ctx, `select `+sessionColumns+` from sessions where user_id = $1 and expires_at > $2`, userID, e.now())
+	now := e.now()
+	rows, err := e.q(ctx).Query(ctx, `select `+sessionColumns+` from sessions where user_id = $1 and expires_at > $2 and absolute_expires_at > $2`, userID, now)
 	if err != nil {
 		return nil, err
 	}

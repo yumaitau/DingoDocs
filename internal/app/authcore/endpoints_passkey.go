@@ -91,7 +91,9 @@ func descriptors(list []passkeyRow) []credDescriptor {
 
 func newChallenge() string {
 	b := make([]byte, 32)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 

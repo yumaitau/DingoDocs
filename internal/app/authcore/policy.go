@@ -67,10 +67,10 @@ func SecondFactorRequiredURL(baseURL string) string {
 		return "/sign-in?error=" + SecondFactorRequiredErr
 	}
 	u, err := url.Parse(baseURL)
-	if err != nil {
+	if err != nil || u.Host == "" || (!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) {
 		return "/sign-in?error=" + SecondFactorRequiredErr
 	}
-	return u.Scheme + "://" + u.Host + "/sign-in?error=" + SecondFactorRequiredErr
+	return strings.ToLower(u.Scheme) + "://" + u.Host + "/sign-in?error=" + SecondFactorRequiredErr
 }
 
 // SecondFactorDecision is the outcome of the session-create guard.

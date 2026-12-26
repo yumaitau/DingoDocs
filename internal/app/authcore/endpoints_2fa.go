@@ -184,22 +184,22 @@ func (e *Engine) assertNotLocked(c *rc, tf *twoFactorRow) error {
 	if tf.LockedUntil.After(e.now()) {
 		return err2FALocked()
 	}
-	_, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set failed_verification_count = 0, locked_until = null where id = $1 and locked_until <= $2`, tf.ID, e.now())
+	_, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set failed_verification_count = 0, locked_until = null where id = $1 and user_id = $2 and locked_until <= $3`, tf.ID, tf.UserID, e.now())
 	return err
 }
 
 func (e *Engine) recordFailure(c *rc, tf *twoFactorRow) {
 	var count int
-	if err := e.q(c.ctx).QueryRow(c.ctx, `update two_factor set failed_verification_count = failed_verification_count + 1 where id = $1 returning failed_verification_count`, tf.ID).Scan(&count); err != nil {
+	if err := e.q(c.ctx).QueryRow(c.ctx, `update two_factor set failed_verification_count = failed_verification_count + 1 where id = $1 and user_id = $2 returning failed_verification_count`, tf.ID, tf.UserID).Scan(&count); err != nil {
 		return
 	}
 	if count >= 10 {
-		_, _ = e.q(c.ctx).Exec(c.ctx, `update two_factor set locked_until = $2 where id = $1 and failed_verification_count >= 10`, tf.ID, e.now().Add(15*time.Minute))
+		_, _ = e.q(c.ctx).Exec(c.ctx, `update two_factor set locked_until = $3 where id = $1 and user_id = $2 and failed_verification_count >= 10`, tf.ID, tf.UserID, e.now().Add(15*time.Minute))
 	}
 }
 
 func (e *Engine) resetFailures(c *rc, tf *twoFactorRow) error {
-	_, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set failed_verification_count = 0, locked_until = null where id = $1`, tf.ID)
+	_, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set failed_verification_count = 0, locked_until = null where id = $1 and user_id = $2`, tf.ID, tf.UserID)
 	return err
 }
 
@@ -301,7 +301,7 @@ func (e *Engine) twoFactorEnable(c *rc) (any, error) {
 		return nil, err
 	}
 	if existing != nil {
-		_, err = e.q(c.ctx).Exec(c.ctx, `update two_factor set secret = $2, backup_codes = $3, verified = false where id = $1`, existing.ID, encSecret, encCodes)
+		_, err = e.q(c.ctx).Exec(c.ctx, `update two_factor set secret = $2, backup_codes = $3, verified = false, failed_verification_count = 0, locked_until = null where id = $1 and user_id = $4`, existing.ID, encSecret, encCodes, s.User.ID)
 	} else {
 		_, err = e.q(c.ctx).Exec(c.ctx, `insert into two_factor (user_id, secret, backup_codes, verified) values ($1, $2, $3, false)`, s.User.ID, encSecret, encCodes)
 	}

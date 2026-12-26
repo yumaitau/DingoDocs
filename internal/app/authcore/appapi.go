@@ -315,7 +315,7 @@ func (a *appAPI) createOrganisation(w http.ResponseWriter, r *http.Request) {
 	}
 	maxAge := 60 * 60 * 24 * 30
 	w.Header().Add("Set-Cookie", session.Serialize(authz.ActiveOrganisationCookie, orgID, session.CookieOptions{
-		MaxAge: &maxAge, Path: "/", HTTPOnly: true, Secure: a.d.Config.SecureCookies, SameSite: "lax"}))
+		MaxAge: &maxAge, Path: "/", HTTPOnly: true, Secure: a.d.Config.SecureCookies || a.d.Config.Production, SameSite: "lax"}))
 	httpx.WriteJSON(w, http.StatusOK, actionOK{OK: true, Redirect: "/dashboard"})
 }
 

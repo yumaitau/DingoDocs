@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -402,5 +403,47 @@ func TestParseBanDurationAndAuthNoStore(t *testing.T) {
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("/api/auth/ok status=%d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+
+	// Early servePost error responses must also carry Cache-Control: no-store.
+	badSignIn := httptest.NewRequest(http.MethodPost, "/api/auth/sign-in/email", strings.NewReader("{bad"))
+	badSignIn.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, badSignIn)
+	if rec.Code != http.StatusBadRequest || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("bad sign-in status=%d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+
+	// SecondFactorRequiredURL rejects non-HTTP(S) / schemeless bases.
+	for _, bad := range []string{"not-a-url", "javascript:alert(1)", "ftp://example.com"} {
+		if got := SecondFactorRequiredURL(bad); got != "/sign-in?error=two_factor_required" {
+			t.Fatalf("SecondFactorRequiredURL(%q) = %q", bad, got)
+		}
+	}
+	if got := SecondFactorRequiredURL("HTTPS://APP.EXAMPLE.COM/sub"); got != "https://APP.EXAMPLE.COM/sign-in?error=two_factor_required" {
+		t.Fatalf("SecondFactorRequiredURL(HTTPS) = %q", got)
+	}
+
+	if randomFrom(0, alphaDefault) != "" || randomFrom(8, "") != "" {
+		t.Fatal("randomFrom must handle zero size or empty alphabet")
+	}
+
+	// Rate limiter bounds map size and prunes expired entries under pressure.
+	rl := newRateLimiter()
+	rl.maxEntries = 2
+	now := time.Unix(2000, 0)
+	rl.now = func() time.Time { return now }
+	if ok, _ := rl.consume("ip1|/a", rateRule{10, 3}); !ok {
+		t.Fatal("ip1 allowed")
+	}
+	if ok, _ := rl.consume("ip2|/a", rateRule{10, 3}); !ok {
+		t.Fatal("ip2 allowed")
+	}
+	if ok, retry := rl.consume("ip3|/a", rateRule{10, 3}); ok || retry != 10 {
+		t.Fatalf("ip3 over cap = (%v, %d), want (false, 10)", ok, retry)
+	}
+	now = now.Add(11 * time.Second)
+	if ok, _ := rl.consume("ip3|/a", rateRule{10, 3}); !ok {
+		t.Fatal("ip3 allowed after expired entries pruned")
 	}
 }

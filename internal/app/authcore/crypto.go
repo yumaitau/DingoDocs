@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -74,6 +75,9 @@ func hmacBase64URL(secret, value string) string {
 // randomFrom returns a random string over the given alphabet (rejection
 // sampled like @better-auth/utils createRandomStringGenerator).
 func randomFrom(size int, alphabet string) string {
+	if size <= 0 || len(alphabet) == 0 {
+		return ""
+	}
 	n := len(alphabet)
 	maxValid := (256 / n) * n
 	out := make([]byte, 0, size)
@@ -169,7 +173,7 @@ func verifyJWT(secret, token string, now time.Time, into any) error {
 	if err := json.Unmarshal(payload, &exp); err != nil {
 		return err
 	}
-	if exp.Exp != nil && int64(*exp.Exp) <= now.Unix() {
+	if exp.Exp != nil && (math.IsNaN(*exp.Exp) || math.IsInf(*exp.Exp, 0) || *exp.Exp <= float64(now.Unix())) {
 		return errJWTExpired
 	}
 	return json.Unmarshal(payload, into)
