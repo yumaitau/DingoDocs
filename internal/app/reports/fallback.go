@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -89,7 +90,20 @@ func (l *localStore) Get(_ context.Context, key string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.Open(p)
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if info.IsDir() {
+		_ = f.Close()
+		return nil, fs.ErrNotExist
+	}
+	return f, nil
 }
 
 func (l *localStore) Delete(_ context.Context, key string) error {
@@ -108,8 +122,11 @@ func (l *localStore) Exists(_ context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, err = os.Stat(p)
-	return err == nil, nil
+	info, err := os.Stat(p)
+	if err != nil {
+		return false, nil
+	}
+	return !info.IsDir(), nil
 }
 
 func (l *localStore) HealthCheck(context.Context) error {

@@ -2,6 +2,11 @@ package reports
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -170,6 +175,29 @@ func TestRedaction(t *testing.T) {
 	}
 	if got := ParseRedactionTerms(" alpha, beta , ,gamma "); !reflect.DeepEqual(got, []string{"alpha", "beta", "gamma"}) {
 		t.Fatal(got)
+	}
+	// Longer overlapping phrases must be redacted before shorter prefixes so
+	// partial remainders cannot leak.
+	if got := RedactReportText("Exploited SQL injection in admin billing today.", []string{"SQL injection", "SQL injection in admin billing"}); got != "Exploited [REDACTED] today." {
+		t.Fatalf("overlapping redaction leaked remainder: %q", got)
+	}
+}
+
+func TestFallbackLocalStoreRejectsDirectories(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "subdir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := newLocalStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get(context.Background(), "subdir"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expected fs.ErrNotExist for directory Get, got %v", err)
+	}
+	exists, err := store.Exists(context.Background(), "subdir")
+	if err != nil || exists {
+		t.Fatalf("expected Exists=false for directory, got exists=%v err=%v", exists, err)
 	}
 }
 

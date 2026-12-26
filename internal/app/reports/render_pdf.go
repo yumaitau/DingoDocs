@@ -98,7 +98,7 @@ func (d *pdfDoc) addPage() {
 }
 
 func (d *pdfDoc) ensureSpace(h float64) {
-	if d.f.GetY()+h > d.height-112 {
+	if d.f.GetY() > pdfMarginTop && d.f.GetY()+h > d.height-112 {
 		d.addPage()
 	}
 }
@@ -258,6 +258,8 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 				if info := f.RegisterImageOptionsReader(name, opts, bytes.NewReader(img.bytes)); info != nil && !f.Err() {
 					f.ImageOptions(name, 72, y, float64(img.width)*scale, h, false, opts, 0, "")
 					f.SetY(y + h + 10)
+				} else if f.Err() {
+					return nil, f.Error()
 				}
 			}
 			if content != "" {

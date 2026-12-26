@@ -77,6 +77,9 @@ var doctypePattern = regexp.MustCompile(`(?i)<!DOCTYPE|<!ENTITY`)
 
 // Parse mirrors parseScannerImport.
 func Parse(adapter string, data []byte) (items []Item, err error) {
+	if len(data) > MaxImportBytes {
+		return nil, errorf("Import file exceeds maximum size (%d bytes)", MaxImportBytes)
+	}
 	if !utf8.Valid(data) {
 		return nil, errorf("The encoded data was not valid for encoding utf-8")
 	}

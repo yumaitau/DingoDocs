@@ -279,6 +279,24 @@ func TestParseErrorsAreUserFacing(t *testing.T) {
 	if _, err := Parse("csv", []byte("title\n"+strings.Join(many, "\n"))); err == nil || err.Error() != "Import contains more than 10,000 records" {
 		t.Fatalf("got %v", err)
 	}
+	oversized := make([]byte, MaxImportBytes+1)
+	for i := range oversized {
+		oversized[i] = 'a'
+	}
+	if _, err := Parse("csv", oversized); err == nil || !strings.Contains(err.Error(), "maximum size") {
+		t.Fatalf("expected max size error, got %v", err)
+	}
+}
+
+func TestSelfClosingXMLTagsDoNotSwallowFollowingElements(t *testing.T) {
+	src := `<report><results><result /><result><name>Real finding</name><description /><solution>Apply patch</solution><threat>High</threat><host>app.test</host><nvt oid="1.2.3"/></result></results></report>`
+	items := mustParse(t, "openvas", src)
+	if len(items) != 1 {
+		t.Fatalf("expected 1 finding, got %d", len(items))
+	}
+	if items[0].Title != "Real finding" || *items[0].Description != "" || *items[0].Remediation != "Apply patch" {
+		t.Fatalf("unexpected parsed item: %+v", items[0])
+	}
 }
 
 // diff.test.ts

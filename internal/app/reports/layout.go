@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/mail"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -304,12 +305,20 @@ func RedactReportText(value string, terms []string) string {
 	if value == "" || len(terms) == 0 {
 		return value
 	}
-	output := value
+	phrases := make([]string, 0, len(terms))
 	for _, term := range terms {
-		phrase := strings.TrimSpace(term)
-		if phrase == "" {
-			continue
+		if phrase := strings.TrimSpace(term); phrase != "" {
+			phrases = append(phrases, phrase)
 		}
+	}
+	if len(phrases) == 0 {
+		return value
+	}
+	// Apply longer phrases first so a shorter term cannot break up a longer
+	// withheld phrase and leak the unmatched remainder.
+	sort.SliceStable(phrases, func(i, j int) bool { return len(phrases[i]) > len(phrases[j]) })
+	output := value
+	for _, phrase := range phrases {
 		re := regexp.MustCompile("(?i)" + regexp.QuoteMeta(phrase))
 		var b strings.Builder
 		i, last := 0, 0

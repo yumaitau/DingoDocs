@@ -111,8 +111,8 @@ func FilterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEv
 	}
 	visibleTerms := map[string]bool{}
 	for _, f := range visible {
-		visibleTerms[strings.ToLower(f.Identifier)] = true
-		visibleTerms[strings.ToLower(f.Title)] = true
+		visibleTerms[strings.ToLower(strings.TrimSpace(f.Identifier))] = true
+		visibleTerms[strings.ToLower(strings.TrimSpace(f.Title))] = true
 	}
 	var withheld []string
 	for _, f := range model.Findings {
@@ -120,8 +120,9 @@ func FilterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEv
 			continue
 		}
 		for _, term := range []string{f.Identifier, f.Title} {
-			if strings.TrimSpace(term) != "" && !visibleTerms[strings.ToLower(term)] {
-				withheld = append(withheld, term)
+			trimmed := strings.TrimSpace(term)
+			if trimmed != "" && !visibleTerms[strings.ToLower(trimmed)] {
+				withheld = append(withheld, trimmed)
 			}
 		}
 	}

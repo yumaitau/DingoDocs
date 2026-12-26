@@ -279,6 +279,8 @@ func TestSanitiseCSSDefeatsNestedAndImageSetBypasses(t *testing.T) {
 		{"image-set", `body{background:image-set("https://evil.test/x.png" 1x)}`, []string{"image-set("}},
 		{"webkit-image-set", `body{background:-webkit-image-set("https://evil.test/x.png" 1x)}`, []string{"image-set("}},
 		{"nested behavior", "body{behavbehaviorior:url(x.htc)}", []string{"behavior", "url("}},
+		{"8-deep expression smuggling url", "body{background:u" + strings.Repeat("e", 8) + strings.Repeat("xpression", 8) + "rl(https://evil.test)}", []string{"url(", "expression"}},
+		{"70-deep non-converging nesting fails closed", "body{background:u" + strings.Repeat("e", 70) + strings.Repeat("xpression", 70) + "rl(https://evil.test)}", []string{"url(", "expression", "background"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -289,6 +291,12 @@ func TestSanitiseCSSDefeatsNestedAndImageSetBypasses(t *testing.T) {
 				}
 			}
 		})
+	}
+	if got := safeFont("Arial'"); got != "Arial" {
+		t.Fatalf("expected unbalanced quote font to fall back to Arial, got %q", got)
+	}
+	if got := safeFont("'Helvetica Neue', sans-serif"); got != "'Helvetica Neue', sans-serif" {
+		t.Fatalf("expected balanced quoted font to be accepted, got %q", got)
 	}
 }
 
@@ -436,5 +444,14 @@ func TestRenderEdgeCasesWhitespaceLogoWideTableAndMultilineMarkdown(t *testing.T
 	files := assertValidZipXML(t, xlsx)
 	if !strings.Contains(files["xl/worksheets/sheet1.xml"], `<t xml:space="preserve">`) {
 		t.Fatal("xlsx missing xml:space=preserve on inline strings")
+	}
+
+	docx, err := Render(m, "docx")
+	if err != nil {
+		t.Fatalf("docx render failed: %v", err)
+	}
+	docxFiles := assertValidZipXML(t, docx)
+	if !strings.Contains(docxFiles["word/document.xml"], "Line 1</w:t></w:r><w:r><w:br/></w:r>") {
+		t.Fatal("docx table cell did not preserve line breaks with <w:br/>")
 	}
 }

@@ -93,27 +93,32 @@ func safeHex(v, fallback string) string {
 }
 
 func safeFont(v string) string {
-	if safeFontPattern.MatchString(v) && utf16Len(v) <= 80 {
+	if safeFontPattern.MatchString(v) && utf16Len(v) <= 80 && strings.Count(v, "'")%2 == 0 {
 		return v
 	}
 	return "Arial"
 }
 
 func sanitiseCSS(v string) string {
-	for range 8 {
+	converged := false
+	for range 64 {
 		prev := v
 		v = cssAngle.ReplaceAllString(v, "")
 		v = strings.ReplaceAll(v, "@", "")
 		v = cssComment.ReplaceAllString(v, "")
-		v = cssURL.ReplaceAllString(v, "blocked(")
-		v = cssImageSet.ReplaceAllString(v, "blocked(")
 		v = cssExpression.ReplaceAllString(v, "")
 		v = cssJavascript.ReplaceAllString(v, "")
 		v = cssBehavior.ReplaceAllString(v, "")
 		v = cssMozBinding.ReplaceAllString(v, "")
+		v = cssURL.ReplaceAllString(v, "blocked(")
+		v = cssImageSet.ReplaceAllString(v, "blocked(")
 		if v == prev {
+			converged = true
 			break
 		}
+	}
+	if !converged {
+		return ""
 	}
 	return sliceUTF16(v, 50_000)
 }

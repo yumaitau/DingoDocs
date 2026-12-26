@@ -61,6 +61,10 @@ func elements(xml, tag string, needClose bool, yield func(element) bool) {
 			cursor = openEnd + 1
 			continue
 		}
+		if openEnd > start && xml[openEnd-1] == '/' {
+			cursor = openEnd + 1
+			continue
+		}
 		cl := strings.Index(lower[openEnd+1:], closeTag)
 		if cl == -1 {
 			return

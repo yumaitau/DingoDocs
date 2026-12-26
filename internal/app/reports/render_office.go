@@ -305,18 +305,22 @@ func (w *docxWriter) para(pPr string, runs ...string) {
 	w.body.WriteString("</w:p>")
 }
 
+func runsWithLineBreaks(text, props string) string {
+	lines := strings.Split(text, "\n")
+	var b strings.Builder
+	for i, line := range lines {
+		if i > 0 {
+			b.WriteString(`<w:r><w:br/></w:r>`)
+		}
+		b.WriteString(run(line, props))
+	}
+	return b.String()
+}
+
 // textPara mirrors new Paragraph({ text }): docx splits on nothing, Word
 // renders "\n" as a space, so map newlines to <w:br/> for readability.
 func (w *docxWriter) textPara(pPr, text string) {
-	lines := strings.Split(text, "\n")
-	var runs []string
-	for i, line := range lines {
-		if i > 0 {
-			runs = append(runs, `<w:r><w:br/></w:r>`)
-		}
-		runs = append(runs, run(line, ""))
-	}
-	w.para(pPr, runs...)
+	w.para(pPr, runsWithLineBreaks(text, ""))
 }
 
 func (w *docxWriter) heading(level int, text string, pageBreak bool) {
@@ -354,7 +358,7 @@ func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
 	b.WriteString(`<w:tr><w:trPr><w:tblHeader/></w:trPr>`)
 	for i, h := range headers {
 		fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/>%s</w:tcPr><w:p>%s</w:p></w:tc>`,
-			widths[i], margins, run(h, `<w:b/><w:color w:val="`+primary+`"/>`))
+			widths[i], margins, runsWithLineBreaks(h, `<w:b/><w:color w:val="`+primary+`"/>`))
 	}
 	b.WriteString(`</w:tr>`)
 	for _, row := range rows {
@@ -364,7 +368,7 @@ func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
 			if i < len(row) {
 				cell = row[i]
 			}
-			fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>%s</w:tcPr><w:p>%s</w:p></w:tc>`, widths[i], margins, run(cell, ""))
+			fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>%s</w:tcPr><w:p>%s</w:p></w:tc>`, widths[i], margins, runsWithLineBreaks(cell, ""))
 		}
 		b.WriteString(`</w:tr>`)
 	}
