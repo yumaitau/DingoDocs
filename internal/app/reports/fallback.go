@@ -203,7 +203,7 @@ func (s *Service) runReportJob(ctx context.Context, pool *pgxpool.Pool, job jobs
 				err = fmt.Errorf("job panicked: %v", recovered)
 			}
 		}()
-		return s.HandleJob(ctx, job.Payload)
+		return s.HandleJobForOrg(ctx, job.OrganisationID, job.Payload)
 	}()
 	if err == nil {
 		if _, cerr := jobs.Complete(ctx, pool, job); cerr != nil {
@@ -231,9 +231,15 @@ func (s *Service) retryDelay(attempts int) time.Duration {
 // HandleJob validates a report.generate payload (src/lib/jobs/service.ts)
 // and runs generateReportJob.
 func (s *Service) HandleJob(ctx context.Context, payload map[string]any) error {
+	return s.HandleJobForOrg(ctx, "", payload)
+}
+
+// HandleJobForOrg validates a report.generate payload and scopes execution to
+// organisationID when provided by the job dispatcher.
+func (s *Service) HandleJobForOrg(ctx context.Context, organisationID string, payload map[string]any) error {
 	versionID, ok := payload["reportVersionId"].(string)
 	raw, isList := payload["formats"].([]any)
-	if !ok || !isList {
+	if !ok || !isList || (organisationID != "" && !db.IsUUID(organisationID)) {
 		return errors.New("Report generation job payload is invalid")
 	}
 	formats := make([]string, 0, len(raw))
@@ -244,5 +250,5 @@ func (s *Service) HandleJob(ctx context.Context, payload map[string]any) error {
 		}
 		formats = append(formats, str)
 	}
-	return s.GenerateJob(ctx, versionID, formats)
+	return s.GenerateJobForOrg(ctx, organisationID, versionID, formats)
 }

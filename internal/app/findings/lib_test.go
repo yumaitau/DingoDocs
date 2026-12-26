@@ -658,3 +658,16 @@ func TestLocalStorageRejectsSymlinksAndCapsOversizedUploads(t *testing.T) {
 		t.Fatalf("expected Put to stop reading at ExpectedSize+1 (<=5), read %d", cr.readBytes)
 	}
 }
+
+func TestScanJobForOrgValidatesUUIDs(t *testing.T) {
+	ev := &EvidenceService{}
+	if err := ev.ScanJobForOrg(context.Background(), "", ""); err == nil {
+		t.Fatal("blank evidenceID must be rejected")
+	}
+	if err := ev.ScanJobForOrg(context.Background(), "", "not-a-uuid"); err == nil {
+		t.Fatal("non-UUID evidenceID must be rejected")
+	}
+	if err := ev.ScanJobForOrg(context.Background(), "not-a-uuid", "00000000-0000-4000-8000-000000000001"); err == nil {
+		t.Fatal("non-UUID organisationID must be rejected")
+	}
+}

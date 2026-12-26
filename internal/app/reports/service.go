@@ -1462,11 +1462,23 @@ on conflict do nothing returning id::text`, organisationID, jobType, body, nulla
 // GenerateJob mirrors generateReportJob. It runs on the system path
 // (background job, no tenant scope; report_versions are reached by id).
 func (s *Service) GenerateJob(ctx context.Context, reportVersionID string, formats []string) (retErr error) {
+	return s.GenerateJobForOrg(ctx, "", reportVersionID, formats)
+}
+
+// GenerateJobForOrg runs generateReportJob scoped to organisationID when
+// supplied by the background job dispatcher.
+func (s *Service) GenerateJobForOrg(ctx context.Context, organisationID, reportVersionID string, formats []string) (retErr error) {
 	ctx = db.WithoutScope(ctx)
-	if !db.IsUUID(reportVersionID) {
+	if !db.IsUUID(reportVersionID) || (organisationID != "" && !db.IsUUID(organisationID)) {
 		return nil
 	}
-	v, err := scanVersion(s.DB.System().QueryRow(ctx, `select `+versionCols+` from report_versions where id = $1 limit 1`, reportVersionID))
+	var v *VersionRow
+	var err error
+	if organisationID != "" {
+		v, err = scanVersion(s.DB.System().QueryRow(ctx, `select `+versionCols+` from report_versions where id = $1 and organisation_id = $2 limit 1`, reportVersionID, organisationID))
+	} else {
+		v, err = scanVersion(s.DB.System().QueryRow(ctx, `select `+versionCols+` from report_versions where id = $1 limit 1`, reportVersionID))
+	}
 	if db.IsNoRows(err) {
 		return nil
 	}
@@ -1474,14 +1486,16 @@ func (s *Service) GenerateJob(ctx context.Context, reportVersionID string, forma
 		return err
 	}
 	var clientID, reportID string
-	err = s.DB.System().QueryRow(ctx, `select client_id::text, id::text from reports where id = $1 limit 1`, v.ReportID).Scan(&clientID, &reportID)
+	err = s.DB.System().QueryRow(ctx, `select r.client_id::text, r.id::text from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where r.id = $1 and r.organisation_id = $2 and r.deleted_at is null and e.deleted_at is null limit 1`, v.ReportID, v.OrganisationID).Scan(&clientID, &reportID)
 	if db.IsNoRows(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := s.DB.System().Exec(ctx, `update report_versions set render_status = 'running', render_error = null where id = $1`, v.ID); err != nil {
+	if _, err := s.DB.System().Exec(ctx, `update report_versions set render_status = 'running', render_error = null where id = $1 and organisation_id = $2`, v.ID, v.OrganisationID); err != nil {
 		return err
 	}
 	keys, sums := v.ExportKeys, v.ExportChecksums
@@ -1496,7 +1510,7 @@ func (s *Service) GenerateJob(ctx context.Context, reportVersionID string, forma
 			}
 		}
 		msg := sliceUTF16(cause.Error(), 2000)
-		if _, err := s.DB.System().Exec(cleanupCtx, `update report_versions set render_status = 'failed', render_error = $1 where id = $2`, msg, v.ID); err != nil {
+		if _, err := s.DB.System().Exec(cleanupCtx, `update report_versions set render_status = 'failed', render_error = $1 where id = $2 and organisation_id = $3`, msg, v.ID, v.OrganisationID); err != nil {
 			logx.Error("report.render_failed_update", map[string]any{"reportVersionId": v.ID})
 		}
 		return cause
@@ -1532,8 +1546,8 @@ func (s *Service) GenerateJob(ctx context.Context, reportVersionID string, forma
 		checksum = sums["docx"]
 	}
 	_, err = s.DB.System().Exec(ctx, `update report_versions set export_keys = $1, export_checksums = $2, storage_key_pdf = $3, storage_key_docx = $4,
-checksum = $5, render_status = 'completed', rendered_at = $6, render_error = null where id = $7`,
-		kb, sb, nullable(keys["pdf"]), nullable(keys["docx"]), nullable(checksum), s.now(), v.ID)
+checksum = $5, render_status = 'completed', rendered_at = $6, render_error = null where id = $7 and organisation_id = $8`,
+		kb, sb, nullable(keys["pdf"]), nullable(keys["docx"]), nullable(checksum), s.now(), v.ID, v.OrganisationID)
 	if err != nil {
 		return fail(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -336,8 +337,9 @@ func (s *EvidenceService) GetForAccess(ctx context.Context, a EvidenceActor, evi
 	if !db.IsUUID(evidenceID) {
 		return Evidence{}, EvidenceScopeError("")
 	}
-	row, err := scanEvidence(s.d.DB.Q(ctx).QueryRow(ctx, `select `+evidenceColumns("")+` from evidence
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, evidenceID, a.OrganisationID))
+	row, err := scanEvidence(s.d.DB.Q(ctx).QueryRow(ctx, `select `+evidenceColumns("ev")+` from evidence ev
+join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
+where ev.id = $1 and ev.organisation_id = $2 and ev.deleted_at is null and e.deleted_at is null limit 1`, evidenceID, a.OrganisationID))
 	if db.IsNoRows(err) {
 		return row, EvidenceScopeError("")
 	}
@@ -414,8 +416,9 @@ func (s *EvidenceService) ScopedActor(ctx context.Context, organisationID, userI
 	q := s.d.DB.Q(ctx)
 	if internal {
 		if !orgWide {
-			rows, err := q.Query(ctx, `select engagement_id from engagement_members where organisation_id = $1 and user_id = $2
-and deleted_at is null`, organisationID, userID)
+			rows, err := q.Query(ctx, `select em.engagement_id from engagement_members em
+join engagements e on e.id = em.engagement_id and e.organisation_id = em.organisation_id
+where em.organisation_id = $1 and em.user_id = $2 and em.deleted_at is null and e.deleted_at is null`, organisationID, userID)
 			if err != nil {
 				return a, err
 			}
@@ -457,8 +460,9 @@ and deleted_at is null`, organisationID, userID)
 // Locator mirrors getEvidenceLocator.
 func (s *EvidenceService) Locator(ctx context.Context, org, evidenceID string) (string, error) {
 	var engagementID string
-	err := s.d.DB.Q(ctx).QueryRow(ctx, `select engagement_id from evidence where id = $1 and organisation_id = $2
-and deleted_at is null limit 1`, evidenceID, org).Scan(&engagementID)
+	err := s.d.DB.Q(ctx).QueryRow(ctx, `select ev.engagement_id from evidence ev
+join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
+where ev.id = $1 and ev.organisation_id = $2 and ev.deleted_at is null and e.deleted_at is null limit 1`, evidenceID, org).Scan(&engagementID)
 	if db.IsNoRows(err) {
 		return "", EvidenceScopeError("")
 	}
@@ -476,12 +480,14 @@ values ($1,$2,$3,'evidence',$4,$5)`, a.OrganisationID, a.UserID, action, row.ID,
 // ListEngagement mirrors listEngagementEvidence.
 func (s *EvidenceService) ListEngagement(ctx context.Context, a EvidenceActor, engagementID string) ([]Evidence, error) {
 	var args db.Args
-	where := []string{"organisation_id = " + args.Add(a.OrganisationID), "engagement_id = " + args.Add(engagementID), "deleted_at is null"}
+	where := []string{"ev.organisation_id = " + args.Add(a.OrganisationID), "ev.engagement_id = " + args.Add(engagementID), "ev.deleted_at is null", "e.deleted_at is null"}
 	if !a.CanViewRestricted {
 		u := args.Add(a.UserID)
-		where = append(where, "classification <> 'restricted' or uploaded_by::text = "+u+"::text or coalesce(restrictions->'userIds','[]'::jsonb) ? "+u+"::text")
+		where = append(where, "ev.classification <> 'restricted' or ev.uploaded_by::text = "+u+"::text or coalesce(ev.restrictions->'userIds','[]'::jsonb) ? "+u+"::text")
 	}
-	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+evidenceColumns("")+` from evidence where `+db.And(where...)+` order by created_at desc`, args.Values()...)
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+evidenceColumns("ev")+` from evidence ev
+join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
+where `+db.And(where...)+` order by ev.created_at desc`, args.Values()...)
 	if err != nil {
 		return nil, err
 	}
@@ -542,6 +548,19 @@ func (s *EvidenceService) CreateAnnotation(ctx context.Context, a EvidenceActor,
 		source, err = s.GetForAccess(ctx, a, evidenceID)
 		if err != nil {
 			return err
+		}
+		var status string
+		var archived *time.Time
+		err = s.d.DB.Q(ctx).QueryRow(ctx, `select status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, source.EngagementID, a.OrganisationID).Scan(&status, &archived)
+		if db.IsNoRows(err) {
+			return EvidenceScopeError("")
+		}
+		if err != nil {
+			return err
+		}
+		if archived != nil || status == "archived" || status == "cancelled" {
+			return apperr.EngagementReadOnly()
 		}
 		if a.ClientIDs != nil {
 			_, err = authz.RequirePortalEngagement(ctx, s.d.DB, a.OrganisationID, a.UserID, source.EngagementID, true)
@@ -605,8 +624,23 @@ values ($1,$2,'evidence.annotation.created','evidence',$3,$4)`, a.OrganisationID
 // ScanJob mirrors scanEvidenceJob. System path: the job runs without a
 // request principal (TS used the owner pool too).
 func (s *EvidenceService) ScanJob(ctx context.Context, evidenceID string) error {
+	return s.ScanJobForOrg(ctx, "", evidenceID)
+}
+
+// ScanJobForOrg runs scanEvidenceJob scoped to organisationID when supplied
+// by the background job dispatcher.
+func (s *EvidenceService) ScanJobForOrg(ctx context.Context, organisationID, evidenceID string) error {
+	if !db.IsUUID(evidenceID) || (organisationID != "" && !db.IsUUID(organisationID)) {
+		return errors.New("Invalid evidence scan job")
+	}
 	q := s.d.DB.System()
-	row, err := scanEvidence(q.QueryRow(ctx, `select `+evidenceColumns("")+` from evidence where id = $1 limit 1`, evidenceID))
+	var row Evidence
+	var err error
+	if organisationID != "" {
+		row, err = scanEvidence(q.QueryRow(ctx, `select `+evidenceColumns("")+` from evidence where id = $1 and organisation_id = $2 limit 1`, evidenceID, organisationID))
+	} else {
+		row, err = scanEvidence(q.QueryRow(ctx, `select `+evidenceColumns("")+` from evidence where id = $1 limit 1`, evidenceID))
+	}
 	if db.IsNoRows(err) || (err == nil && row.DeletedAt != nil) {
 		return nil
 	}
@@ -617,7 +651,8 @@ func (s *EvidenceService) ScanJob(ctx context.Context, evidenceID string) error 
 	now := db.JSTime(time.Now())
 	if endpoint == "" {
 		result, _ := json.Marshal(map[string]string{"engine": "not-configured", "scannedAt": now})
-		_, err := q.Exec(ctx, `update evidence set malware_scan_status = 'unavailable', malware_scan_result = $1 where id = $2`, result, evidenceID)
+		_, err := q.Exec(ctx, `update evidence set malware_scan_status = 'unavailable', malware_scan_result = $1
+where id = $2 and organisation_id = $3 and deleted_at is null`, result, evidenceID, row.OrganisationID)
 		return err
 	}
 	content, err := s.Read(ctx, row.StorageKey)
@@ -667,11 +702,13 @@ func (s *EvidenceService) ScanJob(ctx context.Context, evidenceID string) error 
 			scan["signature"] = *result.Signature
 		}
 		scanJSON, _ := json.Marshal(scan)
-		if _, err := tx.Exec(ctx, `update evidence set malware_scan_status = $1, malware_scan_result = $2, quarantined_at = $3 where id = $4`,
-			status, scanJSON, quarantined, evidenceID); err != nil {
+		tag, err := tx.Exec(ctx, `update evidence set malware_scan_status = $1, malware_scan_result = $2, quarantined_at = $3
+where id = $4 and organisation_id = $5 and deleted_at is null`,
+			status, scanJSON, quarantined, evidenceID, row.OrganisationID)
+		if err != nil {
 			return err
 		}
-		if result.Clean {
+		if result.Clean || tag.RowsAffected() == 0 {
 			return nil
 		}
 		meta := map[string]any{}
@@ -682,7 +719,7 @@ func (s *EvidenceService) ScanJob(ctx context.Context, evidenceID string) error 
 			meta["signature"] = *result.Signature
 		}
 		metaJSON, _ := json.Marshal(meta)
-		_, err := tx.Exec(ctx, `insert into audit_events (organisation_id, action, target_type, target_id, metadata)
+		_, err = tx.Exec(ctx, `insert into audit_events (organisation_id, action, target_type, target_id, metadata)
 values ($1,'evidence.quarantined','evidence',$2,$3)`, row.OrganisationID, row.ID, metaJSON)
 		return err
 	})

@@ -58,8 +58,8 @@ func Register(r app.Router, d *app.Deps) error {
 	r.App.Get("/api/app/reports/engagements/{id}/reports", h.engagementReportsData)
 
 	if jobs := d.Services.Jobs(); jobs != nil {
-		jobs.RegisterHandler("report.generate", func(ctx context.Context, _ string, payload map[string]any) error {
-			return svc.HandleJob(ctx, payload)
+		jobs.RegisterHandler("report.generate", func(ctx context.Context, organisationID string, payload map[string]any) error {
+			return svc.HandleJobForOrg(ctx, organisationID, payload)
 		})
 	}
 	d.Services.SetReports(&port{svc: svc, d: d})

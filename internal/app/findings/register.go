@@ -73,7 +73,7 @@ func Register(r app.Router, d *app.Deps) error {
 	// here. If the port is missing (no dispatcher), retry on every upload and
 	// log once: with MALWARE_SCAN_URL set, uploads stay 'pending' (withheld)
 	// until a handler scans them.
-	ev.scanHandler = &scanRegistration{services: d.Services, scan: ev.ScanJob}
+	ev.scanHandler = &scanRegistration{services: d.Services, scan: ev.ScanJobForOrg}
 	if !ev.scanHandler.ensure() && d.Config.Get("MALWARE_SCAN_URL") != "" {
 		logx.Error("evidence.scan_handler_unavailable", map[string]any{
 			"reason": "jobs port not installed; uploads stay pending until a handler is registered"})
@@ -87,7 +87,7 @@ type scanRegistration struct {
 	mu         sync.Mutex
 	registered bool
 	services   *app.Services
-	scan       func(ctx context.Context, evidenceID string) error
+	scan       func(ctx context.Context, organisationID, evidenceID string) error
 }
 
 // ensure registers the handler if possible and reports whether it is.
@@ -104,9 +104,9 @@ func (s *scanRegistration) ensure() bool {
 	if jobs == nil {
 		return false
 	}
-	jobs.RegisterHandler("evidence.scan", func(ctx context.Context, _ string, payload map[string]any) error {
+	jobs.RegisterHandler("evidence.scan", func(ctx context.Context, organisationID string, payload map[string]any) error {
 		id, _ := payload["evidenceId"].(string)
-		return s.scan(ctx, id)
+		return s.scan(ctx, organisationID, id)
 	})
 	s.registered = true
 	return true

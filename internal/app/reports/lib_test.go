@@ -340,3 +340,22 @@ func TestReportsHandlersAuthenticateBeforeUUIDAndSetNoStore(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleJobForOrgValidatesPayloadAndOrganisation(t *testing.T) {
+	svc := &Service{}
+	if err := svc.HandleJobForOrg(context.Background(), "not-a-uuid", map[string]any{
+		"reportVersionId": "00000000-0000-4000-8000-000000000001",
+		"formats":         []any{"pdf"},
+	}); err == nil {
+		t.Fatal("non-UUID organisationID must be rejected")
+	}
+	if err := svc.HandleJobForOrg(context.Background(), "00000000-0000-4000-8000-000000000002", map[string]any{
+		"reportVersionId": "00000000-0000-4000-8000-000000000001",
+		"formats":         []any{"exe"},
+	}); err == nil {
+		t.Fatal("invalid report format must be rejected")
+	}
+	if err := svc.GenerateJobForOrg(context.Background(), "00000000-0000-4000-8000-000000000002", "not-a-uuid", []string{"pdf"}); err != nil {
+		t.Fatalf("non-UUID reportVersionId should no-op cleanly, got %v", err)
+	}
+}
