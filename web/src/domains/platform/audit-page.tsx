@@ -90,7 +90,7 @@ export default function AuditPage() {
           </Filter>
           <div className="flex gap-2">
             <Button type="submit">Apply</Button>
-            <Button asChild type="button" variant="secondary">
+            <Button asChild variant="secondary">
               <a href={csvHref ?? "/api/exports/audit?format=csv"}>
                 Export CSV
               </a>

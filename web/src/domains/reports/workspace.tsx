@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
-import { formatDateTime } from "./lib";
+import { formatDateTime, throwIfNotFound } from "./lib";
 
 type Row = { id: string; title: string; status: string; updatedAt: string };
 
@@ -15,13 +15,14 @@ export function EngagementReportsSection({
   engagementId,
   timeZone,
 }: WorkspaceSectionProps) {
-  const { data } = useQuery({
+  const { data, error, isPending } = useQuery({
     queryKey: ["reports", "engagement", engagementId],
     queryFn: () =>
       api<{ reports: Row[] }>(
         `/api/app/reports/engagements/${encodeURIComponent(engagementId)}/reports`,
       ),
   });
+  throwIfNotFound(error);
   const rows = data?.reports ?? [];
   return (
     <div className="space-y-5">
@@ -32,9 +33,15 @@ export function EngagementReportsSection({
             Reports produced for this engagement.
           </p>
         </div>
-        <StatusPill tone="info">{`${rows.length} reports`}</StatusPill>
+        <StatusPill tone="info">
+          {isPending ? "Loading…" : `${rows.length} reports`}
+        </StatusPill>
       </header>
-      {rows.length ? (
+      {isPending ? (
+        <section className="overflow-hidden rounded-xl border bg-paper">
+          <p className="p-6 text-sm text-slate-500">Loading reports…</p>
+        </section>
+      ) : rows.length ? (
         <section className="overflow-hidden rounded-xl border bg-paper">
           {rows.map((report) => (
             <article

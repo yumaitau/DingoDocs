@@ -317,6 +317,7 @@ export function ClientPage() {
                       : ""
                   }
                   min={1}
+                  max={36500}
                   name={name}
                   type="number"
                 />

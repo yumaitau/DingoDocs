@@ -175,6 +175,8 @@ export function ReportsPage() {
                 className={field}
                 name="title"
                 required
+                minLength={2}
+                maxLength={240}
                 placeholder="Assessment report"
               />
             </label>
@@ -287,6 +289,12 @@ type ReportData = {
   statuses: string[];
 };
 
+export function reportPollInterval(
+  renderStatus: string | undefined,
+): number | false {
+  return renderStatus === "queued" || renderStatus === "running" ? 2000 : false;
+}
+
 export function ReportPage() {
   const { id = "" } = useParams();
   const encodedId = encodeURIComponent(id);
@@ -294,6 +302,8 @@ export function ReportPage() {
   const { data, error } = useQuery({
     queryKey: key,
     queryFn: () => api<ReportData>(`/api/app/reports/reports/${encodedId}`),
+    refetchInterval: (query) =>
+      reportPollInterval(query.state.data?.current.renderStatus),
   });
   usePageTitle(data?.report.title ?? "Report");
   throwIfNotFound(error);
@@ -598,7 +608,7 @@ export function ReportPage() {
               </label>
               <label className="text-sm font-medium">
                 Review comment
-                <textarea className={area} name="comment" />
+                <textarea className={area} name="comment" maxLength={4000} />
               </label>
               <Button
                 type="submit"

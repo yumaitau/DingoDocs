@@ -38,26 +38,32 @@ export function EngagementAuditSection({
             evidence, tasks, and assets.
           </p>
         </div>
-        <StatusPill tone="info">{`${rows.length} events`}</StatusPill>
+        <StatusPill tone="info">
+          {query.isPending ? "Loading…" : `${rows.length} events`}
+        </StatusPill>
       </header>
-      <RecordList empty="No audit history for this engagement.">
-        {query.isPending
-          ? null
-          : rows.map((event) => (
-              <article key={event.id} className="border-b p-4 last:border-b-0">
-                <div className="flex flex-wrap justify-between gap-2">
-                  <h3 className="font-medium">{event.action}</h3>
-                  <time className="text-xs text-slate-500">
-                    {event.createdAtLabel}
-                  </time>
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  {event.targetType}
-                  {event.actorName ? ` · ${event.actorName}` : ""}
-                </p>
-              </article>
-            ))}
-      </RecordList>
+      {query.isPending ? (
+        <section className="overflow-hidden rounded-xl border bg-paper">
+          <p className="p-6 text-sm text-slate-500">Loading audit history…</p>
+        </section>
+      ) : (
+        <RecordList empty="No audit history for this engagement.">
+          {rows.map((event) => (
+            <article key={event.id} className="border-b p-4 last:border-b-0">
+              <div className="flex flex-wrap justify-between gap-2">
+                <h3 className="font-medium">{event.action}</h3>
+                <time className="text-xs text-slate-500">
+                  {event.createdAtLabel}
+                </time>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                {event.targetType}
+                {event.actorName ? ` · ${event.actorName}` : ""}
+              </p>
+            </article>
+          ))}
+        </RecordList>
+      )}
     </div>
   );
 }

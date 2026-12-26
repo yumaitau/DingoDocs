@@ -101,7 +101,7 @@ export default function ImportsPage() {
                 type="file"
                 name="file"
                 required
-                accept=".xml,.nessus,.csv,.json,.jsonl,.txt"
+                accept=".xml,.nessus,.csv,.json,.jsonl,.sarif,.txt"
                 className="mt-1 block w-full text-sm"
               />
             </label>

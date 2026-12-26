@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { submitFormAction } from "./reports-pages";
+import { reportPollInterval, submitFormAction } from "./reports-pages";
 
 describe("report page form actions", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -58,5 +58,14 @@ describe("report page form actions", () => {
       RequestInit,
     ];
     expect(init.keepalive).toBe(false);
+  });
+
+  it("polls report status only while exports are queued or running", () => {
+    expect(reportPollInterval("queued")).toBe(2000);
+    expect(reportPollInterval("running")).toBe(2000);
+    expect(reportPollInterval("completed")).toBe(false);
+    expect(reportPollInterval("failed")).toBe(false);
+    expect(reportPollInterval("not_requested")).toBe(false);
+    expect(reportPollInterval(undefined)).toBe(false);
   });
 });
