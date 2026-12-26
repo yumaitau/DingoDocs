@@ -185,8 +185,10 @@ where organisation_id = $1 and provider = 'jira' limit 1`, a.OrganisationID).Sca
 	if cfg, err = parseJiraConfig(plain); err != nil {
 		return cfg, f, err
 	}
-	err = s.q(ctx).QueryRow(ctx, `select id, title, identifier, severity::text, status::text, executive_summary, technical_detail, remediation, source_provenance
-from findings where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, findingID, a.OrganisationID).
+	err = s.q(ctx).QueryRow(ctx, `select f.id, f.title, f.identifier, f.severity::text, f.status::text, f.executive_summary, f.technical_detail, f.remediation, f.source_provenance
+from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, findingID, a.OrganisationID).
 		Scan(&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remediation, &f.SourceProvenance)
 	if db.IsNoRows(err) {
 		return cfg, f, apperr.Domain("Finding was not found")
@@ -306,12 +308,14 @@ func outboundError(err error) error {
 
 // recordJiraIssue stores the key and audit row (tenant scope).
 func (s *Service) recordJiraIssue(ctx context.Context, a Actor, f jiraFinding, key string) error {
-	if _, err := s.q(ctx).Exec(ctx, `update findings set source_provenance = coalesce(source_provenance, '{}'::jsonb) || jsonb_build_object('jiraKey', $1::text),
-updated_at = now() where id = $2 and organisation_id = $3`, key, f.ID, a.OrganisationID); err != nil {
-		return err
-	}
-	return s.insertAudit(ctx, audit.Event{
-		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "integration.jira.issue_created",
-		TargetType: "finding", TargetID: f.ID, Metadata: map[string]any{"jiraKey": key},
+	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.q(ctx).Exec(ctx, `update findings set source_provenance = coalesce(source_provenance, '{}'::jsonb) || jsonb_build_object('jiraKey', $1::text),
+updated_at = now() where id = $2 and organisation_id = $3 and deleted_at is null`, key, f.ID, a.OrganisationID); err != nil {
+			return err
+		}
+		return s.insertAudit(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "integration.jira.issue_created",
+			TargetType: "finding", TargetID: f.ID, Metadata: map[string]any{"jiraKey": key},
+		})
 	})
 }

@@ -75,36 +75,38 @@ func nullIfEmpty(s string) any {
 
 // RevokeOrganisationUserSessions mirrors revokeOrganisationUserSessions.
 func (h *handler) RevokeOrganisationUserSessions(ctx context.Context, actor SecurityActor, targetUserID string) (int, error) {
-	actorRole, err := h.requireActorRole(ctx, actor)
-	if err != nil {
-		return 0, err
-	}
-	q := h.d.DB.Q(ctx)
-	var memberID, memberRole string
-	err = q.QueryRow(ctx, `select id, role from organisation_members
-where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, actor.OrganisationID, targetUserID).Scan(&memberID, &memberRole)
-	if db.IsNoRows(err) {
-		return 0, apperr.Domain("User is not an active organisation member")
-	}
-	if err != nil {
-		return 0, err
-	}
-	if !authz.CanGrantRole(actorRole, authz.Role(memberRole)) {
-		return 0, apperr.Domain("Cannot revoke sessions for a more privileged member")
-	}
-	revokedAt := time.Now()
 	var revoked int
-	if err := q.QueryRow(ctx, `select count(*)::int from sessions
+	err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
+		actorRole, err := h.requireActorRole(ctx, actor)
+		if err != nil {
+			return err
+		}
+		q := h.d.DB.Q(ctx)
+		var memberID, memberRole string
+		err = q.QueryRow(ctx, `select id, role from organisation_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`, actor.OrganisationID, targetUserID).Scan(&memberID, &memberRole)
+		if db.IsNoRows(err) {
+			return apperr.Domain("User is not an active organisation member")
+		}
+		if err != nil {
+			return err
+		}
+		if !authz.CanGrantRole(actorRole, authz.Role(memberRole)) {
+			return apperr.Domain("Cannot revoke sessions for a more privileged member")
+		}
+		revokedAt := time.Now()
+		if err := q.QueryRow(ctx, `select count(*)::int from sessions
 where user_id = $1 and created_at <= $2 and expires_at > $2 and absolute_expires_at > $2`, targetUserID, revokedAt).Scan(&revoked); err != nil {
-		return 0, err
-	}
-	if _, err := q.Exec(ctx, `update organisation_members set sessions_revoked_at = $2 where id = $1 and organisation_id = $3`, memberID, revokedAt, actor.OrganisationID); err != nil {
-		return 0, err
-	}
-	err = h.auditDirect(ctx, audit.Event{
-		OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
-		Action: "authentication.sessions.admin_revoked", TargetType: "user", TargetID: targetUserID,
-		Metadata: map[string]any{"sessionCount": revoked, "scope": "organisation"},
+			return err
+		}
+		if _, err := q.Exec(ctx, `update organisation_members set sessions_revoked_at = $2 where id = $1 and organisation_id = $3 and deleted_at is null`, memberID, revokedAt, actor.OrganisationID); err != nil {
+			return err
+		}
+		return h.auditDirect(ctx, audit.Event{
+			OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+			Action: "authentication.sessions.admin_revoked", TargetType: "user", TargetID: targetUserID,
+			Metadata: map[string]any{"sessionCount": revoked, "scope": "organisation"},
+		})
 	})
 	return revoked, err
 }
@@ -163,19 +165,21 @@ func (h *handler) CreateSecureInvitation(ctx context.Context, actor SecurityActo
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	expiresAt := time.Now().Add(72 * time.Hour)
 	var id string
-	if err := h.d.DB.Q(ctx).QueryRow(ctx, `insert into organisation_invitations
+	if err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if err := h.d.DB.Q(ctx).QueryRow(ctx, `insert into organisation_invitations
 (organisation_id, email, role, token_hash, invited_by, expires_at) values ($1, $2, $3, $4, $5, $6) returning id`,
-		actor.OrganisationID, addr, role, hashToken(token), actor.UserID, expiresAt).Scan(&id); err != nil {
-		return "", err
-	}
-	domain := ""
-	if parts := strings.Split(addr, "@"); len(parts) > 1 {
-		domain = parts[1]
-	}
-	if err := h.auditDirect(ctx, audit.Event{
-		OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
-		Action: "invitation.created", TargetType: "invitation", TargetID: id,
-		Metadata: map[string]any{"emailDomain": domain, "role": role},
+			actor.OrganisationID, addr, role, hashToken(token), actor.UserID, expiresAt).Scan(&id); err != nil {
+			return err
+		}
+		domain := ""
+		if parts := strings.Split(addr, "@"); len(parts) > 1 {
+			domain = parts[1]
+		}
+		return h.auditDirect(ctx, audit.Event{
+			OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+			Action: "invitation.created", TargetType: "invitation", TargetID: id,
+			Metadata: map[string]any{"emailDomain": domain, "role": role},
+		})
 	}); err != nil {
 		return "", err
 	}
@@ -284,19 +288,21 @@ on conflict (organisation_id, user_id) do update set role = excluded.role, invit
 
 // RevokeSecureInvitation mirrors revokeSecureInvitation.
 func (h *handler) RevokeSecureInvitation(ctx context.Context, actor SecurityActor, invitationID string) error {
-	var id string
-	err := h.d.DB.Q(ctx).QueryRow(ctx, `update organisation_invitations set revoked_at = now()
+	return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+		var id string
+		err := h.d.DB.Q(ctx).QueryRow(ctx, `update organisation_invitations set revoked_at = now()
 where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null returning id`,
-		invitationID, actor.OrganisationID).Scan(&id)
-	if db.IsNoRows(err) {
-		return apperr.Domain("Active invitation was not found")
-	}
-	if err != nil {
-		return err
-	}
-	return h.auditDirect(ctx, audit.Event{
-		OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
-		Action: "invitation.revoked", TargetType: "invitation", TargetID: id,
+			invitationID, actor.OrganisationID).Scan(&id)
+		if db.IsNoRows(err) {
+			return apperr.Domain("Active invitation was not found")
+		}
+		if err != nil {
+			return err
+		}
+		return h.auditDirect(ctx, audit.Event{
+			OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+			Action: "invitation.revoked", TargetType: "invitation", TargetID: id,
+		})
 	})
 }
 
@@ -357,17 +363,19 @@ where organisation_id = $1 and role = 'organisation_owner' and deleted_at is nul
 
 // RevokeOwnSession mirrors revokeOwnSession.
 func (h *handler) RevokeOwnSession(ctx context.Context, actor SecurityActor, sessionID string) error {
-	var id string
-	err := h.d.DB.Q(ctx).QueryRow(ctx, `delete from sessions where id = $1 and user_id = $2 returning id`, sessionID, actor.UserID).Scan(&id)
-	if db.IsNoRows(err) {
-		return apperr.Domain("Session was not found")
-	}
-	if err != nil {
-		return err
-	}
-	return h.auditDirect(ctx, audit.Event{
-		OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
-		Action: "authentication.session.revoked", TargetType: "session", TargetID: id,
-		Metadata: map[string]any{"initiatedBy": "user"},
+	return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+		var id string
+		err := h.d.DB.Q(ctx).QueryRow(ctx, `delete from sessions where id = $1 and user_id = $2 returning id`, sessionID, actor.UserID).Scan(&id)
+		if db.IsNoRows(err) {
+			return apperr.Domain("Session was not found")
+		}
+		if err != nil {
+			return err
+		}
+		return h.auditDirect(ctx, audit.Event{
+			OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+			Action: "authentication.session.revoked", TargetType: "session", TargetID: id,
+			Metadata: map[string]any{"initiatedBy": "user"},
+		})
 	})
 }

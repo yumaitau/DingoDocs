@@ -216,20 +216,21 @@ func (h *handlers) revokeOwnSession(w http.ResponseWriter, r *http.Request) {
 		writeActionErr(w, r, err)
 		return
 	}
-	var revoked string
 	// sessions/audit_events: no RLS, system path.
-	err = h.d.DB.System().QueryRow(r.Context(), `delete from sessions where id = $1 and user_id = $2 returning id`, sessionID, a.UserID).Scan(&revoked)
-	if db.IsNoRows(err) {
-		writeActionErr(w, r, apperr.Domain("Session was not found"))
-		return
-	}
-	if err == nil {
-		// account-security.ts revokeOwnSession: direct insert, no tenant scope.
-		err = h.svc.insertAudit(db.WithoutScope(r.Context()), audit.Event{
+	err = h.d.DB.Tx(db.WithoutScope(r.Context()), func(ctx context.Context) error {
+		var revoked string
+		err := h.d.DB.Q(ctx).QueryRow(ctx, `delete from sessions where id = $1 and user_id = $2 returning id`, sessionID, a.UserID).Scan(&revoked)
+		if db.IsNoRows(err) {
+			return apperr.Domain("Session was not found")
+		}
+		if err != nil {
+			return err
+		}
+		return h.svc.insertAudit(ctx, audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "authentication.session.revoked",
 			TargetType: "session", TargetID: revoked, Metadata: map[string]any{"initiatedBy": "user"},
 		})
-	}
+	})
 	if err != nil {
 		writeActionErr(w, r, err)
 		return

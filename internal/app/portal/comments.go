@@ -102,17 +102,21 @@ where m.organisation_id = $1 and m.deleted_at is null and lower(u.email) = any($
 }
 
 func (c *Comments) targetEngagementID(ctx context.Context, organisationID, targetType, targetID string) (string, error) {
-	table := ""
+	var query string
 	switch targetType {
 	case "finding":
-		table = "findings"
+		query = `select f.engagement_id from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`
 	case "report":
-		table = "reports"
+		query = `select r.engagement_id from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`
 	default:
 		return "", nil
 	}
 	var id string
-	err := c.q(ctx).QueryRow(ctx, `select engagement_id from `+table+` where id = $1 and organisation_id = $2 limit 1`, targetID, organisationID).Scan(&id)
+	err := c.q(ctx).QueryRow(ctx, query, targetID, organisationID).Scan(&id)
 	if db.IsNoRows(err) {
 		return "", nil
 	}
@@ -261,26 +265,35 @@ func (c *Comments) EditComment(ctx context.Context, a Actor, commentID, body str
 	if body == "" {
 		return CommentRecord{}, &CommentError{"Comment body is required"}
 	}
-	current, err := c.requireComment(ctx, a.OrganisationID, commentID)
-	if err != nil {
-		return CommentRecord{}, err
-	}
-	if current.AuthorID == nil || *current.AuthorID != a.UserID {
-		return CommentRecord{}, &CommentError{"Only the author can edit this comment"}
-	}
-	mentions, err := c.resolveMentions(ctx, a.OrganisationID, body)
-	if err != nil {
-		return CommentRecord{}, err
-	}
-	if _, err := c.q(ctx).Exec(ctx, `insert into comment_revisions (organisation_id, comment_id, body, edited_by) values ($1, $2, $3, $4)`,
-		a.OrganisationID, current.ID, current.Body, a.UserID); err != nil {
-		return CommentRecord{}, err
-	}
-	rec, err := scanComment(c.q(ctx).QueryRow(ctx, `update comments set body = $1, mentions = $2, edited_at = now()
-where id = $3 and organisation_id = $4 returning `+commentColumns, body, mentions, current.ID, a.OrganisationID))
-	if db.IsNoRows(err) {
-		return rec, &CommentError{"Comment could not be updated"}
-	}
+	var rec CommentRecord
+	err := c.D.DB.Tx(ctx, func(ctx context.Context) error {
+		q := c.q(ctx)
+		current, err := scanComment(q.QueryRow(ctx, `select `+commentColumns+` from comments
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, commentID, a.OrganisationID))
+		if db.IsNoRows(err) {
+			return &CommentError{"Comment was not found"}
+		}
+		if err != nil {
+			return err
+		}
+		if current.AuthorID == nil || *current.AuthorID != a.UserID {
+			return &CommentError{"Only the author can edit this comment"}
+		}
+		mentions, err := c.resolveMentions(ctx, a.OrganisationID, body)
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `insert into comment_revisions (organisation_id, comment_id, body, edited_by) values ($1, $2, $3, $4)`,
+			a.OrganisationID, current.ID, current.Body, a.UserID); err != nil {
+			return err
+		}
+		rec, err = scanComment(q.QueryRow(ctx, `update comments set body = $1, mentions = $2, edited_at = now()
+where id = $3 and organisation_id = $4 and deleted_at is null returning `+commentColumns, body, mentions, current.ID, a.OrganisationID))
+		if db.IsNoRows(err) {
+			return &CommentError{"Comment could not be updated"}
+		}
+		return err
+	})
 	return rec, err
 }
 

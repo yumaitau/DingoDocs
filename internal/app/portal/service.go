@@ -208,7 +208,7 @@ order by ev.created_at desc`, args.Values()...)
 	}
 	if len(targetIDs) > 0 {
 		rows, err = q.Query(ctx, `select id, target_type, target_id, body, parent_id, created_at, edited_at
-from comments where organisation_id = $1 and visibility = 'client' and target_id = any($2::uuid[]) and deleted_at is null
+from comments where organisation_id = $1 and visibility = 'client' and target_type in ('finding', 'report') and target_id = any($2::uuid[]) and deleted_at is null
 order by created_at asc`, a.OrganisationID, targetIDs)
 		if err != nil {
 			return nil, err
@@ -521,22 +521,28 @@ func (s *Service) RequestRetest(ctx context.Context, a Actor, findingID, note st
 	if err != nil {
 		return RetestAttempt{}, nil, err
 	}
-	q := s.q(ctx)
 	var attempt RetestAttempt
-	err = q.QueryRow(ctx, `insert into retest_attempts (organisation_id, finding_id, requested_by, status, notes, original_finding_version, original_snapshot, remediation_snapshot)
+	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.q(ctx)
+		err := q.QueryRow(ctx, `insert into retest_attempts (organisation_id, finding_id, requested_by, status, notes, original_finding_version, original_snapshot, remediation_snapshot)
 select $1::uuid, f.id, $3::uuid, 'requested', $4::text, f.version, `+findingSnapshotSQL("f")+`,
        coalesce((select `+remediationSnapshotSQL("ru")+` from remediation_updates ru
                  where ru.organisation_id = $1 and ru.finding_id = f.id order by ru.created_at desc limit 1), '{}'::jsonb)
 from findings f where f.id = $2 and f.organisation_id = $1 and f.deleted_at is null
 returning `+attemptColumns(""), a.OrganisationID, findingID, a.UserID, nullableString(strings.TrimSpace(note))).Scan(attempt.dest()...)
+		if db.IsNoRows(err) {
+			return authz.PortalNotFound()
+		}
+		if err != nil {
+			return err
+		}
+		return s.insertAudit(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.retest_requested",
+			TargetType: "retest_attempt", TargetID: attempt.ID,
+			Metadata: map[string]any{"findingId": findingID, "findingVersion": f.Version},
+		})
+	})
 	if err != nil {
-		return RetestAttempt{}, nil, err
-	}
-	if err := s.insertAudit(ctx, audit.Event{
-		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.retest_requested",
-		TargetType: "retest_attempt", TargetID: attempt.ID,
-		Metadata: map[string]any{"findingId": findingID, "findingVersion": f.Version},
-	}); err != nil {
 		return RetestAttempt{}, nil, err
 	}
 	ev := events.Event{

@@ -1167,3 +1167,102 @@ func TestPortalCommentReplies(t *testing.T) {
 		}
 	})
 }
+
+func TestPortalSoftDeleteAndCommentEditGuards(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	ta := actorOf(f.tester)
+
+	t.Run("rejects retest notes and evidence on soft-deleted findings and hides deleted attachments", func(t *testing.T) {
+		findingID, attemptID := f.newRetest("F-SOFTDEL", "ready_for_retest")
+		if err := f.in(f.tester, func(ctx context.Context) error {
+			return f.svc.AttachRetestEvidence(ctx, ta, attemptID, ids["evidenceInternal"])
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Quarantining evidence removes it from GetEngagementRetests attachments.
+		f.exec(`update evidence set quarantined_at = now() where id = $1`, ids["evidenceInternal"])
+		var retests *EngagementRetests
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			retests, err = f.svc.GetEngagementRetests(ctx, ids["orgA"], ids["engagementA"])
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, att := range retests.Attachments {
+			if att.EvidenceID == ids["evidenceInternal"] {
+				t.Fatalf("quarantined evidence leaked in retest attachments: %+v", att)
+			}
+		}
+		f.exec(`update evidence set quarantined_at = null where id = $1`, ids["evidenceInternal"])
+
+		// Soft-deleting the finding blocks AddRetestNote and AttachRetestEvidence.
+		f.exec(`update findings set deleted_at = now() where id = $1`, findingID)
+		err := f.in(f.tester, func(ctx context.Context) error {
+			_, err := f.svc.AddRetestNote(ctx, ta, attemptID, "Should fail", "internal")
+			return err
+		})
+		requireName(t, err, "PortalNotFoundError")
+		err = f.in(f.tester, func(ctx context.Context) error {
+			return f.svc.AttachRetestEvidence(ctx, ta, attemptID, ids["evidenceVisible"])
+		})
+		requireName(t, err, "PortalNotFoundError")
+	})
+
+	t.Run("edits comments atomically with revision history and rejects soft-deleted comments", func(t *testing.T) {
+		c := &Comments{D: f.d}
+		var created, edited CommentRecord
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			created, _, err = c.CreateComment(ctx, ta, CreateInput{TargetType: "finding", TargetID: ids["findingVisible"], Body: "Original body", Visibility: "team"})
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			edited, err = c.EditComment(ctx, ta, created.ID, "Updated body")
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if edited.Body != "Updated body" || edited.EditedAt == nil {
+			t.Fatalf("edited = %+v", edited)
+		}
+		var revBody string
+		if err := f.d.DB.System().QueryRow(f.ctx, `select body from comment_revisions where comment_id = $1`, created.ID).Scan(&revBody); err != nil || revBody != "Original body" {
+			t.Fatalf("revision body = %q err=%v", revBody, err)
+		}
+		f.exec(`update comments set deleted_at = now() where id = $1`, created.ID)
+		err := f.in(f.tester, func(ctx context.Context) error {
+			_, err := c.EditComment(ctx, ta, created.ID, "After delete")
+			return err
+		})
+		var ce *CommentError
+		if !errors.As(err, &ce) || ce.Message != "Comment was not found" {
+			t.Fatalf("deleted edit err = %#v", err)
+		}
+	})
+
+	t.Run("rejects visibility toggles on soft-deleted engagements", func(t *testing.T) {
+		delEng := newID()
+		delFinding := newID()
+		delReport := newID()
+		delVer := newID()
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, deleted_at)
+values ($1, $2, $3, 'Deleted eng', $4, 'Web', now())`, delEng, ids["orgA"], ids["clientA"], "DEL-"+delEng[:8])
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, client_visible, published_at)
+values ($1, $2, $3, 'F-DEL-E', 'On deleted eng', 'published', 'medium', false, now())`, delFinding, ids["orgA"], delEng)
+		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, template_id, template_version, title, status, current_version, created_by)
+values ($1, $2, $3, $4, $5, 1, 'On deleted eng', 'published', 1, $6)`, delReport, ids["orgA"], ids["clientA"], delEng, ids["reportTemplate"], ids["tester"])
+		f.exec(`insert into report_versions (id, organisation_id, report_id, version, status, content, immutable, client_visible, published_at, created_by)
+values ($1, $2, $3, 1, 'published', '{}', true, false, now(), $4)`, delVer, ids["orgA"], delReport, ids["tester"])
+
+		err := f.in(f.tester, func(ctx context.Context) error {
+			return f.svc.SetFindingVisibility(ctx, ta, delEng, delFinding, true)
+		})
+		requireName(t, err, "PortalNotFoundError")
+		err = f.in(f.tester, func(ctx context.Context) error {
+			return f.svc.SetReportVisibility(ctx, ta, delEng, delVer, true)
+		})
+		requireName(t, err, "PortalNotFoundError")
+	})
+}

@@ -309,11 +309,14 @@ func (h *handler) updateDataRegion(w http.ResponseWriter, r *http.Request) {
 	// organisations has no RLS: owner transaction like db.transaction().
 	err = h.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
-		err := q.QueryRow(ctx, `select data_region from organisations where id = $1 limit 1 for update`, actor.OrganisationID).Scan(&previous)
-		if err != nil && !db.IsNoRows(err) {
+		err := q.QueryRow(ctx, `select data_region from organisations where id = $1 and deleted_at is null limit 1 for update`, actor.OrganisationID).Scan(&previous)
+		if db.IsNoRows(err) {
+			return apperr.Domain("Organisation was not found")
+		}
+		if err != nil {
 			return err
 		}
-		_, err = q.Exec(ctx, `update organisations set data_region = $2, updated_at = now() where id = $1`, actor.OrganisationID, region)
+		_, err = q.Exec(ctx, `update organisations set data_region = $2, updated_at = now() where id = $1 and deleted_at is null`, actor.OrganisationID, region)
 		return err
 	})
 	if err == nil {
@@ -334,15 +337,18 @@ type securityPolicy = orderedObject
 
 func (h *handler) lockPolicy(ctx context.Context, organisationID string) (securityPolicy, error) {
 	var raw []byte
-	err := h.d.DB.Q(ctx).QueryRow(ctx, `select security_policy from organisations where id = $1 limit 1 for update`, organisationID).Scan(&raw)
-	if err != nil && !db.IsNoRows(err) {
+	err := h.d.DB.Q(ctx).QueryRow(ctx, `select security_policy from organisations where id = $1 and deleted_at is null limit 1 for update`, organisationID).Scan(&raw)
+	if db.IsNoRows(err) {
+		return nil, apperr.Domain("Organisation was not found")
+	}
+	if err != nil {
 		return nil, err
 	}
 	return parseOrdered(raw), nil
 }
 
 func (h *handler) savePolicy(ctx context.Context, organisationID string, p securityPolicy) error {
-	_, err := h.d.DB.Q(ctx).Exec(ctx, `update organisations set security_policy = $2, updated_at = now() where id = $1`, organisationID, p.JSON())
+	_, err := h.d.DB.Q(ctx).Exec(ctx, `update organisations set security_policy = $2, updated_at = now() where id = $1 and deleted_at is null`, organisationID, p.JSON())
 	return err
 }
 

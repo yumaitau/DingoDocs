@@ -87,8 +87,10 @@ func (s *Service) loadInternalRetest(ctx context.Context, a Actor, attemptID str
 	dest := append(r.Attempt.dest(), &r.Finding.ID, &r.Finding.EngagementID, &r.Finding.Identifier, &r.Finding.Title,
 		&r.Finding.Status, &r.Finding.Version, &r.Finding.RetestStatus)
 	err := s.q(ctx).QueryRow(ctx, `select `+attemptColumns("ra")+`, f.id, f.engagement_id, f.identifier, f.title, f.status::text, f.version, f.retest_status
-from retest_attempts ra join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
-where ra.id = $1 and ra.organisation_id = $2 limit 1`, attemptID, a.OrganisationID).Scan(dest...)
+from retest_attempts ra
+join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where ra.id = $1 and ra.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, attemptID, a.OrganisationID).Scan(dest...)
 	if db.IsNoRows(err) {
 		return r, authz.PortalNotFound()
 	}
@@ -322,7 +324,7 @@ from findings f where f.id = $2 and f.organisation_id = $1`,
 			return err
 		}
 		tag, err = q.Exec(ctx, `update findings set status = $1, retest_status = $2, version = $3, updated_at = now()
-where id = $4 and organisation_id = $5 and status::text = $6 and version = $7`,
+where id = $4 and organisation_id = $5 and status::text = $6 and version = $7 and deleted_at is null`,
 			next, in.Outcome, nextVersion, f.ID, pa.OrganisationID, f.Status, f.Version)
 		if err != nil {
 			return err
@@ -367,8 +369,10 @@ values ($1, $2, $3, $4, $5, $6, $7)`, pa.OrganisationID, f.ID, from, to, pa.User
 func (s *Service) ReviseReportAfterRetest(ctx context.Context, a authz.Actor, attemptID, engagementID string) (InternalRetest, error) {
 	pa := actorOf(a)
 	var publishedID string
-	err := s.q(ctx).QueryRow(ctx, `select id from reports where organisation_id = $1 and engagement_id = $2 and status = 'published'
-order by updated_at desc limit 1`, pa.OrganisationID, engagementID).Scan(&publishedID)
+	err := s.q(ctx).QueryRow(ctx, `select r.id from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where r.organisation_id = $1 and r.engagement_id = $2 and r.status = 'published' and e.deleted_at is null
+order by r.updated_at desc limit 1`, pa.OrganisationID, engagementID).Scan(&publishedID)
 	if err != nil && !db.IsNoRows(err) {
 		return InternalRetest{}, err
 	}
@@ -462,8 +466,10 @@ func (s *Service) GetEngagementRetests(ctx context.Context, organisationID, enga
 	out := &EngagementRetests{Attempts: []InternalRetest{}, Notes: []RetestNote{}, Attachments: []RetestAttachment{},
 		AvailableEvidence: []EvidenceOption{}, Members: []MemberOption{}}
 	rows, err := q.Query(ctx, `select `+attemptColumns("ra")+`, f.id, f.engagement_id, f.identifier, f.title, f.status::text, f.version, f.retest_status
-from retest_attempts ra join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
-where ra.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null
+from retest_attempts ra
+join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where ra.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null
 order by ra.requested_at desc`, organisationID, engagementID)
 	if err != nil {
 		return nil, err
@@ -506,7 +512,7 @@ order by created_at asc`, organisationID, ids)
 		}
 		rows, err = q.Query(ctx, `select re.retest_attempt_id, ev.id, ev.original_filename, ev.classification::text
 from retest_evidence re join evidence ev on ev.id = re.evidence_id and ev.organisation_id = re.organisation_id
-where re.organisation_id = $1 and re.retest_attempt_id = any($2::uuid[])`, organisationID, ids)
+where re.organisation_id = $1 and re.retest_attempt_id = any($2::uuid[]) and ev.deleted_at is null and ev.quarantined_at is null`, organisationID, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -710,88 +716,112 @@ func scanGrant(row interface{ Scan(...any) error }) (Grant, error) {
 
 // GrantAccess mirrors grantPortalAccess.
 func (s *Service) GrantAccess(ctx context.Context, a Actor, engagementID, contactID, accessLevel string) (Grant, error) {
-	admin, err := s.GetAdministration(ctx, a.OrganisationID, engagementID)
-	if err != nil {
-		return Grant{}, err
-	}
-	if !slices.ContainsFunc(admin.Contacts, func(c AdminContact) bool { return c.ID == contactID }) {
-		return Grant{}, authz.PortalNotFound()
-	}
-	g, err := scanGrant(s.q(ctx).QueryRow(ctx, `insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level)
-values ($1, $2, $3, $4) on conflict (engagement_id, contact_id) do update set access_level = $4 returning `+grantColumns,
-		a.OrganisationID, engagementID, contactID, accessLevel))
-	if err != nil {
-		return g, err
-	}
-	return g, s.insertAudit(ctx, audit.Event{
-		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.access_granted",
-		TargetType: "engagement", TargetID: engagementID,
-		Metadata: map[string]any{"contactId": contactID, "accessLevel": accessLevel},
+	var g Grant
+	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		admin, err := s.GetAdministration(ctx, a.OrganisationID, engagementID)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(admin.Contacts, func(c AdminContact) bool { return c.ID == contactID }) {
+			return authz.PortalNotFound()
+		}
+		g, err = scanGrant(s.q(ctx).QueryRow(ctx, `insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level)
+values ($1, $2, $3, $4) on conflict (engagement_id, contact_id) do update set access_level = $4
+where engagement_contacts.organisation_id = excluded.organisation_id returning `+grantColumns,
+			a.OrganisationID, engagementID, contactID, accessLevel))
+		if db.IsNoRows(err) {
+			return authz.PortalNotFound()
+		}
+		if err != nil {
+			return err
+		}
+		return s.insertAudit(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.access_granted",
+			TargetType: "engagement", TargetID: engagementID,
+			Metadata: map[string]any{"contactId": contactID, "accessLevel": accessLevel},
+		})
 	})
+	return g, err
 }
 
 // RevokeAccess mirrors revokePortalAccess.
 func (s *Service) RevokeAccess(ctx context.Context, a Actor, engagementID, grantID string) (Grant, error) {
-	g, err := scanGrant(s.q(ctx).QueryRow(ctx, `delete from engagement_contacts where id = $1 and engagement_id = $2 and organisation_id = $3
+	var g Grant
+	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		var err error
+		g, err = scanGrant(s.q(ctx).QueryRow(ctx, `delete from engagement_contacts where id = $1 and engagement_id = $2 and organisation_id = $3
 returning `+grantColumns, grantID, engagementID, a.OrganisationID))
-	if db.IsNoRows(err) {
-		return g, authz.PortalNotFound()
-	}
-	if err != nil {
-		return g, err
-	}
-	return g, s.insertAudit(ctx, audit.Event{
-		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.access_revoked",
-		TargetType: "engagement", TargetID: g.EngagementID,
-		Metadata: map[string]any{"contactId": g.ContactID},
+		if db.IsNoRows(err) {
+			return authz.PortalNotFound()
+		}
+		if err != nil {
+			return err
+		}
+		return s.insertAudit(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.access_revoked",
+			TargetType: "engagement", TargetID: g.EngagementID,
+			Metadata: map[string]any{"contactId": g.ContactID},
+		})
 	})
+	return g, err
 }
 
 // SetFindingVisibility mirrors setFindingPortalVisibility.
 func (s *Service) SetFindingVisibility(ctx context.Context, a Actor, engagementID, findingID string, visible bool) error {
-	var publishedAt *time.Time
-	err := s.q(ctx).QueryRow(ctx, `select published_at from findings where id = $1 and organisation_id = $2 and engagement_id = $3
-and deleted_at is null limit 1`, findingID, a.OrganisationID, engagementID).Scan(&publishedAt)
-	if db.IsNoRows(err) || (err == nil && visible && publishedAt == nil) {
-		return authz.PortalNotFound()
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := s.q(ctx).Exec(ctx, `update findings set client_visible = $1, updated_at = now() where id = $2 and organisation_id = $3 and engagement_id = $4`, visible, findingID, a.OrganisationID, engagementID); err != nil {
-		return err
-	}
-	action := "portal.finding_hidden"
-	if visible {
-		action = "portal.finding_shared"
-	}
-	return s.insertAudit(ctx, audit.Event{
-		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "finding", TargetID: findingID,
-		Metadata: map[string]any{"engagementId": engagementID},
+	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.q(ctx)
+		var publishedAt *time.Time
+		err := q.QueryRow(ctx, `select f.published_at from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.deleted_at is null and e.deleted_at is null limit 1 for update of f`,
+			findingID, a.OrganisationID, engagementID).Scan(&publishedAt)
+		if db.IsNoRows(err) || (err == nil && visible && publishedAt == nil) {
+			return authz.PortalNotFound()
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `update findings set client_visible = $1, updated_at = now()
+where id = $2 and organisation_id = $3 and engagement_id = $4 and deleted_at is null`, visible, findingID, a.OrganisationID, engagementID); err != nil {
+			return err
+		}
+		action := "portal.finding_hidden"
+		if visible {
+			action = "portal.finding_shared"
+		}
+		return s.insertAudit(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "finding", TargetID: findingID,
+			Metadata: map[string]any{"engagementId": engagementID},
+		})
 	})
 }
 
 // SetReportVisibility mirrors setReportPortalVisibility.
 func (s *Service) SetReportVisibility(ctx context.Context, a Actor, engagementID, versionID string, visible bool) error {
-	var status string
-	err := s.q(ctx).QueryRow(ctx, `select rv.status::text from report_versions rv
+	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.q(ctx)
+		var status string
+		err := q.QueryRow(ctx, `select rv.status::text from report_versions rv
 join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
-where rv.id = $1 and rv.organisation_id = $2 and r.engagement_id = $3 limit 1`, versionID, a.OrganisationID, engagementID).Scan(&status)
-	if db.IsNoRows(err) || (err == nil && visible && !slices.Contains(portalReportStatuses, status)) {
-		return authz.PortalNotFound()
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := s.q(ctx).Exec(ctx, `update report_versions set client_visible = $1 where id = $2 and organisation_id = $3`, visible, versionID, a.OrganisationID); err != nil {
-		return err
-	}
-	action := "portal.report_hidden"
-	if visible {
-		action = "portal.report_shared"
-	}
-	return s.insertAudit(ctx, audit.Event{
-		OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "report_version", TargetID: versionID,
-		Metadata: map[string]any{"engagementId": engagementID},
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where rv.id = $1 and rv.organisation_id = $2 and r.engagement_id = $3 and e.deleted_at is null limit 1 for update of rv`,
+			versionID, a.OrganisationID, engagementID).Scan(&status)
+		if db.IsNoRows(err) || (err == nil && visible && !slices.Contains(portalReportStatuses, status)) {
+			return authz.PortalNotFound()
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `update report_versions set client_visible = $1 where id = $2 and organisation_id = $3`, visible, versionID, a.OrganisationID); err != nil {
+			return err
+		}
+		action := "portal.report_hidden"
+		if visible {
+			action = "portal.report_shared"
+		}
+		return s.insertAudit(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "report_version", TargetID: versionID,
+			Metadata: map[string]any{"engagementId": engagementID},
+		})
 	})
 }
