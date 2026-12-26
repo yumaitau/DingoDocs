@@ -535,7 +535,7 @@ group by date_trunc('month', f.created_at) order by date_trunc('month', f.create
 			continue
 		}
 		days, ok := slaBySeverity[f.Severity]
-		if !ok {
+		if !ok || days <= 0 || days > 36_500 {
 			continue
 		}
 		anchor := f.CreatedAt.Time

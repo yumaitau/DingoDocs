@@ -287,7 +287,7 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 	}
 	if raw, ok := policy.GetRaw("mfaGracePeriodDays"); ok {
 		var n float64
-		if err := jsonUnmarshal(raw, &n); err == nil {
+		if err := jsonUnmarshal(raw, &n); err == nil && n >= 0 && n <= 3650 {
 			i := int(n)
 			data.MFAGracePeriodDays = &i
 		}

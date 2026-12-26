@@ -84,7 +84,7 @@ where id = $1 and organisation_id = $2 and archived_at is null limit 1`, templat
 			return errRunbookTransition("Only draft runbooks can be published")
 		}
 		updated, err := scanTemplate(q.QueryRow(ctx, `update runbook_templates set status = 'published', updated_at = $1
-where id = $2 returning `+templateColumns, time.Now(), t.ID))
+where id = $2 and organisation_id = $3 returning `+templateColumns, time.Now(), t.ID, a.OrganisationID))
 		if err != nil {
 			return err
 		}
@@ -272,11 +272,11 @@ where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 limit 1`, in
 			"completed_at = "+args.Add(completedAt),
 			"updated_at = "+args.Add(now))
 		updated, err := scanRunbookStep(q.QueryRow(ctx, `update engagement_runbook_steps set `+joinComma(sets)+
-			` where id = `+args.Add(current.ID)+` returning `+runbookStepColumns, args.Values()...))
+			` where id = `+args.Add(current.ID)+` and organisation_id = `+args.Add(a.OrganisationID)+` returning `+runbookStepColumns, args.Values()...))
 		if err != nil {
 			return err
 		}
-		rows, err := q.Query(ctx, `select status, required from engagement_runbook_steps where engagement_runbook_id = $1`, runbookID)
+		rows, err := q.Query(ctx, `select status, required from engagement_runbook_steps where engagement_runbook_id = $1 and organisation_id = $2`, runbookID, a.OrganisationID)
 		if err != nil {
 			return err
 		}
@@ -338,8 +338,8 @@ where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 limit 1`, in
 		if status == "complete" {
 			runbookCompleted = &now
 		}
-		if _, err := q.Exec(ctx, `update engagement_runbooks set status = $1, started_at = $2, completed_at = $3 where id = $4`,
-			status, startedAt, runbookCompleted, runbookID); err != nil {
+		if _, err := q.Exec(ctx, `update engagement_runbooks set status = $1, started_at = $2, completed_at = $3 where id = $4 and organisation_id = $5`,
+			status, startedAt, runbookCompleted, runbookID, a.OrganisationID); err != nil {
 			return err
 		}
 		out = updated

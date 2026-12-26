@@ -24,6 +24,7 @@ var (
 	zodDate          = regexp.MustCompile(`^` + zodDatePart + `$`)
 	zodDateTime      = regexp.MustCompile(`^` + zodDatePart + `T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$`)
 	zodLocalDateTime = regexp.MustCompile(`^` + zodDatePart + `T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z)|(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?)$`)
+	listSplit        = regexp.MustCompile(`[\n,]`)
 )
 
 func isZodUUID(s string) bool { return zodUUID.MatchString(s) }
@@ -340,7 +341,7 @@ func uuidParam(id string) error {
 // list mirrors the actions' list(): split on newline/comma, trim, drop empty.
 func list(value string) []string {
 	out := []string{}
-	for _, part := range regexp.MustCompile(`[\n,]`).Split(value, -1) {
+	for _, part := range listSplit.Split(value, -1) {
 		if p := strings.TrimSpace(part); p != "" {
 			out = append(out, p)
 		}

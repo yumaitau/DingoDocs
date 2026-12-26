@@ -74,10 +74,12 @@ func (h *handlers) registerActions(r app.Router) {
 }
 
 func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
+	httpx.NoStore(w)
 	httpx.WriteActionError(w, r, err, actionFallback)
 }
 
 func ok(w http.ResponseWriter, redirect string) {
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, 200, actionResult{OK: true, Redirect: redirect})
 }
 
@@ -167,7 +169,7 @@ func PositiveDays(value any) (int, bool) {
 
 // RetainUntilFromDays mirrors retainUntilFromDays.
 func RetainUntilFromDays(days int, ok bool, from time.Time) *time.Time {
-	if !ok {
+	if !ok || days <= 0 || days > 36_500 {
 		return nil
 	}
 	t := from.Add(time.Duration(days) * 24 * time.Hour)
@@ -250,8 +252,8 @@ where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, *clientI
 				retention.set(k, *days[k])
 			}
 		}
-		_, err = q.Exec(ctx, `update clients set report_preferences = $1, retention_policy = $2, updated_at = $3 where id = $4`,
-			prefs.json(), retention.json(), time.Now(), *clientID)
+		_, err = q.Exec(ctx, `update clients set report_preferences = $1, retention_policy = $2, updated_at = $3 where id = $4 and organisation_id = $5`,
+			prefs.json(), retention.json(), time.Now(), *clientID, actor.OrganisationID)
 		return err
 	})
 	if err != nil {
@@ -301,7 +303,7 @@ func (h *handlers) createEngagement(w http.ResponseWriter, r *http.Request) {
 		}
 		// readClientReportDefaults: throws "Client was not found" when deleted.
 		var retentionRaw *string
-		err = q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and deleted_at is null limit 1`, *clientID).Scan(&retentionRaw)
+		err = q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, *clientID, actor.OrganisationID).Scan(&retentionRaw)
 		if db.IsNoRows(err) {
 			return errPlain("Client was not found")
 		}
@@ -1325,7 +1327,7 @@ func (h *handlers) upsertSLAPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case err == nil:
-			_, err = q.Exec(ctx, `update sla_policies set days = $1 where id = $2`, days, existing)
+			_, err = q.Exec(ctx, `update sla_policies set days = $1 where id = $2 and organisation_id = $3`, days, existing, actor.OrganisationID)
 		case db.IsNoRows(err):
 			_, err = q.Exec(ctx, `insert into sla_policies (organisation_id, client_id, severity, days) values ($1, $2, $3, $4)`,
 				actor.OrganisationID, cid, *severity, days)

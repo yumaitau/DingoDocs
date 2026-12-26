@@ -297,7 +297,7 @@ func (h *handlers) pageNewEngagement(w http.ResponseWriter, r *http.Request) {
 	}
 	var clients []idName
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select id, name from clients where organisation_id = $1 order by name`, actor.OrganisationID)
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select id, name from clients where organisation_id = $1 and deleted_at is null order by name`, actor.OrganisationID)
 		clients, err = collect(rows, err, scanIDName)
 		return err
 	})

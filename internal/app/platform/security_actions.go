@@ -568,7 +568,7 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 		if err := json.Unmarshal([]byte(plain), &config); err != nil || !isURL(config.BaseURL) || !isEmail(config.Email) || len(config.APIToken) < 8 {
 			return stateResult{Error: fallback}
 		}
-		target := config.BaseURL + "/rest/api/3/myself"
+		target := strings.TrimRight(config.BaseURL, "/") + "/rest/api/3/myself"
 		if _, err := outbound.AssertPublicHTTPURL(r.Context(), target, jiraOutbound.options); err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
 		}

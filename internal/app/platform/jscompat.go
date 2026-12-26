@@ -223,6 +223,9 @@ func jsonParseError(body []byte) error {
 	if err == nil {
 		// A complete value followed by more data.
 		offset := int(dec.InputOffset())
+		if offset < 0 || offset > len(text) {
+			offset = len(text)
+		}
 		rest := text[offset:]
 		pos := offset + len(rest) - len(strings.TrimLeft(rest, " \t\r\n"))
 		return fmt.Errorf("Unexpected non-whitespace character after JSON at position %s", v8Position(text, pos))
@@ -236,6 +239,9 @@ func jsonParseError(body []byte) error {
 		pos = int(syntax.Offset) - 1
 	} else {
 		pos = len(text) - len(strings.TrimLeft(text, " \t\r\n"))
+	}
+	if pos < 0 {
+		pos = 0
 	}
 	if pos >= len(text) {
 		return errors.New("Unexpected end of JSON input")

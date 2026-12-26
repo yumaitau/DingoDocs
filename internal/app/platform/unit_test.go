@@ -284,3 +284,18 @@ func TestMarkBodyValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONParseErrorEdgeCases(t *testing.T) {
+	if err := jsonParseError([]byte(`{"ok":true}`)); err != nil {
+		t.Fatalf("valid json failed: %v", err)
+	}
+	if err := jsonParseError([]byte("   ")); err == nil || err.Error() != "Unexpected end of JSON input" {
+		t.Fatalf("empty = %v", err)
+	}
+	if err := jsonParseError([]byte(`{"a":1} trailing`)); err == nil || !strings.Contains(err.Error(), "Unexpected non-whitespace character") {
+		t.Fatalf("trailing = %v", err)
+	}
+	if err := jsonParseError([]byte(`<html>oops</html>`)); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
+		t.Fatalf("html = %v", err)
+	}
+}

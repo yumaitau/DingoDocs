@@ -179,7 +179,7 @@ func (h *handler) CreateSecureInvitation(ctx context.Context, actor SecurityActo
 	}); err != nil {
 		return "", err
 	}
-	base := h.d.Config.AuthURL
+	base := strings.TrimRight(strings.TrimSpace(h.d.Config.AuthURL), "/")
 	if base == "" {
 		base = "http://localhost:3000"
 	}

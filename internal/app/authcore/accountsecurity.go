@@ -181,7 +181,11 @@ values ($1, $2, $3, $4, $5, $6) returning id`, a.OrganisationID, emailAddr, role
 		TargetType: "invitation", TargetID: id, Metadata: map[string]any{"emailDomain": domain, "role": role}}); err != nil {
 		return "", err
 	}
-	if err := s.d.Email.SendAuthentication(ctx, emailAddr, s.d.Config.AuthURL+"/invite/"+token, email.PurposeInvitation); err != nil {
+	base := strings.TrimRight(strings.TrimSpace(s.d.Config.AuthURL), "/")
+	if base == "" {
+		base = "http://localhost:3000"
+	}
+	if err := s.d.Email.SendAuthentication(ctx, emailAddr, base+"/invite/"+token, email.PurposeInvitation); err != nil {
 		return "", err
 	}
 	s.d.Events.Emit(ctx, events.Event{OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "invitation.sent",

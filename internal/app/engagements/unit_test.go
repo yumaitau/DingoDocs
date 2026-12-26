@@ -3,6 +3,8 @@ package engagements
 import (
 	"encoding/json"
 	"errors"
+	"math"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -361,5 +363,38 @@ func TestCoerceIntPaginationBounds(t *testing.T) {
 				t.Fatalf("got issues %+v, want code %s", issues, tc.wantCode)
 			}
 		})
+	}
+}
+
+func TestRetentionUntilBoundsOverflow(t *testing.T) {
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	for _, bad := range []any{float64(0), float64(-1), float64(36501), float64(1e20), math.NaN(), math.Inf(1)} {
+		if got := RetentionUntilFromPolicy(map[string]any{"evidenceDays": bad}, from); got != nil {
+			t.Fatalf("RetentionUntilFromPolicy(%v) = %v, want nil", bad, got)
+		}
+	}
+	if got := RetentionUntilFromPolicy(map[string]any{"evidenceDays": float64(36500)}, from); got == nil || !got.Equal(from.Add(36500*24*time.Hour)) {
+		t.Fatalf("max retention = %v", got)
+	}
+	for _, days := range []int{0, -5, 36501, 200000} {
+		if got := RetainUntilFromDays(days, true, from); got != nil {
+			t.Fatalf("RetainUntilFromDays(%d) = %v, want nil", days, got)
+		}
+	}
+	if got := RetainUntilFromDays(30, true, from); got == nil || !got.Equal(from.Add(30*24*time.Hour)) {
+		t.Fatalf("RetainUntilFromDays(30) = %v", got)
+	}
+}
+
+func TestActionResponsesSetNoStore(t *testing.T) {
+	rec := httptest.NewRecorder()
+	ok(rec, "/clients/123")
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("ok() cache-control = %q", rec.Header().Get("Cache-Control"))
+	}
+	rec = httptest.NewRecorder()
+	(&handlers{}).fail(rec, httptest.NewRequest("POST", "/api/app/engagements/create-client", nil), apperr.Domain("bad"))
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("fail() cache-control = %q", rec.Header().Get("Cache-Control"))
 	}
 }

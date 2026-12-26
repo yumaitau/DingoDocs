@@ -172,6 +172,7 @@ func (h *handler) exportAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	filters := ReadAuditListFilters(r.URL.Query())
 	if filters.Format != "csv" {
+		privateNoStore(w)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte("format=csv is required"))

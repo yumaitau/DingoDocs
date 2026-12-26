@@ -102,7 +102,7 @@ where id = $1 and deleted_at is null limit 1`, clientID).Scan(&prefs, &retention
 // RetentionUntilFromPolicy mirrors retentionUntilFromPolicy (evidenceDays).
 func RetentionUntilFromPolicy(policy map[string]any, from time.Time) *time.Time {
 	days, ok := policy["evidenceDays"].(float64)
-	if !ok || math.IsNaN(days) || math.IsInf(days, 0) || days <= 0 {
+	if !ok || math.IsNaN(days) || math.IsInf(days, 0) || days <= 0 || days > 36_500 {
 		return nil
 	}
 	t := from.Add(time.Duration(days * float64(24*time.Hour)))
