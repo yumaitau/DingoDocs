@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"dingodocs/internal/app"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/storage"
 )
 
 // Ports of src/lib/reports/*.test.ts, report-client-view.test.ts and
@@ -357,5 +359,74 @@ func TestHandleJobForOrgValidatesPayloadAndOrganisation(t *testing.T) {
 	}
 	if err := svc.GenerateJobForOrg(context.Background(), "00000000-0000-4000-8000-000000000002", "not-a-uuid", []string{"pdf"}); err != nil {
 		t.Fatalf("non-UUID reportVersionId should no-op cleanly, got %v", err)
+	}
+}
+
+type oversizedReader struct {
+	remaining int
+	read      int
+}
+
+func (o *oversizedReader) Read(p []byte) (int, error) {
+	if o.remaining <= 0 {
+		return 0, io.EOF
+	}
+	n := len(p)
+	if n > o.remaining {
+		n = o.remaining
+	}
+	for i := 0; i < n; i++ {
+		p[i] = 'r'
+	}
+	o.remaining -= n
+	o.read += n
+	return n, nil
+}
+
+func TestLocalStoreRejectsSymlinksAndCapsOversizedUploads(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.pdf")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	store, err := newLocalStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	if _, err := store.Get(ctx, "escape/secret.pdf"); err == nil {
+		t.Fatal("Get through symlinked directory must fail")
+	}
+	if _, err := store.Put(ctx, storage.PutInput{
+		Key:          "escape/injected.pdf",
+		Body:         bytes.NewReader([]byte("x")),
+		MediaType:    "application/pdf",
+		ExpectedSize: 1,
+	}); err == nil {
+		t.Fatal("Put through symlinked directory must fail")
+	}
+	if err := store.Delete(ctx, "escape/secret.pdf"); err == nil {
+		t.Fatal("Delete through symlinked directory must fail")
+	}
+	if exists, err := store.Exists(ctx, "escape/secret.pdf"); err != nil || exists {
+		t.Fatalf("Exists through symlink = (%v, %v), want (false, nil)", exists, err)
+	}
+
+	r := &oversizedReader{remaining: 1 << 20}
+	if _, err := store.Put(ctx, storage.PutInput{
+		Key:          "org/oversized.pdf",
+		Body:         r,
+		MediaType:    "application/pdf",
+		ExpectedSize: 16,
+	}); err == nil {
+		t.Fatal("oversized stream must fail")
+	}
+	if r.read > 64 {
+		t.Fatalf("oversized stream read %d bytes, expected bounded read", r.read)
 	}
 }

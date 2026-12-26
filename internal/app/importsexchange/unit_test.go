@@ -1,8 +1,10 @@
 package importsexchange
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +20,7 @@ import (
 	"dingodocs/internal/app/importsexchange/scanner"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/storage"
 )
 
 // attemptRunID must match uuid.v5(JSON.stringify([...]), attemptId) from the
@@ -70,6 +73,72 @@ func TestDueAtFromSlaBoundsOverflowAndLocalStorageExistsRejectsDirs(t *testing.T
 	exists, err := store.Exists(context.Background(), "org/sub")
 	if err != nil || exists {
 		t.Fatalf("directory key must not report Exists=true: exists=%v err=%v", exists, err)
+	}
+}
+
+type countingReader struct {
+	remaining int
+	read      int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	if c.remaining <= 0 {
+		return 0, io.EOF
+	}
+	n := len(p)
+	if n > c.remaining {
+		n = c.remaining
+	}
+	for i := 0; i < n; i++ {
+		p[i] = 'a'
+	}
+	c.remaining -= n
+	c.read += n
+	return n, nil
+}
+
+func TestLocalStorageRejectsSymlinksAndCapsOversizedUploads(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	store := &localStorage{root: root}
+	ctx := context.Background()
+
+	if _, err := store.Get(ctx, "escape/secret.txt"); err == nil {
+		t.Fatal("Get through symlinked directory must fail")
+	}
+	if _, err := store.Put(ctx, storage.PutInput{
+		Key:          "escape/injected.txt",
+		Body:         bytes.NewReader([]byte("x")),
+		MediaType:    "text/plain",
+		ExpectedSize: 1,
+	}); err == nil {
+		t.Fatal("Put through symlinked directory must fail")
+	}
+	if err := store.Delete(ctx, "escape/secret.txt"); err == nil {
+		t.Fatal("Delete through symlinked directory must fail")
+	}
+	if exists, err := store.Exists(ctx, "escape/secret.txt"); err != nil || exists {
+		t.Fatalf("Exists through symlink = (%v, %v), want (false, nil)", exists, err)
+	}
+
+	r := &countingReader{remaining: 1 << 20}
+	if _, err := store.Put(ctx, storage.PutInput{
+		Key:          "org/oversized.txt",
+		Body:         r,
+		MediaType:    "text/plain",
+		ExpectedSize: 16,
+	}); err == nil {
+		t.Fatal("oversized stream must fail")
+	}
+	if r.read > 64 {
+		t.Fatalf("oversized stream read %d bytes, expected bounded read", r.read)
 	}
 }
 

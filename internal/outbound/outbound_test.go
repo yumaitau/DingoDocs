@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -215,8 +216,13 @@ func TestClientDefaultsNonPositiveTimeout(t *testing.T) {
 	if c := Client(Options{}, 0); c.Timeout != 15*time.Second {
 		t.Fatalf("zero timeout = %v, want 15s", c.Timeout)
 	}
-	if c := Client(Options{}, -time.Second); c.Timeout != 15*time.Second {
+	c := Client(Options{}, -time.Second)
+	if c.Timeout != 15*time.Second {
 		t.Fatalf("negative timeout = %v, want 15s", c.Timeout)
+	}
+	st, ok := c.Transport.(*safeTransport)
+	if !ok || st.base.TLSClientConfig == nil || st.base.TLSClientConfig.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("outbound client must enforce TLS 1.2 minimum")
 	}
 }
 

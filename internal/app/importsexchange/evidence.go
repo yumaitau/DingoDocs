@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -381,9 +382,34 @@ func (l *localStorage) pathFor(key string) (string, error) {
 	return path, nil
 }
 
+func (l *localStorage) checkNoSymlinks(root, key string) error {
+	cur := root
+	for _, seg := range strings.Split(key, "/") {
+		cur = filepath.Join(cur, seg)
+		st, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return errors.New("Storage path must not traverse symbolic links")
+		}
+	}
+	return nil
+}
+
 func (l *localStorage) Put(_ context.Context, in storage.PutInput) (storage.StoredObject, error) {
 	path, err := l.pathFor(in.Key)
 	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	root, err := filepath.Abs(l.root)
+	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	if err := l.checkNoSymlinks(root, in.Key); err != nil {
 		return storage.StoredObject{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -394,7 +420,11 @@ func (l *localStorage) Put(_ context.Context, in storage.PutInput) (storage.Stor
 		return storage.StoredObject{}, err
 	}
 	hash := sha256.New()
-	size, err := io.Copy(io.MultiWriter(f, hash), in.Body)
+	src := in.Body
+	if in.ExpectedSize >= 0 && in.ExpectedSize < math.MaxInt64 {
+		src = io.LimitReader(in.Body, in.ExpectedSize+1)
+	}
+	size, err := io.Copy(io.MultiWriter(f, hash), src)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -413,12 +443,43 @@ func (l *localStorage) Get(_ context.Context, key string) (io.ReadCloser, error)
 	if err != nil {
 		return nil, err
 	}
-	return os.Open(path)
+	root, err := filepath.Abs(l.root)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.checkNoSymlinks(root, key); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if info.IsDir() {
+		_ = f.Close()
+		return nil, fs.ErrNotExist
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, errors.New("Storage path is not a regular file")
+	}
+	return f, nil
 }
 
 func (l *localStorage) Delete(_ context.Context, key string) error {
 	path, err := l.pathFor(key)
 	if err != nil {
+		return err
+	}
+	root, err := filepath.Abs(l.root)
+	if err != nil {
+		return err
+	}
+	if err := l.checkNoSymlinks(root, key); err != nil {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -432,8 +493,15 @@ func (l *localStorage) Exists(_ context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir(), nil
+	root, err := filepath.Abs(l.root)
+	if err != nil {
+		return false, err
+	}
+	if err := l.checkNoSymlinks(root, key); err != nil {
+		return false, nil
+	}
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular(), nil
 }
 
 func (l *localStorage) HealthCheck(context.Context) error { return os.MkdirAll(l.root, 0o700) }

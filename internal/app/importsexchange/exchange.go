@@ -66,7 +66,7 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 	load := func(table string, keys ...string) ([]*scanner.Obj, error) {
 		return s.selectRows(ctx, table, "", byOrg, args, keys...)
 	}
-	organisation, err := s.selectRows(ctx, "organisations", "", "t.id = $1", args)
+	organisation, err := s.selectRows(ctx, "organisations", "", "t.id = $1 and t.deleted_at is null", args)
 	if err != nil {
 		return Export{}, err
 	}
@@ -501,7 +501,8 @@ on conflict (id) do update set name = excluded.name, legal_name = excluded.legal
   industry = excluded.industry, address = excluded.address, notes = excluded.notes,
   security_classification = excluded.security_classification, branding = excluded.branding,
   report_preferences = excluded.report_preferences, retention_policy = excluded.retention_policy,
-  updated_at = excluded.updated_at, deleted_at = null`,
+  updated_at = excluded.updated_at, deleted_at = null
+where clients.organisation_id = excluded.organisation_id`,
 				targetID, org, textOr(g("name"), "Imported client"), nullableText(g("legalName")), nullableText(g("tradingName")),
 				nullableText(g("industry")), nullableText(g("address")), nullableText(g("notes")),
 				textOr(g("securityClassification"), "Confidential"), jsonOr(g("branding"), "{}"),
@@ -549,7 +550,8 @@ on conflict (id) do update set client_id = excluded.client_id, name = excluded.n
   type = excluded.type, status = excluded.status, objectives = excluded.objectives, assumptions = excluded.assumptions,
   constraints = excluded.constraints, dependencies = excluded.dependencies,
   security_classification = excluded.security_classification, health = excluded.health, progress = excluded.progress,
-  tags = excluded.tags, retain_until = excluded.retain_until, updated_at = excluded.updated_at, deleted_at = null`,
+  tags = excluded.tags, retain_until = excluded.retain_until, updated_at = excluded.updated_at, deleted_at = null
+where engagements.organisation_id = excluded.organisation_id`,
 				targetID, org, clientID, textOr(g("name"), "Imported engagement"), textOr(g("reference"), "IMP-"+targetID[:8]),
 				textOr(g("type"), "assessment"), textOr(g("status"), "proposed"), nullableText(g("objectives")),
 				nullableText(g("assumptions")), nullableText(g("constraints")), nullableText(g("dependencies")),
@@ -591,7 +593,8 @@ on conflict (id) do update set client_id = excluded.client_id, name = excluded.n
   remediation, verification_steps, "references", tags, assessment_types, mappings)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::severity, $13, $14, $15, $16, $17, $18, $19::jsonb)
 on conflict (id) do update set title = excluded.title, summary = excluded.summary,
-  technical_description = excluded.technical_description, remediation = excluded.remediation, severity = excluded.severity`,
+  technical_description = excluded.technical_description, remediation = excluded.remediation, severity = excluded.severity
+where finding_templates.organisation_id = excluded.organisation_id`,
 				targetID, org, textOr(g("stableKey"), "import-"+targetID), version, textOr(g("title"), "Imported template"),
 				textOr(g("summary"), ""), nullableText(g("executiveDescription")), textOr(g("technicalDescription"), ""),
 				nullableText(g("businessImpact")), nullableText(g("technicalImpact")), nullableText(g("likelihood")),
@@ -643,7 +646,8 @@ on conflict (id) do update set title = excluded.title, summary = excluded.summar
   version, status, created_by, updated_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
 on conflict (id) do update set name = excluded.name, description = excluded.description,
-  assessment_types = excluded.assessment_types, tags = excluded.tags, status = excluded.status, updated_at = excluded.updated_at`,
+  assessment_types = excluded.assessment_types, tags = excluded.tags, status = excluded.status, updated_at = excluded.updated_at
+where runbook_templates.organisation_id = excluded.organisation_id`,
 				targetID, org, textOr(g("name"), "Imported runbook"), nullableText(g("description")),
 				stringArray(g("assessmentTypes")), stringArray(g("tags")), version, textOr(g("status"), "draft"), actor.UserID); err != nil {
 				return err
@@ -682,7 +686,8 @@ on conflict (id) do update set name = excluded.name, description = excluded.desc
 			if _, err := q.Exec(ctx, `insert into risk_matrices (id, organisation_id, client_id, name, definition, is_default, version, created_by)
 values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
 on conflict (id) do update set name = excluded.name, definition = excluded.definition,
-  is_default = excluded.is_default, version = excluded.version`,
+  is_default = excluded.is_default, version = excluded.version
+where risk_matrices.organisation_id = excluded.organisation_id`,
 				targetID, org, clientID, textOr(g("name"), "Imported matrix"),
 				jsonOr(g("definition"), `{"likelihood":[],"impact":[],"ratings":[]}`), scanner.Truthy(g("isDefault")), version, actor.UserID); err != nil {
 				return err

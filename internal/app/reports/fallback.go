@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,11 +49,29 @@ func (l *localStore) pathFor(key string) (string, error) {
 			return "", errors.New("Invalid storage key")
 		}
 	}
-	p := filepath.Join(l.root, key)
-	if p != l.root && !strings.HasPrefix(p, l.root+string(os.PathSeparator)) {
+	p := filepath.Join(l.root, filepath.FromSlash(key))
+	if !strings.HasPrefix(p, l.root+string(os.PathSeparator)) {
 		return "", errors.New("Storage key escapes configured root")
 	}
 	return p, nil
+}
+
+func (l *localStore) checkNoSymlinks(key string) error {
+	cur := l.root
+	for _, seg := range strings.Split(key, "/") {
+		cur = filepath.Join(cur, seg)
+		st, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return errors.New("Storage path must not traverse symbolic links")
+		}
+	}
+	return nil
 }
 
 func (l *localStore) Name() string { return "local" }
@@ -60,6 +79,9 @@ func (l *localStore) Name() string { return "local" }
 func (l *localStore) Put(_ context.Context, in storage.PutInput) (storage.StoredObject, error) {
 	p, err := l.pathFor(in.Key)
 	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	if err := l.checkNoSymlinks(in.Key); err != nil {
 		return storage.StoredObject{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -70,7 +92,11 @@ func (l *localStore) Put(_ context.Context, in storage.PutInput) (storage.Stored
 		return storage.StoredObject{}, err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), in.Body)
+	src := in.Body
+	if in.ExpectedSize >= 0 && in.ExpectedSize < math.MaxInt64 {
+		src = io.LimitReader(in.Body, in.ExpectedSize+1)
+	}
+	n, err := io.Copy(io.MultiWriter(f, h), src)
 	closeErr := f.Close()
 	if err == nil {
 		err = closeErr
@@ -90,6 +116,9 @@ func (l *localStore) Get(_ context.Context, key string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := l.checkNoSymlinks(key); err != nil {
+		return nil, err
+	}
 	f, err := os.Open(p)
 	if err != nil {
 		return nil, err
@@ -103,12 +132,19 @@ func (l *localStore) Get(_ context.Context, key string) (io.ReadCloser, error) {
 		_ = f.Close()
 		return nil, fs.ErrNotExist
 	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, errors.New("Storage path is not a regular file")
+	}
 	return f, nil
 }
 
 func (l *localStore) Delete(_ context.Context, key string) error {
 	p, err := l.pathFor(key)
 	if err != nil {
+		return err
+	}
+	if err := l.checkNoSymlinks(key); err != nil {
 		return err
 	}
 	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
@@ -122,11 +158,14 @@ func (l *localStore) Exists(_ context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	info, err := os.Stat(p)
+	if err := l.checkNoSymlinks(key); err != nil {
+		return false, nil
+	}
+	info, err := os.Lstat(p)
 	if err != nil {
 		return false, nil
 	}
-	return !info.IsDir(), nil
+	return info.Mode().IsRegular(), nil
 }
 
 func (l *localStore) HealthCheck(context.Context) error {

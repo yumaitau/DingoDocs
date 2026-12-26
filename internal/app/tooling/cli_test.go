@@ -2,6 +2,7 @@ package tooling
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -218,6 +219,10 @@ func TestWriteFileUsesOwnerOnlyPermissions(t *testing.T) {
 	}
 	if defaultCLIHTTPClient.CheckRedirect == nil {
 		t.Fatal("defaultCLIHTTPClient must not follow redirects by default")
+	}
+	tr, ok := defaultCLIHTTPClient.Transport.(*http.Transport)
+	if !ok || tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+		t.Fatal("defaultCLIHTTPClient must enforce TLS 1.2 minimum")
 	}
 	if _, err := env.readFile(dir); err == nil || !strings.Contains(err.Error(), "EISDIR") {
 		t.Fatalf("readFile(dir) = %v, want EISDIR", err)

@@ -181,6 +181,23 @@ func ipv4Number(s string) (*big.Int, bool) {
 	if s == "" {
 		return big.NewInt(0), true
 	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch base {
+		case 8:
+			if c < '0' || c > '7' {
+				return nil, false
+			}
+		case 10:
+			if c < '0' || c > '9' {
+				return nil, false
+			}
+		case 16:
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return nil, false
+			}
+		}
+	}
 	n, ok := new(big.Int).SetString(s, base)
 	return n, ok
 }

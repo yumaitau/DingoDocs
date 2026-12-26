@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -110,5 +111,35 @@ func TestClientRefusesRedirectsAndCapsLocalFileReads(t *testing.T) {
 	}
 	if _, err := c.IngestScannerResults(context.Background(), jsonv.NewObject("engagementId", "00000000-0000-4000-8000-000000000001", "adapter", "csv", "filePath", oversized), "ingest"); err == nil || !strings.Contains(err.Error(), "maximum allowed size") {
 		t.Fatalf("oversized filePath = %v, want size error", err)
+	}
+
+	tr, ok := defaultMCPHTTPClient.Transport.(*http.Transport)
+	if !ok || tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+		t.Fatal("defaultMCPHTTPClient must enforce TLS 1.2 minimum")
+	}
+}
+
+func TestCanParseURLIPv4NumberValidation(t *testing.T) {
+	for _, valid := range []string{
+		"https://example.com/path",
+		"http://127.0.0.1:8080/",
+		"http://0x7f.1/",
+		"https://a.b.c.d.-1/",
+		"http://[::1]:8080/",
+	} {
+		if !CanParseURL(valid) {
+			t.Errorf("CanParseURL(%q) = false, want true", valid)
+		}
+	}
+	for _, invalid := range []string{
+		"http://999.1.2.3/",
+		"http://1.2.3.4.5/",
+		"http://1.0x+1.3.4/",
+		"http://1.-2.3.4/",
+		"http://example.com:65536/",
+	} {
+		if CanParseURL(invalid) {
+			t.Errorf("CanParseURL(%q) = true, want false", invalid)
+		}
 	}
 }
