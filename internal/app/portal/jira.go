@@ -185,15 +185,20 @@ where organisation_id = $1 and provider = 'jira' limit 1`, a.OrganisationID).Sca
 	if cfg, err = parseJiraConfig(plain); err != nil {
 		return cfg, f, err
 	}
-	err = s.q(ctx).QueryRow(ctx, `select f.id, f.title, f.identifier, f.severity::text, f.status::text, f.executive_summary, f.technical_detail, f.remediation, f.source_provenance
+	var engStatus string
+	var engArchivedAt *time.Time
+	err = s.q(ctx).QueryRow(ctx, `select f.id, f.title, f.identifier, f.severity::text, f.status::text, f.executive_summary, f.technical_detail, f.remediation, f.source_provenance, e.status::text, e.archived_at
 from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, findingID, a.OrganisationID).
-		Scan(&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remediation, &f.SourceProvenance)
+		Scan(&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remediation, &f.SourceProvenance, &engStatus, &engArchivedAt)
 	if db.IsNoRows(err) {
 		return cfg, f, apperr.Domain("Finding was not found")
 	}
 	if err != nil {
+		return cfg, f, err
+	}
+	if err := assertEngagementWritable(engStatus, engArchivedAt); err != nil {
 		return cfg, f, err
 	}
 	if cfg.ProjectKey == "" {

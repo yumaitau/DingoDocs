@@ -529,7 +529,7 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
-		_, err := h.d.DB.Q(ctx).Exec(ctx, `insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1, $2, $3)`,
+		_, err := h.d.DB.Q(ctx).Exec(ctx, `insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1, $2, $3) on conflict do nothing`,
 			a.OrganisationID, uploaded.ID, findingID)
 		return err
 	})

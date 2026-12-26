@@ -115,30 +115,16 @@ type lockedRetest struct {
 	finding findingRow
 }
 
-// lockOpenRetest mirrors lockOpenRetest.
-func (s *Service) lockOpenRetest(ctx context.Context, a Actor, attemptID string) (lockedRetest, error) {
+// lockOpenRetest locks engagements (for share) -> findings (for update) ->
+// retest_attempts (for update) in canonical lock order to prevent deadlocks
+// and race conditions with concurrent engagement archival.
+func (s *Service) lockOpenRetest(ctx context.Context, a Actor, engagementID, findingID, attemptID string) (lockedRetest, error) {
 	var l lockedRetest
 	q := s.q(ctx)
-	err := q.QueryRow(ctx, `select `+attemptColumns("")+` from retest_attempts where id = $1 and organisation_id = $2 for update`,
-		attemptID, a.OrganisationID).Scan(l.attempt.dest()...)
-	if db.IsNoRows(err) {
-		return l, authz.PortalNotFound()
-	}
-	if err != nil {
-		return l, err
-	}
-	l.finding, err = scanFindingRow(q.QueryRow(ctx, `select `+findingRowColumns+` from findings f
-where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null for update`, l.attempt.FindingID, a.OrganisationID))
-	if db.IsNoRows(err) {
-		return l, authz.PortalNotFound()
-	}
-	if err != nil {
-		return l, err
-	}
 	var status string
 	var archivedAt *time.Time
-	err = q.QueryRow(ctx, `select status::text, archived_at from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
-		l.finding.EngagementID, a.OrganisationID).Scan(&status, &archivedAt)
+	err := q.QueryRow(ctx, `select status::text, archived_at from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+		engagementID, a.OrganisationID).Scan(&status, &archivedAt)
 	if db.IsNoRows(err) {
 		return l, authz.PortalNotFound()
 	}
@@ -146,6 +132,22 @@ where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null for update`,
 		return l, err
 	}
 	if err := assertEngagementWritable(status, archivedAt); err != nil {
+		return l, err
+	}
+	l.finding, err = scanFindingRow(q.QueryRow(ctx, `select `+findingRowColumns+` from findings f
+where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.deleted_at is null for update`, findingID, a.OrganisationID, engagementID))
+	if db.IsNoRows(err) {
+		return l, authz.PortalNotFound()
+	}
+	if err != nil {
+		return l, err
+	}
+	err = q.QueryRow(ctx, `select `+attemptColumns("")+` from retest_attempts where id = $1 and organisation_id = $2 and finding_id = $3 for update`,
+		attemptID, a.OrganisationID, findingID).Scan(l.attempt.dest()...)
+	if db.IsNoRows(err) {
+		return l, authz.PortalNotFound()
+	}
+	if err != nil {
 		return l, err
 	}
 	if !slices.Contains(openRetestStatuses, l.attempt.Status) {
@@ -185,7 +187,7 @@ func (s *Service) ScheduleRetest(ctx context.Context, a Actor, in ScheduleInput)
 	}
 	var attempt RetestAttempt
 	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
-		locked, err := s.lockOpenRetest(ctx, a, in.AttemptID)
+		locked, err := s.lockOpenRetest(ctx, a, current.Finding.EngagementID, current.Finding.ID, in.AttemptID)
 		if err != nil {
 			return err
 		}
@@ -215,7 +217,7 @@ where id = $3 and organisation_id = $4 and status = $5 returning `+attemptColumn
 func (s *Service) requireWritableInternalEngagement(ctx context.Context, organisationID, engagementID string) error {
 	var status string
 	var archivedAt *time.Time
-	err := s.q(ctx).QueryRow(ctx, `select status::text, archived_at from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1`,
+	err := s.q(ctx).QueryRow(ctx, `select status::text, archived_at from engagements where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
 		engagementID, organisationID).Scan(&status, &archivedAt)
 	if db.IsNoRows(err) {
 		return authz.PortalNotFound()
@@ -232,11 +234,17 @@ func (s *Service) AddRetestNote(ctx context.Context, a Actor, attemptID, body, v
 	if err != nil {
 		return RetestNote{}, err
 	}
-	if err := s.requireWritableInternalEngagement(ctx, a.OrganisationID, current.Finding.EngagementID); err != nil {
-		return RetestNote{}, err
-	}
-	return scanRetestNote(s.q(ctx).QueryRow(ctx, `insert into retest_notes (organisation_id, retest_attempt_id, author_id, visibility, body)
+	var note RetestNote
+	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		if err := s.requireWritableInternalEngagement(ctx, a.OrganisationID, current.Finding.EngagementID); err != nil {
+			return err
+		}
+		var err error
+		note, err = scanRetestNote(s.q(ctx).QueryRow(ctx, `insert into retest_notes (organisation_id, retest_attempt_id, author_id, visibility, body)
 values ($1, $2, $3, $4, $5) returning `+retestNoteColumns, a.OrganisationID, attemptID, a.UserID, visibility, strings.TrimSpace(body)))
+		return err
+	})
+	return note, err
 }
 
 // AttachRetestEvidence mirrors attachRetestEvidence.
@@ -245,21 +253,26 @@ func (s *Service) AttachRetestEvidence(ctx context.Context, a Actor, attemptID, 
 	if err != nil {
 		return err
 	}
-	if err := s.requireWritableInternalEngagement(ctx, a.OrganisationID, current.Finding.EngagementID); err != nil {
+	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		if err := s.requireWritableInternalEngagement(ctx, a.OrganisationID, current.Finding.EngagementID); err != nil {
+			return err
+		}
+		var id string
+		err := s.q(ctx).QueryRow(ctx, `select id from evidence
+where id = $1 and organisation_id = $2 and engagement_id = $3
+  and deleted_at is null and quarantined_at is null and malware_scan_status not in ('infected', 'pending')
+limit 1 for share`,
+			evidenceID, a.OrganisationID, current.Finding.EngagementID).Scan(&id)
+		if db.IsNoRows(err) {
+			return authz.PortalNotFound()
+		}
+		if err != nil {
+			return err
+		}
+		_, err = s.q(ctx).Exec(ctx, `insert into retest_evidence (organisation_id, retest_attempt_id, evidence_id) values ($1, $2, $3) on conflict do nothing`,
+			a.OrganisationID, attemptID, evidenceID)
 		return err
-	}
-	var id string
-	err = s.q(ctx).QueryRow(ctx, `select id from evidence where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null and quarantined_at is null limit 1`,
-		evidenceID, a.OrganisationID, current.Finding.EngagementID).Scan(&id)
-	if db.IsNoRows(err) {
-		return authz.PortalNotFound()
-	}
-	if err != nil {
-		return err
-	}
-	_, err = s.q(ctx).Exec(ctx, `insert into retest_evidence (organisation_id, retest_attempt_id, evidence_id) values ($1, $2, $3) on conflict do nothing`,
-		a.OrganisationID, attemptID, evidenceID)
-	return err
+	})
 }
 
 // CompleteInput is completeRetest's input.
@@ -295,7 +308,7 @@ func (s *Service) CompleteRetest(ctx context.Context, a authz.Actor, in Complete
 	}
 	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
-		locked, err := s.lockOpenRetest(ctx, pa, in.AttemptID)
+		locked, err := s.lockOpenRetest(ctx, pa, current.Finding.EngagementID, current.Finding.ID, in.AttemptID)
 		if err != nil {
 			return err
 		}
@@ -512,7 +525,7 @@ order by created_at asc`, organisationID, ids)
 		}
 		rows, err = q.Query(ctx, `select re.retest_attempt_id, ev.id, ev.original_filename, ev.classification::text
 from retest_evidence re join evidence ev on ev.id = re.evidence_id and ev.organisation_id = re.organisation_id
-where re.organisation_id = $1 and re.retest_attempt_id = any($2::uuid[]) and ev.deleted_at is null and ev.quarantined_at is null`, organisationID, ids)
+where re.organisation_id = $1 and re.retest_attempt_id = any($2::uuid[]) and ev.deleted_at is null and ev.quarantined_at is null and ev.malware_scan_status not in ('infected', 'pending')`, organisationID, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -530,7 +543,7 @@ where re.organisation_id = $1 and re.retest_attempt_id = any($2::uuid[]) and ev.
 		}
 	}
 	rows, err = q.Query(ctx, `select id, original_filename from evidence where organisation_id = $1 and engagement_id = $2
-and deleted_at is null and quarantined_at is null order by created_at desc`, organisationID, engagementID)
+and deleted_at is null and quarantined_at is null and malware_scan_status not in ('infected', 'pending') order by created_at desc`, organisationID, engagementID)
 	if err != nil {
 		return nil, err
 	}

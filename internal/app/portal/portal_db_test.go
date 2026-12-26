@@ -27,6 +27,7 @@ import (
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/events"
+	"dingodocs/internal/integrationcrypto"
 )
 
 type fixture struct {
@@ -1264,5 +1265,86 @@ values ($1, $2, $3, 1, 'published', '{}', true, false, now(), $4)`, delVer, ids[
 			return f.svc.SetReportVisibility(ctx, ta, delEng, delVer, true)
 		})
 		requireName(t, err, "PortalNotFoundError")
+	})
+
+	t.Run("excludes infected and pending evidence from retests and draft findings from ClientSearch", func(t *testing.T) {
+		attemptID := newID()
+		f.exec(`insert into retest_attempts (id, organisation_id, finding_id, requested_by, status, original_finding_version, original_snapshot, remediation_snapshot)
+values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], ids["findingVisible"], ids["clientUser"])
+		t.Cleanup(func() {
+			f.exec(`delete from retest_attempts where id = $1`, attemptID)
+		})
+
+		infectedID, pendingID := newID(), newID()
+		f.evidenceRow(infectedID, "infected-retest.txt", "internal", "infected")
+		f.evidenceRow(pendingID, "pending-retest.txt", "internal", "pending")
+		t.Cleanup(func() {
+			f.exec(`delete from evidence where id in ($1, $2)`, infectedID, pendingID)
+		})
+
+		for _, evID := range []string{infectedID, pendingID} {
+			err := f.in(f.tester, func(ctx context.Context) error {
+				return f.svc.AttachRetestEvidence(ctx, ta, attemptID, evID)
+			})
+			requireName(t, err, "PortalNotFoundError")
+		}
+
+		var retests *EngagementRetests
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			retests, err = f.svc.GetEngagementRetests(ctx, ids["orgA"], ids["engagementA"])
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, opt := range retests.AvailableEvidence {
+			if opt.ID == infectedID || opt.ID == pendingID {
+				t.Fatalf("infected/pending evidence %s appeared in AvailableEvidence", opt.ID)
+			}
+		}
+
+		// A finding marked client_visible with a non-null published_at but still in
+		// a non-published status must not appear in ClientSearch.
+		draftID := newID()
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, client_visible, published_at)
+values ($1, $2, $3, 'F-DRF-9', 'UniqueDraftNeedleXYZ', 'draft', 'medium', true, now())`, draftID, ids["orgA"], ids["engagementA"])
+		t.Cleanup(func() {
+			f.exec(`delete from findings where id = $1`, draftID)
+		})
+		var results []SearchResult
+		if err := f.in(f.client, func(ctx context.Context) (err error) {
+			results, err = f.svc.ClientSearch(ctx, actorOf(f.client), "UniqueDraftNeedleXYZ")
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 0 {
+			t.Fatalf("draft finding leaked into ClientSearch: %+v", results)
+		}
+
+		// loadJira rejects findings on archived engagements.
+		enc, err := integrationcrypto.Encrypt(`{"baseUrl":"https://acme.atlassian.net","email":"bot@acme.io","apiToken":"jira-token-123","projectKey":"SEC"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.exec(`insert into integration_connections (organisation_id, provider, configuration_encrypted, enabled)
+values ($1, 'jira', $2, true) on conflict (organisation_id, provider) do update set configuration_encrypted = excluded.configuration_encrypted, enabled = true`, ids["orgA"], enc)
+		t.Cleanup(func() {
+			f.exec(`delete from integration_connections where organisation_id = $1 and provider = 'jira'`, ids["orgA"])
+		})
+		archEng := newID()
+		archFinding := newID()
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, archived_at)
+values ($1, $2, $3, 'Archived Jira Eng', $4, 'Web', now())`, archEng, ids["orgA"], ids["clientA"], "AJ-"+archEng[:8])
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, client_visible, published_at)
+values ($1, $2, $3, 'F-ARC-1', 'Archived Jira Finding', 'published', 'high', true, now())`, archFinding, ids["orgA"], archEng)
+		t.Cleanup(func() {
+			f.exec(`delete from findings where id = $1`, archFinding)
+			f.exec(`delete from engagements where id = $1`, archEng)
+		})
+		err = f.in(f.tester, func(ctx context.Context) error {
+			_, _, err := f.svc.loadJira(ctx, ta, archFinding)
+			return err
+		})
+		requireName(t, err, "EngagementReadOnlyError")
 	})
 }

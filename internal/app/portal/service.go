@@ -106,7 +106,7 @@ order by version desc limit 1`, a.OrganisationID, engagementID).Scan(&sv.ID, &sv
 	if err == nil {
 		out.ApprovedScope = &sv
 		rows, err := q.Query(ctx, `select id, name, type, value, environment, scope_status, exclusion_reason, testing_restrictions, approved_methods
-from scope_items where organisation_id = $1 and engagement_id = $2 and scope_version_id = $3`, a.OrganisationID, engagementID, sv.ID)
+from scope_items where organisation_id = $1 and engagement_id = $2 and scope_version_id = $3 order by name asc, id asc`, a.OrganisationID, engagementID, sv.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -461,6 +461,22 @@ func (s *Service) SubmitRemediation(ctx context.Context, a Actor, in Remediation
 	var update RemediationUpdate
 	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
+		if err := s.requireWritableInternalEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
+			return err
+		}
+		var currentStatus string
+		var currentVersion int
+		if err := q.QueryRow(ctx, `select status::text, version from findings
+where id = $1 and organisation_id = $2 and engagement_id = $3 and client_visible = true and published_at is not null and deleted_at is null
+limit 1 for update`, f.ID, a.OrganisationID, f.EngagementID).Scan(&currentStatus, &currentVersion); err != nil {
+			if db.IsNoRows(err) {
+				return authz.PortalNotFound()
+			}
+			return err
+		}
+		if currentStatus != f.Status || currentVersion != f.Version {
+			return apperr.Domain("Finding changed; reload and submit the update again")
+		}
 		u, err := scanRemediation(q.QueryRow(ctx, `insert into remediation_updates (organisation_id, finding_id, submitted_by, status, owner, note)
 values ($1, $2, $3, $4, $5, $6) returning `+remediationColumns, a.OrganisationID, f.ID, a.UserID, in.Status, nullableString(owner), nullableString(note)))
 		if err != nil {
@@ -524,6 +540,19 @@ func (s *Service) RequestRetest(ctx context.Context, a Actor, findingID, note st
 	var attempt RetestAttempt
 	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
+		if err := s.requireWritableInternalEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
+			return err
+		}
+		var lockedVersion int
+		if err := q.QueryRow(ctx, `select version from findings
+where id = $1 and organisation_id = $2 and engagement_id = $3 and client_visible = true and published_at is not null
+  and status::text = any($4) and deleted_at is null limit 1 for share`,
+			findingID, a.OrganisationID, f.EngagementID, visibleFindingStatuses).Scan(&lockedVersion); err != nil {
+			if db.IsNoRows(err) {
+				return authz.PortalNotFound()
+			}
+			return err
+		}
 		err := q.QueryRow(ctx, `insert into retest_attempts (organisation_id, finding_id, requested_by, status, notes, original_finding_version, original_snapshot, remediation_snapshot)
 select $1::uuid, f.id, $3::uuid, 'requested', $4::text, f.version, `+findingSnapshotSQL("f")+`,
        coalesce((select `+remediationSnapshotSQL("ru")+` from remediation_updates ru
@@ -539,7 +568,7 @@ returning `+attemptColumns(""), a.OrganisationID, findingID, a.UserID, nullableS
 		return s.insertAudit(ctx, audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.retest_requested",
 			TargetType: "retest_attempt", TargetID: attempt.ID,
-			Metadata: map[string]any{"findingId": findingID, "findingVersion": f.Version},
+			Metadata: map[string]any{"findingId": findingID, "findingVersion": lockedVersion},
 		})
 	})
 	if err != nil {
