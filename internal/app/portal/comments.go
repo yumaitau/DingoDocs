@@ -80,7 +80,7 @@ func (c *Comments) resolveMentions(ctx context.Context, organisationID, body str
 	}
 	// organisation_members/users: no RLS.
 	rows, err := c.q(ctx).Query(ctx, `select u.email from organisation_members m join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.deleted_at is null and lower(u.email) = any($2)`, organisationID, emails)
+where m.organisation_id = $1 and m.deleted_at is null and u.disabled_at is null and u.banned = false and lower(u.email) = any($2)`, organisationID, emails)
 	if err != nil {
 		return nil, err
 	}
@@ -301,13 +301,22 @@ where id = $3 and organisation_id = $4 and deleted_at is null returning `+commen
 
 // ListComments mirrors listComments (roots with replies, oldest first).
 func (c *Comments) ListComments(ctx context.Context, a Actor, targetType, targetID string, visibility []string) ([]ThreadedComment, error) {
-	sql := `select ` + commentColumns + ` from comments where organisation_id = $1 and target_type = $2 and target_id = $3 and deleted_at is null`
-	args := []any{a.OrganisationID, targetType, targetID}
-	if len(visibility) > 0 {
-		sql += ` and visibility = any($4)`
-		args = append(args, visibility)
+	var args db.Args
+	conds := []string{
+		"organisation_id = " + args.Add(a.OrganisationID),
+		"target_type = " + args.Add(targetType),
+		"target_id = " + args.Add(targetID),
+		"deleted_at is null",
 	}
-	rows, err := c.q(ctx).Query(ctx, sql+` order by created_at asc, id asc`, args...)
+	if a.UserID != "" {
+		conds = append(conds, "(visibility <> 'private' or author_id = "+args.Add(a.UserID)+")")
+	} else {
+		conds = append(conds, "visibility <> 'private'")
+	}
+	if len(visibility) > 0 {
+		conds = append(conds, "visibility = any("+args.Add(visibility)+")")
+	}
+	rows, err := c.q(ctx).Query(ctx, `select `+commentColumns+` from comments where `+db.And(conds...)+` order by created_at asc, id asc`, args.Values()...)
 	if err != nil {
 		return nil, err
 	}

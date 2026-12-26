@@ -219,7 +219,7 @@ func (h *handlers) revokeOwnSession(w http.ResponseWriter, r *http.Request) {
 	// sessions/audit_events: no RLS, system path.
 	err = h.d.DB.Tx(db.WithoutScope(r.Context()), func(ctx context.Context) error {
 		var revoked string
-		err := h.d.DB.Q(ctx).QueryRow(ctx, `delete from sessions where id = $1 and user_id = $2 returning id`, sessionID, a.UserID).Scan(&revoked)
+		err := h.d.DB.Q(ctx).QueryRow(ctx, `delete from sessions where id = $1 and user_id = $2 and impersonated_by is null returning id`, sessionID, a.UserID).Scan(&revoked)
 		if db.IsNoRows(err) {
 			return apperr.Domain("Session was not found")
 		}

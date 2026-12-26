@@ -54,16 +54,20 @@ func FindingsToCSV(rows []SheetRow) string {
 }
 
 var (
-	formulaLead = regexp.MustCompile(`^[=+\-@\t\r]`)
+	formulaLead = regexp.MustCompile(`^([=+\-@\t\r\n]|[ \t\r\n]+[=+\-@])`)
 	needsQuote  = regexp.MustCompile(`[",\n\r]`)
 )
 
-func csvEscape(value string) string {
-	text := value
-	// Neutralise spreadsheet formula injection (matches the audit CSV export).
-	if formulaLead.MatchString(text) {
-		text = "'" + text
+func guardSpreadsheetFormula(value string) string {
+	if formulaLead.MatchString(value) {
+		return "'" + value
 	}
+	return value
+}
+
+func csvEscape(value string) string {
+	// Neutralise spreadsheet formula injection (matches the audit CSV export).
+	text := guardSpreadsheetFormula(value)
 	if needsQuote.MatchString(text) {
 		return `"` + strings.ReplaceAll(text, `"`, `""`) + `"`
 	}
@@ -110,7 +114,7 @@ func worksheetXML(rows [][]string) string {
 		body.WriteString(`<row r="` + r + `">`)
 		for colIndex, value := range row {
 			ref := columnName(colIndex) + r
-			body.WriteString(`<c r="` + ref + `" t="inlineStr"><is><t>` + escapeXML(value) + `</t></is></c>`)
+			body.WriteString(`<c r="` + ref + `" t="inlineStr"><is><t>` + escapeXML(guardSpreadsheetFormula(value)) + `</t></is></c>`)
 		}
 		body.WriteString(`</row>`)
 	}

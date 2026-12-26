@@ -1509,4 +1509,112 @@ values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], id
 			t.Fatal(err)
 		}
 	})
+
+	t.Run("isolates private comments, filters disabled mentions/members, and skips revisions on archived engagements", func(t *testing.T) {
+		c := &Comments{D: f.d}
+		otherInternal := newID()
+		disabledMember := newID()
+		bannedMember := newID()
+		for _, u := range [][2]string{{otherInternal, "Other Tester"}, {disabledMember, "Disabled Tester"}, {bannedMember, "Banned Tester"}} {
+			f.exec(`insert into users (id, name, email, email_verified) values ($1, $2, $3, true)`, u[0], u[1], u[0]+"@test.invalid")
+			f.users = append(f.users, u[0])
+			f.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'consultant')`, ids["orgA"], u[0])
+			f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`, ids["orgA"], ids["engagementA"], u[0])
+		}
+		f.exec(`update users set disabled_at = now() where id = $1`, disabledMember)
+		f.exec(`update users set banned = true where id = $1`, bannedMember)
+		// Also attach the client user to engagement_members to confirm retest assignee list filters client roles.
+		f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'client_user') on conflict do nothing`, ids["orgA"], ids["engagementA"], ids["clientUser"])
+		t.Cleanup(func() {
+			f.exec(`delete from engagement_members where engagement_id = $1 and user_id = any($2::uuid[])`, ids["engagementA"], []string{otherInternal, disabledMember, bannedMember, ids["clientUser"]})
+			f.exec(`delete from organisation_members where organisation_id = $1 and user_id = any($2::uuid[])`, ids["orgA"], []string{otherInternal, disabledMember, bannedMember})
+		})
+
+		// Disabled and banned org members must not resolve as mentions.
+		var created CommentRecord
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			created, _, err = c.CreateComment(ctx, ta, CreateInput{
+				TargetType: "finding", TargetID: ids["findingVisible"], Visibility: "private",
+				Body: "Private note @" + otherInternal + "@test.invalid @" + disabledMember + "@test.invalid @" + bannedMember + "@test.invalid",
+			})
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.exec(`delete from comments where id = $1`, created.ID) })
+		if !slices.Equal(created.Mentions, []string{otherInternal + "@test.invalid"}) {
+			t.Fatalf("expected only active mention, got %v", created.Mentions)
+		}
+
+		// Author sees own private comment; another internal user and empty UserID do not.
+		var authorList, otherList, anonList []ThreadedComment
+		otherActor := authz.Actor{OrganisationID: ids["orgA"], UserID: otherInternal, Role: "consultant", TimeZone: "UTC"}
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			authorList, err = c.ListComments(ctx, ta, "finding", ids["findingVisible"], []string{"team", "private"})
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.in(otherActor, func(ctx context.Context) (err error) {
+			otherList, err = c.ListComments(ctx, actorOf(otherActor), "finding", ids["findingVisible"], []string{"team", "private"})
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			anonList, err = c.ListComments(ctx, Actor{OrganisationID: ids["orgA"]}, "finding", ids["findingVisible"], nil)
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		containsComment := func(list []ThreadedComment, id string) bool {
+			for _, tc := range list {
+				if tc.ID == id {
+					return true
+				}
+			}
+			return false
+		}
+		if !containsComment(authorList, created.ID) {
+			t.Fatal("author did not see own private comment")
+		}
+		if containsComment(otherList, created.ID) {
+			t.Fatal("another user saw author's private comment")
+		}
+		if containsComment(anonList, created.ID) {
+			t.Fatal("empty actor saw private comment")
+		}
+
+		// Retest assignee dropdown excludes disabled, banned, and client members.
+		var retests *EngagementRetests
+		if err := f.in(f.tester, func(ctx context.Context) (err error) {
+			retests, err = f.svc.GetEngagementRetests(ctx, ids["orgA"], ids["engagementA"])
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range retests.Members {
+			if m.UserID == disabledMember || m.UserID == bannedMember || m.UserID == ids["clientUser"] {
+				t.Fatalf("ineligible member %+v leaked into retest assignees", m)
+			}
+		}
+
+		// ReviseReportAfterRetest skips creating a revision when the engagement is archived.
+		f.swapReports(t, failingReports{err: errors.New("must not be called on archived engagement")})
+		_, archAttempt := f.newRetest("F-ARCH-REV", "ready_for_retest")
+		f.exec(`update engagements set archived_at = now() where id = $1`, ids["engagementA"])
+		defer f.exec(`update engagements set archived_at = null where id = $1`, ids["engagementA"])
+		if err := f.in(f.tester, func(ctx context.Context) error {
+			res, err := f.svc.ReviseReportAfterRetest(ctx, f.tester, archAttempt, ids["engagementA"])
+			if err != nil {
+				return err
+			}
+			if res.Attempt.UpdatedReportVersionID != nil {
+				t.Fatalf("expected no report revision on archived engagement, got %v", *res.Attempt.UpdatedReportVersionID)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

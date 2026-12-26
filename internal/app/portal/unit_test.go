@@ -32,10 +32,14 @@ func firstDataRow(mod func(*SheetRow)) string {
 }
 
 func TestFindingsToCSVNeutralisesFormulas(t *testing.T) {
-	for _, title := range []string{"=HYPERLINK(1)", "+1", "-1", "@SUM(A1)", "\tcmd"} {
-		if got := firstDataRow(func(r *SheetRow) { r.Title = title }); !strings.Contains(got, "'"+title) {
+	for _, title := range []string{"=HYPERLINK(1)", "+1", "-1", "@SUM(A1)", "\tcmd", " =SUM(A1)", "  +1", "\n=1"} {
+		if got := firstDataRow(func(r *SheetRow) { r.Title = title }); !strings.Contains(got, "'"+strings.Split(title, "\n")[0]) {
 			t.Fatalf("%q -> %q", title, got)
 		}
+	}
+	out := FindingsToCSV([]SheetRow{{Identifier: "F-1", Title: "\n=1", Severity: "high", Status: "open"}})
+	if !strings.Contains(out, "\"'\n=1\"") {
+		t.Fatalf("leading newline formula not neutralised: %q", out)
 	}
 }
 
@@ -127,6 +131,66 @@ func TestFindingsToXLSXStripsInvalidXMLControlChars(t *testing.T) {
 		if f.Name == "xl/worksheets/sheet1.xml" && !strings.Contains(string(b), "Nullandbellchars") {
 			t.Fatalf("expected stripped title in sheet XML, got %s", b)
 		}
+	}
+}
+
+func TestFindingsToXLSXNeutralisesFormulas(t *testing.T) {
+	data := FindingsToXLSX([]SheetRow{{
+		Identifier:        "F-3",
+		Title:             "=HYPERLINK(\"http://evil.invalid\")",
+		Severity:          "high",
+		Status:            "published",
+		ClientOwner:       "  +SUM(A1:A2)",
+		RemediationStatus: "open",
+	}})
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range zr.File {
+		if f.Name != "xl/worksheets/sheet1.xml" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sheet := string(b)
+		if !strings.Contains(sheet, `&apos;=HYPERLINK(&quot;http://evil.invalid&quot;)`) {
+			t.Fatalf("formula title not guarded in XLSX: %s", sheet)
+		}
+		if !strings.Contains(sheet, `&apos;  +SUM(A1:A2)`) {
+			t.Fatalf("leading-space formula owner not guarded in XLSX: %s", sheet)
+		}
+	}
+}
+
+func TestParseJiraConfigRejectsControlCharsAndOversizedToken(t *testing.T) {
+	if _, err := parseJiraConfig(`{"baseUrl":"https://acme.atlassian.net","email":"jira@example.com","apiToken":"bad-token\r\nX-Injected: 1","projectKey":"SEC"}`); err == nil || !strings.Contains(err.Error(), "control characters") {
+		t.Fatalf("expected control char rejection, got %v", err)
+	}
+	if _, err := parseJiraConfig(`{"baseUrl":"https://acme.atlassian.net","email":"jira@example.com","apiToken":"bad\u0000token123","projectKey":"SEC"}`); err == nil || !strings.Contains(err.Error(), "control characters") {
+		t.Fatalf("expected NUL rejection, got %v", err)
+	}
+	oversized := strings.Repeat("a", 4097)
+	if _, err := parseJiraConfig(`{"baseUrl":"https://acme.atlassian.net","email":"jira@example.com","apiToken":"` + oversized + `","projectKey":"SEC"}`); err == nil || !strings.Contains(err.Error(), "<=4096") {
+		t.Fatalf("expected oversized token rejection, got %v", err)
+	}
+}
+
+func TestRedactJiraTextLongestFirst(t *testing.T) {
+	got := redactJiraText("Host acme.internal and acme secret", map[string]any{"redactionTerms": "acme, acme.internal\nSECRET"})
+	if got != "Host [REDACTED] and [REDACTED] [REDACTED]" {
+		t.Fatalf("redactJiraText(string) = %q", got)
+	}
+	gotArr := redactJiraText("AlphaCorp portal", map[string]any{"redactionTerms": []any{"alphacorp"}})
+	if gotArr != "[REDACTED] portal" {
+		t.Fatalf("redactJiraText(array) = %q", gotArr)
 	}
 }
 

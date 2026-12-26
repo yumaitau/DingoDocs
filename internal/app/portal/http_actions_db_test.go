@@ -314,6 +314,13 @@ where ev.original_filename = 'proof.txt' and ev.engagement_id = $1`, eng); s != 
 		if meta != `{"initiatedBy": "user"}` {
 			t.Fatal(meta)
 		}
+		// An impersonated session is hidden from the user's device list and cannot be revoked via revoke-session.
+		impSession := hf.signIn(t, "clientImp", ids["clientUser"])
+		hf.fx.Exec(t, `update sessions set impersonated_by = $2 where id = $1`, impSession, ids["tester"])
+		rec = hf.do("client", "POST", "/api/app/portal/security/revoke-session", `{"sessionId":"`+impSession+`"}`, true)
+		if _, msg := errorOf(t, rec); rec.Code != 422 || msg != "Session was not found" {
+			t.Fatalf("impersonated session was revoked: %d %s", rec.Code, rec.Body.String())
+		}
 	})
 }
 
@@ -405,6 +412,32 @@ func TestPortalJiraPush(t *testing.T) {
 		}
 		if s := hf.scalar(t, `select metadata->>'jiraKey' from audit_events where organisation_id = $1 and action = 'integration.jira.issue_created'`, ids["orgA"]); s != "SEC-101" {
 			t.Fatal("audit jiraKey", s)
+		}
+	})
+
+	t.Run("scrubs client redactionTerms before sending to Jira", func(t *testing.T) {
+		hf.fx.Exec(t, `update clients set report_preferences = '{"redactionTerms":"portal finding, object-level, exploit detail"}'::jsonb where id = $1`, ids["clientA"])
+		t.Cleanup(func() {
+			hf.fx.Exec(t, `update clients set report_preferences = '{}'::jsonb where id = $1`, ids["clientA"])
+		})
+		connect(cfg(`,"projectKey":"SEC","issueType":"Bug"`))
+		rec := hf.do("client", "POST", path, finding, true)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		req := jira.requests[len(jira.requests)-1]
+		fields := req["fields"].(map[string]any)
+		if fields["summary"] != "F-001: Published [REDACTED]" {
+			t.Fatalf("redacted summary = %v", fields["summary"])
+		}
+		text := fields["description"].(map[string]any)["content"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		for _, leaked := range []string{"portal finding", "exploit detail", "object-level"} {
+			if strings.Contains(strings.ToLower(text), leaked) {
+				t.Fatalf("redaction term %q leaked into Jira description: %q", leaked, text)
+			}
+		}
+		if !strings.Contains(text, "Internal [REDACTED] must not be selected.") || !strings.Contains(text, "Apply [REDACTED] authorisation.") {
+			t.Fatalf("unexpected redacted description: %q", text)
 		}
 	})
 

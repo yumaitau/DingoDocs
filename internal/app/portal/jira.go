@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -46,6 +47,7 @@ type jiraFinding struct {
 	ID, Title, Identifier, Severity, Status        string
 	ExecutiveSummary, TechnicalDetail, Remediation *string
 	SourceProvenance                               json.RawMessage
+	ClientPreferences                              json.RawMessage
 }
 
 // zodEmail is zod v4's z.string().email() pattern.
@@ -129,8 +131,11 @@ func parseJiraConfig(plain string) (jiraConfig, error) {
 	if cfg.APIToken, _, err = str("apiToken", false); err != nil {
 		return cfg, err
 	}
-	if _, err := checkJiraText(cfg.APIToken, 8, 0); err != nil {
+	if _, err := checkJiraText(cfg.APIToken, 8, 4096); err != nil {
 		return cfg, err
+	}
+	if strings.ContainsAny(cfg.Email, "\r\n\x00:") || strings.ContainsAny(cfg.APIToken, "\r\n\x00") {
+		return cfg, apperr.Domain("Jira credentials must not contain control characters")
 	}
 	for _, f := range []struct {
 		name string
@@ -187,12 +192,12 @@ where organisation_id = $1 and provider = 'jira' limit 1`, a.OrganisationID).Sca
 	}
 	var engStatus string
 	var engArchivedAt *time.Time
-	err = s.q(ctx).QueryRow(ctx, `select f.id, f.title, f.identifier, f.severity::text, f.status::text, f.executive_summary, f.technical_detail, f.remediation, f.source_provenance, e.status::text, e.archived_at
+	err = s.q(ctx).QueryRow(ctx, `select f.id, f.title, f.identifier, f.severity::text, f.status::text, f.executive_summary, f.technical_detail, f.remediation, f.source_provenance, e.status::text, e.archived_at, coalesce(c.report_preferences, 'null'::jsonb)
 from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1`, findingID, a.OrganisationID).
-		Scan(&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remediation, &f.SourceProvenance, &engStatus, &engArchivedAt)
+		Scan(&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remediation, &f.SourceProvenance, &engStatus, &engArchivedAt, &f.ClientPreferences)
 	if db.IsNoRows(err) {
 		return cfg, f, apperr.Domain("Finding was not found")
 	}
@@ -223,20 +228,57 @@ func sliceUTF16(s string, n int) string {
 	return s
 }
 
+func redactJiraText(value string, prefs map[string]any) string {
+	if value == "" || len(prefs) == 0 {
+		return value
+	}
+	var phrases []string
+	switch raw := prefs["redactionTerms"].(type) {
+	case string:
+		for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
+			if p := strings.TrimSpace(part); p != "" {
+				phrases = append(phrases, p)
+			}
+		}
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok {
+				if p := strings.TrimSpace(s); p != "" {
+					phrases = append(phrases, p)
+				}
+			}
+		}
+	}
+	if len(phrases) == 0 {
+		return value
+	}
+	sort.SliceStable(phrases, func(i, j int) bool { return len(phrases[i]) > len(phrases[j]) })
+	patterns := make([]string, len(phrases))
+	for i, p := range phrases {
+		patterns[i] = regexp.QuoteMeta(p)
+	}
+	re := regexp.MustCompile("(?i)" + strings.Join(patterns, "|"))
+	return re.ReplaceAllLiteralString(value, "[REDACTED]")
+}
+
 // createJiraIssue performs the outbound call (outside any tenant scope).
 func createJiraIssue(ctx context.Context, cfg jiraConfig, f jiraFinding) (string, string, error) {
+	var prefs map[string]any
+	_ = json.Unmarshal(f.ClientPreferences, &prefs)
+	title := redactJiraText(f.Title, prefs)
+	summary := redactJiraText(trimmedOr(f.ExecutiveSummary, f.Title), prefs)
 	tech := ""
 	if f.TechnicalDetail != nil {
-		tech = strings.TrimSpace(*f.TechnicalDetail)
+		tech = redactJiraText(strings.TrimSpace(*f.TechnicalDetail), prefs)
 	}
 	rem := ""
 	if f.Remediation != nil && *f.Remediation != "" {
-		rem = "Remediation:\n" + *f.Remediation
+		rem = "Remediation:\n" + redactJiraText(*f.Remediation, prefs)
 	}
 	var parts []string
 	for _, p := range []string{
 		"DingoDocs finding " + f.Identifier, "Severity: " + f.Severity, "Status: " + f.Status, "",
-		trimmedOr(f.ExecutiveSummary, f.Title), "", tech, "", rem,
+		summary, "", tech, "", rem,
 	} {
 		if p != "" {
 			parts = append(parts, p)
@@ -249,7 +291,7 @@ func createJiraIssue(ctx context.Context, cfg jiraConfig, f jiraFinding) (string
 	}
 	body, _ := json.Marshal(map[string]any{"fields": map[string]any{
 		"project": map[string]any{"key": cfg.ProjectKey},
-		"summary": sliceUTF16(f.Identifier+": "+f.Title, 255),
+		"summary": sliceUTF16(f.Identifier+": "+title, 255),
 		"description": map[string]any{"type": "doc", "version": 1, "content": []any{
 			map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": sliceUTF16(description, 30_000)}}},
 		}},

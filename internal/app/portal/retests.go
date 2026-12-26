@@ -410,7 +410,9 @@ func (s *Service) ReviseReportAfterRetest(ctx context.Context, a authz.Actor, at
 	var publishedID string
 	err := s.q(ctx).QueryRow(ctx, `select r.id from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where r.organisation_id = $1 and r.engagement_id = $2 and r.status = 'published' and e.deleted_at is null
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where r.organisation_id = $1 and r.engagement_id = $2 and r.status = 'published'
+  and e.deleted_at is null and c.deleted_at is null and e.archived_at is null and e.status not in ('archived', 'cancelled')
 order by r.updated_at desc, r.id desc limit 1`, pa.OrganisationID, engagementID).Scan(&publishedID)
 	if err != nil && !db.IsNoRows(err) {
 		return InternalRetest{}, err
@@ -620,8 +622,13 @@ order by ev.created_at desc, ev.id desc`, evArgs.Values()...)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = q.Query(ctx, `select em.user_id, u.name from engagement_members em join users u on u.id = em.user_id
-where em.organisation_id = $1 and em.engagement_id = $2 and em.deleted_at is null order by u.name asc, em.user_id asc`, organisationID, engagementID)
+	rows, err = q.Query(ctx, `select em.user_id, u.name from engagement_members em
+join organisation_members m on m.organisation_id = em.organisation_id and m.user_id = em.user_id
+join users u on u.id = em.user_id
+where em.organisation_id = $1 and em.engagement_id = $2 and em.deleted_at is null
+  and m.deleted_at is null and m.role not in ('client_user', 'client_administrator')
+  and u.disabled_at is null and u.banned = false
+order by u.name asc, em.user_id asc`, organisationID, engagementID)
 	if err != nil {
 		return nil, err
 	}
