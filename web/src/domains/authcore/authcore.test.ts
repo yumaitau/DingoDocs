@@ -9,6 +9,7 @@ import {
   isSafeAuthRedirect,
   signOut,
 } from "./auth-client";
+import { formatDateTime } from "./account-security-page";
 import { initialSignInError } from "./sign-in-page";
 import {
   formatTotpSecret,
@@ -232,5 +233,65 @@ describe("auth client", () => {
       "/\\evil.example",
     ])
       expect(isSafeAuthRedirect(unsafe)).toBe(false);
+  });
+
+  it("handles missing or null WebAuthn credentials without throwing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(
+        async () =>
+          new Response(
+            JSON.stringify({
+              challenge: "AQID",
+              rp: { name: "DingoDocs", id: "localhost" },
+              user: { id: "AQID", name: "a@b.co", displayName: "A" },
+              pubKeyCredParams: [{ alg: -7, type: "public-key" }],
+            }),
+            { headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+    const original = Object.getOwnPropertyDescriptor(navigator, "credentials");
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: {
+        get: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue(null),
+      },
+    });
+    try {
+      const signInRes = await authClient.signIn.passkey();
+      expect(signInRes.data).toBeNull();
+      expect(signInRes.error?.code).toBe("AUTH_CANCELLED");
+
+      const addRes = await authClient.passkey.addPasskey({ name: "Key" });
+      expect(addRes.data).toBeNull();
+      expect(addRes.error?.code).toBe("ERROR_CEREMONY_ABORTED");
+
+      Object.defineProperty(navigator, "credentials", {
+        configurable: true,
+        value: undefined,
+      });
+      const unsupportedSignIn = await authClient.signIn.passkey();
+      expect(unsupportedSignIn.data).toBeNull();
+      expect(unsupportedSignIn.error?.code).toBe("AUTH_CANCELLED");
+
+      const unsupportedAdd = await authClient.passkey.addPasskey({
+        name: "Key",
+      });
+      expect(unsupportedAdd.data).toBeNull();
+      expect(unsupportedAdd.error?.code).toBe("ERROR_CEREMONY_ABORTED");
+    } finally {
+      if (original) Object.defineProperty(navigator, "credentials", original);
+      else Reflect.deleteProperty(navigator, "credentials");
+    }
+  });
+
+  it("formats account security timestamps safely on invalid dates or time zones", () => {
+    expect(formatDateTime(null, "Australia/Sydney")).toBe("Not set");
+    expect(formatDateTime("not-a-date", "Australia/Sydney")).toBe("Not set");
+    expect(formatDateTime("2026-07-01T00:00:00Z", "Invalid/Zone")).toBe(
+      "2026-07-01T00:00:00.000Z",
+    );
   });
 });

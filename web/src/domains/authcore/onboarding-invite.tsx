@@ -113,7 +113,7 @@ export function InvitationPage() {
   if (invitation.error instanceof ApiError && invitation.error.status === 401)
     return (
       <Navigate
-        to={`/sign-in?next=${encodeURIComponent(`/invite/${token}`)}`}
+        to={`/sign-in?next=${encodeURIComponent(`/invite/${encodeURIComponent(token)}`)}`}
         replace
       />
     );

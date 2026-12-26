@@ -2,10 +2,12 @@
 // (src/app/(portal)/portal/security/page.tsx); the MFA state then comes
 // from the current session like the Next component's authClient.useSession().
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, type AppSession } from "@/lib/session";
 import { SecurityControls } from "./index";
+import { ForgotPasswordPage } from "./password-pages";
 
 function session(twoFactorEnabled: boolean): AppSession {
   return {
@@ -58,5 +60,36 @@ describe("SecurityControls", () => {
   it("an explicit prop wins over the session", () => {
     renderWith(session(false), <SecurityControls twoFactorEnabled />);
     expect(screen.getByText("MFA enabled")).toBeTruthy();
+  });
+
+  it("surfaces API errors on ForgotPasswordPage instead of claiming success", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            message: "Too many requests. Please try again later.",
+          }),
+          { status: 429, statusText: "Too Many Requests" },
+        ),
+      ),
+    );
+    try {
+      render(
+        <MemoryRouter>
+          <ForgotPasswordPage />
+        </MemoryRouter>,
+      );
+      fireEvent.change(screen.getByLabelText("Email"), {
+        target: { value: "tester@example.test" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Send reset link" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Too many requests. Please try again later.",
+      );
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

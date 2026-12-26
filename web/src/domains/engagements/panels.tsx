@@ -51,7 +51,7 @@ export function EngagementReportsSection({
   timeZone,
 }: WorkspaceSectionProps) {
   const data = usePageData<{ rows: ReportRow[] }>(
-    `${P}/engagements/${engagementId}/reports`,
+    `${P}/engagements/${encodeURIComponent(engagementId)}/reports`,
   );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
@@ -73,7 +73,7 @@ export function EngagementReportsSection({
               <div>
                 <h3 className="font-medium">
                   <Link
-                    to={`/reports/${report.id}`}
+                    to={`/reports/${encodeURIComponent(report.id)}`}
                     className="hover:underline"
                   >
                     {report.title}
@@ -119,7 +119,7 @@ export function EngagementReportsSection({
 
 export function EngagementQaSection({ engagementId }: WorkspaceSectionProps) {
   const data = usePageData<{ rows: QaRow[] }>(
-    `${P}/engagements/${engagementId}/qa`,
+    `${P}/engagements/${encodeURIComponent(engagementId)}/qa`,
   );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
@@ -140,7 +140,7 @@ export function EngagementQaSection({ engagementId }: WorkspaceSectionProps) {
             <div>
               <h3 className="font-medium">
                 <Link
-                  to={`/engagements/${engagementId}?view=findings`}
+                  to={`/engagements/${encodeURIComponent(engagementId)}?view=findings`}
                   className="hover:underline"
                 >
                   {finding.identifier}
@@ -168,7 +168,7 @@ export function EngagementAuditSection({
   timeZone,
 }: WorkspaceSectionProps) {
   const data = usePageData<{ rows: AuditRow[] }>(
-    `${P}/engagements/${engagementId}/audit`,
+    `${P}/engagements/${encodeURIComponent(engagementId)}/audit`,
   );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;

@@ -36,15 +36,21 @@ export function formatDateTime(
   timeZone: string,
 ) {
   if (!value) return "Not set";
-  return new Intl.DateTimeFormat("en-AU", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone,
-    timeZoneName: "short",
-  }).format(new Date(value));
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not set";
+  try {
+    return new Intl.DateTimeFormat("en-AU", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone,
+      timeZoneName: "short",
+    }).format(date);
+  } catch {
+    return date.toISOString();
+  }
 }
 
 /** Title/description markup of src/components/page-header.tsx. */
@@ -200,7 +206,8 @@ export function SecurityControls({
 
   async function enableMfa(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const formData = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const formData = new FormData(form);
     setPending(true);
     report("");
     try {
@@ -215,6 +222,7 @@ export function SecurityControls({
         report("MFA enrolment failed: no authenticator secret returned", true);
         return;
       }
+      form.reset();
       setRecoveryCodes(result.data.backupCodes);
       setEnrolment({
         totpURI: result.data.totpURI,
@@ -265,7 +273,8 @@ export function SecurityControls({
 
   async function rotateRecoveryCodes(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const formData = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const formData = new FormData(form);
     setPending(true);
     report("");
     try {
@@ -273,6 +282,7 @@ export function SecurityControls({
         password: String(formData.get("password")),
       });
       if (result.data?.backupCodes) {
+        form.reset();
         setRecoveryCodes(result.data.backupCodes);
         report("New recovery codes generated. Previous codes no longer work.");
       } else {

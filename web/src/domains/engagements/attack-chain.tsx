@@ -12,10 +12,11 @@ type TechniqueGroup = { techniqueId: string; entries: TimelineLike[] };
 export function groupByTechnique(entries: TimelineLike[]): TechniqueGroup[] {
   const order: string[] = [];
   const map = new Map<string, TimelineLike[]>();
-  const sorted = [...entries].sort(
-    (a, b) =>
-      new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime(),
-  );
+  const sorted = [...entries].sort((a, b) => {
+    const ta = new Date(a.occurredAt).getTime();
+    const tb = new Date(b.occurredAt).getTime();
+    return (Number.isNaN(ta) ? 0 : ta) - (Number.isNaN(tb) ? 0 : tb);
+  });
   for (const entry of sorted) {
     for (const raw of entry.attackMappings ?? []) {
       const techniqueId = String(raw).trim();

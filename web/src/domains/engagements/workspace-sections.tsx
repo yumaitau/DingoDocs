@@ -127,7 +127,7 @@ function ManagedSection({
   timeZone,
 }: WorkspaceSectionProps & { title: string }) {
   const data = usePageData<Workspace>(
-    `${P}/engagements/${engagementId}/workspace`,
+    `${P}/engagements/${encodeURIComponent(engagementId)}/workspace`,
   );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
@@ -162,7 +162,7 @@ function ManagedSection({
 }
 
 function action(engagementId: string, name: string) {
-  return `${P}/engagements/${engagementId}/${name}`;
+  return `${P}/engagements/${encodeURIComponent(engagementId)}/${name}`;
 }
 
 function stepTone(status: string) {
@@ -187,7 +187,7 @@ type MethodologyData = {
 
 function MethodologySection({ engagementId }: SectionProps) {
   const data = usePageData<MethodologyData>(
-    `${P}/engagements/${engagementId}/methodology`,
+    `${P}/engagements/${encodeURIComponent(engagementId)}/methodology`,
   );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
@@ -285,7 +285,7 @@ function MethodologySection({ engagementId }: SectionProps) {
                       key={`${step.id}-${step.status}-${step.notes ?? ""}`}
                       path={action(
                         engagementId,
-                        `runbook-steps/${step.id}/update`,
+                        `runbook-steps/${encodeURIComponent(step.id)}/update`,
                       )}
                       className="grid gap-3 border-t p-4 lg:grid-cols-2"
                     >
@@ -1082,10 +1082,10 @@ function TasksSection({ workspace, engagementId }: SectionProps) {
 }
 
 function TimeSection({ workspace, engagementId, timeZone }: SectionProps) {
-  const total = workspace.timeEntries.reduce(
-    (sum, entry) => sum + Number(entry.hours),
-    0,
-  );
+  const total = workspace.timeEntries.reduce((sum, entry) => {
+    const hours = Number(entry.hours);
+    return sum + (Number.isFinite(hours) ? hours : 0);
+  }, 0);
   return (
     <Stack>
       <SectionHeader

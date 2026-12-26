@@ -14,6 +14,7 @@ import { Link, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
+import { safeInternalPath } from "@/lib/internal-path";
 import { TaskBoard, TaskStatusSelect } from "./task-board";
 import type { RunbookTemplate, Task } from "./types";
 import {
@@ -88,7 +89,7 @@ export function TasksPage() {
               </Link>
             </Button>
             <Button asChild>
-              <Link to={newTaskHref}>
+              <Link to={safeInternalPath(newTaskHref, "/engagements")}>
                 <Plus className="size-4" />
                 New task
               </Link>
@@ -321,7 +322,7 @@ export function SchedulePage() {
                     {dayRows.slice(0, 3).map((row) => (
                       <li key={row.id}>
                         <Link
-                          to={`/engagements/${row.id}`}
+                          to={`/engagements/${encodeURIComponent(row.id)}`}
                           className="block truncate rounded border bg-[var(--harbour-50)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--harbour-700)] hover:underline"
                         >
                           {row.name}
@@ -356,7 +357,7 @@ export function SchedulePage() {
               >
                 <div>
                   <Link
-                    to={`/engagements/${row.id}`}
+                    to={`/engagements/${encodeURIComponent(row.id)}`}
                     className="text-sm font-medium hover:underline"
                   >
                     {row.name}
@@ -568,7 +569,7 @@ export function ProgramsPage() {
               >
                 <div>
                   <Link
-                    to={`/engagements/${engagement.id}`}
+                    to={`/engagements/${encodeURIComponent(engagement.id)}`}
                     className="text-sm font-medium hover:underline"
                   >
                     {engagement.name}

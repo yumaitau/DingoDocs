@@ -121,4 +121,24 @@ describe("engagement workspace", () => {
       "2026-07-01T00:00:00.000Z",
     );
   });
+
+  it("sorts timeline entries deterministically when an occurredAt timestamp is invalid", () => {
+    const groups = groupByTechnique([
+      {
+        id: "valid",
+        phase: "Exec",
+        description: "",
+        occurredAt: "2026-01-02T00:00:00Z",
+        attackMappings: ["T1059"],
+      },
+      {
+        id: "invalid",
+        phase: "Init",
+        description: "",
+        occurredAt: "not-a-date",
+        attackMappings: ["T1190"],
+      },
+    ]);
+    expect(groups.map((g) => g.techniqueId)).toEqual(["T1190", "T1059"]);
+  });
 });

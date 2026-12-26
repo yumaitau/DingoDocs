@@ -21,10 +21,17 @@ export function ForgotPasswordPage() {
     setError("");
     setMessage("");
     try {
-      await authClient.requestPasswordReset({
+      const result = await authClient.requestPasswordReset({
         email: String(formData.get("email")),
         redirectTo: "/reset-password",
       });
+      if (result.error) {
+        setError(
+          result.error.message ??
+            "Could not send the reset link. Check your connection and try again.",
+        );
+        return;
+      }
       setMessage(
         "If that account exists, a short-lived reset link has been sent.",
       );

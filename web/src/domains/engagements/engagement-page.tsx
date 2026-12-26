@@ -75,7 +75,9 @@ export function EngagementPage() {
   const { id = "" } = useParams();
   const [params] = useSearchParams();
   const view = params.get("view");
-  const data = usePageData<EngagementPageData>(`${P}/engagements/${id}`);
+  const data = usePageData<EngagementPageData>(
+    `${P}/engagements/${encodeURIComponent(id)}`,
+  );
   usePageTitle(null);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
@@ -117,7 +119,7 @@ export function EngagementPage() {
           {tabs.map((tab) => (
             <Link
               key={tab}
-              to={`/engagements/${id}?view=${slug(tab)}`}
+              to={`/engagements/${encodeURIComponent(id)}?view=${slug(tab)}`}
               aria-current={active === tab ? "page" : undefined}
               className={cn(
                 "border-b-2 px-3 py-3 text-xs font-medium",
@@ -236,7 +238,9 @@ function Overview({
           <div className="mt-3 h-2 rounded-full bg-muted">
             <div
               className="h-full rounded-full bg-[var(--harbour-500)]"
-              style={{ width: `${engagement.progress}%` }}
+              style={{
+                width: `${Math.max(0, Math.min(100, Number(engagement.progress) || 0))}%`,
+              }}
             />
           </div>
           <p className="mt-4 text-xs leading-5 text-slate-500">
@@ -290,7 +294,7 @@ function EngagementStatusPanel({
         </div>
       </div>
       <ActionForm
-        path={`${P}/engagements/${engagementId}/transition-engagement`}
+        path={`${P}/engagements/${encodeURIComponent(engagementId)}/transition-engagement`}
         className="mt-4 grid gap-3 sm:grid-cols-[minmax(180px,0.5fr)_1fr_auto]"
       >
         <label className="text-xs font-medium text-slate-600">

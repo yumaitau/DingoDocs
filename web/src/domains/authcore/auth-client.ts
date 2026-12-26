@@ -92,7 +92,7 @@ function handleTwoFactorRedirect(data: unknown) {
   if (!(data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect)
     return false;
   const next = new URLSearchParams(window.location.search).get("next");
-  window.location.assign(twoFactorChallengePath(next));
+  authNavigation.navigate(twoFactorChallengePath(next));
   return true;
 }
 
@@ -138,22 +138,25 @@ export const authClient = {
         "/passkey/generate-authenticate-options",
       );
       if (!options.data) return options;
-      let credential: PublicKeyCredential;
+      const cancelError: AuthResult<unknown> = {
+        data: null,
+        error: {
+          code: "AUTH_CANCELLED",
+          message: "Auth cancelled",
+          status: 400,
+          statusText: "BAD_REQUEST",
+        },
+      };
+      if (!navigator.credentials?.get) return cancelError;
+      let credential: PublicKeyCredential | null;
       try {
         credential = (await navigator.credentials.get({
           publicKey: requestOptionsFromJSON(options.data),
-        })) as PublicKeyCredential;
+        })) as PublicKeyCredential | null;
       } catch {
-        return {
-          data: null,
-          error: {
-            code: "AUTH_CANCELLED",
-            message: "Auth cancelled",
-            status: 400,
-            statusText: "BAD_REQUEST",
-          },
-        };
+        return cancelError;
       }
+      if (!credential) return cancelError;
       return authFetch("/passkey/verify-authentication", {
         body: { response: assertionToJSON(credential) },
       });
@@ -243,11 +246,21 @@ export const authClient = {
         { query: { name: opts.name } },
       );
       if (!options.data) return options;
-      let credential: PublicKeyCredential;
+      const abortedError: AuthResult<unknown> = {
+        data: null,
+        error: {
+          code: "ERROR_CEREMONY_ABORTED",
+          message: "Registration cancelled",
+          status: 400,
+          statusText: "BAD_REQUEST",
+        },
+      };
+      if (!navigator.credentials?.create) return abortedError;
+      let credential: PublicKeyCredential | null;
       try {
         credential = (await navigator.credentials.create({
           publicKey: creationOptionsFromJSON(options.data),
-        })) as PublicKeyCredential;
+        })) as PublicKeyCredential | null;
       } catch (error) {
         const name = (error as { name?: string } | null)?.name;
         return {
@@ -266,6 +279,7 @@ export const authClient = {
           },
         };
       }
+      if (!credential) return abortedError;
       return authFetch("/passkey/verify-registration", {
         body: { response: attestationToJSON(credential), name: opts.name },
       });

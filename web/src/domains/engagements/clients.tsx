@@ -75,7 +75,7 @@ export function ClientsPage() {
             <div className="divide-y">
               {rows.map((client) => (
                 <Link
-                  to={`/clients/${client.id}`}
+                  to={`/clients/${encodeURIComponent(client.id)}`}
                   key={client.id}
                   className="grid gap-3 p-4 hover:bg-[var(--harbour-50)] sm:grid-cols-[minmax(0,1fr)_180px_170px] sm:items-center"
                 >
@@ -186,7 +186,9 @@ type ClientPageData = {
 
 export function ClientPage() {
   const { id = "" } = useParams();
-  const data = usePageData<ClientPageData>(`${P}/clients/${id}`);
+  const data = usePageData<ClientPageData>(
+    `${P}/clients/${encodeURIComponent(id)}`,
+  );
   usePageTitle(null);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;

@@ -95,11 +95,12 @@ function SignUpForm({
   const [pending, setPending] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = event.currentTarget;
     setPending(true);
     setError("");
     setVerificationSent(false);
     try {
-      const data = new FormData(event.currentTarget);
+      const data = new FormData(form);
       const result = await authClient.signUp.email(
         {
           name: String(data.get("name")),
@@ -116,6 +117,7 @@ function SignUpForm({
         return;
       }
       if (!result.data?.token) {
+        form.reset();
         setVerificationSent(true);
         return;
       }

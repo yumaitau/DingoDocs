@@ -125,7 +125,7 @@ export function EngagementsPage() {
                 >
                   <td className="px-4 py-3">
                     <Link
-                      to={`/engagements/${engagement.id}`}
+                      to={`/engagements/${encodeURIComponent(engagement.id)}`}
                       className="font-medium hover:underline"
                     >
                       {engagement.name}
