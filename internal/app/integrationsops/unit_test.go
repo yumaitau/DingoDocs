@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/config"
 	"dingodocs/internal/jobs"
@@ -312,12 +313,13 @@ func TestWhatwgOriginIPv6AndAppHandlerNoStore(t *testing.T) {
 	}
 
 	svc := serviceWithEnv(map[string]string{})
+	svc.D.Auth = &authz.Resolver{Sessions: &session.Store{Names: session.Names(false)}}
 	h := appHandlers{s: svc}
 	req := httptest.NewRequest(http.MethodPost, "/api/app/integrationsops/revoke-api-key", strings.NewReader("{bad json"))
 	rec := httptest.NewRecorder()
 	h.revokeAPIKey(rec, req)
-	if rec.Code != http.StatusBadRequest || rec.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("revokeAPIKey invalid json: status=%d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	if rec.Code != http.StatusUnauthorized || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("revokeAPIKey unauthenticated: status=%d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 }
 
@@ -330,5 +332,29 @@ func TestOperatorOllamaOriginRejectsNonHTTPSchemesAndTimeoutSet(t *testing.T) {
 		if svc.isOperatorOllamaOrigin(bad) {
 			t.Fatalf("accepted unsafe operator origin %q", bad)
 		}
+	}
+}
+
+func TestAppActionsAuthenticateBeforeReadingBody(t *testing.T) {
+	svc := NewService(&app.Deps{
+		Auth: &authz.Resolver{Sessions: &session.Store{Names: session.Names(false)}},
+	})
+	h := appHandlers{s: svc}
+	for name, fn := range map[string]http.HandlerFunc{
+		"create-api-key":   h.stateAction(authz.IntegrationConfigure, "Could not create API key", h.createAPIKey),
+		"request-ai-draft": h.stateAction("", "Could not generate AI draft", h.requestAIDraft),
+		"revoke-api-key":   h.revokeAPIKey,
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/app/integrationsops/"+name, strings.NewReader("{malformed"))
+			rec := httptest.NewRecorder()
+			fn(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401 before body decode, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
+			}
+		})
 	}
 }

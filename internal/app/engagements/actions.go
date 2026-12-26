@@ -711,6 +711,10 @@ func (h *handlers) transitionEngagement(w http.ResponseWriter, r *http.Request) 
 		h.fail(w, r, err)
 		return
 	}
+	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	in, err := decodeForm(r)
 	if err != nil {
 		h.fail(w, r, err)
@@ -955,6 +959,21 @@ func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if engagementID != nil && *engagementID != "" {
+			var engStatus string
+			var archivedAt *time.Time
+			err := q.QueryRow(ctx, `select status::text, archived_at from engagements
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
+			if db.IsNoRows(err) {
+				return errPlain("Task not found")
+			}
+			if err != nil {
+				return err
+			}
+			if !IsEngagementWritable(engStatus, archivedAt) {
+				return apperr.EngagementReadOnly()
+			}
+		}
 		if assigneeID == nil || *assigneeID != actor.UserID {
 			if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, deref(engagementID)); err != nil {
 				return err
@@ -993,7 +1012,7 @@ func (h *handlers) setEngagementRecurrence(w http.ResponseWriter, r *http.Reques
 	}
 	err = h.tenant(r, actor, func(ctx context.Context) error {
 		_, err := h.d.DB.Q(ctx).Exec(ctx, `update engagements set recurrence = $1, updated_at = $2
-where id = $3 and organisation_id = $4 and deleted_at is null`, emptyToNil(recurrence), time.Now(), *engagementID, actor.OrganisationID)
+where id = $3 and organisation_id = $4 and deleted_at is null and archived_at is null and status not in ('archived', 'cancelled')`, emptyToNil(recurrence), time.Now(), *engagementID, actor.OrganisationID)
 		return err
 	})
 	if err != nil {
@@ -1178,7 +1197,7 @@ func (h *handlers) assignEngagementProgram(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		_, err := q.Exec(ctx, `update engagements set program_id = $1, updated_at = $2
-where id = $3 and organisation_id = $4 and deleted_at is null`, emptyToNil(programID), time.Now(), *engagementID, actor.OrganisationID)
+where id = $3 and organisation_id = $4 and deleted_at is null and archived_at is null and status not in ('archived', 'cancelled')`, emptyToNil(programID), time.Now(), *engagementID, actor.OrganisationID)
 		return err
 	})
 	if err != nil {

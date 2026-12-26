@@ -70,16 +70,35 @@ func readForm(r *http.Request) (form, error) {
 	return form(body), nil
 }
 
-// stateAction wraps a useActionState action: every failure becomes {error}.
-func (h appHandlers) stateAction(fallback string, run func(w http.ResponseWriter, r *http.Request, f form) (SecretActionState, error)) http.HandlerFunc {
+// stateAction wraps a useActionState action: authenticates before reading the
+// request body so unauthenticated callers cannot trigger 1 MiB JSON decoding,
+// and maps domain/validation failures to {error}.
+func (h appHandlers) stateAction(perm authz.Permission, fallback string, run func(w http.ResponseWriter, r *http.Request, a authz.Actor, f form) (SecretActionState, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		httpx.NoStore(w)
+		var (
+			a   authz.Actor
+			err error
+		)
+		if perm != "" {
+			a, _, err = h.s.D.Auth.RequirePermission(w, r, perm, "")
+		} else {
+			a, err = h.s.D.Auth.InternalContext(w, r)
+		}
+		if err != nil {
+			if e, ok := apperr.As(err); ok && (e.Status == http.StatusUnauthorized || e.Code == "mfa_required") {
+				httpx.WriteError(w, r, err)
+				return
+			}
+			writeState(w, SecretActionState{Error: userFacingError(err, fallback)})
+			return
+		}
 		f, err := readForm(r)
 		if err != nil {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		state, err := run(w, r, f)
+		state, err := run(w, r, a, f)
 		if e, ok := apperr.As(err); ok && (e.Status == http.StatusUnauthorized || e.Code == "mfa_required") {
 			// Signed out / revoked / MFA-blocked: the SPA guard redirects.
 			httpx.WriteError(w, r, err)
@@ -109,11 +128,7 @@ func parseScopes(f form) ([]string, error) {
 	return out, nil
 }
 
-func (h appHandlers) createAPIKey(w http.ResponseWriter, r *http.Request, f form) (SecretActionState, error) {
-	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
-	if err != nil {
-		return SecretActionState{}, err
-	}
+func (h appHandlers) createAPIKey(_ http.ResponseWriter, r *http.Request, a authz.Actor, f form) (SecretActionState, error) {
 	v, present := f.getNull("kind")
 	kind, err := checkEnum([]any{}, v, present, []string{"personal", "service"})
 	if err != nil {
@@ -158,14 +173,14 @@ func (h appHandlers) createAPIKey(w http.ResponseWriter, r *http.Request, f form
 // error envelope.
 func (h appHandlers) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 	httpx.NoStore(w)
-	f, err := readForm(r)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
 	if err != nil {
 		httpx.WriteActionError(w, r, err, "Could not revoke API key")
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
 		return
 	}
 	v, present := f.getNull("apiKeyId")
@@ -180,11 +195,7 @@ func (h appHandlers) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (h appHandlers) createWebhook(w http.ResponseWriter, r *http.Request, f form) (SecretActionState, error) {
-	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
-	if err != nil {
-		return SecretActionState{}, err
-	}
+func (h appHandlers) createWebhook(_ http.ResponseWriter, r *http.Request, a authz.Actor, f form) (SecretActionState, error) {
 	v, present := f.getNull("name")
 	name, err := checkString([]any{}, v, present, strRule{trim: true, min: 2, max: 100})
 	if err != nil {
@@ -212,11 +223,7 @@ func (h appHandlers) createWebhook(w http.ResponseWriter, r *http.Request, f for
 	return SecretActionState{Secret: created.Secret, Message: "Copy the signing secret now."}, nil
 }
 
-func (h appHandlers) rotateWebhook(w http.ResponseWriter, r *http.Request, f form) (SecretActionState, error) {
-	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
-	if err != nil {
-		return SecretActionState{}, err
-	}
+func (h appHandlers) rotateWebhook(_ http.ResponseWriter, r *http.Request, a authz.Actor, f form) (SecretActionState, error) {
 	v, present := f.getNull("webhookId")
 	id, err := checkString([]any{}, v, present, strRule{format: "uuid"})
 	if err != nil {
@@ -234,11 +241,7 @@ func (h appHandlers) rotateWebhook(w http.ResponseWriter, r *http.Request, f for
 	return SecretActionState{Secret: out.Secret, Message: "Copy the new secret. The previous secret remains valid for 24 hours."}, nil
 }
 
-func (h appHandlers) createChannel(w http.ResponseWriter, r *http.Request, f form) (SecretActionState, error) {
-	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
-	if err != nil {
-		return SecretActionState{}, err
-	}
+func (h appHandlers) createChannel(_ http.ResponseWriter, r *http.Request, a authz.Actor, f form) (SecretActionState, error) {
 	v, present := f.getNull("provider")
 	provider, err := checkEnum([]any{}, v, present, NotificationProviders)
 	if err != nil {
@@ -267,11 +270,7 @@ func (h appHandlers) createChannel(w http.ResponseWriter, r *http.Request, f for
 	return SecretActionState{Message: "Notification channel created."}, nil
 }
 
-func (h appHandlers) configureAI(w http.ResponseWriter, r *http.Request, f form) (SecretActionState, error) {
-	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
-	if err != nil {
-		return SecretActionState{}, err
-	}
+func (h appHandlers) configureAI(_ http.ResponseWriter, r *http.Request, a authz.Actor, f form) (SecretActionState, error) {
 	v, present := f.getNull("provider")
 	provider, err := checkEnum([]any{}, v, present, AIProviders)
 	if err != nil {
@@ -299,11 +298,7 @@ func (h appHandlers) configureAI(w http.ResponseWriter, r *http.Request, f form)
 	return SecretActionState{Message: "AI provider configuration saved."}, nil
 }
 
-func (h appHandlers) requestAIDraft(w http.ResponseWriter, r *http.Request, f form) (SecretActionState, error) {
-	a, err := h.s.D.Auth.InternalContext(w, r)
-	if err != nil {
-		return SecretActionState{}, err
-	}
+func (h appHandlers) requestAIDraft(_ http.ResponseWriter, r *http.Request, a authz.Actor, f form) (SecretActionState, error) {
 	v, present := f.getNull("purpose")
 	purpose, err := checkString([]any{}, v, present, strRule{trim: true, min: 2, max: 100})
 	if err != nil {
@@ -400,7 +395,7 @@ func (s *Service) LoadIntegrationsPage(ctx context.Context, a authz.Actor) (Inte
 	err := s.D.Auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
 		rows, err := q.Query(ctx, `select k.id::text, k.name, k.kind, k.key_prefix, k.scopes, k.expires_at, sa.name
-from api_keys k left join service_accounts sa on sa.id = k.service_account_id
+from api_keys k left join service_accounts sa on sa.id = k.service_account_id and sa.organisation_id = k.organisation_id
 where k.organisation_id = $1 and k.revoked_at is null order by k.created_at desc`, a.OrganisationID)
 		if err != nil {
 			return err

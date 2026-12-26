@@ -18,6 +18,7 @@ import (
 	"dingodocs/internal/app/integrationsops/marketplace"
 	"dingodocs/internal/app/integrationsops/objstore"
 	"dingodocs/internal/app/integrationsops/telemetry"
+	"dingodocs/internal/authz"
 	"dingodocs/internal/jobs"
 	"dingodocs/internal/logx"
 	"dingodocs/internal/outbound"
@@ -127,13 +128,13 @@ func Register(r app.Router, d *app.Deps) error {
 
 	a := appHandlers{s: s}
 	r.App.Get("/api/app/integrationsops/integrations", a.page)
-	r.App.Post("/api/app/integrationsops/create-api-key", a.stateAction("Could not create API key", a.createAPIKey))
+	r.App.Post("/api/app/integrationsops/create-api-key", a.stateAction(authz.IntegrationConfigure, "Could not create API key", a.createAPIKey))
 	r.App.Post("/api/app/integrationsops/revoke-api-key", a.revokeAPIKey)
-	r.App.Post("/api/app/integrationsops/create-webhook", a.stateAction("Could not create webhook", a.createWebhook))
-	r.App.Post("/api/app/integrationsops/rotate-webhook", a.stateAction("Could not rotate webhook secret", a.rotateWebhook))
-	r.App.Post("/api/app/integrationsops/create-notification-channel", a.stateAction("Could not create channel", a.createChannel))
-	r.App.Post("/api/app/integrationsops/configure-ai", a.stateAction("Could not configure AI", a.configureAI))
-	r.App.Post("/api/app/integrationsops/request-ai-draft", a.stateAction("Could not generate AI draft", a.requestAIDraft))
+	r.App.Post("/api/app/integrationsops/create-webhook", a.stateAction(authz.IntegrationConfigure, "Could not create webhook", a.createWebhook))
+	r.App.Post("/api/app/integrationsops/rotate-webhook", a.stateAction(authz.IntegrationConfigure, "Could not rotate webhook secret", a.rotateWebhook))
+	r.App.Post("/api/app/integrationsops/create-notification-channel", a.stateAction(authz.IntegrationConfigure, "Could not create channel", a.createChannel))
+	r.App.Post("/api/app/integrationsops/configure-ai", a.stateAction(authz.IntegrationConfigure, "Could not configure AI", a.configureAI))
+	r.App.Post("/api/app/integrationsops/request-ai-draft", a.stateAction("", "Could not generate AI draft", a.requestAIDraft))
 	return nil
 }
 

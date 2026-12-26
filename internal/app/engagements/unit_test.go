@@ -1,16 +1,23 @@
 package engagements
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
+	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/authz"
 )
 
 // Port of src/server/services/engagement-health.test.ts.
@@ -396,5 +403,25 @@ func TestActionResponsesSetNoStore(t *testing.T) {
 	(&handlers{}).fail(rec, httptest.NewRequest("POST", "/api/app/engagements/create-client", nil), apperr.Domain("bad"))
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("fail() cache-control = %q", rec.Header().Get("Cache-Control"))
+	}
+}
+
+func TestTransitionEngagementAuthenticatesBeforeDecodingBody(t *testing.T) {
+	h := &handlers{
+		d: &app.Deps{
+			Auth: &authz.Resolver{Sessions: &session.Store{Names: session.Names(false)}},
+		},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/app/engagements/engagements/00000000-0000-4000-8000-000000000001/transition-engagement", strings.NewReader("{malformed"))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "00000000-0000-4000-8000-000000000001")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	rec := httptest.NewRecorder()
+	h.transitionEngagement(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 before body decode, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
 	}
 }
