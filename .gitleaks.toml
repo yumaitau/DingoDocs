@@ -18,7 +18,7 @@ paths = [
   '''internal/app/authcore/testdata/fixtures\.json''',
   '''internal/app/authfederation/testdata/fixtures\.(json|mjs)''',
   '''internal/app/authcore/(integration|peerip_integration|unit)_test\.go''',
-  '''internal/app/integrationsops/ticketing_test\.go''',
+  '''internal/app/integrationsops/(ticketing|unit)_test\.go''',
 ]
 
 [[allowlists]]
