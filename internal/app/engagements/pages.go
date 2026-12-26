@@ -210,9 +210,11 @@ type engagementsPage struct {
 // listEngagements mirrors server/repositories/tenant.ts listEngagements.
 func (h *handlers) listEngagements(ctx context.Context, actor authz.Actor) ([]Engagement, error) {
 	var args db.Args
-	where := db.And("e.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null",
+	where := db.And("e.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null", "c.deleted_at is null",
 		authz.EngagementVisibility(actor, "e.id", &args))
-	rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+engagementColumns+` from engagements e where `+where+` order by e.start_date asc, e.id asc`, args.Values()...)
+	rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+engagementColumns+` from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where+` order by e.start_date asc, e.id asc`, args.Values()...)
 	return collect(rows, err, scanEngagement)
 }
 
@@ -344,9 +346,11 @@ func (h *handlers) pageEngagement(w http.ResponseWriter, r *http.Request) {
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
 		var args db.Args
-		where := db.And("e.id = "+args.Add(id), "e.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null",
+		where := db.And("e.id = "+args.Add(id), "e.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null", "c.deleted_at is null",
 			authz.EngagementVisibility(actor, "e.id", &args))
-		e, err := scanEngagement(q.QueryRow(ctx, `select `+engagementColumns+` from engagements e where `+where+` limit 1`, args.Values()...))
+		e, err := scanEngagement(q.QueryRow(ctx, `select `+engagementColumns+` from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where+` limit 1`, args.Values()...))
 		if db.IsNoRows(err) {
 			return nil
 		}
@@ -363,7 +367,7 @@ func (h *handlers) pageEngagement(w http.ResponseWriter, r *http.Request) {
 		p := engagementPage{Engagement: e, OrganisationID: actor.OrganisationID, UserID: actor.UserID, TimeZone: actor.TimeZone,
 			NextStatuses: nonNil(TransitionGraph[e.Status])}
 		var name string
-		err = q.QueryRow(ctx, `select name from clients where organisation_id = $1 and id = $2 limit 1`, actor.OrganisationID, e.ClientID).Scan(&name)
+		err = q.QueryRow(ctx, `select name from clients where organisation_id = $1 and id = $2 and deleted_at is null limit 1`, actor.OrganisationID, e.ClientID).Scan(&name)
 		if err == nil {
 			p.ClientName = &name
 		} else if !db.IsNoRows(err) {
@@ -442,8 +446,9 @@ func (s *Service) HasEngagementAccess(ctx context.Context, a Actor, engagementID
 		return false, err
 	}
 	var id string
-	err := s.d.DB.Q(ctx).QueryRow(ctx, `select id from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, engagementID, a.OrganisationID).Scan(&id)
+	err := s.d.DB.Q(ctx).QueryRow(ctx, `select e.id from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, engagementID, a.OrganisationID).Scan(&id)
 	if db.IsNoRows(err) {
 		return false, nil
 	}
@@ -460,7 +465,8 @@ func (s *Service) GetEngagementWorkspace(ctx context.Context, a Actor, engagemen
 	}
 	q := s.d.DB.Q(ctx)
 	e, err := scanEngagement(q.QueryRow(ctx, `select `+engagementColumns+` from engagements e
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null limit 1`, engagementID, a.OrganisationID))
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, engagementID, a.OrganisationID))
 	if db.IsNoRows(err) {
 		return nil, nil
 	}
@@ -640,7 +646,8 @@ type reportRow struct {
 func (s *Service) ListEngagementReports(ctx context.Context, organisationID, engagementID string) ([]reportRow, error) {
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select r.id, r.title, r.status::text, r.created_at, r.updated_at from reports r
 inner join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
-where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null order by r.updated_at desc, r.id desc`, organisationID, engagementID)
+inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null and c.deleted_at is null order by r.updated_at desc, r.id desc`, organisationID, engagementID)
 	return collect(rows, err, func(row pgx.Row) (reportRow, error) {
 		var x reportRow
 		return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CreatedAt, &x.UpdatedAt)
@@ -755,7 +762,7 @@ func (h *handlers) pageSchedule(w http.ResponseWriter, r *http.Request) {
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		var args db.Args
 		org := args.Add(actor.OrganisationID)
-		where := db.And("e.organisation_id = "+org, "e.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
+		where := db.And("e.organisation_id = "+org, "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
 		res, err := h.d.DB.Q(ctx).Query(ctx, `select e.id, e.name, e.status::text, e.start_date, e.end_date, e.recurrence, c.name
 from engagements e join clients c on c.id = e.client_id and c.organisation_id = `+org+`
 where `+where+` order by e.start_date asc, e.id asc`, args.Values()...)
@@ -829,7 +836,7 @@ where `+pWhere+` order by p.name asc, p.id asc`, pargs.Values()...)
 		}
 		var args db.Args
 		o := args.Add(org)
-		where := db.And("e.organisation_id = "+o, "e.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
+		where := db.And("e.organisation_id = "+o, "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
 		rows, err = q.Query(ctx, `select e.id, e.name, e.program_id, c.name from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = `+o+` where `+where+` order by e.name asc, e.id asc`, args.Values()...)
 		if page.Engagements, err = collect(rows, err, func(row pgx.Row) (programEngagementRow, error) {
@@ -841,8 +848,9 @@ join clients c on c.id = e.client_id and c.organisation_id = `+o+` where `+where
 		// Finding roll-up is NOT visibility-filtered (TS parity).
 		counts := map[string]int{}
 		res, err := q.Query(ctx, `select e.program_id, count(f.id)::int from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 left join findings f on f.engagement_id = e.id and f.organisation_id = $1 and f.deleted_at is null
-where e.organisation_id = $1 and e.deleted_at is null group by e.program_id`, org)
+where e.organisation_id = $1 and e.deleted_at is null and c.deleted_at is null group by e.program_id`, org)
 		if err != nil {
 			return err
 		}
@@ -997,10 +1005,11 @@ func (h *handlers) pageTasks(w http.ResponseWriter, r *http.Request) {
 		}
 		var args db.Args
 		where := db.And("t.organisation_id = "+args.Add(actor.OrganisationID), "t.status::text = any("+args.Add(statuses)+")",
-			"(t.engagement_id is null or e.deleted_at is null)",
+			"(t.engagement_id is null or (e.id is not null and e.deleted_at is null and c.id is not null and c.deleted_at is null))",
 			authz.EngagementVisibility(actor, "t.engagement_id", &args))
 		rows, err := q.Query(ctx, `select `+prefixColumns("t", taskColumns)+` from tasks t
 left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
+left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where+` order by t.due_at asc, t.id asc limit 100`, args.Values()...)
 		if page.Rows, err = collect(rows, err, scanTask); err != nil {
 			return err
@@ -1009,10 +1018,12 @@ where `+where+` order by t.due_at asc, t.id asc limit 100`, args.Values()...)
 			return err
 		}
 		var eargs db.Args
-		ewhere := db.And("e.organisation_id = "+eargs.Add(actor.OrganisationID), "e.deleted_at is null",
+		ewhere := db.And("e.organisation_id = "+eargs.Add(actor.OrganisationID), "e.deleted_at is null", "c.deleted_at is null",
 			authz.EngagementVisibility(actor, "e.id", &eargs))
 		var first string
-		err = q.QueryRow(ctx, `select e.id from engagements e where `+ewhere+` order by e.start_date asc, e.id asc limit 1`, eargs.Values()...).Scan(&first)
+		err = q.QueryRow(ctx, `select e.id from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+ewhere+` order by e.start_date asc, e.id asc limit 1`, eargs.Values()...).Scan(&first)
 		switch {
 		case err == nil:
 			page.NewTaskHref = "/engagements/" + first + "?view=tasks"

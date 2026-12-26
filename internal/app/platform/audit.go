@@ -289,9 +289,9 @@ func (h *handler) engagementAudit(w http.ResponseWriter, r *http.Request) {
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		var exists bool
 		var a db.Args
-		where := db.And("e.id = "+a.Add(engagementID), "e.organisation_id = "+a.Add(actor.OrganisationID), "e.deleted_at is null",
+		where := db.And("e.id = "+a.Add(engagementID), "e.organisation_id = "+a.Add(actor.OrganisationID), "e.deleted_at is null", "c.deleted_at is null",
 			authz.EngagementVisibility(actor, "e.id", &a))
-		if err := h.d.DB.Q(ctx).QueryRow(ctx, "select exists(select 1 from engagements e where "+where+")", a.Values()...).Scan(&exists); err != nil {
+		if err := h.d.DB.Q(ctx).QueryRow(ctx, "select exists(select 1 from engagements e join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id where "+where+")", a.Values()...).Scan(&exists); err != nil {
 			return err
 		}
 		if !exists {

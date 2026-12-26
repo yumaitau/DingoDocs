@@ -970,8 +970,9 @@ func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 		if engagementID != nil && *engagementID != "" {
 			var engStatus string
 			var archivedAt *time.Time
-			err := q.QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
+			err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
 			if db.IsNoRows(err) {
 				return errPlain("Task not found")
 			}
@@ -1032,8 +1033,9 @@ func (h *handlers) setEngagementRecurrence(w http.ResponseWriter, r *http.Reques
 		q := h.d.DB.Q(ctx)
 		var engStatus string
 		var archivedAt *time.Time
-		if err := q.QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt); db.IsNoRows(err) {
+		if err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for update of e for share of c`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt); db.IsNoRows(err) {
 			return errPlain("Engagement not found")
 		} else if err != nil {
 			return err
@@ -1091,8 +1093,10 @@ func (h *handlers) createNextOccurrence(w http.ResponseWriter, r *http.Request) 
 		q := h.d.DB.Q(ctx)
 		var args db.Args
 		where := db.And("e.id = "+args.Add(*engagementID), "e.organisation_id = "+args.Add(actor.OrganisationID),
-			"e.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
-		src, err := scanEngagement(q.QueryRow(ctx, `select `+engagementColumns+` from engagements e where `+where+` limit 1`, args.Values()...))
+			"e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
+		src, err := scanEngagement(q.QueryRow(ctx, `select `+engagementColumns+` from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where+` limit 1`, args.Values()...))
 		if db.IsNoRows(err) {
 			return errPlain("Engagement not found")
 		}
@@ -1224,8 +1228,9 @@ func (h *handlers) assignEngagementProgram(w http.ResponseWriter, r *http.Reques
 		q := h.d.DB.Q(ctx)
 		var engClientID, engStatus string
 		var archivedAt *time.Time
-		if err := q.QueryRow(ctx, `select client_id, status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, *engagementID, actor.OrganisationID).Scan(&engClientID, &engStatus, &archivedAt); db.IsNoRows(err) {
+		if err := q.QueryRow(ctx, `select e.client_id, e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for update of e for share of c`, *engagementID, actor.OrganisationID).Scan(&engClientID, &engStatus, &archivedAt); db.IsNoRows(err) {
 			return errPlain("Engagement not found")
 		} else if err != nil {
 			return err

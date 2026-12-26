@@ -816,6 +816,10 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 		if len(tplSearch) != 1 || tplSearch[0].ID != activeTplID {
 			t.Fatalf("expected only active template in GlobalSearch, got %+v", tplSearch)
 		}
+		resp, body := c.do("GET", "/api/app/platform/engagements/"+softEngID+"/audit", nil)
+		if resp.StatusCode != 404 {
+			t.Fatalf("engagementAudit for soft-deleted client => %d %s, want 404", resp.StatusCode, string(body))
+		}
 	})
 }
 

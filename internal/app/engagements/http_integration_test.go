@@ -457,4 +457,115 @@ func TestActionEndpointsWorkflows(t *testing.T) {
 	_ = keysOf
 }
 
+func TestEngagementsAndAuthzEnforceActiveClient(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner := e.user("Owner")
+	consultant := e.user("Consultant")
+	e.member(org, owner, "organisation_owner")
+	e.member(org, consultant, "consultant")
+	ownerCookies := e.sessionCookie(owner, org)
+
+	activeClient := e.client(org, "Active Client")
+	deletedClient := e.client(org, "Retired Client")
+	activeEng := e.engagement(org, activeClient, "testing", "")
+	orphanEng := e.engagement(org, deletedClient, "testing", "")
+	e.engagementMember(org, orphanEng, consultant, "consultant")
+
+	// Seed child resources and a program on the soon-to-be-deleted client.
+	programID := httpx.NewUUID()
+	e.exec(`insert into programs (id, organisation_id, client_id, name, year) values ($1, $2, $3, 'Retired Program', 2026)`, programID, org, deletedClient)
+	e.exec(`update engagements set program_id = $1, start_date = current_date, end_date = current_date + 7, recurrence = 'monthly' where id = $2`, programID, orphanEng)
+	e.exec(`insert into assets (organisation_id, engagement_id, name, type, identifier) values ($1, $2, 'Retired Asset', 'host', '10.0.0.1')`, org, orphanEng)
+	e.exec(`insert into notes (organisation_id, engagement_id, author_id, title, content, visibility) values ($1, $2, $3, 'Retired Note', '{"body":"body"}'::jsonb, 'team')`, org, orphanEng, owner)
+	e.exec(`insert into scope_versions (organisation_id, engagement_id, version, status, change_summary, created_by) values ($1, $2, 1, 'draft', 'init', $3)`, org, orphanEng, owner)
+	e.exec(`insert into timeline_events (organisation_id, engagement_id, consultant_id, occurred_at, phase, description) values ($1, $2, $3, now(), 'recon', 'done')`, org, orphanEng, owner)
+	activeTaskID := httpx.NewUUID()
+	orphanTaskID := httpx.NewUUID()
+	e.exec(`insert into tasks (id, organisation_id, engagement_id, title, status, priority) values
+($1, $3, $4, 'Active Task', 'todo', 'normal'),
+($2, $3, $5, 'Orphan Task', 'todo', 'normal')`, activeTaskID, orphanTaskID, org, activeEng, orphanEng)
+
+	// Soft-delete the retired client while leaving its engagement and children intact.
+	e.exec(`update clients set deleted_at = now() where id = $1`, deletedClient)
+
+	// authz.Checker.RolesForOperation must not grant engagement roles for soft-deleted clients.
+	if err := e.db.WithTenant(e.ctx, org, func(ctx context.Context) error {
+		roles, err := e.deps.Checker.RolesForOperation(ctx, consultant, org, orphanEng)
+		if err != nil {
+			return err
+		}
+		if len(roles) != 0 {
+			t.Fatalf("expected no engagement roles for soft-deleted client, got %v", roles)
+		}
+		if allowed, err := e.svc.HasEngagementAccess(ctx, actorFor(org, owner), orphanEng); err != nil || allowed {
+			t.Fatalf("HasEngagementAccess = (%v, %v), want (false, nil)", allowed, err)
+		}
+		if ws, err := e.svc.GetEngagementWorkspace(ctx, actorFor(org, owner), orphanEng); err != nil || ws != nil {
+			t.Fatalf("GetEngagementWorkspace = (%v, %v), want (nil, nil)", ws, err)
+		}
+		if err := (Port{S: e.svc}).AssertWritable(ctx, org, orphanEng); err == nil {
+			t.Fatal("Port.AssertWritable succeeded for soft-deleted client")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// /api/v1 endpoints hide the engagement, its sub-resources, and its tasks.
+	v1List := e.do("GET", "/api/v1/engagements", nil, ownerCookies, "")
+	if v1List.Status != 200 || len(v1List.Body["data"].([]any)) != 1 {
+		t.Fatalf("v1 engagements => %d %s", v1List.Status, string(v1List.Raw))
+	}
+	if r := e.do("GET", "/api/v1/engagements/"+orphanEng, nil, ownerCookies, ""); r.Status != 404 {
+		t.Fatalf("v1 get orphan => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	for _, sub := range []string{"/assets", "/notes", "/timeline"} {
+		r := e.do("GET", "/api/v1/engagements/"+orphanEng+sub, nil, ownerCookies, "")
+		if r.Status != 200 || len(r.Body["data"].([]any)) != 0 {
+			t.Fatalf("v1 %s => %d %s, want empty", sub, r.Status, string(r.Raw))
+		}
+	}
+	if r := e.do("GET", "/api/v1/engagements/"+orphanEng+"/scope", nil, ownerCookies, ""); r.Status != 200 || r.Body["data"].(map[string]any)["version"] != nil {
+		t.Fatalf("v1 scope => %d %s, want nil version", r.Status, string(r.Raw))
+	}
+	v1Tasks := e.do("GET", "/api/v1/tasks", nil, ownerCookies, "")
+	if v1Tasks.Status != 200 || len(v1Tasks.Body["data"].([]any)) != 1 {
+		t.Fatalf("v1 tasks => %d %s, want 1 active task", v1Tasks.Status, string(v1Tasks.Raw))
+	}
+
+	// /api/app/engagements pages and actions hide and block mutations on soft-deleted clients.
+	appEngs := e.do("GET", "/api/app/engagements/engagements", nil, ownerCookies, "")
+	if appEngs.Status != 200 || len(appEngs.Body["rows"].([]any)) != 1 {
+		t.Fatalf("app engagements => %d %s", appEngs.Status, string(appEngs.Raw))
+	}
+	if r := e.do("GET", "/api/app/engagements/engagements/"+orphanEng, nil, ownerCookies, ""); r.Status != 404 {
+		t.Fatalf("app engagement page => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	if r := e.do("GET", "/api/app/engagements/engagements/"+orphanEng+"/workspace", nil, ownerCookies, ""); r.Status != 404 {
+		t.Fatalf("app workspace => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	if r := e.do("GET", "/api/app/engagements/schedule", nil, ownerCookies, ""); r.Status != 200 || len(r.Body["rows"].([]any)) != 1 {
+		t.Fatalf("schedule => %d %s, want 1 active row", r.Status, string(r.Raw))
+	}
+	if r := e.do("GET", "/api/app/engagements/programs", nil, ownerCookies, ""); r.Status != 200 || len(r.Body["engagements"].([]any)) != 1 {
+		t.Fatalf("programs => %d %s, want 1 active engagement", r.Status, string(r.Raw))
+	}
+	if r := e.do("GET", "/api/app/engagements/tasks", nil, ownerCookies, ""); r.Status != 200 || len(r.Body["rows"].([]any)) != 1 {
+		t.Fatalf("app tasks => %d %s, want 1 active task", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", "/api/app/engagements/set-engagement-recurrence", map[string]any{"engagementId": orphanEng, "recurrence": "weekly"}, ownerCookies, ""); r.Status != 422 {
+		t.Fatalf("set-engagement-recurrence => %d %s, want 422", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", "/api/app/engagements/update-task-status", map[string]any{"taskId": orphanTaskID, "status": "done"}, ownerCookies, ""); r.Status != 422 {
+		t.Fatalf("update-task-status => %d %s, want 422", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", "/api/app/engagements/create-next-occurrence", map[string]any{"engagementId": orphanEng}, ownerCookies, ""); r.Status != 422 {
+		t.Fatalf("create-next-occurrence => %d %s, want 422", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", "/api/app/engagements/engagements/"+orphanEng+"/transition-engagement", map[string]any{"toStatus": "reporting"}, ownerCookies, ""); r.Status != 422 && r.Status != 404 {
+		t.Fatalf("transition-engagement => %d %s, want 422 or 404", r.Status, string(r.Raw))
+	}
+}
+
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }

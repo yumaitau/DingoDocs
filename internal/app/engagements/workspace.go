@@ -136,8 +136,16 @@ func (s *Service) requireEngagementWithLock(ctx context.Context, a Actor, engage
 	if _, err := s.d.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID); err != nil {
 		return Engagement{}, err
 	}
+	joinLock := lockClause
+	switch lockClause {
+	case " for share":
+		joinLock = " for share of e, c"
+	case " for update":
+		joinLock = " for update of e for share of c"
+	}
 	e, err := scanEngagement(s.d.DB.Q(ctx).QueryRow(ctx, `select `+engagementColumns+` from engagements e
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null limit 1`+lockClause, engagementID, a.OrganisationID))
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`+joinLock, engagementID, a.OrganisationID))
 	if db.IsNoRows(err) {
 		return Engagement{}, errScope("")
 	}
@@ -981,8 +989,9 @@ func (p Port) RefreshHealth(ctx context.Context, organisationID, engagementID st
 func (p Port) AssertWritable(ctx context.Context, organisationID, engagementID string) error {
 	var status string
 	var archivedAt *time.Time
-	err := p.S.d.DB.Q(ctx).QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, engagementID, organisationID).Scan(&status, &archivedAt)
+	err := p.S.d.DB.Q(ctx).QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, engagementID, organisationID).Scan(&status, &archivedAt)
 	if db.IsNoRows(err) {
 		return errScope("")
 	}

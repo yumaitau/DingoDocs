@@ -146,8 +146,9 @@ func (s *Service) refreshHealth(ctx context.Context, organisationID, engagementI
 		progress       int
 		updatedAt      time.Time
 	)
-	err := q.QueryRow(ctx, `select status::text, end_date, health, progress, updated_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, engagementID, organisationID).
+	err := q.QueryRow(ctx, `select e.status::text, e.end_date, e.health, e.progress, e.updated_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, engagementID, organisationID).
 		Scan(&status, &endDate, &health, &progress, &updatedAt)
 	if db.IsNoRows(err) {
 		return nil, nil

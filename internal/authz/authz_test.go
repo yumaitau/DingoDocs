@@ -115,7 +115,7 @@ func TestVisibilityFragments(t *testing.T) {
 		t.Fatal("no user => false")
 	}
 	frag := EngagementVisibility(Actor{OrganisationID: "o", UserID: "u", Role: "consultant"}, "e.id", &a)
-	if !strings.Contains(frag, "em.engagement_id = e.id") || !strings.Contains(frag, "ve.deleted_at is null") || len(a.Values()) != 2 {
+	if !strings.Contains(frag, "em.engagement_id = e.id") || !strings.Contains(frag, "ve.deleted_at is null") || !strings.Contains(frag, "vc.deleted_at is null") || len(a.Values()) != 2 {
 		t.Fatal(frag)
 	}
 	if ClientVisibility(Actor{}, "c.id", &a) != "" {

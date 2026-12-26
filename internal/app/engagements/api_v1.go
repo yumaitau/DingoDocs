@@ -178,7 +178,7 @@ func (h *handlers) listEngagementsV1(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var args db.Args
-	conds := []string{"e.organisation_id = " + args.Add(actor.OrganisationID), "e.deleted_at is null"}
+	conds := []string{"e.organisation_id = " + args.Add(actor.OrganisationID), "e.deleted_at is null", "c.deleted_at is null"}
 	if status != nil {
 		conds = append(conds, "e.status = "+args.Add(*status)+"::engagement_status")
 	}
@@ -193,12 +193,16 @@ func (h *handlers) listEngagementsV1(w http.ResponseWriter, r *http.Request) {
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		qr := h.d.DB.Q(ctx)
 		offset := int64(page-1) * int64(pageSize)
-		rows, err := qr.Query(ctx, `select `+engagementColumns+` from engagements e where `+where+
+		rows, err := qr.Query(ctx, `select `+engagementColumns+` from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where+
 			` order by `+column+` `+orderSQL(order)+`, e.id `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
 		if data, err = collect(rows, err, scanEngagement); err != nil {
 			return err
 		}
-		return qr.QueryRow(ctx, `select count(*)::int from engagements e where `+where, args.Values()...).Scan(&total)
+		return qr.QueryRow(ctx, `select count(*)::int from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where, args.Values()...).Scan(&total)
 	})
 	if err != nil {
 		h.v1Error(w, r, err)
@@ -297,9 +301,11 @@ func (h *handlers) getEngagementV1(w http.ResponseWriter, r *http.Request) {
 	var found *Engagement
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		var args db.Args
-		where := db.And("e.id = "+args.Add(id), "e.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null",
+		where := db.And("e.id = "+args.Add(id), "e.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null", "c.deleted_at is null",
 			authz.EngagementVisibility(actor, "e.id", &args))
-		e, err := scanEngagement(h.d.DB.Q(ctx).QueryRow(ctx, `select `+engagementColumns+` from engagements e where `+where+` limit 1`, args.Values()...))
+		e, err := scanEngagement(h.d.DB.Q(ctx).QueryRow(ctx, `select `+engagementColumns+` from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where+` limit 1`, args.Values()...))
 		if db.IsNoRows(err) {
 			return nil
 		}
@@ -338,7 +344,8 @@ func (h *handlers) listAssetsV1(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("a", assetColumns)+` from assets a
 join engagements e on e.id = a.engagement_id and e.organisation_id = a.organisation_id
-where a.organisation_id = $1 and a.engagement_id = $2 and a.deleted_at is null and e.deleted_at is null
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where a.organisation_id = $1 and a.engagement_id = $2 and a.deleted_at is null and e.deleted_at is null and c.deleted_at is null
 order by a.name asc, a.id asc limit 500`, actor.OrganisationID, id)
 		data, err = collect(rows, err, scanAsset)
 		return err
@@ -425,9 +432,10 @@ func (h *handlers) listNotesV1(w http.ResponseWriter, r *http.Request) {
 		}
 		var args db.Args
 		where := db.And("n.organisation_id = "+args.Add(actor.OrganisationID), "n.engagement_id = "+args.Add(id),
-			authz.VisibleToAuthor("n.visibility", "n.author_id", viewer, &args), "n.deleted_at is null", "e.deleted_at is null")
+			authz.VisibleToAuthor("n.visibility", "n.author_id", viewer, &args), "n.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null")
 		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("n", noteColumns)+` from notes n
 join engagements e on e.id = n.engagement_id and e.organisation_id = n.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where+` order by n.created_at desc, n.id desc limit 100`, args.Values()...)
 		data, err = collect(rows, err, scanNote)
 		return err
@@ -576,7 +584,8 @@ func (h *handlers) getScopeV1(w http.ResponseWriter, r *http.Request) {
 		q := h.d.DB.Q(ctx)
 		version, err := scanScopeVersion(q.QueryRow(ctx, `select `+prefixColumns("sv", scopeVersionColumns)+` from scope_versions sv
 join engagements e on e.id = sv.engagement_id and e.organisation_id = sv.organisation_id
-where sv.organisation_id = $1 and sv.engagement_id = $2 and e.deleted_at is null order by sv.version desc limit 1`, actor.OrganisationID, id))
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where sv.organisation_id = $1 and sv.engagement_id = $2 and e.deleted_at is null and c.deleted_at is null order by sv.version desc limit 1`, actor.OrganisationID, id))
 		if db.IsNoRows(err) {
 			return nil
 		}
@@ -676,7 +685,8 @@ func (h *handlers) listTimelineV1(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("te", timelineColumns)+` from timeline_events te
 join engagements e on e.id = te.engagement_id and e.organisation_id = te.organisation_id
-where te.organisation_id = $1 and te.engagement_id = $2 and e.deleted_at is null order by te.occurred_at desc, te.id desc limit 100`, actor.OrganisationID, id)
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where te.organisation_id = $1 and te.engagement_id = $2 and e.deleted_at is null and c.deleted_at is null order by te.occurred_at desc, te.id desc limit 100`, actor.OrganisationID, id)
 		data, err = collect(rows, err, scanTimeline)
 		return err
 	})
@@ -782,7 +792,7 @@ func (h *handlers) listTasksV1(w http.ResponseWriter, r *http.Request) {
 	if status != nil {
 		conds = append(conds, "t.status = "+args.Add(*status)+"::task_status")
 	}
-	conds = append(conds, "(t.engagement_id is null or e.deleted_at is null)", authz.EngagementVisibility(actor, "t.engagement_id", &args))
+	conds = append(conds, "(t.engagement_id is null or (e.id is not null and e.deleted_at is null and c.id is not null and c.deleted_at is null))", authz.EngagementVisibility(actor, "t.engagement_id", &args))
 	where := db.And(conds...)
 	column := map[string]string{"dueAt": "t.due_at", "priority": "t.priority", "createdAt": "t.created_at"}[sort]
 	var data []Task
@@ -792,12 +802,14 @@ func (h *handlers) listTasksV1(w http.ResponseWriter, r *http.Request) {
 		offset := int64(page-1) * int64(pageSize)
 		rows, err := qr.Query(ctx, `select `+prefixColumns("t", taskColumns)+` from tasks t
 left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
+left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where+` order by `+column+` `+orderSQL(order)+`, t.id `+orderSQL(order)+` limit `+strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(offset, 10), args.Values()...)
 		if data, err = collect(rows, err, scanTask); err != nil {
 			return err
 		}
 		return qr.QueryRow(ctx, `select count(*)::int from tasks t
 left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
+left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where, args.Values()...).Scan(&total)
 	})
 	if err != nil {

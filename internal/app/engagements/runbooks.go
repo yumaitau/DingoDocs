@@ -140,8 +140,9 @@ func (s *Service) ApplyRunbookTemplate(ctx context.Context, a Actor, engagementI
 		q := s.d.DB.Q(ctx)
 		var status string
 		var archivedAt *time.Time
-		err := q.QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, engagementID, a.OrganisationID).Scan(&status, &archivedAt)
+		err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, engagementID, a.OrganisationID).Scan(&status, &archivedAt)
 		if db.IsNoRows(err) {
 			return errRunbookScope("Engagement is unavailable")
 		}
@@ -227,8 +228,9 @@ func (s *Service) UpdateEngagementRunbookStep(ctx context.Context, a Actor, in S
 		q := s.d.DB.Q(ctx)
 		var engStatus string
 		var engArchivedAt *time.Time
-		if err := q.QueryRow(ctx, `select status::text, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, in.EngagementID, a.OrganisationID).Scan(&engStatus, &engArchivedAt); db.IsNoRows(err) {
+		if err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, in.EngagementID, a.OrganisationID).Scan(&engStatus, &engArchivedAt); db.IsNoRows(err) {
 			return errRunbookScope("Runbook step is unavailable")
 		} else if err != nil {
 			return err

@@ -57,8 +57,9 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.d
 	if engagementID != "" && orgRole != "" && !IsClientRole(orgRole) {
 		err := q.QueryRow(ctx, `select em.role from engagement_members em
 join engagements e on e.id = em.engagement_id and e.organisation_id = em.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where em.organisation_id = $1 and em.engagement_id = $2 and em.user_id = $3
-  and em.deleted_at is null and e.deleted_at is null
+  and em.deleted_at is null and e.deleted_at is null and c.deleted_at is null
 limit 1`,
 			organisationID, engagementID, userID).Scan(&engagementRole)
 		if err != nil && !db.IsNoRows(err) {
@@ -173,9 +174,9 @@ func EngagementVisibility(a Actor, engagementIDColumn string, args *db.Args) str
 	if a.UserID == "" {
 		return "false"
 	}
-	return "exists (select 1 from engagement_members em join engagements ve on ve.id = em.engagement_id and ve.organisation_id = em.organisation_id where em.engagement_id = " + engagementIDColumn +
+	return "exists (select 1 from engagement_members em join engagements ve on ve.id = em.engagement_id and ve.organisation_id = em.organisation_id join clients vc on vc.id = ve.client_id and vc.organisation_id = ve.organisation_id where em.engagement_id = " + engagementIDColumn +
 		" and em.organisation_id = " + args.Add(a.OrganisationID) +
-		" and em.user_id = " + args.Add(a.UserID) + " and em.deleted_at is null and ve.deleted_at is null)"
+		" and em.user_id = " + args.Add(a.UserID) + " and em.deleted_at is null and ve.deleted_at is null and vc.deleted_at is null)"
 }
 
 // CanListAllClients mirrors canListAllClients.
