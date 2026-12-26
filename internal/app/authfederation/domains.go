@@ -99,10 +99,15 @@ func EmailDomain(email string) string {
 // TxtResolver mirrors TxtResolver: TXT records as chunk lists.
 type TxtResolver func(ctx context.Context, hostname string) ([][]string, error)
 
-// DefaultTxtResolver uses the system resolver. Go's LookupTXT already joins
-// the character-strings of one record, so each record is a single chunk.
+const defaultDNSTimeout = 10 * time.Second
+
+// DefaultTxtResolver uses the system resolver with a bounded timeout. Go's
+// LookupTXT already joins the character-strings of one record, so each record
+// is a single chunk.
 func DefaultTxtResolver(ctx context.Context, hostname string) ([][]string, error) {
-	records, err := net.DefaultResolver.LookupTXT(ctx, hostname)
+	lookupCtx, cancel := context.WithTimeout(ctx, defaultDNSTimeout)
+	defer cancel()
+	records, err := net.DefaultResolver.LookupTXT(lookupCtx, hostname)
 	if err != nil {
 		return nil, err
 	}

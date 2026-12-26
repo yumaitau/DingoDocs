@@ -19,7 +19,7 @@ const oauthProxyMaxAge = 60 * time.Second
 
 func requestOrigin(r *http.Request) string {
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if forwardedProtoIsHTTPS(r) {
 		scheme = "https"
 	}
 	return scheme + "://" + r.Host

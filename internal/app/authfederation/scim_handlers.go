@@ -239,6 +239,7 @@ func (h *handler) scimDeleteUser(w http.ResponseWriter, r *http.Request) {
 		WriteScimError(w, 404, "User not found", "")
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusNoContent)
 }
 

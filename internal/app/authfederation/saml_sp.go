@@ -21,7 +21,7 @@ import (
 // cache (validateInResponseTo is always/ifPresent, so it is always saved).
 func AuthorizeURL(ctx context.Context, cache RequestCache, entryPoint string, urls SPURLs, requestID, relayState string, now time.Time) (string, error) {
 	target, err := url.Parse(entryPoint)
-	if err != nil || target.Scheme == "" || (target.Host == "" && target.Opaque == "") {
+	if err != nil || target.Host == "" || !(strings.EqualFold(target.Scheme, "http") || strings.EqualFold(target.Scheme, "https")) {
 		return "", errors.New("Invalid URL")
 	}
 	instant := db.JSTime(now)

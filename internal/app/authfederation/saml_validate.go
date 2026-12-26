@@ -410,7 +410,7 @@ func verifiedXML(doc *etree.Document, el *etree.Element, certs []*x509.Certifica
 		vc := dsig.NewDefaultValidationContext(store)
 		// node-saml does not check the IdP certificate's validity period.
 		vc.Clock = dsig.NewFakeClock(clockwork.NewFakeClockAt(cert.NotBefore.Add(time.Second)))
-		verified, err := vc.Validate(detached)
+		verified, err := vc.Validate(detached.Copy())
 		if err == nil && verified != nil {
 			_ = now
 			return verified, nil

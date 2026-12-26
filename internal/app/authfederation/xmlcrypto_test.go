@@ -62,4 +62,12 @@ func TestValidatesXMLCryptoSignedResponse(t *testing.T) {
 	if _, err := ValidatePostResponse(context.Background(), opts, f.Response); err == nil || err.Error() != "InResponseTo is missing from response" {
 		t.Fatalf("unsolicited: %v", err)
 	}
+	// Certificate rotation: an unrelated first cert fails without mutating the
+	// XML node before the matching second cert validates it.
+	other := newTestIdp(t)
+	opts.AllowIdpInitiated = true
+	opts.IdpCerts = append(IdpCertificates(other.Certificate), IdpCertificates(f.Certificate)...)
+	if rotated, err := ValidatePostResponse(context.Background(), opts, f.Response); err != nil || rotated.NameID != "fixture-subject" {
+		t.Fatalf("cert rotation failed: %+v %v", rotated, err)
+	}
 }

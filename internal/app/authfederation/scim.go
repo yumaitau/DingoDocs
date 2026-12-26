@@ -585,10 +585,21 @@ func ParseScimGroupRoles(raw string, actorRole authz.Role) (map[string]string, e
 		}
 		out[k] = str
 	}
-	// Report the first offending entry in document order, like Object.entries.
+	// Report the first offending entry in document order, like Object.entries,
+	// then fail closed across every remaining map entry.
+	checked := make(map[string]bool, len(out))
 	for _, k := range orderedKeys(raw) {
 		role, ok := out[k]
 		if !ok {
+			continue
+		}
+		checked[k] = true
+		if !IsIdpAssignableRole(role) || !authz.CanGrantRole(actorRole, authz.Role(role)) {
+			return nil, fmt.Errorf("SCIM group %q cannot be mapped to role %q", k, role)
+		}
+	}
+	for k, role := range out {
+		if checked[k] {
 			continue
 		}
 		if !IsIdpAssignableRole(role) || !authz.CanGrantRole(actorRole, authz.Role(role)) {

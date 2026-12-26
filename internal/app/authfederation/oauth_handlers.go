@@ -506,7 +506,7 @@ func (h *handler) callbackOAuth(w http.ResponseWriter, r *http.Request) {
 				sp.Set(k, v)
 			}
 		}
-		redirect(w, h.authBaseURL+"/callback/"+id+"?"+sp.Encode())
+		redirect(w, h.authBaseURL+"/callback/"+encodeURIComponent(id)+"?"+sp.Encode())
 		return
 	}
 	q := r.URL.Query()
@@ -813,7 +813,7 @@ func (h *handler) unlinkAccount(w http.ResponseWriter, r *http.Request) {
 		writeBAError(w, errAccountNotFound)
 		return
 	}
-	if _, err := h.db.System().Exec(r.Context(), `delete from accounts where id = $1`, accountID); err != nil {
+	if _, err := h.db.System().Exec(r.Context(), `delete from accounts where id = $1 and user_id = $2`, accountID, s.User.ID); err != nil {
 		h.internalError(w, r, err)
 		return
 	}
@@ -915,8 +915,16 @@ func (h *handler) linkWithIDToken(w http.ResponseWriter, r *http.Request, s *ses
 		h.internalError(w, r, err)
 		return
 	}
-	access, _ := encryptToken(h.secret, accessToken)
-	refresh, _ := encryptToken(h.secret, refreshToken)
+	access, err := encryptToken(h.secret, accessToken)
+	if err != nil {
+		h.internalError(w, r, err)
+		return
+	}
+	refresh, err := encryptToken(h.secret, refreshToken)
+	if err != nil {
+		h.internalError(w, r, err)
+		return
+	}
 	ok := struct {
 		URL      string `json:"url"`
 		Status   bool   `json:"status"`
@@ -1052,10 +1060,16 @@ func (h *handler) validAccessToken(ctx context.Context, a *fullAccount) (*access
 		if err != nil || fresh == nil {
 			return nil, failed
 		}
-		access, _ := encryptToken(h.secret, fresh.AccessToken)
+		access, err := encryptToken(h.secret, fresh.AccessToken)
+		if err != nil {
+			return nil, failed
+		}
 		refresh := a.RefreshToken
 		if fresh.RefreshToken != "" {
-			enc, _ := encryptToken(h.secret, fresh.RefreshToken)
+			enc, err := encryptToken(h.secret, fresh.RefreshToken)
+			if err != nil {
+				return nil, failed
+			}
 			refresh = &enc
 		}
 		refreshExp := a.RefreshTokenExpiresAt
@@ -1190,10 +1204,19 @@ func (h *handler) refreshToken(w http.ResponseWriter, r *http.Request) {
 		writeBAError(w, failed)
 		return
 	}
-	access, _ := encryptToken(h.secret, tokens.AccessToken)
+	access, err := encryptToken(h.secret, tokens.AccessToken)
+	if err != nil {
+		writeBAError(w, failed)
+		return
+	}
 	storedRefresh := *a.RefreshToken
 	if tokens.RefreshToken != "" {
-		storedRefresh, _ = encryptToken(h.secret, tokens.RefreshToken)
+		enc, err := encryptToken(h.secret, tokens.RefreshToken)
+		if err != nil {
+			writeBAError(w, failed)
+			return
+		}
+		storedRefresh = enc
 	}
 	refreshExp := a.RefreshTokenExpiresAt
 	if tokens.RefreshTokenExpiresAt != nil {

@@ -107,7 +107,7 @@ func VerifyRelayState(secret, organisationID, relayState string, now time.Time) 
 		return safeInternalPath("")
 	}
 	exp, ok := parseIntBase36Prefix(expires)
-	if !ok || exp*1000 < now.UnixMilli() {
+	if !ok || exp < 0 || exp > math.MaxInt64/1000 || exp*1000 < now.UnixMilli() {
 		return safeInternalPath("")
 	}
 	decoded, err := decodeBase64URLLenient(encoded)

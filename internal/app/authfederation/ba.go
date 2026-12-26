@@ -162,6 +162,14 @@ func (o *originPolicy) isTrusted(raw string, allowRelative bool) bool {
 	return o.trusted(raw, allowRelative)
 }
 
+func forwardedProtoIsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	xfp := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
+	return strings.EqualFold(xfp, "https")
+}
+
 // validateOrigin mirrors validateOrigin(ctx, forceValidate).
 func (o *originPolicy) validateOrigin(r *http.Request, force bool) *baError {
 	if o.skipAll {
@@ -176,8 +184,7 @@ func (o *originPolicy) validateOrigin(r *http.Request, force bool) *baError {
 	}
 	if origin == "null" && r.Header.Get("Sec-Fetch-Site") == "same-origin" {
 		scheme := "http"
-		xfp := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
-		if r.TLS != nil || strings.EqualFold(xfp, "https") {
+		if forwardedProtoIsHTTPS(r) {
 			scheme = "https"
 		}
 		origin = scheme + "://" + r.Host

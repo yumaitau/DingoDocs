@@ -41,6 +41,7 @@ var providerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 var ErrUnsafeProviderID = errors.New("OIDC_PROVIDER_ID must be a lowercase URL-safe identifier")
 
 var entraTenantPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var oidcScopeSplit = regexp.MustCompile(`[ ,]+`)
 
 // AuthProviderConfiguration mirrors authProviderConfiguration(env).
 func AuthProviderConfiguration(env func(string) string) (*ProviderConfiguration, error) {
@@ -89,7 +90,7 @@ func AuthProviderConfiguration(env func(string) string) (*ProviderConfiguration,
 			rawScopes = "openid profile email"
 		}
 		scopes := []string{}
-		for _, s := range regexp.MustCompile(`[ ,]+`).Split(rawScopes, -1) {
+		for _, s := range oidcScopeSplit.Split(rawScopes, -1) {
 			if s != "" {
 				scopes = append(scopes, s)
 			}

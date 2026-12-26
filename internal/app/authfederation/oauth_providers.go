@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -191,6 +192,30 @@ func (h *oauthHTTP) do(ctx context.Context, method, endpoint string, body url.Va
 	return res.StatusCode, nil
 }
 
+// maxOAuthTokenTTLSeconds bounds expires_in values so huge provider numbers
+// never overflow int64 time.Duration into negative timestamps.
+const maxOAuthTokenTTLSeconds = 10 * 365 * 24 * 60 * 60
+
+func tokenExpiresAt(now time.Time, raw any) *time.Time {
+	s := numberOf(raw)
+	if math.IsNaN(s) || math.IsInf(s, 0) || s <= 0 {
+		return nil
+	}
+	if s > maxOAuthTokenTTLSeconds {
+		s = maxOAuthTokenTTLSeconds
+	}
+	at := now.Add(time.Duration(s * float64(time.Second)))
+	return &at
+}
+
+func isHTTPURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")
+}
+
 // tokenResponse parsing (getOAuth2Tokens).
 func parseTokens(data map[string]any) *OAuthTokens {
 	t := &OAuthTokens{}
@@ -199,14 +224,8 @@ func parseTokens(data map[string]any) *OAuthTokens {
 	t.RefreshToken, _ = data["refresh_token"].(string)
 	t.IDToken, _ = data["id_token"].(string)
 	now := time.Now()
-	if s := numberOf(data["expires_in"]); s > 0 {
-		at := now.Add(time.Duration(s * float64(time.Second)))
-		t.AccessTokenExpiresAt = &at
-	}
-	if s := numberOf(data["refresh_token_expires_in"]); s > 0 {
-		at := now.Add(time.Duration(s * float64(time.Second)))
-		t.RefreshTokenExpiresAt = &at
-	}
+	t.AccessTokenExpiresAt = tokenExpiresAt(now, data["expires_in"])
+	t.RefreshTokenExpiresAt = tokenExpiresAt(now, data["refresh_token_expires_in"])
 	switch sc := data["scope"].(type) {
 	case string:
 		t.Scopes = strings.Fields(sc)
@@ -653,20 +672,30 @@ func buildGeneric(ctx context.Context, cfg ProviderConfig, h *oauthHTTP) (*gener
 		g.issuer = doc.Issuer
 		g.isOIDC = len(doc.SigningAlgs) > 0
 		if doc.JWKSURI != "" && doc.Issuer != "" {
-			base, _ := url.Parse(cfg.DiscoveryURL)
+			base, err := url.Parse(cfg.DiscoveryURL)
+			if err != nil || base == nil {
+				return nil, fmt.Errorf("Provider %q: invalid discovery URL", cfg.ID)
+			}
 			ref, err := url.Parse(doc.JWKSURI)
 			if err != nil {
+				return nil, fmt.Errorf("Provider %q: invalid jwks_uri", cfg.ID)
+			}
+			jwksURL := base.ResolveReference(ref).String()
+			if !isHTTPURL(jwksURL) {
 				return nil, fmt.Errorf("Provider %q: invalid jwks_uri", cfg.ID)
 			}
 			var algs []jose.SignatureAlgorithm
 			if g.isOIDC {
 				algs = filterIDTokenAlgs(doc.SigningAlgs)
 			}
-			g.id = &idTokenConfig{jwksURL: base.ResolveReference(ref).String(), issuers: []string{doc.Issuer}, audience: cfg.ClientID, algorithms: algs, http: h}
+			g.id = &idTokenConfig{jwksURL: jwksURL, issuers: []string{doc.Issuer}, audience: cfg.ClientID, algorithms: algs, http: h}
 		}
 	}
-	if g.authorizationURL == "" || g.tokenURL == "" {
+	if !isHTTPURL(g.authorizationURL) || !isHTTPURL(g.tokenURL) {
 		return nil, fmt.Errorf("Provider %q: discovery left no usable authorization endpoint or token exchange. Provider skipped.", cfg.ID)
+	}
+	if g.userInfoURL != "" && !isHTTPURL(g.userInfoURL) {
+		g.userInfoURL = ""
 	}
 	if cfg.RequireIDTokenVerification && g.id == nil {
 		return nil, fmt.Errorf("Provider %q: requires verified ID tokens, but discovery did not provide a usable issuer and jwks_uri. Provider skipped.", cfg.ID)

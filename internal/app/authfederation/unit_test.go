@@ -671,4 +671,138 @@ func TestFederationResponsesNoStoreAndForwardedProtoOrigin(t *testing.T) {
 	if err := pol.validateOrigin(req, false); err == nil {
 		t.Fatal("expected http proxy origin rejected when only https is trusted")
 	}
+
+	req.Header.Set("X-Forwarded-Proto", "https, http")
+	if got := requestOrigin(req); got != "https://app.example.test" {
+		t.Fatalf("requestOrigin(https, http) = %q", got)
+	}
+	req.Header.Set("X-Forwarded-Proto", "http, https")
+	if got := requestOrigin(req); got != "http://app.example.test" {
+		t.Fatalf("requestOrigin(http, https) = %q", got)
+	}
+}
+
+func TestAuthorizeURLRejectsUnsafeEntryPointSchemes(t *testing.T) {
+	urls := SAMLServiceProviderURLs("https://app.example/api/auth", "acme")
+	cache := &memCache{m: map[string]string{}}
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	for _, bad := range []string{"javascript:alert(1)", "data:text/html,<script>", "file:///etc/passwd", "https://", "://missing"} {
+		if _, err := AuthorizeURL(context.Background(), cache, bad, urls, "_req1", "", now); err == nil {
+			t.Fatalf("expected %q rejected", bad)
+		}
+	}
+	if len(cache.m) != 0 {
+		t.Fatalf("rejected entryPoint should not write cache: %v", cache.m)
+	}
+	got, err := AuthorizeURL(context.Background(), cache, "https://idp.example/sso", urls, "_req1", "relay", now)
+	if err != nil || !strings.HasPrefix(got, "https://idp.example/sso?") || !strings.Contains(got, "SAMLRequest=") {
+		t.Fatalf("valid entryPoint failed: %q %v", got, err)
+	}
+}
+
+func TestTokenExpiresAtBoundsOverflowAndInvalidValues(t *testing.T) {
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	for _, raw := range []any{nil, float64(0), float64(-10), math.NaN(), math.Inf(1), math.Inf(-1), "not-a-number", "Infinity"} {
+		if got := tokenExpiresAt(now, raw); got != nil {
+			t.Fatalf("tokenExpiresAt(%v) = %v, want nil", raw, got)
+		}
+	}
+	normal := tokenExpiresAt(now, float64(3600))
+	if normal == nil || !normal.Equal(now.Add(time.Hour)) {
+		t.Fatalf("normal = %v", normal)
+	}
+	clamped := tokenExpiresAt(now, float64(1e20))
+	wantMax := now.Add(time.Duration(maxOAuthTokenTTLSeconds) * time.Second)
+	if clamped == nil || !clamped.Equal(wantMax) {
+		t.Fatalf("clamped = %v, want %v", clamped, wantMax)
+	}
+}
+
+func TestBuildGenericRejectsUnsafeDiscoveryURLs(t *testing.T) {
+	cases := []struct {
+		name string
+		doc  map[string]any
+	}{
+		{
+			name: "javascript authorization endpoint",
+			doc: map[string]any{
+				"issuer":                 "https://idp.example",
+				"authorization_endpoint": "javascript:alert(1)",
+				"token_endpoint":         "https://idp.example/token",
+				"jwks_uri":               "https://idp.example/jwks",
+			},
+		},
+		{
+			name: "file token endpoint",
+			doc: map[string]any{
+				"issuer":                 "https://idp.example",
+				"authorization_endpoint": "https://idp.example/auth",
+				"token_endpoint":         "file:///etc/passwd",
+				"jwks_uri":               "https://idp.example/jwks",
+			},
+		},
+		{
+			name: "data jwks_uri",
+			doc: map[string]any{
+				"issuer":                 "https://idp.example",
+				"authorization_endpoint": "https://idp.example/auth",
+				"token_endpoint":         "https://idp.example/token",
+				"jwks_uri":               "data:application/json,{}",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(tc.doc)
+			}))
+			defer srv.Close()
+			cfg := ProviderConfig{
+				ID:                         "custom-oidc",
+				Kind:                       "oidc",
+				ClientID:                   "cid",
+				ClientSecret:               "csec",
+				DiscoveryURL:               srv.URL,
+				RequireIDTokenVerification: true,
+			}
+			if _, err := buildGeneric(context.Background(), cfg, newOAuthHTTP(srv.Client())); err == nil {
+				t.Fatalf("expected %s to be rejected", tc.name)
+			}
+		})
+	}
+
+	// Non-HTTP userinfo_endpoint is cleared instead of being called.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                 "https://idp.example",
+			"authorization_endpoint": "https://idp.example/auth",
+			"token_endpoint":         "https://idp.example/token",
+			"userinfo_endpoint":      "file:///etc/passwd",
+			"jwks_uri":               "https://idp.example/jwks",
+		})
+	}))
+	defer srv.Close()
+	g, err := buildGeneric(context.Background(), ProviderConfig{
+		ID: "custom-oidc", Kind: "oidc", ClientID: "cid", ClientSecret: "csec", DiscoveryURL: srv.URL, RequireIDTokenVerification: true,
+	}, newOAuthHTTP(srv.Client()))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if g.userInfoURL != "" {
+		t.Fatalf("expected unsafe userinfo_endpoint cleared, got %q", g.userInfoURL)
+	}
+}
+
+func TestVerifyRelayStateRejectsOverflowExpiry(t *testing.T) {
+	org := "11111111-1111-4111-8111-111111111111"
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	encoded := base64.RawURLEncoding.EncodeToString([]byte("/findings"))
+	// 1y2p0ij32e8e7 is math.MaxInt64 in base36, which overflows exp*1000.
+	payload := encoded + ".1y2p0ij32e8e7"
+	signed := payload + "." + relaySignature(testSecret, org+":"+payload)
+	if got := VerifyRelayState(testSecret, org, signed, now); got != "/dashboard" {
+		t.Fatalf("expected overflow expiry to fall back to /dashboard, got %q", got)
+	}
 }
