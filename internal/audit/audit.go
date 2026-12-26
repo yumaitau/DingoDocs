@@ -11,8 +11,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"regexp"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"dingodocs/internal/db"
@@ -22,25 +25,42 @@ import (
 
 var sensitiveKeys = regexp.MustCompile(`(?i)password|secret|token|key|cookie|authorization|credential|payload|body`)
 
-// Redact mirrors redactAuditValues (one level of nested objects, arrays kept).
+// Redact mirrors redactAuditValues and also redacts sensitive keys nested
+// inside slices so array metadata cannot leak secrets.
 func Redact(value map[string]any) map[string]any {
 	if value == nil {
 		return nil
 	}
 	out := make(map[string]any, len(value))
 	for k, v := range value {
-		switch {
-		case sensitiveKeys.MatchString(k):
+		if sensitiveKeys.MatchString(k) {
 			out[k] = "[REDACTED]"
-		default:
-			if nested, ok := v.(map[string]any); ok {
-				out[k] = Redact(nested)
-			} else {
-				out[k] = v
-			}
+			continue
 		}
+		out[k] = redactValue(v)
 	}
 	return out
+}
+
+func redactValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		return Redact(t)
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = redactValue(item)
+		}
+		return out
+	case []map[string]any:
+		out := make([]map[string]any, len(t))
+		for i, item := range t {
+			out[i] = Redact(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 // Event is one audit row (AuditInput).
@@ -71,11 +91,24 @@ func MetaFrom(r *http.Request) RequestMeta {
 	return RequestMeta{IPAddress: httpx.ClientIP(r), UserAgent: r.UserAgent(), RequestID: httpx.RequestID(r)}
 }
 
+const maxSIEMInflight = 16
+
 // Logger writes audit rows and forwards them to SIEM_WEBHOOK_URL.
 type Logger struct {
 	DB *db.DB
 	// SIEMWebhookURL is SIEM_WEBHOOK_URL ("" disables forwarding).
 	SIEMWebhookURL string
+
+	siemOnce     sync.Once
+	siemClient   *http.Client
+	siemInflight atomic.Int32
+}
+
+func (l *Logger) httpClient() *http.Client {
+	l.siemOnce.Do(func() {
+		l.siemClient = outbound.Client(outbound.Options{}, 3*time.Second)
+	})
+	return l.siemClient
 }
 
 func nullable(s string) any {
@@ -119,7 +152,14 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 			"previousValues": prev, "newValues": next,
 			"emittedAt": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 		}
-		go l.forward(payload)
+		if l.siemInflight.Add(1) <= maxSIEMInflight {
+			go func() {
+				defer l.siemInflight.Add(-1)
+				l.forward(payload)
+			}()
+		} else {
+			l.siemInflight.Add(-1)
+		}
 	}
 	return nil
 }
@@ -140,8 +180,9 @@ func (l *Logger) forward(payload map[string]any) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "DingoDocs-SIEM/1.0")
-	resp, err := outbound.Client(outbound.Options{}, 3*time.Second).Do(req)
+	resp, err := l.httpClient().Do(req)
 	if err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 	}
 }

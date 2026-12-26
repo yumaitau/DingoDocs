@@ -32,3 +32,48 @@ func TestFromEnv(t *testing.T) {
 		t.Fatal("DATABASE_URL required")
 	}
 }
+
+func TestConfigValidationAndAccessors(t *testing.T) {
+	if _, err := FromEnv(env(map[string]string{"BETTER_AUTH_URL": "://bad"})); err == nil {
+		t.Fatal("expected invalid BETTER_AUTH_URL error")
+	}
+	prodNoSecret, err := FromEnv(env(map[string]string{
+		"NODE_ENV":     "production",
+		"DATABASE_URL": "postgres://u:p@localhost:5432/d",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prodNoSecret.ValidateForServe(); err == nil {
+		t.Fatal("expected missing production secret error")
+	}
+
+	valid, err := FromEnv(env(map[string]string{
+		"NODE_ENV":           "production",
+		"DATABASE_URL":       "postgres://u:p@localhost:5432/d",
+		"BETTER_AUTH_SECRET": "a-unique-high-entropy-secret-value-for-test",
+		"AI_ENABLED":         "true",
+		"OTHER_FLAG":         "1",
+		"WORKERS":            "8",
+		"BAD_INT":            "abc",
+		"NEG_INT":            "-4",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := valid.ValidateForServe(); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+	if !valid.Bool("AI_ENABLED") || valid.Bool("OTHER_FLAG") {
+		t.Fatal("Bool must require exact string true")
+	}
+	if valid.Int("WORKERS", 2) != 8 || valid.Int("BAD_INT", 2) != 2 || valid.Int("NEG_INT", 2) != 2 || valid.Int("MISSING", 5) != 5 {
+		t.Fatal("Int accessor mismatch")
+	}
+	if valid.GetDefault("MISSING", "fallback") != "fallback" || valid.GetDefault("WORKERS", "fallback") != "8" {
+		t.Fatal("GetDefault mismatch")
+	}
+	if !IsPlaceholderAuthSecret("  REPLACE-WITH-AT-LEAST-32-RANDOM-BYTES ") || IsPlaceholderAuthSecret("real-random-secret") {
+		t.Fatal("placeholder check mismatch")
+	}
+}
