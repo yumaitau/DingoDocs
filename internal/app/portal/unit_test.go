@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"strings"
@@ -79,6 +80,44 @@ func TestFindingsToXLSXIsReadableZip(t *testing.T) {
 	}
 	if !strings.Contains(sheet, `<c r="B2" t="inlineStr"><is><t>A &amp; &lt;B&gt;</t></is></c>`) || !strings.Contains(sheet, `<c r="H1"`) {
 		t.Fatal(sheet)
+	}
+}
+
+func TestFindingsToXLSXStripsInvalidXMLControlChars(t *testing.T) {
+	data := FindingsToXLSX([]SheetRow{{
+		Identifier:        "F-2",
+		Title:             "Null\x00and\x0bbell\x07chars\x1f",
+		Severity:          "medium",
+		Status:            "published",
+		ClientOwner:       "Owner\x0cName",
+		RemediationStatus: "open",
+	}})
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec := xml.NewDecoder(bytes.NewReader(b))
+		for {
+			if _, err := dec.Token(); err != nil {
+				if err == io.EOF {
+					break
+				}
+				t.Fatalf("invalid XML in %s: %v", f.Name, err)
+			}
+		}
+		if f.Name == "xl/worksheets/sheet1.xml" && !strings.Contains(string(b), "Nullandbellchars") {
+			t.Fatalf("expected stripped title in sheet XML, got %s", b)
+		}
 	}
 }
 

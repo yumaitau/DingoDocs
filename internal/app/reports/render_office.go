@@ -333,6 +333,9 @@ func columnWidths(count int) []int {
 }
 
 func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
+	if len(headers) == 0 {
+		return
+	}
 	widths := columnWidths(len(headers))
 	var b strings.Builder
 	b.WriteString(`<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblInd w:w="120" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>`)
@@ -381,11 +384,11 @@ func (w *docxWriter) severityBars(c Counts, primary string) {
 	w.body.WriteString(b.String())
 }
 
-func (w *docxWriter) image(img *reportImage, title, description, name string) {
-	scale := math.Min(math.Min(600/float64(img.width), 550/float64(img.height)), 1)
+func (w *docxWriter) imageScaled(img *reportImage, maxW, maxH float64, title, description, name string) {
+	scale := math.Min(math.Min(maxW/float64(img.width), maxH/float64(img.height)), 1)
 	// docx ImageRun transformation is in pixels; 1 px = 9525 EMU.
-	cx := int(math.Round(float64(img.width)*scale)) * 9525
-	cy := int(math.Round(float64(img.height)*scale)) * 9525
+	cx := int(math.Max(1, math.Round(float64(img.width)*scale))) * 9525
+	cy := int(math.Max(1, math.Round(float64(img.height)*scale))) * 9525
 	w.nextRel++
 	w.drawing++
 	rid := fmt.Sprintf("rIdImg%d", w.nextRel)
@@ -395,6 +398,10 @@ func (w *docxWriter) image(img *reportImage, title, description, name string) {
 	drawing := fmt.Sprintf(`<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="%d" cy="%d"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="%d" name="%s" descr="%s" title="%s"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="%s"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="%s"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`,
 		cx, cy, w.drawing, escapeXML(name), escapeXML(description), escapeXML(title), escapeXML(file), rid, cx, cy)
 	w.para("", drawing)
+}
+
+func (w *docxWriter) image(img *reportImage, title, description, name string) {
+	w.imageScaled(img, 600, 550, title, description, name)
 }
 
 // RenderDOCX mirrors renderReportDocx (docx@9 output structure: cover runs,
@@ -411,13 +418,24 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 			continue
 		}
 		if d.Type == "cover" {
-			w.para(`<w:spacing w:before="2640" w:after="360"/>`, run(strings.ToUpper(m.OrganisationName),
+			coverTop := ` w:before="2640"`
+			if logo := SafeLogoDataURI(m.LogoDataURI); logo != nil {
+				if img, err := loadReportImage(*logo); err == nil && img != nil {
+					w.imageScaled(img, 320, 64, "Organisation logo", m.OrganisationName, "cover-logo")
+					coverTop = ` w:before="720"`
+				}
+			}
+			w.para(`<w:spacing`+coverTop+` w:after="360"/>`, run(strings.ToUpper(m.OrganisationName),
 				`<w:b/><w:color w:val="`+safeHex(m.Theme.AccentColour, "D59B2D")+`"/><w:sz w:val="22"/>`+fontProps(m.Theme.HeadingFont)))
 			if deref(m.Tagline) != "" {
 				w.para(`<w:spacing w:after="200"/>`, run(*m.Tagline, `<w:color w:val="`+muted+`"/><w:sz w:val="22"/>`+fontProps(m.Theme.BodyFont)))
 			}
 			w.para(`<w:spacing w:after="240"/>`, run(m.Title, `<w:b/><w:color w:val="`+primary+`"/><w:sz w:val="58"/>`+fontProps(m.Theme.HeadingFont)))
-			w.para(`<w:spacing w:after="2200"/>`, run(m.ClientName+" | "+m.EngagementReference, `<w:color w:val="`+muted+`"/><w:sz w:val="28"/>`+fontProps(m.Theme.BodyFont)))
+			w.para(`<w:spacing w:after="240"/>`, run(m.ClientName+" | "+m.EngagementReference, `<w:color w:val="`+muted+`"/><w:sz w:val="28"/>`+fontProps(m.Theme.BodyFont)))
+			if deref(m.StartDate) != "" || deref(m.EndDate) != "" {
+				w.para(`<w:spacing w:after="200"/>`, run("Testing window: "+or(m.StartDate, "not recorded")+" - "+or(m.EndDate, "not recorded"),
+					`<w:color w:val="`+muted+`"/><w:sz w:val="22"/>`+fontProps(m.Theme.BodyFont)))
+			}
 			if m.Exam != nil {
 				var parts []string
 				for _, p := range []string{m.Exam.CandidateName, m.Exam.CandidateEmail, m.Exam.OSID} {
@@ -427,7 +445,7 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 				}
 				w.textPara("", strings.Join(parts, " | "))
 			}
-			w.para(`<w:jc w:val="center"/>`, run(strings.ToUpper(m.Classification), `<w:b/><w:sz w:val="20"/>`))
+			w.para(`<w:spacing w:before="1800"/><w:jc w:val="center"/>`, run(strings.ToUpper(m.Classification), `<w:b/><w:sz w:val="20"/>`))
 			w.pageBreak()
 			continue
 		}

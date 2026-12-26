@@ -67,7 +67,9 @@ func jsonIndent(v any) ([]byte, error) {
 var (
 	safeFontPattern = regexp.MustCompile(`^[a-zA-Z0-9 ,'-]{1,80}$`)
 	cssAngle        = regexp.MustCompile(`[<>\\]`)
+	cssComment      = regexp.MustCompile(`/\*[\s\S]*?\*/`)
 	cssURL          = regexp.MustCompile(`(?i)url\s*\(`)
+	cssImageSet     = regexp.MustCompile(`(?i)(?:-webkit-)?image-set\s*\(`)
 	cssExpression   = regexp.MustCompile(`(?i)expression`)
 	cssJavascript   = regexp.MustCompile(`(?i)javascript:`)
 	cssBehavior     = regexp.MustCompile(`(?i)behavior`)
@@ -98,13 +100,21 @@ func safeFont(v string) string {
 }
 
 func sanitiseCSS(v string) string {
-	v = cssAngle.ReplaceAllString(v, "")
-	v = strings.ReplaceAll(v, "@", "")
-	v = cssURL.ReplaceAllString(v, "blocked(")
-	v = cssExpression.ReplaceAllString(v, "")
-	v = cssJavascript.ReplaceAllString(v, "")
-	v = cssBehavior.ReplaceAllString(v, "")
-	v = cssMozBinding.ReplaceAllString(v, "")
+	for range 8 {
+		prev := v
+		v = cssAngle.ReplaceAllString(v, "")
+		v = strings.ReplaceAll(v, "@", "")
+		v = cssComment.ReplaceAllString(v, "")
+		v = cssURL.ReplaceAllString(v, "blocked(")
+		v = cssImageSet.ReplaceAllString(v, "blocked(")
+		v = cssExpression.ReplaceAllString(v, "")
+		v = cssJavascript.ReplaceAllString(v, "")
+		v = cssBehavior.ReplaceAllString(v, "")
+		v = cssMozBinding.ReplaceAllString(v, "")
+		if v == prev {
+			break
+		}
+	}
 	return sliceUTF16(v, 50_000)
 }
 
@@ -174,8 +184,8 @@ func renderHTMLSection(m *DocumentModel, d SectionDefinition, content *string) s
 	if d.Type == "cover" {
 		var b strings.Builder
 		b.WriteString(`<section class="cover">`)
-		if deref(m.LogoDataURI) != "" {
-			b.WriteString(`<img class="logo" alt="" src="` + escapeHTML(*m.LogoDataURI) + `">`)
+		if logo := SafeLogoDataURI(m.LogoDataURI); logo != nil {
+			b.WriteString(`<img class="logo" alt="" src="` + escapeHTML(*logo) + `">`)
 		}
 		b.WriteString(`<p class="kicker">` + escapeHTML(m.OrganisationName) + "</p>")
 		if deref(m.Tagline) != "" {

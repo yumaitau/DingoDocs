@@ -130,8 +130,19 @@ func columnName(index int) string {
 	}
 }
 
+// stripInvalidXML drops control characters forbidden by XML 1.0 so exported
+// spreadsheets stay readable even when finding text contains control bytes.
+func stripInvalidXML(v string) string {
+	return strings.Map(func(r rune) rune {
+		if r == 0x9 || r == 0xA || r == 0xD || (r >= 0x20 && r <= 0xD7FF) || (r >= 0xE000 && r <= 0xFFFD) || r >= 0x10000 {
+			return r
+		}
+		return -1
+	}, v)
+}
+
 func escapeXML(value string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(value)
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(stripInvalidXML(value))
 }
 
 type zipFile struct {

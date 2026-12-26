@@ -1,8 +1,15 @@
 package reports
 
 import (
+	"archive/zip"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -185,5 +192,167 @@ func TestHTMLStableAcrossJSONRoundTrip(t *testing.T) {
 	}
 	if RenderHTML(m) != RenderHTML(back) {
 		t.Fatal("html differs after round trip")
+	}
+}
+
+func makePNGDataURI(t *testing.T, w, h int) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.Set(x, y, color.RGBA{R: 23, G: 75, B: 107, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func assertValidZipXML(t *testing.T, data []byte) map[string]string {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	files := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", f.Name, err)
+		}
+		b, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatalf("read %s: %v", f.Name, err)
+		}
+		files[f.Name] = string(b)
+		if strings.HasSuffix(f.Name, ".xml") || strings.HasSuffix(f.Name, ".rels") {
+			dec := xml.NewDecoder(bytes.NewReader(b))
+			for {
+				if _, err := dec.Token(); err != nil {
+					if err == io.EOF {
+						break
+					}
+					t.Fatalf("invalid XML in %s: %v", f.Name, err)
+				}
+			}
+		}
+	}
+	return files
+}
+
+func TestHTMLRejectsUnsafeCoverLogo(t *testing.T) {
+	for _, unsafe := range []string{
+		"https://evil.example.test/logo.png",
+		"data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+",
+		"javascript:alert(1)",
+		"data:text/html;base64,PHNjcmlwdD48L3NjcmlwdD4=",
+	} {
+		m := fixtureModel()
+		m.LogoDataURI = ptr(unsafe)
+		html := RenderHTML(m)
+		if strings.Contains(html, `<img class="logo"`) || strings.Contains(html, unsafe) {
+			t.Fatalf("unsafe logo %q rendered in HTML", unsafe)
+		}
+	}
+	m := fixtureModel()
+	m.LogoDataURI = ptr(onePixelPNG)
+	html := RenderHTML(m)
+	if !strings.Contains(html, `<img class="logo" alt="" src="`+onePixelPNG+`">`) {
+		t.Fatal("valid PNG cover logo missing from HTML")
+	}
+}
+
+func TestSanitiseCSSDefeatsNestedAndImageSetBypasses(t *testing.T) {
+	cases := []struct {
+		name      string
+		css       string
+		forbidden []string
+	}{
+		{"nested expression", "body{width:expressexpressionion(alert(1))}", []string{"expression"}},
+		{"nested javascript", "body{a:javajavascript:script:alert(1)}", []string{"javascript:"}},
+		{"comment split expression", "body{width:ex/**/pression(1)}", []string{"expression", "/*"}},
+		{"comment split url", `body{background:ur/**/l("https://evil.test/x")}`, []string{"url("}},
+		{"image-set", `body{background:image-set("https://evil.test/x.png" 1x)}`, []string{"image-set("}},
+		{"webkit-image-set", `body{background:-webkit-image-set("https://evil.test/x.png" 1x)}`, []string{"image-set("}},
+		{"nested behavior", "body{behavbehaviorior:url(x.htc)}", []string{"behavior", "url("}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := strings.ToLower(sanitiseCSS(tc.css))
+			for _, bad := range tc.forbidden {
+				if strings.Contains(got, bad) {
+					t.Fatalf("sanitiseCSS(%q) = %q still contains %q", tc.css, got, bad)
+				}
+			}
+		})
+	}
+}
+
+func TestCoverLogoTestingWindowAndOfficeXMLValidity(t *testing.T) {
+	m := fixtureModel()
+	m.LogoDataURI = ptr(makePNGDataURI(t, 600, 40))
+	m.StartDate = ptr("2026-07-01")
+	m.EndDate = ptr("2026-07-10")
+	m.Findings[0].Title = "Control\x00char\x0btitle"
+
+	pdf, err := Render(m, "pdf")
+	if err != nil || string(pdf[:4]) != "%PDF" {
+		t.Fatalf("pdf render failed: %v", err)
+	}
+	if !bytes.Contains(pdf, []byte("/Subtype /Image")) {
+		t.Fatal("pdf missing cover logo image")
+	}
+
+	docx, err := Render(m, "docx")
+	if err != nil {
+		t.Fatalf("docx render failed: %v", err)
+	}
+	docxFiles := assertValidZipXML(t, docx)
+	if _, ok := docxFiles["word/media/image1.png"]; !ok {
+		t.Fatal("docx missing cover logo media entry")
+	}
+	if !strings.Contains(docxFiles["word/document.xml"], "Testing window: 2026-07-01 - 2026-07-10") {
+		t.Fatal("docx cover missing testing window")
+	}
+
+	xlsx, err := Render(m, "xlsx")
+	if err != nil {
+		t.Fatalf("xlsx render failed: %v", err)
+	}
+	assertValidZipXML(t, xlsx)
+
+	pptx, err := Render(m, "pptx")
+	if err != nil {
+		t.Fatalf("pptx render failed: %v", err)
+	}
+	assertValidZipXML(t, pptx)
+}
+
+func TestPDFMultiPageTableAndEmptyGuards(t *testing.T) {
+	m := fixtureModel()
+	m.SeverityCounts = nil
+	for i := range 50 {
+		m.Scope = append(m.Scope, ScopeRow{
+			Name:   "Target host entry",
+			Value:  "service.northstar.test/" + strings.Repeat("a", i%10+1),
+			Status: "in_scope",
+		})
+	}
+	pdf, err := Render(m, "pdf")
+	if err != nil || string(pdf[:4]) != "%PDF" {
+		t.Fatalf("pdf render failed: %v", err)
+	}
+	if n := len(pageObject.FindAll(pdf, -1)); n < 3 {
+		t.Fatalf("expected multi-page PDF, got %d page(s)", n)
+	}
+
+	// Empty headers must not divide by zero in DOCX or PDF table helpers.
+	var w docxWriter
+	w.table(nil, [][]string{{"a"}}, "174B6B")
+	if w.body.Len() != 0 {
+		t.Fatal("expected empty docx table for nil headers")
 	}
 }

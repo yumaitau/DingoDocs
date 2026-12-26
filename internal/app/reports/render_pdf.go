@@ -165,8 +165,13 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 					name := fmt.Sprintf("logo-%d", imageSeq)
 					opts := fpdf.ImageOptions{ImageType: img.kind, ReadDpi: false}
 					if info := f.RegisterImageOptionsReader(name, opts, bytes.NewReader(logo)); info != nil && !f.Err() {
-						w := 48 * float64(img.width) / float64(img.height)
-						f.ImageOptions(name, 72, 72, w, 48, false, opts, 0, "")
+						h := 48.0
+						w := h * float64(img.width) / float64(img.height)
+						if maxW := d.contentWidth(); w > maxW {
+							h = h * maxW / w
+							w = maxW
+						}
+						f.ImageOptions(name, 72, 72, w, h, false, opts, 0, "")
 						placed = true
 					}
 					f.ClearError()
@@ -415,11 +420,15 @@ func pdfDataSection(d *pdfDoc, m *DocumentModel, t, primary, accent string) {
 }
 
 func pdfRows(d *pdfDoc, headers []string, rows [][]string) {
+	if len(headers) == 0 {
+		return
+	}
 	f := d.f
 	x := pdfMarginSide
 	colW := d.contentWidth() / float64(len(headers))
 	y := f.GetY() + 8
-	draw := func(row []string, header bool) {
+	var draw func(row []string, header bool)
+	draw = func(row []string, header bool) {
 		if header {
 			d.setFont("heading", 8.5)
 		} else {
@@ -444,6 +453,10 @@ func pdfRows(d *pdfDoc, headers []string, rows [][]string) {
 		d.ensureSpace(h + 8)
 		if f.PageNo() != before {
 			y = f.GetY() + 8
+			if !header {
+				draw(headers, true)
+				d.setFont("body", 8.5)
+			}
 		}
 		for i := range headers {
 			cell := ""
@@ -479,29 +492,35 @@ func pdfRows(d *pdfDoc, headers []string, rows [][]string) {
 }
 
 func pdfSeverityChart(d *pdfDoc, c Counts, primary string) {
+	if len(c) == 0 {
+		return
+	}
 	f := d.f
-	max := 1
+	maxVal := 1
 	for _, e := range c {
-		if e.Value > max {
-			max = e.Value
+		if e.Value > maxVal {
+			maxVal = e.Value
 		}
 	}
 	const chartHeight = 120.0
 	d.ensureSpace(chartHeight + 50)
 	baseY := f.GetY() + chartHeight + 10
+	slotW := d.contentWidth() / float64(len(c))
+	barW := math.Min(44, math.Max(16, slotW-16))
 	d.setFont("body", 9)
 	for i, e := range c {
-		barH := math.Max(4, float64(e.Value)/float64(max)*chartHeight)
-		x := 72 + float64(i)*72
+		barH := math.Max(4, float64(e.Value)/float64(maxVal)*chartHeight)
+		slotX := pdfMarginSide + float64(i)*slotW
+		barX := slotX + (slotW-barW)/2
 		y := baseY - barH
 		d.fill(primary)
-		f.Rect(x, y, 44, barH, "F")
+		f.Rect(barX, y, barW, barH, "F")
 		d.color("#263746")
-		f.SetXY(x, y-14)
-		f.CellFormat(44, 10, strconv.Itoa(e.Value), "", 0, "C", false, 0, "")
+		f.SetXY(slotX, y-14)
+		f.CellFormat(slotW, 10, strconv.Itoa(e.Value), "", 0, "C", false, 0, "")
 		d.color("#53616d")
-		f.SetXY(x, baseY+6)
-		f.CellFormat(44, 10, d.txt(e.Key), "", 0, "C", false, 0, "")
+		f.SetXY(slotX, baseY+6)
+		f.CellFormat(slotW, 10, d.txt(clip(d, e.Key, slotW-4)), "", 0, "C", false, 0, "")
 	}
 	f.SetXY(pdfMarginSide, baseY+28)
 }
