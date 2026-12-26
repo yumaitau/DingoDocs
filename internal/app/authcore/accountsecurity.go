@@ -275,15 +275,26 @@ on conflict (organisation_id, user_id) do update set role = excluded.role, invit
 // RevokeSecureInvitation mirrors revokeSecureInvitation.
 func (s *AccountSecurity) RevokeSecureInvitation(ctx context.Context, a authz.Actor, invitationID string) error {
 	return s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
-		var id string
-		err := s.d.DB.Q(ctx).QueryRow(ctx, `update organisation_invitations set revoked_at = now()
+		q := s.d.DB.Q(ctx)
+		var id, invRole string
+		err := q.QueryRow(ctx, `select id, role::text from organisation_invitations
 where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null
   and exists (select 1 from organisations o where o.id = organisation_invitations.organisation_id and o.deleted_at is null)
-returning id`, invitationID, a.OrganisationID).Scan(&id)
+limit 1 for update`, invitationID, a.OrganisationID).Scan(&id, &invRole)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperr.Domain("Active invitation was not found")
 		}
 		if err != nil {
+			return err
+		}
+		actorRole, err := s.actorRole(ctx, a)
+		if err != nil {
+			return err
+		}
+		if !authz.CanGrantRole(actorRole, authz.Role(invRole)) {
+			return apperr.Domain("Cannot revoke an invitation for a more privileged role")
+		}
+		if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, id, a.OrganisationID); err != nil {
 			return err
 		}
 		return s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "invitation.revoked", TargetType: "invitation", TargetID: id})

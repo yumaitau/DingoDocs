@@ -561,6 +561,17 @@ func TestAccountSecurityPermissions(t *testing.T) {
 		if h.auditCount(`organisation_id = $1 and action = 'invitation.revoked' and target_id = $2`, org, invID) != 1 {
 			t.Fatal("invitation.revoked audit")
 		}
+
+		// Lower-privileged admin cannot revoke an invitation for a more privileged role.
+		ownerInvToken := h.invitation(org, "owner-invite@test.invalid", "organisation_owner", owner)
+		var ownerInvID string
+		_ = h.pool.QueryRow(ctx, `select id from organisation_invitations where token_hash = encode(sha256($1::bytea), 'hex')`, ownerInvToken).Scan(&ownerInvID)
+		if msg := domainMessage(port.RevokeSecureInvitation(ctx, adminActor, ownerInvID)); msg != "Cannot revoke an invitation for a more privileged role" {
+			t.Fatalf("admin revoking owner invitation = %q", msg)
+		}
+		if err := port.RevokeSecureInvitation(ctx, ownerActor, ownerInvID); err != nil {
+			t.Fatalf("owner revoking owner invitation failed: %v", err)
+		}
 	})
 
 	t.Run("accepts single-use invitations and allows administrator forced logout", func(t *testing.T) {

@@ -375,6 +375,16 @@ values ($1,$2,$3,$4,$5,now() + interval '1 minute') returning id`, org, invitedE
 		if err := f.h.RevokeSecureInvitation(ctx, actor, id); err != nil {
 			t.Fatal(err)
 		}
+		// Lower-privileged administrator cannot revoke an invitation for an organisation owner.
+		adminID := f.user("Org Admin")
+		f.member(org, adminID, "organisation_administrator")
+		ownerInvID := invite("organisation_owner", httpx.NewUUID()+httpx.NewUUID())
+		if err := f.h.RevokeSecureInvitation(ctx, SecurityActor{org, adminID}, ownerInvID); err == nil || !strings.Contains(err.Error(), "more privileged role") {
+			t.Fatalf("admin revoking owner invitation = %v", err)
+		}
+		if err := f.h.RevokeSecureInvitation(ctx, actor, ownerInvID); err != nil {
+			t.Fatalf("owner revoking owner invitation = %v", err)
+		}
 		if _, err := f.h.AcceptSecureInvitation(ctx, invitedID, invitedEmail, token); err == nil || !strings.Contains(err.Error(), "invalid") {
 			t.Fatal(err)
 		}
@@ -819,6 +829,20 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 		resp, body := c.do("GET", "/api/app/platform/engagements/"+softEngID+"/audit", nil)
 		if resp.StatusCode != 404 {
 			t.Fatalf("engagementAudit for soft-deleted client => %d %s, want 404", resp.StatusCode, string(body))
+		}
+
+		// Jira and SSO settings reject control characters in credentials and identifiers.
+		resp, body = c.do("POST", "/api/app/platform/save-jira-connection", map[string]any{
+			"baseUrl": "https://jira.example.test", "email": "bot@example.test", "apiToken": "jira-secret\r\nheader",
+		})
+		if resp.StatusCode != 200 || !strings.Contains(string(body), "control characters") {
+			t.Fatalf("Jira control-char rejection => %d %s", resp.StatusCode, string(body))
+		}
+		resp, body = c.do("POST", "/api/app/platform/save-sso-policy", map[string]any{
+			"protocol": "oidc", "issuer": "https://idp.example.test", "clientId": "cid\r\nmid",
+		})
+		if resp.StatusCode != 200 || !strings.Contains(string(body), "control characters") {
+			t.Fatalf("SSO control-char rejection => %d %s", resp.StatusCode, string(body))
 		}
 	})
 }

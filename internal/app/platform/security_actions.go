@@ -470,10 +470,13 @@ func (h *handler) saveJiraConnection(w http.ResponseWriter, r *http.Request) {
 		}
 		token, err := requireString(f, "apiToken")
 		if err == nil {
-			err = lengthCheck("apiToken", token, 8, 0)
+			err = lengthCheck("apiToken", token, 8, 4096)
 		}
 		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
+		}
+		if strings.ContainsAny(address, "\r\n\x00:") || strings.ContainsAny(token, "\r\n\x00") {
+			return stateResult{Error: "Jira credentials must not contain control characters"}
 		}
 		var projectKey, issueType *string
 		if v, ok := f.orEmpty("projectKey"); ok {
@@ -582,7 +585,7 @@ where organisation_id = $1 and provider = 'jira' limit 1`, actor.OrganisationID)
 			Email    string `json:"email"`
 			APIToken string `json:"apiToken"`
 		}
-		if err := json.Unmarshal([]byte(plain), &config); err != nil || !isURL(config.BaseURL) || !isEmail(config.Email) || len(config.APIToken) < 8 {
+		if err := json.Unmarshal([]byte(plain), &config); err != nil || !isURL(config.BaseURL) || !isEmail(config.Email) || len(config.APIToken) < 8 || strings.ContainsAny(config.Email, "\r\n\x00:") || strings.ContainsAny(config.APIToken, "\r\n\x00") {
 			return stateResult{Error: fallback}
 		}
 		target := strings.TrimRight(config.BaseURL, "/") + "/rest/api/3/myself"
@@ -906,6 +909,9 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			return fail(err)
 		}
 		clientSecret, _ := f.orEmpty("clientSecret")
+		if strings.ContainsAny(issuer, "\r\n\x00") || strings.ContainsAny(clientID, "\r\n\x00") || strings.ContainsAny(clientSecret, "\r\n\x00") {
+			return stateResult{Error: "SSO identifiers and secrets must not contain control characters"}
+		}
 		entryPoint, _ := f.orEmpty("entryPoint")
 		entryPoint = trimJS(entryPoint)
 		certificate, _ := f.orEmpty("certificate")

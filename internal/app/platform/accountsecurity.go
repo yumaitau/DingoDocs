@@ -83,6 +83,11 @@ func (h *handler) RevokeOrganisationUserSessions(ctx context.Context, actor Secu
 			return err
 		}
 		q := h.d.DB.Q(ctx)
+		// Serialise member role mutations per organisation before taking row locks
+		// so concurrent owner demotions or SCIM deactivations cannot deadlock.
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+actor.OrganisationID); err != nil {
+			return err
+		}
 		var memberID, memberRole string
 		err = q.QueryRow(ctx, `select id, role from organisation_members
 where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`, actor.OrganisationID, targetUserID).Scan(&memberID, &memberRole)
@@ -152,13 +157,6 @@ order by u.name asc, u.id asc`, organisationID)
 
 // CreateSecureInvitation mirrors createSecureInvitation.
 func (h *handler) CreateSecureInvitation(ctx context.Context, actor SecurityActor, emailAddress, role string) (string, error) {
-	actorRole, err := h.requireActorRole(ctx, actor)
-	if err != nil {
-		return "", err
-	}
-	if !authz.CanGrantRole(actorRole, authz.Role(role)) {
-		return "", apperr.Domain("Cannot invite a more privileged role")
-	}
 	addr := strings.ToLower(strings.TrimSpace(emailAddress))
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -168,6 +166,13 @@ func (h *handler) CreateSecureInvitation(ctx context.Context, actor SecurityActo
 	expiresAt := time.Now().Add(72 * time.Hour)
 	var id string
 	if err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
+		actorRole, err := h.requireActorRole(ctx, actor)
+		if err != nil {
+			return err
+		}
+		if !authz.CanGrantRole(actorRole, authz.Role(role)) {
+			return apperr.Domain("Cannot invite a more privileged role")
+		}
 		if err := h.d.DB.Q(ctx).QueryRow(ctx, `insert into organisation_invitations
 (organisation_id, email, role, token_hash, invited_by, expires_at) values ($1, $2, $3, $4, $5, $6) returning id`,
 			actor.OrganisationID, addr, role, hashToken(token), actor.UserID, expiresAt).Scan(&id); err != nil {
@@ -291,16 +296,27 @@ on conflict (organisation_id, user_id) do update set role = excluded.role, invit
 // RevokeSecureInvitation mirrors revokeSecureInvitation.
 func (h *handler) RevokeSecureInvitation(ctx context.Context, actor SecurityActor, invitationID string) error {
 	return h.d.DB.Tx(ctx, func(ctx context.Context) error {
-		var id string
-		err := h.d.DB.Q(ctx).QueryRow(ctx, `update organisation_invitations set revoked_at = now()
+		q := h.d.DB.Q(ctx)
+		var id, invRole string
+		err := q.QueryRow(ctx, `select id, role::text from organisation_invitations
 where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null
   and exists (select 1 from organisations o where o.id = organisation_invitations.organisation_id and o.deleted_at is null)
-returning id`,
-			invitationID, actor.OrganisationID).Scan(&id)
+limit 1 for update`,
+			invitationID, actor.OrganisationID).Scan(&id, &invRole)
 		if db.IsNoRows(err) {
 			return apperr.Domain("Active invitation was not found")
 		}
 		if err != nil {
+			return err
+		}
+		actorRole, err := h.requireActorRole(ctx, actor)
+		if err != nil {
+			return err
+		}
+		if !authz.CanGrantRole(actorRole, authz.Role(invRole)) {
+			return apperr.Domain("Cannot revoke an invitation for a more privileged role")
+		}
+		if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, id, actor.OrganisationID); err != nil {
 			return err
 		}
 		return h.auditDirect(ctx, audit.Event{
@@ -324,6 +340,11 @@ func (h *handler) UpdateOrganisationMemberRole(ctx context.Context, actor Securi
 			return apperr.Domain("Cannot assign a more privileged role")
 		}
 		q := h.d.DB.Q(ctx)
+		// Serialise member role mutations per organisation before taking row locks
+		// so concurrent owner demotions or SCIM deactivations cannot deadlock.
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+actor.OrganisationID); err != nil {
+			return err
+		}
 		var memberID, memberRole string
 		err = q.QueryRow(ctx, `select id, role::text from organisation_members
 where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`, actor.OrganisationID, userID).Scan(&memberID, &memberRole)
