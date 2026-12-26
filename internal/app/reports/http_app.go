@@ -105,11 +105,11 @@ func (h *handlers) actionError(w http.ResponseWriter, r *http.Request, err error
 // requireInternalOrganisationContext + getReportWorkspace (owner pool in TS;
 // tenant scope here, same rows for the active organisation).
 func (h *handlers) reportEngagement(w http.ResponseWriter, r *http.Request, reportID string) (authz.Actor, *Workspace, error) {
-	if err := zodUUID("reportId", reportID); err != nil {
-		return authz.Actor{}, nil, err
-	}
 	org, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
+		return authz.Actor{}, nil, err
+	}
+	if err := zodUUID("reportId", reportID); err != nil {
 		return authz.Actor{}, nil, err
 	}
 	var ws *Workspace
@@ -173,13 +173,13 @@ func (h *handlers) createTemplateAction(w http.ResponseWriter, r *http.Request) 
 
 // POST /api/app/reports/templates/{id}/revise
 func (h *handlers) reviseTemplateAction(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if err := zodUUID("templateId", id); err != nil {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
 		h.actionError(w, r, err)
 		return
 	}
-	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
-	if err != nil {
+	id := chi.URLParam(r, "id")
+	if err := zodUUID("templateId", id); err != nil {
 		h.actionError(w, r, err)
 		return
 	}
@@ -440,15 +440,17 @@ type listReport struct {
 func (h *handlers) listPageData(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	out := listPage{TimeZone: actor.TimeZone, Reports: []listReport{}, Engagements: []optionRow{}, Templates: []templateOption{}}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
 		var a db.Args
-		where := db.And("organisation_id = "+a.Add(actor.OrganisationID), authz.EngagementVisibility(actor, "reports.engagement_id", &a))
-		rows, err := q.Query(ctx, `select id::text, title, status::text, current_version, updated_at from reports where `+where+` order by updated_at desc`, a.Values()...)
+		where := db.And("r.organisation_id = "+a.Add(actor.OrganisationID), "e.deleted_at is null", authz.EngagementVisibility(actor, "r.engagement_id", &a))
+		rows, err := q.Query(ctx, `select r.id::text, r.title, r.status::text, r.current_version, r.updated_at from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where `+where+` order by r.updated_at desc`, a.Values()...)
 		if err != nil {
 			return err
 		}
@@ -481,7 +483,7 @@ func (h *handlers) listPageData(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	out.Reports, out.Engagements, out.Templates = emptyList(out.Reports), emptyList(out.Engagements), emptyList(out.Templates)
@@ -532,14 +534,14 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	if !zodUUIDPattern.MatchString(id) {
 		// TS: getReportWorkspace hit Postgres with a non-uuid id and threw
 		// a DB error → (app)/error.tsx, not notFound(). Any non-404 error
 		// renders the SPA route error ("Something went wrong").
-		httpx.WriteError(w, r, zodUUID("id", id))
+		writeV1Error(w, r, zodUUID("id", id))
 		return
 	}
 	var ws *Workspace
@@ -552,12 +554,12 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	model, err := parseModel(ws.Current.Content)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	out := reportPage{TimeZone: actor.TimeZone, Report: ws.Report, Current: summarise(ws.Current), Versions: []versionSummary{},
@@ -600,23 +602,18 @@ type editPage struct {
 // GET /api/app/reports/reports/{id}/edit (EditReportPage)
 func (h *handlers) editPageData(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if err := zodUUID("id", id); err != nil {
-		// TS: z.uuid().parse(id) threw a ZodError → (app)/error.tsx.
-		httpx.WriteError(w, r, err)
-		return
-	}
 	_, ws, err := h.reportEngagement(w, r, id)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	if _, _, err := h.d.Auth.RequirePermission(w, r, authz.FindingCreate, ws.Report.EngagementID); err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	model, err := parseModel(ws.Current.Content)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	layout := LayoutFromReport(model)
@@ -646,7 +643,7 @@ type idAndTyp struct {
 func (h *handlers) templatesPageData(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	cards := []templateCard{}
@@ -671,7 +668,7 @@ func (h *handlers) templatesPageData(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	httpx.NoStore(w)
@@ -691,7 +688,7 @@ type newTemplatePage struct {
 func (h *handlers) newTemplatePageData(w http.ResponseWriter, r *http.Request) {
 	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	copyID := r.URL.Query().Get("copy")
@@ -721,7 +718,7 @@ func (h *handlers) newTemplatePageData(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	out.Clients = emptyList(out.Clients)
@@ -738,12 +735,12 @@ func (h *handlers) newTemplatePageData(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) templatePageData(w http.ResponseWriter, r *http.Request) {
 	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	id := chi.URLParam(r, "id")
 	if !zodUUIDPattern.MatchString(id) {
-		httpx.WriteError(w, r, apperr.NotFound(""))
+		writeV1Error(w, r, apperr.NotFound(""))
 		return
 	}
 	var t *TemplateRow
@@ -755,7 +752,7 @@ func (h *handlers) templatePageData(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	httpx.NoStore(w)
@@ -776,12 +773,12 @@ type engagementReport struct {
 func (h *handlers) engagementReportsData(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	id := chi.URLParam(r, "id")
 	if !db.IsUUID(id) {
-		httpx.WriteError(w, r, apperr.EngagementAccess())
+		writeV1Error(w, r, apperr.EngagementAccess())
 		return
 	}
 	out := []engagementReport{}
@@ -789,8 +786,9 @@ func (h *handlers) engagementReportsData(w http.ResponseWriter, r *http.Request)
 		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
 			return err
 		}
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select id::text, title, status::text, created_at, updated_at from reports
-where organisation_id = $1 and engagement_id = $2 order by updated_at desc`, actor.OrganisationID, id)
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select r.id::text, r.title, r.status::text, r.created_at, r.updated_at from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null order by r.updated_at desc`, actor.OrganisationID, id)
 		if err != nil {
 			return err
 		}
@@ -801,7 +799,7 @@ where organisation_id = $1 and engagement_id = $2 order by updated_at desc`, act
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	httpx.NoStore(w)

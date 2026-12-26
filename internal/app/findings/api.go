@@ -41,10 +41,21 @@ type handlers struct {
 }
 
 func (h *handlers) writeJSON(w http.ResponseWriter, status int, data any, r *http.Request) {
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, status, struct {
 		Data      any `json:"data"`
 		RequestID any `json:"requestId"`
 	}{data, httpx.RequestIDOrNil(r)})
+}
+
+func (h *handlers) writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	httpx.NoStore(w)
+	httpx.WriteError(w, r, err)
+}
+
+func (h *handlers) writeNotFound(w http.ResponseWriter, r *http.Request, msg string) {
+	httpx.NoStore(w)
+	httpx.WriteNotFound(w, r, msg)
 }
 
 func uuidParam(r *http.Request) (string, error) {
@@ -109,7 +120,7 @@ func uploadErrorMessage(err error) (msg string, duplicateID *string, internal bo
 func (h *handlers) listFindings(w http.ResponseWriter, r *http.Request) {
 	a, err := h.auth.APIRead(w, r, "findings:read")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	q := r.URL.Query()
@@ -126,7 +137,7 @@ func (h *handlers) listFindings(w http.ResponseWriter, r *http.Request) {
 	sort, hasSort := v.enum(params, "sort", []string{"createdAt", "severity", "title"}, true)
 	order, hasOrder := v.enum(params, "order", []string{"asc", "desc"}, true)
 	if err := v.err(); err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	if !hasSort {
@@ -136,7 +147,7 @@ func (h *handlers) listFindings(w http.ResponseWriter, r *http.Request) {
 		order = "desc"
 	}
 	var args db.Args
-	where := []string{"f.organisation_id = " + args.Add(a.OrganisationID), "f.deleted_at is null"}
+	where := []string{"f.organisation_id = " + args.Add(a.OrganisationID), "f.deleted_at is null", "e.deleted_at is null"}
 	if engagementID != nil {
 		where = append(where, "f.engagement_id = "+args.Add(*engagementID))
 	}
@@ -153,8 +164,9 @@ func (h *handlers) listFindings(w http.ResponseWriter, r *http.Request) {
 	err = h.auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 		qq := h.db.Q(ctx)
 		limit, offset := args.Add(pageSize), args.Add((page-1)*pageSize)
-		rows, err := qq.Query(ctx, `select `+findingColumns("f")+` from findings f where `+cond+
-			` order by f.`+findingSorts[sort]+` `+order+` limit `+limit+` offset `+offset, args.Values()...)
+		rows, err := qq.Query(ctx, `select `+findingColumns("f")+` from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where `+cond+` order by f.`+findingSorts[sort]+` `+order+` limit `+limit+` offset `+offset, args.Values()...)
 		if err != nil {
 			return err
 		}
@@ -171,12 +183,15 @@ func (h *handlers) listFindings(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		countArgs := args.Values()[:len(args.Values())-2]
-		return qq.QueryRow(ctx, `select count(*)::int from findings f where `+cond, countArgs...).Scan(&total)
+		return qq.QueryRow(ctx, `select count(*)::int from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where `+cond, countArgs...).Scan(&total)
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, 200, struct {
 		Data       []Finding `json:"data"`
 		Pagination struct {
@@ -253,12 +268,12 @@ func (h *handlers) createFinding(w http.ResponseWriter, r *http.Request) {
 	// Authenticate before reading the body; the permission check needs the
 	// engagement named in it.
 	if _, err := h.auth.APIRead(w, r, "findings:write"); err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	in, err := readJSON(r, parseCreateFinding)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	a, err := h.auth.APIWrite(w, r, "findings:write", authz.FindingCreate, in.EngagementID)
@@ -266,7 +281,7 @@ func (h *handlers) createFinding(w http.ResponseWriter, r *http.Request) {
 		err = requireOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	channel := "api"
@@ -284,7 +299,7 @@ func (h *handlers) createFinding(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.writeJSON(w, 201, created, r)
@@ -313,9 +328,11 @@ func (h *handlers) visibleFindingEngagement(ctx context.Context, a authz.Actor, 
 	var engagementID string
 	err := h.auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
 		var args db.Args
-		cond := db.And("f.id = "+args.Add(id), "f.organisation_id = "+args.Add(a.OrganisationID), "f.deleted_at is null",
+		cond := db.And("f.id = "+args.Add(id), "f.organisation_id = "+args.Add(a.OrganisationID), "f.deleted_at is null", "e.deleted_at is null",
 			authz.EngagementVisibility(a, "f.engagement_id", &args))
-		err := h.db.Q(ctx).QueryRow(ctx, `select f.engagement_id from findings f where `+cond+` limit 1`, args.Values()...).Scan(&engagementID)
+		err := h.db.Q(ctx).QueryRow(ctx, `select f.engagement_id from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where `+cond+` limit 1`, args.Values()...).Scan(&engagementID)
 		if db.IsNoRows(err) {
 			return nil
 		}
@@ -326,22 +343,24 @@ func (h *handlers) visibleFindingEngagement(ctx context.Context, a authz.Actor, 
 
 // GET /api/v1/findings/{id}
 func (h *handlers) getFinding(w http.ResponseWriter, r *http.Request) {
-	id, err := uuidParam(r)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	a, err := h.auth.APIRead(w, r, "findings:read")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
+		return
+	}
+	id, err := uuidParam(r)
+	if err != nil {
+		h.writeErr(w, r, err)
 		return
 	}
 	var finding *Finding
 	err = h.auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 		var args db.Args
-		cond := db.And("f.id = "+args.Add(id), "f.organisation_id = "+args.Add(a.OrganisationID), "f.deleted_at is null",
+		cond := db.And("f.id = "+args.Add(id), "f.organisation_id = "+args.Add(a.OrganisationID), "f.deleted_at is null", "e.deleted_at is null",
 			authz.EngagementVisibility(a, "f.engagement_id", &args))
-		f, err := scanFinding(h.db.Q(ctx).QueryRow(ctx, `select `+findingColumns("f")+` from findings f where `+cond+` limit 1`, args.Values()...))
+		f, err := scanFinding(h.db.Q(ctx).QueryRow(ctx, `select `+findingColumns("f")+` from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+where `+cond+` limit 1`, args.Values()...))
 		if db.IsNoRows(err) {
 			return nil
 		}
@@ -349,11 +368,11 @@ func (h *handlers) getFinding(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	if finding == nil {
-		httpx.WriteNotFound(w, r, "Finding was not found")
+		h.writeNotFound(w, r, "Finding was not found")
 		return
 	}
 	h.writeJSON(w, 200, finding, r)
@@ -381,23 +400,23 @@ func parsePatchFinding(raw any) (NarrativePatch, string, error) {
 
 // PATCH /api/v1/findings/{id}
 func (h *handlers) patchFinding(w http.ResponseWriter, r *http.Request) {
-	id, err := uuidParam(r)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	reader, err := h.auth.APIRead(w, r, "findings:write")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
+		return
+	}
+	id, err := uuidParam(r)
+	if err != nil {
+		h.writeErr(w, r, err)
 		return
 	}
 	engagementID, err := h.visibleFindingEngagement(r.Context(), reader, id)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	if engagementID == "" {
-		httpx.WriteNotFound(w, r, "Finding was not found")
+		h.writeNotFound(w, r, "Finding was not found")
 		return
 	}
 	a, err := h.auth.APIWrite(w, r, "findings:write", authz.FindingCreate, engagementID)
@@ -405,7 +424,7 @@ func (h *handlers) patchFinding(w http.ResponseWriter, r *http.Request) {
 		err = requireOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	type patch struct {
@@ -417,7 +436,7 @@ func (h *handlers) patchFinding(w http.ResponseWriter, r *http.Request) {
 		return patch{p, s}, err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	var updated Finding
@@ -427,7 +446,7 @@ func (h *handlers) patchFinding(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.writeJSON(w, 200, updated, r)
@@ -435,23 +454,23 @@ func (h *handlers) patchFinding(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/v1/findings/{id}/transition
 func (h *handlers) transitionFinding(w http.ResponseWriter, r *http.Request) {
-	id, err := uuidParam(r)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	reader, err := h.auth.APIRead(w, r, "findings:write")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
+		return
+	}
+	id, err := uuidParam(r)
+	if err != nil {
+		h.writeErr(w, r, err)
 		return
 	}
 	engagementID, err := h.visibleFindingEngagement(r.Context(), reader, id)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	if engagementID == "" {
-		httpx.WriteNotFound(w, r, "Finding was not found")
+		h.writeNotFound(w, r, "Finding was not found")
 		return
 	}
 	type body struct {
@@ -466,7 +485,7 @@ func (h *handlers) transitionFinding(w http.ResponseWriter, r *http.Request) {
 		return body{status, reason}, v.err()
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	// Approval, publication and closure targets need finding:approve, which
@@ -476,7 +495,7 @@ func (h *handlers) transitionFinding(w http.ResponseWriter, r *http.Request) {
 		err = requireOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	var updated Finding
@@ -486,7 +505,7 @@ func (h *handlers) transitionFinding(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.writeJSON(w, 200, updated, r)
@@ -494,23 +513,23 @@ func (h *handlers) transitionFinding(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/v1/findings/{id}/retest
 func (h *handlers) retestFinding(w http.ResponseWriter, r *http.Request) {
-	id, err := uuidParam(r)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	reader, err := h.auth.APIRead(w, r, "findings:write")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
+		return
+	}
+	id, err := uuidParam(r)
+	if err != nil {
+		h.writeErr(w, r, err)
 		return
 	}
 	engagementID, err := h.visibleFindingEngagement(r.Context(), reader, id)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	if engagementID == "" {
-		httpx.WriteNotFound(w, r, "Finding was not found")
+		h.writeNotFound(w, r, "Finding was not found")
 		return
 	}
 	a, err := h.auth.APIWrite(w, r, "findings:write", authz.FindingCreate, engagementID)
@@ -518,7 +537,7 @@ func (h *handlers) retestFinding(w http.ResponseWriter, r *http.Request) {
 		err = requireOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	notes, err := readOptionalJSON(r, func(raw any) (*string, error) {
@@ -528,7 +547,7 @@ func (h *handlers) retestFinding(w http.ResponseWriter, r *http.Request) {
 		return n, v.err()
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	var attempt RetestAttempt
@@ -538,7 +557,7 @@ func (h *handlers) retestFinding(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.writeJSON(w, 201, attempt, r)
@@ -546,14 +565,14 @@ func (h *handlers) retestFinding(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/v1/findings/{id}/evidence
 func (h *handlers) linkFindingEvidence(w http.ResponseWriter, r *http.Request) {
-	id, err := uuidParam(r)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	reader, err := h.auth.APIRead(w, r, "findings:write")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
+		return
+	}
+	id, err := uuidParam(r)
+	if err != nil {
+		h.writeErr(w, r, err)
 		return
 	}
 	ids, err := readJSON(r, func(raw any) ([]string, error) {
@@ -563,16 +582,16 @@ func (h *handlers) linkFindingEvidence(w http.ResponseWriter, r *http.Request) {
 		return ids, v.err()
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	engagementID, err := h.visibleFindingEngagement(r.Context(), reader, id)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	if engagementID == "" {
-		httpx.WriteNotFound(w, r, "Finding was not found")
+		h.writeNotFound(w, r, "Finding was not found")
 		return
 	}
 	a, err := h.auth.APIWrite(w, r, "findings:write", authz.FindingCreate, engagementID)
@@ -580,7 +599,7 @@ func (h *handlers) linkFindingEvidence(w http.ResponseWriter, r *http.Request) {
 		err = requireOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	var linked []IDRow
@@ -590,7 +609,7 @@ func (h *handlers) linkFindingEvidence(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.writeJSON(w, 200, linked, r)
@@ -599,7 +618,7 @@ func (h *handlers) linkFindingEvidence(w http.ResponseWriter, r *http.Request) {
 // POST /api/v1/findings/from-template
 func (h *handlers) createFromTemplate(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.auth.APIRead(w, r, "findings:write"); err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	type body struct {
@@ -617,7 +636,7 @@ func (h *handlers) createFromTemplate(w http.ResponseWriter, r *http.Request) {
 		return b, v.err()
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	a, err := h.auth.APIWrite(w, r, "findings:write", authz.FindingCreate, in.engagementID)
@@ -625,7 +644,7 @@ func (h *handlers) createFromTemplate(w http.ResponseWriter, r *http.Request) {
 		err = requireOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	var created Finding
@@ -638,7 +657,7 @@ func (h *handlers) createFromTemplate(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.writeJSON(w, 201, created, r)
@@ -706,7 +725,7 @@ func parseTemplate(raw any, partial bool) (TemplateInput, error) {
 func (h *handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
 	a, err := h.auth.APIRead(w, r, "findings:read")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	params := map[string]any{}
@@ -717,7 +736,7 @@ func (h *handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
 	q := v.optStr(params, "q", strRule{trim: true, max: 200})
 	approved, _ := v.enum(params, "approvedOnly", []string{"true", "false"}, true)
 	if err := v.err(); err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	var data []Template
@@ -727,7 +746,7 @@ func (h *handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.writeJSON(w, 200, data, r)
@@ -740,12 +759,12 @@ func (h *handlers) createTemplate(w http.ResponseWriter, r *http.Request) {
 		err = requireOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	in, err := readJSON(r, func(raw any) (TemplateInput, error) { return parseTemplate(raw, false) })
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	var t Template
@@ -755,7 +774,7 @@ func (h *handlers) createTemplate(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.writeJSON(w, 201, t, r)
@@ -763,14 +782,14 @@ func (h *handlers) createTemplate(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/v1/templates/{id}
 func (h *handlers) getTemplate(w http.ResponseWriter, r *http.Request) {
-	id, err := uuidParam(r)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	a, err := h.auth.APIRead(w, r, "findings:read")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
+		return
+	}
+	id, err := uuidParam(r)
+	if err != nil {
+		h.writeErr(w, r, err)
 		return
 	}
 	var t *Template
@@ -784,11 +803,11 @@ where id = $1 and organisation_id = $2 limit 1`, id, a.OrganisationID))
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	if t == nil {
-		httpx.WriteNotFound(w, r, "Template was not found")
+		h.writeNotFound(w, r, "Template was not found")
 		return
 	}
 	h.writeJSON(w, 200, t, r)
@@ -796,22 +815,22 @@ where id = $1 and organisation_id = $2 limit 1`, id, a.OrganisationID))
 
 // POST /api/v1/templates/{id}
 func (h *handlers) reviseTemplate(w http.ResponseWriter, r *http.Request) {
-	id, err := uuidParam(r)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
 	a, err := h.auth.APIWrite(w, r, "findings:write", authz.TemplateManage, "")
 	if err == nil {
 		err = requireOwner(a)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
+		return
+	}
+	id, err := uuidParam(r)
+	if err != nil {
+		h.writeErr(w, r, err)
 		return
 	}
 	in, err := readJSON(r, func(raw any) (TemplateInput, error) { return parseTemplate(raw, true) })
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	var t Template
@@ -821,7 +840,7 @@ func (h *handlers) reviseTemplate(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	h.writeJSON(w, 201, t, r)
@@ -847,11 +866,11 @@ func isSafeRedirectURL(raw string) bool {
 
 // authoriseEvidenceAccess runs the shared download/preview authorisation.
 func (h *handlers) authoriseEvidenceAccess(w http.ResponseWriter, r *http.Request, action string) (Evidence, error) {
-	id, err := uuidParam(r)
+	org, err := h.auth.OrganisationContext(w, r)
 	if err != nil {
 		return Evidence{}, err
 	}
-	org, err := h.auth.OrganisationContext(w, r)
+	id, err := uuidParam(r)
 	if err != nil {
 		return Evidence{}, err
 	}
@@ -888,7 +907,7 @@ func (h *handlers) evidenceError(w http.ResponseWriter, r *http.Request, err err
 		writeEvidenceNotFound(w)
 		return
 	}
-	httpx.WriteError(w, r, err)
+	h.writeErr(w, r, err)
 }
 
 // POST /api/v1/evidence/{id}/download
@@ -900,19 +919,19 @@ func (h *handlers) downloadEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	provider, err := h.evidence.provider()
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	if signer, ok := provider.(storage.Presigner); ok {
 		downloadURL, err := signer.CreateDownloadURL(r.Context(), row.StorageKey, 120*time.Second,
 			storage.DownloadURLOptions{Filename: row.OriginalFilename, ContentType: row.MediaType})
 		if err != nil {
-			httpx.WriteError(w, r, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		if downloadURL != "" {
 			if !isSafeRedirectURL(downloadURL) {
-				httpx.WriteError(w, r, errors.New("storage provider returned an invalid download URL"))
+				h.writeErr(w, r, errors.New("storage provider returned an invalid download URL"))
 				return
 			}
 			w.Header().Set("Cache-Control", "private, no-store")
@@ -924,7 +943,7 @@ func (h *handlers) downloadEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := provider.Get(r.Context(), row.StorageKey)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	defer body.Close()
@@ -947,12 +966,12 @@ func (h *handlers) previewEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	provider, err := h.evidence.provider()
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	body, err := provider.Get(r.Context(), row.StorageKey)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		h.writeErr(w, r, err)
 		return
 	}
 	defer body.Close()
@@ -992,10 +1011,13 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	httpx.WriteError(w, r, err)
+	h.writeErr(w, r, err)
 }
 
 func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
+	if _, err := h.auth.APIRead(w, r, "evidence:write"); err != nil {
+		return err
+	}
 	engagementID, err := uuidParam(r)
 	if err != nil {
 		return err

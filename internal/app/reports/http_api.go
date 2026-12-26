@@ -97,11 +97,16 @@ func listQuery(r *http.Request) (page, size int, engagementID, status string, er
 	return page, size, engagementID, status, nil
 }
 
+func writeV1Error(w http.ResponseWriter, r *http.Request, err error) {
+	httpx.NoStore(w)
+	httpx.WriteError(w, r, err)
+}
+
 // GET /api/v1/reports
 func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.d.Auth.APIRead(w, r, "reports:read")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	page, size, engagementID, status, err := listQuery(r)
@@ -109,17 +114,18 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
 		err = h.listFor(w, r, actor, page, size, engagementID, status)
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 	}
 }
 
 func (h *handlers) listFor(w http.ResponseWriter, r *http.Request, actor authz.Actor, page, size int, engagementID, status string) error {
 	var args db.Args
 	where := db.And(
-		"organisation_id = "+args.Add(actor.OrganisationID),
-		cond(engagementID != "", func() string { return "engagement_id = " + args.Add(engagementID) }),
-		cond(status != "", func() string { return "status::text = " + args.Add(status) }),
-		authz.EngagementVisibility(actor, "reports.engagement_id", &args),
+		"r.organisation_id = "+args.Add(actor.OrganisationID),
+		"e.deleted_at is null",
+		cond(engagementID != "", func() string { return "r.engagement_id = " + args.Add(engagementID) }),
+		cond(status != "", func() string { return "r.status::text = " + args.Add(status) }),
+		authz.EngagementVisibility(actor, "r.engagement_id", &args),
 	)
 	out := listResponse{Data: []*ReportRow{}, RequestID: httpx.RequestIDOrNil(r)}
 	out.Pagination.Page, out.Pagination.PageSize = page, size
@@ -134,8 +140,9 @@ func (h *handlers) listFor(w http.ResponseWriter, r *http.Request, actor authz.A
 				offset = int64(page-1) * int64(size)
 			}
 		}
-		rows, err := q.Query(ctx, `select `+reportCols+` from reports where `+where+
-			` order by updated_at desc limit `+strconv.Itoa(size)+` offset `+strconv.FormatInt(offset, 10), values...)
+		rows, err := q.Query(ctx, `select `+reportColsR+` from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where `+where+` order by r.updated_at desc limit `+strconv.Itoa(size)+` offset `+strconv.FormatInt(offset, 10), values...)
 		if err != nil {
 			return err
 		}
@@ -150,11 +157,14 @@ func (h *handlers) listFor(w http.ResponseWriter, r *http.Request, actor authz.A
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		return q.QueryRow(ctx, `select count(*)::int from reports where `+where, values...).Scan(&out.Pagination.Total)
+		return q.QueryRow(ctx, `select count(*)::int from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where `+where, values...).Scan(&out.Pagination.Total)
 	})
 	if err != nil {
 		return err
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
@@ -169,7 +179,7 @@ func cond(ok bool, f func() string) string {
 // POST /api/v1/reports
 func (h *handlers) create(w http.ResponseWriter, r *http.Request) {
 	if err := h.createFor(w, r); err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 	}
 }
 
@@ -228,6 +238,7 @@ func (h *handlers) createFor(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusCreated, struct {
 		Data      *Created `json:"data"`
 		RequestID any      `json:"requestId"`
@@ -241,9 +252,11 @@ func (h *handlers) visibleReportEngagement(r *http.Request, actor authz.Actor, i
 	var engagementID string
 	err := h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		var args db.Args
-		where := db.And("id = "+args.Add(id), "organisation_id = "+args.Add(actor.OrganisationID),
-			authz.EngagementVisibility(actor, "reports.engagement_id", &args))
-		err := h.d.DB.Q(ctx).QueryRow(ctx, `select engagement_id::text from reports where `+where+` limit 1`, args.Values()...).Scan(&engagementID)
+		where := db.And("r.id = "+args.Add(id), "r.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null",
+			authz.EngagementVisibility(actor, "r.engagement_id", &args))
+		err := h.d.DB.Q(ctx).QueryRow(ctx, `select r.engagement_id::text from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where `+where+` limit 1`, args.Values()...).Scan(&engagementID)
 		if db.IsNoRows(err) {
 			return nil
 		}
@@ -255,17 +268,17 @@ func (h *handlers) visibleReportEngagement(r *http.Request, actor authz.Actor, i
 // POST /api/v1/reports/{id}/transition
 func (h *handlers) transition(w http.ResponseWriter, r *http.Request) {
 	if err := h.transitionFor(w, r); err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 	}
 }
 
 func (h *handlers) transitionFor(w http.ResponseWriter, r *http.Request) error {
-	id := chi.URLParam(r, "id")
-	if err := zodUUID("id", id); err != nil {
-		return err
-	}
 	principal, err := h.d.Auth.APIRead(w, r, "findings:write")
 	if err != nil {
+		return err
+	}
+	id := chi.URLParam(r, "id")
+	if err := zodUUID("id", id); err != nil {
 		return err
 	}
 	engagementID, err := h.visibleReportEngagement(r, principal, id)
@@ -301,6 +314,7 @@ func (h *handlers) transitionFor(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	emit(r.Context())
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		Data      *ReportRow `json:"data"`
 		RequestID any        `json:"requestId"`
@@ -321,17 +335,17 @@ type exportData struct {
 // POST /api/v1/reports/{id}/export
 func (h *handlers) export(w http.ResponseWriter, r *http.Request) {
 	if err := h.exportFor(w, r); err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 	}
 }
 
 func (h *handlers) exportFor(w http.ResponseWriter, r *http.Request) error {
-	id := chi.URLParam(r, "id")
-	if err := zodUUID("id", id); err != nil {
-		return err
-	}
 	principal, err := h.d.Auth.APIRead(w, r, "findings:write")
 	if err != nil {
+		return err
+	}
+	id := chi.URLParam(r, "id")
+	if err := zodUUID("id", id); err != nil {
 		return err
 	}
 	engagementID, err := h.visibleReportEngagement(r, principal, id)
@@ -392,6 +406,7 @@ func (h *handlers) exportFor(w http.ResponseWriter, r *http.Request) error {
 	if queued {
 		h.afterQueue(versionID)
 	}
+	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		Data      exportData `json:"data"`
 		RequestID any        `json:"requestId"`
@@ -452,9 +467,13 @@ func isSafeRedirectURL(raw string) bool {
 
 // GET /api/v1/reports/{id}/preview
 func (h *handlers) preview(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
+		writeV1Error(w, r, err)
+		return
+	}
 	id := chi.URLParam(r, "id")
 	if err := zodUUID("id", id); err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	_, ws, err := h.sessionWorkspace(w, r, id)
@@ -463,12 +482,12 @@ func (h *handlers) preview(w http.ResponseWriter, r *http.Request) {
 			writeBareError(w, http.StatusNotFound, "Report was not found")
 			return
 		}
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	model, err := parseModel(ws.Current.Content)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -499,7 +518,11 @@ func (h *handlers) download(w http.ResponseWriter, r *http.Request) {
 			writeBareError(w, http.StatusNotFound, "Report export was not found")
 			return
 		}
-		httpx.WriteError(w, r, err)
+		writeV1Error(w, r, err)
+	}
+	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
+		fail(err)
+		return
 	}
 	if err := zodUUID("id", id); err != nil {
 		fail(err)

@@ -5,11 +5,19 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/authz"
 )
 
 // Ports of src/lib/reports/*.test.ts, report-client-view.test.ts and
@@ -291,5 +299,44 @@ func TestCountsPreserveOrder(t *testing.T) {
 	b, _ := c.MarshalJSON()
 	if string(b) != `{"high":1,"critical":2}` {
 		t.Fatal(string(b))
+	}
+}
+
+func TestReportsHandlersAuthenticateBeforeUUIDAndSetNoStore(t *testing.T) {
+	h := &handlers{
+		d: &app.Deps{
+			Auth: &authz.Resolver{Sessions: &session.Store{Names: session.Names(false)}},
+		},
+	}
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		fn     http.HandlerFunc
+	}{
+		{"v1 transition", http.MethodPost, "/api/v1/reports/not-a-uuid/transition", h.transition},
+		{"v1 export", http.MethodPost, "/api/v1/reports/not-a-uuid/export", h.export},
+		{"v1 preview", http.MethodGet, "/api/v1/reports/not-a-uuid/preview", h.preview},
+		{"v1 download", http.MethodPost, "/api/v1/reports/not-a-uuid/exports/invalid", h.download},
+		{"app revise template", http.MethodPost, "/api/app/reports/templates/not-a-uuid/revise", h.reviseTemplateAction},
+		{"app create revision", http.MethodPost, "/api/app/reports/reports/not-a-uuid/create-revision", h.createRevisionAction},
+		{"app edit page data", http.MethodGet, "/api/app/reports/reports/not-a-uuid/edit", h.editPageData},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{bad"))
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", "not-a-uuid")
+			rctx.URLParams.Add("format", "invalid")
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			rec := httptest.NewRecorder()
+			tc.fn(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401 before UUID check, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
+			}
+		})
 	}
 }

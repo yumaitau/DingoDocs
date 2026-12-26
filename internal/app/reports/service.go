@@ -174,6 +174,8 @@ type ReportRow struct {
 
 const reportCols = `id::text, organisation_id::text, client_id::text, engagement_id::text, template_id::text, template_version, title, kind, status::text, retain_until, current_version, created_by::text, created_at, updated_at`
 
+const reportColsR = `r.id::text, r.organisation_id::text, r.client_id::text, r.engagement_id::text, r.template_id::text, r.template_version, r.title, r.kind, r.status::text, r.retain_until, r.current_version, r.created_by::text, r.created_at, r.updated_at`
+
 func scanReport(row pgx.Row) (*ReportRow, error) {
 	var r ReportRow
 	err := row.Scan(&r.ID, &r.OrganisationID, &r.ClientID, &r.EngagementID, &r.TemplateID, &r.TemplateVersion, &r.Title, &r.Kind, &r.Status, &r.RetainUntil, &r.CurrentVersion, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt)
@@ -266,7 +268,9 @@ func (s *Service) requireReport(ctx context.Context, organisationID, id string) 
 	if !db.IsUUID(id) {
 		return nil, ScopeError("")
 	}
-	r, err := scanReport(s.q(ctx).QueryRow(ctx, `select `+reportCols+` from reports where id = $1 and organisation_id = $2 limit 1`, id, organisationID))
+	r, err := scanReport(s.q(ctx).QueryRow(ctx, `select `+reportColsR+` from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, id, organisationID))
 	if db.IsNoRows(err) {
 		return nil, ScopeError("")
 	}
@@ -1679,7 +1683,9 @@ rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, s
 // PresentClientReport mirrors presentClientReport.
 func (s *Service) PresentClientReport(ctx context.Context, organisationID string, model *DocumentModel) (*DocumentModel, error) {
 	var engagementID string
-	err := s.q(ctx).QueryRow(ctx, `select engagement_id::text from reports where id::text = $1 and organisation_id = $2 limit 1`, model.ReportID, organisationID).Scan(&engagementID)
+	err := s.q(ctx).QueryRow(ctx, `select r.engagement_id::text from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where r.id::text = $1 and r.organisation_id = $2 and e.deleted_at is null limit 1`, model.ReportID, organisationID).Scan(&engagementID)
 	if db.IsNoRows(err) {
 		return FilterClientReportModel(model, map[string]bool{}, map[string]bool{}), nil
 	}

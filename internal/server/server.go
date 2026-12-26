@@ -76,6 +76,7 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 	// sees which methods a known /api path has (nextRouteMethods).
 	root.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
+			httpx.NoStore(w)
 			httpx.WriteNotFound(w, r, "")
 			return
 		}
@@ -85,6 +86,7 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 	// so an /api path here is unknown (or used a method chi cannot route).
 	root.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
+			httpx.NoStore(w)
 			httpx.WriteNotFound(w, r, "")
 			return
 		}
@@ -116,6 +118,7 @@ func recoverer(next http.Handler) http.Handler {
 					panic(v)
 				}
 				logx.Error("http.panic", map[string]any{"requestId": httpx.RequestID(r), "path": r.URL.Path, "errorType": fmt.Sprintf("%T", v)})
+				httpx.NoStore(w)
 				httpx.WriteError(w, r, apperr.Domain("panic"))
 			}
 		}()

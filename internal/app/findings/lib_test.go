@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"net/textproto"
 	"net/url"
@@ -15,10 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/authz"
 	"dingodocs/internal/config"
 	"dingodocs/internal/storage"
 )
@@ -542,5 +546,53 @@ func TestAssistOperatorOllamaOriginGuards(t *testing.T) {
 	badUser := newAssist(map[string]string{"OLLAMA_BASE_URL": "http://user:pass@ollama.internal:11434"})
 	if badUser.isOperatorOllamaOrigin("http://ollama.internal:11434/api/generate") {
 		t.Fatal("operator URL with credentials must not be trusted")
+	}
+}
+
+func TestFindingsHandlersAuthenticateBeforeUUIDAndBody(t *testing.T) {
+	h := &handlers{
+		auth: &authz.Resolver{Sessions: &session.Store{Names: session.Names(false)}},
+	}
+	x := &actions{handlers: h}
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		fn     http.HandlerFunc
+	}{
+		{"v1 get finding", http.MethodGet, "/api/v1/findings/not-a-uuid", h.getFinding},
+		{"v1 patch finding", http.MethodPatch, "/api/v1/findings/not-a-uuid", h.patchFinding},
+		{"v1 transition finding", http.MethodPost, "/api/v1/findings/not-a-uuid/transition", h.transitionFinding},
+		{"v1 retest finding", http.MethodPost, "/api/v1/findings/not-a-uuid/retest", h.retestFinding},
+		{"v1 link evidence", http.MethodPost, "/api/v1/findings/not-a-uuid/evidence", h.linkFindingEvidence},
+		{"v1 get template", http.MethodGet, "/api/v1/templates/not-a-uuid", h.getTemplate},
+		{"v1 revise template", http.MethodPost, "/api/v1/templates/not-a-uuid", h.reviseTemplate},
+		{"v1 preview evidence", http.MethodGet, "/api/v1/evidence/not-a-uuid/preview", h.previewEvidence},
+		{"v1 upload evidence", http.MethodPost, "/api/v1/engagements/not-a-uuid/evidence", h.uploadEvidence},
+		{"app revise template", http.MethodPost, "/api/app/findings/templates/not-a-uuid/revise", x.reviseTemplate},
+		{"app review template", http.MethodPost, "/api/app/findings/templates/not-a-uuid/review", x.reviewTemplate},
+		{"app findings section", http.MethodGet, "/api/app/findings/engagements/not-a-uuid/findings", x.findingsSection},
+		{"app bulk update", http.MethodPost, "/api/app/findings/engagements/not-a-uuid/bulk-update", x.bulkUpdate},
+		{"app update narrative", http.MethodPost, "/api/app/findings/findings/not-a-uuid/narrative", x.updateNarrative},
+		{"app transition", http.MethodPost, "/api/app/findings/findings/not-a-uuid/transition", x.transition},
+		{"app request assist", http.MethodPost, "/api/app/findings/findings/not-a-uuid/assist", x.requestAssist},
+		{"app accept assist", http.MethodPost, "/api/app/findings/findings/not-a-uuid/assist/accept", x.acceptAssist},
+		{"app annotate", http.MethodPost, "/api/app/findings/evidence/not-a-uuid/annotations", x.annotate},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{bad"))
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", "not-a-uuid")
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			rec := httptest.NewRecorder()
+			tc.fn(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401 before UUID/body parse, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
+			}
+		})
 	}
 }

@@ -93,8 +93,8 @@ func TestUnknownAPIIsJSON404(t *testing.T) {
 	h := newHandler(t, testDeps(t, nil), Domains)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/nope", nil))
-	if rec.Code != 404 || !strings.Contains(rec.Body.String(), `"code":"not_found"`) || !strings.Contains(rec.Body.String(), `"requestId"`) {
-		t.Fatal(rec.Code, rec.Body.String())
+	if rec.Code != 404 || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), `"code":"not_found"`) || !strings.Contains(rec.Body.String(), `"requestId"`) {
+		t.Fatal(rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
 	}
 }
 

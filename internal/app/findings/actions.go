@@ -77,6 +77,11 @@ func (x *actions) fail(w http.ResponseWriter, r *http.Request, err error, fallba
 	httpx.WriteActionError(w, r, err, fallback)
 }
 
+func (x *actions) writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	httpx.NoStore(w)
+	httpx.WriteError(w, r, err)
+}
+
 // run executes fn in the actor's tenant scope.
 func (x *actions) run(r *http.Request, a authz.Actor, fn func(ctx context.Context) error) error {
 	return x.auth.RunInOrganisation(r.Context(), a, fn)
@@ -93,7 +98,7 @@ type libraryClient struct {
 func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 	a, err := x.auth.InternalContext(w, r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	q := r.URL.Query()
@@ -125,7 +130,7 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	httpx.NoStore(w)
@@ -225,12 +230,12 @@ func templateFromForm(f form, includeStableKey bool) (TemplateInput, error) {
 func (x *actions) createTemplate(w http.ResponseWriter, r *http.Request) {
 	a, _, err := x.auth.RequirePermission(w, r, authz.TemplateManage, "")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	in, err := templateFromForm(f, true)
@@ -249,19 +254,19 @@ func (x *actions) createTemplate(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/templates/{id}/revise
 func (x *actions) reviseTemplate(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if !db.IsUUID(id) {
-		httpx.WriteError(w, r, idValidation("templateId"))
-		return
-	}
 	a, _, err := x.auth.RequirePermission(w, r, authz.TemplateManage, "")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if !db.IsUUID(id) {
+		x.writeErr(w, r, idValidation("templateId"))
 		return
 	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	in, err := templateFromForm(f, false)
@@ -280,19 +285,19 @@ func (x *actions) reviseTemplate(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/templates/{id}/review
 func (x *actions) reviewTemplate(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if !db.IsUUID(id) {
-		httpx.WriteError(w, r, idValidation("templateId"))
-		return
-	}
 	a, _, err := x.auth.RequirePermission(w, r, authz.TemplateManage, "")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if !db.IsUUID(id) {
+		x.writeErr(w, r, idValidation("templateId"))
 		return
 	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	v := &validator{}
@@ -317,12 +322,12 @@ func (x *actions) reviewTemplate(w http.ResponseWriter, r *http.Request) {
 func (x *actions) createRiskMatrix(w http.ResponseWriter, r *http.Request) {
 	a, _, err := x.auth.RequirePermission(w, r, authz.TemplateManage, "")
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	v := &validator{}
@@ -386,13 +391,13 @@ and deleted_at is null order by name asc`, org, engagementID)
 // workspaceActor resolves the page context: internal session + engagement
 // access (getEngagementWorkspace returned null => 404).
 func (x *actions) workspaceActor(w http.ResponseWriter, r *http.Request) (authz.Actor, string, error) {
-	engagementID := chi.URLParam(r, "id")
-	if !db.IsUUID(engagementID) {
-		return authz.Actor{}, "", apperr.EngagementAccess()
-	}
 	a, err := x.auth.InternalContext(w, r)
 	if err != nil {
 		return a, "", err
+	}
+	engagementID := chi.URLParam(r, "id")
+	if !db.IsUUID(engagementID) {
+		return authz.Actor{}, "", apperr.EngagementAccess()
 	}
 	if _, err := x.checker.AssertEngagementAccess(r.Context(), a.UserID, a.OrganisationID, engagementID); err != nil {
 		return a, "", err
@@ -459,7 +464,7 @@ func qaInputs(rows []EngagementFinding) []QaFindingInput {
 func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 	a, engagementID, err := x.workspaceActor(w, r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	data := FindingsSectionData{Findings: []FindingView{}, Templates: []TemplateOption{}, Evidence: []EvidenceOption{}}
@@ -507,7 +512,7 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	httpx.NoStore(w)
@@ -518,7 +523,7 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 func (x *actions) qaSection(w http.ResponseWriter, r *http.Request) {
 	a, engagementID, err := x.workspaceActor(w, r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	var rows []QaFinding
@@ -528,7 +533,7 @@ func (x *actions) qaSection(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	if rows == nil {
@@ -565,7 +570,7 @@ type EvidenceSectionData struct {
 func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 	a, engagementID, err := x.workspaceActor(w, r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	var rows []Evidence
@@ -586,7 +591,7 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	data := EvidenceSectionData{Evidence: make([]EvidenceRow, len(rows)), Assets: assets}
@@ -601,19 +606,23 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/engagements/{id}/findings (createEngagementFindingAction)
 func (x *actions) createEngagementFinding(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	engagementID := chi.URLParam(r, "id")
 	if !db.IsUUID(engagementID) {
-		httpx.WriteError(w, r, idValidation("engagementId"))
+		x.writeErr(w, r, idValidation("engagementId"))
 		return
 	}
 	a, _, err := x.auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	v := &validator{}
@@ -638,14 +647,18 @@ func (x *actions) createEngagementFinding(w http.ResponseWriter, r *http.Request
 
 // POST /api/app/findings/engagements/{id}/bulk-update
 func (x *actions) bulkUpdate(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	engagementID := chi.URLParam(r, "id")
 	if !db.IsUUID(engagementID) {
-		httpx.WriteError(w, r, idValidation("engagementId"))
+		x.writeErr(w, r, idValidation("engagementId"))
 		return
 	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	v := &validator{}
@@ -654,7 +667,7 @@ func (x *actions) bulkUpdate(w http.ResponseWriter, r *http.Request) {
 	severity, _ := v.enum(m, "severity", append([]string{""}, Severities...), true)
 	visible, _ := v.enum(m, "clientVisible", []string{"", "true", "false"}, true)
 	if err := v.err(); err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	var clientVisible *bool
@@ -663,7 +676,7 @@ func (x *actions) bulkUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	a, _, err := x.auth.RequirePermission(w, r, authz.Permission(BulkUpdatePermission(status, clientVisible)), engagementID)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	ids := f.all("ids")
@@ -685,14 +698,18 @@ func (x *actions) bulkUpdate(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/engagements/{id}/qa-lint (runFindingQaLintAction)
 func (x *actions) qaLint(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	engagementID := chi.URLParam(r, "id")
 	if !db.IsUUID(engagementID) {
-		httpx.WriteError(w, r, idValidation("engagementId"))
+		x.writeErr(w, r, idValidation("engagementId"))
 		return
 	}
 	a, _, err := x.auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	var rows []EngagementFinding
@@ -830,9 +847,13 @@ var complianceTags = []string{"PCI DSS", "ISO 27001", "SOC 2", "NIST CSF", "CMMC
 
 // POST /api/app/findings/findings/{id}/narrative (updateFindingNarrativeAction)
 func (x *actions) updateNarrative(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
@@ -874,12 +895,12 @@ func (x *actions) updateNarrative(w http.ResponseWriter, r *http.Request) {
 	due := v.optStr(m, "dueAt", strRule{})
 	summary, _ := v.str(m, "changeSummary", strRule{trim: true, min: 3, max: 500})
 	if err := v.err(); err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	if due != nil && *due != "" {
 		if in.DueAt, err = parseJSDate(*due); err != nil {
-			httpx.WriteError(w, r, err)
+			x.writeErr(w, r, err)
 			return
 		}
 	}
@@ -913,9 +934,13 @@ func (x *actions) updateNarrative(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/findings/{id}/transition (transitionFindingAction)
 func (x *actions) transition(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	engagementID, err := engagementFromForm(f)
@@ -924,7 +949,7 @@ func (x *actions) transition(w http.ResponseWriter, r *http.Request) {
 		err = idValidation("findingId")
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	v := &validator{}
@@ -934,7 +959,7 @@ func (x *actions) transition(w http.ResponseWriter, r *http.Request) {
 	override, _ := m["override"].(string)
 	reason := v.optStr(m, "overrideReason", strRule{trim: true, max: 2_000})
 	if err := v.err(); err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	permission := TransitionPermission(to)
@@ -943,7 +968,7 @@ func (x *actions) transition(w http.ResponseWriter, r *http.Request) {
 	}
 	a, _, err := x.auth.RequirePermission(w, r, authz.Permission(permission), engagementID)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	err = x.run(r, a, func(ctx context.Context) error {
@@ -963,9 +988,13 @@ func (x *actions) transition(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/findings/{id}/comments (addFindingCommentAction)
 func (x *actions) addComment(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
@@ -978,7 +1007,7 @@ func (x *actions) addComment(w http.ResponseWriter, r *http.Request) {
 	body, _ := v.str(m, "body", strRule{trim: true, min: 1, max: 20_000})
 	visibility, _ := v.enum(m, "visibility", []string{"private", "team", "client"}, false)
 	if err := v.err(); err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	err = x.run(r, a, func(ctx context.Context) error {
@@ -994,9 +1023,13 @@ func (x *actions) addComment(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/findings/{id}/evidence-links (linkFindingEvidenceAction)
 func (x *actions) linkEvidence(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
@@ -1015,9 +1048,13 @@ func (x *actions) linkEvidence(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/findings/{id}/apply-template (updateFindingFromTemplateAction)
 func (x *actions) applyTemplate(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
@@ -1036,9 +1073,13 @@ func (x *actions) applyTemplate(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/findings/{id}/enrich-intel (enrichFindingIntelAction)
 func (x *actions) enrichIntel(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
@@ -1149,7 +1190,7 @@ func (s *Service) EnrichIntel(ctx context.Context, a authz.Actor, findingID stri
 	}
 	err = auth.RunInOrganisation(ctx, a, func(ctx context.Context) error {
 		if _, err := s.d.DB.Q(ctx).Exec(ctx, `update findings set epss_score = $1, kev = $2, "references" = $3, updated_at = now()
-where id = $4 and organisation_id = $5`, score, inKev, refs, f.ID, a.OrganisationID); err != nil {
+where id = $4 and organisation_id = $5 and deleted_at is null`, score, inKev, refs, f.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		return s.audit(ctx, actorOf(a), auditRow{Action: "finding.intel_enriched", TargetType: "finding", TargetID: f.ID,
@@ -1208,8 +1249,16 @@ type findingAssistError struct {
 }
 
 // POST /api/app/findings/findings/{id}/assist (requestFindingAssistAction)
-// Always 200 with the state object, like useActionState.
+// Always 200 with the state object for authenticated callers, like useActionState.
 func (x *actions) requestAssist(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		if e, okE := apperr.As(err); okE && e.Status == http.StatusUnauthorized {
+			x.writeErr(w, r, err)
+			return
+		}
+		ok(w, findingAssistError{Error: userFacing(err, "AI assist failed")})
+		return
+	}
 	state := func() (FindingAssistState, error) {
 		f, err := readForm(r)
 		if err != nil {
@@ -1264,9 +1313,13 @@ func (x *actions) requestAssist(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/findings/{id}/assist/accept (acceptFindingAssistAction)
 func (x *actions) acceptAssist(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	v := &validator{}
@@ -1274,11 +1327,11 @@ func (x *actions) acceptAssist(w http.ResponseWriter, r *http.Request) {
 	field, _ := v.enum(m, "field", []string{"remediation", "executiveSummary", "reproductionSteps", "technicalDetail"}, false)
 	draft, _ := v.str(m, "draft", strRule{trim: true, min: 1, max: 50_000})
 	if _, err := engagementFromForm(f); err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	if err := v.err(); err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	a, _, findingID, err := x.findingAction(w, r, f, authz.FindingCreate)
@@ -1310,9 +1363,15 @@ func (x *actions) acceptAssist(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/app/findings/evidence/{id}/annotations (createEvidenceAnnotationAction)
 func (x *actions) annotate(w http.ResponseWriter, r *http.Request) {
+	// Annotation is staff-only; client roles also hold evidence:upload.
+	org, err := x.auth.InternalContext(w, r)
+	if err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	f, err := readForm(r)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	engagementID, err := engagementFromForm(f)
@@ -1321,23 +1380,17 @@ func (x *actions) annotate(w http.ResponseWriter, r *http.Request) {
 		err = idValidation("evidenceId")
 	}
 	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	// Annotation is staff-only; client roles also hold evidence:upload.
-	org, err := x.auth.InternalContext(w, r)
-	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	roles, err := x.checker.RequireActorPermission(r.Context(), org.UserID, org.OrganisationID, authz.EvidenceUpload, engagementID)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	op, err := parseAnnotation(f)
 	if err != nil {
-		httpx.WriteError(w, r, err)
+		x.writeErr(w, r, err)
 		return
 	}
 	var actor EvidenceActor
