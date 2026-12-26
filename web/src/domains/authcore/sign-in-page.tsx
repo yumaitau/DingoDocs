@@ -29,6 +29,10 @@ export function initialSignInError(search: URLSearchParams) {
   if (code === SSO_FAILED_ERROR) return SSO_FAILED_MESSAGE;
   if (code === "session_revoked")
     return "An administrator signed you out of this organisation. Sign in again to continue.";
+  if (code === "USER_DISABLED")
+    return "This account has been disabled. Contact an administrator.";
+  if (code === "BANNED_USER")
+    return "This account has been suspended. Contact an administrator.";
   return "";
 }
 

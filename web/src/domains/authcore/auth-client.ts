@@ -68,9 +68,22 @@ export async function authFetch<T>(
   return { data: parsed as T, error: null };
 }
 
-/** Allows same-origin relative paths (never protocol-relative) and http(s) URLs. */
+/** Allows same-origin relative paths (never protocol-relative) and credential-free http(s) URLs. */
 export function isSafeAuthRedirect(url: string) {
-  return !/[\0\r\n\t\\]/.test(url) && /^(\/(?!\/)|https?:\/\/)/.test(url);
+  if (!url || /[\u0000-\u001f\u007f\\]/.test(url)) return false;
+  if (/^\/(?!\/)/.test(url)) return true;
+  if (!/^https?:\/\//i.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.hostname !== "" &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Navigation seam used by followRedirect so tests work without redefining jsdom's unforgeable window.location. */

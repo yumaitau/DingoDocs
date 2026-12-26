@@ -447,6 +447,7 @@ function FindingCard({
         <div className="space-y-4">
           {canWrite && (
             <form
+              key={`${finding.id}:${finding.clientOwner ?? ""}`}
               onSubmit={remediation.submit(`${base}/submit-remediation`, {
                 findingId: finding.id,
               })}

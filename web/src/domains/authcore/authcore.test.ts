@@ -91,6 +91,12 @@ describe("initialSignInError", () => {
     ).toBe(
       "An administrator signed you out of this organisation. Sign in again to continue.",
     );
+    expect(initialSignInError(new URLSearchParams("error=USER_DISABLED"))).toBe(
+      "This account has been disabled. Contact an administrator.",
+    );
+    expect(initialSignInError(new URLSearchParams("error=BANNED_USER"))).toBe(
+      "This account has been suspended. Contact an administrator.",
+    );
     expect(initialSignInError(new URLSearchParams(""))).toBe("");
   });
 });
@@ -226,10 +232,14 @@ describe("auth client", () => {
     ])
       expect(isSafeAuthRedirect(safe)).toBe(true);
     for (const unsafe of [
+      "",
       "//evil.example/phish",
       "https:evil.example",
+      "https://",
+      "https://user:pass@idp.example/logout",
       "javascript:alert(1)",
       "/ok\r\nSet-Cookie: x=1",
+      "/ok\u0007bell",
       "/\\evil.example",
     ])
       expect(isSafeAuthRedirect(unsafe)).toBe(false);

@@ -222,7 +222,11 @@ export default function SettingsPage() {
                     active session(s)
                   </p>
                 </div>
-                <form onSubmit={updateRole.onSubmit} className="flex gap-2">
+                <form
+                  key={`${member.userId}:${member.role}`}
+                  onSubmit={updateRole.onSubmit}
+                  className="flex gap-2"
+                >
                   <input type="hidden" name="userId" value={member.userId} />
                   <label className="block">
                     <span className="sr-only">Role for {member.email}</span>
@@ -232,6 +236,11 @@ export default function SettingsPage() {
                       defaultValue={member.role}
                       disabled={member.userId === data.userId}
                     >
+                      {!roles.includes(member.role) ? (
+                        <option value={member.role} disabled>
+                          {member.role.replaceAll("_", " ")}
+                        </option>
+                      ) : null}
                       {roles.map((role) => (
                         <option key={role} value={role}>
                           {role.replaceAll("_", " ")}
