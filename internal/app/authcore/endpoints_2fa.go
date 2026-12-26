@@ -88,19 +88,21 @@ func (e *Engine) twoFactorSignInHook(c *rc, user *userRow, s *sessionRow) (any, 
 	if hasTrust {
 		c.expireCookie(c.trustDeviceCookieName(), trustOpts)
 	}
-	c.deleteSessionCookie(true)
-	if err := e.deleteSession(c.ctx, c.r, s.Token); err != nil {
-		return nil, false, err
-	}
 	maxAge := twoFactorCookieMaxAge
 	identifier := "2fa-" + randomFrom(20, alphaDefault)
 	expiresAt := e.now().Add(time.Duration(maxAge) * time.Second)
-	if err := e.createVerification(c.ctx, identifier, user.ID, expiresAt); err != nil {
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		if err := e.deleteSession(ctx, c.r, s.Token); err != nil {
+			return err
+		}
+		if err := e.createVerification(ctx, identifier, user.ID, expiresAt); err != nil {
+			return err
+		}
+		return e.createVerification(ctx, "2fa-attempts-"+identifier, "0", expiresAt)
+	}); err != nil {
 		return nil, false, err
 	}
-	if err := e.createVerification(c.ctx, "2fa-attempts-"+identifier, "0", expiresAt); err != nil {
-		return nil, false, err
-	}
+	c.deleteSessionCookie(true)
 	c.setSignedCookie(c.twoFactorCookieName(), identifier, e.authCookieOptions(&maxAge))
 	methods := []string{}
 	if tf, err := e.findTwoFactor(c.ctx, user.ID); err != nil {
@@ -151,30 +153,57 @@ func (e *Engine) verifyTwoFactorContext(c *rc) (*twoFactorContext, error) {
 	return &twoFactorContext{user: *u, signedID: id, expires: v.ExpiresAt}, nil
 }
 
-// beginAttempt mirrors beginAttempt(5) for sign-in challenges.
+// beginAttempt mirrors beginAttempt(5) for sign-in challenges, serialising
+// concurrent requests on the verification row so parallel brute-force
+// requests cannot race past the 5-attempt cap.
 func (e *Engine) beginAttempt(c *rc, t *twoFactorContext) (recordFailure func(), err error) {
 	identifier := "2fa-attempts-" + t.signedID
-	consumed, err := e.consumeVerification(c.ctx, identifier)
-	if err != nil || consumed == nil {
+	var missing, exceeded bool
+	err = e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		var id, val string
+		var expiresAt time.Time
+		found := false
+		for _, cand := range []string{hashIdentifier(identifier), identifier} {
+			qErr := e.q(ctx).QueryRow(ctx, `select id, value, expires_at from verification_tokens where identifier = $1 order by created_at desc limit 1 for update`, cand).Scan(&id, &val, &expiresAt)
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				continue
+			}
+			if qErr != nil {
+				return qErr
+			}
+			found = true
+			break
+		}
+		if !found || expiresAt.Before(e.now()) {
+			missing = true
+			return nil
+		}
+		attempts, perr := strconv.Atoi(val)
+		if perr != nil || attempts < 0 {
+			attempts = 5
+		}
+		if attempts >= 5 {
+			exceeded = true
+			if err := e.deleteVerification(ctx, identifier); err != nil {
+				return err
+			}
+			_, err := e.consumeVerification(ctx, t.signedID)
+			return err
+		}
+		_, err := e.q(ctx).Exec(ctx, `update verification_tokens set value = $2, updated_at = $3 where id = $1`, id, strconv.Itoa(attempts+1), e.now())
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if missing {
 		return nil, err2FAInvalidCookie()
 	}
-	attempts, perr := strconv.Atoi(consumed.Value)
-	if perr != nil || attempts < 0 {
-		attempts = 5
-	}
-	if attempts >= 5 {
-		_, _ = e.consumeVerification(c.ctx, t.signedID)
+	if exceeded {
 		c.expireCookie(c.twoFactorCookieName(), e.authCookieOptions(nil))
 		return nil, err2FATooManyAttempts()
 	}
-	rearm := func(n int) {
-		_ = e.createVerification(c.ctx, identifier, strconv.Itoa(n), t.expires)
-	}
-	rearm(attempts)
-	return func() {
-		_ = e.deleteVerification(c.ctx, identifier)
-		rearm(attempts + 1)
-	}, nil
+	return func() {}, nil
 }
 
 func (e *Engine) assertNotLocked(c *rc, tf *twoFactorRow) error {
@@ -205,8 +234,15 @@ func (e *Engine) finishTwoFactor(c *rc, t *twoFactorContext, trustDevice bool) (
 	if t.session != nil {
 		return tokenUserResponse{Token: &t.session.Session.Token, User: t.user.out()}, nil
 	}
-	consumed, err := e.consumeVerification(c.ctx, t.signedID)
-	if err != nil {
+	var consumed *verification
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		v, err := e.consumeVerification(ctx, t.signedID)
+		if err != nil {
+			return err
+		}
+		consumed = v
+		return e.deleteVerification(ctx, "2fa-attempts-"+t.signedID)
+	}); err != nil {
 		return nil, err
 	}
 	if consumed == nil || consumed.Value != t.user.ID {
@@ -425,6 +461,10 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 	if tf == nil || (signIn && !tf.Verified) {
 		return nil, err2FATOTPNotEnabled()
 	}
+	key, err := decryptTOTPSecret(e.secret, tf.Secret)
+	if err != nil {
+		return nil, err
+	}
 	var fail func()
 	if signIn {
 		if err := e.assertNotLocked(c, tf); err != nil {
@@ -433,10 +473,6 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 		if fail, err = e.beginAttempt(c, t); err != nil {
 			return nil, err
 		}
-	}
-	key, err := decryptTOTPSecret(e.secret, tf.Secret)
-	if err != nil {
-		return nil, err
 	}
 	if !verifyTOTP(key, code, e.now()) {
 		if signIn {
@@ -536,17 +572,26 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	tag, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set backup_codes = $3 where id = $1 and backup_codes = $2 and user_id = $4`, tf.ID, tf.BackupCodes, enc, t.user.ID)
-	if err != nil {
+	var conflict bool
+	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		tag, err := e.q(ctx).Exec(ctx, `update two_factor set backup_codes = $3 where id = $1 and backup_codes = $2 and user_id = $4`, tf.ID, tf.BackupCodes, enc, t.user.ID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			conflict = true
+			return nil
+		}
+		if signIn {
+			_, err = e.q(ctx).Exec(ctx, `update two_factor set failed_verification_count = 0, locked_until = null where id = $1 and user_id = $2`, tf.ID, tf.UserID)
+			return err
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if tag.RowsAffected() == 0 {
+	if conflict {
 		return nil, messageOnly(409, "Failed to verify backup code. Please try again.")
-	}
-	if signIn {
-		if err := e.resetFailures(c, tf); err != nil {
-			return nil, err
-		}
 	}
 	if !disableSession {
 		return e.finishTwoFactor(c, t, trustDevice)

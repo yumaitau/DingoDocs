@@ -78,14 +78,16 @@ func (s *ScimService) CreateScimToken(ctx context.Context, organisationID, userI
 		return
 	}
 	token = "scim_" + base64.RawURLEncoding.EncodeToString(buf)
-	q := s.DB.Q(ctx)
-	if _, err = q.Exec(ctx, `update scim_tokens set revoked_at = $2 where organisation_id = $1 and revoked_at is null`, organisationID, s.now()); err != nil {
-		return
-	}
-	if err = q.QueryRow(ctx, `insert into scim_tokens (organisation_id, token_hash) values ($1, $2) returning id, created_at`, organisationID, HashScimToken(token)).Scan(&id, &createdAt); err != nil {
-		return
-	}
-	err = insertAudit(ctx, q, auditRow{OrganisationID: organisationID, ActorID: userID, Action: "scim.token.created", TargetType: "scim_token", TargetID: id})
+	err = s.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.DB.Q(ctx)
+		if _, err := q.Exec(ctx, `update scim_tokens set revoked_at = $2 where organisation_id = $1 and revoked_at is null`, organisationID, s.now()); err != nil {
+			return err
+		}
+		if err := q.QueryRow(ctx, `insert into scim_tokens (organisation_id, token_hash) values ($1, $2) returning id, created_at`, organisationID, HashScimToken(token)).Scan(&id, &createdAt); err != nil {
+			return err
+		}
+		return insertAudit(ctx, q, auditRow{OrganisationID: organisationID, ActorID: userID, Action: "scim.token.created", TargetType: "scim_token", TargetID: id})
+	})
 	return
 }
 
@@ -428,14 +430,13 @@ func (s *ScimService) CreateScimUser(ctx context.Context, organisationID string,
 			if err := tq.QueryRow(ctx, `insert into users (email, name, email_verified) values ($1, $2, true) returning id`, email, displayName).Scan(&userID); err != nil {
 				return err
 			}
-			_, err := tq.Exec(ctx, `insert into organisation_members (organisation_id, user_id, role, joined_at, deleted_at) values ($1, $2, 'read_only', $3, $4)`,
-				organisationID, userID, s.now(), deletedAt)
-			return err
+			if _, err := tq.Exec(ctx, `insert into organisation_members (organisation_id, user_id, role, joined_at, deleted_at) values ($1, $2, 'read_only', $3, $4)`,
+				organisationID, userID, s.now(), deletedAt); err != nil {
+				return err
+			}
+			return s.auditScim(ctx, organisationID, "scim.user.created", userID, map[string]any{"active": active})
 		})
 		if err != nil {
-			return ScimUser{}, err
-		}
-		if err := s.auditScim(ctx, organisationID, "scim.user.created", userID, map[string]any{"active": active}); err != nil {
 			return ScimUser{}, err
 		}
 		u, err := s.GetScimUser(ctx, organisationID, userID)
@@ -460,11 +461,13 @@ func (s *ScimService) CreateScimUser(ctx context.Context, organisationID string,
 		if !emailVerified {
 			return ScimUser{}, &ScimRequestError{409, "An unverified account already uses this email; it must be verified or removed before provisioning", "uniqueness"}
 		}
-		if _, err := q.Exec(ctx, `insert into organisation_members (organisation_id, user_id, role, joined_at, deleted_at) values ($1, $2, 'read_only', $3, $4) on conflict do nothing`,
-			organisationID, existingID, s.now(), deletedAt); err != nil {
-			return ScimUser{}, err
-		}
-		if err := s.auditScim(ctx, organisationID, "scim.user.created", existingID, map[string]any{"active": active, "existingUser": true}); err != nil {
+		if err := s.DB.Tx(ctx, func(ctx context.Context) error {
+			if _, err := s.DB.Q(ctx).Exec(ctx, `insert into organisation_members (organisation_id, user_id, role, joined_at, deleted_at) values ($1, $2, 'read_only', $3, $4) on conflict do nothing`,
+				organisationID, existingID, s.now(), deletedAt); err != nil {
+				return err
+			}
+			return s.auditScim(ctx, organisationID, "scim.user.created", existingID, map[string]any{"active": active, "existingUser": true})
+		}); err != nil {
 			return ScimUser{}, err
 		}
 	}
@@ -796,7 +799,7 @@ func (s *ScimService) PatchScimGroup(ctx context.Context, sc ScimOrgContext, gro
 		var id, role string
 		// Non-UUID values cannot match; TS would surface a cast error as a
 		// 400 "SCIM group patch failed". Keep that failure mode.
-		err := q.QueryRow(ctx, `select id, role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1`, sc.OrganisationID, userID).Scan(&id, &role)
+		err := q.QueryRow(ctx, `select id, role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`, sc.OrganisationID, userID).Scan(&id, &role)
 		if db.IsNoRows(err) {
 			continue
 		}

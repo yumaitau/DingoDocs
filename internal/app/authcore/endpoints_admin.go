@@ -117,12 +117,12 @@ func (e *Engine) adminSetRole(c *rc) (any, error) {
 	if _, err := e.adminTarget(c, id); err != nil {
 		return nil, err
 	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `update users set role = $2, updated_at = $3 where id = $1`, id, role, e.now()); err != nil {
-		return nil, err
-	}
-	u, err := e.findUserByID(c.ctx, id)
+	u, err := scanUser(e.q(c.ctx).QueryRow(c.ctx, `update users set role = $2, updated_at = $3 where id = $1 returning `+userColumns, id, role, e.now()))
 	if err != nil {
 		return nil, err
+	}
+	if u == nil {
+		return nil, apiErr(404, "USER_NOT_FOUND", "User not found")
 	}
 	return userEnvelope{u.out()}, nil
 }
@@ -342,19 +342,21 @@ func (e *Engine) adminUpdateUser(c *rc) (any, error) {
 	sets, args := userAssignments(data, []any{id})
 	args = append(args, e.now())
 	sets = append(sets, "updated_at = $"+strconv.Itoa(len(args)))
+	var u *userRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-		if _, err := e.q(ctx).Exec(ctx, `update users set `+strings.Join(sets, ", ")+` where id = $1`, args...); err != nil {
+		updated, err := scanUser(e.q(ctx).QueryRow(ctx, `update users set `+strings.Join(sets, ", ")+` where id = $1 returning `+userColumns, args...))
+		if err != nil {
 			return err
 		}
+		if updated == nil {
+			return apiErr(404, "USER_NOT_FOUND", "User not found")
+		}
+		u = updated
 		if data["banned"] == true {
 			return e.deleteUserSessions(ctx, c.r, id)
 		}
 		return nil
 	}); err != nil {
-		return nil, err
-	}
-	u, err := e.findUserByID(c.ctx, id)
-	if err != nil {
 		return nil, err
 	}
 	return u.out(), nil
@@ -565,16 +567,18 @@ func (e *Engine) adminBanUser(c *rc) (any, error) {
 			expires = &t
 		}
 	}
+	var u *userRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-		if _, err := e.q(ctx).Exec(ctx, `update users set banned = true, ban_reason = $2, ban_expires = $3, updated_at = $4 where id = $1`, id, reason, expires, e.now()); err != nil {
+		updated, err := scanUser(e.q(ctx).QueryRow(ctx, `update users set banned = true, ban_reason = $2, ban_expires = $3, updated_at = $4 where id = $1 returning `+userColumns, id, reason, expires, e.now()))
+		if err != nil {
 			return err
 		}
+		if updated == nil {
+			return apiErr(404, "USER_NOT_FOUND", "User not found")
+		}
+		u = updated
 		return e.deleteUserSessions(ctx, c.r, id)
 	}); err != nil {
-		return nil, err
-	}
-	u, err := e.findUserByID(c.ctx, id)
-	if err != nil {
 		return nil, err
 	}
 	return userEnvelope{u.out()}, nil
@@ -591,12 +595,12 @@ func (e *Engine) adminUnbanUser(c *rc) (any, error) {
 	if _, err := e.adminTarget(c, id); err != nil {
 		return nil, err
 	}
-	if _, err := e.q(c.ctx).Exec(c.ctx, `update users set banned = false, ban_reason = null, ban_expires = null, updated_at = $2 where id = $1`, id, e.now()); err != nil {
-		return nil, err
-	}
-	u, err := e.findUserByID(c.ctx, id)
+	u, err := scanUser(e.q(c.ctx).QueryRow(c.ctx, `update users set banned = false, ban_reason = null, ban_expires = null, updated_at = $2 where id = $1 returning `+userColumns, id, e.now()))
 	if err != nil {
 		return nil, err
+	}
+	if u == nil {
+		return nil, apiErr(404, "USER_NOT_FOUND", "User not found")
 	}
 	return userEnvelope{u.out()}, nil
 }
@@ -664,6 +668,9 @@ func (e *Engine) adminStopImpersonating(c *rc) (any, error) {
 	admin, err := e.findUserByID(c.ctx, *s.Session.ImpersonatedBy)
 	if err != nil || admin == nil {
 		return nil, messageOnly(500, "Failed to find user")
+	}
+	if admin.DisabledAt != nil {
+		return nil, apiErr(403, "USER_DISABLED", "This account has been disabled.")
 	}
 	if admin.Banned && (admin.BanExpires == nil || !admin.BanExpires.Before(e.now())) {
 		return nil, apiErr(403, "BANNED_USER", BannedUserMessage)

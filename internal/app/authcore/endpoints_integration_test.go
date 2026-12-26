@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -922,5 +923,104 @@ func TestRateLimitHeadersForE2EHelper(t *testing.T) {
 	}
 	if r := c.do("GET", "/api/auth/unknown-path", nil, map[string]string{"X-Forwarded-For": "198.18.7.8"}); r.status != 429 {
 		t.Fatal("unknown paths are rate limited", r.status)
+	}
+}
+
+func TestDisabledUserSignInAndConcurrent2FAAttemptCap(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+
+	// 1. Disabled user cannot sign in and gets no session row.
+	disabledEmail := unique("disabled")
+	disabledID := h.createUser(disabledEmail, pw, true, false)
+	if _, err := h.pool.Exec(ctx, `update users set disabled_at = now() where id = $1`, disabledID); err != nil {
+		t.Fatal(err)
+	}
+	r := h.client().do("POST", "/api/auth/sign-in/email", map[string]any{"email": disabledEmail, "password": pw}, ip(120))
+	if r.status != 403 || r.body["code"] != "USER_DISABLED" {
+		t.Fatalf("disabled sign-in: %d %s", r.status, r.raw)
+	}
+	if h.sessionCount(disabledID) != 0 {
+		t.Fatalf("disabled user must have 0 sessions, got %d", h.sessionCount(disabledID))
+	}
+
+	// 2. Concurrent wrong TOTP attempts during sign-in cannot exceed 5 attempts.
+	mfaEmail := unique("mfa-race")
+	mfaID := h.createUser(mfaEmail, pw, true, false)
+	authed := h.signIn(mfaEmail, pw, ip(121))
+	en := authed.do("POST", "/api/auth/two-factor/enable", map[string]any{"password": pw}, ip(122))
+	if en.status != 200 {
+		t.Fatalf("enable 2fa: %d %s", en.status, en.raw)
+	}
+	if _, err := h.pool.Exec(ctx, `update users set two_factor_enabled = true where id = $1`, mfaID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(ctx, `update two_factor set verified = true where user_id = $1`, mfaID); err != nil {
+		t.Fatal(err)
+	}
+	challenge := h.client().do("POST", "/api/auth/sign-in/email", map[string]any{"email": mfaEmail, "password": pw}, ip(123))
+	if challenge.status != 200 || challenge.body["twoFactorRedirect"] != true {
+		t.Fatalf("expected 2fa redirect: %d %s", challenge.status, challenge.raw)
+	}
+	var tfCookie string
+	for _, sc := range challenge.header.Values("Set-Cookie") {
+		if strings.HasPrefix(sc, "better-auth.two_factor=") {
+			tfCookie, _, _ = strings.Cut(sc, ";")
+			break
+		}
+	}
+	if tfCookie == "" {
+		t.Fatalf("missing two_factor cookie: %v", challenge.header.Values("Set-Cookie"))
+	}
+
+	const workers = 8
+	results := make([]resp, workers)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			headers := map[string]string{
+				"Cookie":          tfCookie,
+				"Origin":          h.base,
+				"X-Forwarded-For": "198.18.9." + itoa(idx+1),
+			}
+			results[idx] = h.client().do("POST", "/api/auth/two-factor/verify-totp", map[string]any{"code": "000000"}, headers)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	invalidCodes, tooMany, invalidCookies := 0, 0, 0
+	for _, res := range results {
+		switch res.body["code"] {
+		case "INVALID_CODE":
+			invalidCodes++
+		case "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE":
+			tooMany++
+		case "INVALID_TWO_FACTOR_COOKIE":
+			invalidCookies++
+		default:
+			t.Fatalf("unexpected concurrent 2fa response: %d %s", res.status, res.raw)
+		}
+	}
+	if invalidCodes != 5 || tooMany != 1 || invalidCookies != workers-6 {
+		t.Fatalf("expected 5 INVALID_CODE, 1 TOO_MANY_ATTEMPTS, %d INVALID_TWO_FACTOR_COOKIE; got %d, %d, %d",
+			workers-6, invalidCodes, tooMany, invalidCookies)
+	}
+
+	// 3. AccountSecurity rejects mutations when the organisation is soft-deleted.
+	orgID := h.createOrg("Deleted Org Test")
+	h.addMember(orgID, mfaID, "organisation_owner")
+	if _, err := h.pool.Exec(ctx, `update organisations set deleted_at = now() where id = $1`, orgID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.deps.Services.AccountSecurity().CreateSecureInvitation(ctx, authz.Actor{
+		OrganisationID: orgID, UserID: mfaID, Role: "organisation_owner",
+	}, unique("invitee"), "consultant")
+	if err == nil {
+		t.Fatal("expected invitation creation to fail for soft-deleted organisation")
 	}
 }

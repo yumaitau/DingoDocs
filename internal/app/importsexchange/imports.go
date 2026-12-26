@@ -427,7 +427,7 @@ where id = $1 and organisation_id = $2 limit 1 for update`, importRunID, actor.O
 		var clientID, status string
 		var archivedAt *time.Time
 		err = q.QueryRow(ctx, `select client_id, status, archived_at from engagements
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, run.EngagementID, actor.OrganisationID).Scan(&clientID, &status, &archivedAt)
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, run.EngagementID, actor.OrganisationID).Scan(&clientID, &status, &archivedAt)
 		if isNoRows(err) {
 			return errExchangeScope()
 		}
@@ -771,7 +771,7 @@ func (s *service) localScheduleDefaults(ctx context.Context, organisationID, cli
 		return entry, err
 	}
 	var retention []byte
-	err = q.QueryRow(ctx, `select retention_policy from clients where id = $1 and organisation_id = $2 limit 1`, clientID, organisationID).Scan(&retention)
+	err = q.QueryRow(ctx, `select retention_policy from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, clientID, organisationID).Scan(&retention)
 	if err != nil && !isNoRows(err) {
 		return entry, err
 	}

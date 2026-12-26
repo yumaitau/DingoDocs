@@ -235,15 +235,15 @@ func (h *handler) samlAcs(w http.ResponseWriter, r *http.Request) {
 		rejectWith("session_refused", resolution.UserID, SSOFailedError)
 		return
 	}
+	if err := h.saml.AuditSAML(ctx, org.ID, "sso.saml.signed_in", resolution.UserID, meta, map[string]any{"sessionId": sess.ID, "provisioned": resolution.Provisioned}); err != nil {
+		h.internalError(w, r, err)
+		return
+	}
 	h.jar.setSessionCookie(w, r, sess.Token)
 	maxAge := activeOrgCookieMaxAge
 	w.Header().Add("Set-Cookie", session.Serialize(authz.ActiveOrganisationCookie, session.EncodeURIComponent(org.ID), session.CookieOptions{
 		MaxAge: &maxAge, Path: "/", HTTPOnly: true, Secure: h.jar.names.Secure || h.production, SameSite: "lax",
 	}))
-	if err := h.saml.AuditSAML(ctx, org.ID, "sso.saml.signed_in", resolution.UserID, meta, map[string]any{"sessionId": sess.ID, "provisioned": resolution.Provisioned}); err != nil {
-		h.internalError(w, r, err)
-		return
-	}
 	destination := VerifyRelayState(h.secret, org.ID, relayState, h.now())
 	redirect(w, h.appOrigin+destination)
 }

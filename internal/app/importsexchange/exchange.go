@@ -694,7 +694,13 @@ where risk_matrices.organisation_id = excluded.organisation_id`,
 			}
 			counts.RiskMatrices++
 		}
-		return nil
+		countsJSON, _ := json.Marshal(counts)
+		var countsMap map[string]any
+		_ = json.Unmarshal(countsJSON, &countsMap)
+		return insertAudit(ctx, s.d, auditRow{
+			OrganisationID: org, ActorID: actor.UserID, Action: "organisation.imported",
+			TargetType: "organisation", TargetID: org, Metadata: countsMap,
+		})
 	})
 	if err != nil {
 		return counts, err
@@ -702,12 +708,6 @@ where risk_matrices.organisation_id = excluded.organisation_id`,
 	countsJSON, _ := json.Marshal(counts)
 	var countsMap map[string]any
 	_ = json.Unmarshal(countsJSON, &countsMap)
-	if err := insertAudit(ctx, s.d, auditRow{
-		OrganisationID: org, ActorID: actor.UserID, Action: "organisation.imported",
-		TargetType: "organisation", TargetID: org, Metadata: countsMap,
-	}); err != nil {
-		return counts, err
-	}
 	s.d.Events.Emit(ctx, events.Event{
 		OrganisationID: org, ActorUserID: actor.UserID, EventType: "import.applied",
 		Title:     fmt.Sprintf("Organisation bundle imported (%d findings)", counts.Findings),

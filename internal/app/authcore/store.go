@@ -32,6 +32,7 @@ type userRow struct {
 	Banned           bool
 	BanReason        *string
 	BanExpires       *time.Time
+	DisabledAt       *time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }
@@ -67,7 +68,7 @@ func (u userRow) out() userOut {
 func userFromSession(u session.User) userRow {
 	return userRow{ID: u.ID, Name: u.Name, Email: u.Email, EmailVerified: u.EmailVerified, Image: u.Image,
 		TimeZone: u.TimeZone, TwoFactorEnabled: u.TwoFactorEnabled, Role: u.Role, Banned: u.Banned,
-		BanReason: u.BanReason, BanExpires: u.BanExpires, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
+		BanReason: u.BanReason, BanExpires: u.BanExpires, DisabledAt: u.DisabledAt, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
 }
 
 // sessionRow is a sessions row as Better Auth sees it.
@@ -108,12 +109,12 @@ func sessionFromResult(s session.Session) sessionRow {
 		UserAgent: s.UserAgent, ImpersonatedBy: s.ImpersonatedBy, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 }
 
-const userColumns = `id, name, email, email_verified, image, time_zone, two_factor_enabled, role, banned, ban_reason, ban_expires, created_at, updated_at`
+const userColumns = `id, name, email, email_verified, image, time_zone, two_factor_enabled, role, banned, ban_reason, ban_expires, disabled_at, created_at, updated_at`
 
 func scanUser(row pgx.Row) (*userRow, error) {
 	var u userRow
 	err := row.Scan(&u.ID, &u.Name, &u.Email, &u.EmailVerified, &u.Image, &u.TimeZone, &u.TwoFactorEnabled,
-		&u.Role, &u.Banned, &u.BanReason, &u.BanExpires, &u.CreatedAt, &u.UpdatedAt)
+		&u.Role, &u.Banned, &u.BanReason, &u.BanExpires, &u.DisabledAt, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -209,6 +210,9 @@ func (e *Engine) createSessionFor(ctx context.Context, r *http.Request, userID, 
 	u, err := e.findUserByID(ctx, userID)
 	if err != nil {
 		return nil, err
+	}
+	if u != nil && u.DisabledAt != nil {
+		return nil, apiErr(403, "USER_DISABLED", "This account has been disabled.")
 	}
 	if u != nil && u.Banned {
 		if u.BanExpires != nil && u.BanExpires.Before(e.now()) {

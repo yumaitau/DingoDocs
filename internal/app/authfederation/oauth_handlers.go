@@ -81,14 +81,16 @@ func (h *handler) generateState(ctx context.Context, w http.ResponseWriter, body
 	}
 	state = session.GenerateRandomString(32)
 	data.OAuthState = state
-	h.jar.setSigned(w, h.stateCookieName(), state, h.cookieAttrs(300))
 	value, err := jsonMarshal(data)
 	if err != nil {
 		return "", "", err
 	}
-	_, err = h.db.System().Exec(ctx, `insert into verification_tokens (identifier, value, expires_at) values ($1, $2, $3)`,
-		HashedIdentifier("auth-state:"+state), string(value), h.now().Add(10*time.Minute))
-	return state, verifier, err
+	if _, err = h.db.System().Exec(ctx, `insert into verification_tokens (identifier, value, expires_at) values ($1, $2, $3)`,
+		HashedIdentifier("auth-state:"+state), string(value), h.now().Add(10*time.Minute)); err != nil {
+		return "", "", err
+	}
+	h.jar.setSigned(w, h.stateCookieName(), state, h.cookieAttrs(300))
+	return state, verifier, nil
 }
 
 type stateError struct {
@@ -124,6 +126,7 @@ where id = (
   where identifier = $1 or identifier = $2
   order by created_at desc
   limit 1
+  for update skip locked
 )
 returning value`, identifier, "auth-state:"+state).Scan(&raw)
 	if err != nil {
@@ -271,12 +274,12 @@ func (h *handler) signInWithIDToken(w http.ResponseWriter, r *http.Request, prov
 		writeBAError(w, &baError{Status: 401, Code: "OAUTH_LINK_ERROR", Message: res.errCode})
 		return
 	}
-	h.jar.setSessionCookie(w, r, res.session.Token)
 	user, err := h.loadUserOutput(r.Context(), res.userID)
 	if err != nil {
 		h.internalError(w, r, err)
 		return
 	}
+	h.jar.setSessionCookie(w, r, res.session.Token)
 	writeBAJSON(w, 200, struct {
 		Redirect bool            `json:"redirect"`
 		Token    string          `json:"token"`
@@ -623,6 +626,9 @@ func linkSessionValid(res *session.Result, userID string, now time.Time) bool {
 		return false
 	}
 	if !res.Session.AbsoluteExpiresAt.IsZero() && !res.Session.AbsoluteExpiresAt.After(now) {
+		return false
+	}
+	if res.User.DisabledAt != nil {
 		return false
 	}
 	if res.User.Banned && (res.User.BanExpires == nil || !res.User.BanExpires.Before(now)) {

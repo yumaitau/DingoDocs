@@ -914,4 +914,9 @@ func TestLinkSessionValidChecksExpiryAbsoluteExpiryAndBan(t *testing.T) {
 	if !linkSessionValid(&expiredBan, "user-1", now) {
 		t.Fatal("user with expired ban should pass")
 	}
+	disabled := *valid
+	disabled.User.DisabledAt = &past
+	if linkSessionValid(&disabled, "user-1", now) {
+		t.Fatal("disabled user must fail")
+	}
 }
