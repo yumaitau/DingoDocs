@@ -304,13 +304,18 @@ func (x *Assist) captionImages(ctx context.Context, org, userID string, canViewR
 	where := []string{
 		"ef.organisation_id = " + args.Add(org), "ev.organisation_id = " + args.Add(org),
 		"ev.engagement_id = " + args.Add(engagementID), "ev.storage_provider = 'local'", "ev.media_type like 'image/%'",
+		"f.deleted_at is null", "e.deleted_at is null",
 		AccessConditionSQL(app.EvidenceViewer{UserID: userID, CanViewRestricted: canViewRestricted}, "ev", &args),
 	}
 	if findingID != "" {
 		where = append(where, "ef.finding_id = "+args.Add(findingID), "ev.id = "+args.Add(evidenceID))
 	}
 	rows, err := x.svc.d.DB.Q(ctx).Query(ctx, `select ef.finding_id, ev.id, ev.original_filename, ev.storage_key, ev.storage_provider, ev.media_type
-from evidence_findings ef join evidence ev on ev.id = ef.evidence_id where `+db.And(where...)+` order by ev.original_filename asc`, args.Values()...)
+from evidence_findings ef
+join evidence ev on ev.id = ef.evidence_id and ev.organisation_id = ef.organisation_id
+join findings f on f.id = ef.finding_id and f.organisation_id = ef.organisation_id and f.engagement_id = ev.engagement_id
+join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
+where `+db.And(where...)+` order by ev.original_filename asc`, args.Values()...)
 	if err != nil {
 		return nil, err
 	}
@@ -385,13 +390,19 @@ func (x *Assist) RequestFindingAssist(ctx context.Context, a authz.Actor, findin
 		}
 		err = x.svc.d.DB.Q(ctx).QueryRow(ctx, `select f.title, f.severity::text, f.executive_summary, f.technical_detail,
 f.reproduction_steps, f.remediation, f.engagement_id, e.name, c.name, c.report_preferences
-from findings f join engagements e on e.id = f.engagement_id join clients c on c.id = e.client_id
-where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null limit 1`, findingID, org).Scan(
+from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, findingID, org).Scan(
 			&finding.title, &finding.severity, &finding.executive, &finding.technical, &finding.reproduction, &finding.remediation,
 			&finding.engagementID, &finding.engagementName, &finding.clientName, &finding.prefs)
 		if db.IsNoRows(err) {
 			return apperr.Domain("Finding is unavailable")
 		}
+		if err != nil {
+			return err
+		}
+		roles, err := x.svc.d.Checker.RequireActorPermission(ctx, a.UserID, org, authz.FindingCreate, finding.engagementID)
 		if err != nil {
 			return err
 		}
@@ -404,10 +415,6 @@ where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null limit 1`, fi
 			}
 			if evidenceID == "" {
 				return apperr.Domain("Select an available evidence image")
-			}
-			roles, err := x.svc.d.Checker.RequireActorPermission(ctx, a.UserID, org, authz.FindingCreate, finding.engagementID)
-			if err != nil {
-				return err
 			}
 			canView := false
 			for _, r := range roles {
@@ -469,7 +476,7 @@ where organisation_id = $1 and engagement_id = $2 and status = 'published' and d
 	var prefs map[string]any
 	_ = json.Unmarshal(finding.prefs, &prefs)
 	language := "unknown"
-	if l, ok := prefs["language"].(string); ok {
+	if l, ok := prefs["language"].(string); ok && l != "" {
 		language = l
 	}
 	system := []string{

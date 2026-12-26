@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"net/url"
 	"strings"
 
@@ -127,6 +128,16 @@ func (m *meter) Read(p []byte) (int, error) {
 }
 
 func (m *meter) sum() string { return hex.EncodeToString(m.h.Sum(nil)) }
+
+// limitExpectedReader caps reads at expected+1 bytes when a caller declares
+// ExpectedSize >= 0 so oversized streams trigger ErrSizeMismatch immediately
+// without spooling unbounded data to disk or object storage.
+func limitExpectedReader(r io.Reader, expected int64) io.Reader {
+	if expected < 0 || expected == math.MaxInt64 {
+		return r
+	}
+	return io.LimitReader(r, expected+1)
+}
 
 // ErrSizeMismatch mirrors "Uploaded size does not match declared size".
 var ErrSizeMismatch = fmt.Errorf("Uploaded size does not match declared size")

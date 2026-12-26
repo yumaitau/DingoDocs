@@ -106,7 +106,7 @@ func (p *S3) Put(ctx context.Context, in storage.PutInput) (storage.StoredObject
 	}
 	defer func() { spool.Close(); os.Remove(spool.Name()) }()
 	m := newMeter(in.Body)
-	if _, err := io.Copy(spool, m); err != nil {
+	if _, err := io.Copy(spool, limitExpectedReader(m, in.ExpectedSize)); err != nil {
 		return storage.StoredObject{}, err
 	}
 	if in.ExpectedSize >= 0 && in.ExpectedSize != m.size {

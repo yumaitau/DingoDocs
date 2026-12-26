@@ -53,9 +53,30 @@ func (l *Local) pathFor(key string) (string, error) {
 	return path, nil
 }
 
+func (l *Local) checkNoSymlinks(key string) error {
+	cur := l.root
+	for _, seg := range strings.Split(key, "/") {
+		cur = filepath.Join(cur, seg)
+		st, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return errors.New("Storage path must not traverse symbolic links")
+		}
+	}
+	return nil
+}
+
 func (l *Local) Put(_ context.Context, in storage.PutInput) (storage.StoredObject, error) {
 	path, err := l.pathFor(in.Key)
 	if err != nil {
+		return storage.StoredObject{}, err
+	}
+	if err := l.checkNoSymlinks(in.Key); err != nil {
 		return storage.StoredObject{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -66,7 +87,7 @@ func (l *Local) Put(_ context.Context, in storage.PutInput) (storage.StoredObjec
 		return storage.StoredObject{}, err
 	}
 	m := newMeter(in.Body)
-	_, copyErr := io.Copy(file, m)
+	_, copyErr := io.Copy(file, limitExpectedReader(m, in.ExpectedSize))
 	closeErr := file.Close()
 	if err := errors.Join(copyErr, closeErr); err != nil {
 		_ = os.Remove(path)
@@ -84,6 +105,9 @@ func (l *Local) Get(_ context.Context, key string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := l.checkNoSymlinks(key); err != nil {
+		return nil, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -97,12 +121,19 @@ func (l *Local) Get(_ context.Context, key string) (io.ReadCloser, error) {
 		f.Close()
 		return nil, fs.ErrNotExist
 	}
+	if !st.Mode().IsRegular() {
+		f.Close()
+		return nil, errors.New("Storage path is not a regular file")
+	}
 	return f, nil
 }
 
 func (l *Local) Delete(_ context.Context, key string) error {
 	path, err := l.pathFor(key)
 	if err != nil {
+		return err
+	}
+	if err := l.checkNoSymlinks(key); err != nil {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -116,8 +147,11 @@ func (l *Local) Exists(_ context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	st, err := os.Stat(path)
-	return err == nil && !st.IsDir(), nil
+	if err := l.checkNoSymlinks(key); err != nil {
+		return false, nil
+	}
+	st, err := os.Lstat(path)
+	return err == nil && st.Mode().IsRegular(), nil
 }
 
 func (l *Local) HealthCheck(context.Context) error {

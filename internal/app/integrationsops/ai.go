@@ -61,6 +61,7 @@ func (s *Service) ConfigureAIProvider(ctx context.Context, a authz.Actor, in AIC
 		}
 		apiKey = encrypted
 	}
+	trimmedModel := strings.TrimSpace(in.Model)
 	var id string
 	err = s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
@@ -70,11 +71,11 @@ on conflict (organisation_id) do update set
   provider = excluded.provider, model = excluded.model, base_url = excluded.base_url,
   api_key_encrypted = coalesce($5, ai_configurations.api_key_encrypted),
   enabled = excluded.enabled, updated_by = excluded.updated_by, updated_at = now()
-returning id::text`, a.OrganisationID, in.Provider, strings.TrimSpace(in.Model), baseURL, apiKey, in.Enabled, a.UserID).Scan(&id); err != nil {
+returning id::text`, a.OrganisationID, in.Provider, trimmedModel, baseURL, apiKey, in.Enabled, a.UserID).Scan(&id); err != nil {
 			return err
 		}
 		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "ai.configuration.updated", "ai_configuration", id,
-			map[string]any{"provider": in.Provider, "model": in.Model, "enabled": in.Enabled})
+			map[string]any{"provider": in.Provider, "model": trimmedModel, "enabled": in.Enabled})
 	})
 	return id, err
 }
@@ -427,18 +428,25 @@ func (s *Service) RequestFindingAssist(ctx context.Context, a authz.Actor, findi
 		return FindingAssistResult{}, err
 	}
 	var f assistFinding
+	var roles []authz.Role
 	var published []struct{ Identifier, Title, Severity, Summary string }
 	err = s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
 		err := q.QueryRow(ctx, `select f.id::text, f.title, f.severity, f.status, f.executive_summary, f.technical_detail,
   f.reproduction_steps, f.remediation, f.engagement_id::text, e.name, c.name, coalesce(c.report_preferences, 'null'::jsonb)
-from findings f join engagements e on e.id = f.engagement_id join clients c on c.id = e.client_id
-where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(
+from findings f
+join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.deleted_at is null limit 1`, findingID, a.OrganisationID).Scan(
 			&f.ID, &f.Title, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.ReproductionSteps,
 			&f.Remediation, &f.EngagementID, &f.EngagementName, &f.ClientName, &f.ClientPreferences)
 		if isNoRows(err) {
 			return apperr.Domain("Finding is unavailable")
 		}
+		if err != nil {
+			return err
+		}
+		roles, err = s.D.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingCreate, f.EngagementID)
 		if err != nil {
 			return err
 		}
@@ -465,7 +473,7 @@ where organisation_id = $1 and engagement_id = $2 and status = 'published' and d
 	}
 	var image *aiImage
 	if action == "vision_caption" {
-		if image, err = s.captionImage(ctx, a, cfg.Provider, f, evidenceID); err != nil {
+		if image, err = s.captionImage(ctx, a, roles, cfg.Provider, f, evidenceID); err != nil {
 			return FindingAssistResult{}, err
 		}
 	}
@@ -569,6 +577,8 @@ func (s *Service) captionImages(ctx context.Context, viewer app.EvidenceViewer, 
 		"ev.engagement_id = " + args.Add(engagementID),
 		"ev.storage_provider = 'local'",
 		"ev.media_type like 'image/%'",
+		"f.deleted_at is null",
+		"e.deleted_at is null",
 		"(" + ev.AccessCondition(viewer, "ev", &args) + ")",
 	}
 	if findingID != "" {
@@ -577,7 +587,10 @@ func (s *Service) captionImages(ctx context.Context, viewer app.EvidenceViewer, 
 	var out []captionRow
 	err := s.D.DB.WithTenant(ctx, organisationID, func(ctx context.Context) error {
 		rows, err := s.D.DB.Q(ctx).Query(ctx, `select ef.finding_id::text, ev.id::text, ev.original_filename, ev.storage_key, ev.storage_provider, ev.media_type
-from evidence_findings ef join evidence ev on ev.id = ef.evidence_id
+from evidence_findings ef
+join evidence ev on ev.id = ef.evidence_id and ev.organisation_id = ef.organisation_id
+join findings f on f.id = ef.finding_id and f.organisation_id = ef.organisation_id and f.engagement_id = ev.engagement_id
+join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
 where `+strings.Join(where, " and ")+` order by ev.original_filename asc`, args.values...)
 		if err != nil {
 			return err
@@ -618,7 +631,7 @@ func storageProviderName(v string) string {
 	return v
 }
 
-func (s *Service) captionImage(ctx context.Context, a authz.Actor, provider string, f assistFinding, evidenceID string) (*aiImage, error) {
+func (s *Service) captionImage(ctx context.Context, a authz.Actor, roles []authz.Role, provider string, f assistFinding, evidenceID string) (*aiImage, error) {
 	if provider == "ollama" {
 		return nil, apperr.Domain("Vision caption requires OpenAI or Anthropic")
 	}
@@ -627,10 +640,6 @@ func (s *Service) captionImage(ctx context.Context, a authz.Actor, provider stri
 	}
 	if evidenceID == "" {
 		return nil, apperr.Domain("Select an available evidence image")
-	}
-	roles, err := s.D.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingCreate, f.EngagementID)
-	if err != nil {
-		return nil, err
 	}
 	canViewRestricted := slices.ContainsFunc(roles, func(r authz.Role) bool { return authz.HasPermission(r, authz.EvidenceViewRestricted) })
 	rows, err := s.captionImages(ctx, app.EvidenceViewer{UserID: a.UserID, CanViewRestricted: canViewRestricted}, a.OrganisationID, f.EngagementID, f.ID, evidenceID)

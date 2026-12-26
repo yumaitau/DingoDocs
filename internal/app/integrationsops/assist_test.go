@@ -265,6 +265,20 @@ func TestFindingAssistPromptAuditAndVisionCaption(t *testing.T) {
 	if _, err := x.svc.RequestFindingAssist(ctx, author, x.finding, "remediation", "", AIConfirmation); errText(err) != "AI features are disabled at the deployment level" {
 		t.Fatalf("deployment gate: %v", err)
 	}
+
+	// Unassigned consultant must be denied even for non-vision actions.
+	x.setEnv("AI_ENABLED", "true")
+	outsider := x.user()
+	x.member(x.org, outsider, "consultant")
+	if _, err := x.svc.RequestFindingAssist(ctx, x.as(outsider), x.finding, "remediation", "", AIConfirmation); err == nil {
+		t.Fatal("expected unassigned consultant to be denied finding assist")
+	}
+
+	// Soft-deleted finding must not appear in caption image listings.
+	x.exec(`update findings set deleted_at = now() where id = $1`, x.finding)
+	if got, err := x.svc.ListCaptionImages(ctx, x.actor(), true, x.engagement); err != nil || len(got) != 0 {
+		t.Fatalf("soft-deleted finding still listed caption images: %+v %v", got, err)
+	}
 }
 
 func clientName(t *testing.T, x *assistFixture) string {

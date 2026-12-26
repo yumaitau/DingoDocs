@@ -174,7 +174,7 @@ func (a *Azure) Name() string { return a.name }
 
 func (a *Azure) Put(ctx context.Context, in storage.PutInput) (storage.StoredObject, error) {
 	m := newMeter(in.Body)
-	if err := a.backend.Upload(ctx, in.Key, m, in.MediaType); err != nil {
+	if err := a.backend.Upload(ctx, in.Key, limitExpectedReader(m, in.ExpectedSize), in.MediaType); err != nil {
 		return storage.StoredObject{}, err
 	}
 	if in.ExpectedSize >= 0 && in.ExpectedSize != m.size {

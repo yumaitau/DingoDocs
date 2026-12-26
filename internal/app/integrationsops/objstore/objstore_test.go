@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -369,6 +371,121 @@ func TestLocalProviderRoundTripAndKeyGuards(t *testing.T) {
 	}
 	if err := p.Delete(ctx, "org/ev/1"); err != nil {
 		t.Fatal("delete of missing key must be a no-op")
+	}
+}
+
+type countingReader struct {
+	remaining int64
+	readBytes int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	if c.remaining <= 0 {
+		return 0, io.EOF
+	}
+	n := len(p)
+	if int64(n) > c.remaining {
+		n = int(c.remaining)
+	}
+	for i := 0; i < n; i++ {
+		p[i] = 'a'
+	}
+	c.remaining -= int64(n)
+	c.readBytes += int64(n)
+	return n, nil
+}
+
+func TestLocalProviderRejectsSymlinksAndCapsOversizedUploads(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	secretPath := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secretPath, []byte("outside-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := NewLocal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Direct file symlink inside storage root.
+	if err := os.MkdirAll(filepath.Join(root, "org"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretPath, filepath.Join(root, "org", "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Get(ctx, "org/link.txt"); err == nil {
+		t.Fatal("Get followed direct symlink")
+	}
+	if ok, _ := p.Exists(ctx, "org/link.txt"); ok {
+		t.Fatal("Exists reported direct symlink as object")
+	}
+	if err := p.Delete(ctx, "org/link.txt"); err == nil {
+		t.Fatal("Delete accepted direct symlink")
+	}
+
+	// Symlinked intermediate directory pointing outside root.
+	if err := os.Symlink(outside, filepath.Join(root, "org", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Get(ctx, "org/escape/secret.txt"); err == nil {
+		t.Fatal("Get traversed symlinked directory")
+	}
+	if ok, _ := p.Exists(ctx, "org/escape/secret.txt"); ok {
+		t.Fatal("Exists traversed symlinked directory")
+	}
+	if err := p.Delete(ctx, "org/escape/secret.txt"); err == nil {
+		t.Fatal("Delete traversed symlinked directory")
+	}
+	if _, err := p.Put(ctx, storage.PutInput{Key: "org/escape/new.txt", Body: strings.NewReader("x"), ExpectedSize: 1}); err == nil {
+		t.Fatal("Put traversed symlinked directory")
+	}
+	// Target outside root must remain intact.
+	if got, err := os.ReadFile(secretPath); err != nil || string(got) != "outside-secret" {
+		t.Fatalf("outside file altered: %q %v", got, err)
+	}
+
+	// Oversized stream with declared ExpectedSize must stop reading at ExpectedSize+1.
+	cr := &countingReader{remaining: 1 << 20}
+	if _, err := p.Put(ctx, storage.PutInput{Key: "org/oversized", Body: cr, ExpectedSize: 5}); !errors.Is(err, ErrSizeMismatch) {
+		t.Fatalf("expected ErrSizeMismatch, got %v", err)
+	}
+	if cr.readBytes > 6 {
+		t.Fatalf("expected Local.Put to stop reading at ExpectedSize+1 (<=6 bytes), read %d", cr.readBytes)
+	}
+	if ok, _ := p.Exists(ctx, "org/oversized"); ok {
+		t.Fatal("oversized upload kept")
+	}
+}
+
+func TestS3AndAzurePutCapOversizedStreams(t *testing.T) {
+	ctx := context.Background()
+
+	s3Reader := &countingReader{remaining: 1 << 20}
+	s3Store := NewS3WithClient("s3", "evidence-test", &fakeS3{}, nil)
+	if _, err := s3Store.Put(ctx, storage.PutInput{Key: "org/big", Body: s3Reader, MediaType: "text/plain", ExpectedSize: 5}); !errors.Is(err, ErrSizeMismatch) {
+		t.Fatalf("S3 expected ErrSizeMismatch, got %v", err)
+	}
+	if s3Reader.readBytes > 6 {
+		t.Fatalf("expected S3.Put to stop reading at ExpectedSize+1 (<=6 bytes), read %d", s3Reader.readBytes)
+	}
+
+	azReader := &countingReader{remaining: 1 << 20}
+	fakeAz := &fakeAzure{}
+	azStore, err := NewAzureWithBackend("azure", "c", fakeAz, AzureAuth{Mode: "managed-identity"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := azStore.Put(ctx, storage.PutInput{Key: "org/big", Body: azReader, MediaType: "text/plain", ExpectedSize: 5}); !errors.Is(err, ErrSizeMismatch) {
+		t.Fatalf("Azure expected ErrSizeMismatch, got %v", err)
+	}
+	if azReader.readBytes > 6 {
+		t.Fatalf("expected Azure.Put to stop reading at ExpectedSize+1 (<=6 bytes), read %d", azReader.readBytes)
+	}
+	if len(fakeAz.deletes) != 1 || fakeAz.deletes[0] != "org/big||" {
+		t.Fatalf("expected rollback delete on oversized Azure upload, got %v", fakeAz.deletes)
 	}
 }
 
