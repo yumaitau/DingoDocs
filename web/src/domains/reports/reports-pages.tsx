@@ -20,7 +20,7 @@ import {
   type ActionResult,
 } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
-import { isSafeInternalPath } from "@/lib/internal-path";
+import { safeInternalPath } from "@/lib/internal-path";
 import { ReportLayoutEditor } from "./layout-editor";
 import {
   field,
@@ -71,8 +71,8 @@ function useFormAction(invalidate: readonly unknown[][]) {
       await Promise.all(
         invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
       );
-      if (result.redirect && isSafeInternalPath(result.redirect))
-        window.location.assign(result.redirect);
+      const redirect = safeInternalPath(result.redirect, "");
+      if (redirect) window.location.assign(redirect);
     } catch (caught) {
       setError(caught ?? new Error("The action could not be completed"));
     } finally {

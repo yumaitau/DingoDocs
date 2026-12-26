@@ -36,7 +36,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api } from "@/lib/api";
-import { isSafeInternalPath } from "@/lib/internal-path";
+import { safeInternalPath } from "@/lib/internal-path";
 import { signOut as authSignOut } from "@/domains/authcore/auth-client";
 import { sessionQueryKey } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -466,8 +466,8 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
                     onClick={() => {
                       void mark({ id: item.id });
                       setOpen(false);
-                      if (item.actionUrl && isSafeInternalPath(item.actionUrl))
-                        navigate(item.actionUrl);
+                      const safe = safeInternalPath(item.actionUrl, "");
+                      if (safe) navigate(safe);
                     }}
                   >
                     <span className="line-clamp-2">{item.title}</span>
@@ -551,9 +551,10 @@ function CommandPalette({
 
   function go(href: string) {
     // Search results can point at API previews (evidence, portal reports).
-    if (!isSafeInternalPath(href)) return;
-    if (href.startsWith("/api/")) window.location.assign(href);
-    else navigate(href);
+    const safe = safeInternalPath(href, "");
+    if (!safe) return;
+    if (safe.startsWith("/api/")) window.location.assign(safe);
+    else navigate(safe);
   }
 
   function handleOpenChange(nextOpen: boolean) {
@@ -676,7 +677,8 @@ function CommandPalette({
                       key={item.href}
                       value={item.label}
                       onSelect={() => {
-                        if (isSafeInternalPath(item.href)) navigate(item.href);
+                        const safe = safeInternalPath(item.href, "");
+                        if (safe) navigate(safe);
                         handleOpenChange(false);
                       }}
                       className="flex cursor-default items-center gap-2.5 rounded-md px-2 py-2.5 text-sm text-slate-700 data-[selected=true]:bg-[var(--harbour-50)] data-[selected=true]:text-[var(--harbour-700)]"

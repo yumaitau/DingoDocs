@@ -2,7 +2,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { action, formObject } from "@/lib/api";
+import { action, ApiError, formObject } from "@/lib/api";
 import { errorText, field, refreshEngagementQueries } from "./ui";
 
 export const aiConfirmation =
@@ -87,8 +87,12 @@ export function FindingAssistPanel({
       });
       if (result.data?.error) setIntelError(result.data.error);
       await refreshEngagementQueries(queryClient);
-    } catch {
-      setIntelError("Enrichment failed. Try again in a moment.");
+    } catch (error) {
+      setIntelError(
+        error instanceof ApiError
+          ? error.message
+          : "Enrichment failed. Try again in a moment.",
+      );
     } finally {
       setIntelPending(false);
     }

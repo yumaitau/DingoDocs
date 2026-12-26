@@ -112,4 +112,22 @@ describe("MarkdownField conversion", () => {
     );
     expect(htmlToMarkdown(html)).toBe(fenced);
   });
+
+  it("preserves asterisks and link syntax inside inline code spans", () => {
+    const line =
+      "Run `SELECT * FROM users WHERE a * b` and `[doc](https://example.test)` with **bold**";
+    const html = markdownToHtml(line);
+    expect(html).toBe(
+      "<p>Run <code>SELECT * FROM users WHERE a * b</code> and <code>[doc](https://example.test)</code> with <strong>bold</strong></p>",
+    );
+    expect(htmlToMarkdown(html)).toBe(line);
+  });
+
+  it("normalises newlines and closing brackets in image alt text", () => {
+    expect(
+      htmlToMarkdown(
+        '<img alt="Line 1\nLine 2]" src="https://evidence.example/shot.png" />',
+      ),
+    ).toBe("![Line 1 Line 2](https://evidence.example/shot.png)");
+  });
 });

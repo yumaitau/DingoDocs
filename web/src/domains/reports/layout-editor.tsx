@@ -17,7 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { formObject } from "@/lib/api";
-import { isSafeInternalPath } from "@/lib/internal-path";
+import { safeInternalPath } from "@/lib/internal-path";
 import {
   MAX_IMAGE_LENGTH,
   newBlockId,
@@ -103,8 +103,8 @@ export function ReportLayoutEditor({
             const result = await onSave(data);
             setMessage("Saved successfully.");
             // A saved template version must mount a fresh editor.
-            if (result?.redirect && isSafeInternalPath(result.redirect))
-              window.location.assign(result.redirect);
+            const redirect = safeInternalPath(result?.redirect, "");
+            if (redirect) window.location.assign(redirect);
           } catch (error) {
             const raw =
               error instanceof Error && error.message.trim()

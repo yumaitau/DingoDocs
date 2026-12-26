@@ -113,25 +113,42 @@ function safeLinkUrl(value: string) {
   return safeImageUrl(trimmed);
 }
 
-function formatPlainInline(value: string) {
+function formatTextInline(value: string) {
   return escapeHtml(value)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>");
 }
 
-function inlineMarkdown(value: string) {
-  const linkPattern = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+function formatPlainInline(value: string) {
+  const codePattern = /`([^`]+)`/g;
   let out = "";
   let lastIndex = 0;
-  for (const match of value.matchAll(linkPattern)) {
+  for (const match of value.matchAll(codePattern)) {
+    const start = match.index ?? 0;
+    out += formatTextInline(value.slice(lastIndex, start));
+    out += `<code>${escapeHtml(match[1])}</code>`;
+    lastIndex = start + match[0].length;
+  }
+  out += formatTextInline(value.slice(lastIndex));
+  return out;
+}
+
+function inlineMarkdown(value: string) {
+  const tokenPattern = /`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  let out = "";
+  let lastIndex = 0;
+  for (const match of value.matchAll(tokenPattern)) {
     const start = match.index ?? 0;
     out += formatPlainInline(value.slice(lastIndex, start));
-    const safe = safeImageUrl(match[2]);
-    if (safe) {
-      out += `<a href="${escapeHtml(safe)}" rel="noopener noreferrer nofollow">${formatPlainInline(match[1])}</a>`;
+    if (match[1] !== undefined) {
+      out += `<code>${escapeHtml(match[1])}</code>`;
     } else {
-      out += formatPlainInline(match[0]);
+      const safe = safeImageUrl(match[3]);
+      if (safe) {
+        out += `<a href="${escapeHtml(safe)}" rel="noopener noreferrer nofollow">${formatPlainInline(match[2])}</a>`;
+      } else {
+        out += formatPlainInline(match[0]);
+      }
     }
     lastIndex = start + match[0].length;
   }
@@ -205,7 +222,12 @@ export function htmlToMarkdown(html: string) {
     }
     if (tag === "img") {
       const src = safeImageUrl(child.getAttribute("src") ?? "");
-      if (src) blocks.push(`![${child.getAttribute("alt") ?? ""}](${src})`);
+      if (src) {
+        const alt = (child.getAttribute("alt") ?? "")
+          .replace(/[\r\n]+/g, " ")
+          .replaceAll("]", "");
+        blocks.push(`![${alt}](${src})`);
+      }
       continue;
     }
     const text = walkInline(child).trim();

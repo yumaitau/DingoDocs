@@ -227,7 +227,7 @@ function AnnotationForm({
           <span className="block text-xs font-normal text-slate-500">
             Space-separated x,y pairs, for example 10,10 30,25
           </span>
-          <input className={field} name="points" />
+          <input className={field} name="points" maxLength={100_000} />
         </label>
         <div className="sm:col-span-2">
           <ActionError error={annotate.error} />
@@ -316,6 +316,7 @@ export function EvidenceUploadZone({
     // One request per file keeps each request within the server's upload cap.
     startTransition(async () => {
       const collected: UploadResult[] = [];
+      const failedFiles: File[] = [];
       for (const file of files) {
         const body = new FormData();
         for (const [key, value] of formData) body.append(key, value);
@@ -333,20 +334,21 @@ export function EvidenceUploadZone({
               "Network error. Check your connection and try the upload again.",
           };
         }
-        collected.push(
-          ...(payload.results ?? [
-            {
-              ok: false,
-              filename: file.name,
-              error: errorMessage(payload.error) ?? "Upload failed",
-            },
-          ]),
-        );
+        const batch = payload.results ?? [
+          {
+            ok: false,
+            filename: file.name,
+            error: errorMessage(payload.error) ?? "Upload failed",
+          },
+        ];
+        collected.push(...batch);
+        if (!batch.every((result) => result.ok)) failedFiles.push(file);
       }
       setResults(collected);
       if (collected.some((result) => result.ok)) {
-        setFiles([]);
-        if (inputRef.current) inputRef.current.value = "";
+        setFiles(failedFiles);
+        if (!failedFiles.length && inputRef.current)
+          inputRef.current.value = "";
         await refreshEngagementQueries(queryClient);
       }
     });

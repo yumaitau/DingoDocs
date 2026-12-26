@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { Component, type ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FindingAssistPanel } from "./assist-panel";
+import { EvidenceUploadZone } from "./evidence-section";
 import { formatBytes, formatDateTime, refreshEngagementQueries } from "./ui";
 import { EngagementQaSection, EvidenceSection } from "./workspace";
 
@@ -119,5 +127,70 @@ describe("findings workspace sections", () => {
     expect(formatBytes(-5)).toBe("0 B");
     expect(formatBytes(Number.NaN)).toBe("0 B");
     expect(formatBytes(2048)).toBe("2.0 KB");
+  });
+
+  it("retains failed files in EvidenceUploadZone after a partial batch upload", async () => {
+    let call = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        call += 1;
+        return call === 1
+          ? new Response(
+              JSON.stringify({ results: [{ ok: true, filename: "ok.txt" }] }),
+              { status: 201, headers: { "content-type": "application/json" } },
+            )
+          : new Response(
+              JSON.stringify({
+                error: { code: "domain_error", message: "Unsupported file" },
+              }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            );
+      }),
+    );
+    const { container } = render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <EvidenceUploadZone engagementId={props.engagementId} assets={[]} />
+      </QueryClientProvider>,
+    );
+    const input = container.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    const good = new File(["ok"], "ok.txt", { type: "text/plain" });
+    const bad = new File(["bad"], "bad.bin", {
+      type: "application/octet-stream",
+    });
+    fireEvent.change(input, { target: { files: [good, bad] } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload 2 files" }));
+    expect(await screen.findByText("ok.txt uploaded")).toBeInTheDocument();
+    expect(screen.getByText("bad.bin: Unsupported file")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload 1 file" })).toBeEnabled();
+  });
+
+  it("surfaces ApiError messages from intel enrichment", async () => {
+    respond(409, {
+      error: {
+        code: "engagement_read_only",
+        message: "Archived engagements cannot be modified",
+      },
+      requestId: "r",
+    });
+    mount(
+      <FindingAssistPanel
+        engagementId={props.engagementId}
+        findingId="22222222-2222-4222-8222-222222222222"
+        images={[]}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Enrich EPSS / KEV / Exploit-DB" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Archived engagements cannot be modified",
+    );
   });
 });
