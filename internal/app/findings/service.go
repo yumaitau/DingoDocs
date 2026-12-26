@@ -510,6 +510,8 @@ where id = $2 and organisation_id = $3 and review_status = $4 returning `+templa
 	return out, err
 }
 
+var templateLikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 // SearchTemplates mirrors searchFindingTemplates.
 func (s *Service) SearchTemplates(ctx context.Context, org, query string, approvedOnly bool) ([]Template, error) {
 	var args db.Args
@@ -518,8 +520,8 @@ func (s *Service) SearchTemplates(ctx context.Context, org, query string, approv
 		where = append(where, "review_status = 'approved'")
 	}
 	if search := strings.TrimSpace(query); search != "" {
-		p := args.Add("%" + search + "%")
-		where = append(where, fmt.Sprintf("title ilike %[1]s or summary ilike %[1]s or stable_key ilike %[1]s or tags::text ilike %[1]s or mappings::text ilike %[1]s", p))
+		p := args.Add("%" + templateLikeEscaper.Replace(search) + "%")
+		where = append(where, fmt.Sprintf(`title ilike %[1]s escape '\' or summary ilike %[1]s escape '\' or stable_key ilike %[1]s escape '\' or tags::text ilike %[1]s escape '\' or mappings::text ilike %[1]s escape '\'`, p))
 	}
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+templateColumns("")+` from finding_templates where `+db.And(where...)+`
 order by title asc, version desc, id desc limit 200`, args.Values()...)

@@ -61,7 +61,7 @@ join organisations o on o.id = k.organisation_id
 left join service_accounts sa on sa.id = k.service_account_id and sa.organisation_id = k.organisation_id
 where k.key_hash = $1 and o.deleted_at is null and k.revoked_at is null and (k.expires_at is null or k.expires_at > now())
 limit 1`, TokenHash(m[1])).Scan(&id, &orgID, &scopes, &userID, &createdBy, &serviceAccountID, &saRecord, &serviceDisabledAt)
-	if db.IsNoRows(err) || (err == nil && serviceAccountID != nil && (saRecord == nil || serviceDisabledAt != nil)) {
+	if db.IsNoRows(err) || (err == nil && ((userID == nil && serviceAccountID == nil) || (serviceAccountID != nil && (saRecord == nil || serviceDisabledAt != nil)))) {
 		return nil, apperr.APIAuth("API key is invalid or expired", 401, "")
 	}
 	if err != nil {

@@ -49,7 +49,9 @@ func (c *Checker) RolesForOperation(ctx context.Context, userID, organisationID,
 	var orgRole string
 	err := q.QueryRow(ctx, `select m.role from organisation_members m
 join organisations o on o.id = m.organisation_id
-where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null limit 1`, organisationID, userID).Scan(&orgRole)
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`, organisationID, userID).Scan(&orgRole)
 	if err != nil && !db.IsNoRows(err) {
 		return nil, err
 	}

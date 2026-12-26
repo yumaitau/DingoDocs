@@ -43,6 +43,7 @@ from organisation_members m
 join organisations o on o.id = m.organisation_id
 join users u on u.id = m.user_id
 where m.user_id = $1 and m.deleted_at is null and o.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
 order by o.name asc, o.id asc`, userID)
 	if err != nil {
 		return nil, err

@@ -1391,6 +1391,42 @@ values ($1,$2,$3,'INF-1','Quarantine link check','high',$4)`, linkFinding, orgA,
 		if okCount != 1 || dupCount != workers-1 {
 			t.Fatalf("concurrent CreateTemplate: ok=%d dup=%d", okCount, dupCount)
 		}
+
+		// SearchTemplates must escape LIKE wildcards (% and _) literally.
+		litKey := "literal-pct-" + f.id()[:8]
+		litTitle, litSummary := "100% literal_match template", "Literal match summary"
+		_ = must(tenant(f, orgA, func(ctx context.Context) (Template, error) {
+			return f.svc.CreateTemplate(ctx, Actor{OrganisationID: orgA, UserID: actor.UserID}, TemplateInput{
+				StableKey: &litKey, Title: &litTitle, Summary: &litSummary,
+				TechnicalDescription: &tech, Severity: &sev, Remediation: &rem,
+			})
+		}))
+		plainKey := "plain-alpha-" + f.id()[:8]
+		plainTitle, plainSummary := "Alpha beta gamma", "No special chars"
+		_ = must(tenant(f, orgA, func(ctx context.Context) (Template, error) {
+			return f.svc.CreateTemplate(ctx, Actor{OrganisationID: orgA, UserID: actor.UserID}, TemplateInput{
+				StableKey: &plainKey, Title: &plainTitle, Summary: &plainSummary,
+				TechnicalDescription: &tech, Severity: &sev, Remediation: &rem,
+			})
+		}))
+		pctMatches := must(tenant(f, orgA, func(ctx context.Context) ([]Template, error) {
+			return f.svc.SearchTemplates(ctx, orgA, "100%", false)
+		}))
+		if len(pctMatches) != 1 || pctMatches[0].StableKey != litKey {
+			t.Fatalf("SearchTemplates('100%%') = %v, want only %s", pctMatches, litKey)
+		}
+		underMatches := must(tenant(f, orgA, func(ctx context.Context) ([]Template, error) {
+			return f.svc.SearchTemplates(ctx, orgA, "literal_match", false)
+		}))
+		if len(underMatches) != 1 || underMatches[0].StableKey != litKey {
+			t.Fatalf("SearchTemplates('literal_match') = %v, want only %s", underMatches, litKey)
+		}
+		noWild := must(tenant(f, orgA, func(ctx context.Context) ([]Template, error) {
+			return f.svc.SearchTemplates(ctx, orgA, "%%%", false)
+		}))
+		if len(noWild) != 0 {
+			t.Fatalf("SearchTemplates('%%%%%%') matched %d rows, want 0", len(noWild))
+		}
 	})
 }
 
