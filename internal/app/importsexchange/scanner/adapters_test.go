@@ -338,3 +338,34 @@ func TestIngestSummary(t *testing.T) {
 		t.Fatal(summary.Timeline)
 	}
 }
+
+func TestShortCircuitsOversizedRecordCountsWithoutAmplification(t *testing.T) {
+	// 200k blank CSV lines should not explode memory or produce bogus records.
+	blankCSV := "title\nA\n" + strings.Repeat("\n", 200_000)
+	items := mustParse(t, "csv", blankCSV)
+	if len(items) != 1 || items[0].Title != "A" {
+		t.Fatalf("blank CSV: got %d items", len(items))
+	}
+
+	cases := []struct {
+		name    string
+		adapter string
+		source  string
+	}{
+		{"csv 50k rows", "csv", "title\n" + strings.Repeat("x\n", 50_000)},
+		{"nuclei 25k jsonl", "nuclei", strings.Repeat("{\"name\":\"a\"}\n", 25_000)},
+		{"burp 25k issues", "burp", "<issues>" + strings.Repeat("<issue><name>a</name></issue>", 25_000) + "</issues>"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			started := time.Now()
+			_, err := Parse(tc.adapter, []byte(tc.source))
+			if err == nil || err.Error() != "Import contains more than 10,000 records" {
+				t.Fatalf("got %v, want max records error", err)
+			}
+			if time.Since(started) > 2*time.Second {
+				t.Fatalf("took %s", time.Since(started))
+			}
+		})
+	}
+}

@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -594,5 +597,64 @@ func TestFindingsHandlersAuthenticateBeforeUUIDAndBody(t *testing.T) {
 				t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
 			}
 		})
+	}
+}
+
+type limitedCountReader struct {
+	remaining int64
+	readBytes int64
+}
+
+func (r *limitedCountReader) Read(p []byte) (int, error) {
+	if r.remaining <= 0 {
+		return 0, io.EOF
+	}
+	n := len(p)
+	if int64(n) > r.remaining {
+		n = int(r.remaining)
+	}
+	for i := 0; i < n; i++ {
+		p[i] = 'x'
+	}
+	r.remaining -= int64(n)
+	r.readBytes += int64(n)
+	return n, nil
+}
+
+func TestLocalStorageRejectsSymlinksAndCapsOversizedUploads(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "target.txt")
+	if err := os.WriteFile(outsideFile, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := LocalStorage{Root: root}
+	ctx := context.Background()
+
+	if err := os.MkdirAll(filepath.Join(root, "org"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "org", "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get(ctx, "org/linkdir/target.txt"); err == nil {
+		t.Fatal("Get traversed symlinked directory")
+	}
+	if ok, _ := store.Exists(ctx, "org/linkdir/target.txt"); ok {
+		t.Fatal("Exists traversed symlinked directory")
+	}
+	if err := store.Delete(ctx, "org/linkdir/target.txt"); err == nil {
+		t.Fatal("Delete traversed symlinked directory")
+	}
+	if _, err := store.Put(ctx, storage.PutInput{Key: "org/linkdir/new.txt", Body: strings.NewReader("x"), ExpectedSize: 1}); err == nil {
+		t.Fatal("Put traversed symlinked directory")
+	}
+
+	cr := &limitedCountReader{remaining: 1 << 20}
+	if _, err := store.Put(ctx, storage.PutInput{Key: "org/big", Body: cr, ExpectedSize: 4}); err == nil {
+		t.Fatal("expected size mismatch error")
+	}
+	if cr.readBytes > 5 {
+		t.Fatalf("expected Put to stop reading at ExpectedSize+1 (<=5), read %d", cr.readBytes)
 	}
 }

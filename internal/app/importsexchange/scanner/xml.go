@@ -79,10 +79,14 @@ func elements(xml, tag string, needClose bool, yield func(element) bool) {
 }
 
 func blocks(xml, tag string) []string {
+	return blocksLimit(xml, tag, 0)
+}
+
+func blocksLimit(xml, tag string, limit int) []string {
 	var out []string
 	elements(xml, tag, true, func(e element) bool {
 		out = append(out, xml[e.start:e.end])
-		return true
+		return limit <= 0 || len(out) < limit
 	})
 	return out
 }

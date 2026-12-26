@@ -65,6 +65,10 @@ func errorf(format string, args ...any) error {
 	return &Error{Message: fmt.Sprintf(format, args...)}
 }
 
+func errTooManyRecords() error {
+	return errorf("Import contains more than 10,000 records")
+}
+
 // typeError mirrors a JavaScript TypeError raised by unguarded property
 // access in the TS adapters (e.g. JSON `null` documents).
 type typeError struct{ msg string }
@@ -151,7 +155,7 @@ func Parse(adapter string, data []byte) (items []Item, err error) {
 		return nil, errorf("No supported %s records were found", adapter)
 	}
 	if len(raw) > MaxRecords {
-		return nil, errorf("Import contains more than 10,000 records")
+		return nil, errTooManyRecords()
 	}
 	for i := range raw {
 		raw[i].Fingerprint = Fingerprint(adapter, raw[i])
@@ -210,7 +214,7 @@ func parseNuclei(source string) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	items := make([]Item, 0, len(records))
+	items := make([]Item, 0, min(len(records), MaxRecords+1))
 	for index, raw := range records {
 		info := newObj()
 		if o, ok := raw.Get("info").(*Obj); ok {
@@ -244,11 +248,12 @@ func parseNuclei(source string) ([]Item, error) {
 			item.References = refs(references)
 		}
 		items = append(items, item)
+		if len(items) > MaxRecords {
+			return nil, errTooManyRecords()
+		}
 	}
 	return items, nil
 }
-
-var lineBreak = regexp.MustCompile(`\r?\n`)
 
 func parseNucleiRecords(source string) ([]*Obj, error) {
 	trimmed := Trim(source)
@@ -272,19 +277,33 @@ func parseNucleiRecords(source string) ([]*Obj, error) {
 		return nil, errorf("Nuclei output must be JSON, JSONL, or a results array")
 	}
 	var rows []*Obj
-	for index, line := range lineBreak.Split(trimmed, -1) {
-		if Trim(line) == "" {
-			continue
+	rest := trimmed
+	for index := 0; ; index++ {
+		line := rest
+		nl := strings.IndexByte(rest, '\n')
+		if nl >= 0 {
+			line = strings.TrimSuffix(rest[:nl], "\r")
+			rest = rest[nl+1:]
+		} else {
+			line = strings.TrimSuffix(line, "\r")
 		}
-		value, err := ParseJSON(line)
-		if err != nil {
-			return nil, errorf("Nuclei JSONL line %d is not valid JSON", index+1)
+		if Trim(line) != "" {
+			value, err := ParseJSON(line)
+			if err != nil {
+				return nil, errorf("Nuclei JSONL line %d is not valid JSON", index+1)
+			}
+			o, ok := value.(*Obj)
+			if !ok {
+				return nil, errorf("Nuclei JSONL line %d is not an object", index+1)
+			}
+			rows = append(rows, o)
+			if len(rows) > MaxRecords {
+				return nil, errTooManyRecords()
+			}
 		}
-		o, ok := value.(*Obj)
-		if !ok {
-			return nil, errorf("Nuclei JSONL line %d is not an object", index+1)
+		if nl < 0 {
+			break
 		}
-		rows = append(rows, o)
 	}
 	return rows, nil
 }
@@ -368,6 +387,9 @@ func parseSarif(source string) ([]Item, error) {
 			item.AssetIdentifier = sp(asset)
 		}
 		items = append(items, item)
+		if len(items) > MaxRecords {
+			return nil, errTooManyRecords()
+		}
 	}
 	return items, nil
 }
@@ -448,6 +470,9 @@ func parseTrivy(source string) ([]Item, error) {
 				item.References = refs([]string{u})
 			}
 			items = append(items, item)
+			if len(items) > MaxRecords {
+				return nil, errTooManyRecords()
+			}
 		}
 		misconfigs, _ := asArray(res.Get("Misconfigurations"))
 		for _, mis := range records(misconfigs) {
@@ -469,6 +494,9 @@ func parseTrivy(source string) ([]Item, error) {
 				item.AssetIdentifier = sp(target)
 			}
 			items = append(items, item)
+			if len(items) > MaxRecords {
+				return nil, errTooManyRecords()
+			}
 		}
 	}
 	return items, nil
@@ -532,6 +560,9 @@ func parseGrype(source string) ([]Item, error) {
 			}
 		}
 		items = append(items, item)
+		if len(items) > MaxRecords {
+			return nil, errTooManyRecords()
+		}
 	}
 	return items, nil
 }
@@ -578,6 +609,9 @@ func parseNikto(source string) ([]Item, error) {
 				out.ExternalID = sp(id)
 			}
 			items = append(items, out)
+			if len(items) > MaxRecords {
+				return nil, errTooManyRecords()
+			}
 		}
 	}
 	return items, nil
@@ -615,6 +649,9 @@ func parseNmap(xml string) ([]Item, error) {
 				Port:            &p,
 				Protocol:        sp(protocol),
 			})
+			if len(items) > MaxRecords {
+				return nil, errTooManyRecords()
+			}
 		}
 	}
 	return items, nil
@@ -659,6 +696,9 @@ func parseNessus(xml string) ([]Item, error) {
 				CvssScore:       number(cvss),
 				References:      refs(references),
 			})
+			if len(items) > MaxRecords {
+				return nil, errTooManyRecords()
+			}
 		}
 	}
 	return items, nil
@@ -675,7 +715,7 @@ func parseBlocks(xml, block string, f blockFields) ([]Item, error) {
 		idAttr = "id"
 	}
 	var items []Item
-	for _, item := range blocks(xml, block) {
+	for _, item := range blocksLimit(xml, block, MaxRecords+1) {
 		externalID := text(item, f.externalID)
 		if externalID == "" {
 			externalID = attr(firstTag(item, idTag), idAttr)
@@ -694,6 +734,9 @@ func parseBlocks(xml, block string, f blockFields) ([]Item, error) {
 			Port:            leadingPort(text(item, "port")),
 			CvssScore:       number(text(item, "cvss_base")),
 		})
+		if len(items) > MaxRecords {
+			return nil, errTooManyRecords()
+		}
 	}
 	return items, nil
 }
@@ -717,6 +760,9 @@ func parseWpscan(source string) ([]Item, error) {
 	targetURL := str(get(value, "target_url"))
 	var items []Item
 	pushVuln := func(vuln *Obj, fallbackTitle, asset string) {
+		if len(items) > MaxRecords {
+			return
+		}
 		title := str(vuln.Get("title"))
 		if title == "" {
 			title = str(vuln.Get("to_s"))
@@ -776,6 +822,9 @@ func parseWpscan(source string) ([]Item, error) {
 				Severity:        "informational",
 				AssetIdentifier: CleanHost(hostSource),
 			})
+			if len(items) > MaxRecords {
+				return nil, errTooManyRecords()
+			}
 		}
 	}
 	walkVulns := func(vulns any, fallback, asset string) {
@@ -809,7 +858,13 @@ func parseWpscan(source string) ([]Item, error) {
 				continue
 			}
 			walkVulns(entry.Get("vulnerabilities"), name+" vulnerability", targetURL)
+			if len(items) > MaxRecords {
+				return nil, errTooManyRecords()
+			}
 		}
+	}
+	if len(items) > MaxRecords {
+		return nil, errTooManyRecords()
 	}
 	return items, nil
 }
@@ -886,6 +941,9 @@ func parseTestssl(source string) ([]Item, error) {
 			item.Description = sp(finding)
 		}
 		items = append(items, item)
+		if len(items) > MaxRecords {
+			return nil, errTooManyRecords()
+		}
 	}
 	return items, nil
 }
@@ -931,6 +989,9 @@ func parseProwler(source string) ([]Item, error) {
 			item.Remediation = sp(remediation)
 		}
 		items = append(items, item)
+		if len(items) > MaxRecords {
+			return nil, errTooManyRecords()
+		}
 	}
 	return items, nil
 }
@@ -975,6 +1036,9 @@ func parseScoutsuite(source string) ([]Item, error) {
 				item.Description = sp(description)
 			}
 			items = append(items, item)
+			if len(items) > MaxRecords {
+				return nil, errTooManyRecords()
+			}
 		}
 	}
 	return items, nil
@@ -1023,6 +1087,9 @@ func parseBloodhound(source string) ([]Item, error) {
 			Severity:        "informational",
 			AssetIdentifier: sp(name),
 		})
+		if len(items) > MaxRecords {
+			return nil, errTooManyRecords()
+		}
 	}
 	return items, nil
 }
@@ -1032,7 +1099,7 @@ func parseGenericFindings(source, adapter string) ([]Item, error) {
 	if !ok {
 		return nil, errorf("%s JSON must contain a findings array", adapter)
 	}
-	items := make([]Item, 0, len(list))
+	items := make([]Item, 0, min(len(list), MaxRecords+1))
 	for index, raw := range list {
 		r, ok := raw.(*Obj)
 		if !ok {
@@ -1057,6 +1124,9 @@ func parseGenericFindings(source, adapter string) ([]Item, error) {
 			item.References = refs(stringList(r.Get("references")))
 		}
 		items = append(items, item)
+		if len(items) > MaxRecords {
+			return nil, errTooManyRecords()
+		}
 	}
 	return items, nil
 }
@@ -1096,6 +1166,9 @@ func parseZapJSON(source string) ([]Item, error) {
 					merged.Set(k, a.Get(k))
 				}
 				alerts = append(alerts, merged)
+				if len(alerts) > MaxRecords {
+					return nil, errTooManyRecords()
+				}
 			}
 		}
 	}
@@ -1119,7 +1192,7 @@ func parseJSONSource(source string) ([]Item, error) {
 }
 
 func parseJSONList(list []any) ([]Item, error) {
-	items := make([]Item, 0, len(list))
+	items := make([]Item, 0, min(len(list), MaxRecords+1))
 	for index, raw := range list {
 		_, isObj := raw.(*Obj)
 		_, isArr := raw.([]any)
@@ -1145,6 +1218,9 @@ func parseJSONList(list []any) ([]Item, error) {
 			item.References = refs(stringList(get(raw, "references")))
 		}
 		items = append(items, item)
+		if len(items) > MaxRecords {
+			return nil, errTooManyRecords()
+		}
 	}
 	return items, nil
 }
@@ -1234,9 +1310,21 @@ func parseCSV(source string) ([]Item, error) {
 			Protocol:        field("protocol"),
 			CvssScore:       optionalNumber(or(field("cvss"), field("cvss_score"))),
 		})
+		if len(items) > MaxRecords {
+			return nil, errTooManyRecords()
+		}
 		index++
 	}
 	return items, nil
+}
+
+func rowHasContent(row []string) bool {
+	for _, cell := range row {
+		if cell != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func csvRows(source string) ([][]string, error) {
@@ -1244,6 +1332,18 @@ func csvRows(source string) ([][]string, error) {
 	var row []string
 	var value strings.Builder
 	quoted := false
+	flushRow := func() error {
+		row = append(row, value.String())
+		value.Reset()
+		if len(rows) == 0 || rowHasContent(row) {
+			rows = append(rows, row)
+			if len(rows) > MaxRecords+1 {
+				return errTooManyRecords()
+			}
+		}
+		row = nil
+		return nil
+	}
 	for i := 0; i < len(source); i++ {
 		c := source[i]
 		switch {
@@ -1261,10 +1361,9 @@ func csvRows(source string) ([][]string, error) {
 			if c == '\r' && i+1 < len(source) && source[i+1] == '\n' {
 				i++
 			}
-			row = append(row, value.String())
-			rows = append(rows, row)
-			row = nil
-			value.Reset()
+			if err := flushRow(); err != nil {
+				return nil, err
+			}
 		default:
 			value.WriteByte(c)
 		}
@@ -1273,8 +1372,9 @@ func csvRows(source string) ([][]string, error) {
 		return nil, errorf("CSV contains an unterminated quoted field")
 	}
 	if value.Len() > 0 || len(row) > 0 {
-		row = append(row, value.String())
-		rows = append(rows, row)
+		if err := flushRow(); err != nil {
+			return nil, err
+		}
 	}
 	return rows, nil
 }

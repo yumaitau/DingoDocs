@@ -122,8 +122,9 @@ func (s *Service) insertInbox(ctx context.Context, organisationID, actorUserID, 
 			}
 			eng := args.Add(engagementID)
 			cond += " and (m.role = any(" + args.Add(wide) + ") or exists (select 1 from engagement_members em" +
+				" join engagements e on e.id = em.engagement_id and e.organisation_id = em.organisation_id" +
 				" where em.organisation_id = " + org + " and em.engagement_id = " + eng +
-				" and em.user_id = m.user_id and em.deleted_at is null))"
+				" and em.user_id = m.user_id and em.deleted_at is null and e.deleted_at is null))"
 		}
 		audience = append(audience, "("+cond+")")
 	}

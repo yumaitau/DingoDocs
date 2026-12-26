@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,11 +42,29 @@ func (l LocalStorage) pathFor(key string) (string, error) {
 		}
 	}
 	root := l.root()
-	p := filepath.Join(root, key)
+	p := filepath.Join(root, filepath.FromSlash(key))
 	if p != root && !strings.HasPrefix(p, root+string(filepath.Separator)) {
 		return "", errors.New("Storage key escapes configured root")
 	}
 	return p, nil
+}
+
+func (l LocalStorage) checkNoSymlinks(key string) error {
+	cur := l.root()
+	for _, seg := range strings.Split(key, "/") {
+		cur = filepath.Join(cur, seg)
+		st, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return errors.New("Storage path must not traverse symbolic links")
+		}
+	}
+	return nil
 }
 
 // Name implements storage.Provider.
@@ -57,6 +76,9 @@ func (l LocalStorage) Put(_ context.Context, in storage.PutInput) (storage.Store
 	if err != nil {
 		return storage.StoredObject{}, err
 	}
+	if err := l.checkNoSymlinks(in.Key); err != nil {
+		return storage.StoredObject{}, err
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return storage.StoredObject{}, err
 	}
@@ -65,7 +87,11 @@ func (l LocalStorage) Put(_ context.Context, in storage.PutInput) (storage.Store
 		return storage.StoredObject{}, err
 	}
 	hash := sha256.New()
-	size, err := io.Copy(io.MultiWriter(f, hash), in.Body)
+	src := in.Body
+	if in.ExpectedSize >= 0 && in.ExpectedSize < math.MaxInt64 {
+		src = io.LimitReader(in.Body, in.ExpectedSize+1)
+	}
+	size, err := io.Copy(io.MultiWriter(f, hash), src)
 	closeErr := f.Close()
 	if err == nil {
 		err = closeErr
@@ -86,6 +112,9 @@ func (l LocalStorage) Get(_ context.Context, key string) (io.ReadCloser, error) 
 	if err != nil {
 		return nil, err
 	}
+	if err := l.checkNoSymlinks(key); err != nil {
+		return nil, err
+	}
 	f, err := os.Open(p)
 	if err != nil {
 		return nil, err
@@ -99,6 +128,10 @@ func (l LocalStorage) Get(_ context.Context, key string) (io.ReadCloser, error) 
 		_ = f.Close()
 		return nil, fs.ErrNotExist
 	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, errors.New("Storage path is not a regular file")
+	}
 	return f, nil
 }
 
@@ -106,6 +139,9 @@ func (l LocalStorage) Get(_ context.Context, key string) (io.ReadCloser, error) 
 func (l LocalStorage) Delete(_ context.Context, key string) error {
 	p, err := l.pathFor(key)
 	if err != nil {
+		return err
+	}
+	if err := l.checkNoSymlinks(key); err != nil {
 		return err
 	}
 	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
@@ -120,8 +156,11 @@ func (l LocalStorage) Exists(_ context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir(), nil
+	if err := l.checkNoSymlinks(key); err != nil {
+		return false, nil
+	}
+	st, err := os.Lstat(p)
+	return err == nil && st.Mode().IsRegular(), nil
 }
 
 // HealthCheck implements storage.Provider.
