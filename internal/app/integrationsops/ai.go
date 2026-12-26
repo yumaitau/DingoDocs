@@ -49,17 +49,19 @@ type AIConfigInput struct {
 }
 
 // ConfigureAIProvider mirrors configureAiProvider (upsert per organisation;
-// an omitted API key keeps the stored one).
+// an omitted API key keeps the stored one only when staying on the same
+// provider, and switching to Ollama without a key clears any stored key).
 func (s *Service) ConfigureAIProvider(ctx context.Context, a authz.Actor, in AIConfigInput) (string, error) {
-	if in.Provider != "ollama" && strings.TrimSpace(in.APIKey) == "" {
-		return "", apperr.Domain("An API key is required for this provider")
+	trimmedKey := strings.TrimSpace(in.APIKey)
+	if strings.ContainsAny(trimmedKey, "\r\n\x00") {
+		return "", apperr.Domain("API key must not contain control characters")
 	}
 	baseURL, err := s.ProviderBaseURL(ctx, in.Provider, in.BaseURL)
 	if err != nil {
 		return "", err
 	}
 	var apiKey any
-	if trimmedKey := strings.TrimSpace(in.APIKey); trimmedKey != "" {
+	if trimmedKey != "" {
 		encrypted, err := s.encrypt(trimmedKey)
 		if err != nil {
 			return "", err
@@ -70,11 +72,31 @@ func (s *Service) ConfigureAIProvider(ctx context.Context, a authz.Actor, in AIC
 	var id string
 	err = s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
+		if in.Provider != "ollama" && trimmedKey == "" {
+			var existingProvider string
+			var hasKey bool
+			err := q.QueryRow(ctx, `select provider, api_key_encrypted is not null
+from ai_configurations where organisation_id = $1 limit 1 for update`, a.OrganisationID).Scan(&existingProvider, &hasKey)
+			if isNoRows(err) {
+				return apperr.Domain("An API key is required for this provider")
+			}
+			if err != nil {
+				return err
+			}
+			if existingProvider != in.Provider || !hasKey {
+				return apperr.Domain("An API key is required for this provider")
+			}
+		}
 		if err := q.QueryRow(ctx, `insert into ai_configurations (organisation_id, provider, model, base_url, api_key_encrypted, enabled, updated_by)
 values ($1, $2, $3, $4, $5, $6, $7)
 on conflict (organisation_id) do update set
   provider = excluded.provider, model = excluded.model, base_url = excluded.base_url,
-  api_key_encrypted = coalesce($5, ai_configurations.api_key_encrypted),
+  api_key_encrypted = case
+    when $5 is not null then $5
+    when excluded.provider = 'ollama' then null
+    when ai_configurations.provider = excluded.provider then ai_configurations.api_key_encrypted
+    else null
+  end,
   enabled = excluded.enabled, updated_by = excluded.updated_by, updated_at = now()
 returning id::text`, a.OrganisationID, in.Provider, trimmedModel, baseURL, apiKey, in.Enabled, a.UserID).Scan(&id); err != nil {
 			return err

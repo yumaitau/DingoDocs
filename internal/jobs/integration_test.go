@@ -500,3 +500,64 @@ func TestDispatcherPanicRedactsSecretPayload(t *testing.T) {
 		t.Fatalf("status=%q last_error=%q", status, lastErr)
 	}
 }
+
+func TestDeliverWebhookAndNotificationReplayIsIdempotent(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var webhookHits, notifHits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/hook") {
+			webhookHits.Add(1)
+		} else {
+			notifHits.Add(1)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	d := f.delivery(server)
+
+	webhookID, webhookDeliveryID := uuid(t, f.pool), uuid(t, f.pool)
+	mustExec(t, f.pool, `
+		insert into webhooks (id, organisation_id, name, url, secret_encrypted, events)
+		values ($1, $2, 'Replay hook', $3, $4, '{*}')`,
+		webhookID, f.organisation, hookURL(server, "/hook"), f.encrypt(t, "whsec_replay"))
+	mustExec(t, f.pool, `
+		insert into webhook_deliveries (id, organisation_id, webhook_id, event_id, event_type, payload)
+		values ($1, $2, $3, gen_random_uuid(), 'finding.published', '{}')`,
+		webhookDeliveryID, f.organisation, webhookID)
+
+	if err := d.DeliverWebhook(ctx, webhookDeliveryID); err != nil {
+		t.Fatalf("first webhook delivery: %v", err)
+	}
+	if err := d.DeliverWebhook(ctx, webhookDeliveryID); err != nil {
+		t.Fatalf("replayed webhook delivery: %v", err)
+	}
+	var whAttempts int
+	f.pool.QueryRow(ctx, `select attempts from webhook_deliveries where id = $1`, webhookDeliveryID).Scan(&whAttempts)
+	if webhookHits.Load() != 1 || whAttempts != 1 {
+		t.Fatalf("expected 1 webhook hit and 1 attempt, got hits=%d attempts=%d", webhookHits.Load(), whAttempts)
+	}
+
+	channelID, notifDeliveryID := uuid(t, f.pool), uuid(t, f.pool)
+	cfg, _ := json.Marshal(map[string]string{"url": hookURL(server, "/slack")})
+	mustExec(t, f.pool, `
+		insert into notification_channels (id, organisation_id, name, provider, configuration_encrypted)
+		values ($1, $2, 'Replay slack', 'slack', $3)`,
+		channelID, f.organisation, f.encrypt(t, string(cfg)))
+	mustExec(t, f.pool, `
+		insert into notification_deliveries (id, organisation_id, channel_id, event_type, title)
+		values ($1, $2, $3, 'report.published', 'Report ready')`,
+		notifDeliveryID, f.organisation, channelID)
+
+	if err := d.DeliverNotification(ctx, notifDeliveryID); err != nil {
+		t.Fatalf("first notification delivery: %v", err)
+	}
+	if err := d.DeliverNotification(ctx, notifDeliveryID); err != nil {
+		t.Fatalf("replayed notification delivery: %v", err)
+	}
+	var notifAttempts int
+	f.pool.QueryRow(ctx, `select attempts from notification_deliveries where id = $1`, notifDeliveryID).Scan(&notifAttempts)
+	if notifHits.Load() != 1 || notifAttempts != 1 {
+		t.Fatalf("expected 1 notification hit and 1 attempt, got hits=%d attempts=%d", notifHits.Load(), notifAttempts)
+	}
+}

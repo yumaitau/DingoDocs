@@ -466,3 +466,39 @@ func TestAzureDevOpsGitHubServiceNowRequests(t *testing.T) {
 		t.Fatalf("servicenow 500: %v", err)
 	}
 }
+
+func TestPushFindingToJiraRejectsArchivedAndGitHubRejectsControlChars(t *testing.T) {
+	f := newFixture(t, nil)
+	s := &stub{}
+	f.withStub(s)
+	ctx := context.Background()
+	a := f.actor()
+
+	if err := f.scoped(func(ctx context.Context) error {
+		return f.svc.SaveJiraConnection(ctx, a, JiraConfig{
+			BaseURL: "https://acme.atlassian.net", Email: "bot@acme.io", APIToken: "jira-token-123", ProjectKey: "SEC",
+		}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finding := f.finding("draft", `{}`, strp("Summary"), strp("Detail"), strp("Fix"))
+	f.exec(`update engagements set archived_at = now() where id = (select engagement_id from findings where id = $1)`, finding)
+
+	if _, err := f.svc.PushFindingToJira(ctx, a, finding); errText(err) != "Archived engagements cannot be modified" {
+		t.Fatalf("archived push: %v", err)
+	}
+	s.mu.Lock()
+	calls := len(s.requests)
+	s.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("expected 0 outbound Jira calls for archived engagement, got %d", calls)
+	}
+
+	if err := f.scoped(func(ctx context.Context) error {
+		return f.svc.SaveGitHubIssuesConnection(ctx, a, GitHubConfig{
+			Owner: "acme", Repo: "web", Token: "ghp_123456789\r\nX-Injected: 1",
+		}, nil)
+	}); err == nil || !strings.Contains(errText(err), "control characters") {
+		t.Fatalf("expected GitHub token control-char rejection, got %v", err)
+	}
+}

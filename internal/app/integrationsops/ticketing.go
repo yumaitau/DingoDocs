@@ -191,6 +191,7 @@ func (s *Service) PushFindingToJira(ctx context.Context, a authz.Actor, findingI
 		ID, Title, Identifier, Severity, Status   string
 		ExecutiveSummary, TechnicalDetail, Remedy *string
 		Provenance                                json.RawMessage
+		ArchivedAt                                *time.Time
 	}
 	err := s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		var err error
@@ -205,15 +206,21 @@ func (s *Service) PushFindingToJira(ctx context.Context, a authz.Actor, findingI
 			"e.deleted_at is null",
 			authz.EngagementVisibility(a, "f.engagement_id", &args),
 		)
-		err = s.D.DB.Q(ctx).QueryRow(ctx, `select f.id::text, f.title, f.identifier, f.severity, f.status, f.executive_summary, f.technical_detail, f.remediation, f.source_provenance
+		err = s.D.DB.Q(ctx).QueryRow(ctx, `select f.id::text, f.title, f.identifier, f.severity, f.status, f.executive_summary, f.technical_detail, f.remediation, f.source_provenance, e.archived_at
 from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 where `+where+` limit 1`, args.Values()...).Scan(
-			&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remedy, &f.Provenance)
+			&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remedy, &f.Provenance, &f.ArchivedAt)
 		if isNoRows(err) {
 			return apperr.Domain("Finding was not found")
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if f.ArchivedAt != nil {
+			return apperr.Conflict("Archived engagements cannot be modified")
+		}
+		return nil
 	})
 	if err != nil {
 		return JiraPushResult{}, err
@@ -514,6 +521,9 @@ func validateGitHub(c GitHubConfig) (GitHubConfig, error) {
 	}
 	if c.Token, err = checkString([]any{"token"}, c.Token, true, strRule{min: 8}); err != nil {
 		return c, err
+	}
+	if strings.ContainsAny(c.Token, "\r\n\x00") {
+		return c, apperr.Domain("GitHub token must not contain control characters")
 	}
 	if c.APIBaseURL != "" {
 		if c.APIBaseURL, err = checkString([]any{"apiBaseUrl"}, c.APIBaseURL, true, strRule{format: "url"}); err != nil {

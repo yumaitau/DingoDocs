@@ -20,9 +20,18 @@ import (
 // SMTP_REQUIRE_TLS (defaults to true when SMTP_SECURE != "true"), optional
 // SMTP_USER/SMTP_PASSWORD, and SMTP_FROM (falling back to EMAIL_FROM).
 func sendSMTP(ctx context.Context, to, subject, text string) error {
-	host := strings.TrimSpace(os.Getenv("SMTP_HOST"))
+	rawHost := os.Getenv("SMTP_HOST")
+	if strings.ContainsAny(rawHost, "\r\n\x00") {
+		return errors.New("SMTP_HOST is invalid")
+	}
+	host := strings.TrimSpace(rawHost)
 	if host == "" {
 		return errors.New("SMTP is not configured")
+	}
+	for _, r := range host {
+		if r <= 0x20 || r == 0x7f {
+			return errors.New("SMTP_HOST is invalid")
+		}
 	}
 	port := strings.TrimSpace(os.Getenv("SMTP_PORT"))
 	if port == "" {
@@ -39,11 +48,11 @@ func sendSMTP(ctx context.Context, to, subject, text string) error {
 	if from == "" {
 		from = "DingoDocs <noreply@localhost>"
 	}
-	if strings.ContainsAny(from, "\r\n") {
-		return errors.New("SMTP_FROM contains a line break")
+	if strings.ContainsAny(from, "\r\n\x00") {
+		return errors.New("SMTP_FROM contains a line break or null byte")
 	}
-	if strings.ContainsAny(to, "\r\n") {
-		return errors.New("notification recipient contains a line break")
+	if strings.ContainsAny(to, "\r\n\x00") {
+		return errors.New("notification recipient contains a line break or null byte")
 	}
 	sender, err := mail.ParseAddress(from)
 	if err != nil {
@@ -53,8 +62,8 @@ func sendSMTP(ctx context.Context, to, subject, text string) error {
 	if err != nil {
 		return fmt.Errorf("notification recipient is invalid: %w", err)
 	}
-	if strings.ContainsAny(subject, "\r\n") {
-		return errors.New("notification subject contains a line break")
+	if strings.ContainsAny(subject, "\r\n\x00") {
+		return errors.New("notification subject contains a line break or null byte")
 	}
 
 	secure := os.Getenv("SMTP_SECURE") == "true"

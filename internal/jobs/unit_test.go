@@ -122,6 +122,20 @@ func TestSendSMTPRejectsHeaderInjection(t *testing.T) {
 	if err := sendSMTP(context.Background(), "ops@example.test", "Subject", "Body"); err == nil || !strings.Contains(err.Error(), "line break") {
 		t.Fatalf("sender injection accepted: %v", err)
 	}
+	t.Setenv("SMTP_FROM", "DingoDocs <notify@dingodocs.test>")
+	for _, badHost := range []string{"127.0.0.1\r\nEHLO", "127.0.0.1\r\n", "127.0.0.1 evil", "127.0.0.1\tevil"} {
+		t.Setenv("SMTP_HOST", badHost)
+		if err := sendSMTP(context.Background(), "ops@example.test", "Subject", "Body"); err == nil || !strings.Contains(err.Error(), "SMTP_HOST") {
+			t.Fatalf("bad SMTP_HOST %q accepted: %v", badHost, err)
+		}
+	}
+	t.Setenv("SMTP_HOST", "127.0.0.1")
+	if err := sendSMTP(context.Background(), "ops@example.test", "Sub\x00ject", "Body"); err == nil || !strings.Contains(err.Error(), "null byte") {
+		t.Fatalf("subject NUL accepted: %v", err)
+	}
+	if err := sendSMTP(context.Background(), "ops\x00@example.test", "Subject", "Body"); err == nil || !strings.Contains(err.Error(), "null byte") {
+		t.Fatalf("recipient NUL accepted: %v", err)
+	}
 }
 
 func TestQueueAndDeliveryHelpers(t *testing.T) {

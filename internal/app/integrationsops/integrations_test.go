@@ -318,3 +318,59 @@ func TestWebhookAttemptRecordedWhenFetchFails(t *testing.T) {
 		t.Fatalf("attempts %d status %s response %v error %v next %v", attempts, status, responseStatus, lastError, next)
 	}
 }
+
+func TestConfigureAIProviderPreservesSameProviderKeyAndClearsOnSwitch(t *testing.T) {
+	f := newFixture(t, nil)
+	f.stubServer(func(w http.ResponseWriter, r *http.Request) {})
+	ctx := context.Background()
+
+	// Control characters in API keys are rejected before persistence.
+	if _, err := f.svc.ConfigureAIProvider(ctx, f.actor(), AIConfigInput{
+		Provider: "openai", Model: "gpt-4o", APIKey: "sk-good\r\nX-Injected: 1", Enabled: true,
+	}); err == nil || !strings.Contains(err.Error(), "control characters") {
+		t.Fatalf("expected control-character rejection, got %v", err)
+	}
+
+	// Save OpenAI with an API key, then update model with blank APIKey: stored key is kept.
+	if _, err := f.svc.ConfigureAIProvider(ctx, f.actor(), AIConfigInput{
+		Provider: "openai", Model: "gpt-4o", APIKey: "sk-openai-initial", Enabled: true,
+	}); err != nil {
+		t.Fatalf("initial openai save: %v", err)
+	}
+	if _, err := f.svc.ConfigureAIProvider(ctx, f.actor(), AIConfigInput{
+		Provider: "openai", Model: "gpt-4o-mini", APIKey: "", Enabled: true,
+	}); err != nil {
+		t.Fatalf("same-provider update with blank key: %v", err)
+	}
+	var encrypted *string
+	if err := f.pool.QueryRow(ctx, `select api_key_encrypted from ai_configurations where organisation_id = $1`, f.org).Scan(&encrypted); err != nil {
+		t.Fatal(err)
+	}
+	if encrypted == nil {
+		t.Fatal("expected stored openai key to be preserved")
+	}
+	if plain, err := f.svc.decrypt(*encrypted); err != nil || plain != "sk-openai-initial" {
+		t.Fatalf("decrypted key = %q err = %v", plain, err)
+	}
+
+	// Switching to a different key-requiring provider without a new key must fail.
+	if _, err := f.svc.ConfigureAIProvider(ctx, f.actor(), AIConfigInput{
+		Provider: "anthropic", Model: "claude-sonnet", APIKey: "", Enabled: true,
+	}); err == nil || err.Error() != "An API key is required for this provider" {
+		t.Fatalf("cross-provider blank key switch: %v", err)
+	}
+
+	// Switching to Ollama without an API key clears the stale OpenAI key.
+	if _, err := f.svc.ConfigureAIProvider(ctx, f.actor(), AIConfigInput{
+		Provider: "ollama", Model: "llama3.1", APIKey: "", Enabled: true,
+	}); err != nil {
+		t.Fatalf("switch to ollama: %v", err)
+	}
+	encrypted = nil
+	if err := f.pool.QueryRow(ctx, `select api_key_encrypted from ai_configurations where organisation_id = $1`, f.org).Scan(&encrypted); err != nil {
+		t.Fatal(err)
+	}
+	if encrypted != nil {
+		t.Fatalf("expected api_key_encrypted to be cleared when switching to ollama, got non-nil")
+	}
+}

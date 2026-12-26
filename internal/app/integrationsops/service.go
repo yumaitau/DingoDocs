@@ -143,8 +143,13 @@ func IsSafeInternalPath(value string) bool {
 	if !strings.HasPrefix(value, "/") || len(value) > 2048 {
 		return false
 	}
-	if strings.ContainsAny(value, "\x00\r\n\t\\") || strings.Contains(value, "://") {
+	if strings.Contains(value, "\\") || strings.Contains(value, "://") {
 		return false
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
 	}
 	u, err := url.Parse("https://dingodocs.invalid" + value)
 	if err != nil || u.Host != "dingodocs.invalid" || u.User != nil {

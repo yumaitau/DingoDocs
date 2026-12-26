@@ -136,25 +136,6 @@ type EnqueueResult struct {
 // webhook.deliver job (max 5 attempts) per matching enabled subscription,
 // with the payload redacted.
 func (s *Service) EnqueueWebhookEvent(ctx context.Context, organisationID, eventType string, payload map[string]any) (EnqueueResult, error) {
-	q := s.D.DB.Q(ctx)
-	rows, err := q.Query(ctx, `select id::text from webhooks
-where organisation_id = $1 and enabled = true and ($2 = any(events) or '*' = any(events))`, organisationID, eventType)
-	if err != nil {
-		return EnqueueResult{}, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return EnqueueResult{}, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return EnqueueResult{}, err
-	}
 	eventID := uuid.NewString()
 	safe, _ := logx.Redact(payload).(map[string]any)
 	if safe == nil {
@@ -164,11 +145,28 @@ where organisation_id = $1 and enabled = true and ($2 = any(events) or '*' = any
 	if err != nil {
 		return EnqueueResult{}, err
 	}
-	if len(ids) == 0 {
-		return EnqueueResult{EventID: eventID, Deliveries: 0}, nil
-	}
+	deliveries := 0
 	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		txq := s.D.DB.Q(ctx)
+		rows, err := txq.Query(ctx, `select id::text from webhooks
+where organisation_id = $1 and enabled = true and ($2 = any(events) or '*' = any(events))
+order by created_at asc, id asc for key share`, organisationID, eventType)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		for _, webhookID := range ids {
 			var deliveryID string
 			if err := txq.QueryRow(ctx, `insert into webhook_deliveries (organisation_id, webhook_id, event_id, event_type, payload)
@@ -179,12 +177,13 @@ values ($1, $2, $3, $4, $5) returning id::text`, organisationID, webhookID, even
 				return err
 			}
 		}
+		deliveries = len(ids)
 		return nil
 	})
 	if err != nil {
 		return EnqueueResult{}, err
 	}
-	return EnqueueResult{EventID: eventID, Deliveries: len(ids)}, nil
+	return EnqueueResult{EventID: eventID, Deliveries: deliveries}, nil
 }
 
 // WebhookFailure is one listWebhookFailures row.
@@ -203,7 +202,8 @@ type WebhookFailure struct {
 func (s *Service) ListWebhookFailures(ctx context.Context, organisationID string) ([]WebhookFailure, error) {
 	rows, err := s.D.DB.Q(ctx).Query(ctx, `select id::text, webhook_id::text, event_type, status, attempts, response_status, last_error, created_at
 from webhook_deliveries
-where organisation_id = $1 and status in ('failed', 'retrying') and completed_at is null`, organisationID)
+where organisation_id = $1 and status in ('failed', 'retrying') and completed_at is null
+order by created_at desc, id desc`, organisationID)
 	if err != nil {
 		return nil, err
 	}

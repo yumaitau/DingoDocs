@@ -405,3 +405,14 @@ func TestCreateAPICredentialRejectsInvalidKind(t *testing.T) {
 		t.Fatalf("expected invalid kind error, got %v", err)
 	}
 }
+
+func TestIsSafeInternalPathRejectsControlCharacters(t *testing.T) {
+	for _, bad := range []string{"/reports\v/1", "/reports\f/1", "/reports\x1b/1", "/reports\x7f/1"} {
+		if IsSafeInternalPath(bad) {
+			t.Fatalf("IsSafeInternalPath(%q) = true, want false", bad)
+		}
+	}
+	if !IsSafeInternalPath("/reports/123?tab=summary") {
+		t.Fatal("expected normal relative path to be accepted")
+	}
+}

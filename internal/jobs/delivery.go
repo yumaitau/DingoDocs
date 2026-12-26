@@ -142,6 +142,8 @@ func (d *Delivery) DeliverWebhook(ctx context.Context, deliveryID string) error 
 func (d *Delivery) deliverWebhook(ctx context.Context, organisationID, deliveryID string) error {
 	var (
 		eventID, eventType, url, secretEncrypted string
+		deliveryStatus                           string
+		completedAt                              *time.Time
 		payload                                  json.RawMessage
 		attempts                                 int
 		enabled                                  bool
@@ -149,20 +151,24 @@ func (d *Delivery) deliverWebhook(ctx context.Context, organisationID, deliveryI
 		previousExpires                          *time.Time
 	)
 	err := d.Pool.QueryRow(ctx, `
-		select d.event_id::text, d.event_type, d.payload, d.attempts,
+		select d.event_id::text, d.event_type, d.payload, d.attempts, d.status, d.completed_at,
 		  w.url, w.enabled, w.secret_encrypted,
 		  w.previous_secret_encrypted, w.previous_secret_expires_at
 		from webhook_deliveries d
 		join webhooks w on w.id = d.webhook_id and w.organisation_id = d.organisation_id
 		join organisations o on o.id = w.organisation_id
 		where d.id = $1 and o.deleted_at is null and ($2 = '' or d.organisation_id = $2::uuid)
-		limit 1`, deliveryID, organisationID).Scan(&eventID, &eventType, &payload, &attempts,
+		limit 1`, deliveryID, organisationID).Scan(&eventID, &eventType, &payload, &attempts, &deliveryStatus, &completedAt,
 		&url, &enabled, &secretEncrypted, &previousSecret, &previousExpires)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !enabled) {
 		return errors.New("Webhook is unavailable")
 	}
 	if err != nil {
 		return err
+	}
+	// Lease-expiry replays must not re-send a delivery already recorded as delivered.
+	if deliveryStatus == "delivered" || completedAt != nil {
+		return nil
 	}
 	now := d.Now()
 	timestamp := now.Unix()
@@ -224,7 +230,8 @@ func (d *Delivery) deliverWebhook(ctx context.Context, organisationID, deliveryI
 			  next_attempt_at = case when $6 then next_attempt_at
 			    else now() + ($7 * interval '1 second') end,
 			  last_error = $8
-			where id = $1 and ($9 = '' or organisation_id = $9::uuid)`,
+			where id = $1 and ($9 = '' or organisation_id = $9::uuid)
+			  and status <> 'delivered' and completed_at is null`,
 			deliveryID, attempts, timestamp, responseStatus, state, ok, backoffSeconds(attempts), lastError, organisationID)
 		return err
 	}
@@ -272,24 +279,30 @@ func (d *Delivery) DeliverNotification(ctx context.Context, deliveryID string) e
 func (d *Delivery) deliverNotification(ctx context.Context, organisationID, deliveryID string) error {
 	var (
 		message                          notificationMessage
+		deliveryStatus                   string
+		deliveredAt                      *time.Time
 		attempts                         int
 		provider, configurationEncrypted string
 		enabled                          bool
 	)
 	err := d.Pool.QueryRow(ctx, `
 		select d.organisation_id::text, d.event_type, d.recipient, d.title, d.action_url,
-		  d.attempts, c.provider, c.configuration_encrypted, c.enabled
+		  d.attempts, d.status, d.delivered_at, c.provider, c.configuration_encrypted, c.enabled
 		from notification_deliveries d
 		join notification_channels c on c.id = d.channel_id and c.organisation_id = d.organisation_id
 		join organisations o on o.id = c.organisation_id
 		where d.id = $1 and o.deleted_at is null and ($2 = '' or d.organisation_id = $2::uuid)
 		limit 1`, deliveryID, organisationID).Scan(&message.organisationID, &message.eventType, &message.recipient,
-		&message.title, &message.actionURL, &attempts, &provider, &configurationEncrypted, &enabled)
+		&message.title, &message.actionURL, &attempts, &deliveryStatus, &deliveredAt, &provider, &configurationEncrypted, &enabled)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !enabled) {
 		return errors.New("Notification delivery is unavailable")
 	}
 	if err != nil {
 		return err
+	}
+	// Lease-expiry replays must not re-send a notification already delivered.
+	if deliveryStatus == "delivered" || deliveredAt != nil {
+		return nil
 	}
 	plaintext, err := d.Decrypt(configurationEncrypted)
 	if err != nil {
@@ -312,7 +325,8 @@ func (d *Delivery) deliverNotification(ctx context.Context, organisationID, deli
 		}
 		if _, err := d.Pool.Exec(ctx, `
 			update notification_deliveries set status = $2, attempts = $3, last_error = $4
-			where id = $1 and ($5 = '' or organisation_id = $5::uuid)`, deliveryID, state, attempts+1, category, organisationID); err != nil {
+			where id = $1 and ($5 = '' or organisation_id = $5::uuid)
+			  and status <> 'delivered' and delivered_at is null`, deliveryID, state, attempts+1, category, organisationID); err != nil {
 			return errors.Join(sendErr, err)
 		}
 		return sendErr
@@ -320,7 +334,8 @@ func (d *Delivery) deliverNotification(ctx context.Context, organisationID, deli
 	_, err = d.Pool.Exec(ctx, `
 		update notification_deliveries set
 		  status = 'delivered', attempts = $2, delivered_at = now(), last_error = null
-		where id = $1 and ($3 = '' or organisation_id = $3::uuid)`, deliveryID, attempts+1, organisationID)
+		where id = $1 and ($3 = '' or organisation_id = $3::uuid)
+		  and status <> 'delivered' and delivered_at is null`, deliveryID, attempts+1, organisationID)
 	return err
 }
 

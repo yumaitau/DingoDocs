@@ -415,7 +415,7 @@ where k.organisation_id = $1 and k.revoked_at is null order by k.created_at desc
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		rows, err = q.Query(ctx, `select id::text, name, url, events, secret_version from webhooks where organisation_id = $1`, a.OrganisationID)
+		rows, err = q.Query(ctx, `select id::text, name, url, events, secret_version from webhooks where organisation_id = $1 order by created_at desc, id desc`, a.OrganisationID)
 		if err != nil {
 			return err
 		}
@@ -434,7 +434,7 @@ where k.organisation_id = $1 and k.revoked_at is null order by k.created_at desc
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		rows, err = q.Query(ctx, `select id::text, name, provider from notification_channels where organisation_id = $1`, a.OrganisationID)
+		rows, err = q.Query(ctx, `select id::text, name, provider from notification_channels where organisation_id = $1 order by created_at desc, id desc`, a.OrganisationID)
 		if err != nil {
 			return err
 		}
