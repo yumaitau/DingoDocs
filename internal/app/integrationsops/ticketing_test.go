@@ -524,4 +524,47 @@ func TestPushFindingToJiraRejectsArchivedAndGitHubRejectsControlChars(t *testing
 	}); err == nil || !strings.Contains(errText(err), "control characters") {
 		t.Fatalf("expected GitHub token control-char rejection, got %v", err)
 	}
+
+	// Non-UUID finding IDs return Finding was not found without SQLSTATE 22P02.
+	if _, err := f.svc.PushFindingToJira(ctx, a, "not-a-uuid"); errText(err) != "Finding was not found" {
+		t.Fatalf("invalid uuid push: %v", err)
+	}
+	if _, err := f.svc.PullJiraStatus(ctx, a, "not-a-uuid"); errText(err) != "Finding was not found" {
+		t.Fatalf("invalid uuid pull: %v", err)
+	}
+
+	// Credential control-character and Basic-Auth colon checks across Jira, ADO, and ServiceNow.
+	if err := f.scoped(func(ctx context.Context) error {
+		return f.svc.SaveJiraConnection(ctx, a, JiraConfig{
+			BaseURL: "https://acme.atlassian.net", Email: "bot@acme.io", APIToken: "jira-token\r\ninjected", ProjectKey: "SEC",
+		}, nil)
+	}); err == nil || !strings.Contains(errText(err), "control characters") {
+		t.Fatalf("expected Jira control-char rejection, got %v", err)
+	}
+	if err := f.scoped(func(ctx context.Context) error {
+		return f.svc.SaveAzureDevOpsConnection(ctx, a, AzureDevOpsConfig{
+			Organisation: "acme", Project: "sec", PAT: "ado-pat-token\nnewline",
+		}, nil)
+	}); err == nil || !strings.Contains(errText(err), "control characters") {
+		t.Fatalf("expected ADO control-char rejection, got %v", err)
+	}
+	if err := f.scoped(func(ctx context.Context) error {
+		return f.svc.SaveServiceNowConnection(ctx, a, ServiceNowConfig{
+			InstanceURL: "https://acme.service-now.com", Username: "svc:user", Password: "secret-password",
+		}, nil)
+	}); err == nil || !strings.Contains(errText(err), "control characters") {
+		t.Fatalf("expected ServiceNow colon rejection, got %v", err)
+	}
+
+	// PushFindingToJira scrubs client redactionTerms from summary and description.
+	redFinding := f.finding("draft", `{}`, strp("Issue on INTERNAL-HOST"), strp("Detail on INTERNAL-HOST"), strp("Patch INTERNAL-HOST"))
+	f.exec(`update clients set report_preferences = '{"redactionTerms":"Stored XSS, INTERNAL-HOST"}' where id = (select client_id from engagements where id = (select engagement_id from findings where id = $1))`, redFinding)
+	s.reply = func(captured) (int, string) { return 201, `{"key":"SEC-100","id":"10100"}` }
+	if _, err := f.svc.PushFindingToJira(ctx, a, redFinding); err != nil {
+		t.Fatalf("redacted jira push failed: %v", err)
+	}
+	req := s.last(t)
+	if strings.Contains(string(req.Body), "INTERNAL-HOST") || strings.Contains(string(req.Body), "Stored XSS") || !strings.Contains(string(req.Body), "[REDACTED]") {
+		t.Fatalf("Jira payload leaked client redaction terms: %s", req.Body)
+	}
 }

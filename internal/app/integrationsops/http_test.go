@@ -313,6 +313,14 @@ func TestIntegrationsActionsAndPageData(t *testing.T) {
 	if !strings.Contains(r.body, `"error":"Permission denied for integration:configure`) {
 		t.Fatalf("consultant action %s", r.body)
 	}
+	tooManyEvents := make([]string, 51)
+	for i := range tooManyEvents {
+		tooManyEvents[i] = "finding.published"
+	}
+	r = do(h, "POST", "/api/app/integrationsops/create-webhook", map[string]any{"name": "Hook", "url": "https://8.8.8.8/h", "events": tooManyEvents}, b)
+	if got := r.json(t)["data"].(map[string]any)["error"]; got != "Too big: expected array to have <=50 items" {
+		t.Fatalf("webhook event cap %d %s", r.status, r.body)
+	}
 	// Signed out: 401 envelope so the SPA guard redirects.
 	if r := do(h, "POST", "/api/app/integrationsops/create-webhook", map[string]any{}, func(r *http.Request) {
 		r.Header.Set("Origin", testOrigin)

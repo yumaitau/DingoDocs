@@ -117,6 +117,9 @@ func parseScopes(f form) ([]string, error) {
 	if len(values) < 1 {
 		return nil, fieldError([]any{}, "too_small", "Too small: expected array to have >=1 items")
 	}
+	if len(values) > 50 {
+		return nil, fieldError([]any{}, "too_big", "Too big: expected array to have <=50 items")
+	}
 	out := make([]string, len(values))
 	for i, v := range values {
 		s, err := checkEnum([]any{i}, v, true, APIScopes)
@@ -210,9 +213,12 @@ func (h appHandlers) createWebhook(_ http.ResponseWriter, r *http.Request, a aut
 	if len(raw) < 1 {
 		return SecretActionState{}, fieldError([]any{}, "too_small", "Too small: expected array to have >=1 items")
 	}
+	if len(raw) > 50 {
+		return SecretActionState{}, fieldError([]any{}, "too_big", "Too big: expected array to have <=50 items")
+	}
 	events := make([]string, len(raw))
 	for i, e := range raw {
-		if events[i], err = checkString([]any{i}, e, true, strRule{min: 1, max: 80}); err != nil {
+		if events[i], err = checkString([]any{i}, e, true, strRule{trim: true, min: 1, max: 80}); err != nil {
 			return SecretActionState{}, err
 		}
 	}

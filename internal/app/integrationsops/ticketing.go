@@ -98,7 +98,13 @@ func parseJiraConfig(raw map[string]any) (JiraConfig, error) {
 	if x, ok := get("issueType"); ok {
 		c.IssueType, _ = v.str([]any{"issueType"}, x, true, strRule{trim: true, min: 1, max: 64})
 	}
-	return c, v.err()
+	if err := v.err(); err != nil {
+		return c, err
+	}
+	if strings.ContainsAny(c.Email, "\r\n\x00:") || strings.ContainsAny(c.APIToken, "\r\n\x00") {
+		return c, apperr.Domain("Jira credentials must not contain control characters")
+	}
+	return c, nil
 }
 
 // jiraInput is the object saveJiraConnection passed to the schema
@@ -186,6 +192,9 @@ type JiraPushResult struct {
 
 // PushFindingToJira mirrors pushFindingToJira.
 func (s *Service) PushFindingToJira(ctx context.Context, a authz.Actor, findingID string) (JiraPushResult, error) {
+	if !db.IsUUID(findingID) {
+		return JiraPushResult{}, apperr.Domain("Finding was not found")
+	}
 	var config JiraConfig
 	var f struct {
 		ID, Title, Identifier, Severity, Status   string
@@ -193,6 +202,7 @@ func (s *Service) PushFindingToJira(ctx context.Context, a authz.Actor, findingI
 		Provenance                                json.RawMessage
 		EngagementStatus                          string
 		ArchivedAt                                *time.Time
+		ClientPreferences                         json.RawMessage
 	}
 	err := s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		var err error
@@ -208,12 +218,12 @@ func (s *Service) PushFindingToJira(ctx context.Context, a authz.Actor, findingI
 			"c.deleted_at is null",
 			authz.EngagementVisibility(a, "f.engagement_id", &args),
 		)
-		err = s.D.DB.Q(ctx).QueryRow(ctx, `select f.id::text, f.title, f.identifier, f.severity, f.status, f.executive_summary, f.technical_detail, f.remediation, f.source_provenance, e.status::text, e.archived_at
+		err = s.D.DB.Q(ctx).QueryRow(ctx, `select f.id::text, f.title, f.identifier, f.severity, f.status, f.executive_summary, f.technical_detail, f.remediation, f.source_provenance, e.status::text, e.archived_at, coalesce(c.report_preferences, 'null'::jsonb)
 from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where+` limit 1`, args.Values()...).Scan(
-			&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remedy, &f.Provenance, &f.EngagementStatus, &f.ArchivedAt)
+			&f.ID, &f.Title, &f.Identifier, &f.Severity, &f.Status, &f.ExecutiveSummary, &f.TechnicalDetail, &f.Remedy, &f.Provenance, &f.EngagementStatus, &f.ArchivedAt, &f.ClientPreferences)
 		if isNoRows(err) {
 			return apperr.Domain("Finding was not found")
 		}
@@ -231,16 +241,20 @@ where `+where+` limit 1`, args.Values()...).Scan(
 	if config.ProjectKey == "" {
 		return JiraPushResult{}, apperr.Domain("Jira projectKey is required to create issues")
 	}
-	summary := strings.TrimSpace(deref(f.ExecutiveSummary))
+	var prefs map[string]any
+	_ = json.Unmarshal(f.ClientPreferences, &prefs)
+	title := redactPromptText(f.Title, prefs)
+	summary := redactPromptText(strings.TrimSpace(deref(f.ExecutiveSummary)), prefs)
 	if summary == "" {
-		summary = f.Title
+		summary = title
 	}
+	technicalDetail := redactPromptText(strings.TrimSpace(deref(f.TechnicalDetail)), prefs)
 	parts := []string{
 		"DingoDocs finding " + f.Identifier, "Severity: " + f.Severity, "Status: " + f.Status, "",
-		summary, "", strings.TrimSpace(deref(f.TechnicalDetail)), "",
+		summary, "", technicalDetail, "",
 	}
 	if f.Remedy != nil && *f.Remedy != "" {
-		parts = append(parts, "Remediation:\n"+*f.Remedy)
+		parts = append(parts, "Remediation:\n"+redactPromptText(*f.Remedy, prefs))
 	} else {
 		parts = append(parts, "")
 	}
@@ -257,7 +271,7 @@ where `+where+` limit 1`, args.Values()...).Scan(
 	}
 	payload, _ := marshalJS(map[string]any{"fields": map[string]any{
 		"project": map[string]any{"key": config.ProjectKey},
-		"summary": truncateRunes(f.Identifier+": "+f.Title, 255),
+		"summary": truncateRunes(f.Identifier+": "+title, 255),
 		"description": map[string]any{"type": "doc", "version": 1, "content": []any{map[string]any{
 			"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": truncateRunes(description, 30000)}},
 		}}},
@@ -335,6 +349,9 @@ type JiraPullResult struct {
 // PullJiraStatus mirrors pullJiraStatus; transitions go through the
 // findings port (transitionFinding emits the finding events).
 func (s *Service) PullJiraStatus(ctx context.Context, a authz.Actor, findingID string) (JiraPullResult, error) {
+	if !db.IsUUID(findingID) {
+		return JiraPullResult{}, apperr.Domain("Finding was not found")
+	}
 	var config JiraConfig
 	var status, engStatus string
 	var archivedAt *time.Time
@@ -439,6 +456,9 @@ func validateADO(c AzureDevOpsConfig) (AzureDevOpsConfig, error) {
 	}
 	if c.PAT, err = checkString([]any{"pat"}, c.PAT, true, strRule{min: 8}); err != nil {
 		return c, err
+	}
+	if strings.ContainsAny(c.PAT, "\r\n\x00") {
+		return c, apperr.Domain("Azure DevOps PAT must not contain control characters")
 	}
 	if c.BaseURL != "" {
 		if c.BaseURL, err = checkString([]any{"baseUrl"}, c.BaseURL, true, strRule{format: "url"}); err != nil {
@@ -629,6 +649,9 @@ func validateServiceNow(c ServiceNowConfig) (ServiceNowConfig, error) {
 	}
 	if c.Password, err = checkString([]any{"password"}, c.Password, true, strRule{min: 1}); err != nil {
 		return c, err
+	}
+	if strings.ContainsAny(c.Username, "\r\n\x00:") || strings.ContainsAny(c.Password, "\r\n\x00") {
+		return c, apperr.Domain("ServiceNow credentials must not contain control characters")
 	}
 	if c.Table == "" {
 		c.Table = "incident"
