@@ -341,13 +341,17 @@ export function EngagementActionsMenu({
           className="z-50 min-w-52 rounded-lg border bg-paper p-1.5 shadow-[0_16px_40px_rgba(28,45,65,0.16)]"
         >
           <DropdownMenu.Item asChild className={itemClass}>
-            <Link to={`/engagements/${engagementId}?view=scope`}>
+            <Link
+              to={`/engagements/${encodeURIComponent(engagementId)}?view=scope`}
+            >
               <Target className="size-4 text-slate-500" aria-hidden="true" />
               Manage scope
             </Link>
           </DropdownMenu.Item>
           <DropdownMenu.Item asChild className={itemClass}>
-            <Link to={`/engagements/${engagementId}?view=findings`}>
+            <Link
+              to={`/engagements/${encodeURIComponent(engagementId)}?view=findings`}
+            >
               <ShieldCheck
                 className="size-4 text-slate-500"
                 aria-hidden="true"
@@ -356,7 +360,9 @@ export function EngagementActionsMenu({
             </Link>
           </DropdownMenu.Item>
           <DropdownMenu.Item asChild className={itemClass}>
-            <Link to={`/engagements/${engagementId}?view=reports`}>
+            <Link
+              to={`/engagements/${encodeURIComponent(engagementId)}?view=reports`}
+            >
               <FileText className="size-4 text-slate-500" aria-hidden="true" />
               Manage reports
             </Link>

@@ -100,6 +100,7 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (pending) return;
     setPending(true);
     setError("");
     let keepPending = false;
@@ -124,6 +125,7 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
   }
 
   async function sendMagicLink() {
+    if (pending) return;
     setPending(true);
     setError("");
     try {
@@ -141,26 +143,32 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
   }
 
   async function signInWithProvider(provider: PublicAuthProvider) {
+    if (pending) return;
     setPending(true);
     setError("");
+    let keepPending = false;
     try {
       const result = await authClient.signIn.social({
         provider: provider.id,
         callbackURL,
       });
-      if (result.error)
+      if (result.error) {
         setError(
           result.error.message ?? `Unable to sign in with ${provider.label}`,
         );
+        return;
+      }
+      keepPending = true;
     } catch {
       setError(`Unable to sign in with ${provider.label}. Try again.`);
     } finally {
-      setPending(false);
+      if (!keepPending) setPending(false);
     }
   }
 
   async function signInWithSso(event: FormEvent | KeyboardEvent) {
     event.preventDefault();
+    if (pending) return;
     const value = ssoIdentifier.trim().toLowerCase();
     setError("");
     if (value.includes("@")) {
@@ -202,20 +210,23 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
   }
 
   async function signInWithPasskey() {
+    if (pending) return;
     setPending(true);
     setError("");
+    let keepPending = false;
     try {
       const result = await authClient.signIn.passkey();
       if (result.error) {
         setError(result.error.message ?? "Unable to sign in with a passkey");
         return;
       }
+      keepPending = true;
       await finish();
       navigate(callbackURL);
     } catch {
       setError("Passkey sign-in was cancelled or could not be completed.");
     } finally {
-      setPending(false);
+      if (!keepPending) setPending(false);
     }
   }
 

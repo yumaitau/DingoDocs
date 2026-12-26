@@ -3,10 +3,11 @@
 // from the current session like the Next component's authClient.useSession().
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, type AppSession } from "@/lib/session";
 import { SecurityControls } from "./index";
+import { InvitationPage } from "./onboarding-invite";
 import { ForgotPasswordPage } from "./password-pages";
 
 function session(twoFactorEnabled: boolean): AppSession {
@@ -88,6 +89,50 @@ describe("SecurityControls", () => {
         "Too many requests. Please try again later.",
       );
       expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("displays an alert when an invitation fails to load with a non-401 error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "not_found",
+              message: "Invitation expired or revoked",
+            },
+            requestId: "req-1",
+          }),
+          {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          },
+        ),
+      ),
+    );
+    try {
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <MemoryRouter initialEntries={["/invite/abcdefghijklmnop1234"]}>
+            <Routes>
+              <Route path="/invite/:token" element={<InvitationPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Invitation expired or revoked",
+      );
+      expect(
+        screen.getByRole("button", { name: "Accept invitation" }),
+      ).toBeDisabled();
     } finally {
       vi.unstubAllGlobals();
     }

@@ -95,6 +95,7 @@ export function ActionForm({
   });
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (mutation.isPending) return;
     const form = event.currentTarget;
     setError("");
     try {

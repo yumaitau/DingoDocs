@@ -51,6 +51,7 @@ function TwoFactorForm() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (pending) return;
     setPending(true);
     setError("");
     const body = { code: normaliseOtpCode(code), trustDevice };
@@ -94,8 +95,8 @@ function TwoFactorForm() {
             autoFocus
             autoComplete="one-time-code"
             inputMode="numeric"
-            pattern="[0-9 ]{6,7}"
-            maxLength={7}
+            pattern="[0-9 -]{6,8}"
+            maxLength={8}
             value={code}
             onChange={(event) => setCode(event.target.value)}
             className={`${input} font-mono tracking-[0.3em]`}
@@ -138,7 +139,8 @@ function TwoFactorForm() {
       </Button>
       <button
         type="button"
-        className="w-full text-center text-sm font-medium text-[var(--harbour-700)] hover:underline"
+        disabled={pending}
+        className="w-full text-center text-sm font-medium text-[var(--harbour-700)] hover:underline disabled:opacity-50"
         onClick={() => switchMode(mode === "totp" ? "backup" : "totp")}
       >
         {mode === "totp"

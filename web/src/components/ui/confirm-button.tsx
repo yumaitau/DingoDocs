@@ -39,6 +39,7 @@ export function ConfirmButton({
   const trigger = useRef<HTMLButtonElement>(null);
 
   function confirm() {
+    if (disabled) return;
     setOpen(false);
     if (onConfirm) onConfirm();
     else trigger.current?.form?.requestSubmit();
@@ -74,6 +75,7 @@ export function ConfirmButton({
             </Dialog.Close>
             <Button
               type="button"
+              disabled={disabled}
               className={
                 tone === "danger" ? "bg-red-700 hover:bg-red-800" : undefined
               }

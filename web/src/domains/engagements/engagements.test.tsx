@@ -48,6 +48,19 @@ describe("schedule month navigation", () => {
     expect(capacity.map((week) => week.count)).toEqual([0, 1, 1, 0, 0]);
     expect(coversDay("2026-01-05", null, "2026-01-05")).toBe(true);
     expect(coversDay(null, null, "2026-01-05")).toBe(false);
+
+    // Partial weeks (< 7 days) must not crash on missing index 6.
+    const partial = eachDay(
+      new Date(Date.UTC(2026, 0, 5)),
+      new Date(Date.UTC(2026, 0, 7)),
+    );
+    const partialCap = capacityWeeks(partial, [
+      { startDate: "2026-01-06", endDate: "2026-01-06" },
+    ]);
+    expect(partialCap).toHaveLength(1);
+    expect(partialCap[0]!.count).toBe(1);
+    expect(partialCap[0]!.label).toContain("5 Jan");
+    expect(partialCap[0]!.label).toContain("7 Jan");
   });
 
   it("serialises saved view filters to a query string", () => {

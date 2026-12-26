@@ -28,6 +28,7 @@ export function OnboardingPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     setPending(true);
     setError("");
     try {
@@ -118,8 +119,16 @@ export function InvitationPage() {
       />
     );
 
+  const loadError = invitation.error
+    ? errorMessage(
+        invitation.error,
+        "This invitation link is invalid or has expired.",
+      )
+    : "";
+
   async function accept(event: FormEvent) {
     event.preventDefault();
+    if (pending) return;
     setPending(true);
     setError("");
     try {
@@ -143,12 +152,12 @@ export function InvitationPage() {
           expire after 72 hours and can only be used once.
         </p>
         <form onSubmit={accept} className="mt-6">
-          {error ? (
+          {error || loadError ? (
             <p
               role="alert"
               className="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
             >
-              {error}
+              {error || loadError}
             </p>
           ) : null}
           <Button size="lg" disabled={pending || !invitation.data}>

@@ -95,6 +95,7 @@ function SignUpForm({
   const [pending, setPending] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     const form = event.currentTarget;
     setPending(true);
     setError("");

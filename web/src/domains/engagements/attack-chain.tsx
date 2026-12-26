@@ -1,4 +1,6 @@
 // Port of src/features/engagements/attack-chain.tsx (unchanged markup).
+import { useId } from "react";
+
 type TimelineLike = {
   id: string;
   phase: string;
@@ -35,6 +37,7 @@ export function groupByTechnique(entries: TimelineLike[]): TechniqueGroup[] {
 }
 
 export function AttackChain({ timeline }: { timeline: TimelineLike[] }) {
+  const markerId = `attack-chain-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const groups = groupByTechnique(timeline);
   if (!groups.length) {
     return (
@@ -77,7 +80,7 @@ export function AttackChain({ timeline }: { timeline: TimelineLike[] }) {
                     y2={midY}
                     stroke="var(--harbour-400, #5b7c99)"
                     strokeWidth={2}
-                    markerEnd="url(#attack-chain-arrow)"
+                    markerEnd={`url(#${markerId})`}
                   />
                 ) : null}
                 <rect
@@ -115,7 +118,7 @@ export function AttackChain({ timeline }: { timeline: TimelineLike[] }) {
           })}
           <defs>
             <marker
-              id="attack-chain-arrow"
+              id={markerId}
               markerWidth="8"
               markerHeight="8"
               refX="6"
@@ -140,7 +143,7 @@ export function AttackChain({ timeline }: { timeline: TimelineLike[] }) {
               {group.entries.map((entry) => (
                 <li key={`${group.techniqueId}-${entry.id}`}>
                   <span className="font-medium">{entry.phase}</span>
-                  {" — "}
+                  {" - "}
                   {entry.description}
                 </li>
               ))}

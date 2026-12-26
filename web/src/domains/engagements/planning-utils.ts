@@ -105,12 +105,16 @@ export function capacityWeeks(
   days: Date[],
   rows: Array<{ startDate: string | null; endDate: string | null }>,
 ) {
-  return chunk(days, 7).map((week) => ({
-    label: `${formatDay(week[0]!)} – ${formatDay(week[6]!)}`,
-    count: rows.filter((row) =>
-      overlapsWeek(row.startDate, row.endDate, week[0]!, week[6]!),
-    ).length,
-  }));
+  return chunk(days, 7).map((week) => {
+    const start = week[0]!;
+    const end = week[week.length - 1]!;
+    return {
+      label: `${formatDay(start)} - ${formatDay(end)}`,
+      count: rows.filter((row) =>
+        overlapsWeek(row.startDate, row.endDate, start, end),
+      ).length,
+    };
+  });
 }
 
 export function toQuery(filters: Record<string, unknown>) {
