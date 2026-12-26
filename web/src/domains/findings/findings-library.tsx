@@ -247,7 +247,9 @@ function TemplateRecord({
   row: Template;
   timeZone: string;
 }) {
-  const revise = useFormAction(`/api/app/findings/templates/${row.id}/revise`);
+  const revise = useFormAction(
+    `/api/app/findings/templates/${encodeURIComponent(row.id)}/revise`,
+  );
   return (
     <article className="rounded-xl border bg-paper">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b p-5">
@@ -482,7 +484,9 @@ function ReviewControls({ id, status }: { id: string; status: string }) {
 }
 
 function ReviewForm({ id, option }: { id: string; option: string }) {
-  const review = useFormAction(`/api/app/findings/templates/${id}/review`);
+  const review = useFormAction(
+    `/api/app/findings/templates/${encodeURIComponent(id)}/review`,
+  );
   return (
     <form onSubmit={review.onSubmit} className="space-y-2">
       <input type="hidden" name="toStatus" value={option} />

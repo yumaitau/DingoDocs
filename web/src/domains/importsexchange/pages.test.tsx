@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { endpoints } from "./api";
 import ImportPreviewPage from "./import-preview-page";
 import ImportsPage from "./imports-page";
 
@@ -343,5 +344,14 @@ describe("import preview page", () => {
     expect(
       await screen.findByRole("heading", { name: "Page not found" }),
     ).toBeInTheDocument();
+  });
+
+  it("encodes path parameters in import endpoint builders", () => {
+    expect(endpoints.importPreview("../admin")).toBe(
+      "/api/app/importsexchange/imports/..%2Fadmin",
+    );
+    expect(endpoints.applyScannerImport("a/b?c=1")).toBe(
+      "/api/app/importsexchange/imports/a%2Fb%3Fc%3D1/apply",
+    );
   });
 });

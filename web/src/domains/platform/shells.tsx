@@ -675,7 +675,7 @@ function CommandPalette({
                       key={item.href}
                       value={item.label}
                       onSelect={() => {
-                        navigate(item.href);
+                        if (isSafeInternalPath(item.href)) navigate(item.href);
                         onOpenChange(false);
                       }}
                       className="flex cursor-default items-center gap-2.5 rounded-md px-2 py-2.5 text-sm text-slate-700 data-[selected=true]:bg-[var(--harbour-50)] data-[selected=true]:text-[var(--harbour-700)]"

@@ -29,7 +29,7 @@ export function RetestingSection({
     queryKey: retestsKey(engagementId),
     queryFn: () =>
       api<EngagementRetests>(
-        `/api/app/portal/engagements/${engagementId}/retests`,
+        `/api/app/portal/engagements/${encodeURIComponent(engagementId)}/retests`,
       ),
   });
   if (query.isError) throw query.error;
@@ -267,7 +267,7 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
     queryKey: adminKey(engagementId),
     queryFn: () =>
       api<PortalAdministration>(
-        `/api/app/portal/engagements/${engagementId}/administration`,
+        `/api/app/portal/engagements/${encodeURIComponent(engagementId)}/administration`,
       ),
   });
   const keys = [[...adminKey(engagementId)]];
@@ -277,7 +277,7 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
   if (query.isError) throw query.error;
   if (!query.data) return <Loading />;
   const portal = query.data;
-  const base = `/api/app/portal/engagements/${engagementId}`;
+  const base = `/api/app/portal/engagements/${encodeURIComponent(engagementId)}`;
   return (
     <Stack>
       <SectionHeader

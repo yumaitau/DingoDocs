@@ -95,19 +95,20 @@ type SectionData = {
 };
 
 export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
+  const encodedEngagementId = encodeURIComponent(engagementId);
   const { data } = useQuery({
     ...sectionQueryOptions,
     queryKey: ["findings", "engagement", engagementId, "findings"],
     queryFn: () =>
       api<SectionData>(
-        `/api/app/findings/engagements/${engagementId}/findings`,
+        `/api/app/findings/engagements/${encodedEngagementId}/findings`,
       ),
   });
   const create = useFormAction(
-    `/api/app/findings/engagements/${engagementId}/findings`,
+    `/api/app/findings/engagements/${encodedEngagementId}/findings`,
   );
   const bulk = useFormAction(
-    `/api/app/findings/engagements/${engagementId}/bulk-update`,
+    `/api/app/findings/engagements/${encodedEngagementId}/bulk-update`,
   );
   if (!data) return null;
   const { findings: rows, templates, evidence, qaIssues } = data;
@@ -280,7 +281,7 @@ function FindingRecord({
   evidence: SectionData["evidence"];
   images: Array<{ id: string; name: string }>;
 }) {
-  const base = `/api/app/findings/findings/${finding.id}`;
+  const base = `/api/app/findings/findings/${encodeURIComponent(finding.id)}`;
   const bound = { engagementId };
   const narrative = useFormAction(`${base}/narrative`, bound);
   const applyTemplate = useFormAction(`${base}/apply-template`, bound);
@@ -644,7 +645,7 @@ function TransitionForm({
   findingId: string;
 }) {
   const transition = useFormAction(
-    `/api/app/findings/findings/${findingId}/transition`,
+    `/api/app/findings/findings/${encodeURIComponent(findingId)}/transition`,
     { engagementId },
   );
   return (

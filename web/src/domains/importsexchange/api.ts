@@ -34,14 +34,15 @@ export const importPreviewKey = (id: string) =>
 
 export const endpoints = {
   importsPage: "/api/app/importsexchange/imports",
-  importPreview: (id: string) => `/api/app/importsexchange/imports/${id}`,
+  importPreview: (id: string) =>
+    `/api/app/importsexchange/imports/${encodeURIComponent(id)}`,
   previewScannerImport: "/api/app/importsexchange/preview-scanner-import",
   applyScannerImport: (id: string) =>
-    `/api/app/importsexchange/imports/${id}/apply`,
+    `/api/app/importsexchange/imports/${encodeURIComponent(id)}/apply`,
   importOrganisationBundle:
     "/api/app/importsexchange/import-organisation-bundle",
   organisationExport: (mode: "data" | "migration") =>
-    `/api/exports/organisation?mode=${mode}`,
+    `/api/exports/organisation?mode=${encodeURIComponent(mode)}`,
 };
 
 /** Builds the apply payload from the preview form: checked itemIds only. */

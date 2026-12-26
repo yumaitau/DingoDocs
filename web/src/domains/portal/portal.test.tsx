@@ -417,5 +417,14 @@ describe("latestRemediation", () => {
     expect(formatDateTime("2026-07-01T00:00:00Z", "Invalid/Zone")).toBe(
       "2026-07-01T00:00:00.000Z",
     );
+    const withInvalid = latestRemediation([
+      { findingId: "a", status: "in_progress", createdAt: "not-a-date" },
+      {
+        findingId: "a",
+        status: "remediated",
+        createdAt: "2026-01-03T00:00:00Z",
+      },
+    ]);
+    expect(withInvalid.get("a")).toBe("remediated");
   });
 });

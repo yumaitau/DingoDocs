@@ -18,6 +18,7 @@ import {
 } from "./planning-utils";
 import { slug, tabs } from "./engagement-page";
 import { titleCase } from "./task-board";
+import { formatDateTime } from "./ui";
 
 describe("schedule month navigation", () => {
   it("parses months and shifts across year boundaries", () => {
@@ -111,5 +112,13 @@ describe("engagement workspace", () => {
   it("title-cases board column headings", () => {
     expect(titleCase("in_progress")).toBe("In Progress");
     expect(titleCase("done")).toBe("Done");
+  });
+
+  it("formats invalid dates safely without throwing", () => {
+    expect(formatDateTime("not-a-date", "Australia/Sydney")).toBe("Not set");
+    expect(formatDateTime(null, "Australia/Sydney")).toBe("Not set");
+    expect(formatDateTime("2026-07-01T00:00:00Z", "Invalid/Zone")).toBe(
+      "2026-07-01T00:00:00.000Z",
+    );
   });
 });

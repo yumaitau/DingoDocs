@@ -85,11 +85,17 @@ export function TemplatesPage() {
                 <div className="mt-5 flex gap-3">
                   {!template.supersededAt && (
                     <Button asChild variant="secondary">
-                      <Link to={`/templates/${template.id}`}>Edit layout</Link>
+                      <Link
+                        to={`/templates/${encodeURIComponent(template.id)}`}
+                      >
+                        Edit layout
+                      </Link>
                     </Button>
                   )}
                   <Button asChild variant="secondary">
-                    <Link to={`/templates/new?copy=${template.id}`}>
+                    <Link
+                      to={`/templates/new?copy=${encodeURIComponent(template.id)}`}
+                    >
                       Use as starting point
                     </Link>
                   </Button>
@@ -203,7 +209,9 @@ export function TemplatePage() {
   const { data, error } = useQuery({
     queryKey: ["reports", "templates", id],
     queryFn: () =>
-      api<{ template: TemplateRow }>(`/api/app/reports/templates/${id}`),
+      api<{ template: TemplateRow }>(
+        `/api/app/reports/templates/${encodeURIComponent(id)}`,
+      ),
     staleTime: Infinity,
   });
   usePageTitle(data?.template.name ?? "Template");
@@ -232,7 +240,10 @@ export function TemplatePage() {
             initialDefinition={template.definition}
             customCss={template.customCss ?? ""}
             onSave={(body) =>
-              action(`/api/app/reports/templates/${template.id}/revise`, body)
+              action(
+                `/api/app/reports/templates/${encodeURIComponent(template.id)}/revise`,
+                body,
+              )
             }
             submitLabel={`Save version ${template.version + 1}`}
           />

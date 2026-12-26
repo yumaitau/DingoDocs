@@ -282,10 +282,11 @@ type ReportData = {
 
 export function ReportPage() {
   const { id = "" } = useParams();
+  const encodedId = encodeURIComponent(id);
   const key = ["reports", "report", id];
   const { data, error } = useQuery({
     queryKey: key,
-    queryFn: () => api<ReportData>(`/api/app/reports/reports/${id}`),
+    queryFn: () => api<ReportData>(`/api/app/reports/reports/${encodedId}`),
   });
   usePageTitle(data?.report.title ?? "Report");
   throwIfNotFound(error);
@@ -302,7 +303,8 @@ export function ReportPage() {
     diff: versionDiff,
     exam,
   } = data;
-  const base = `/api/app/reports/reports/${report.id}`;
+  const encodedReportId = encodeURIComponent(report.id);
+  const base = `/api/app/reports/reports/${encodedReportId}`;
   return (
     <>
       <PageHeader
@@ -318,7 +320,7 @@ export function ReportPage() {
               ["draft", "changes_requested"].includes(current.status) && (
                 <>
                   <Button asChild>
-                    <Link to={`/reports/${id}/edit`}>Write report</Link>
+                    <Link to={`/reports/${encodedId}/edit`}>Write report</Link>
                   </Button>
                   <form
                     onSubmit={(event) =>
@@ -342,7 +344,7 @@ export function ReportPage() {
             </StatusPill>
             <Button asChild variant="secondary">
               <a
-                href={`/api/v1/reports/${report.id}/preview`}
+                href={`/api/v1/reports/${encodedReportId}/preview`}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -386,14 +388,18 @@ export function ReportPage() {
               <pre className="mt-3 overflow-x-auto rounded bg-white p-3 text-xs">{`7z a ${data.examStem}.7z ${data.examStem}.pdf\n7z l ${data.examStem}.7z\nstat -c %s ${data.examStem}.7z\nmd5sum ${data.examStem}.7z`}</pre>
               <p className="mt-2 text-sm">
                 Compare the local archive MD5 with the portal hash after upload.{" "}
-                <a
-                  className="underline"
-                  href={data.guideUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Check the current OffSec guide
-                </a>{" "}
+                {/^https?:\/\//i.test(data.guideUrl) ? (
+                  <a
+                    className="underline"
+                    href={data.guideUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Check the current OffSec guide
+                  </a>
+                ) : (
+                  <span>Check the current OffSec guide</span>
+                )}{" "}
                 before final submission.
               </p>
             </section>
@@ -461,7 +467,7 @@ export function ReportPage() {
                   .map((format) => (
                     <form
                       key={format}
-                      action={`/api/v1/reports/${report.id}/exports/${format}`}
+                      action={`/api/v1/reports/${encodedReportId}/exports/${encodeURIComponent(format)}`}
                       method="post"
                     >
                       <Button type="submit" size="sm" variant="secondary">
@@ -635,11 +641,12 @@ type EditData = {
 
 export function EditReportPage() {
   const { id = "" } = useParams();
+  const encodedId = encodeURIComponent(id);
   const key = ["reports", "edit", id];
   const client = useQueryClient();
   const { data, error } = useQuery({
     queryKey: key,
-    queryFn: () => api<EditData>(`/api/app/reports/reports/${id}/edit`),
+    queryFn: () => api<EditData>(`/api/app/reports/reports/${encodedId}/edit`),
     refetchOnWindowFocus: false,
   });
   usePageTitle(data ? `Write ${data.report.title}` : "Write report");
@@ -652,7 +659,7 @@ export function EditReportPage() {
         description="Write your report, add screenshots and exact commands, then save and regenerate exports."
         breadcrumbs={[
           { label: "Reports", href: "/reports" },
-          { label: data.report.title, href: `/reports/${id}` },
+          { label: data.report.title, href: `/reports/${encodedId}` },
           { label: "Write report" },
         ]}
       />
@@ -662,7 +669,10 @@ export function EditReportPage() {
             key={data.versionId}
             initialDefinition={data.definition}
             onSave={async (body) => {
-              await action(`/api/app/reports/reports/${id}/save-draft`, body);
+              await action(
+                `/api/app/reports/reports/${encodedId}/save-draft`,
+                body,
+              );
               // router.refresh(): new expectedRevision, same editor state.
               await Promise.all([
                 client.invalidateQueries({ queryKey: key }),

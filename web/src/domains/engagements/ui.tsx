@@ -266,6 +266,8 @@ export function formatDateTime(
   timeZone: string,
 ) {
   if (!value) return "Not set";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not set";
   try {
     return new Intl.DateTimeFormat("en-AU", {
       day: "numeric",
@@ -275,9 +277,9 @@ export function formatDateTime(
       minute: "2-digit",
       timeZone,
       timeZoneName: "short",
-    }).format(new Date(value));
+    }).format(date);
   } catch {
-    return new Date(value).toISOString();
+    return date.toISOString();
   }
 }
 

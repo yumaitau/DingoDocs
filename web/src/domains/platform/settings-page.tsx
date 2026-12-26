@@ -77,7 +77,14 @@ export default function SettingsPage() {
   const { hash } = useLocation();
   const { data } = usePageData<SettingsData>(queryKey, A("settings"));
   useEffect(() => {
-    if (data && hash) document.getElementById(hash.slice(1))?.scrollIntoView();
+    if (!data || !hash) return;
+    let targetId = hash.slice(1);
+    try {
+      targetId = decodeURIComponent(targetId);
+    } catch {
+      // Malformed percent-encoding: fall back to the raw fragment.
+    }
+    if (targetId) document.getElementById(targetId)?.scrollIntoView();
   }, [data, hash]);
   const invite = useFormAction(A("create-invitation"), queryKey);
   const revokeInvite = useFormAction(A("revoke-invitation"), queryKey);

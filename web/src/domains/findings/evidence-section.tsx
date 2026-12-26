@@ -44,7 +44,7 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
     queryKey: ["findings", "engagement", engagementId, "evidence"],
     queryFn: () =>
       api<SectionData>(
-        `/api/app/findings/engagements/${engagementId}/evidence`,
+        `/api/app/findings/engagements/${encodeURIComponent(engagementId)}/evidence`,
       ),
   });
   if (!data) return null;
@@ -112,7 +112,7 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Button asChild variant="secondary">
                     <a
-                      href={`/api/v1/evidence/${row.id}/preview`}
+                      href={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}
                       target="_blank"
                       rel="noreferrer"
                     >
@@ -123,7 +123,7 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                   {/* A native POST form keeps the browser download flow; the
                       route is cookie-authenticated like the Next route. */}
                   <form
-                    action={`/api/v1/evidence/${row.id}/download`}
+                    action={`/api/v1/evidence/${encodeURIComponent(row.id)}/download`}
                     method="post"
                   >
                     <Button type="submit" variant="secondary">
@@ -134,7 +134,7 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                 </div>
                 {row.mediaType.startsWith("image/") ? (
                   <img
-                    src={`/api/v1/evidence/${row.id}/preview`}
+                    src={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}
                     alt={`Preview of ${row.originalFilename}`}
                     className="mt-4 max-h-80 rounded-lg border object-contain"
                   />
@@ -172,7 +172,7 @@ function AnnotationForm({
   evidenceId: string;
 }) {
   const annotate = useFormAction(
-    `/api/app/findings/evidence/${evidenceId}/annotations`,
+    `/api/app/findings/evidence/${encodeURIComponent(evidenceId)}/annotations`,
     { engagementId },
   );
   return (
@@ -318,7 +318,7 @@ export function EvidenceUploadZone({
         let payload: UploadResponse;
         try {
           const response = await fetch(
-            `/api/v1/engagements/${engagementId}/evidence`,
+            `/api/v1/engagements/${encodeURIComponent(engagementId)}/evidence`,
             { method: "POST", body, credentials: "same-origin" },
           );
           payload = await readUploadResponse(response);

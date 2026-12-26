@@ -220,14 +220,14 @@ function EngagementView({
           <div className="flex flex-wrap gap-2">
             <Button asChild size="sm" variant="secondary">
               <a
-                href={`/api/portal/engagements/${id}/findings/export?format=csv`}
+                href={`/api/portal/engagements/${encodeURIComponent(id)}/findings/export?format=csv`}
               >
                 Download CSV
               </a>
             </Button>
             <Button asChild size="sm" variant="secondary">
               <a
-                href={`/api/portal/engagements/${id}/findings/export?format=xlsx`}
+                href={`/api/portal/engagements/${encodeURIComponent(id)}/findings/export?format=xlsx`}
               >
                 Download XLSX
               </a>
@@ -284,7 +284,7 @@ function EngagementView({
                 </code>
                 <Button asChild size="sm" variant="secondary">
                   <a
-                    href={`/api/v1/evidence/${item.id}/preview`}
+                    href={`/api/v1/evidence/${encodeURIComponent(item.id)}/preview`}
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -344,7 +344,7 @@ function FindingCard({
   const retest = usePortalAction([queryKey]);
   const comment = usePortalAction([queryKey]);
   const jira = usePortalAction([queryKey]);
-  const base = `/api/app/portal/engagements/${id}`;
+  const base = `/api/app/portal/engagements/${encodeURIComponent(id)}`;
   return (
     <article className="rounded-xl border bg-paper">
       <div className="border-b p-5">
@@ -655,7 +655,7 @@ function ReportItem({
 }: CardProps & { report: PortalEngagementData["reports"][number] }) {
   const approve = usePortalAction([queryKey]);
   const comment = usePortalAction([queryKey]);
-  const base = `/api/app/portal/engagements/${id}`;
+  const base = `/api/app/portal/engagements/${encodeURIComponent(id)}`;
   const reportComments = portal.comments.filter(
     (item) => item.targetType === "report" && item.targetId === report.id,
   );
@@ -698,7 +698,7 @@ function ReportItem({
         <div className="flex flex-wrap gap-2">
           <Button asChild variant="secondary">
             <a
-              href={`/api/portal/reports/${report.versionId}/preview`}
+              href={`/api/portal/reports/${encodeURIComponent(report.versionId)}/preview`}
               target="_blank"
               rel="noreferrer"
             >
@@ -707,14 +707,14 @@ function ReportItem({
           </Button>
           <Button asChild variant="secondary">
             <a
-              href={`/api/portal/reports/${report.versionId}/export?format=pdf`}
+              href={`/api/portal/reports/${encodeURIComponent(report.versionId)}/export?format=pdf`}
             >
               PDF
             </a>
           </Button>
           <Button asChild variant="secondary">
             <a
-              href={`/api/portal/reports/${report.versionId}/export?format=docx`}
+              href={`/api/portal/reports/${encodeURIComponent(report.versionId)}/export?format=docx`}
             >
               DOCX
             </a>
@@ -878,7 +878,7 @@ function ReplyForm({
   return (
     <form
       onSubmit={reply.submit(
-        `/api/app/portal/engagements/${engagementId}/add-comment`,
+        `/api/app/portal/engagements/${encodeURIComponent(engagementId)}/add-comment`,
         { targetType, targetId },
       )}
       className="mt-3 flex gap-2"

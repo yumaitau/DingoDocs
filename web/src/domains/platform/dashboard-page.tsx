@@ -151,7 +151,7 @@ export default function DashboardPage() {
                 <div className="divide-y">
                   {data.upcoming.map((engagement) => (
                     <Link
-                      to={`/engagements/${engagement.id}`}
+                      to={`/engagements/${encodeURIComponent(engagement.id)}`}
                       key={engagement.id}
                       className="grid gap-3 p-4 hover:bg-[var(--harbour-50)] sm:grid-cols-[minmax(0,1fr)_140px_90px] sm:items-center"
                     >
@@ -190,7 +190,9 @@ export default function DashboardPage() {
                         <div className="h-1.5 overflow-hidden rounded-full bg-[var(--mist-strong)]">
                           <div
                             className="h-full rounded-full bg-[var(--harbour-500)]"
-                            style={{ width: `${engagement.progress}%` }}
+                            style={{
+                              width: `${Math.min(100, Math.max(0, engagement.progress))}%`,
+                            }}
                           />
                         </div>
                       </div>
@@ -286,7 +288,7 @@ export default function DashboardPage() {
                   <tr key={finding.id} className="hover:bg-[var(--harbour-50)]">
                     <td className="px-4 py-3">
                       <Link
-                        to={`/engagements/${finding.engagementId}?view=findings`}
+                        to={`/engagements/${encodeURIComponent(finding.engagementId)}?view=findings`}
                         className="group inline-flex items-baseline"
                       >
                         <span className="font-mono text-xs text-slate-500">

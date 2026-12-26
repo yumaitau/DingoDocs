@@ -41,8 +41,12 @@ export function latestRemediation(
   updates: Array<{ findingId: string; status: string; createdAt: string }>,
 ) {
   const latest = new Map<string, string>();
+  const timestamp = (value: string) => {
+    const ms = new Date(value).getTime();
+    return Number.isNaN(ms) ? 0 : ms;
+  };
   for (const update of [...updates].sort(
-    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+    (a, b) => timestamp(a.createdAt) - timestamp(b.createdAt),
   ))
     latest.set(update.findingId, update.status);
   return latest;

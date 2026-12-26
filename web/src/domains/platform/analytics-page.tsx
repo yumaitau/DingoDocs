@@ -11,6 +11,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
+import { isSafeInternalPath } from "@/lib/internal-path";
 import { formatDate } from "@/lib/utils";
 import { AnalyticsCharts, TimeRollupTable } from "./analytics-charts";
 import { PageHeader } from "./page-header";
@@ -276,7 +277,9 @@ export default function AnalyticsPage() {
                 <li key={view.id}>
                   <Link
                     className="inline-flex rounded-md border px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--harbour-50)]"
-                    to={view.href}
+                    to={
+                      isSafeInternalPath(view.href) ? view.href : "/analytics"
+                    }
                   >
                     {view.name}
                   </Link>
@@ -565,7 +568,7 @@ export default function AnalyticsPage() {
                     <td className="px-4 py-3">
                       <Link
                         className="font-medium hover:underline"
-                        to={`/engagements/${finding.engagementId}?view=findings`}
+                        to={`/engagements/${encodeURIComponent(finding.engagementId)}?view=findings`}
                       >
                         {finding.title}
                       </Link>
@@ -643,7 +646,9 @@ function BarList({
             <div
               aria-hidden="true"
               className={`h-full rounded-full ${colour(row.key)}`}
-              style={{ width: `${(row.value / maximum) * 100}%` }}
+              style={{
+                width: `${Math.min(100, Math.max(0, (row.value / maximum) * 100))}%`,
+              }}
             />
           </div>
         </li>

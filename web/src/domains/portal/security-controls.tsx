@@ -113,6 +113,9 @@ type CreationOptionsJSON = {
  * minus clientExtensionResults which Better Auth strips).
  */
 async function createPasskey(options: CreationOptionsJSON) {
+  if (!navigator.credentials?.create) {
+    throw new Error("Passkeys are not supported in this browser or context");
+  }
   const publicKey = {
     ...options,
     challenge: b64urlToBytes(options.challenge),
@@ -221,7 +224,8 @@ export function SecurityControls({
 
   async function enableMfa(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const formData = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const formData = new FormData(form);
     setPending(true);
     report("");
     try {
@@ -240,6 +244,7 @@ export function SecurityControls({
         report("MFA enrolment failed: no authenticator secret returned", true);
         return;
       }
+      form.reset();
       setRecoveryCodes(result.data.backupCodes);
       setEnrolment({
         totpURI: result.data.totpURI,
@@ -290,7 +295,8 @@ export function SecurityControls({
 
   async function rotateRecoveryCodes(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const formData = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const formData = new FormData(form);
     setPending(true);
     report("");
     try {
@@ -299,6 +305,7 @@ export function SecurityControls({
         { body: { password: String(formData.get("password")) } },
       );
       if (result.data?.backupCodes) {
+        form.reset();
         setRecoveryCodes(result.data.backupCodes);
         report("New recovery codes generated. Previous codes no longer work.");
       } else {
