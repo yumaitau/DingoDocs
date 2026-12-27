@@ -308,11 +308,18 @@ where ce.organisation_id = `+cOrg+`
 		}
 	}
 
-	// First resolved/closed transition per finding.
+	// First resolved/closed transition per published terminal finding in scope.
 	resolvedAt := map[string]time.Time{}
-	{
-		rows, err := q.Query(ctx, `select finding_id, created_at from finding_transitions
-where organisation_id = $1 and to_status in ('resolved','closed')`, org)
+	var terminalIDs []string
+	for _, f := range findings {
+		if f.PublishedAt != nil && isTerminal(f.Status) {
+			terminalIDs = append(terminalIDs, f.ID)
+		}
+	}
+	if len(terminalIDs) > 0 {
+		rows, err := q.Query(ctx, `select finding_id, min(created_at) from finding_transitions
+where organisation_id = $1 and finding_id = any($2::uuid[]) and to_status in ('resolved','closed')
+group by finding_id`, org, terminalIDs)
 		if err != nil {
 			return out, err
 		}
@@ -323,9 +330,7 @@ where organisation_id = $1 and to_status in ('resolved','closed')`, org)
 				rows.Close()
 				return out, err
 			}
-			if existing, ok := resolvedAt[id]; !ok || at.Before(existing) {
-				resolvedAt[id] = at
-			}
+			resolvedAt[id] = at
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -432,12 +437,12 @@ order by t.created_at asc, t.id asc`, a.Values()...)
 		op := a.Add(org)
 		where := db.And("f.organisation_id = "+op, "f.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null",
 			"f.created_at >= "+a.Add(StartOfUTCMonthsAgo(now, 5)), authz.EngagementVisibility(actor, "f.engagement_id", &a))
-		rows, err := q.Query(ctx, `select to_char(date_trunc('month', f.created_at), 'YYYY-MM'), count(*)::int
+		rows, err := q.Query(ctx, `select to_char(date_trunc('month', f.created_at at time zone 'UTC'), 'YYYY-MM'), count(*)::int
 from findings f
 inner join engagements e on e.id = f.engagement_id and e.organisation_id = `+op+`
 inner join clients c on c.id = e.client_id and c.organisation_id = `+op+`
 where `+where+`
-group by date_trunc('month', f.created_at) order by date_trunc('month', f.created_at)`, a.Values()...)
+group by date_trunc('month', f.created_at at time zone 'UTC') order by date_trunc('month', f.created_at at time zone 'UTC')`, a.Values()...)
 		if err != nil {
 			return out, err
 		}

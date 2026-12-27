@@ -205,6 +205,47 @@ values ($1,$2,$3,$4,$5::severity,$6::finding_status,$7::timestamptz,$8::timestam
 		if client.Summary.Total != 1 || len(client.Clients) != 1 || client.Clients[0].Name != "Beta Client" || client.Clients[0].HighRisk != 1 {
 			t.Fatal(client.Summary, client.Clients)
 		}
+		empty := run(RiskAnalyticsFilters{Period: "all", Severity: "all", Status: "all", ClientID: httpx.NewUUID()})
+		if empty.Summary.Total != 0 || empty.Metrics.MeanRemediationDays != nil {
+			t.Fatalf("empty filter result = %+v %+v", empty.Summary, empty.Metrics)
+		}
+	})
+
+	t.Run("buckets monthly counts in UTC under non-UTC Postgres timezone and uses earliest resolution transition", func(t *testing.T) {
+		tzClient, tzEng, tzFinding := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+		f.exec(`insert into clients (id, organisation_id, name) values ($1,$2,'UTC Boundary Client')`, tzClient, orgA)
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1,$2,$3,'UTC boundary assessment','AN-TZ','Web application')`, tzEng, orgA, tzClient)
+		// 2026-08-31T20:00:00Z is 2026-09-01 06:00:00+10 in Australia/Sydney.
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, severity, status, published_at, created_at)
+values ($1,$2,$3,'AN-TZ1','Month boundary finding','medium','closed','2026-08-31T20:00:00Z'::timestamptz,'2026-08-31T20:00:00Z'::timestamptz)`, tzFinding, orgA, tzEng)
+		f.exec(`insert into finding_transitions (organisation_id, finding_id, from_status, to_status, finding_version, created_at) values
+($1,$2,'published','resolved',2,'2026-09-01T20:00:00Z'::timestamptz),
+($1,$2,'resolved','closed',3,'2026-09-05T20:00:00Z'::timestamptz)`, orgA, tzFinding)
+
+		var out RiskAnalytics
+		if err := f.d.DB.WithTenant(context.Background(), orgA, func(ctx context.Context) error {
+			if _, err := f.d.DB.Q(ctx).Exec(ctx, `set local timezone = 'Australia/Sydney'`); err != nil {
+				return err
+			}
+			var err error
+			out, err = GetRiskAnalytics(ctx, f.d.DB.Q(ctx), ownerActor(orgA), RiskAnalyticsFilters{
+				Period: "all", Severity: "all", Status: "all", ClientID: tzClient,
+			}, now)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if out.Metrics.MeanRemediationDays == nil || *out.Metrics.MeanRemediationDays != 1.0 {
+			t.Fatalf("MeanRemediationDays = %v, want 1.0 from earliest resolution transition", out.Metrics.MeanRemediationDays)
+		}
+		months := map[string]int{}
+		for _, m := range out.MonthlyCounts {
+			months[m.Month] = m.Value
+		}
+		// orgA now has AN-001 (2026-08-13Z) + AN-TZ1 (2026-08-31T20:00:00Z) in 2026-08 and 0 in 2026-09.
+		if months["2026-08"] != 2 || months["2026-09"] != 0 {
+			t.Fatalf("UTC monthly counts under Australia/Sydney session = %+v, want 2026-08=2 and 2026-09=0", out.MonthlyCounts)
+		}
 	})
 }
 
