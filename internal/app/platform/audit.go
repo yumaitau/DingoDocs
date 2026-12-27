@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,6 +61,8 @@ type auditRow struct {
 	ID             string     `json:"id"`
 	OrganisationID *string    `json:"organisationId"`
 	ActorID        *string    `json:"actorId"`
+	ActorName      *string    `json:"actorName,omitempty"`
+	ActorEmail     *string    `json:"actorEmail,omitempty"`
 	Action         string     `json:"action"`
 	TargetType     string     `json:"targetType"`
 	TargetID       *string    `json:"targetId"`
@@ -72,6 +75,33 @@ type auditRow struct {
 	CreatedAt      db.Time    `json:"createdAt"`
 	// CreatedAtLabel is formatDateTime(createdAt, context.timeZone).
 	CreatedAtLabel string `json:"createdAtLabel"`
+}
+
+const (
+	auditPageSize    = 50
+	auditExportLimit = 10_000
+)
+
+type auditPageMeta struct {
+	Page     int `json:"page"`
+	PageSize int `json:"pageSize"`
+	Total    int `json:"total"`
+}
+
+func parseAuditPage(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
+}
+
+func clampAuditPage(page, total, pageSize int) int {
+	last := max(1, (total+pageSize-1)/pageSize)
+	if page > last {
+		return last
+	}
+	return page
 }
 
 type rawOrEmpty []byte
@@ -92,24 +122,27 @@ func (r rawOrNull) MarshalJSON() ([]byte, error) {
 	return r, nil
 }
 
-// escapeLike escapes nothing: drizzle ilike passed `%${q}%` verbatim, so
-// % and _ in q stay wildcards exactly as before.
-func loadAuditEvents(ctx context.Context, q db.Querier, organisationID string, f AuditListFilters, timeZone string) ([]auditRow, error) {
-	var a db.Args
-	conditions := []string{"organisation_id = " + a.Add(organisationID)}
+func buildAuditQuery(organisationID string, f AuditListFilters, a *db.Args) string {
+	conditions := []string{"ae.organisation_id = " + a.Add(organisationID)}
 	if f.Action != "" {
-		conditions = append(conditions, "action = "+a.Add(f.Action))
+		conditions = append(conditions, "ae.action = "+a.Add(f.Action))
 	}
 	if f.TargetType != "" {
-		conditions = append(conditions, "target_type = "+a.Add(f.TargetType))
+		conditions = append(conditions, "ae.target_type = "+a.Add(f.TargetType))
 	}
 	if f.Q != "" {
 		p := a.Add("%" + f.Q + "%")
-		conditions = append(conditions, "(action ilike "+p+" or target_type ilike "+p+" or target_id ilike "+p+")")
+		conditions = append(conditions, "(ae.action ilike "+p+" or ae.target_type ilike "+p+" or ae.target_id ilike "+p+" or coalesce(u.name, '') ilike "+p+" or coalesce(u.email, '') ilike "+p+")")
 	}
-	rows, err := q.Query(ctx, `select id, organisation_id, actor_id, action, target_type, target_id, ip_address,
-  user_agent, request_id, metadata, previous_values, new_values, created_at
-from audit_events where `+db.And(conditions...)+` order by created_at desc, id desc limit 200`, a.Values()...)
+	return ` from audit_events ae left join users u on u.id = ae.actor_id where ` + db.And(conditions...)
+}
+
+func queryAuditRows(ctx context.Context, q db.Querier, from string, a *db.Args, limit, offset int, timeZone string) ([]auditRow, error) {
+	limitArg := a.Add(limit)
+	offsetArg := a.Add(offset)
+	rows, err := q.Query(ctx, `select ae.id, ae.organisation_id, ae.actor_id, u.name, u.email, ae.action, ae.target_type, ae.target_id, ae.ip_address,
+  ae.user_agent, ae.request_id, ae.metadata, ae.previous_values, ae.new_values, ae.created_at`+from+
+		` order by ae.created_at desc, ae.id desc limit `+limitArg+` offset `+offsetArg, a.Values()...)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +151,7 @@ from audit_events where `+db.And(conditions...)+` order by created_at desc, id d
 	for rows.Next() {
 		var r auditRow
 		var meta, prev, next []byte
-		if err := rows.Scan(&r.ID, &r.OrganisationID, &r.ActorID, &r.Action, &r.TargetType, &r.TargetID,
+		if err := rows.Scan(&r.ID, &r.OrganisationID, &r.ActorID, &r.ActorName, &r.ActorEmail, &r.Action, &r.TargetType, &r.TargetID,
 			&r.IPAddress, &r.UserAgent, &r.RequestID, &meta, &prev, &next, &r.CreatedAt.Time); err != nil {
 			return nil, err
 		}
@@ -127,6 +160,30 @@ from audit_events where `+db.And(conditions...)+` order by created_at desc, id d
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// escapeLike escapes nothing: drizzle ilike passed `%${q}%` verbatim, so
+// % and _ in q stay wildcards exactly as before.
+func loadAuditEvents(ctx context.Context, q db.Querier, organisationID string, f AuditListFilters, timeZone string) ([]auditRow, error) {
+	var a db.Args
+	from := buildAuditQuery(organisationID, f, &a)
+	return queryAuditRows(ctx, q, from, &a, auditExportLimit, 0, timeZone)
+}
+
+func loadAuditEventsPage(ctx context.Context, q db.Querier, organisationID string, f AuditListFilters, reqPage int, timeZone string) ([]auditRow, auditPageMeta, error) {
+	var a db.Args
+	from := buildAuditQuery(organisationID, f, &a)
+	var total int
+	if err := q.QueryRow(ctx, `select count(*)`+from, a.Values()...).Scan(&total); err != nil {
+		return nil, auditPageMeta{}, err
+	}
+	pageNum := clampAuditPage(reqPage, total, auditPageSize)
+	offset := (pageNum - 1) * auditPageSize
+	rows, err := queryAuditRows(ctx, q, from, &a, auditPageSize, offset, timeZone)
+	if err != nil {
+		return nil, auditPageMeta{}, err
+	}
+	return rows, auditPageMeta{Page: pageNum, PageSize: auditPageSize, Total: total}, nil
 }
 
 var csvFormulaPrefix = regexp.MustCompile(`^([=+\-@\t\r\n]|[ \t\r\n]+[=+\-@])`)
@@ -197,9 +254,10 @@ func (h *handler) exportAudit(w http.ResponseWriter, r *http.Request) {
 }
 
 type auditPageData struct {
-	Filters AuditListFilters `json:"filters"`
-	CSVHref string           `json:"csvHref"`
-	Rows    []auditRow       `json:"rows"`
+	Filters    AuditListFilters `json:"filters"`
+	CSVHref    string           `json:"csvHref"`
+	Rows       []auditRow       `json:"rows"`
+	Pagination auditPageMeta    `json:"pagination"`
 }
 
 // auditPage is the /audit page data (requirePermission("audit:view")).
@@ -212,9 +270,10 @@ func (h *handler) auditPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filters := ReadAuditListFilters(r.URL.Query())
+	reqPage := parseAuditPage(r.URL.Query().Get("page"))
 	data := auditPageData{Filters: filters, CSVHref: AuditCSVHref(filters)}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		data.Rows, err = loadAuditEvents(ctx, h.d.DB.Q(ctx), actor.OrganisationID, filters, actor.TimeZone)
+		data.Rows, data.Pagination, err = loadAuditEventsPage(ctx, h.d.DB.Q(ctx), actor.OrganisationID, filters, reqPage, actor.TimeZone)
 		return err
 	})
 	if err != nil {

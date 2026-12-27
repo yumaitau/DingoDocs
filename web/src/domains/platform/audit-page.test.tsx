@@ -76,4 +76,57 @@ describe("audit page", () => {
       ),
     );
   });
+
+  it("renders readable actor names, Reset link, and pagination across pages", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const search = new URL(url, "http://localhost").searchParams;
+        const page = Number(search.get("page") || "1");
+        return Response.json({
+          filters: {
+            q: search.get("q") ?? "",
+            action: search.get("action") ?? "",
+            targetType: search.get("targetType") ?? "",
+            format: "",
+          },
+          csvHref: "/api/exports/audit?action=report.published&format=csv",
+          pagination: { page, pageSize: 50, total: 120 },
+          rows: [
+            {
+              id: `ev-${page}`,
+              action: `report.published.${page}`,
+              targetType: "report",
+              targetId: "12345678-1111-2222-3333-444444444444",
+              actorId: "abcdef12-1111-2222-3333-444444444444",
+              actorName: "Alex Morgan",
+              actorEmail: "alex@example.test",
+              requestId: "req-1234567890",
+              createdAtLabel: "28 Dec 2026, 12:00 am AEDT",
+            },
+          ],
+        });
+      }),
+    );
+
+    const router = renderAudit("/audit?action=report.published");
+    expect(await screen.findByText("Alex Morgan")).toBeInTheDocument();
+    expect(screen.getByText("alex@example.test")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "1 to 50 of 120 events",
+    );
+    expect(screen.getByRole("link", { name: "Reset" })).toHaveAttribute(
+      "href",
+      "/audit",
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: "Next" }));
+    expect(await screen.findByText("report.published.2")).toBeInTheDocument();
+    expect(router.state.location.search).toBe(
+      "?action=report.published&page=2",
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "51 to 100 of 120 events",
+    );
+  });
 });

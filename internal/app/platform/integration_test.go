@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -667,8 +668,31 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 			t.Fatal(resp.StatusCode, string(body))
 		}
 		resp, body = c.do("GET", "/api/app/platform/audit?q=time_zone", nil)
-		if resp.StatusCode != 200 || !strings.Contains(string(body), `"action":"user.time_zone.updated"`) {
+		if resp.StatusCode != 200 || !strings.Contains(string(body), `"action":"user.time_zone.updated"`) || !strings.Contains(string(body), `"actorName":`) {
 			t.Fatal(string(body))
+		}
+		// Seed 60 audit events and verify pagination beyond page 1 plus actor search.
+		for i := 1; i <= 60; i++ {
+			f.exec(`insert into audit_events (organisation_id, actor_id, action, target_type, target_id, created_at)
+values ($1, $2, 'audit.scale.test', 'engagement', $3, now() - ($4 * interval '1 minute'))`, org, owner, fmt.Sprintf("eng-%02d", i), i)
+		}
+		resp, body = c.do("GET", "/api/app/platform/audit?action=audit.scale.test", nil)
+		var ap struct {
+			Rows       []auditRow    `json:"rows"`
+			Pagination auditPageMeta `json:"pagination"`
+		}
+		_ = json.Unmarshal(body, &ap)
+		if resp.StatusCode != 200 || len(ap.Rows) != 50 || ap.Pagination.Total != 60 || ap.Pagination.Page != 1 {
+			t.Fatalf("audit page 1: status=%d len=%d meta=%+v", resp.StatusCode, len(ap.Rows), ap.Pagination)
+		}
+		resp, body = c.do("GET", "/api/app/platform/audit?action=audit.scale.test&page=2", nil)
+		ap = struct {
+			Rows       []auditRow    `json:"rows"`
+			Pagination auditPageMeta `json:"pagination"`
+		}{}
+		_ = json.Unmarshal(body, &ap)
+		if resp.StatusCode != 200 || len(ap.Rows) != 10 || ap.Pagination.Page != 2 {
+			t.Fatalf("audit page 2: status=%d len=%d meta=%+v", resp.StatusCode, len(ap.Rows), ap.Pagination)
 		}
 		consultant := f.signedIn(other)
 		resp, body = consultant.do("GET", "/api/app/platform/audit", nil)

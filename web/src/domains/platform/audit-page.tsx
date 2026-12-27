@@ -1,35 +1,66 @@
 // Port of src/app/(app)/audit/page.tsx.
-import { useEffect, type FormEvent } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useEffect, useRef, type FormEvent } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
+import { cn, countLabel } from "@/lib/utils";
 import { PageHeader } from "./page-header";
 import { field, Filter, PageLoading, usePageData } from "./ui";
+
+type AuditPagination = { page: number; pageSize: number; total: number };
 
 type AuditData = {
   filters: { q: string; action: string; targetType: string; format: string };
   csvHref: string;
+  pagination?: AuditPagination;
   rows: Array<{
     id: string;
     action: string;
     targetType: string;
     targetId: string | null;
     actorId: string | null;
+    actorName?: string | null;
+    actorEmail?: string | null;
     requestId: string | null;
     createdAtLabel: string;
   }>;
 };
 
+function auditHref(filters: AuditData["filters"], page?: number) {
+  const params = new URLSearchParams();
+  if (filters.q) params.set("q", filters.q);
+  if (filters.action) params.set("action", filters.action);
+  if (filters.targetType) params.set("targetType", filters.targetType);
+  if (page && page > 1) params.set("page", String(page));
+  const suffix = params.toString();
+  return suffix ? `/audit?${suffix}` : "/audit";
+}
+
+function auditPageRange({ page, pageSize, total }: AuditPagination) {
+  if (total <= pageSize) return countLabel(total, "event");
+  const first = (page - 1) * pageSize + 1;
+  return `${first} to ${Math.min(first + pageSize - 1, total)} of ${total} events`;
+}
+
 export default function AuditPage() {
   usePageTitle(null);
   const { search } = useLocation();
   const navigate = useNavigate();
-  const wantsCsv = new URLSearchParams(search).get("format")?.trim() === "csv";
-  const { data } = usePageData<AuditData>(
+  const urlParams = new URLSearchParams(search);
+  const wantsCsv = urlParams.get("format")?.trim() === "csv";
+  const pageParam = urlParams.get("page")?.trim() ?? "";
+  const { data, isPlaceholderData } = usePageData<AuditData>(
     ["platform", "audit", search],
     `/api/app/platform/audit${search}`,
   );
+  const listRef = useRef<HTMLDivElement>(null);
+  const shownPage = useRef(pageParam);
+  useEffect(() => {
+    if (shownPage.current === pageParam) return;
+    shownPage.current = pageParam;
+    listRef.current?.scrollIntoView?.({ block: "start" });
+  }, [pageParam]);
   const csvHref = data
     ? safeInternalPath(data.csvHref, "/api/exports/audit?format=csv")
     : null;
@@ -39,6 +70,13 @@ export default function AuditPage() {
   }, [wantsCsv, csvHref]);
   if (!data || wantsCsv) return <PageLoading />;
   const { filters, rows } = data;
+  const pagination: AuditPagination = data.pagination ?? {
+    page: 1,
+    pageSize: Math.max(rows.length, 50),
+    total: rows.length,
+  };
+  const lastPage = Math.ceil(pagination.total / pagination.pageSize);
+  const hasFilters = Boolean(filters.q || filters.action || filters.targetType);
 
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,7 +95,7 @@ export default function AuditPage() {
         title="Audit Log"
         description="Append-only security and business events for the active organisation."
       />
-      <div className="space-y-4 px-4 py-6 sm:px-6 lg:px-8">
+      <div ref={listRef} className="space-y-4 px-4 py-6 sm:px-6 lg:px-8">
         <form
           key={JSON.stringify(filters)}
           action="/audit"
@@ -72,7 +110,7 @@ export default function AuditPage() {
               defaultValue={filters.q}
               maxLength={200}
               name="q"
-              placeholder="Action, target type, or target id"
+              placeholder="Action, target, or actor"
               type="search"
             />
           </Filter>
@@ -94,8 +132,13 @@ export default function AuditPage() {
               placeholder="Exact target type"
             />
           </Filter>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button type="submit">Apply</Button>
+            {hasFilters ? (
+              <Button asChild variant="secondary">
+                <Link to="/audit">Reset</Link>
+              </Button>
+            ) : null}
             <Button asChild variant="secondary">
               <a href={csvHref ?? "/api/exports/audit?format=csv"}>
                 Export CSV
@@ -103,7 +146,18 @@ export default function AuditPage() {
             </Button>
           </div>
         </form>
-        <div className="overflow-x-auto rounded-xl border bg-paper">
+        {rows.length ? (
+          <p className="text-sm text-slate-600" role="status">
+            {auditPageRange(pagination)}
+          </p>
+        ) : null}
+        <div
+          aria-busy={isPlaceholderData}
+          className={cn(
+            "overflow-x-auto rounded-xl border bg-paper",
+            isPlaceholderData && "opacity-60",
+          )}
+        >
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b bg-muted text-xs text-slate-600">
               <tr>
@@ -121,8 +175,23 @@ export default function AuditPage() {
                   <td className="px-4 py-3 text-xs text-slate-500">
                     {row.targetType} · {row.targetId?.slice(0, 8) || "system"}
                   </td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-500">
-                    {row.actorId?.slice(0, 8) || "system"}
+                  <td className="px-4 py-3 text-xs text-slate-600">
+                    {row.actorName || row.actorEmail ? (
+                      <div>
+                        <p className="font-medium text-slate-800">
+                          {row.actorName || row.actorEmail}
+                        </p>
+                        {row.actorName && row.actorEmail ? (
+                          <p className="text-[11px] text-slate-500">
+                            {row.actorEmail}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <span className="font-mono text-slate-500">
+                        {row.actorId?.slice(0, 8) || "system"}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-500">
                     {row.createdAtLabel}
@@ -140,6 +209,44 @@ export default function AuditPage() {
             </div>
           ) : null}
         </div>
+        {lastPage > 1 ? (
+          <nav
+            aria-label="Audit pages"
+            className="flex items-center justify-between gap-3 text-sm"
+          >
+            {pagination.page > 1 ? (
+              <Button asChild variant="secondary">
+                <Link
+                  to={auditHref(filters, pagination.page - 1)}
+                  preventScrollReset
+                >
+                  Previous
+                </Link>
+              </Button>
+            ) : (
+              <Button variant="secondary" disabled>
+                Previous
+              </Button>
+            )}
+            <span className="text-slate-600">
+              Page {pagination.page} of {lastPage}
+            </span>
+            {pagination.page < lastPage ? (
+              <Button asChild variant="secondary">
+                <Link
+                  to={auditHref(filters, pagination.page + 1)}
+                  preventScrollReset
+                >
+                  Next
+                </Link>
+              </Button>
+            ) : (
+              <Button variant="secondary" disabled>
+                Next
+              </Button>
+            )}
+          </nav>
+        ) : null}
       </div>
     </>
   );
