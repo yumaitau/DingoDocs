@@ -295,7 +295,6 @@ func (l *Lease) CheckIn(ctx context.Context) error {
 	if l.checked || token == "" {
 		return nil
 	}
-	l.checked = true
 	client := l.deps.Client
 	if client == nil {
 		client = AWSClient{}
@@ -304,7 +303,11 @@ func (l *Lease) CheckIn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return client.CheckInLicense(ctx, token, region)
+	if err := client.CheckInLicense(ctx, token, region); err != nil {
+		return err
+	}
+	l.checked = true
+	return nil
 }
 
 // Enforce mirrors enforceAwsMarketplaceLicenseOrExit (without starting

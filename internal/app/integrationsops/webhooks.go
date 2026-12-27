@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -63,22 +64,46 @@ func newWebhookSecret() string { return "whsec_" + randomToken(32) }
 // CreateWebhook mirrors createWebhook: DNS validation first, then its own
 // tenant transaction.
 func (s *Service) CreateWebhook(ctx context.Context, a authz.Actor, in WebhookInput) (CreatedWebhook, error) {
+	name := trimSpace(in.Name)
+	if name == "" {
+		return CreatedWebhook{}, apperr.Domain("Webhook name is required")
+	}
+	if utf8.RuneCountInString(name) > 100 {
+		return CreatedWebhook{}, apperr.Domain("Webhook name must be at most 100 characters")
+	}
+	if len(in.Events) == 0 || len(in.Events) > 50 {
+		return CreatedWebhook{}, apperr.Domain("Webhook must subscribe to between 1 and 50 events")
+	}
+	cleaned := make([]string, 0, len(in.Events))
+	for _, ev := range in.Events {
+		ev = trimSpace(ev)
+		if ev == "" || utf8.RuneCountInString(ev) > 80 {
+			return CreatedWebhook{}, apperr.Domain("Webhook events must be between 1 and 80 characters")
+		}
+		cleaned = append(cleaned, ev)
+	}
 	secret := newWebhookSecret()
 	target, err := assertPublicURL(ctx, in.URL, s.outboundOptions())
 	if err != nil {
 		return CreatedWebhook{}, domainURLError(err)
 	}
+	if !db.IsUUID(a.OrganisationID) {
+		return CreatedWebhook{}, apperr.Domain("Organisation was not found")
+	}
+	if a.UserID != "" && !db.IsUUID(a.UserID) {
+		return CreatedWebhook{}, apperr.Domain("API key does not have an attributable owner")
+	}
 	encrypted, err := s.encrypt(secret)
 	if err != nil {
 		return CreatedWebhook{}, err
 	}
-	events := uniqueStrings(in.Events)
+	events := uniqueStrings(cleaned)
 	out := CreatedWebhook{Secret: secret}
 	err = s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
 		if err := q.QueryRow(ctx, `insert into webhooks (organisation_id, name, url, events, secret_encrypted, created_by)
 values ($1, $2, $3, $4, $5, $6) returning id::text`,
-			a.OrganisationID, trimSpace(in.Name), target, events, encrypted, a.UserID).Scan(&out.ID); err != nil {
+			a.OrganisationID, name, target, events, encrypted, nullable(a.UserID)).Scan(&out.ID); err != nil {
 			return err
 		}
 		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "webhook.created", "webhook", out.ID,
@@ -90,6 +115,12 @@ values ($1, $2, $3, $4, $5, $6) returning id::text`,
 // RotateWebhookSecret mirrors rotateWebhookSecret (caller provides the
 // tenant scope, as the TS route/action did via runInOrganisation or plain db).
 func (s *Service) RotateWebhookSecret(ctx context.Context, a authz.Actor, webhookID string) (CreatedWebhook, error) {
+	if !db.IsUUID(webhookID) || !db.IsUUID(a.OrganisationID) {
+		return CreatedWebhook{}, apperr.NotFound("Webhook was not found")
+	}
+	if a.UserID != "" && !db.IsUUID(a.UserID) {
+		return CreatedWebhook{}, apperr.Domain("API key does not have an attributable owner")
+	}
 	var out CreatedWebhook
 	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
@@ -136,6 +167,9 @@ type EnqueueResult struct {
 // webhook.deliver job (max 5 attempts) per matching enabled subscription,
 // with the payload redacted.
 func (s *Service) EnqueueWebhookEvent(ctx context.Context, organisationID, eventType string, payload map[string]any) (EnqueueResult, error) {
+	if !db.IsUUID(organisationID) {
+		return EnqueueResult{}, apperr.Domain("Organisation was not found")
+	}
 	eventID := uuid.NewString()
 	safe, _ := logx.Redact(payload).(map[string]any)
 	if safe == nil {
@@ -148,9 +182,10 @@ func (s *Service) EnqueueWebhookEvent(ctx context.Context, organisationID, event
 	deliveries := 0
 	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		txq := s.D.DB.Q(ctx)
-		rows, err := txq.Query(ctx, `select id::text from webhooks
-where organisation_id = $1 and enabled = true and ($2 = any(events) or '*' = any(events))
-order by created_at asc, id asc for key share`, organisationID, eventType)
+		rows, err := txq.Query(ctx, `select w.id::text from webhooks w
+join organisations o on o.id = w.organisation_id
+where w.organisation_id = $1 and o.deleted_at is null and w.enabled = true and ($2 = any(w.events) or '*' = any(w.events))
+order by w.created_at asc, w.id asc for key share of w`, organisationID, eventType)
 		if err != nil {
 			return err
 		}
@@ -200,6 +235,9 @@ type WebhookFailure struct {
 
 // ListWebhookFailures mirrors listWebhookFailures.
 func (s *Service) ListWebhookFailures(ctx context.Context, organisationID string) ([]WebhookFailure, error) {
+	if !db.IsUUID(organisationID) {
+		return []WebhookFailure{}, nil
+	}
 	rows, err := s.D.DB.Q(ctx).Query(ctx, `select id::text, webhook_id::text, event_type, status, attempts, response_status, last_error, created_at
 from webhook_deliveries
 where organisation_id = $1 and status in ('failed', 'retrying') and completed_at is null

@@ -347,3 +347,38 @@ func TestCheckInHandlesNilStateAndEnforceStopsOnCanceledContext(t *testing.T) {
 		t.Fatal("Enforce blocked on canceled context")
 	}
 }
+
+type flakyCheckInClient struct {
+	fakeClient
+	failNext bool
+	attempts int
+}
+
+func (c *flakyCheckInClient) CheckInLicense(ctx context.Context, token, region string) error {
+	c.attempts++
+	if c.failNext {
+		c.failNext = false
+		return errors.New("transient network error")
+	}
+	return c.fakeClient.CheckInLicense(ctx, token, region)
+}
+
+func TestCheckInRetriesAfterTransientFailure(t *testing.T) {
+	client := &flakyCheckInClient{failNext: true}
+	lease := &Lease{
+		deps:  Deps{Distribution: DistributionMarketplace, Identity: &identity, Getenv: region, Client: client},
+		state: &RevalidationState{LicenseConsumptionToken: "consumption-token"},
+	}
+	if err := lease.CheckIn(context.Background()); err == nil {
+		t.Fatal("expected first CheckIn to return transient error")
+	}
+	if err := lease.CheckIn(context.Background()); err != nil {
+		t.Fatalf("expected retry CheckIn to succeed, got %v", err)
+	}
+	if err := lease.CheckIn(context.Background()); err != nil {
+		t.Fatalf("expected idempotent third CheckIn, got %v", err)
+	}
+	if client.attempts != 2 || len(client.checkIns) != 1 {
+		t.Fatalf("attempts=%d checkIns=%v", client.attempts, client.checkIns)
+	}
+}

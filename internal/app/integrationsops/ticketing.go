@@ -40,10 +40,14 @@ on conflict (organisation_id, provider) do update set configuration_encrypted = 
 }
 
 func (s *Service) loadConnection(ctx context.Context, organisationID, provider, notConfigured string, into any) error {
+	if !db.IsUUID(organisationID) {
+		return apperr.Domain(notConfigured)
+	}
 	var encrypted string
 	var enabled bool
-	err := s.D.DB.Q(ctx).QueryRow(ctx, `select configuration_encrypted, enabled from integration_connections
-where organisation_id = $1 and provider = $2 limit 1`, organisationID, provider).Scan(&encrypted, &enabled)
+	err := s.D.DB.Q(ctx).QueryRow(ctx, `select ic.configuration_encrypted, ic.enabled from integration_connections ic
+join organisations o on o.id = ic.organisation_id
+where ic.organisation_id = $1 and ic.provider = $2 and o.deleted_at is null limit 1`, organisationID, provider).Scan(&encrypted, &enabled)
 	if isNoRows(err) || (err == nil && !enabled) {
 		return apperr.Domain(notConfigured)
 	}
@@ -87,11 +91,11 @@ func parseJiraConfig(raw map[string]any) (JiraConfig, error) {
 	var c JiraConfig
 	get := func(k string) (any, bool) { x, ok := raw[k]; return x, ok }
 	x, ok := get("baseUrl")
-	c.BaseURL, _ = v.str([]any{"baseUrl"}, x, ok, strRule{format: "url"})
+	c.BaseURL, _ = v.str([]any{"baseUrl"}, x, ok, strRule{format: "url", max: 2048})
 	x, ok = get("email")
-	c.Email, _ = v.str([]any{"email"}, x, ok, strRule{format: "email"})
+	c.Email, _ = v.str([]any{"email"}, x, ok, strRule{format: "email", max: 320})
 	x, ok = get("apiToken")
-	c.APIToken, _ = v.str([]any{"apiToken"}, x, ok, strRule{min: 8})
+	c.APIToken, _ = v.str([]any{"apiToken"}, x, ok, strRule{min: 8, max: 4096})
 	if x, ok := get("projectKey"); ok {
 		c.ProjectKey, _ = v.str([]any{"projectKey"}, x, true, strRule{trim: true, min: 1, max: 32})
 	}
@@ -157,6 +161,9 @@ type JiraTestResult struct {
 // TestJiraConnection mirrors testJiraConnection. Loads config in a tenant
 // scope and calls Jira outside it.
 func (s *Service) TestJiraConnection(ctx context.Context, a authz.Actor) (JiraTestResult, error) {
+	if !db.IsUUID(a.OrganisationID) {
+		return JiraTestResult{}, apperr.Domain("Jira integration is not configured")
+	}
 	var config JiraConfig
 	if err := s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) (err error) {
 		config, err = s.loadJira(ctx, a.OrganisationID)
@@ -192,7 +199,7 @@ type JiraPushResult struct {
 
 // PushFindingToJira mirrors pushFindingToJira.
 func (s *Service) PushFindingToJira(ctx context.Context, a authz.Actor, findingID string) (JiraPushResult, error) {
-	if !db.IsUUID(findingID) {
+	if !db.IsUUID(findingID) || !db.IsUUID(a.OrganisationID) || (a.UserID != "" && !db.IsUUID(a.UserID)) {
 		return JiraPushResult{}, apperr.Domain("Finding was not found")
 	}
 	var config JiraConfig
@@ -301,15 +308,34 @@ where `+where+` limit 1`, args.Values()...).Scan(
 	if created.Key == "" {
 		return JiraPushResult{}, apperr.Domain("Jira did not return an issue key")
 	}
+	unlinked := false
 	err = s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
-		if _, err := s.D.DB.Q(ctx).Exec(ctx, `update findings set source_provenance = coalesce(source_provenance, '{}'::jsonb) || jsonb_build_object('jiraKey', $3::text), updated_at = now()
-where id = $1 and organisation_id = $2 and deleted_at is null`, f.ID, a.OrganisationID, created.Key); err != nil {
+		tag, err := s.D.DB.Q(ctx).Exec(ctx, `update findings
+set source_provenance = case when jsonb_typeof(source_provenance) = 'object' then source_provenance else '{}'::jsonb end || jsonb_build_object('jiraKey', $3::text),
+    updated_at = now()
+where id = $1 and organisation_id = $2 and deleted_at is null
+  and exists (
+    select 1 from engagements e
+    join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+    where e.id = findings.engagement_id and e.organisation_id = findings.organisation_id
+      and e.deleted_at is null and c.deleted_at is null
+      and e.archived_at is null and e.status not in ('archived', 'cancelled')
+  )`, f.ID, a.OrganisationID, created.Key)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			// The remote issue already exists, so record it instead of losing the key.
+			unlinked = true
+			return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.jira.issue_unlinked", "finding", f.ID, map[string]any{"jiraKey": created.Key})
 		}
 		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "integration.jira.issue_created", "finding", f.ID, map[string]any{"jiraKey": created.Key})
 	})
 	if err != nil {
 		return JiraPushResult{}, err
+	}
+	if unlinked {
+		return JiraPushResult{}, apperr.Conflict("Jira issue " + created.Key + " was created but could not be linked because the finding or engagement is no longer editable")
 	}
 	return JiraPushResult{JiraKey: created.Key, JiraID: created.ID}, nil
 }
@@ -349,7 +375,7 @@ type JiraPullResult struct {
 // PullJiraStatus mirrors pullJiraStatus; transitions go through the
 // findings port (transitionFinding emits the finding events).
 func (s *Service) PullJiraStatus(ctx context.Context, a authz.Actor, findingID string) (JiraPullResult, error) {
-	if !db.IsUUID(findingID) {
+	if !db.IsUUID(findingID) || !db.IsUUID(a.OrganisationID) || (a.UserID != "" && !db.IsUUID(a.UserID)) {
 		return JiraPullResult{}, apperr.Domain("Finding was not found")
 	}
 	var config JiraConfig
@@ -448,20 +474,20 @@ type AzureDevOpsConfig struct {
 
 func validateADO(c AzureDevOpsConfig) (AzureDevOpsConfig, error) {
 	var err error
-	if c.Organisation, err = checkString([]any{"organisation"}, c.Organisation, true, strRule{trim: true, min: 1}); err != nil {
+	if c.Organisation, err = checkString([]any{"organisation"}, c.Organisation, true, strRule{trim: true, min: 1, max: 255}); err != nil {
 		return c, err
 	}
-	if c.Project, err = checkString([]any{"project"}, c.Project, true, strRule{trim: true, min: 1}); err != nil {
+	if c.Project, err = checkString([]any{"project"}, c.Project, true, strRule{trim: true, min: 1, max: 255}); err != nil {
 		return c, err
 	}
-	if c.PAT, err = checkString([]any{"pat"}, c.PAT, true, strRule{min: 8}); err != nil {
+	if c.PAT, err = checkString([]any{"pat"}, c.PAT, true, strRule{min: 8, max: 4096}); err != nil {
 		return c, err
 	}
 	if strings.ContainsAny(c.PAT, "\r\n\x00") {
 		return c, apperr.Domain("Azure DevOps PAT must not contain control characters")
 	}
 	if c.BaseURL != "" {
-		if c.BaseURL, err = checkString([]any{"baseUrl"}, c.BaseURL, true, strRule{format: "url"}); err != nil {
+		if c.BaseURL, err = checkString([]any{"baseUrl"}, c.BaseURL, true, strRule{format: "url", max: 2048}); err != nil {
 			return c, err
 		}
 	}
@@ -500,6 +526,9 @@ func (s *Service) CreateAzureDevOpsIssue(ctx context.Context, a authz.Actor, tit
 	config, err := validateADO(config)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(title) == "" {
+		return nil, apperr.Domain("Issue title is required")
 	}
 	base := "https://dev.azure.com/" + encodeURIComponent(config.Organisation)
 	if config.BaseURL != "" {
@@ -545,20 +574,20 @@ type GitHubConfig struct {
 
 func validateGitHub(c GitHubConfig) (GitHubConfig, error) {
 	var err error
-	if c.Owner, err = checkString([]any{"owner"}, c.Owner, true, strRule{trim: true, min: 1}); err != nil {
+	if c.Owner, err = checkString([]any{"owner"}, c.Owner, true, strRule{trim: true, min: 1, max: 255}); err != nil {
 		return c, err
 	}
-	if c.Repo, err = checkString([]any{"repo"}, c.Repo, true, strRule{trim: true, min: 1}); err != nil {
+	if c.Repo, err = checkString([]any{"repo"}, c.Repo, true, strRule{trim: true, min: 1, max: 255}); err != nil {
 		return c, err
 	}
-	if c.Token, err = checkString([]any{"token"}, c.Token, true, strRule{min: 8}); err != nil {
+	if c.Token, err = checkString([]any{"token"}, c.Token, true, strRule{min: 8, max: 4096}); err != nil {
 		return c, err
 	}
 	if strings.ContainsAny(c.Token, "\r\n\x00") {
 		return c, apperr.Domain("GitHub token must not contain control characters")
 	}
 	if c.APIBaseURL != "" {
-		if c.APIBaseURL, err = checkString([]any{"apiBaseUrl"}, c.APIBaseURL, true, strRule{format: "url"}); err != nil {
+		if c.APIBaseURL, err = checkString([]any{"apiBaseUrl"}, c.APIBaseURL, true, strRule{format: "url", max: 2048}); err != nil {
 			return c, err
 		}
 	}
@@ -597,6 +626,9 @@ func (s *Service) CreateGitHubIssue(ctx context.Context, a authz.Actor, title, b
 	config, err := validateGitHub(config)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(title) == "" {
+		return nil, apperr.Domain("Issue title is required")
 	}
 	base := "https://api.github.com"
 	if config.APIBaseURL != "" {
@@ -641,13 +673,13 @@ type ServiceNowConfig struct {
 
 func validateServiceNow(c ServiceNowConfig) (ServiceNowConfig, error) {
 	var err error
-	if c.InstanceURL, err = checkString([]any{"instanceUrl"}, c.InstanceURL, true, strRule{format: "url"}); err != nil {
+	if c.InstanceURL, err = checkString([]any{"instanceUrl"}, c.InstanceURL, true, strRule{format: "url", max: 2048}); err != nil {
 		return c, err
 	}
-	if c.Username, err = checkString([]any{"username"}, c.Username, true, strRule{trim: true, min: 1}); err != nil {
+	if c.Username, err = checkString([]any{"username"}, c.Username, true, strRule{trim: true, min: 1, max: 255}); err != nil {
 		return c, err
 	}
-	if c.Password, err = checkString([]any{"password"}, c.Password, true, strRule{min: 1}); err != nil {
+	if c.Password, err = checkString([]any{"password"}, c.Password, true, strRule{min: 1, max: 4096}); err != nil {
 		return c, err
 	}
 	if strings.ContainsAny(c.Username, "\r\n\x00:") || strings.ContainsAny(c.Password, "\r\n\x00") {
@@ -655,7 +687,7 @@ func validateServiceNow(c ServiceNowConfig) (ServiceNowConfig, error) {
 	}
 	if c.Table == "" {
 		c.Table = "incident"
-	} else if c.Table, err = checkString([]any{"table"}, c.Table, true, strRule{trim: true, min: 1}); err != nil {
+	} else if c.Table, err = checkString([]any{"table"}, c.Table, true, strRule{trim: true, min: 1, max: 255}); err != nil {
 		return c, err
 	}
 	return c, nil
@@ -689,6 +721,9 @@ func (s *Service) CreateServiceNowIncident(ctx context.Context, a authz.Actor, s
 	config, err := validateServiceNow(config)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(shortDescription) == "" {
+		return nil, apperr.Domain("Incident short description is required")
 	}
 	payload, _ := marshalJS(map[string]any{
 		"short_description": truncateRunes(shortDescription, 160), "description": truncateRunes(description, 40000),

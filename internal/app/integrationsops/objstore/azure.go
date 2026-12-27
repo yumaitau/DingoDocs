@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -158,8 +159,9 @@ func accountFromEndpoint(endpoint string) (string, error) {
 	if err != nil || u.Host == "" {
 		return "", errors.New("AZURE_STORAGE_ENDPOINT must be a valid URL")
 	}
-	host := strings.Split(u.Hostname(), ".")[0]
-	if host != "" && host != "localhost" && host != "127" {
+	hostname := u.Hostname()
+	host := strings.Split(hostname, ".")[0]
+	if host != "" && host != "localhost" && net.ParseIP(hostname) == nil {
 		return host, nil
 	}
 	for _, part := range strings.Split(u.Path, "/") {

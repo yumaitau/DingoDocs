@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
@@ -53,14 +55,14 @@ func (e *Emitter) Emit(ctx context.Context, in events.Event) {
 	}()
 	s := e.S
 	eventType := strings.TrimSpace(in.EventType)
-	title := truncateRunes(strings.TrimSpace(in.Title), 160)
-	if !eventTypePattern.MatchString(eventType) || len([]rune(title)) < 2 {
+	title := truncateRunes(singleLine(in.Title), 160)
+	if !db.IsUUID(in.OrganisationID) || !eventTypePattern.MatchString(eventType) || len([]rune(title)) < 2 {
 		logx.Error("domain_event.invalid", map[string]any{"organisationId": in.OrganisationID, "eventType": eventType})
 		return
 	}
 	var actionURL *string
 	if in.ActionURL != "" {
-		if IsSafeInternalPath(in.ActionURL) {
+		if IsSafeInternalPath(in.ActionURL) && utf8.RuneCountInString(in.ActionURL) <= 500 {
 			u := in.ActionURL
 			actionURL = &u
 		} else {
@@ -89,6 +91,15 @@ func (e *Emitter) Emit(ctx context.Context, in events.Event) {
 	})
 }
 
+// singleLine collapses whitespace runs and control characters to single spaces.
+// Event titles embed user-authored names, and QueueNotification refuses titles
+// containing line breaks, so an unnormalised title would skip every channel.
+func singleLine(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+}
+
 func resolveAudience(in events.Event, eventType string) (internal, client bool) {
 	audience := in.Audience
 	if audience == "" {
@@ -109,6 +120,9 @@ func resolveAudience(in events.Event, eventType string) (internal, client bool) 
 }
 
 func (s *Service) insertInbox(ctx context.Context, organisationID, actorUserID, engagementID, eventType, title string, actionURL *string, internal, client bool) error {
+	if !db.IsUUID(organisationID) || (engagementID != "" && !db.IsUUID(engagementID)) {
+		return nil
+	}
 	var args db.Args
 	org := args.Add(organisationID)
 	var audience []string
@@ -121,11 +135,11 @@ func (s *Service) insertInbox(ctx context.Context, organisationID, actorUserID, 
 				wide[i] = string(r)
 			}
 			eng := args.Add(engagementID)
-			cond += " and (m.role = any(" + args.Add(wide) + ") or exists (select 1 from engagement_members em" +
-				" join engagements e on e.id = em.engagement_id and e.organisation_id = em.organisation_id" +
-				" join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id" +
+			cond += " and exists (select 1 from engagements e join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id" +
+				" where e.id = " + eng + " and e.organisation_id = " + org + " and e.deleted_at is null and c.deleted_at is null)" +
+				" and (m.role = any(" + args.Add(wide) + ") or exists (select 1 from engagement_members em" +
 				" where em.organisation_id = " + org + " and em.engagement_id = " + eng +
-				" and em.user_id = m.user_id and em.deleted_at is null and e.deleted_at is null and c.deleted_at is null))"
+				" and em.user_id = m.user_id and em.deleted_at is null))"
 		}
 		audience = append(audience, "("+cond+")")
 	}
@@ -136,19 +150,19 @@ func (s *Service) insertInbox(ctx context.Context, organisationID, actorUserID, 
 			" join engagements e on e.id = ec.engagement_id and e.organisation_id = ec.organisation_id and e.client_id = cc.client_id"+
 			" join clients c on c.id = cc.client_id and c.organisation_id = cc.organisation_id"+
 			" where cc.organisation_id = "+org+" and cc.user_id = m.user_id and ec.engagement_id = "+eng+
-			" and cc.deleted_at is null and c.deleted_at is null and e.deleted_at is null and e.archived_at is null))")
+			" and cc.deleted_at is null and c.deleted_at is null and e.deleted_at is null and e.archived_at is null and e.status not in ('archived', 'cancelled')))")
 	}
 	if len(audience) == 0 {
 		return nil
 	}
-	where := "m.organisation_id = " + org + " and m.deleted_at is null and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) and (" + strings.Join(audience, " or ") + ")"
-	if actorUserID != "" {
+	where := "m.organisation_id = " + org + " and m.deleted_at is null and o.deleted_at is null and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) and (" + strings.Join(audience, " or ") + ")"
+	if db.IsUUID(actorUserID) {
 		where += " and m.user_id <> " + args.Add(actorUserID)
 	}
 	q := s.D.DB.Q(ctx)
 	_, err := q.Exec(ctx, `insert into notifications (organisation_id, user_id, event_type, title, action_url)
 select `+org+`, r.user_id, `+args.Add(eventType)+`, `+args.Add(title)+`, `+args.Add(actionURL)+`
-from (select m.user_id from organisation_members m join users u on u.id = m.user_id where `+where+` order by m.created_at asc, m.user_id asc limit `+fmt.Sprint(recipientCap)+`) r`,
+from (select m.user_id from organisation_members m join organisations o on o.id = m.organisation_id join users u on u.id = m.user_id where `+where+` order by m.created_at asc, m.user_id asc limit `+fmt.Sprint(recipientCap)+`) r`,
 		args.Values()...)
 	return err
 }
@@ -162,9 +176,13 @@ func canQueueWithoutExtraConfig(provider string) bool {
 }
 
 func (s *Service) queueChannels(ctx context.Context, organisationID, eventType, title string, actionURL *string) error {
+	if !db.IsUUID(organisationID) {
+		return nil
+	}
 	q := s.D.DB.Q(ctx)
-	rows, err := q.Query(ctx, `select id::text, provider from notification_channels
-where organisation_id = $1 and enabled = true order by created_at asc, id asc limit $2`, organisationID, recipientCap)
+	rows, err := q.Query(ctx, `select c.id::text, c.provider from notification_channels c
+join organisations o on o.id = c.organisation_id
+where c.organisation_id = $1 and o.deleted_at is null and c.enabled = true order by c.created_at asc, c.id asc limit $2`, organisationID, recipientCap)
 	if err != nil {
 		return err
 	}

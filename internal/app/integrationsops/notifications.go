@@ -3,11 +3,13 @@ package integrationsops
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
 )
 
 // NotificationProviders mirrors notificationProviders.
@@ -40,48 +42,74 @@ type CreatedChannel struct {
 	ID string `json:"id"`
 }
 
-func (s *Service) validateChannelConfiguration(ctx context.Context, provider string, c ChannelConfiguration) error {
+func (s *Service) validateChannelConfiguration(ctx context.Context, provider string, c ChannelConfiguration) (ChannelConfiguration, error) {
+	if !slices.Contains(NotificationProviders, provider) {
+		return ChannelConfiguration{}, fieldError([]any{"provider"}, "invalid_value", enumMessage(NotificationProviders))
+	}
 	switch provider {
 	case "in_app":
-		_, err := checkString([]any{}, c.UserID, c.UserID != "", strRule{format: "uuid"})
+		userID, err := checkString([]any{}, c.UserID, c.UserID != "", strRule{format: "uuid"})
 		if err != nil {
-			return err
+			return ChannelConfiguration{}, err
 		}
+		return ChannelConfiguration{UserID: userID}, nil
 	case "smtp":
-		if _, err := checkString([]any{}, c.To, c.To != "", strRule{format: "email"}); err != nil {
-			return err
+		to, err := checkString([]any{}, c.To, c.To != "", strRule{format: "email"})
+		if err != nil {
+			return ChannelConfiguration{}, err
 		}
+		return ChannelConfiguration{To: to}, nil
+	case "teams", "slack", "discord", "webhook":
+		rawURL, err := checkString([]any{}, c.URL, c.URL != "", strRule{format: "url"})
+		if err != nil {
+			return ChannelConfiguration{}, err
+		}
+		normalised, err := assertPublicURL(ctx, rawURL, s.outboundOptions())
+		if err != nil {
+			return ChannelConfiguration{}, domainURLError(err)
+		}
+		return ChannelConfiguration{URL: normalised}, nil
 	default:
-		if _, err := checkString([]any{}, c.URL, c.URL != "", strRule{format: "url"}); err != nil {
-			return err
-		}
-		if _, err := assertPublicURL(ctx, c.URL, s.outboundOptions()); err != nil {
-			return domainURLError(err)
-		}
+		return ChannelConfiguration{}, fieldError([]any{"provider"}, "invalid_value", enumMessage(NotificationProviders))
 	}
-	return nil
 }
 
 // CreateNotificationChannel mirrors createNotificationChannel.
 func (s *Service) CreateNotificationChannel(ctx context.Context, a authz.Actor, in ChannelInput) (CreatedChannel, error) {
-	if err := s.validateChannelConfiguration(ctx, in.Provider, in.Configuration); err != nil {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return CreatedChannel{}, apperr.Domain("Notification channel name is required")
+	}
+	if utf8.RuneCountInString(name) > 100 {
+		return CreatedChannel{}, apperr.Domain("Notification channel name must be at most 100 characters")
+	}
+	cfg, err := s.validateChannelConfiguration(ctx, in.Provider, in.Configuration)
+	if err != nil {
 		return CreatedChannel{}, err
 	}
+	if !db.IsUUID(a.OrganisationID) {
+		return CreatedChannel{}, apperr.Domain("Organisation was not found")
+	}
+	if a.UserID != "" && !db.IsUUID(a.UserID) {
+		return CreatedChannel{}, apperr.Domain("API key does not have an attributable owner")
+	}
 	var out CreatedChannel
-	err := s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
+	err = s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
-		if in.Provider == "in_app" && in.Configuration.UserID != "" {
+		if in.Provider == "in_app" && cfg.UserID != "" {
 			var exists bool
-			if err := q.QueryRow(ctx, `select exists(select 1 from organisation_members m join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
-  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())))`, a.OrganisationID, in.Configuration.UserID).Scan(&exists); err != nil {
+			if err := q.QueryRow(ctx, `select exists(select 1 from organisation_members m
+join organisations o on o.id = m.organisation_id
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())))`, a.OrganisationID, cfg.UserID).Scan(&exists); err != nil {
 				return err
 			}
 			if !exists {
 				return apperr.Domain("in-app notifications require an organisation member")
 			}
 		}
-		config, err := marshalJS(in.Configuration)
+		config, err := marshalJS(cfg)
 		if err != nil {
 			return err
 		}
@@ -90,7 +118,7 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
 			return err
 		}
 		if err := q.QueryRow(ctx, `insert into notification_channels (organisation_id, name, provider, configuration_encrypted, created_by)
-values ($1, $2, $3, $4, $5) returning id::text`, a.OrganisationID, strings.TrimSpace(in.Name), in.Provider, encrypted, a.UserID).Scan(&out.ID); err != nil {
+values ($1, $2, $3, $4, $5) returning id::text`, a.OrganisationID, name, in.Provider, encrypted, nullable(a.UserID)).Scan(&out.ID); err != nil {
 			return err
 		}
 		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "notification_channel.created", "notification_channel", out.ID,
@@ -115,11 +143,17 @@ func validateNotificationMessage(m NotificationMessage) (NotificationMessage, er
 		return m, fieldError([]any{"eventType"}, "invalid_format", "Invalid string: must match pattern /^[a-z0-9_.-]{2,80}$/")
 	}
 	if m.Recipient != nil {
+		if strings.ContainsAny(*m.Recipient, "\r\n\x00") {
+			return m, fieldError([]any{"recipient"}, "custom", "Recipient must not contain control characters")
+		}
 		r := strings.TrimSpace(*m.Recipient)
 		if utf8.RuneCountInString(r) > 320 {
 			return m, fieldError([]any{"recipient"}, "too_big", "Too big: expected string to have <=320 characters")
 		}
 		m.Recipient = &r
+	}
+	if strings.ContainsAny(m.Title, "\r\n\x00") {
+		return m, fieldError([]any{"title"}, "custom", "Title must not contain control characters")
 	}
 	m.Title = strings.TrimSpace(m.Title)
 	if n := utf8.RuneCountInString(m.Title); n < 2 {
@@ -144,12 +178,16 @@ func (s *Service) QueueNotification(ctx context.Context, organisationID, channel
 	if err != nil {
 		return "", err
 	}
+	if !db.IsUUID(channelID) || !db.IsUUID(organisationID) {
+		return "", apperr.Domain("Notification channel is unavailable")
+	}
 	var id string
 	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
 		var channelRowID string
-		err := q.QueryRow(ctx, `select id::text from notification_channels
-where id = $1 and organisation_id = $2 and enabled = true limit 1 for share`, channelID, organisationID).Scan(&channelRowID)
+		err := q.QueryRow(ctx, `select c.id::text from notification_channels c
+join organisations o on o.id = c.organisation_id
+where c.id = $1 and c.organisation_id = $2 and o.deleted_at is null and c.enabled = true limit 1 for share of c`, channelID, organisationID).Scan(&channelRowID)
 		if isNoRows(err) {
 			return apperr.Domain("Notification channel is unavailable")
 		}

@@ -5,11 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
 )
 
 // APIScopes mirrors apiScopes (src/lib/api/scopes.ts), in order.
@@ -116,8 +119,43 @@ func (s *Service) CreateAPICredential(ctx context.Context, a authz.Actor, in Cre
 	if in.Kind != "personal" && in.Kind != "service" {
 		return Credential{}, apperr.Domain("API key kind must be personal or service")
 	}
+	trimmedName := strings.TrimSpace(in.Name)
+	if trimmedName == "" {
+		return Credential{}, apperr.Domain("API key name is required")
+	}
+	if utf8.RuneCountInString(trimmedName) > 100 {
+		return Credential{}, apperr.Domain("API key name must be at most 100 characters")
+	}
+	scopes := uniqueStrings(in.Scopes)
+	if len(scopes) == 0 || len(scopes) > 50 {
+		return Credential{}, apperr.Domain("API key must include between 1 and 50 scopes")
+	}
+	for _, scope := range scopes {
+		if !slices.Contains(APIScopes, scope) {
+			return Credential{}, apperr.Domain("API key contains an unsupported scope")
+		}
+	}
+	var serviceAccountName string
+	if in.Kind == "service" {
+		serviceAccountName = strings.TrimSpace(in.ServiceAccountName)
+		if serviceAccountName == "" {
+			return Credential{}, apperr.Domain("Service account name is required")
+		}
+		if utf8.RuneCountInString(serviceAccountName) > 100 {
+			return Credential{}, apperr.Domain("Service account name must be at most 100 characters")
+		}
+	}
 	if err := AssertAPIKeyExpiry(in.ExpiresAt, s.now()); err != nil {
 		return Credential{}, err
+	}
+	if !db.IsUUID(a.OrganisationID) {
+		return Credential{}, apperr.Domain("Organisation was not found")
+	}
+	if in.Kind == "personal" && !db.IsUUID(a.UserID) {
+		return Credential{}, apperr.Domain("API key does not have an attributable owner")
+	}
+	if a.UserID != "" && !db.IsUUID(a.UserID) {
+		return Credential{}, apperr.Domain("API key does not have an attributable owner")
 	}
 	prefix := "dd_svc"
 	if in.Kind == "personal" {
@@ -125,19 +163,17 @@ func (s *Service) CreateAPICredential(ctx context.Context, a authz.Actor, in Cre
 	}
 	plaintext := prefix + "_" + randomToken(32)
 	keyPrefix := prefix + "_" + plaintext[len(prefix)+1:len(prefix)+9]
-	scopes := uniqueStrings(in.Scopes)
 	var out Credential
 	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
 		var serviceAccountID, userID any
 		if in.Kind == "service" {
-			name := strings.TrimSpace(in.ServiceAccountName)
-			if name == "" {
-				return apperr.Domain("Service account name is required")
-			}
 			var id string
 			if err := q.QueryRow(ctx, `insert into service_accounts (organisation_id, name, created_by)
-values ($1, $2, $3) returning id::text`, a.OrganisationID, name, a.UserID).Scan(&id); err != nil {
+values ($1, $2, $3) returning id::text`, a.OrganisationID, serviceAccountName, nullable(a.UserID)).Scan(&id); err != nil {
+				if db.IsUniqueViolation(err) {
+					return apperr.Conflict("A service account with this name already exists")
+				}
 				return err
 			}
 			serviceAccountID = id
@@ -147,8 +183,8 @@ values ($1, $2, $3) returning id::text`, a.OrganisationID, name, a.UserID).Scan(
 		if err := q.QueryRow(ctx, `insert into api_keys
 (organisation_id, name, kind, user_id, service_account_id, key_prefix, key_hash, scopes, created_by, expires_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id::text, key_prefix`,
-			a.OrganisationID, strings.TrimSpace(in.Name), in.Kind, userID, serviceAccountID,
-			keyPrefix, authz.TokenHash(plaintext), scopes, a.UserID, in.ExpiresAt,
+			a.OrganisationID, trimmedName, in.Kind, userID, serviceAccountID,
+			keyPrefix, authz.TokenHash(plaintext), scopes, nullable(a.UserID), in.ExpiresAt,
 		).Scan(&out.ID, &out.KeyPrefix); err != nil {
 			return err
 		}
@@ -164,6 +200,9 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id::text, key_prefix`
 
 // RevokeAPICredential mirrors revokeApiCredential.
 func (s *Service) RevokeAPICredential(ctx context.Context, a authz.Actor, apiKeyID string) error {
+	if !db.IsUUID(apiKeyID) || !db.IsUUID(a.OrganisationID) {
+		return apperr.Domain("Active API key was not found")
+	}
 	// api_keys: no RLS (bearer lookup is pre-organisation).
 	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		var id string

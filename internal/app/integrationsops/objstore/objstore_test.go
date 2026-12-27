@@ -518,3 +518,19 @@ func TestMisconfiguredProviderFailsOnUseWithTSMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountFromEndpointHandlesIPv6AndIPv4Literals(t *testing.T) {
+	cases := map[string]string{
+		"http://[::1]:10000/devstoreaccount1":           "devstoreaccount1",
+		"http://127.0.0.1:10000/devstoreaccount1":       "devstoreaccount1",
+		"https://10.0.0.5:10000/customacct":             "customacct",
+		"http://localhost:10000/localacct":              "localacct",
+		"https://stdingodocsprod.blob.core.windows.net": "stdingodocsprod",
+	}
+	for endpoint, want := range cases {
+		got, err := accountFromEndpoint(endpoint)
+		if err != nil || got != want {
+			t.Fatalf("accountFromEndpoint(%q) = (%q, %v), want %q", endpoint, got, err, want)
+		}
+	}
+}

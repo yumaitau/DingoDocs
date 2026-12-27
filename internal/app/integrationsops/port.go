@@ -2,11 +2,14 @@ package integrationsops
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/app/integrationsops/objstore"
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/db"
 	"dingodocs/internal/jobs"
 	"dingodocs/internal/storage"
 )
@@ -70,6 +73,16 @@ func (p *JobsPort) EnqueueStrict(ctx context.Context, organisationID, jobType st
 }
 
 func (p *JobsPort) enqueue(ctx context.Context, organisationID, jobType string, payload map[string]any, idempotencyKey string, skipDuplicate bool) (string, error) {
+	jobType = strings.TrimSpace(jobType)
+	if jobType == "" {
+		return "", apperr.Domain("Job type is required")
+	}
+	if organisationID != "" && !db.IsUUID(organisationID) {
+		return "", apperr.Domain("Invalid organisation identifier")
+	}
+	if payload == nil {
+		payload = map[string]any{}
+	}
 	body, err := marshalJS(payload)
 	if err != nil {
 		return "", err

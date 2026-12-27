@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
@@ -58,13 +59,32 @@ func (s *Service) ConfigureAIProvider(ctx context.Context, a authz.Actor, in AIC
 	if !slices.Contains(AIProviders, in.Provider) {
 		return "", fieldError([]any{"provider"}, "invalid_value", enumMessage(AIProviders))
 	}
+	trimmedModel := strings.TrimSpace(in.Model)
+	if trimmedModel == "" {
+		return "", fieldError([]any{"model"}, "too_small", "Too small: expected string to have >=1 characters")
+	}
+	if utf16Len(trimmedModel) > 100 {
+		return "", fieldError([]any{"model"}, "too_big", "Too big: expected string to have <=100 characters")
+	}
+	if strings.ContainsAny(trimmedModel, "\r\n\x00") {
+		return "", apperr.Domain("Model name must not contain control characters")
+	}
 	trimmedKey := strings.TrimSpace(in.APIKey)
 	if strings.ContainsAny(trimmedKey, "\r\n\x00") {
 		return "", apperr.Domain("API key must not contain control characters")
 	}
+	if utf8.RuneCountInString(trimmedKey) > 4096 {
+		return "", apperr.Domain("API key is too long")
+	}
 	baseURL, err := s.ProviderBaseURL(ctx, in.Provider, in.BaseURL)
 	if err != nil {
 		return "", err
+	}
+	if !db.IsUUID(a.OrganisationID) {
+		return "", apperr.Domain("Organisation was not found")
+	}
+	if a.UserID != "" && !db.IsUUID(a.UserID) {
+		return "", apperr.Domain("API key does not have an attributable owner")
 	}
 	var apiKey any
 	if trimmedKey != "" {
@@ -74,7 +94,6 @@ func (s *Service) ConfigureAIProvider(ctx context.Context, a authz.Actor, in AIC
 		}
 		apiKey = encrypted
 	}
-	trimmedModel := strings.TrimSpace(in.Model)
 	var id string
 	err = s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
@@ -104,7 +123,7 @@ on conflict (organisation_id) do update set
     else null
   end,
   enabled = excluded.enabled, updated_by = excluded.updated_by, updated_at = now()
-returning id::text`, a.OrganisationID, in.Provider, trimmedModel, baseURL, apiKey, in.Enabled, a.UserID).Scan(&id); err != nil {
+returning id::text`, a.OrganisationID, in.Provider, trimmedModel, baseURL, apiKey, in.Enabled, nullable(a.UserID)).Scan(&id); err != nil {
 			return err
 		}
 		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "ai.configuration.updated", "ai_configuration", id,
@@ -212,6 +231,9 @@ func (s *Service) aiPreflight(ctx context.Context, organisationID, confirmation 
 	if confirmation != AIConfirmation {
 		return nil, "", apperr.Domain("Explicit AI data-transfer confirmation is required")
 	}
+	if !db.IsUUID(organisationID) {
+		return nil, "", apperr.Domain("AI is not enabled for this organisation")
+	}
 	var cfg *aiConfiguration
 	err := s.D.DB.WithTenant(ctx, organisationID, func(ctx context.Context) error {
 		var err error
@@ -234,6 +256,12 @@ func (s *Service) aiPreflight(ctx context.Context, organisationID, confirmation 
 			return nil, "", err
 		}
 	}
+	if cfg.Provider != "ollama" && strings.TrimSpace(apiKey) == "" {
+		return nil, "", apperr.Domain("An API key is required for this provider")
+	}
+	if strings.ContainsAny(apiKey, "\r\n\x00") {
+		return nil, "", apperr.Domain("API key must not contain control characters")
+	}
 	return cfg, apiKey, nil
 }
 
@@ -249,6 +277,17 @@ func (s *Service) RequestAIDraft(ctx context.Context, a authz.Actor, purpose, pr
 	cfg, apiKey, err := s.aiPreflight(ctx, a.OrganisationID, confirmation)
 	if err != nil {
 		return AIDraftResult{}, err
+	}
+	purpose, err = checkString([]any{"purpose"}, purpose, true, strRule{trim: true, min: 2, max: 100})
+	if err != nil {
+		return AIDraftResult{}, err
+	}
+	prompt, err = checkString([]any{"prompt"}, prompt, true, strRule{trim: true, min: 10, max: 50000})
+	if err != nil {
+		return AIDraftResult{}, err
+	}
+	if a.UserID != "" && !db.IsUUID(a.UserID) {
+		return AIDraftResult{}, apperr.Domain("API key does not have an attributable owner")
 	}
 	base := ""
 	if cfg.BaseURL != nil {
@@ -268,7 +307,7 @@ func (s *Service) RequestAIDraft(ctx context.Context, a authz.Actor, purpose, pr
 		if err := s.D.DB.Q(ctx).QueryRow(ctx, `insert into ai_assist_runs
 (organisation_id, actor_id, provider, model, purpose, input_hash, output_draft, confirmation, status)
 values ($1, $2, $3, $4, $5, $6, $7, $8, 'untrusted_draft') returning id::text, output_draft`,
-			a.OrganisationID, a.UserID, cfg.Provider, cfg.Model, purpose, hex.EncodeToString(sum[:]), output, confirmation).Scan(&id, &draft); err != nil {
+			a.OrganisationID, nullable(a.UserID), cfg.Provider, cfg.Model, purpose, hex.EncodeToString(sum[:]), output, confirmation).Scan(&id, &draft); err != nil {
 			return err
 		}
 		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "ai.draft.generated", "ai_assist_run", id, map[string]any{
@@ -489,6 +528,9 @@ where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.delete
 		if err != nil {
 			return err
 		}
+		if !db.IsUUID(a.UserID) {
+			return apperr.PermissionDenied(string(authz.FindingCreate), "roles [none] are not permitted")
+		}
 		roles, err = s.D.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingCreate, f.EngagementID)
 		if err != nil {
 			return err
@@ -563,7 +605,7 @@ order by identifier asc, id asc`, a.OrganisationID, f.EngagementID)
 		if err := s.D.DB.Q(ctx).QueryRow(ctx, `insert into ai_assist_runs
 (organisation_id, actor_id, provider, model, purpose, input_hash, output_draft, confirmation, status)
 values ($1, $2, $3, $4, $5, $6, $7, $8, 'untrusted_draft') returning id::text, output_draft`,
-			a.OrganisationID, a.UserID, cfg.Provider, cfg.Model, purpose, hex.EncodeToString(sum[:]), output, confirmation).Scan(&id, &draft); err != nil {
+			a.OrganisationID, nullable(a.UserID), cfg.Provider, cfg.Model, purpose, hex.EncodeToString(sum[:]), output, confirmation).Scan(&id, &draft); err != nil {
 			return err
 		}
 		meta := map[string]any{"provider": cfg.Provider, "model": cfg.Model, "purpose": purpose, "findingId": f.ID, "status": "untrusted_draft"}
@@ -612,35 +654,42 @@ type captionRow struct {
 	FindingID, ID, Name, StorageKey, StorageProvider, MediaType string
 }
 
-func (s *Service) captionImages(ctx context.Context, viewer app.EvidenceViewer, organisationID, engagementID, findingID, evidenceID string) ([]captionRow, error) {
+func (s *Service) captionImages(ctx context.Context, a authz.Actor, viewer app.EvidenceViewer, engagementID, findingID, evidenceID string, enforceVisibility bool) ([]captionRow, error) {
 	ev := s.D.Services.Evidence()
 	if ev == nil {
 		return nil, apperr.Domain("Evidence service is not available")
 	}
-	var args argList
+	var args db.Args
 	where := []string{
-		"ef.organisation_id = " + args.Add(organisationID),
-		"ev.organisation_id = " + args.Add(organisationID),
+		"ef.organisation_id = " + args.Add(a.OrganisationID),
+		"ev.organisation_id = " + args.Add(a.OrganisationID),
 		"ev.engagement_id = " + args.Add(engagementID),
 		"ev.storage_provider = 'local'",
 		"ev.media_type like 'image/%'",
 		"f.deleted_at is null",
 		"e.deleted_at is null",
 		"c.deleted_at is null",
+		"o.deleted_at is null",
 		"(" + ev.AccessCondition(viewer, "ev", &args) + ")",
+	}
+	if enforceVisibility {
+		if vis := authz.EngagementVisibility(a, "ev.engagement_id", &args); vis != "" {
+			where = append(where, "("+vis+")")
+		}
 	}
 	if findingID != "" {
 		where = append(where, "ef.finding_id = "+args.Add(findingID), "ev.id = "+args.Add(evidenceID))
 	}
 	var out []captionRow
-	err := s.D.DB.WithTenant(ctx, organisationID, func(ctx context.Context) error {
+	err := s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		rows, err := s.D.DB.Q(ctx).Query(ctx, `select ef.finding_id::text, ev.id::text, ev.original_filename, ev.storage_key, ev.storage_provider, ev.media_type
 from evidence_findings ef
 join evidence ev on ev.id = ef.evidence_id and ev.organisation_id = ef.organisation_id
 join findings f on f.id = ef.finding_id and f.organisation_id = ef.organisation_id and f.engagement_id = ev.engagement_id
 join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where `+strings.Join(where, " and ")+` order by ev.original_filename asc, ev.id asc`, args.values...)
+join organisations o on o.id = e.organisation_id
+where `+strings.Join(where, " and ")+` order by ev.original_filename asc, ev.id asc`, args.Values()...)
 		if err != nil {
 			return err
 		}
@@ -663,7 +712,10 @@ func (s *Service) ListCaptionImages(ctx context.Context, a authz.Actor, canViewR
 	if s.env("AI_ENABLED") != "true" || storageProviderName(s.env("STORAGE_PROVIDER")) != "local" {
 		return out, nil
 	}
-	rows, err := s.captionImages(ctx, app.EvidenceViewer{UserID: a.UserID, CanViewRestricted: canViewRestricted}, a.OrganisationID, engagementID, "", "")
+	if !db.IsUUID(engagementID) || !db.IsUUID(a.OrganisationID) || (a.UserID != "" && !db.IsUUID(a.UserID)) || a.IsClient() {
+		return out, nil
+	}
+	rows, err := s.captionImages(ctx, a, app.EvidenceViewer{UserID: a.UserID, CanViewRestricted: canViewRestricted}, engagementID, "", "", true)
 	if err != nil {
 		return nil, err
 	}
@@ -691,7 +743,7 @@ func (s *Service) captionImage(ctx context.Context, a authz.Actor, roles []authz
 		return nil, apperr.Domain("Select an available evidence image")
 	}
 	canViewRestricted := slices.ContainsFunc(roles, func(r authz.Role) bool { return authz.HasPermission(r, authz.EvidenceViewRestricted) })
-	rows, err := s.captionImages(ctx, app.EvidenceViewer{UserID: a.UserID, CanViewRestricted: canViewRestricted}, a.OrganisationID, f.EngagementID, f.ID, evidenceID)
+	rows, err := s.captionImages(ctx, a, app.EvidenceViewer{UserID: a.UserID, CanViewRestricted: canViewRestricted}, f.EngagementID, f.ID, evidenceID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -719,14 +771,6 @@ func (s *Service) captionImage(ctx context.Context, a authz.Actor, roles []authz
 		return nil, apperr.Domain("Selected evidence image exceeds the 20 MB vision caption limit")
 	}
 	return &aiImage{MediaType: selected.MediaType, Base64: base64.StdEncoding.EncodeToString(data)}, nil
-}
-
-// argList implements app.ArgAdder (positional parameters).
-type argList struct{ values []any }
-
-func (a *argList) Add(v any) string {
-	a.values = append(a.values, v)
-	return fmt.Sprintf("$%d", len(a.values))
 }
 
 func redactPromptText(value string, prefs map[string]any) string {

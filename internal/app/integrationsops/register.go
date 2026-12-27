@@ -215,7 +215,13 @@ func Stop(d *app.Deps, timeout time.Duration) {
 	if d == nil {
 		return
 	}
-	st := getState(d)
+	currentMu.Lock()
+	st := current
+	if st == nil || st.service.D != d {
+		currentMu.Unlock()
+		return
+	}
+	currentMu.Unlock()
 	st.mu.Lock()
 	rt := st.runtime
 	st.runtime = nil
