@@ -26,7 +26,7 @@ The runner builds the SPA (`scripts/build-web.sh`) and `bin/dingodocs` (`--reuse
 
 ## Coverage
 
-- Every `src/app/**/page.tsx` route is inventoried; adding an unlisted page fails `routes.e2e.ts`.
+- Every SPA route in `web/src/routes/*.tsx` is inventoried; adding an unlisted page fails `routes.e2e.ts`.
 - Desktop Chromium at 1440×1000 and mobile Chromium at 390×844.
 - All workspace pages, all 17 engagement tabs, all public authentication pages, onboarding, invitation display, import preview, client portal and account pages.
 - Signed-out guards and client-role restrictions on internal pages.
@@ -45,6 +45,6 @@ The runner builds the SPA (`scripts/build-web.sh`) and `bin/dingodocs` (`--reuse
 
 `.e2e/report.json`, `.e2e/junit.xml`, `.e2e/summary.md` and failure traces under `.e2e/results/` are generated and ignored by Git. CI runs each viewport in a separate job/database and writes the Markdown report to the job summary. It follows the repository's policy of avoiding Actions artifact uploads because of organisation storage limits. The framework suppresses screenshots after secret input, including restored authenticated sessions; traces and assertions still run. Never publish generated credentials or storage files.
 
-Page coverage is not exhaustive state-space coverage. Option sweeps do not submit dangerous settings. Live OAuth/SSO identity providers, WebAuthn hardware, MFA recovery, real SMTP/SES, Jira/chat webhook delivery, external AI providers, production retention purges, every report/finding approval transition, annotation operation and retest outcome need additional isolated fixtures or configured providers. The current UI also contains inert controls such as Team's “Invite member”, Tasks' “New task”, engagement “More actions” and the workspace profile button; opening those workflows cannot be verified until implemented. This suite must not be described as proving every feature works.
+Page coverage is not exhaustive state-space coverage. Option sweeps do not submit dangerous settings. Live OAuth/SSO identity providers, WebAuthn hardware, MFA recovery, real SMTP/SES, Jira/chat webhook delivery, external AI providers, production retention purges, every report/finding approval transition, annotation operation and retest outcome need additional isolated fixtures or configured providers. This suite must not be described as proving every feature works.
 
 When extending coverage, use real UI actions and verify the resulting record after reload or download. Prefer semantic locators, exact labels and unique synthetic data. Keep authentication throttling enabled. Read `pnpm exec e2e guide writing-tests` for the installed framework API.
