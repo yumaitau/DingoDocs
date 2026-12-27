@@ -83,6 +83,70 @@ func TestRejectsActiveXMLEntities(t *testing.T) {
 	}
 }
 
+// nmap -oX and Burp write a document type declaration into every export.
+func TestAcceptsDocumentTypesWrittenByScanners(t *testing.T) {
+	nmap := `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.98 scan initiated as: nmap -sV -oX - 192.0.2.10 -->
+<nmaprun scanner="nmap"><host><address addr="192.0.2.10" addrtype="ipv4"/><ports><port protocol="tcp" portid="443"><state state="open"/><service name="https"/><script id="http-title" output="&lt;!DOCTYPE html&gt;"/></port></ports></host></nmaprun>`
+	items := mustParse(t, "nmap", nmap)
+	if len(items) != 1 || items[0].Title != "Open https service on 443/tcp" {
+		t.Fatalf("nmap items = %+v", items)
+	}
+	// The declaration must not affect the stored fingerprint.
+	if plain := mustParse(t, "nmap", strings.Replace(nmap, "<!DOCTYPE nmaprun>\n", "", 1)); plain[0].Fingerprint != items[0].Fingerprint {
+		t.Fatal("document type changed the fingerprint")
+	}
+
+	burp := `<?xml version="1.0"?>
+<!DOCTYPE issues [
+<!-- the subset's comment > has an apostrophe -->
+<!ELEMENT issues (issue*)>
+<!ATTLIST issues burpVersion CDATA "">
+<!ELEMENT issue (serialNumber, name, host, severity, issueDetail)>
+]>
+<issues burpVersion="2026.1"><issue><serialNumber>7</serialNumber><name>Cross-site scripting</name><host ip="192.0.2.20">https://app.example.test</host><severity>High</severity><issueDetail><![CDATA[Response: <!DOCTYPE html><!ENTITY shown as data>]]></issueDetail></issue></issues>`
+	items = mustParse(t, "burp", burp)
+	if len(items) != 1 || items[0].Title != "Cross-site scripting" || !strings.Contains(*items[0].Description, "<!DOCTYPE html>") {
+		t.Fatalf("burp items = %+v", items)
+	}
+}
+
+// Captured responses in JSON and CSV output are data, not XML.
+func TestAcceptsHTMLDocumentsInsideJSONAndCSV(t *testing.T) {
+	for adapter, source := range map[string]string{
+		"nuclei": `{"template-id":"exposed-panel","info":{"name":"Exposed panel","severity":"medium"},"host":"app.example.test","response":"HTTP/1.1 200 OK\r\n\r\n<!DOCTYPE html><html></html>"}`,
+		"json":   `{"findings":[{"title":"Default page","severity":"low","description":"<!doctype html>"}]}`,
+		"csv":    "title,severity,description\nDefault page,low,<!DOCTYPE html>\n",
+	} {
+		if items := mustParse(t, adapter, source); len(items) != 1 {
+			t.Errorf("%s: %d items, want 1", adapter, len(items))
+		}
+	}
+}
+
+func TestRejectsUnsafeDocumentTypes(t *testing.T) {
+	body := `<nmaprun><host><address addr="192.0.2.10"/><port protocol="tcp" portid="80"><state state="open"/></port></host></nmaprun>`
+	for name, source := range map[string]string{
+		"internal entity":          `<!DOCTYPE nmaprun [<!ENTITY a "b">]>` + body,
+		"lower case entity":        `<!doctype nmaprun [<!entity a "b">]>` + body,
+		"parameter entity":         `<!DOCTYPE nmaprun [<!ENTITY % p SYSTEM "https://example.test/x.dtd"> %p;]>` + body,
+		"entity after comment":     `<?xml version="1.0"?><!-- ok --><!DOCTYPE nmaprun [<!-- ' --><!ENTITY a "b">]>` + body,
+		"unclosed declaration":     `<!DOCTYPE nmaprun [` + body,
+		"unclosed quote":           `<!DOCTYPE nmaprun SYSTEM "x>` + body,
+		"second declaration":       `<!DOCTYPE nmaprun><!DOCTYPE nmaprun>` + body,
+		"declaration in the body":  `<nmaprun><!DOCTYPE x>` + body + `</nmaprun>`,
+		"entity after a CDATA end": `<nmaprun><![CDATA[x]]><!ENTITY a "b">` + body + `</nmaprun>`,
+		"entity in unclosed CDATA": `<nmaprun><![CDATA[<!ENTITY a "b">` + body + `</nmaprun>`,
+		"entity in quoted literal": `<!DOCTYPE nmaprun [<!ATTLIST a b CDATA "<!ENTITY">]>` + body,
+	} {
+		if _, err := Parse("nmap", []byte(source)); err == nil || !strings.Contains(err.Error(), "not permitted") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
 func TestMapsLeadingSeverityToken(t *testing.T) {
 	cases := [][2]string{
 		{"Medium (High)", "medium"}, {"Low (Medium)", "low"}, {"High", "high"},

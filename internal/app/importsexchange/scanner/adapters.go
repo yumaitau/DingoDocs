@@ -77,8 +77,6 @@ func sp(s string) *string { return &s }
 
 func refs(list []string) *[]string { return &list }
 
-var doctypePattern = regexp.MustCompile(`(?i)<!DOCTYPE|<!ENTITY`)
-
 // Parse mirrors parseScannerImport.
 func Parse(adapter string, data []byte) (items []Item, err error) {
 	if len(data) > MaxImportBytes {
@@ -91,8 +89,10 @@ func Parse(adapter string, data []byte) (items []Item, err error) {
 	if Trim(source) == "" {
 		return nil, errorf("Import source is empty")
 	}
-	if doctypePattern.MatchString(source) {
-		return nil, errorf("XML entities and document types are not permitted")
+	if strings.HasPrefix(TrimStart(source), "<") {
+		if source, err = dropDoctype(source); err != nil {
+			return nil, err
+		}
 	}
 	defer func() {
 		if r := recover(); r != nil {

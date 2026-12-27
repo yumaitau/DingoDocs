@@ -196,3 +196,100 @@ func requireRoot(xml, root string) error {
 	}
 	return nil
 }
+
+var (
+	doctypePattern = regexp.MustCompile(`(?i)<!DOCTYPE|<!ENTITY`)
+	entityPattern  = regexp.MustCompile(`(?i)<!ENTITY`)
+)
+
+func errDoctype() error {
+	return errorf("XML entity declarations are not permitted")
+}
+
+// dropDoctype removes the document type declaration that real scanner output
+// carries (`nmap -oX` writes `<!DOCTYPE nmaprun>`, Burp an inline element
+// list). The tag scanner never expands entities or fetches a DTD, so a plain
+// declaration is inert. Entity declarations have no place in scanner output
+// and are refused, as is any declaration outside the prolog. CDATA is data:
+// captured HTTP responses often start with `<!DOCTYPE html>`.
+func dropDoctype(xml string) (string, error) {
+	start := prologEnd(xml)
+	if len(xml)-start >= len("<!DOCTYPE") && strings.EqualFold(xml[start:start+len("<!DOCTYPE")], "<!DOCTYPE") {
+		length := doctypeLength(xml[start:])
+		if length == -1 || entityPattern.MatchString(xml[start:start+length]) {
+			return "", errDoctype()
+		}
+		xml = xml[:start] + xml[start+length:]
+	}
+	for rest := xml; rest != ""; {
+		markup, after, inCDATA := strings.Cut(rest, "<![CDATA[")
+		if doctypePattern.MatchString(markup) {
+			return "", errDoctype()
+		}
+		if !inCDATA {
+			break
+		}
+		_, next, closed := strings.Cut(after, "]]>")
+		if !closed {
+			// Not a CDATA section; text() reads the remainder as markup too.
+			if doctypePattern.MatchString(after) {
+				return "", errDoctype()
+			}
+			break
+		}
+		rest = next
+	}
+	return xml, nil
+}
+
+// prologEnd skips the whitespace, XML declaration, processing instructions
+// and comments that may come before a document type declaration.
+func prologEnd(xml string) int {
+	i := 0
+	for {
+		i = len(xml) - len(TrimStart(xml[i:]))
+		closing := ""
+		switch {
+		case strings.HasPrefix(xml[i:], "<?"):
+			closing = "?>"
+		case strings.HasPrefix(xml[i:], "<!--"):
+			closing = "-->"
+		default:
+			return i
+		}
+		end := strings.Index(xml[i:], closing)
+		if end == -1 {
+			return i
+		}
+		i += end + len(closing)
+	}
+}
+
+// doctypeLength measures the declaration at the start of s, including any
+// internal subset, or returns -1 when it is not closed.
+func doctypeLength(s string) int {
+	inSubset := false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '"' || c == '\'':
+			end := strings.IndexByte(s[i+1:], c)
+			if end == -1 {
+				return -1
+			}
+			i += end + 1
+		case c == '<' && strings.HasPrefix(s[i:], "<!--"):
+			end := strings.Index(s[i:], "-->")
+			if end == -1 {
+				return -1
+			}
+			i += end + len("-->") - 1
+		case c == '[':
+			inSubset = true
+		case c == ']':
+			inSubset = false
+		case c == '>' && !inSubset:
+			return i + 1
+		}
+	}
+	return -1
+}
