@@ -1,6 +1,8 @@
 # Administrator guide
 
-Organisation owners and administrators use **Security and operations** to invite members, choose least-privilege roles, force logout, place or release evidence legal holds, preview retention, and confirm destruction. Platform and organisation permissions are enforced on the server; hiding a control is never an authorisation boundary.
+Organisation owners and administrators use **Security and operations** to invite members, choose least-privilege roles, filter members by name, email, or role, force logout, place or release evidence legal holds, preview retention, and confirm destruction. Platform and organisation permissions are enforced on the server; hiding a control is never an authorisation boundary.
+
+Manage client contacts directly from each client record (`/clients/<id>`). Linking a contact to an active `client_user` or `client_administrator` account makes that contact available for per-engagement portal grants on the engagement's **Client Portal** tab.
 
 Deployment-wide identity providers are configured only through server environment variables. Google and GitHub use their client ID and secret pairs. Microsoft Entra also requires a tenant ID. Generic OpenID Connect requires an HTTPS discovery URL (`OIDC_DISCOVERY_URL`, which supplies issuer validation), client credentials, and optional scopes. A provider is disabled when its complete configuration is absent. Secrets must be injected by the deployment secret manager, rotated after suspected exposure, and never exposed to the client SPA bundle (for example via `VITE_` environment variables).
 
