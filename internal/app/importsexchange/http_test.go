@@ -297,10 +297,27 @@ func TestPageDataAndActions(t *testing.T) {
 
 	// preview page data
 	rec = h.do("GET", "/api/app/importsexchange/imports/"+runID, nil, map[string]string{"Cookie": consultant})
-	var data previewBody
+	var data importPreviewPageBody
 	_ = json.Unmarshal(rec.Body.Bytes(), &data)
-	if rec.Code != 200 || len(data.Items) != 2 || data.Items[0].Title != "Excluded" {
+	if rec.Code != 200 || len(data.Items) != 2 || data.Items[0].Title != "Excluded" || data.Engagement == nil || data.Engagement.ID != engagementID {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	// Owner stages a preview on the hidden engagement; consultant's /imports recentRuns must not leak it.
+	rec = upload(owner, hiddenEngagement, "json", "hidden.json", source)
+	if rec.Code != 200 {
+		t.Fatalf("hidden upload: %d %s", rec.Code, rec.Body.String())
+	}
+	page = ImportsPageData{}
+	rec = h.do("GET", "/api/app/importsexchange/imports", nil, map[string]string{"Cookie": consultant})
+	_ = json.Unmarshal(rec.Body.Bytes(), &page)
+	if len(page.RecentRuns) != 1 || page.RecentRuns[0].ID != runID || page.RecentRuns[0].Status != "previewed" {
+		t.Fatalf("consultant recentRuns = %+v", page.RecentRuns)
+	}
+	page = ImportsPageData{}
+	rec = h.do("GET", "/api/app/importsexchange/imports", nil, map[string]string{"Cookie": owner})
+	_ = json.Unmarshal(rec.Body.Bytes(), &page)
+	if len(page.RecentRuns) != 2 {
+		t.Fatalf("owner recentRuns = %+v, want 2", page.RecentRuns)
 	}
 	if rec := h.do("GET", "/api/app/importsexchange/imports/"+newUUID(), nil, map[string]string{"Cookie": consultant}); rec.Code != 404 {
 		t.Fatal("unknown run", rec.Code)
@@ -316,6 +333,12 @@ func TestPageDataAndActions(t *testing.T) {
 	rec = h.do("POST", "/api/app/importsexchange/imports/"+runID+"/apply", strings.NewReader(`{"itemIds":"`+selected+`"}`), map[string]string{"Cookie": consultant, "Content-Type": "application/json"})
 	if rec.Code != 200 || rec.Body.String() != "{\"ok\":true}\n" {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	page = ImportsPageData{}
+	rec = h.do("GET", "/api/app/importsexchange/imports", nil, map[string]string{"Cookie": consultant})
+	_ = json.Unmarshal(rec.Body.Bytes(), &page)
+	if len(page.RecentRuns) != 1 || page.RecentRuns[0].Status != "applied" {
+		t.Fatalf("consultant recentRuns after apply = %+v", page.RecentRuns)
 	}
 	if n := h.scalar(`select count(*) from findings where engagement_id = $1 and title in ('Selected','Excluded')`, engagementID); n.(int64) != 1 {
 		t.Fatalf("findings %v", n)

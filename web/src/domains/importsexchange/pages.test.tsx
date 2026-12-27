@@ -316,10 +316,17 @@ describe("import preview page", () => {
     expect(
       screen.getByRole("heading", { name: "3 records" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("2 new · 1 duplicates")).toBeInTheDocument();
+    expect(screen.getByText(/2 new · 1 duplicates/)).toBeInTheDocument();
     expect(screen.getByText("No asset · low · create")).toBeInTheDocument();
     expect(screen.getByLabelText("Import Dupe")).toBeDisabled();
     expect(screen.getByLabelText("Import Keep")).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(screen.getByLabelText("Import Keep")).not.toBeChecked();
+    expect(screen.getByLabelText("Import Drop")).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Select all new" }));
+    expect(screen.getByLabelText("Import Keep")).toBeChecked();
+    expect(screen.getByLabelText("Import Drop")).toBeChecked();
+    expect(screen.getByLabelText("Import Dupe")).not.toBeChecked();
     fireEvent.click(screen.getByLabelText("Import Drop"));
     fireEvent.click(screen.getByRole("button", { name: "Import selected" }));
     await waitFor(() => expect(applied).toEqual([{ itemIds: ["i1"] }]));
@@ -329,6 +336,12 @@ describe("import preview page", () => {
       ).not.toBeInTheDocument(),
     );
     expect(screen.getByLabelText("Import Keep")).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Import applied: 2 draft findings created/,
+    );
+    expect(
+      screen.getByRole("link", { name: "Open engagement findings" }),
+    ).toHaveAttribute("href", `/engagements/${engagementId}?view=findings`);
   });
 
   it("shows the not-found page for an unknown run", async () => {
@@ -485,6 +498,59 @@ describe("import preview page", () => {
     );
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Imported clients=1 engagements=0",
+    );
+  });
+
+  it("renders recent scanner imports with review and view links", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          engagements: [
+            { id: engagementId, name: "Northstar", reference: "NS-1" },
+          ],
+          adapters: ["nuclei", "nmap"],
+          canExport: false,
+          timeZone: "Australia/Sydney",
+          recentRuns: [
+            {
+              id: runId,
+              engagementId,
+              engagementName: "Northstar",
+              engagementReference: "NS-1",
+              adapter: "nuclei",
+              sourceFilename: "nuclei-prod.jsonl",
+              status: "previewed",
+              summary: { total: 5, new: 4, duplicate: 1, selected: 4 },
+              createdAt: "2026-12-27T11:00:00.000Z",
+              appliedAt: null,
+            },
+            {
+              id: "0197f30f-122c-7000-8000-0000000000bb",
+              engagementId,
+              engagementName: "Northstar",
+              engagementReference: "NS-1",
+              adapter: "nmap",
+              sourceFilename: "nmap-ext.xml",
+              status: "applied",
+              summary: { total: 3, new: 3, duplicate: 0, selected: 2 },
+              createdAt: "2026-12-26T10:00:00.000Z",
+              appliedAt: "2026-12-26T10:05:00.000Z",
+            },
+          ],
+        }),
+      ),
+    );
+    renderAt("/imports");
+    expect(await screen.findByText("nuclei-prod.jsonl")).toBeInTheDocument();
+    expect(screen.getByText("nmap-ext.xml")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Review" })).toHaveAttribute(
+      "href",
+      `/imports/${runId}`,
+    );
+    expect(screen.getByRole("link", { name: "View" })).toHaveAttribute(
+      "href",
+      "/imports/0197f30f-122c-7000-8000-0000000000bb",
     );
   });
 });

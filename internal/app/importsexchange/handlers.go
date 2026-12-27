@@ -2,6 +2,7 @@ package importsexchange
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -339,9 +340,11 @@ func (h *handlers) exportOrganisation(w http.ResponseWriter, r *http.Request) {
 
 // ImportsPageData is what (app)/imports/page.tsx rendered from.
 type ImportsPageData struct {
-	Engagements []PageEngagement `json:"engagements"`
-	Adapters    []string         `json:"adapters"`
-	CanExport   bool             `json:"canExport"`
+	Engagements []PageEngagement  `json:"engagements"`
+	Adapters    []string          `json:"adapters"`
+	CanExport   bool              `json:"canExport"`
+	RecentRuns  []RecentImportRun `json:"recentRuns"`
+	TimeZone    string            `json:"timeZone"`
 }
 
 // PageEngagement is one engagement option.
@@ -351,34 +354,89 @@ type PageEngagement struct {
 	Reference string `json:"reference"`
 }
 
+// RecentImportRun summarises a staged or applied scanner import run.
+type RecentImportRun struct {
+	ID                  string          `json:"id"`
+	EngagementID        string          `json:"engagementId"`
+	EngagementName      string          `json:"engagementName"`
+	EngagementReference string          `json:"engagementReference"`
+	Adapter             string          `json:"adapter"`
+	SourceFilename      string          `json:"sourceFilename"`
+	Status              string          `json:"status"`
+	Summary             json.RawMessage `json:"summary"`
+	CreatedAt           db.Time         `json:"createdAt"`
+	AppliedAt           *db.Time        `json:"appliedAt"`
+}
+
+type importPreviewPageBody struct {
+	Run        Run             `json:"run"`
+	Items      []Item          `json:"items"`
+	Engagement *PageEngagement `json:"engagement,omitempty"`
+}
+
 func (h *handlers) importsPage(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	data := ImportsPageData{Engagements: []PageEngagement{}, Adapters: scanner.AdapterNames,
-		CanExport: authz.HasPermission(authz.Role(actor.Role), authz.OrganisationExport)}
+	data := ImportsPageData{
+		Engagements: []PageEngagement{},
+		Adapters:    scanner.AdapterNames,
+		CanExport:   authz.HasPermission(authz.Role(actor.Role), authz.OrganisationExport),
+		RecentRuns:  []RecentImportRun{},
+		TimeZone:    actor.TimeZone,
+	}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
 		var args db.Args
 		where := db.And("e.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null",
 			"e.archived_at is null", "e.status not in ('archived', 'cancelled')",
 			authz.EngagementVisibility(actor, "e.id", &args))
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select e.id, e.name, e.reference from engagements e
+		rows, err := q.Query(ctx, `select e.id, e.name, e.reference from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id and c.deleted_at is null
 where `+where+` order by e.name asc, e.id asc`, args.Values()...)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 		for rows.Next() {
 			var e PageEngagement
 			if err := rows.Scan(&e.ID, &e.Name, &e.Reference); err != nil {
+				rows.Close()
 				return err
 			}
 			data.Engagements = append(data.Engagements, e)
 		}
-		return rows.Err()
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		var rargs db.Args
+		rwhere := db.And("ir.organisation_id = "+rargs.Add(actor.OrganisationID),
+			"e.deleted_at is null", "c.deleted_at is null",
+			authz.EngagementVisibility(actor, "ir.engagement_id", &rargs))
+		rrows, err := q.Query(ctx, `select ir.id, ir.engagement_id, e.name, e.reference, ir.adapter, ir.source_filename,
+  ir.status, ir.summary, ir.created_at, ir.applied_at
+from import_runs ir
+join engagements e on e.id = ir.engagement_id and e.organisation_id = ir.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+rwhere+` order by ir.created_at desc, ir.id desc limit 25`, rargs.Values()...)
+		if err != nil {
+			return err
+		}
+		defer rrows.Close()
+		for rrows.Next() {
+			var run RecentImportRun
+			var summary []byte
+			if err := rrows.Scan(&run.ID, &run.EngagementID, &run.EngagementName, &run.EngagementReference,
+				&run.Adapter, &run.SourceFilename, &run.Status, &summary, &run.CreatedAt, &run.AppliedAt); err != nil {
+				return err
+			}
+			run.Summary = summary
+			data.RecentRuns = append(data.RecentRuns, run)
+		}
+		return rrows.Err()
 	})
 	if err != nil {
 		writeErr(w, r, err)
@@ -399,11 +457,19 @@ func (h *handlers) importPreviewPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, errExchangeScope())
 		return
 	}
-	var body previewBody
+	var body importPreviewPageBody
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		run, items, err := h.svc.GetImportPreview(ctx, actor, id)
-		body = previewBody{run, items}
-		return err
+		if err != nil {
+			return err
+		}
+		body = importPreviewPageBody{Run: run, Items: items}
+		var eng PageEngagement
+		if err := h.d.DB.Q(ctx).QueryRow(ctx, `select e.id, e.name, e.reference from engagements e
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null limit 1`, run.EngagementID, actor.OrganisationID).Scan(&eng.ID, &eng.Name, &eng.Reference); err == nil {
+			body.Engagement = &eng
+		}
+		return nil
 	})
 	if err != nil {
 		writeErr(w, r, err)

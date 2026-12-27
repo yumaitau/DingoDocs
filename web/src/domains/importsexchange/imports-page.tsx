@@ -1,16 +1,35 @@
 // Port of src/app/(app)/imports/page.tsx.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
-import { action, api, ApiError } from "@/lib/api";
+import { StatusPill } from "@/components/ui/status-pill";
+import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { isSafeInternalPath } from "@/lib/internal-path";
 import { endpoints, importsKey, type ImportsPageData } from "./api";
 import { OrganisationImportForm } from "./organisation-import-form";
 import { PageHeader } from "./page-header";
 import { newAttemptId } from "./uuid";
+
+function formatRunDate(value: string, timeZone: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  try {
+    return new Intl.DateTimeFormat("en-AU", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone,
+      timeZoneName: "short",
+    }).format(date);
+  } catch {
+    return date.toISOString();
+  }
+}
 
 export default function ImportsPage() {
   usePageTitle(null);
@@ -30,6 +49,9 @@ export default function ImportsPage() {
       if (result.redirect && isSafeInternalPath(result.redirect))
         navigate(result.redirect);
     },
+    onError: (caught) => {
+      redirectOnAuthError(caught);
+    },
     onSettled: () => {
       inFlight.current = false;
     },
@@ -37,6 +59,8 @@ export default function ImportsPage() {
   if (query.isPending) return <Loading />;
   if (query.isError) throw query.error;
   const { engagements, adapters, canExport } = query.data;
+  const recentRuns = query.data.recentRuns ?? [];
+  const timeZone = query.data.timeZone || "UTC";
 
   const onPreview = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -137,6 +161,60 @@ export default function ImportsPage() {
                 <Button type="submit">Download migration export</Button>
               </form>
             </div>
+          )}
+        </section>
+        <section className="rounded-xl border bg-paper lg:col-span-2">
+          <div className="border-b p-5">
+            <h2 className="font-semibold">Recent scanner imports</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Resume staged previews or inspect applied scanner runs for your
+              engagements.
+            </p>
+          </div>
+          {recentRuns.length ? (
+            <ul className="divide-y">
+              {recentRuns.map((run) => (
+                <li
+                  key={run.id}
+                  className="flex flex-wrap items-center justify-between gap-3 p-4"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-sm font-medium">
+                        {run.sourceFilename}
+                      </p>
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] uppercase text-slate-600">
+                        {run.adapter}
+                      </span>
+                      <StatusPill
+                        tone={run.status === "applied" ? "success" : "warning"}
+                      >
+                        {run.status}
+                      </StatusPill>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {run.engagementReference} · {run.engagementName} ·{" "}
+                      {run.status === "applied"
+                        ? `${run.summary.selected} imported of ${run.summary.total}`
+                        : `${run.summary.new} new · ${run.summary.duplicate} duplicates`}{" "}
+                      · {formatRunDate(run.createdAt, timeZone)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button asChild size="sm" variant="secondary">
+                      <Link to={`/imports/${encodeURIComponent(run.id)}`}>
+                        {run.status === "previewed" ? "Review" : "View"}
+                      </Link>
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="p-5 text-sm text-slate-500">
+              No scanner imports yet. Upload a scanner file above to preview
+              findings before importing.
+            </p>
           )}
         </section>
         {canExport && (

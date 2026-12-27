@@ -1,8 +1,30 @@
 // Data contracts of internal/app/importsexchange (handlers.go).
+export type ImportSummary = {
+  total: number;
+  new: number;
+  duplicate: number;
+  selected: number;
+};
+
+export type RecentImportRun = {
+  id: string;
+  engagementId: string;
+  engagementName: string;
+  engagementReference: string;
+  adapter: string;
+  sourceFilename: string;
+  status: string;
+  summary: ImportSummary;
+  createdAt: string;
+  appliedAt: string | null;
+};
+
 export type ImportsPageData = {
   engagements: Array<{ id: string; name: string; reference: string }>;
   adapters: string[];
   canExport: boolean;
+  recentRuns?: RecentImportRun[];
+  timeZone?: string;
 };
 
 export type ImportRun = {
@@ -12,7 +34,7 @@ export type ImportRun = {
   sourceFilename: string;
   sourceSha256: string;
   status: string;
-  summary: { total: number; new: number; duplicate: number; selected: number };
+  summary: ImportSummary;
 };
 
 export type ImportItem = {
@@ -24,7 +46,11 @@ export type ImportItem = {
   selected: boolean;
 };
 
-export type ImportPreviewData = { run: ImportRun; items: ImportItem[] };
+export type ImportPreviewData = {
+  run: ImportRun;
+  items: ImportItem[];
+  engagement?: { id: string; name: string; reference: string };
+};
 
 export type OrganisationImportState = { message?: string; error?: string };
 
