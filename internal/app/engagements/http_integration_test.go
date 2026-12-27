@@ -1034,4 +1034,80 @@ values ($1, $2, $3, 1, '{}'::jsonb, 'draft', false),
 	}
 }
 
+func TestEngagementTeamRoleUpdateAndRemoval(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner := e.user("Team Owner")
+	manager := e.user("Eng Manager")
+	lead := e.user("Eng Lead")
+	consultant := e.user("Eng Consultant")
+	e.member(org, owner, "organisation_owner")
+	e.member(org, manager, "consultant")
+	e.member(org, lead, "consultant")
+	e.member(org, consultant, "consultant")
+
+	clientID := e.client(org, "Harbour Team Co")
+	engID := e.engagement(org, clientID, "testing", "")
+	e.engagementMember(org, engID, manager, "engagement_manager")
+	e.engagementMember(org, engID, lead, "lead_consultant")
+	e.engagementMember(org, engID, consultant, "consultant")
+
+	ownerCookies := e.sessionCookie(owner, org)
+	managerCookies := e.sessionCookie(manager, org)
+	leadCookies := e.sessionCookie(lead, org)
+	consultantCookies := e.sessionCookie(consultant, org)
+
+	// Workspace exposes canManageMembers accurately.
+	wsOwner := e.do("GET", "/api/app/engagements/engagements/"+engID+"/workspace", nil, ownerCookies, "")
+	if wsOwner.Status != 200 || wsOwner.Body["canManageMembers"] != true {
+		t.Fatalf("owner workspace canManageMembers => %d %v", wsOwner.Status, wsOwner.Body["canManageMembers"])
+	}
+	wsConsultant := e.do("GET", "/api/app/engagements/engagements/"+engID+"/workspace", nil, consultantCookies, "")
+	if wsConsultant.Status != 200 || wsConsultant.Body["canManageMembers"] != false {
+		t.Fatalf("consultant workspace canManageMembers => %d %v", wsConsultant.Status, wsConsultant.Body["canManageMembers"])
+	}
+
+	// Plain consultant cannot remove members (403).
+	if r := e.do("POST", "/api/app/engagements/engagements/"+engID+"/remove-engagement-member", map[string]any{"userId": lead}, consultantCookies, ""); r.Status != 403 {
+		t.Fatalf("consultant remove member => %d %s, want 403", r.Status, string(r.Raw))
+	}
+
+	// Lead consultant lacks engagement:manage_members permission (403).
+	if r := e.do("POST", "/api/app/engagements/engagements/"+engID+"/remove-engagement-member", map[string]any{"userId": manager}, leadCookies, ""); r.Status != 403 {
+		t.Fatalf("lead remove manager => %d %s, want 403", r.Status, string(r.Raw))
+	}
+
+	// Sole non-org-wide engagement_manager cannot remove themselves as the last manager (409).
+	if r := e.do("POST", "/api/app/engagements/engagements/"+engID+"/remove-engagement-member", map[string]any{"userId": manager}, managerCookies, ""); r.Status != 409 {
+		t.Fatalf("last manager self-remove => %d %s, want 409", r.Status, string(r.Raw))
+	}
+
+	// Engagement manager updates consultant's role to reviewer via assign-engagement-member.
+	if r := e.do("POST", "/api/app/engagements/engagements/"+engID+"/assign-engagement-member", map[string]any{"userId": consultant, "role": "reviewer"}, managerCookies, ""); r.Status != 200 {
+		t.Fatalf("update member role => %d %s", r.Status, string(r.Raw))
+	}
+	if role := e.scalar(`select role::text from engagement_members where engagement_id = $1 and user_id = $2 and deleted_at is null`, engID, consultant); role != "reviewer" {
+		t.Fatalf("updated role = %v, want reviewer", role)
+	}
+
+	// Engagement manager removes the reviewer, recording an audit event.
+	if r := e.do("POST", "/api/app/engagements/engagements/"+engID+"/remove-engagement-member", map[string]any{"userId": consultant}, managerCookies, ""); r.Status != 200 {
+		t.Fatalf("remove member => %d %s", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", "/api/app/engagements/engagements/"+engID+"/remove-engagement-member", map[string]any{"userId": consultant}, managerCookies, ""); r.Status != 404 {
+		t.Fatalf("repeat remove member => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'engagement.member.removed'`, org); n != int32(1) {
+		t.Fatalf("engagement.member.removed audit count = %v, want 1", n)
+	}
+
+	// Re-assigning the removed user restores their active membership cleanly.
+	if r := e.do("POST", "/api/app/engagements/engagements/"+engID+"/assign-engagement-member", map[string]any{"userId": consultant, "role": "consultant"}, ownerCookies, ""); r.Status != 200 {
+		t.Fatalf("re-assign removed member => %d %s", r.Status, string(r.Raw))
+	}
+	if role := e.scalar(`select role::text from engagement_members where engagement_id = $1 and user_id = $2 and deleted_at is null`, engID, consultant); role != "consultant" {
+		t.Fatalf("re-assigned role = %v, want consultant", role)
+	}
+}
+
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }

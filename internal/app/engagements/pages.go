@@ -594,6 +594,7 @@ type Workspace struct {
 	Timeline             []TimelineEvent   `json:"timeline"`
 	Tasks                []Task            `json:"tasks"`
 	TimeEntries          []TimeEntry       `json:"timeEntries"`
+	CanManageMembers     bool              `json:"canManageMembers"`
 }
 
 // HasEngagementAccess reports whether the actor can view the non-deleted
@@ -623,11 +624,19 @@ func (s *Service) GetEngagementWorkspace(ctx context.Context, a Actor, engagemen
 	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(engagementID) || !db.IsUUID(a.UserID) {
 		return nil, nil
 	}
-	if _, err := s.d.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID); err != nil {
+	roles, err := s.d.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID)
+	if err != nil {
 		if e, ok := apperr.As(err); ok && e.Name == "EngagementAccessError" {
 			return nil, nil
 		}
 		return nil, err
+	}
+	canManageMembers := false
+	for _, role := range roles {
+		if authz.HasPermission(role, authz.EngagementManageMembers) {
+			canManageMembers = true
+			break
+		}
 	}
 	q := s.d.DB.Q(ctx)
 	e, err := scanEngagement(q.QueryRow(ctx, `select `+engagementColumns+` from engagements e
@@ -639,7 +648,7 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 	if err != nil {
 		return nil, err
 	}
-	ws := &Workspace{Engagement: e}
+	ws := &Workspace{Engagement: e, CanManageMembers: canManageMembers}
 	org := a.OrganisationID
 	rows, err := q.Query(ctx, `select `+scopeVersionColumns+` from scope_versions where organisation_id = $1 and engagement_id = $2
 order by version desc, id desc`, org, engagementID)

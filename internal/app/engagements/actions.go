@@ -57,6 +57,7 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/engagements/{id}/approve-rules", detached(h.approveRules))
 	g.Post(p+"/engagements/{id}/acknowledge-rules", detached(h.acknowledgeRules))
 	g.Post(p+"/engagements/{id}/assign-engagement-member", detached(h.assignEngagementMember))
+	g.Post(p+"/engagements/{id}/remove-engagement-member", detached(h.removeEngagementMember))
 	g.Post(p+"/engagements/{id}/create-workspace-note", detached(h.createWorkspaceNote))
 	g.Post(p+"/engagements/{id}/create-timeline-entry", detached(h.createTimelineEntry))
 	g.Post(p+"/engagements/{id}/create-workspace-task", detached(h.createWorkspaceTask))
@@ -882,6 +883,22 @@ func (h *handlers) assignEngagementMember(w http.ResponseWriter, r *http.Request
 	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
 		_, err := h.s.AssignEngagementMember(ctx, a, id, *userID, *role)
 		return err
+	})
+}
+
+func (h *handlers) removeEngagementMember(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.EngagementManageMembers)
+	if !good {
+		return
+	}
+	var val v
+	userID := val.str(in, "userId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		return h.s.RemoveEngagementMember(ctx, a, id, *userID)
 	})
 }
 

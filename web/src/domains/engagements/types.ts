@@ -168,6 +168,7 @@ export type Workspace = {
   timeline: TimelineEvent[];
   tasks: Task[];
   timeEntries: TimeEntry[];
+  canManageMembers?: boolean;
 };
 
 export type RunbookStep = {

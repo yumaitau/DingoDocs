@@ -656,6 +656,53 @@ describe("Managed engagement workspace sections", () => {
       url: `/api/app/engagements/engagements/${engagementId}/assign-engagement-member`,
       body: { userId: "user-2", role: "reviewer" },
     });
+
+    // Update Alex Morgan's role inline.
+    const roleSelect = screen.getByLabelText("Role for Alex Morgan");
+    fireEvent.change(roleSelect, { target: { value: "engagement_manager" } });
+    fireEvent.submit(roleSelect.closest("form")!);
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/assign-engagement-member`,
+      body: { userId: "user-1", role: "engagement_manager" },
+    });
+
+    // Remove Alex Morgan via confirmation modal.
+    fireEvent.click(screen.getByRole("button", { name: "Remove Alex Morgan" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove team member?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Remove member" }),
+    );
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts[2]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/remove-engagement-member`,
+      body: { userId: "user-1" },
+    });
+
+    // When canManageMembers is false, assign/update/remove controls stay hidden.
+    cleanup();
+    stubWorkspaceApi(
+      sampleWorkspace({
+        canManageMembers: false,
+        members: [
+          {
+            id: "mem-1",
+            userId: "user-1",
+            role: "lead_consultant",
+            name: "Alex Morgan",
+            email: "alex@example.test",
+          },
+        ],
+      }),
+    );
+    mount(<EngagementWorkspaceSection {...baseProps} title="Team" />);
+    expect(await screen.findByText("Alex Morgan")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Assign member" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Remove Alex Morgan" }),
+    ).toBeNull();
   });
 
   it("renders MethodologySection empty states, progress roll-ups, runbook application, and step updates", async () => {

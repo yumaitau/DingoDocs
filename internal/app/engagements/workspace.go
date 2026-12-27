@@ -712,6 +712,77 @@ returning id, organisation_id, engagement_id, user_id, role::text, assigned_at, 
 	return out, err
 }
 
+// RemoveEngagementMember soft-deletes an active engagement member after
+// checking engagement membership permission, role hierarchy, and last-manager
+// safety for non-organisation-wide managers.
+func (s *Service) RemoveEngagementMember(ctx context.Context, a Actor, engagementID, userID string) error {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(engagementID) {
+		return errScope("")
+	}
+	if !db.IsUUID(a.UserID) {
+		return apperr.EngagementAccess()
+	}
+	roles, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.EngagementManageMembers, engagementID)
+	if err != nil {
+		return err
+	}
+	var best authz.Role
+	orgWide := false
+	for _, r := range roles {
+		if best == "" || authz.RoleRank[r] < authz.RoleRank[best] {
+			best = r
+		}
+		if r == authz.PlatformAdministrator || r == authz.OrganisationOwner || r == authz.OrganisationAdministrator {
+			orgWide = true
+		}
+	}
+	if best == "" {
+		return errScope("Cannot remove a more privileged member")
+	}
+	if !db.IsUUID(userID) {
+		return apperr.NotFound("Engagement member was not found")
+	}
+	return s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+			return err
+		}
+		q := s.d.DB.Q(ctx)
+		var existingID, existingRole string
+		err := q.QueryRow(ctx, `select id::text, role::text from engagement_members
+where organisation_id = $1 and engagement_id = $2 and user_id = $3 and deleted_at is null limit 1 for update`,
+			a.OrganisationID, engagementID, userID).Scan(&existingID, &existingRole)
+		if db.IsNoRows(err) {
+			return apperr.NotFound("Engagement member was not found")
+		}
+		if err != nil {
+			return err
+		}
+		if !authz.CanGrantRole(best, authz.Role(existingRole)) {
+			return errScope("Cannot remove a more privileged member")
+		}
+		if existingRole == "engagement_manager" && !orgWide {
+			var remaining int
+			if err := q.QueryRow(ctx, `select count(*)::int from engagement_members
+where organisation_id = $1 and engagement_id = $2 and role = 'engagement_manager' and deleted_at is null`,
+				a.OrganisationID, engagementID).Scan(&remaining); err != nil {
+				return err
+			}
+			if remaining <= 1 {
+				return errTransition("Assign another engagement manager before removing the last manager")
+			}
+		}
+		if _, err := q.Exec(ctx, `update engagement_members set deleted_at = now() where id = $1 and organisation_id = $2 and deleted_at is null`,
+			existingID, a.OrganisationID); err != nil {
+			return err
+		}
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "engagement.member.removed",
+			TargetType: "engagement_member", TargetID: existingID,
+			Metadata: map[string]any{"engagementId": engagementID, "userId": userID, "role": existingRole},
+		})
+	})
+}
+
 // ---- notes ---------------------------------------------------------------
 
 // NoteInput mirrors createWorkspaceNote input.

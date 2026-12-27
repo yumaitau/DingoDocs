@@ -9,6 +9,7 @@
 import { CheckCircle2, Clock3, Plus } from "lucide-react";
 import { lazy, Suspense, type ComponentType } from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { countLabel } from "@/lib/utils";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
@@ -822,6 +823,17 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
 }
 
 function TeamSection({ workspace, engagementId }: SectionProps) {
+  const readOnly =
+    Boolean(workspace.engagement.archivedAt) ||
+    workspace.engagement.status === "archived" ||
+    workspace.engagement.status === "cancelled";
+  const canManage = (workspace.canManageMembers ?? true) && !readOnly;
+  const assignedUserIds = new Set(
+    workspace.members.map((member) => member.userId),
+  );
+  const unassignedMembers = workspace.availableMembers.filter(
+    (member) => !assignedUserIds.has(member.userId),
+  );
   return (
     <Stack>
       <SectionHeader
@@ -829,53 +841,100 @@ function TeamSection({ workspace, engagementId }: SectionProps) {
         description="Only active organisation members can receive engagement-level roles."
         state={`${workspace.members.length} assigned`}
       />
-      <ActionDetails label="Assign team member" open>
-        <ActionForm
-          path={action(engagementId, "assign-engagement-member")}
-          className="grid gap-3 sm:grid-cols-2"
-        >
-          <Field label="Organisation member">
-            <select className={field} name="userId" required>
-              <option value="">Select a member</option>
-              {workspace.availableMembers.map((member) => (
-                <option key={member.userId} value={member.userId}>
-                  {member.name} ({member.email})
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Engagement role">
-            <select className={field} name="role" defaultValue="consultant">
-              <option value="engagement_manager">Engagement manager</option>
-              <option value="lead_consultant">Lead consultant</option>
-              <option value="consultant">Consultant</option>
-              <option value="reviewer">Reviewer</option>
-              <option value="read_only">Read only</option>
-            </select>
-          </Field>
-          <Button type="submit" disabled={!workspace.availableMembers.length}>
-            Assign member
-          </Button>
-          {!workspace.availableMembers.length ? (
-            <p className="text-sm text-slate-500 sm:col-span-2">
-              No unassigned organisation members are available.
-            </p>
-          ) : null}
-        </ActionForm>
-      </ActionDetails>
+      {canManage ? (
+        <ActionDetails label="Assign team member" open>
+          <ActionForm
+            path={action(engagementId, "assign-engagement-member")}
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            <Field label="Organisation member">
+              <select className={field} name="userId" required>
+                <option value="">Select a member</option>
+                {unassignedMembers.map((member) => (
+                  <option key={member.userId} value={member.userId}>
+                    {member.name} ({member.email})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Engagement role">
+              <select className={field} name="role" defaultValue="consultant">
+                <option value="engagement_manager">Engagement manager</option>
+                <option value="lead_consultant">Lead consultant</option>
+                <option value="consultant">Consultant</option>
+                <option value="reviewer">Reviewer</option>
+                <option value="read_only">Read only</option>
+              </select>
+            </Field>
+            <Button type="submit" disabled={!unassignedMembers.length}>
+              Assign member
+            </Button>
+            {!unassignedMembers.length ? (
+              <p className="text-sm text-slate-500 sm:col-span-2">
+                No unassigned organisation members are available.
+              </p>
+            ) : null}
+          </ActionForm>
+        </ActionDetails>
+      ) : null}
       <RecordList empty="No team members assigned.">
         {workspace.members.map((member) => (
           <article
             key={member.id}
-            className="flex items-center justify-between gap-3 border-b p-4 last:border-b-0"
+            className="flex flex-wrap items-center justify-between gap-3 border-b p-4 last:border-b-0"
           >
-            <div>
-              <h3 className="font-medium">{member.name}</h3>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-medium">{member.name}</h3>
+                <StatusPill tone="info">
+                  {member.role.replaceAll("_", " ")}
+                </StatusPill>
+              </div>
               <p className="text-xs text-slate-500">{member.email}</p>
             </div>
-            <StatusPill tone="info">
-              {member.role.replaceAll("_", " ")}
-            </StatusPill>
+            {canManage ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <ActionForm
+                  key={`${member.id}:${member.role}`}
+                  path={action(engagementId, "assign-engagement-member")}
+                  reset={false}
+                  className="flex items-center gap-2"
+                >
+                  <input type="hidden" name="userId" value={member.userId} />
+                  <select
+                    name="role"
+                    aria-label={`Role for ${member.name}`}
+                    defaultValue={member.role}
+                    className="h-9 rounded-md border bg-paper px-2.5 text-xs"
+                  >
+                    <option value="engagement_manager">
+                      Engagement manager
+                    </option>
+                    <option value="lead_consultant">Lead consultant</option>
+                    <option value="consultant">Consultant</option>
+                    <option value="reviewer">Reviewer</option>
+                    <option value="read_only">Read only</option>
+                  </select>
+                  <Button type="submit" size="sm" variant="secondary">
+                    Update
+                  </Button>
+                </ActionForm>
+                <ActionForm
+                  path={action(engagementId, "remove-engagement-member")}
+                  reset={false}
+                >
+                  <input type="hidden" name="userId" value={member.userId} />
+                  <ConfirmButton
+                    title="Remove team member?"
+                    description={`Removing ${member.name} revokes their engagement-level access to this workspace.`}
+                    confirmLabel="Remove member"
+                    aria-label={`Remove ${member.name}`}
+                  >
+                    Remove
+                  </ConfirmButton>
+                </ActionForm>
+              </div>
+            ) : null}
           </article>
         ))}
       </RecordList>
