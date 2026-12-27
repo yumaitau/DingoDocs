@@ -594,14 +594,15 @@ func (x *actions) qaSection(w http.ResponseWriter, r *http.Request) {
 // version, size, sha256). Storage locations, restrictions, encryption
 // metadata and scanner results stay server-side, as they did in TS.
 type EvidenceRow struct {
-	ID                string `json:"id"`
-	OriginalFilename  string `json:"originalFilename"`
-	MediaType         string `json:"mediaType"`
-	Classification    string `json:"classification"`
-	MalwareScanStatus string `json:"malwareScanStatus"`
-	Version           int    `json:"version"`
-	SizeBytes         int64  `json:"sizeBytes"`
-	SHA256            string `json:"sha256"`
+	ID                string   `json:"id"`
+	OriginalFilename  string   `json:"originalFilename"`
+	MediaType         string   `json:"mediaType"`
+	Classification    string   `json:"classification"`
+	MalwareScanStatus string   `json:"malwareScanStatus"`
+	QuarantinedAt     *db.Time `json:"quarantinedAt,omitempty"`
+	Version           int      `json:"version"`
+	SizeBytes         int64    `json:"sizeBytes"`
+	SHA256            string   `json:"sha256"`
 }
 
 // EvidenceSectionData is what EvidenceSection rendered from.
@@ -641,8 +642,8 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 	data := EvidenceSectionData{Evidence: make([]EvidenceRow, len(rows)), Assets: assets}
 	for i, e := range rows {
 		data.Evidence[i] = EvidenceRow{ID: e.ID, OriginalFilename: e.OriginalFilename, MediaType: e.MediaType,
-			Classification: e.Classification, MalwareScanStatus: e.MalwareScanStatus, Version: e.Version,
-			SizeBytes: e.SizeBytes, SHA256: e.SHA256}
+			Classification: e.Classification, MalwareScanStatus: e.MalwareScanStatus, QuarantinedAt: e.QuarantinedAt,
+			Version: e.Version, SizeBytes: e.SizeBytes, SHA256: e.SHA256}
 	}
 	httpx.NoStore(w)
 	httpx.WriteJSON(w, 200, data)

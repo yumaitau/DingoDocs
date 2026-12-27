@@ -549,8 +549,8 @@ values ($1,$2,$3,$4,'bad.bin','local',$5,'application/octet-stream',10,$6,$7,'in
 			t.Fatalf("findingsSection offered infected evidence as link option: %d %s", sec.Code, sec.Body.String())
 		}
 		evSec := f.get(P+"/engagements/"+engagement+"/evidence", owner)
-		if evSec.Code != 200 || !strings.Contains(evSec.Body.String(), infectedID) {
-			t.Fatalf("evidenceSection hid infected evidence status: %d %s", evSec.Code, evSec.Body.String())
+		if evSec.Code != 200 || !strings.Contains(evSec.Body.String(), infectedID) || !strings.Contains(evSec.Body.String(), `"quarantinedAt":"`) {
+			t.Fatalf("evidenceSection missing infected evidence or quarantinedAt: %d %s", evSec.Code, evSec.Body.String())
 		}
 	})
 

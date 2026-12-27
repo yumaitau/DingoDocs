@@ -579,4 +579,81 @@ describe("findings workspace sections", () => {
     );
     expect(screen.queryByText("Use parameterised queries.")).toBeNull();
   });
+
+  it("blocks preview, download, and annotation on quarantined or pending-scan evidence and filters the register", async () => {
+    respond(200, {
+      assets: [],
+      evidence: [
+        {
+          id: "ev-clean",
+          originalFilename: "login-bypass.png",
+          mediaType: "image/png",
+          classification: "client_visible",
+          malwareScanStatus: "clean",
+          version: 1,
+          sizeBytes: 2048,
+          sha256: "a".repeat(64),
+        },
+        {
+          id: "ev-quarantined",
+          originalFilename: "payload.png",
+          mediaType: "image/png",
+          classification: "internal",
+          malwareScanStatus: "infected",
+          quarantinedAt: "2026-12-27T00:00:00Z",
+          version: 1,
+          sizeBytes: 512,
+          sha256: "b".repeat(64),
+        },
+        {
+          id: "ev-pending",
+          originalFilename: "queued-capture.png",
+          mediaType: "image/png",
+          classification: "restricted",
+          malwareScanStatus: "pending",
+          version: 1,
+          sizeBytes: 1024,
+          sha256: "c".repeat(64),
+        },
+      ],
+    });
+    mount(<EvidenceSection {...props} />);
+    expect(await screen.findByText("login-bypass.png")).toBeInTheDocument();
+    expect(screen.getByText("quarantined")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This file is quarantined. Preview, download, and annotation are disabled.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This file is awaiting a malware scan. Preview, download, and annotation unlock once the scan passes.",
+      ),
+    ).toBeInTheDocument();
+    // Only the clean image gets Preview, Download, img preview, and annotation controls.
+    expect(screen.getAllByRole("link", { name: "Preview" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(1);
+    expect(screen.getAllByText("Create annotated version")).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("3 evidence items");
+
+    fireEvent.change(screen.getByLabelText("Filter classification"), {
+      target: { value: "client_visible" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Showing 1 of 3 evidence items",
+    );
+    expect(screen.getByText("login-bypass.png")).toBeInTheDocument();
+    expect(screen.queryByText("payload.png")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Filter evidence"), {
+      target: { value: "nonexistent" },
+    });
+    expect(
+      screen.getByText("No evidence matches the active filter."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("payload.png")).toBeInTheDocument();
+    expect(screen.getByText("queued-capture.png")).toBeInTheDocument();
+  });
 });

@@ -39,7 +39,15 @@ type SectionData = {
   assets: Array<{ id: string; name: string }>;
 };
 
+const EVIDENCE_CLASSIFICATIONS = [
+  "internal",
+  "client_visible",
+  "restricted",
+] as const;
+
 export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
+  const [query, setQuery] = useState("");
+  const [classification, setClassification] = useState("");
   const { data } = useQuery({
     ...sectionQueryOptions,
     queryKey: ["findings", "engagement", engagementId, "evidence"],
@@ -50,116 +58,218 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
   });
   if (!data) return null;
   const rows = data.evidence;
+  const needle = query.trim().toLowerCase();
+  const hasFilter = Boolean(needle || classification);
+  const filteredRows = hasFilter
+    ? rows.filter((row) => {
+        if (classification && row.classification !== classification) {
+          return false;
+        }
+        if (!needle) return true;
+        return `${row.originalFilename} ${row.mediaType} ${row.sha256}`
+          .toLowerCase()
+          .includes(needle);
+      })
+    : rows;
+
   return (
     <div className="space-y-6">
       <EvidenceUploadZone engagementId={engagementId} assets={data.assets} />
       <section className="rounded-xl border bg-paper">
         <div className="border-b p-5">
-          <h2 className="font-semibold">Evidence register</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Authorised previews never expose storage credentials. Downloads are
-            audited.
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-semibold">Evidence register</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Authorised previews never expose storage credentials. Downloads
+                are audited.
+              </p>
+            </div>
+            {rows.length ? (
+              <p role="status" className="text-xs text-slate-500">
+                {hasFilter
+                  ? `Showing ${filteredRows.length} of ${rows.length} evidence ${rows.length === 1 ? "item" : "items"}`
+                  : `${rows.length} evidence ${rows.length === 1 ? "item" : "items"}`}
+              </p>
+            ) : null}
+          </div>
+          {rows.length ? (
+            <div className="mt-4 flex flex-wrap items-end gap-3">
+              <label className="block min-w-52 flex-1 text-xs font-medium text-slate-600">
+                Filter evidence
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Filename, media type, or SHA-256"
+                  className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                />
+              </label>
+              <label className="block w-full text-xs font-medium text-slate-600 sm:w-48">
+                Filter classification
+                <select
+                  value={classification}
+                  onChange={(event) => setClassification(event.target.value)}
+                  className="mt-1 h-9 w-full rounded-md border bg-paper px-2.5 text-sm"
+                >
+                  <option value="">All classifications</option>
+                  {EVIDENCE_CLASSIFICATIONS.map((value) => (
+                    <option key={value} value={value}>
+                      {value.replaceAll("_", " ")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {hasFilter ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-9"
+                  onClick={() => {
+                    setQuery("");
+                    setClassification("");
+                  }}
+                >
+                  Reset
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div className="divide-y">
-          {rows.map((row) => (
-            <article
-              key={row.id}
-              className="grid grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.65fr)]"
-            >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  {row.mediaType.startsWith("image/") ? (
-                    <ImageIcon className="size-4" />
-                  ) : (
-                    <FileText className="size-4" />
-                  )}
-                  <h3 className="truncate font-medium">
-                    {row.originalFilename}
-                  </h3>
-                  <StatusPill
-                    tone={
-                      row.classification === "restricted" ? "warning" : "info"
-                    }
-                  >
-                    {row.classification.replaceAll("_", " ")}
-                  </StatusPill>
-                  <StatusPill
-                    tone={
-                      row.malwareScanStatus === "clean"
-                        ? "success"
-                        : row.malwareScanStatus === "infected"
-                          ? "danger"
-                          : "neutral"
-                    }
-                  >
-                    scan: {row.malwareScanStatus}
-                  </StatusPill>
-                </div>
-                <dl className="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
-                  <div>
-                    <dt className="inline font-medium">Version: </dt>
-                    <dd className="inline">{row.version}</dd>
-                  </div>
-                  <div>
-                    <dt className="inline font-medium">Size: </dt>
-                    <dd className="inline">{formatBytes(row.sizeBytes)}</dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="inline font-medium">SHA-256: </dt>
-                    <dd className="break-all font-mono">{row.sha256}</dd>
-                  </div>
-                </dl>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <Button asChild variant="secondary">
-                    <a
-                      href={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}
-                      target="_blank"
-                      rel="noreferrer"
+          {filteredRows.map((row) => {
+            const isQuarantined =
+              Boolean(row.quarantinedAt) ||
+              row.malwareScanStatus === "infected";
+            const isPendingScan = row.malwareScanStatus === "pending";
+            const isBlocked = isQuarantined || isPendingScan;
+            const blockedMessage = isQuarantined
+              ? "This file is quarantined. Preview, download, and annotation are disabled."
+              : "This file is awaiting a malware scan. Preview, download, and annotation unlock once the scan passes.";
+            return (
+              <article
+                key={row.id}
+                className="grid grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.65fr)]"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {row.mediaType.startsWith("image/") ? (
+                      <ImageIcon className="size-4" />
+                    ) : (
+                      <FileText className="size-4" />
+                    )}
+                    <h3 className="truncate font-medium">
+                      {row.originalFilename}
+                    </h3>
+                    <StatusPill
+                      tone={
+                        row.classification === "restricted" ? "warning" : "info"
+                      }
                     >
-                      <ScanSearch className="size-4" />
-                      Preview
-                    </a>
-                  </Button>
-                  {/* A native POST form keeps the browser download flow; the
-                      route is cookie-authenticated like the Next route. */}
-                  <form
-                    action={`/api/v1/evidence/${encodeURIComponent(row.id)}/download`}
-                    method="post"
-                  >
-                    <Button type="submit" variant="secondary">
-                      <Download className="size-4" />
-                      Download
-                    </Button>
-                  </form>
+                      {row.classification.replaceAll("_", " ")}
+                    </StatusPill>
+                    <StatusPill
+                      tone={
+                        row.malwareScanStatus === "clean"
+                          ? "success"
+                          : row.malwareScanStatus === "infected"
+                            ? "danger"
+                            : "neutral"
+                      }
+                    >
+                      scan: {row.malwareScanStatus}
+                    </StatusPill>
+                    {row.quarantinedAt ? (
+                      <StatusPill tone="danger">quarantined</StatusPill>
+                    ) : null}
+                  </div>
+                  <dl className="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
+                    <div>
+                      <dt className="inline font-medium">Version: </dt>
+                      <dd className="inline">{row.version}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-medium">Size: </dt>
+                      <dd className="inline">{formatBytes(row.sizeBytes)}</dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="inline font-medium">SHA-256: </dt>
+                      <dd className="break-all font-mono">{row.sha256}</dd>
+                    </div>
+                  </dl>
+                  {isBlocked ? (
+                    <p
+                      className={
+                        isQuarantined
+                          ? "mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                          : "mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+                      }
+                    >
+                      {blockedMessage}
+                    </p>
+                  ) : (
+                    <>
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <Button asChild variant="secondary">
+                          <a
+                            href={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            <ScanSearch className="size-4" />
+                            Preview
+                          </a>
+                        </Button>
+                        {/* A native POST form keeps the browser download flow; the
+                            route is cookie-authenticated like the Next route. */}
+                        <form
+                          action={`/api/v1/evidence/${encodeURIComponent(row.id)}/download`}
+                          method="post"
+                        >
+                          <Button type="submit" variant="secondary">
+                            <Download className="size-4" />
+                            Download
+                          </Button>
+                        </form>
+                      </div>
+                      {row.mediaType.startsWith("image/") ? (
+                        <img
+                          src={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}
+                          alt={`Preview of ${row.originalFilename}`}
+                          className="mt-4 max-h-80 rounded-lg border object-contain"
+                        />
+                      ) : null}
+                    </>
+                  )}
                 </div>
-                {row.mediaType.startsWith("image/") &&
-                !row.quarantinedAt &&
-                row.malwareScanStatus !== "infected" &&
-                row.malwareScanStatus !== "pending" ? (
-                  <img
-                    src={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}
-                    alt={`Preview of ${row.originalFilename}`}
-                    className="mt-4 max-h-80 rounded-lg border object-contain"
+                {isBlocked ? (
+                  <div className="rounded-lg bg-muted p-4 text-sm text-slate-600">
+                    {isQuarantined
+                      ? "Quarantined evidence cannot be annotated."
+                      : "Annotations are available once malware scanning completes."}
+                  </div>
+                ) : row.mediaType.startsWith("image/") ? (
+                  <AnnotationForm
+                    engagementId={engagementId}
+                    evidenceId={row.id}
                   />
-                ) : null}
-              </div>
-              {row.mediaType.startsWith("image/") ? (
-                <AnnotationForm
-                  engagementId={engagementId}
-                  evidenceId={row.id}
-                />
-              ) : (
-                <div className="rounded-lg bg-muted p-4 text-sm text-slate-600">
-                  Screenshot annotations are available for PNG, JPEG, and WebP
-                  evidence.
-                </div>
-              )}
-            </article>
-          ))}
+                ) : (
+                  <div className="rounded-lg bg-muted p-4 text-sm text-slate-600">
+                    Screenshot annotations are available for PNG, JPEG, and WebP
+                    evidence.
+                  </div>
+                )}
+              </article>
+            );
+          })}
           {!rows.length ? (
             <p className="p-10 text-center text-sm text-slate-500">
               No evidence has been uploaded.
+            </p>
+          ) : !filteredRows.length ? (
+            <p className="p-10 text-center text-sm text-slate-500">
+              No evidence matches the active filter.
             </p>
           ) : null}
         </div>
