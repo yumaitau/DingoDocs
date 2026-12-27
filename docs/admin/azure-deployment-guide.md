@@ -4,13 +4,13 @@ This guide gives platform engineers and cloud security administrators a complete
 
 ## Document control
 
-| Item       | Value                                                                                                                                                                                            |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Version    | 1.0                                                                                                                                                                                              |
-| Date       | 10-12-2026                                                                                                                                                                                       |
-| Owner      | DingoDocs cloud platform administrator                                                                                                                                                           |
-| Applies to | `deploy/azure/bicep/`, `deploy/azure/deploy-azure.sh`, `deploy/azure/verify-azure.sh`, `deploy/azure/backup-azure.sh`, `charts/dingodocs/values-azure-aks.yaml`, `src/lib/storage/azure-blob.ts` |
-| Review     | Every 12 months, or after any Bicep module, Helm chart, Better Auth, or Azure SDK upgrade                                                                                                        |
+| Item       | Value                                                                                                                                                                                          |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Version    | 1.0                                                                                                                                                                                            |
+| Date       | 10-12-2026                                                                                                                                                                                     |
+| Owner      | DingoDocs cloud platform administrator                                                                                                                                                         |
+| Applies to | `deploy/azure/bicep/`, `deploy/azure/deploy-azure.sh`, `deploy/azure/verify-azure.sh`, `deploy/azure/backup-azure.sh`, `charts/dingodocs/values-azure-aks.yaml`, `internal/storage/storage.go` |
+| Review     | Every 12 months, or after any Bicep module, Helm chart, Better Auth, or Azure SDK upgrade                                                                                                      |
 
 ## Contents
 
@@ -128,7 +128,7 @@ Review the `what-if` plan carefully. Confirm the region (`australiaeast`), resou
 
 ### 4.3 Step 3: Execute deployment and database migration
 
-Remove `--what-if` to deploy the full stack and automatically trigger the one-shot Drizzle migration Container App Job (`caj-dingo-prod-migrate`):
+Remove `--what-if` to deploy the full stack and automatically trigger the one-shot migration Container App Job (`caj-dingo-prod-migrate`, running `dingodocs migrate`):
 
 ```bash
 ./deploy/azure/deploy-azure.sh \
@@ -281,7 +281,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO dingodocs
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO dingodocs_app, dingodocs_tenant;
 GRANT dingodocs_tenant TO dingodocs_app;
 
--- Run as the migration-owning user so future Drizzle migrations inherit grants:
+-- Run as the migration-owning user so future migrations inherit grants:
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO dingodocs_app, dingodocs_tenant;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
@@ -301,7 +301,7 @@ Confirm `db.tenant_rls.inactive` does **not** appear in Log Analytics (`Containe
 
 ## 7. Native Azure Blob Storage and User Delegation SAS
 
-DingoDocs includes a native Azure Blob Storage provider (`src/lib/storage/azure-blob.ts`) activated by setting `STORAGE_PROVIDER=azure` (or `azure-blob`).
+DingoDocs includes a native Azure Blob Storage provider (`internal/storage/storage.go`) activated by setting `STORAGE_PROVIDER=azure` (or `azure-blob`).
 
 ### 7.1 Authentication precedence
 
