@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { formatDate } from "@/lib/utils";
 import IntegrationsPage, {
   type IntegrationsPageData,
 } from "./integrations-page";
@@ -319,8 +320,12 @@ describe("integrations page", () => {
     }));
     renderPage();
     expect(await screen.findByText("expired")).toBeInTheDocument();
-    expect(screen.getByText(/Expired 15 Jan 2020/)).toBeInTheDocument();
-    expect(screen.getByText(/Expires 15 Jun 2099/)).toBeInTheDocument();
+    expect(
+      screen.getByText(`Expired ${formatDate("2020-01-15T00:00:00.000Z")}`),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(`Expires ${formatDate("2099-06-15T00:00:00.000Z")}`),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("Events: finding.published, report.published"),
     ).toBeInTheDocument();
