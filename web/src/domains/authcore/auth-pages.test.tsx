@@ -283,7 +283,7 @@ describe("SignUpPage", () => {
     ).toBeTruthy();
     cleanup();
 
-    const token = "abcdefghijklmnop1234";
+    const token = "a".repeat(20);
     renderRoute(
       `/sign-up?next=${encodeURIComponent(`/invite/${token}`)}`,
       <Route path="/sign-up" element={<SignUpPage />} />,

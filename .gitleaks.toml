@@ -37,6 +37,20 @@ regexes = [
 ]
 
 [[allowlists]]
+description = "Historical synthetic invitation test literal in auth-pages.test.tsx (replaced on HEAD)"
+condition = "AND"
+commits = [
+  "d2e8b8489b61d27ab58bd985c29f471e82fe9fb9",
+]
+paths = [
+  '''web/src/domains/authcore/auth-pages\.test\.tsx''',
+]
+regexTarget = "line"
+regexes = [
+  '''const token = "abcdefghijklmnop1234";''',
+]
+
+[[allowlists]]
 description = "Azurite's published development storage account key (documented by Microsoft, not a secret)"
 regexTarget = "line"
 regexes = [
