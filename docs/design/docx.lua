@@ -150,7 +150,7 @@ local function cover(meta)
     { "Version", meta.version and stringify(meta.version) or "1.0" },
     { "Date", meta.date and stringify(meta.date) or "10-12-2026" },
     { "Status", meta.status and stringify(meta.status) or "Published" },
-    { "Platform", "Next.js 16 · Go Job Dispatcher · PostgreSQL 16 (RLS) · Azure Blob / S3" },
+    { "Platform", "Go Server + Embedded React SPA · PostgreSQL 16 (RLS) · Azure Blob / S3" },
   }
   local md = "| Item | Value |\n|---|---|\n"
   for _, r in ipairs(rows) do md = md .. "| " .. r[1] .. " | " .. r[2] .. " |\n" end

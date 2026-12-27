@@ -33,14 +33,14 @@ Write-up assistance only" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF
 Public HTTPS 443 -&gt; Internal ACA FQDN (private TLS)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0078D4;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="354" y="198" width="376" height="48" as="geometry"/></mxCell>
         <mxCell id="frontdoor" value="Optional: Azure Front Door Premium
 Global edge WAF + Private Link to App Gateway" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E2D0C3;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="756" y="198" width="382" height="48" as="geometry"/></mxCell>
-        <mxCell id="aca_app" value="DingoDocs App + Go Job Dispatcher
+        <mxCell id="aca_app" value="DingoDocs Go Server + Embedded SPA
 ca-dingo-prod · 2–6 replicas · non-root UID 1001
-Next.js 16 RSC + Go internal/jobs (delivery &amp; node lanes)
+Single Go binary (dingodocs serve) + internal/jobs
 Probes: /api/health &amp; /api/ready · SSRF-guarded egress" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="354" y="340" width="420" height="94" as="geometry"/></mxCell>
         <mxCell id="aca_migrate" value="Migration Job (One-Shot)
 caj-dingo-prod-migrate (Manual trigger)
-Exec: node dist/migrate.cjs
-Idempotent Drizzle migrations before rollout" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="796" y="340" width="342" height="94" as="geometry"/></mxCell>
+Exec: dingodocs migrate
+Embedded SQL migrations before rollout" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="796" y="340" width="342" height="94" as="geometry"/></mxCell>
         <mxCell id="uami" value="User-Assigned Managed Identity (dingo-prod-mi)
 Storage Blob Data Contributor + Blob Delegator (User Delegation SAS)
 Key Vault Secrets User + ACR AcrPull · Zero static Azure keys" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="354" y="448" width="420" height="66" as="geometry"/></mxCell>

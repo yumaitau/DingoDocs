@@ -33,8 +33,8 @@ VirtualHost dingodocs.corp.internal -&gt; dingodocs-web:80" style="rounded=1;whi
         <mxCell id="tz_antrea" value="Antrea NetworkPolicy Enforcement
 Ingress: tanzu-system-ingress · Egress: 5432, 443, 9000, 587" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="776" y="196" width="372" height="46" as="geometry"/></mxCell>
         <mxCell id="tz_pod1" value="DingoDocs Pod (Host A)
-init: node dist/migrate.cjs
-web: Next.js 16 + Go jobs
+init: dingodocs migrate
+web: dingodocs serve (Go+SPA)
 Probes: /api/health &amp; /ready" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="338" width="256" height="134" as="geometry"/></mxCell>
         <mxCell id="tz_pod2" value="DingoDocs Pod (Host B)
 TopologySpread across ESXi
@@ -45,7 +45,7 @@ Air-gapped ai-services ns
 vSphere GPU / CPU pool
 Zero internet egress needed" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#5A433B;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="892" y="338" width="256" height="134" as="geometry"/></mxCell>
         <mxCell id="tz_cfg" value="ConfigMap (dingodocs-config + corp-ca-bundle) &amp; Secret (dingodocs-runtime-secrets / External Secrets Vault)
-NODE_EXTRA_CA_CERTS &amp; SSL_CERT_FILE trust internal PKI across Node.js and Go worker; secrets synced from HashiCorp Vault / K8s Secret" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF9F3;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="486" width="796" height="60" as="geometry"/></mxCell>
+SSL_CERT_FILE trusts internal PKI across the Go server and background jobs; secrets synced from HashiCorp Vault / K8s Secret" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF9F3;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="486" width="796" height="60" as="geometry"/></mxCell>
         <mxCell id="tz_pg" value="VMware Tanzu Postgres / External HA PG 16
 Primary + Synchronous Standby (vSphere CSI)
 TLS 1.2+ (corporate CA) · dingodocs_tenant RLS

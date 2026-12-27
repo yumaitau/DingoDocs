@@ -271,7 +271,7 @@ class SvgBuilder:
 def build_aca():
     b = SvgBuilder(W, H)
     b.header(
-        "DingoDocs Azure Reference Architecture — Container Apps (Restricted Private VNet)",
+        "DingoDocs Azure Reference Architecture: Container Apps (Restricted Private VNet)",
         "Bicep deployment (deploy/azure/bicep/main.bicep) · Zero static Azure keys · Private Endpoints + Zone-Redundant PostgreSQL 16 + Native Azure Blob",
         "Customer Azure Subscription"
     )
@@ -309,14 +309,14 @@ def build_aca():
     b.box(336, 286, 820, 240, title="Container Apps Subnet (snet-aca-infrastructure · 10.20.0.0/23 · NSG)",
           sub="Azure Container Apps Environment (cae-dingo-prod) · Zone-Redundant · Internal-only ingress",
           fill="#FFFFFF", stroke=BRAND, title_color=BRAND_DEEP, ico="container-apps-env.svg")
-    b.card("aca_app", 354, 340, 420, 94, "container-apps.svg", "DingoDocs App + Go Job Dispatcher",
+    b.card("aca_app", 354, 340, 420, 94, "container-apps.svg", "DingoDocs Go Server + Embedded SPA",
            ["ca-dingo-prod · 2–6 replicas · non-root UID 1001",
-            "Next.js 16 RSC + Go internal/jobs (delivery & node lanes)",
+            "Single Go binary (dingodocs serve) + internal/jobs",
             "Probes: /api/health & /api/ready · SSRF-guarded egress"], accent=BRAND, fill=TINT, ico_size=40)
     b.card("aca_migrate", 796, 340, 342, 94, "container-apps.svg", "Migration Job (One-Shot)",
            ["caj-dingo-prod-migrate (Manual trigger)",
-            "Exec: node dist/migrate.cjs",
-            "Idempotent Drizzle migrations before rollout"], accent=OCHRE, fill="#FFFFFF", ico_size=36)
+            "Exec: dingodocs migrate",
+            "Embedded SQL migrations before rollout"], accent=OCHRE, fill="#FFFFFF", ico_size=36)
     b.card("uami", 354, 448, 420, 66, "managed-identity.svg", "User-Assigned Managed Identity (dingo-prod-mi)",
            ["Storage Blob Data Contributor + Blob Delegator (User Delegation SAS)",
             "Key Vault Secrets User + ACR AcrPull · Zero static Azure keys"], accent=TEAL, fill=TEAL_TINT, ico_size=36)
@@ -410,7 +410,7 @@ def build_aca():
     b.legend(876, 144, "Request, Identity & Governance Flows (Numbers match connectors above)", [
         ("1", BRAND, "Staff, Client Portal (/portal), and CI/MCP clients connect via TLS 1.3 to App Gateway WAF v2 (110 MiB limit)."),
         ("2", BRAND, "App Gateway routes to internal Container Apps (2–6 replicas); probes verify /api/health and /api/ready."),
-        ("3", AZURE_BLUE, "Better Auth 1.7 uses Entra ID OIDC (PKCE) or per-org SAML 2.0; Managed Identity issues zero-key tokens."),
+        ("3", AZURE_BLUE, "Better Auth-compatible auth uses Entra ID OIDC (PKCE) or per-org SAML 2.0; Managed Identity issues zero-key tokens."),
         ("4", AZURE_BLUE, "App & Migration Job connect via VNet TLS 1.2+ to PostgreSQL 16; tenant work runs as dingodocs_tenant RLS."),
         ("5", TEAL, "Managed Identity accesses Blob Storage (User Delegation SAS), Key Vault, and ACR over Private Endpoints."),
         ("6", AZURE_BLUE, "Structured JSON logs, PaaS diagnostics (PG/KV/Blob/ACR), and OTLP traces stream to Log Analytics & Sentinel."),
@@ -421,7 +421,7 @@ def build_aca():
 def build_aks():
     b = SvgBuilder(W, H)
     b.header(
-        "DingoDocs Azure Enterprise Architecture — Azure Kubernetes Service (AKS)",
+        "DingoDocs Azure Enterprise Architecture: Azure Kubernetes Service (AKS)",
         "Helm chart (charts/dingodocs/values-azure-aks.yaml) · Microsoft Entra Workload Identity · External Secrets (Key Vault) · Multi-AZ HA",
         "Azure Kubernetes Service"
     )
@@ -442,7 +442,7 @@ def build_aks():
            ["PostgreSQL 35d geo-backup", "Blob Versioning + soft delete", "Coordinated DR runbook"], accent=GREEN)
 
     # ---------------- Lane 2: AKS Cluster inside VNet ----------------
-    b.box(310, 86, 876, 770, title="Private VNet (10.20.0.0/16) — Azure Kubernetes Service (AKS · Multi-AZ)",
+    b.box(310, 86, 876, 770, title="Private VNet (10.20.0.0/16): Azure Kubernetes Service (AKS · Multi-AZ)",
           sub="Namespace: dingodocs · PodSecurityStandard: restricted · NetworkPolicy enabled · Helm release: dingodocs",
           fill=VNET_FILL, stroke=AZURE_BORDER, title_color=AZURE_DEEP, ico="aks.svg", badge="Entra Workload Identity")
 
@@ -461,12 +461,12 @@ def build_aks():
           fill="#FFFFFF", stroke=BRAND, title_color=BRAND_DEEP, ico="aks.svg")
 
     b.card("pod_az1", 348, 338, 258, 134, "container-apps.svg", "Pod Replica (AZ 1)",
-           ["init: node dist/migrate.cjs",
-            "web: Next.js 16 + Go jobs",
-            "tmpfs /tmp & .next/cache"], accent=BRAND, fill=TINT, ico_size=36)
+           ["init: dingodocs migrate",
+            "web: dingodocs serve (Go+SPA)",
+            "tmpfs /tmp (read-only FS)"], accent=BRAND, fill=TINT, ico_size=36)
     b.card("pod_az2", 622, 338, 258, 134, "container-apps.svg", "Pod Replica (AZ 2)",
-           ["init: node dist/migrate.cjs",
-            "web: Next.js 16 + Go jobs",
+           ["init: dingodocs migrate",
+            "web: dingodocs serve (Go+SPA)",
             "Probes: /api/health & /ready"], accent=BRAND, fill=TINT, ico_size=36)
     b.card("pod_az3", 896, 338, 252, 134, "container-apps.svg", "HPA Scale-Out (AZ 3)",
            ["Auto-scales 2 -> 6 replicas",
@@ -474,7 +474,7 @@ def build_aks():
             "PostgreSQL SKIP LOCKED jobs"], accent=OCHRE, fill="#FFFFFF", ico_size=36)
 
     b.card("sa_wi", 348, 486, 800, 62, "managed-identity.svg", "ServiceAccount (dingodocs) + Projected Entra OIDC Token (azure.workload.identity/use: true)",
-           ["Exchanges short-lived Kubernetes OIDC token with Entra ID for User-Assigned Managed Identity access token — zero client secrets or storage keys"],
+           ["Exchanges short-lived Kubernetes OIDC token with Entra ID for User-Assigned Managed Identity access token (zero client secrets or keys)"],
            accent=TEAL, fill=TEAL_TINT, ico_size=36)
 
     # Data & Private Link Subnets (y=594 -> 32px clean gutter)
@@ -543,8 +543,8 @@ def build_aks():
 
     b.legend(876, 144, "Enterprise AKS Runtime, Workload Identity & Security Flows", [
         ("1", BRAND, "Users and CI/MCP clients terminate TLS 1.3 at App Gateway WAF / App Routing Ingress (110 MiB limit)."),
-        ("2", BRAND, "Ingress routes to DingoDocs ClusterIP Service (:80 -> :3000); initContainer runs Drizzle migrations."),
-        ("3", AZURE_BLUE, "Entra Workload Identity exchanges projected K8s OIDC tokens for Managed Identity — zero static keys."),
+        ("2", BRAND, "Ingress routes to DingoDocs ClusterIP Service (:80 -> :3000); initContainer runs dingodocs migrate."),
+        ("3", AZURE_BLUE, "Entra Workload Identity exchanges projected K8s OIDC tokens for Managed Identity with zero static keys."),
         ("4", AZURE_BLUE, "Pods connect via delegated private subnet TLS 1.2+ to PostgreSQL 16 with dingodocs_tenant RLS active."),
         ("5", TEAL, "External Secrets syncs Key Vault; Pods stream evidence to Blob Storage & User Delegation SAS via PEs."),
         ("6", AZURE_BLUE, "Container Insights, OTLP traces, and PaaS audit logs feed Azure Monitor, Log Analytics & Sentinel."),

@@ -26,10 +26,10 @@
 <text x="44" y="127" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.2" fill="#5A433B">Staff, Client Portal &amp; Automated Scanners</text>
 <rect x="414" y="86" width="360" height="650" rx="10" fill="#FEF9F3" stroke="#A0371D" stroke-width="1.4"/>
 <text x="430" y="111" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#77291A">ZONE 2: AUTH &amp; ROUTE BOUNDARY</text>
-<text x="430" y="127" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.2" fill="#5A433B">WAF, Better Auth 1.7 &amp; Portal Isolation</text>
+<text x="430" y="127" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.2" fill="#5A433B">WAF, Session Auth &amp; Portal Isolation</text>
 <rect x="810" y="86" width="368" height="650" rx="10" fill="#FEF1E9" stroke="#A0371D" stroke-width="1.4"/>
-<text x="826" y="111" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#77291A">ZONE 3: APPLICATION &amp; GO WORKER</text>
-<text x="826" y="127" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.2" fill="#5A433B">Next.js 16 RSC + Go Dispatcher (SSRF Guard)</text>
+<text x="826" y="111" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#77291A">ZONE 3: GO SERVER &amp; JOBS</text>
+<text x="826" y="127" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.2" fill="#5A433B">Single Go Binary + Embedded SPA (SSRF Guard)</text>
 <rect x="1214" y="86" width="358" height="650" rx="10" fill="#EEF8F6" stroke="#8ACBC3" stroke-width="1.4"/>
 <text x="1230" y="111" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0F766E">ZONE 4: PERSISTENCE &amp; AUDIT</text>
 <text x="1230" y="127" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.2" fill="#5A433B">PostgreSQL RLS + Encrypted Storage + SIEM</text>
@@ -42,14 +42,14 @@
 <rect x="46" y="286" width="314" height="108" rx="8" fill="#FFFFFF" stroke="#CD8301" stroke-width="1.35"/>
 <rect x="56.0" y="322.0" width="36" height="36" rx="8" fill="#241511"/><rect x="58.0" y="324.0" width="32" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="74.0" y="344.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">USR</text>
 <text x="102" y="307" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">Client Portal Contacts (/portal)</text>
-<text x="102" y="322" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Strict role boundary — never loads internal UI</text>
+<text x="102" y="322" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Strict role boundary: never loads internal UI</text>
 <text x="102" y="337" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Sees published + client-visible records only</text>
 <text x="102" y="352" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Rejected at org-wide /api/v1 endpoints</text>
 <rect x="46" y="420" width="314" height="118" rx="8" fill="#FFFFFF" stroke="#1D428A" stroke-width="1.35"/>
 <rect x="56.0" y="461.0" width="36" height="36" rx="8" fill="#CD8301"/><rect x="58.0" y="463.0" width="32" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="74.0" y="483.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">JOB</text>
 <text x="102" y="441" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">CI Scanners &amp; MCP Agents</text>
 <text x="102" y="456" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Bearer dd_pat_ / dd_svc_ API keys</text>
-<text x="102" y="471" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">29 MCP tools (/api/mcp &amp; stdio)</text>
+<text x="102" y="471" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">30 MCP tools (/api/mcp &amp; stdio)</text>
 <text x="102" y="486" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Hard guardrail: DRAFT findings only</text>
 <text x="102" y="501" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">(Refuses approval/publish transitions)</text>
 <rect x="46" y="564" width="314" height="146" rx="8" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.35"/>
@@ -67,7 +67,7 @@
 <text x="488" y="218" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Strips spoofing headers · HTTPS-only cookies</text>
 <rect x="432" y="292" width="324" height="128" rx="8" fill="#FFFFFF" stroke="#A0371D" stroke-width="1.35"/>
 <rect x="442.0" y="338.0" width="36" height="36" rx="8" fill="#A0371D"/><rect x="444.0" y="340.0" width="32" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="460.0" y="360.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">SEC</text>
-<text x="488" y="313" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">Better Auth 1.7 Session Layer</text>
+<text x="488" y="313" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">Better Auth-Compatible Session Layer</text>
 <text x="488" y="328" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">HTTP-only Secure cookies (BETTER_AUTH_SECRET)</text>
 <text x="488" y="343" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Server-side session check on every action</text>
 <text x="488" y="358" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Revoked-session &amp; 2FA lockout guards</text>
@@ -75,9 +75,9 @@
 <rect x="432" y="446" width="324" height="128" rx="8" fill="#FFFFFF" stroke="#77291A" stroke-width="1.35"/>
 <rect x="442.0" y="492.0" width="36" height="36" rx="8" fill="#A0371D"/><rect x="444.0" y="494.0" width="32" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="460.0" y="514.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">RLS</text>
 <text x="488" y="467" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">Authoritative Tenant &amp; RBAC</text>
-<text x="488" y="482" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">resolveActiveOrganisation() checks membership</text>
+<text x="488" y="482" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">InternalContext() checks active org membership</text>
 <text x="488" y="497" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Active-org cookie is hint only, never authority</text>
-<text x="488" y="512" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">requirePermission() on every service call</text>
+<text x="488" y="512" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">RequirePermission() enforced on every handler</text>
 <text x="488" y="527" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Portal join: user + contact + grant check</text>
 <rect x="432" y="600" width="324" height="110" rx="8" fill="#FFFFFF" stroke="#CD8301" stroke-width="1.35"/>
 <rect x="442.0" y="637.0" width="36" height="36" rx="8" fill="#CD8301"/><rect x="444.0" y="639.0" width="32" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="460.0" y="659.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">PKI</text>
@@ -87,17 +87,17 @@
 <text x="488" y="666" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Optional ClamAV scan on evidence upload</text>
 <rect x="828" y="152" width="332" height="128" rx="8" fill="#FFFFFF" stroke="#A0371D" stroke-width="1.35"/>
 <rect x="838.0" y="198.0" width="36" height="36" rx="8" fill="#A0371D"/><rect x="840.0" y="200.0" width="32" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="856.0" y="220.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">APP</text>
-<text x="884" y="173" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">Next.js 16 Monolith (Read-Only FS)</text>
+<text x="884" y="173" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">Go Server + Embedded SPA (Read-Only FS)</text>
 <text x="884" y="188" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Non-root UID 1001 · drop ALL capabilities</text>
-<text x="884" y="203" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">React Server Components + Server Actions</text>
+<text x="884" y="203" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">chi JSON API + React 19 SPA (go:embed)</text>
 <text x="884" y="218" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">AES-256-GCM integration secrets encryption</text>
-<text x="884" y="233" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Per-request tenant scope via AsyncLocalStorage</text>
+<text x="884" y="233" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Per-request tenant scope via pgx transactions</text>
 <rect x="828" y="306" width="332" height="134" rx="8" fill="#FFFFFF" stroke="#CD8301" stroke-width="1.35"/>
 <rect x="838.0" y="355.0" width="36" height="36" rx="8" fill="#CD8301"/><rect x="840.0" y="357.0" width="32" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="856.0" y="377.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">JOB</text>
-<text x="884" y="327" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">Go Background Dispatcher (internal/jobs)</text>
+<text x="884" y="327" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">In-Process Job Dispatcher (internal/jobs)</text>
 <text x="884" y="342" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">delivery lane (16 goroutines): webhooks/SMTP</text>
-<text x="884" y="357" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">node lane (2 goroutines): PDF/retention/scans</text>
-<text x="884" y="372" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Loopback callback HMAC-authenticated</text>
+<text x="884" y="357" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">work lane (2 goroutines): PDF/DOCX/retention</text>
+<text x="884" y="372" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Runs in-process on shared pgx pool</text>
 <text x="884" y="387" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">PostgreSQL FOR UPDATE SKIP LOCKED leases</text>
 <rect x="828" y="466" width="332" height="124" rx="8" fill="#FFFFFF" stroke="#B51E23" stroke-width="1.35"/>
 <rect x="838.0" y="510.0" width="36" height="36" rx="8" fill="#0F766E"/><rect x="840.0" y="512.0" width="32" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="856.0" y="532.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">NET</text>
@@ -115,9 +115,9 @@
 <rect x="1242.0" y="209.0" width="36" height="36" rx="8" fill="#2563EB"/><rect x="1244.0" y="211.0" width="32" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="1260.0" y="231.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="8.8" font-weight="700" fill="#FFFFFF">PG16</text>
 <text x="1288" y="173" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">PostgreSQL 16 + Tenant RLS</text>
 <text x="1288" y="188" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Every org table carries organisation_id</text>
-<text x="1288" y="203" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">withTenant() opens tx + SET LOCAL ROLE</text>
+<text x="1288" y="203" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">WithTenant() opens tx + SET LOCAL ROLE</text>
 <text x="1288" y="218" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">dingodocs_tenant (NOLOGIN NOBYPASSRLS)</text>
-<text x="1288" y="233" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">TenantScopeEndedError blocks leaked async tx</text>
+<text x="1288" y="233" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">Transaction-scoped RLS resets on return</text>
 <rect x="1232" y="326" width="322" height="146" rx="8" fill="#FFFFFF" stroke="#B51E23" stroke-width="1.35"/>
 <rect x="1242.0" y="381.0" width="36" height="36" rx="8" fill="#C72C48"/><rect x="1244.0" y="383.0" width="32" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="1"/><text x="1260.0" y="403.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">S3</text>
 <text x="1288" y="347" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#241511">Encrypted Object Storage (Blob / S3)</text>
@@ -139,7 +139,7 @@
 <text x="44" y="781" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#241511">Core Security Invariants Verified Across Every Deployment Target</text>
 <circle cx="54.0" cy="806.0" r="9.5" fill="#A0371D"/>
 <text x="54.0" y="810.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">1</text>
-<text x="70.0" y="810.0" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.8" fill="#241511">Defense-in-Depth Multi-Tenancy: application predicates + PostgreSQL RLS (SET LOCAL ROLE dingodocs_tenant) on every tenant query.</text>
+<text x="70.0" y="810.0" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.8" fill="#241511">Defence-in-Depth Multi-Tenancy: application predicates + PostgreSQL RLS (SET LOCAL ROLE dingodocs_tenant) on every tenant query.</text>
 <circle cx="54.0" cy="836.0" r="9.5" fill="#CD8301"/>
 <text x="54.0" y="840.0" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">2</text>
 <text x="70.0" y="840.0" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.8" fill="#241511">Human-in-the-Loop AI &amp; Scanner Guardrail: MCP and scanner imports author draft findings only; approval/publish is blocked for API keys.</text>

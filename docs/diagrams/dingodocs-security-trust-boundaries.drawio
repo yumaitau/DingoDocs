@@ -10,12 +10,12 @@ Full assessment workflow &amp; peer review
 Approves findings &amp; publishes reports
 MFA / TOTP + Entra / OIDC / SAML" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="46" y="152" width="314" height="108" as="geometry"/></mxCell>
         <mxCell id="sec_client" value="Client Portal Contacts (/portal)
-Strict role boundary — never loads internal UI
+Strict role boundary: never loads internal UI
 Sees published + client-visible records only
 Rejected at org-wide /api/v1 endpoints" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="46" y="286" width="314" height="108" as="geometry"/></mxCell>
         <mxCell id="sec_mcp" value="CI Scanners &amp; MCP Agents
 Bearer dd_pat_ / dd_svc_ API keys
-29 MCP tools (/api/mcp &amp; stdio)
+30 MCP tools (/api/mcp &amp; stdio)
 Hard guardrail: DRAFT findings only
 (Refuses approval/publish transitions)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1D428A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="46" y="420" width="314" height="118" as="geometry"/></mxCell>
         <mxCell id="sec_idp" value="Identity Providers
@@ -27,29 +27,29 @@ SCIM 2.0 provisioning + revocation" style="rounded=1;whiteSpace=wrap;html=1;fill
 Azure App Gateway WAF / Contour / Caddy
 110 MiB body cap · HSTS · X-Request-Id
 Strips spoofing headers · HTTPS-only cookies" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#007444;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="432" y="152" width="324" height="114" as="geometry"/></mxCell>
-        <mxCell id="sec_auth" value="Better Auth 1.7 Session Layer
+        <mxCell id="sec_auth" value="Better Auth-Compatible Session Layer
 HTTP-only Secure cookies (BETTER_AUTH_SECRET)
 Server-side session check on every action
 Revoked-session &amp; 2FA lockout guards
 SIGN_UP_MODE: invite or closed in prod" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="432" y="292" width="324" height="128" as="geometry"/></mxCell>
         <mxCell id="sec_rbac" value="Authoritative Tenant &amp; RBAC
-resolveActiveOrganisation() checks membership
+InternalContext() checks active org membership
 Active-org cookie is hint only, never authority
-requirePermission() on every service call
+RequirePermission() enforced on every handler
 Portal join: user + contact + grant check" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#77291A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="432" y="446" width="324" height="128" as="geometry"/></mxCell>
         <mxCell id="sec_pdf" value="Report &amp; Upload Sanitisers
 White-label logos: data:image/png|jpeg only
 (Drops http(s) URLs -&gt; zero PDF SSRF)
 Optional ClamAV scan on evidence upload" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="432" y="600" width="324" height="110" as="geometry"/></mxCell>
-        <mxCell id="sec_rsc" value="Next.js 16 Monolith (Read-Only FS)
+        <mxCell id="sec_rsc" value="Go Server + Embedded SPA (Read-Only FS)
 Non-root UID 1001 · drop ALL capabilities
-React Server Components + Server Actions
+chi JSON API + React 19 SPA (go:embed)
 AES-256-GCM integration secrets encryption
-Per-request tenant scope via AsyncLocalStorage" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="828" y="152" width="332" height="128" as="geometry"/></mxCell>
-        <mxCell id="sec_go" value="Go Background Dispatcher (internal/jobs)
+Per-request tenant scope via pgx transactions" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="828" y="152" width="332" height="128" as="geometry"/></mxCell>
+        <mxCell id="sec_go" value="In-Process Job Dispatcher (internal/jobs)
 delivery lane (16 goroutines): webhooks/SMTP
-node lane (2 goroutines): PDF/retention/scans
-Loopback callback HMAC-authenticated
+work lane (2 goroutines): PDF/DOCX/retention
+Runs in-process on shared pgx pool
 PostgreSQL FOR UPDATE SKIP LOCKED leases" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="828" y="306" width="332" height="134" as="geometry"/></mxCell>
         <mxCell id="sec_ssrf" value="SSRF Connect-Time Egress Guard
 Re-checks resolved IP at TCP connect time
@@ -61,9 +61,9 @@ Azure: Managed Identity + Key Vault RBAC
 On-Prem: Podman Secrets / K8s External Secrets" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="828" y="616" width="332" height="94" as="geometry"/></mxCell>
         <mxCell id="sec_rls" value="PostgreSQL 16 + Tenant RLS
 Every org table carries organisation_id
-withTenant() opens tx + SET LOCAL ROLE
+WithTenant() opens tx + SET LOCAL ROLE
 dingodocs_tenant (NOLOGIN NOBYPASSRLS)
-TenantScopeEndedError blocks leaked async tx" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1D428A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="152" width="322" height="150" as="geometry"/></mxCell>
+Transaction-scoped RLS resets on return" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1D428A;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="152" width="322" height="150" as="geometry"/></mxCell>
         <mxCell id="sec_obj" value="Encrypted Object Storage (Blob / S3)
 Azure Blob (User Delegation SAS) or S3/MinIO
 Presigned URLs clamped 30–900s, attachment

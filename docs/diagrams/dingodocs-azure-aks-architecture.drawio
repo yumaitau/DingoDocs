@@ -33,19 +33,19 @@ proxy-body-size: 110m · timeout: 180s" style="rounded=1;whiteSpace=wrap;html=1;
         <mxCell id="aks_eso" value="External Secrets Operator (ClusterSecretStore)
 Syncs Key Vault -&gt; dingodocs-azure-kv-runtime (1h)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="760" y="198" width="388" height="44" as="geometry"/></mxCell>
         <mxCell id="pod_az1" value="Pod Replica (AZ 1)
-init: node dist/migrate.cjs
-web: Next.js 16 + Go jobs
-tmpfs /tmp &amp; .next/cache" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="348" y="338" width="258" height="134" as="geometry"/></mxCell>
+init: dingodocs migrate
+web: dingodocs serve (Go+SPA)
+tmpfs /tmp (read-only FS)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="348" y="338" width="258" height="134" as="geometry"/></mxCell>
         <mxCell id="pod_az2" value="Pod Replica (AZ 2)
-init: node dist/migrate.cjs
-web: Next.js 16 + Go jobs
+init: dingodocs migrate
+web: dingodocs serve (Go+SPA)
 Probes: /api/health &amp; /ready" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="622" y="338" width="258" height="134" as="geometry"/></mxCell>
         <mxCell id="pod_az3" value="HPA Scale-Out (AZ 3)
 Auto-scales 2 -&gt; 6 replicas
 75% CPU / 80% Mem trigger
 PostgreSQL SKIP LOCKED jobs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="896" y="338" width="252" height="134" as="geometry"/></mxCell>
         <mxCell id="sa_wi" value="ServiceAccount (dingodocs) + Projected Entra OIDC Token (azure.workload.identity/use: true)
-Exchanges short-lived Kubernetes OIDC token with Entra ID for User-Assigned Managed Identity access token — zero client secrets or storage keys" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="348" y="486" width="800" height="62" as="geometry"/></mxCell>
+Exchanges short-lived Kubernetes OIDC token with Entra ID for User-Assigned Managed Identity access token (zero client secrets or keys)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F6;strokeColor=#0F766E;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="348" y="486" width="800" height="62" as="geometry"/></mxCell>
         <mxCell id="aks_pg" value="Azure PostgreSQL 16 Flexible Server
 Zone-Redundant HA · TLS 1.2+ enforced
 App user member of dingodocs_tenant (RLS)

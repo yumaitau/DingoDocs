@@ -268,7 +268,7 @@ class OnPremBuilder:
 def build_rhel():
     b = OnPremBuilder(W, H)
     b.header(
-        "DingoDocs On-Premises Reference Architecture — RHEL 9/10 Rootless Podman & Quadlets",
+        "DingoDocs On-Premises Reference Architecture: RHEL 9/10 Rootless Podman & Quadlets",
         "deploy/on-prem/rhel-podman/ · SELinux Enforcing (:Z) · Podman Secrets · Air-Gap & Corporate PKI Ready · Zero Root Daemons",
         "RHEL 9 / 10 Rootless Podman"
     )
@@ -284,7 +284,7 @@ def build_rhel():
     b.card("rhel_smtp", 44, 482, 218, 84, "pki", "Internal SMTP Relay",
            ["Postfix / Exchange relay", "STARTTLS 587 or internal 25"], accent=RULE)
     b.card("rhel_pki", 44, 588, 218, 92, "pki", "Corporate PKI / CA Trust",
-           ["/etc/pki/ca-trust anchors", "update-ca-trust -> container", "NODE_EXTRA_CA_CERTS & Go"], accent=OCHRE)
+           ["/etc/pki/ca-trust anchors", "update-ca-trust -> container", "SSL_CERT_FILE (Go TLS trust)"], accent=OCHRE)
     b.card("rhel_airgap", 44, 702, 218, 114, "airgap", "Air-Gap OCI Transfer",
            ["skopeo copy -> oci-archive", "SHA-256 verified transfer", "podman load / internal Quay"], accent=MUTED)
 
@@ -304,15 +304,15 @@ def build_rhel():
 
     # Isolated Podman Bridge Network (28px clean gutters above & below)
     b.box(334, 286, 832, 260, title="Podman Bridge Network (dingodocs.network · 10.89.40.0/24)",
-          sub="ReadOnly=true · DropCapability=ALL · NoNewPrivileges=true · tmpfs /tmp & /app/.next/cache · Podman Secrets injected at runtime",
+          sub="ReadOnly=true · DropCapability=ALL · NoNewPrivileges=true · tmpfs /tmp · Podman Secrets injected at runtime",
           fill="#FFFFFF", stroke=BRAND, title_color=BRAND_DEEP)
-    b.card("rhel_app", 352, 340, 434, 102, "app", "DingoDocs App + Go Job Dispatcher",
+    b.card("rhel_app", 352, 340, 434, 102, "app", "DingoDocs Go Server + Embedded SPA",
            ["dingodocs-app.container (127.0.0.1:3000)",
-            "Next.js 16 RSC + Go internal/jobs (delivery & node)",
+            "Single Go binary (dingodocs serve) + internal/jobs",
             "Health: /api/ready · SSRF-guarded egress"], accent=BRAND, fill=TINT, ico_size=40)
     b.card("rhel_mig", 806, 340, 342, 102, "job", "One-Shot Migration Unit",
            ["dingodocs-migrate.container (Type=oneshot)",
-            "Exec: node dist/migrate.cjs",
+            "Exec: dingodocs migrate",
             "Must succeed before app starts"], accent=OCHRE, ico_size=38)
     b.card("rhel_sec", 352, 458, 434, 72, "secret", "Podman Secrets Store (~/.local/share/containers)",
            ["dingodocs_database_url · dingodocs_better_auth_secret",
@@ -334,7 +334,7 @@ def build_rhel():
             "Pinned digest (CVE-2026-156782 patched)",
             "STORAGE_PROVIDER=minio · S3_FORCE_PATH_STYLE=true"], accent=RHEL_RED, fill="#FFFFFF", ico_size=40)
     b.card("rhel_ca_mnt", 352, 764, 796, 56, "pki", "Host System CA Trust Mount (/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:ro,z)",
-           ["Mounted read-only into app & migrate containers -> NODE_EXTRA_CA_CERTS & SSL_CERT_FILE (Node.js + Go worker)"],
+           ["Mounted read-only into app & migrate containers -> SSL_CERT_FILE (Go server, jobs, and CLI migrations)"],
            accent=OCHRE, fill=PAPER, ico_size=32)
 
     # Lane 3: Operations, Backups & SIEM
@@ -382,7 +382,7 @@ def build_rhel():
         ("2", GREEN, "Reverse proxy forwards to read-only rootless dingodocs-app (:3000) with 110 MiB upload cap and 180s PDF timeout."),
         ("3", TANZU_BLUE, "Corporate IdP (Keycloak/ADFS/Entra) authenticates users over OIDC/SAML; RHEL CA trust validates private PKI certs."),
         ("4", TANZU_BLUE, "App & Migration Quadlets talk to PostgreSQL 16 over isolated bridge dingodocs-net; tenant work uses dingodocs_tenant RLS."),
-        ("5", RHEL_RED, "Evidence & reports stream to MinIO S3 (pgsty/silo, SELinux :Z volumes) with Podman secret credentials — zero .env secrets."),
+        ("5", RHEL_RED, "Evidence & reports stream to MinIO S3 (pgsty/silo, SELinux :Z volumes) with Podman secret credentials (zero .env secrets)."),
         ("6", BRAND, "systemd journald ships structured JSON logs to SIEM; systemd.timer runs coordinated backup-rhel.sh (PG + MinIO + SHA-256)."),
     ])
     return b
@@ -391,7 +391,7 @@ def build_rhel():
 def build_tanzu():
     b = OnPremBuilder(W, H)
     b.header(
-        "DingoDocs On-Premises Enterprise Architecture — VMware Tanzu (TKG / vSphere with Tanzu)",
+        "DingoDocs On-Premises Enterprise Architecture: VMware Tanzu (TKG / vSphere with Tanzu)",
         "deploy/on-prem/vmware-tanzu/ + charts/dingodocs/values-onprem-tanzu.yaml · Harbor Registry · Contour HTTPProxy · Antrea NetworkPolicy",
         "VMware Tanzu Kubernetes Grid"
     )
@@ -430,8 +430,8 @@ def build_tanzu():
           sub="readOnlyRootFilesystem: true · runAsUser: 1001 · drop ALL · harbor-pull-secret · corp-ca-bundle mounted at /etc/ssl/certs/",
           fill="#FFFFFF", stroke=BRAND, title_color=BRAND_DEEP)
     b.card("tz_pod1", 352, 338, 256, 134, "app", "DingoDocs Pod (Host A)",
-           ["init: node dist/migrate.cjs",
-            "web: Next.js 16 + Go jobs",
+           ["init: dingodocs migrate",
+            "web: dingodocs serve (Go+SPA)",
             "Probes: /api/health & /ready"], accent=BRAND, fill=TINT, ico_size=36)
     b.card("tz_pod2", 622, 338, 256, 134, "app", "DingoDocs Pod (Host B)",
            ["TopologySpread across ESXi",
@@ -442,7 +442,7 @@ def build_tanzu():
             "vSphere GPU / CPU pool",
             "Zero internet egress needed"], accent=MUTED, ico_size=36)
     b.card("tz_cfg", 352, 486, 796, 60, "secret", "ConfigMap (dingodocs-config + corp-ca-bundle) & Secret (dingodocs-runtime-secrets / External Secrets Vault)",
-           ["NODE_EXTRA_CA_CERTS & SSL_CERT_FILE trust internal PKI across Node.js and Go worker; secrets synced from HashiCorp Vault / K8s Secret"],
+           ["SSL_CERT_FILE trusts internal PKI across the Go server and background jobs; secrets synced from HashiCorp Vault / K8s Secret"],
            accent=OCHRE, fill=PAPER, ico_size=34)
 
     # Storage & Data Services (y=592 -> 32px clean gutter)
@@ -503,7 +503,7 @@ def build_tanzu():
         ("1", BRAND, "Staff, /portal clients, and scanners terminate TLS 1.2/1.3 at Project Contour HTTPProxy (cert-manager corporate CA)."),
         ("2", TANZU_BLUE, "Envoy routes to multi-host DingoDocs pods inside a PSS restricted namespace guarded by Antrea NetworkPolicies."),
         ("3", TEAL, "Nodes pull SHA-256 verified, Trivy-scanned images from private VMware Harbor (populated via airgap-bundle.sh)."),
-        ("4", TANZU_BLUE, "initContainer applies Drizzle migrations; web pods query HA Tanzu/external PostgreSQL 16 under dingodocs_tenant RLS."),
+        ("4", TANZU_BLUE, "initContainer runs dingodocs migrate; web pods query HA Tanzu/external PostgreSQL 16 under dingodocs_tenant RLS."),
         ("5", RHEL_RED, "Evidence & reports stream over corporate-CA HTTPS to on-prem S3 (MinIO/Ceph) or optional vSphere File Service RWX PVC."),
         ("6", GREEN, "Velero + pgBackRest coordinate cluster, DB, and object backups to an off-site vault; Fluent Bit forwards logs to SIEM."),
     ])
@@ -521,8 +521,8 @@ def build_security():
     # 4 vertical trust zones
     zones = [
         (28, 350, "ZONE 1: UNTRUSTED & IDENTITY EDGE", "Staff, Client Portal & Automated Scanners", MIST, RULE, INK),
-        (414, 360, "ZONE 2: AUTH & ROUTE BOUNDARY", "WAF, Better Auth 1.7 & Portal Isolation", PAPER, BRAND, BRAND_DEEP),
-        (810, 368, "ZONE 3: APPLICATION & GO WORKER", "Next.js 16 RSC + Go Dispatcher (SSRF Guard)", TINT, BRAND, BRAND_DEEP),
+        (414, 360, "ZONE 2: AUTH & ROUTE BOUNDARY", "WAF, Session Auth & Portal Isolation", PAPER, BRAND, BRAND_DEEP),
+        (810, 368, "ZONE 3: GO SERVER & JOBS", "Single Go Binary + Embedded SPA (SSRF Guard)", TINT, BRAND, BRAND_DEEP),
         (1214, 358, "ZONE 4: PERSISTENCE & AUDIT", "PostgreSQL RLS + Encrypted Storage + SIEM", TEAL_TINT, TEAL_BORDER, TEAL),
     ]
     for x, w, title, sub, fill, stroke, tc in zones:
@@ -534,12 +534,12 @@ def build_security():
             "Approves findings & publishes reports",
             "MFA / TOTP + Entra / OIDC / SAML"], accent=BRAND, fill="#FFFFFF")
     b.card("sec_client", 46, 286, 314, 108, "users", "Client Portal Contacts (/portal)",
-           ["Strict role boundary — never loads internal UI",
+           ["Strict role boundary: never loads internal UI",
             "Sees published + client-visible records only",
             "Rejected at org-wide /api/v1 endpoints"], accent=OCHRE, fill="#FFFFFF")
     b.card("sec_mcp", 46, 420, 314, 118, "job", "CI Scanners & MCP Agents",
            ["Bearer dd_pat_ / dd_svc_ API keys",
-            "29 MCP tools (/api/mcp & stdio)",
+            "30 MCP tools (/api/mcp & stdio)",
             "Hard guardrail: DRAFT findings only",
             "(Refuses approval/publish transitions)"], accent=TANZU_BLUE, fill="#FFFFFF")
     b.card("sec_idp", 46, 564, 314, 146, "idp", "Identity Providers",
@@ -553,15 +553,15 @@ def build_security():
            ["Azure App Gateway WAF / Contour / Caddy",
             "110 MiB body cap · HSTS · X-Request-Id",
             "Strips spoofing headers · HTTPS-only cookies"], accent=GREEN, fill="#FFFFFF")
-    b.card("sec_auth", 432, 292, 324, 128, "secret", "Better Auth 1.7 Session Layer",
+    b.card("sec_auth", 432, 292, 324, 128, "secret", "Better Auth-Compatible Session Layer",
            ["HTTP-only Secure cookies (BETTER_AUTH_SECRET)",
             "Server-side session check on every action",
             "Revoked-session & 2FA lockout guards",
             "SIGN_UP_MODE: invite or closed in prod"], accent=BRAND, fill="#FFFFFF")
     b.card("sec_rbac", 432, 446, 324, 128, "shield", "Authoritative Tenant & RBAC",
-           ["resolveActiveOrganisation() checks membership",
+           ["InternalContext() checks active org membership",
             "Active-org cookie is hint only, never authority",
-            "requirePermission() on every service call",
+            "RequirePermission() enforced on every handler",
             "Portal join: user + contact + grant check"], accent=BRAND_DEEP, fill="#FFFFFF")
     b.card("sec_pdf", 432, 600, 324, 110, "pki", "Report & Upload Sanitisers",
            ["White-label logos: data:image/png|jpeg only",
@@ -569,15 +569,15 @@ def build_security():
             "Optional ClamAV scan on evidence upload"], accent=OCHRE, fill="#FFFFFF")
 
     # Zone 3
-    b.card("sec_rsc", 828, 152, 332, 128, "app", "Next.js 16 Monolith (Read-Only FS)",
+    b.card("sec_rsc", 828, 152, 332, 128, "app", "Go Server + Embedded SPA (Read-Only FS)",
            ["Non-root UID 1001 · drop ALL capabilities",
-            "React Server Components + Server Actions",
+            "chi JSON API + React 19 SPA (go:embed)",
             "AES-256-GCM integration secrets encryption",
-            "Per-request tenant scope via AsyncLocalStorage"], accent=BRAND, fill="#FFFFFF")
-    b.card("sec_go", 828, 306, 332, 134, "job", "Go Background Dispatcher (internal/jobs)",
+            "Per-request tenant scope via pgx transactions"], accent=BRAND, fill="#FFFFFF")
+    b.card("sec_go", 828, 306, 332, 134, "job", "In-Process Job Dispatcher (internal/jobs)",
            ["delivery lane (16 goroutines): webhooks/SMTP",
-            "node lane (2 goroutines): PDF/retention/scans",
-            "Loopback callback HMAC-authenticated",
+            "work lane (2 goroutines): PDF/DOCX/retention",
+            "Runs in-process on shared pgx pool",
             "PostgreSQL FOR UPDATE SKIP LOCKED leases"], accent=OCHRE, fill="#FFFFFF")
     b.card("sec_ssrf", 828, 466, 332, 124, "netpol", "SSRF Connect-Time Egress Guard",
            ["Re-checks resolved IP at TCP connect time",
@@ -591,9 +591,9 @@ def build_security():
     # Zone 4
     b.card("sec_rls", 1232, 152, 322, 150, "postgres", "PostgreSQL 16 + Tenant RLS",
            ["Every org table carries organisation_id",
-            "withTenant() opens tx + SET LOCAL ROLE",
+            "WithTenant() opens tx + SET LOCAL ROLE",
             "dingodocs_tenant (NOLOGIN NOBYPASSRLS)",
-            "TenantScopeEndedError blocks leaked async tx"], accent=TANZU_BLUE, fill="#FFFFFF")
+            "Transaction-scoped RLS resets on return"], accent=TANZU_BLUE, fill="#FFFFFF")
     b.card("sec_obj", 1232, 326, 322, 146, "minio", "Encrypted Object Storage (Blob / S3)",
            ["Azure Blob (User Delegation SAS) or S3/MinIO",
             "Presigned URLs clamped 30–900s, attachment",
@@ -622,7 +622,7 @@ def build_security():
     b.arrow([(1160, 528), (1196, 528), (1196, 552), (1232, 552)], colour=BRAND, marker="arrowBrand", dashed=True)
 
     b.legend(756, 144, "Core Security Invariants Verified Across Every Deployment Target", [
-        ("1", BRAND, "Defense-in-Depth Multi-Tenancy: application predicates + PostgreSQL RLS (SET LOCAL ROLE dingodocs_tenant) on every tenant query."),
+        ("1", BRAND, "Defence-in-Depth Multi-Tenancy: application predicates + PostgreSQL RLS (SET LOCAL ROLE dingodocs_tenant) on every tenant query."),
         ("2", OCHRE, "Human-in-the-Loop AI & Scanner Guardrail: MCP and scanner imports author draft findings only; approval/publish is blocked for API keys."),
         ("3", RHEL_RED, "Zero Bucket XSS: presigned Azure SAS / S3 URLs force attachment disposition and application/octet-stream for active types (PDF/HTML/SVG)."),
         ("4", TEAL, "Zero Static Cloud Keys: Azure ACA and AKS use Managed Identity / Workload Identity; RHEL uses Podman Secrets; Tanzu uses K8s/Vault Secrets."),

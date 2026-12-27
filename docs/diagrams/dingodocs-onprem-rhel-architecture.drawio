@@ -22,7 +22,7 @@ STARTTLS 587 or internal 25" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#
         <mxCell id="rhel_pki" value="Corporate PKI / CA Trust
 /etc/pki/ca-trust anchors
 update-ca-trust -&gt; container
-NODE_EXTRA_CA_CERTS &amp; Go" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="588" width="218" height="92" as="geometry"/></mxCell>
+SSL_CERT_FILE (Go TLS trust)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="44" y="588" width="218" height="92" as="geometry"/></mxCell>
         <mxCell id="rhel_airgap" value="Air-Gap OCI Transfer
 skopeo copy -&gt; oci-archive
 SHA-256 verified transfer
@@ -31,13 +31,13 @@ podman load / internal Quay" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#
 Binds :8443 (rootless) or :443 via ip_unprivileged_port_start" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F2;strokeColor=#007444;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="196" width="420" height="48" as="geometry"/></mxCell>
         <mxCell id="rhel_fw" value="firewalld + SELinux MCS Isolation
 Only 443/8443 open · DB/MinIO never published" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#B51E23;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="794" y="196" width="354" height="48" as="geometry"/></mxCell>
-        <mxCell id="rhel_app" value="DingoDocs App + Go Job Dispatcher
+        <mxCell id="rhel_app" value="DingoDocs Go Server + Embedded SPA
 dingodocs-app.container (127.0.0.1:3000)
-Next.js 16 RSC + Go internal/jobs (delivery &amp; node)
+Single Go binary (dingodocs serve) + internal/jobs
 Health: /api/ready · SSRF-guarded egress" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF1E9;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="340" width="434" height="102" as="geometry"/></mxCell>
         <mxCell id="rhel_mig" value="One-Shot Migration Unit
 dingodocs-migrate.container (Type=oneshot)
-Exec: node dist/migrate.cjs
+Exec: dingodocs migrate
 Must succeed before app starts" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="806" y="340" width="342" height="102" as="geometry"/></mxCell>
         <mxCell id="rhel_sec" value="Podman Secrets Store (~/.local/share/containers)
 dingodocs_database_url · dingodocs_better_auth_secret
@@ -54,7 +54,7 @@ Volume: ~/dingodocs/data/minio:Z
 Pinned digest (CVE-2026-156782 patched)
 STORAGE_PROVIDER=minio · S3_FORCE_PATH_STYLE=true" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#B51E23;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="760" y="634" width="388" height="114" as="geometry"/></mxCell>
         <mxCell id="rhel_ca_mnt" value="Host System CA Trust Mount (/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:ro,z)
-Mounted read-only into app &amp; migrate containers -&gt; NODE_EXTRA_CA_CERTS &amp; SSL_CERT_FILE (Node.js + Go worker)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF9F3;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="764" width="796" height="56" as="geometry"/></mxCell>
+Mounted read-only into app &amp; migrate containers -&gt; SSL_CERT_FILE (Go server, jobs, and CLI migrations)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF9F3;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="352" y="764" width="796" height="56" as="geometry"/></mxCell>
         <mxCell id="rhel_journal" value="systemd journald &amp; SIEM Forwarder
 Structured JSON stdout/stderr
 rsyslog / Fluent Bit / Vector -&gt; Splunk / QRadar
