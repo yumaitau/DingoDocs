@@ -5,6 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Loading } from "@/components/ui/loading";
@@ -322,9 +323,29 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                 <option value="read_only">Read only</option>
               </select>
             </Field>
-            <Button type="submit" disabled={grant.pending}>
+            <Button
+              type="submit"
+              disabled={grant.pending || !portal.contacts.length}
+            >
               Grant access
             </Button>
+            {portal.clientId ? (
+              <div className="flex items-center sm:justify-end">
+                <Link
+                  to={`/clients/${encodeURIComponent(portal.clientId)}`}
+                  className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
+                >
+                  Manage client contacts
+                </Link>
+              </div>
+            ) : null}
+            {!portal.contacts.length ? (
+              <p className="text-xs text-slate-600 sm:col-span-2">
+                No linked portal contacts for this client yet. Add a contact on
+                the client record and link an active client portal account
+                before granting access.
+              </p>
+            ) : null}
             <ActionError error={grant.error} />
           </form>
         </ActionDetails>
@@ -379,48 +400,61 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
               Draft and unpublished findings cannot be shared.
             </p>
           </div>
-          <ul className="divide-y">
-            {portal.findings.map((finding) => (
-              <li
-                key={finding.id}
-                className="flex items-center justify-between gap-3 p-4"
-              >
-                <div>
-                  <p className="text-sm font-medium">
-                    {finding.identifier} · {finding.title}
-                  </p>
-                  <p className="text-xs capitalize text-slate-500">
-                    {humanise(finding.status)}
-                  </p>
-                </div>
-                <form
-                  onSubmit={shareFinding.submit(
-                    `${base}/set-finding-visibility`,
-                    {
-                      findingId: finding.id,
-                    },
-                  )}
-                >
-                  <input
-                    type="hidden"
-                    name="visible"
-                    value={finding.clientVisible ? "false" : "true"}
-                  />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    variant={finding.clientVisible ? "secondary" : "primary"}
-                    disabled={
-                      shareFinding.pending ||
-                      (!finding.publishedAt && !finding.clientVisible)
-                    }
+          {portal.findings.length ? (
+            <ul className="divide-y">
+              {portal.findings.map((finding) => {
+                const blocked = !finding.publishedAt && !finding.clientVisible;
+                return (
+                  <li
+                    key={finding.id}
+                    className="flex items-center justify-between gap-3 p-4"
                   >
-                    {finding.clientVisible ? "Hide" : "Share"}
-                  </Button>
-                </form>
-              </li>
-            ))}
-          </ul>
+                    <div>
+                      <p className="text-sm font-medium">
+                        {finding.identifier} · {finding.title}
+                      </p>
+                      <p className="text-xs capitalize text-slate-500">
+                        {humanise(finding.status)}
+                      </p>
+                    </div>
+                    <form
+                      onSubmit={shareFinding.submit(
+                        `${base}/set-finding-visibility`,
+                        {
+                          findingId: finding.id,
+                        },
+                      )}
+                    >
+                      <input
+                        type="hidden"
+                        name="visible"
+                        value={finding.clientVisible ? "false" : "true"}
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant={
+                          finding.clientVisible ? "secondary" : "primary"
+                        }
+                        disabled={shareFinding.pending || blocked}
+                        title={
+                          blocked
+                            ? "Publish this finding before sharing it with the client"
+                            : undefined
+                        }
+                      >
+                        {finding.clientVisible ? "Hide" : "Share"}
+                      </Button>
+                    </form>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="p-4 text-sm text-slate-500">
+              No findings on this engagement yet.
+            </p>
+          )}
         </div>
         <div className="rounded-xl border bg-paper">
           <div className="border-b p-4">
@@ -429,60 +463,71 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
               Only client review, approved, or published versions can be shared.
             </p>
           </div>
-          <ul className="divide-y">
-            {portal.reports.map((report) => {
-              const archived = report.reportStatus === "archived";
-              const shareable =
-                !archived &&
-                [
-                  "client_review",
-                  "approved",
-                  "published",
-                  "superseded",
-                ].includes(report.versionStatus);
-              return (
-                <li
-                  key={report.versionId}
-                  className="flex items-center justify-between gap-3 p-4"
-                >
-                  <div>
-                    <p className="text-sm font-medium">
-                      {report.title} · v{report.version}
-                    </p>
-                    <p className="text-xs capitalize text-slate-500">
-                      {humanise(report.versionStatus)}
-                      {archived ? " · report archived" : ""}
-                    </p>
-                  </div>
-                  <form
-                    onSubmit={shareReport.submit(
-                      `${base}/set-report-visibility`,
-                      {
-                        reportVersionId: report.versionId,
-                      },
-                    )}
+          {portal.reports.length ? (
+            <ul className="divide-y">
+              {portal.reports.map((report) => {
+                const archived = report.reportStatus === "archived";
+                const shareable =
+                  !archived &&
+                  [
+                    "client_review",
+                    "approved",
+                    "published",
+                    "superseded",
+                  ].includes(report.versionStatus);
+                const blocked = !shareable && !report.clientVisible;
+                return (
+                  <li
+                    key={report.versionId}
+                    className="flex items-center justify-between gap-3 p-4"
                   >
-                    <input
-                      type="hidden"
-                      name="visible"
-                      value={report.clientVisible ? "false" : "true"}
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      variant={report.clientVisible ? "secondary" : "primary"}
-                      disabled={
-                        shareReport.pending ||
-                        (!shareable && !report.clientVisible)
-                      }
+                    <div>
+                      <p className="text-sm font-medium">
+                        {report.title} · v{report.version}
+                      </p>
+                      <p className="text-xs capitalize text-slate-500">
+                        {humanise(report.versionStatus)}
+                        {archived ? " · report archived" : ""}
+                      </p>
+                    </div>
+                    <form
+                      onSubmit={shareReport.submit(
+                        `${base}/set-report-visibility`,
+                        {
+                          reportVersionId: report.versionId,
+                        },
+                      )}
                     >
-                      {report.clientVisible ? "Hide" : "Share"}
-                    </Button>
-                  </form>
-                </li>
-              );
-            })}
-          </ul>
+                      <input
+                        type="hidden"
+                        name="visible"
+                        value={report.clientVisible ? "false" : "true"}
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant={report.clientVisible ? "secondary" : "primary"}
+                        disabled={shareReport.pending || blocked}
+                        title={
+                          blocked
+                            ? archived
+                              ? "Archived reports cannot be shared"
+                              : "Move this report to client review, approved, or published before sharing"
+                            : undefined
+                        }
+                      >
+                        {report.clientVisible ? "Hide" : "Share"}
+                      </Button>
+                    </form>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="p-4 text-sm text-slate-500">
+              No reports on this engagement yet.
+            </p>
+          )}
         </div>
       </div>
       {!portal.availableMemberCount ? (

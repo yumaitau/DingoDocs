@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngagementRetests, PortalAdministration } from "./types";
 import { ClientPortalSection, RetestingSection } from "./workspace";
@@ -150,7 +151,9 @@ function renderSection(node: React.ReactNode) {
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={client}>{node}</QueryClientProvider>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{node}</MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -497,5 +500,32 @@ describe("ClientPortalSection", () => {
     expect(
       within(supersededShared).getByRole("button", { name: "Hide" }),
     ).toBeEnabled();
+  });
+
+  it("disables Grant access, links to client contacts, and shows empty states when contacts, findings, or reports are absent", async () => {
+    mockFetch({
+      ...administration,
+      clientId: "client-42",
+      contacts: [],
+      grants: [],
+      findings: [],
+      reports: [],
+    });
+    renderSection(<ClientPortalSection {...props} />);
+    expect(
+      await screen.findByRole("button", { name: "Grant access" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("link", { name: "Manage client contacts" }),
+    ).toHaveAttribute("href", "/clients/client-42");
+    expect(
+      screen.getByText(/No linked portal contacts for this client yet/i),
+    ).toBeVisible();
+    expect(
+      screen.getByText("No findings on this engagement yet."),
+    ).toBeVisible();
+    expect(
+      screen.getByText("No reports on this engagement yet."),
+    ).toBeVisible();
   });
 });
