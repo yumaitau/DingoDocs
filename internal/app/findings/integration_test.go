@@ -230,7 +230,7 @@ func TestFindingLibraryAndWorkflow(t *testing.T) {
 	evidence := f.id()
 	f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status)
 values ($1,$2,$3,$4,'finding-proof.png','local',$5,'image/png',68,$6,$7,'internal','clean')`, evidence, orgA, client, engagement, orgA+"/"+engagement+"/proof.png", strings.Repeat("a", 64), authorID)
-	author, reviewer, qa := Actor{orgA, authorID}, Actor{orgA, reviewerID}, Actor{orgA, qaID}
+	author, reviewer, qa := Actor{OrganisationID: orgA, UserID: authorID}, Actor{OrganisationID: orgA, UserID: reviewerID}, Actor{OrganisationID: orgA, UserID: qaID}
 
 	var templateID, findingID string
 	t.Run("authors, maps, reviews, versions, and searches templates", func(t *testing.T) {
@@ -273,6 +273,63 @@ values ($1,$2,$3,$4,'finding-proof.png','local',$5,'image/png',68,$6,$7,'interna
 			return f.svc.TransitionTemplateReview(ctx, reviewer, templateID, "in_review", nil)
 		})
 		wantErr(t, err, "cannot transition from approved to in_review")
+
+		// Service-account API keys cannot link restricted or owner-named evidence, nor probe owner-named duplicates.
+		evClient := f.client(orgA)
+		evEng := f.engagement(orgA, evClient)
+		evFinding := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.CreateDraft(ctx, author, DraftInput{
+				EngagementID: evEng, Identifier: "SVC-EV-1",
+				NarrativeInput: NarrativeInput{Title: "Service account evidence isolation", Severity: "medium"},
+			})
+		}))
+		ownerAdmin := f.user("Service Key Owner")
+		f.member(orgA, ownerAdmin, "organisation_owner")
+		ownerEvActor := EvidenceActor{OrganisationID: orgA, UserID: ownerAdmin, CanViewRestricted: true}
+		restrictedEv := must(f.ev.UploadBytes(context.Background(), ownerEvActor, UploadInput{
+			EngagementID: evEng, Filename: "secret.txt", MediaType: "text/plain",
+			Bytes: []byte("restricted-payload-" + f.id()), Classification: "restricted",
+		}, nil))
+		namedPayload := []byte("named-owner-payload-" + f.id())
+		namedEv := must(f.ev.UploadBytes(context.Background(), ownerEvActor, UploadInput{
+			EngagementID: evEng, Filename: "named.txt", MediaType: "text/plain",
+			Bytes: namedPayload, Classification: "internal", RestrictedUserIDs: []string{ownerAdmin},
+		}, nil))
+		internalEv := must(f.ev.UploadBytes(context.Background(), ownerEvActor, UploadInput{
+			EngagementID: evEng, Filename: "open.txt", MediaType: "text/plain",
+			Bytes: []byte("internal-payload-" + f.id()), Classification: "internal",
+		}, nil))
+		svcToken := "dd_svc_" + session.GenerateID(43)
+		saID := f.id()
+		f.exec(`insert into service_accounts (id, organisation_id, name, created_by) values ($1,$2,'Scanner',$3)`, saID, orgA, ownerAdmin)
+		f.exec(`insert into api_keys (organisation_id, name, key_prefix, key_hash, scopes, created_by, kind, service_account_id)
+values ($1,'scanner','dd_svc_',$2,$3,$4,'service',$5)`, orgA, authz.TokenHash(svcToken), []string{"findings:write", "evidence:write"}, ownerAdmin, saID)
+		svcHeaders := map[string]string{"Authorization": "Bearer " + svcToken}
+		for _, blockedID := range []string{restrictedEv.ID, namedEv.ID} {
+			if rec := f.do("POST", "/api/v1/findings/"+evFinding.ID+"/evidence", "", map[string]any{"evidenceIds": []string{blockedID}}, svcHeaders); rec.Code == 200 {
+				t.Fatalf("service account linked protected evidence %s: %d %s", blockedID, rec.Code, rec.Body.String())
+			}
+		}
+		if rec := f.do("POST", "/api/v1/findings/"+evFinding.ID+"/evidence", "", map[string]any{"evidenceIds": []string{internalEv.ID}}, svcHeaders); rec.Code != 200 {
+			t.Fatalf("service account linking internal evidence => %d %s, want 200", rec.Code, rec.Body.String())
+		}
+		svcEvActor := EvidenceActor{OrganisationID: orgA, UserID: ownerAdmin, ServiceAccountID: saID}
+		if err := f.deps.DB.WithTenant(context.Background(), orgA, func(ctx context.Context) error {
+			_, err := f.ev.GetForAccess(ctx, svcEvActor, namedEv.ID)
+			return err
+		}); !IsEvidenceScopeError(err) {
+			t.Fatalf("service account GetForAccess on owner-named evidence = %v, want EvidenceScopeError", err)
+		}
+		if _, err := f.ev.UploadBytes(context.Background(), svcEvActor, UploadInput{
+			EngagementID: evEng, Filename: "probe.txt", MediaType: "text/plain",
+			Bytes: namedPayload, Classification: "internal",
+		}, nil); err != nil {
+			var dup *DuplicateError
+			if errors.As(err, &dup) {
+				t.Fatalf("service account upload probed owner-named duplicate: %v", err)
+			}
+			t.Fatalf("service account upload with same bytes as owner-named evidence failed: %v", err)
+		}
 	})
 
 	t.Run("snapshots templates, compares explicit revisions, and versions authoring", func(t *testing.T) {
@@ -493,7 +550,7 @@ values ($1,$2,$3,$4,'finding-proof.png','local',$5,'image/png',68,$6,$7,'interna
 		})
 		wantErr(t, err, "accessible text labels")
 		_, err = tenant(f, orgB, func(ctx context.Context) (Finding, error) {
-			return f.svc.CreateFromTemplate(ctx, Actor{orgB, outsiderID}, engagement, templateID, "FORBIDDEN", nil)
+			return f.svc.CreateFromTemplate(ctx, Actor{OrganisationID: orgB, UserID: outsiderID}, engagement, templateID, "FORBIDDEN", nil)
 		})
 		if !IsScopeError(err) {
 			t.Fatal(err)
@@ -571,7 +628,7 @@ values ($1,$2,$3,$4,$5,'high',$6::finding_status,$7,1,1)`, id, org, engagement, 
 	qaReady := insertFinding("RG-4", "peer_reviewed", authorID)
 	bulkDraft := insertFinding("RG-5", "draft", authorID)
 	bulkPublished := insertFinding("RG-6", "published", authorID)
-	owner, author, qa := Actor{org, ownerID}, Actor{org, authorID}, Actor{org, qaID}
+	owner, author, qa := Actor{OrganisationID: org, UserID: ownerID}, Actor{OrganisationID: org, UserID: authorID}, Actor{OrganisationID: org, UserID: qaID}
 
 	t.Run("denies service-account keys approval and publication", func(t *testing.T) {
 		token := "dd_svc_" + session.GenerateID(43)

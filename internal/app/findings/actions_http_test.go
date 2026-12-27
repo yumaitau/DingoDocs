@@ -977,4 +977,51 @@ func TestFindingsAndEvidenceEnforceActiveClient(t *testing.T) {
 	if _, err := assist.RequestFindingAssist(ctx, authz.Actor{OrganisationID: org, UserID: ownerID}, redFinding.ID, "remediation", "", AIConfirmation); err == nil || !strings.Contains(err.Error(), "read-only") {
 		t.Fatalf("RequestFindingAssist on archived engagement = %v, want read-only error", err)
 	}
+
+	// Findings workspace hides restricted/named-user linked evidence IDs from consultants without EvidenceViewRestricted.
+	visClient := f.client(org)
+	visEng := f.engagement(org, visClient)
+	visConsultantID := f.user("Visible Consultant")
+	unassignedID := f.user("Unassigned Consultant")
+	f.member(org, visConsultantID, "consultant")
+	f.member(org, unassignedID, "consultant")
+	f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1,$2,$3,'consultant')`, org, visEng, visConsultantID)
+	visConsultant, unassigned := f.session(visConsultantID), f.session(unassignedID)
+	visFinding := must(tenant(f, org, func(ctx context.Context) (Finding, error) {
+		return f.svc.CreateDraft(ctx, actor, DraftInput{
+			EngagementID: visEng, Identifier: "VIS-1",
+			NarrativeInput: NarrativeInput{Title: "Evidence visibility check", Severity: "medium"},
+		})
+	}))
+	restrictedEv := must(f.ev.UploadBytes(ctx, evActor, UploadInput{
+		EngagementID: visEng, Filename: "restricted.txt", MediaType: "text/plain",
+		Bytes: []byte("restricted-" + f.id()), Classification: "restricted",
+	}, nil))
+	openEv := must(f.ev.UploadBytes(ctx, evActor, UploadInput{
+		EngagementID: visEng, Filename: "open.txt", MediaType: "text/plain",
+		Bytes: []byte("open-" + f.id()), Classification: "internal",
+	}, nil))
+	must(tenant(f, org, func(ctx context.Context) ([]IDRow, error) {
+		return f.svc.LinkEvidence(ctx, actor, visFinding.ID, []string{restrictedEv.ID, openEv.ID})
+	}))
+	if rec := f.get("/api/app/findings/engagements/"+visEng+"/findings", visConsultant); rec.Code != 200 {
+		t.Fatalf("consultant findings section => %d %s", rec.Code, rec.Body.String())
+	} else if strings.Contains(rec.Body.String(), restrictedEv.ID) || !strings.Contains(rec.Body.String(), openEv.ID) {
+		t.Fatalf("consultant findings section leaked restricted evidence or missed open evidence: %s", rec.Body.String())
+	}
+	if rec := f.get("/api/app/findings/engagements/"+visEng+"/findings", owner); rec.Code != 200 || !strings.Contains(rec.Body.String(), restrictedEv.ID) {
+		t.Fatalf("owner findings section => %d %s, want restricted evidence visible", rec.Code, rec.Body.String())
+	}
+
+	// Unassigned consultant receives 404 before body validation on bulk-update.
+	if rec := f.act("/api/app/findings/engagements/"+visEng+"/bulk-update", unassigned, map[string]any{"status": "bogus"}); rec.Code != 404 {
+		t.Fatalf("unassigned bulk-update => %d %s, want 404 before validation", rec.Code, rec.Body.String())
+	}
+
+	// requestAssist returns HTTP 403 mfa_required (not 200 action state) when org requires MFA.
+	f.exec(`update organisations set security_policy = '{"mfaMode":"all_users_required","mfaGracePeriodDays":0}'::jsonb where id = $1`, org)
+	defer f.exec(`update organisations set security_policy = '{}'::jsonb where id = $1`, org)
+	if rec := f.act("/api/app/findings/findings/"+visFinding.ID+"/assist", visConsultant, map[string]any{"engagementId": visEng, "action": "remediation", "confirmation": AIConfirmation}); rec.Code != 403 || !strings.Contains(rec.Body.String(), `"mfa_required"`) {
+		t.Fatalf("requestAssist without MFA => %d %s, want 403 mfa_required", rec.Code, rec.Body.String())
+	}
 }

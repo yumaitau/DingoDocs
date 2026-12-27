@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
@@ -481,7 +482,10 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		rows, err := x.svc.EngagementFindings(ctx, a.OrganisationID, engagementID, a.UserID)
+		rows, err := x.svc.EngagementFindingsForActor(ctx, a.OrganisationID, engagementID, app.EvidenceViewer{
+			UserID:            a.UserID,
+			CanViewRestricted: actor.CanViewRestricted,
+		})
 		if err != nil {
 			return err
 		}
@@ -654,13 +658,20 @@ func (x *actions) createEngagementFinding(w http.ResponseWriter, r *http.Request
 
 // POST /api/app/findings/engagements/{id}/bulk-update
 func (x *actions) bulkUpdate(w http.ResponseWriter, r *http.Request) {
-	if _, err := x.auth.InternalContext(w, r); err != nil {
+	a, err := x.auth.InternalContext(w, r)
+	if err != nil {
 		x.writeErr(w, r, err)
 		return
 	}
 	engagementID := chi.URLParam(r, "id")
 	if !db.IsUUID(engagementID) {
 		x.writeErr(w, r, idValidation("engagementId"))
+		return
+	}
+	if err := x.run(r, a, func(ctx context.Context) error {
+		return x.checker.AssertActorEngagementAccess(ctx, a, engagementID)
+	}); err != nil {
+		x.writeErr(w, r, err)
 		return
 	}
 	f, err := readForm(r)
@@ -681,7 +692,7 @@ func (x *actions) bulkUpdate(w http.ResponseWriter, r *http.Request) {
 	if visible != "" {
 		clientVisible = ptr(visible == "true")
 	}
-	a, _, err := x.auth.RequirePermission(w, r, authz.Permission(BulkUpdatePermission(status, clientVisible)), engagementID)
+	a, _, err = x.auth.RequirePermission(w, r, authz.Permission(BulkUpdatePermission(status, clientVisible)), engagementID)
 	if err != nil {
 		x.writeErr(w, r, err)
 		return
@@ -725,8 +736,18 @@ func (x *actions) qaLint(w http.ResponseWriter, r *http.Request) {
 	}
 	var rows []EngagementFinding
 	err = x.run(r, a, func(ctx context.Context) error {
-		var err error
-		rows, err = x.svc.EngagementFindings(ctx, a.OrganisationID, engagementID, a.UserID)
+		roles, err := x.checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
+		if err != nil {
+			return err
+		}
+		actor, err := x.evidence.ScopedActor(ctx, a.OrganisationID, a.UserID, roles)
+		if err != nil {
+			return err
+		}
+		rows, err = x.svc.EngagementFindingsForActor(ctx, a.OrganisationID, engagementID, app.EvidenceViewer{
+			UserID:            a.UserID,
+			CanViewRestricted: actor.CanViewRestricted,
+		})
 		return err
 	})
 	if err != nil {
@@ -1300,7 +1321,7 @@ type findingAssistError struct {
 // Always 200 with the state object for authenticated callers, like useActionState.
 func (x *actions) requestAssist(w http.ResponseWriter, r *http.Request) {
 	if _, err := x.auth.InternalContext(w, r); err != nil {
-		if e, okE := apperr.As(err); okE && e.Status == http.StatusUnauthorized {
+		if e, okE := apperr.As(err); okE && (e.Status == http.StatusUnauthorized || e.Code == "mfa_required") {
 			x.writeErr(w, r, err)
 			return
 		}

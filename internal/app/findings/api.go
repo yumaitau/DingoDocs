@@ -74,7 +74,9 @@ func requireOwner(a authz.Actor) error {
 	return nil
 }
 
-func actorOf(a authz.Actor) Actor { return Actor{OrganisationID: a.OrganisationID, UserID: a.UserID} }
+func actorOf(a authz.Actor) Actor {
+	return Actor{OrganisationID: a.OrganisationID, UserID: a.UserID, ServiceAccountID: a.ServiceAccountID}
+}
 
 var findingSorts = map[string]string{"createdAt": "created_at", "severity": "severity", "title": "title"}
 

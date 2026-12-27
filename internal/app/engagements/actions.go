@@ -223,38 +223,40 @@ func (h *handlers) saveClientDefaults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = h.tenant(r, actor, func(ctx context.Context) error {
-		q := h.d.DB.Q(ctx)
-		var prefsRaw, retentionRaw *string
-		err := q.QueryRow(ctx, `select report_preferences::text, retention_policy::text from clients
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var prefsRaw, retentionRaw *string
+			err := q.QueryRow(ctx, `select report_preferences::text, retention_policy::text from clients
 where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, *clientID, actor.OrganisationID).Scan(&prefsRaw, &retentionRaw)
-		if db.IsNoRows(err) {
-			return errPlain("Client not found")
-		}
-		if err != nil {
-			return err
-		}
-		prefs := orderedObject(prefsRaw)
-		if *pageSize != "" {
-			prefs.set("pageSize", *pageSize)
-		} else {
-			prefs.del("pageSize")
-		}
-		if *redaction != "" {
-			prefs.set("redactionTerms", *redaction)
-		} else {
-			prefs.del("redactionTerms")
-		}
-		retention := orderedObject(retentionRaw)
-		for _, k := range []string{"evidenceDays", "findingDays", "reportDays", "engagementDays"} {
-			if days[k] == nil {
-				retention.del(k)
-			} else {
-				retention.set(k, *days[k])
+			if db.IsNoRows(err) {
+				return errPlain("Client not found")
 			}
-		}
-		_, err = q.Exec(ctx, `update clients set report_preferences = $1, retention_policy = $2, updated_at = $3 where id = $4 and organisation_id = $5 and deleted_at is null`,
-			prefs.json(), retention.json(), time.Now(), *clientID, actor.OrganisationID)
-		return err
+			if err != nil {
+				return err
+			}
+			prefs := orderedObject(prefsRaw)
+			if *pageSize != "" {
+				prefs.set("pageSize", *pageSize)
+			} else {
+				prefs.del("pageSize")
+			}
+			if *redaction != "" {
+				prefs.set("redactionTerms", *redaction)
+			} else {
+				prefs.del("redactionTerms")
+			}
+			retention := orderedObject(retentionRaw)
+			for _, k := range []string{"evidenceDays", "findingDays", "reportDays", "engagementDays"} {
+				if days[k] == nil {
+					retention.del(k)
+				} else {
+					retention.set(k, *days[k])
+				}
+			}
+			_, err = q.Exec(ctx, `update clients set report_preferences = $1, retention_policy = $2, updated_at = $3 where id = $4 and organisation_id = $5 and deleted_at is null`,
+				prefs.json(), retention.json(), time.Now(), *clientID, actor.OrganisationID)
+			return err
+		})
 	})
 	if err != nil {
 		h.fail(w, r, err)
@@ -292,36 +294,35 @@ func (h *handlers) createEngagement(w http.ResponseWriter, r *http.Request) {
 	id := uuidV7()
 	reference := "ENG-" + strconv.Itoa(time.Now().Year()) + "-" + strings.ToUpper(id)
 	err = h.tenant(r, actor, func(ctx context.Context) error {
-		q := h.d.DB.Q(ctx)
-		var found string
-		err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 limit 1`, *clientID, actor.OrganisationID).Scan(&found)
-		if db.IsNoRows(err) {
-			return errPlain("Client is not available in the active organisation")
-		}
-		if err != nil {
-			return err
-		}
-		// readClientReportDefaults: throws "Client was not found" when deleted.
-		var retentionRaw *string
-		err = q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, *clientID, actor.OrganisationID).Scan(&retentionRaw)
-		if db.IsNoRows(err) {
-			return errPlain("Client was not found")
-		}
-		if err != nil {
-			return err
-		}
-		retention := map[string]any{}
-		if retentionRaw != nil {
-			_ = json.Unmarshal([]byte(*retentionRaw), &retention)
-		}
-		var days int
-		var hasDays bool
-		if raw, present := retention["engagementDays"]; present {
-			days, hasDays = PositiveDays(raw)
-		}
-		retainUntil := RetainUntilFromDays(days, hasDays, time.Now())
 		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
+			var found string
+			err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 limit 1`, *clientID, actor.OrganisationID).Scan(&found)
+			if db.IsNoRows(err) {
+				return errPlain("Client is not available in the active organisation")
+			}
+			if err != nil {
+				return err
+			}
+			// readClientReportDefaults: throws "Client was not found" when deleted.
+			var retentionRaw *string
+			err = q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, *clientID, actor.OrganisationID).Scan(&retentionRaw)
+			if db.IsNoRows(err) {
+				return errPlain("Client was not found")
+			}
+			if err != nil {
+				return err
+			}
+			retention := map[string]any{}
+			if retentionRaw != nil {
+				_ = json.Unmarshal([]byte(*retentionRaw), &retention)
+			}
+			var days int
+			var hasDays bool
+			if raw, present := retention["engagementDays"]; present {
+				days, hasDays = PositiveDays(raw)
+			}
+			retainUntil := RetainUntilFromDays(days, hasDays, time.Now())
 			if _, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status,
 start_date, end_date, retain_until) values ($1, $2, $3, $4, $5, $6, 'scoping', $7, $8, $9)`,
 				id, actor.OrganisationID, *clientID, *name, reference, *typ, *start, *end, retainUntil); err != nil {
@@ -710,12 +711,19 @@ func (h *handlers) logWorkspaceTime(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) transitionEngagement(w http.ResponseWriter, r *http.Request) {
-	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
+	actor, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	id, err := boundEngagement(r)
 	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if err := h.tenant(r, actor, func(ctx context.Context) error {
+		return h.d.Checker.AssertActorEngagementAccess(ctx, actor, id)
+	}); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -735,7 +743,7 @@ func (h *handlers) transitionEngagement(w http.ResponseWriter, r *http.Request) 
 	if *to == "archived" || *to == "cancelled" {
 		p = authz.EngagementArchive
 	}
-	actor, _, err := h.d.Auth.RequirePermission(w, r, p, id)
+	actor, _, err = h.d.Auth.RequirePermission(w, r, p, id)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -957,43 +965,47 @@ func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = h.tenant(r, actor, func(ctx context.Context) error {
-		q := h.d.DB.Q(ctx)
-		var engagementID, assigneeID *string
-		err := q.QueryRow(ctx, `select engagement_id, assignee_id from tasks where id = $1 and organisation_id = $2 limit 1`,
-			*taskID, actor.OrganisationID).Scan(&engagementID, &assigneeID)
-		if db.IsNoRows(err) {
-			return errPlain("Task not found")
-		}
-		if err != nil {
-			return err
-		}
-		if engagementID != nil && *engagementID != "" {
-			var engStatus string
-			var archivedAt *time.Time
-			err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
-join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
+		var engagementID *string
+		if err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var assigneeID *string
+			err := q.QueryRow(ctx, `select engagement_id, assignee_id from tasks where id = $1 and organisation_id = $2 limit 1 for update`,
+				*taskID, actor.OrganisationID).Scan(&engagementID, &assigneeID)
 			if db.IsNoRows(err) {
 				return errPlain("Task not found")
 			}
 			if err != nil {
 				return err
 			}
-			if assigneeID == nil || *assigneeID != actor.UserID {
-				if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, *engagementID); err != nil {
+			if engagementID != nil && *engagementID != "" {
+				var engStatus string
+				var archivedAt *time.Time
+				err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
+				if db.IsNoRows(err) {
+					return errPlain("Task not found")
+				}
+				if err != nil {
+					return err
+				}
+				if assigneeID == nil || *assigneeID != actor.UserID {
+					if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, *engagementID); err != nil {
+						return err
+					}
+				}
+				if !IsEngagementWritable(engStatus, archivedAt) {
+					return apperr.EngagementReadOnly()
+				}
+			} else if assigneeID == nil || *assigneeID != actor.UserID {
+				if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, ""); err != nil {
 					return err
 				}
 			}
-			if !IsEngagementWritable(engStatus, archivedAt) {
-				return apperr.EngagementReadOnly()
-			}
-		} else if assigneeID == nil || *assigneeID != actor.UserID {
-			if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, ""); err != nil {
-				return err
-			}
-		}
-		if _, err := q.Exec(ctx, `update tasks set status = $1, updated_at = $2 where id = $3 and organisation_id = $4`,
-			*status, time.Now(), *taskID, actor.OrganisationID); err != nil {
+			_, err = q.Exec(ctx, `update tasks set status = $1, updated_at = $2 where id = $3 and organisation_id = $4`,
+				*status, time.Now(), *taskID, actor.OrganisationID)
+			return err
+		}); err != nil {
 			return err
 		}
 		if engagementID != nil && *engagementID != "" {

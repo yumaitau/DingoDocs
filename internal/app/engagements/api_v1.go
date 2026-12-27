@@ -262,30 +262,32 @@ func (h *handlers) createEngagementV1(w http.ResponseWriter, r *http.Request) {
 	var created *Engagement
 	clientMissing := false
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		q := h.d.DB.Q(ctx)
-		var found string
-		err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
-			*clientID, actor.OrganisationID).Scan(&found)
-		if db.IsNoRows(err) {
-			clientMissing = true
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		e, err := scanEngagement(q.QueryRow(ctx, `insert into engagements as e
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var found string
+			err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+				*clientID, actor.OrganisationID).Scan(&found)
+			if db.IsNoRows(err) {
+				clientMissing = true
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			e, err := scanEngagement(q.QueryRow(ctx, `insert into engagements as e
 (organisation_id, client_id, name, reference, type, start_date, end_date, objectives)
 values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+engagementColumns,
-			actor.OrganisationID, *clientID, *name, *reference, *typ, start, end, objectives))
-		if err != nil {
-			return err
-		}
-		created = &e
-		if actor.UserID != "" && actor.ServiceAccountID == "" {
-			_, err = q.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
+				actor.OrganisationID, *clientID, *name, *reference, *typ, start, end, objectives))
+			if err != nil {
+				return err
+			}
+			created = &e
+			if actor.UserID != "" && actor.ServiceAccountID == "" {
+				_, err = q.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
 values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, e.ID, actor.UserID)
-		}
-		return err
+			}
+			return err
+		})
 	})
 	if err != nil {
 		h.v1Error(w, r, err)
@@ -560,7 +562,7 @@ func (h *handlers) updateRunbookStepV1(w http.ResponseWriter, r *http.Request) {
 		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
 			return err
 		}
-		step, err = h.s.UpdateEngagementRunbookStep(ctx, Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID}, StepUpdate{
+		step, err = h.s.UpdateEngagementRunbookStep(ctx, Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID, ServiceAccountID: actor.ServiceAccountID}, StepUpdate{
 			EngagementID: id, StepID: stepID, Status: status, Notes: notes, FindingID: findingID, EvidenceID: evidenceID, TaskID: taskID,
 		})
 		return err

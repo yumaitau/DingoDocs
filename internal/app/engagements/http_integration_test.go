@@ -656,6 +656,66 @@ func TestEngagementsAndAuthzEnforceActiveClient(t *testing.T) {
 	if r := e.do("GET", "/api/v1/clients?q=%25", nil, ownerCookies, ""); r.Status != 200 || len(r.Body["data"].([]any)) != 1 {
 		t.Fatalf("literal %% query matched non-%% clients => %d %s, want 1 match", r.Status, string(r.Raw))
 	}
+
+	// Unassigned consultant receives 404 before body validation on transition-engagement.
+	if r := e.do("POST", "/api/app/engagements/engagements/"+activeEng+"/transition-engagement", map[string]any{"toStatus": "bogus"}, consultantCookies, ""); r.Status != 404 {
+		t.Fatalf("unassigned transition-engagement => %d %s, want 404 before validation", r.Status, string(r.Raw))
+	}
+
+	// Service-account API keys cannot link restricted or owner-named evidence on runbook steps.
+	var stepID string
+	if err := e.db.WithTenant(e.ctx, org, func(ctx context.Context) error {
+		actor := Actor{OrganisationID: org, UserID: owner}
+		tpl, err := e.svc.CreateRunbookTemplate(ctx, actor, TemplateInput{
+			Name:  "Service Evidence Guard " + httpx.NewUUID()[:6],
+			Steps: []TemplateStepInput{{Title: "Verify", Procedure: "Link evidence"}},
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := e.svc.PublishRunbookTemplate(ctx, actor, tpl.ID); err != nil {
+			return err
+		}
+		rb, err := e.svc.ApplyRunbookTemplate(ctx, actor, activeEng, tpl.ID)
+		if err != nil {
+			return err
+		}
+		return e.db.Q(ctx).QueryRow(ctx, `select id::text from engagement_runbook_steps where engagement_runbook_id = $1 limit 1`, rb.ID).Scan(&stepID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restrictedEvID, namedEvID, internalEvID := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+	e.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, restrictions, malware_scan_status)
+values ($1,$2,$3,$4,'restricted.txt','local','k1','text/plain',4,'a1',$5,'restricted','{}'::jsonb,'clean'),
+       ($6,$2,$3,$4,'named.txt','local','k2','text/plain',4,'a2',$5,'internal',jsonb_build_object('userIds', jsonb_build_array($5::text)),'clean'),
+       ($7,$2,$3,$4,'internal.txt','local','k3','text/plain',4,'a3',$5,'internal','{}'::jsonb,'clean')`,
+		restrictedEvID, org, activeClient, activeEng, owner, namedEvID, internalEvID)
+	svcKey := e.apiKey(org, owner, []string{"engagements:write"}, true)
+	if r := e.do("POST", "/api/v1/engagements/"+activeEng+"/runbook-steps/"+stepID, map[string]any{"status": "completed", "evidenceId": restrictedEvID}, nil, svcKey); r.Status != 403 || r.errCode() != "service_account_forbidden" {
+		t.Fatalf("service account on runbook step HTTP => %d %s, want 403 service_account_forbidden", r.Status, string(r.Raw))
+	}
+	svcActor := Actor{OrganisationID: org, UserID: owner, ServiceAccountID: httpx.NewUUID()}
+	for _, blockedID := range []string{restrictedEvID, namedEvID} {
+		err := e.db.WithTenant(e.ctx, org, func(ctx context.Context) error {
+			id := blockedID
+			_, err := e.svc.UpdateEngagementRunbookStep(ctx, svcActor, StepUpdate{
+				EngagementID: activeEng, StepID: stepID, Status: "completed", EvidenceID: &id,
+			})
+			return err
+		})
+		if err == nil || !strings.Contains(err.Error(), "Linked record is unavailable") {
+			t.Fatalf("service actor linked protected evidence %s on runbook step => %v, want Linked record is unavailable", blockedID, err)
+		}
+	}
+	if err := e.db.WithTenant(e.ctx, org, func(ctx context.Context) error {
+		id := internalEvID
+		_, err := e.svc.UpdateEngagementRunbookStep(ctx, svcActor, StepUpdate{
+			EngagementID: activeEng, StepID: stepID, Status: "completed", EvidenceID: &id,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("service actor linking internal evidence on runbook step => %v, want nil", err)
+	}
 }
 
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }

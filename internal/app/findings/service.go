@@ -42,8 +42,8 @@ type Service struct {
 // NewService builds the service.
 func NewService(d *app.Deps) *Service { return &Service{d: d} }
 
-// Actor mirrors FindingActor.
-type Actor struct{ OrganisationID, UserID string }
+// Actor mirrors FindingActor (+ optional ServiceAccountID for API keys).
+type Actor struct{ OrganisationID, UserID, ServiceAccountID string }
 
 // ScopeError mirrors FindingScopeError. It is not mapped by apiError, so
 // /api/v1 returns 500 for it exactly like TS; actions show its message.
@@ -1394,8 +1394,12 @@ func (s *Service) LinkEvidence(ctx context.Context, a Actor, findingID string, e
 		}
 		if len(ids) > 0 {
 			canViewRestricted := false
-			if a.UserID != "" {
-				roles, err := s.d.Checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, f.EngagementID)
+			viewerUserID := a.UserID
+			if a.ServiceAccountID != "" {
+				viewerUserID = ""
+			}
+			if viewerUserID != "" {
+				roles, err := s.d.Checker.RolesForOperation(ctx, viewerUserID, a.OrganisationID, f.EngagementID)
 				if err != nil {
 					return err
 				}
@@ -1411,7 +1415,7 @@ func (s *Service) LinkEvidence(ctx context.Context, a Actor, findingID string, e
 				"ev.organisation_id = "+args.Add(a.OrganisationID),
 				"ev.engagement_id = "+args.Add(f.EngagementID),
 				"ev.id = any("+args.Add(ids)+"::uuid[])",
-				AccessConditionSQL(app.EvidenceViewer{UserID: a.UserID, CanViewRestricted: canViewRestricted}, "ev", &args),
+				AccessConditionSQL(app.EvidenceViewer{UserID: viewerUserID, CanViewRestricted: canViewRestricted}, "ev", &args),
 			)
 			rows, err := s.d.DB.Q(ctx).Query(ctx, `select ev.id from evidence ev where `+where+` order by ev.id asc for share`, args.Values()...)
 			if err != nil {
@@ -1575,6 +1579,16 @@ type EngagementFinding struct {
 
 // EngagementFindings mirrors getEngagementFindings. userID "" = no viewer.
 func (s *Service) EngagementFindings(ctx context.Context, org, engagementID, userID string) ([]EngagementFinding, error) {
+	return s.engagementFindings(ctx, org, engagementID, userID, nil)
+}
+
+// EngagementFindingsForActor returns engagement findings with linked evidence
+// IDs filtered to evidence the actor can access.
+func (s *Service) EngagementFindingsForActor(ctx context.Context, org, engagementID string, viewer app.EvidenceViewer) ([]EngagementFinding, error) {
+	return s.engagementFindings(ctx, org, engagementID, viewer.UserID, &viewer)
+}
+
+func (s *Service) engagementFindings(ctx context.Context, org, engagementID, userID string, viewer *app.EvidenceViewer) ([]EngagementFinding, error) {
 	q := s.d.DB.Q(ctx)
 	rows, err := q.Query(ctx, `select `+findingColumns("f")+` from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
@@ -1600,8 +1614,8 @@ where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null a
 	if err := rows.Err(); err != nil || len(ids) == 0 {
 		return out, err
 	}
-	pairs := func(sql string, assign func(i int, v string)) error {
-		r, err := q.Query(ctx, sql, ids, org)
+	pairs := func(sql string, queryArgs []any, assign func(i int, v string)) error {
+		r, err := q.Query(ctx, sql, queryArgs...)
 		if err != nil {
 			return err
 		}
@@ -1617,17 +1631,33 @@ where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null a
 	}
 	if err := pairs(`select fa.finding_id, fa.asset_id from finding_assets fa
 join assets a on a.id = fa.asset_id and a.organisation_id = fa.organisation_id
-where fa.finding_id = any($1::uuid[]) and fa.organisation_id = $2 and a.deleted_at is null order by a.name asc, fa.asset_id asc`, func(i int, v string) {
+where fa.finding_id = any($1::uuid[]) and fa.organisation_id = $2 and a.deleted_at is null order by a.name asc, fa.asset_id asc`, []any{ids, org}, func(i int, v string) {
 		out[i].AssetIDs = append(out[i].AssetIDs, v)
 	}); err != nil {
 		return nil, err
 	}
-	if err := pairs(`select ef.finding_id, ef.evidence_id from evidence_findings ef
+	if viewer != nil {
+		var evArgs db.Args
+		evWhere := db.And(
+			"ef.finding_id = any("+evArgs.Add(ids)+"::uuid[])",
+			"ef.organisation_id = "+evArgs.Add(org),
+			AccessConditionSQL(*viewer, "ev", &evArgs),
+		)
+		if err := pairs(`select ef.finding_id, ef.evidence_id from evidence_findings ef
 join evidence ev on ev.id = ef.evidence_id and ev.organisation_id = ef.organisation_id
-where ef.finding_id = any($1::uuid[]) and ef.organisation_id = $2 and ev.deleted_at is null order by ev.created_at asc, ef.evidence_id asc`, func(i int, v string) {
-		out[i].EvidenceIDs = append(out[i].EvidenceIDs, v)
-	}); err != nil {
-		return nil, err
+where `+evWhere+` order by ev.created_at asc, ef.evidence_id asc`, evArgs.Values(), func(i int, v string) {
+			out[i].EvidenceIDs = append(out[i].EvidenceIDs, v)
+		}); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := pairs(`select ef.finding_id, ef.evidence_id from evidence_findings ef
+join evidence ev on ev.id = ef.evidence_id and ev.organisation_id = ef.organisation_id
+where ef.finding_id = any($1::uuid[]) and ef.organisation_id = $2 and ev.deleted_at is null order by ev.created_at asc, ef.evidence_id asc`, []any{ids, org}, func(i int, v string) {
+			out[i].EvidenceIDs = append(out[i].EvidenceIDs, v)
+		}); err != nil {
+			return nil, err
+		}
 	}
 	var args db.Args
 	org1, ids2 := args.Add(org), args.Add(ids)

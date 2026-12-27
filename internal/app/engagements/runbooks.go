@@ -404,7 +404,7 @@ func joinComma(parts []string) string {
 }
 
 func (s *Service) actorCanViewRestricted(ctx context.Context, a Actor, engagementID string) (bool, error) {
-	if a.UserID == "" {
+	if a.UserID == "" || a.ServiceAccountID != "" {
 		return false, nil
 	}
 	roles, err := s.d.Checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
@@ -451,12 +451,16 @@ func (s *Service) validateLink(ctx context.Context, q db.Querier, table string, 
 		panic("validateLink: unexpected table " + table)
 	}
 	if table == "evidence" {
+		viewerUserID := a.UserID
+		if a.ServiceAccountID != "" {
+			viewerUserID = ""
+		}
 		var args db.Args
 		where := db.And(
 			"ev.id = "+args.Add(*id),
 			"ev.organisation_id = "+args.Add(a.OrganisationID),
 			"ev.engagement_id = "+args.Add(engagementID),
-			s.evidenceAccessSQL(a.UserID, canViewRestricted, "ev", &args),
+			s.evidenceAccessSQL(viewerUserID, canViewRestricted, "ev", &args),
 		)
 		var found string
 		err := q.QueryRow(ctx, `select ev.id from evidence ev where `+where+` limit 1`, args.Values()...).Scan(&found)
@@ -536,7 +540,11 @@ func (s *Service) GetRunbookLinkOptionsForActor(ctx context.Context, a Actor, en
 	if err != nil {
 		return LinkOptions{}, err
 	}
-	return s.getRunbookLinkOptions(ctx, a.OrganisationID, engagementID, a.UserID, canViewRestricted, true)
+	viewerUserID := a.UserID
+	if a.ServiceAccountID != "" {
+		viewerUserID = ""
+	}
+	return s.getRunbookLinkOptions(ctx, a.OrganisationID, engagementID, viewerUserID, canViewRestricted, true)
 }
 
 func (s *Service) getRunbookLinkOptions(ctx context.Context, organisationID, engagementID, userID string, canViewRestricted, enforceAccess bool) (LinkOptions, error) {

@@ -392,7 +392,7 @@ where ev.id = $1 and ev.organisation_id = $2 and ev.deleted_at is null and e.del
 		return row, EvidenceScopeError("Restricted evidence permission is required")
 	}
 	named := row.restrictionSet().UserIDs
-	if len(named) > 0 && !slices.Contains(named, a.UserID) && (row.UploadedBy == nil || *row.UploadedBy != a.UserID) {
+	if len(named) > 0 && (a.ServiceAccountID != "" || (!slices.Contains(named, a.UserID) && (row.UploadedBy == nil || *row.UploadedBy != a.UserID))) {
 		return row, EvidenceScopeError("Evidence is restricted to named users")
 	}
 	if row.QuarantinedAt != nil || row.MalwareScanStatus == "infected" {
@@ -534,8 +534,12 @@ func evidenceVisibilitySQL(a EvidenceActor, alias string, args *db.Args) []strin
 	}
 	named := p + "restrictions->'userIds'"
 	count := "(case when jsonb_typeof(" + named + ") = 'array' then jsonb_array_length(" + named + ") else 0 end)"
-	if a.UserID != "" {
-		u := args.Add(a.UserID)
+	viewerID := a.UserID
+	if a.ServiceAccountID != "" {
+		viewerID = ""
+	}
+	if viewerID != "" {
+		u := args.Add(viewerID)
 		where = append(where, "("+count+" = 0 or "+named+" ? "+u+"::text or "+p+"uploaded_by::text = "+u+"::text)")
 	} else {
 		where = append(where, count+" = 0")
