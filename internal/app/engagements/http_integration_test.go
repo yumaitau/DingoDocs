@@ -3,6 +3,7 @@ package engagements
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -761,6 +762,146 @@ values ($1,$2,$3,$4,'restricted.txt','local','k1','text/plain',4,'a1',$5,'restri
 		return err
 	}); err != nil {
 		t.Fatalf("service actor linking internal evidence on runbook step => %v, want nil", err)
+	}
+}
+
+func TestEngagementsAndTasksAtScale(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner := e.user("Scale Owner")
+	e.member(org, owner, "organisation_owner")
+	ownerCookies := e.sessionCookie(owner, org)
+	clientA := e.client(org, "Harbour Scale Corp")
+	clientB := e.client(org, "LiteralClient_100% Ltd")
+
+	// Seed 35 engagements across two clients (30 active testing + 5 complete).
+	var firstEng string
+	for i := 1; i <= 35; i++ {
+		engID := httpx.NewUUID()
+		if firstEng == "" {
+			firstEng = engID
+		}
+		clientID := clientA
+		if i == 35 {
+			clientID = clientB
+		}
+		status := "testing"
+		if i > 30 {
+			status = "complete"
+		}
+		startDate := fmt.Sprintf("2026-%02d-%02d", 1+(i-1)/28, 1+(i-1)%28)
+		e.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status, start_date, end_date)
+values ($1, $2, $3, $4, $5, 'Web Application Assessment', $6::engagement_status, $7::date, ($7::date + interval '7 days')::date)`,
+			engID, org, clientID, fmt.Sprintf("Scale Engagement %02d", i), fmt.Sprintf("ENG-SCALE-%03d", i), status, startDate)
+	}
+
+	// Page 1 returns 25 engagements with total=35 and clientName populated.
+	p1 := e.do("GET", "/api/app/engagements/engagements", nil, ownerCookies, "")
+	if p1.Status != 200 {
+		t.Fatalf("engagements page 1 => %d %s", p1.Status, string(p1.Raw))
+	}
+	p1Rows := p1.Body["rows"].([]any)
+	p1Meta := p1.Body["pagination"].(map[string]any)
+	if len(p1Rows) != 25 || int(p1Meta["total"].(float64)) != 35 || int(p1Meta["page"].(float64)) != 1 {
+		t.Fatalf("engagements page 1 rows=%d meta=%v", len(p1Rows), p1Meta)
+	}
+	if p1Rows[0].(map[string]any)["clientName"] != "Harbour Scale Corp" {
+		t.Fatalf("expected clientName on engagement row, got %v", p1Rows[0])
+	}
+
+	// Page 99 clamps to page 2 (10 rows).
+	pClamp := e.do("GET", "/api/app/engagements/engagements?page=99", nil, ownerCookies, "")
+	if pClamp.Status != 200 {
+		t.Fatalf("engagements clamped page => %d %s", pClamp.Status, string(pClamp.Raw))
+	}
+	pClampRows := pClamp.Body["rows"].([]any)
+	pClampMeta := pClamp.Body["pagination"].(map[string]any)
+	if len(pClampRows) != 10 || int(pClampMeta["page"].(float64)) != 2 {
+		t.Fatalf("engagements clamped page rows=%d meta=%v", len(pClampRows), pClampMeta)
+	}
+
+	// Search matches client name with escaped LIKE characters.
+	pSearch := e.do("GET", "/api/app/engagements/engagements?q=LiteralClient_100%25", nil, ownerCookies, "")
+	if pSearch.Status != 200 || len(pSearch.Body["rows"].([]any)) != 1 {
+		t.Fatalf("engagements client name search => %d %s", pSearch.Status, string(pSearch.Raw))
+	}
+
+	// Active filter returns 30 total across 2 pages.
+	pActive := e.do("GET", "/api/app/engagements/engagements?filter=active&page=2", nil, ownerCookies, "")
+	if pActive.Status != 200 || len(pActive.Body["rows"].([]any)) != 5 || int(pActive.Body["pagination"].(map[string]any)["total"].(float64)) != 30 {
+		t.Fatalf("engagements active page 2 => %d %s", pActive.Status, string(pActive.Raw))
+	}
+
+	// Seed 110 old done tasks + 30 open tasks (including an undated urgent blocked task).
+	var latestDoneID string
+	for i := 1; i <= 110; i++ {
+		id := httpx.NewUUID()
+		if i == 110 {
+			latestDoneID = id
+		}
+		e.exec(`insert into tasks (id, organisation_id, engagement_id, title, status, priority, due_at, updated_at)
+values ($1, $2, $3, $4, 'done', 'normal', '2025-01-01T00:00:00Z'::timestamptz + ($5 * interval '1 hour'), '2026-01-01T00:00:00Z'::timestamptz + ($5 * interval '1 minute'))`,
+			id, org, firstEng, fmt.Sprintf("Old done task %03d", i), i)
+	}
+	for i := 1; i <= 29; i++ {
+		e.exec(`insert into tasks (id, organisation_id, engagement_id, title, status, priority, due_at)
+values ($1, $2, $3, $4, 'todo', 'high', '2026-09-01T00:00:00Z'::timestamptz + ($5 * interval '1 hour'))`,
+			httpx.NewUUID(), org, firstEng, fmt.Sprintf("Open todo task %02d", i), i)
+	}
+	undatedBlockedID := httpx.NewUUID()
+	e.exec(`insert into tasks (id, organisation_id, engagement_id, title, description, status, priority, due_at)
+values ($1, $2, $3, 'Undated urgent blocker', 'Awaiting VPN firewall rule', 'blocked', 'urgent', null)`,
+		undatedBlockedID, org, firstEng)
+
+	// Board view must not let 110 done tasks starve open columns, caps each column at 25,
+	// reports full columnCounts, and includes the newest done task + undated blocked task.
+	boardResp := e.do("GET", "/api/app/engagements/tasks?view=board", nil, ownerCookies, "")
+	if boardResp.Status != 200 {
+		t.Fatalf("tasks board => %d %s", boardResp.Status, string(boardResp.Raw))
+	}
+	colCounts := boardResp.Body["columnCounts"].(map[string]any)
+	if int(colCounts["done"].(float64)) != 110 || int(colCounts["todo"].(float64)) != 29 || int(colCounts["blocked"].(float64)) != 1 {
+		t.Fatalf("board columnCounts = %v", colCounts)
+	}
+	boardRows := boardResp.Body["rows"].([]any)
+	byStatus := map[string]int{}
+	var sawLatestDone, sawUndatedBlocked bool
+	for _, raw := range boardRows {
+		row := raw.(map[string]any)
+		byStatus[row["status"].(string)]++
+		if row["id"] == latestDoneID {
+			sawLatestDone = true
+		}
+		if row["id"] == undatedBlockedID {
+			sawUndatedBlocked = true
+			if row["engagementName"] != "Scale Engagement 01" {
+				t.Fatalf("expected engagementName on task row, got %v", row)
+			}
+		}
+	}
+	if byStatus["done"] != 25 || byStatus["todo"] != 25 || byStatus["blocked"] != 1 {
+		t.Fatalf("board rows per status = %v, want done=25 todo=25 blocked=1", byStatus)
+	}
+	if !sawLatestDone {
+		t.Fatal("most recently updated done task missing from capped Done column")
+	}
+	if !sawUndatedBlocked {
+		t.Fatal("undated blocked task starved out of board view")
+	}
+
+	// List view paginates all 30 open tasks across 2 pages and supports status/priority/q filters.
+	tList1 := e.do("GET", "/api/app/engagements/tasks", nil, ownerCookies, "")
+	tList1Meta := tList1.Body["pagination"].(map[string]any)
+	if tList1.Status != 200 || len(tList1.Body["rows"].([]any)) != 25 || int(tList1Meta["total"].(float64)) != 30 {
+		t.Fatalf("tasks list page 1 => %d rows=%d meta=%v", tList1.Status, len(tList1.Body["rows"].([]any)), tList1Meta)
+	}
+	tList2 := e.do("GET", "/api/app/engagements/tasks?page=2", nil, ownerCookies, "")
+	if tList2.Status != 200 || len(tList2.Body["rows"].([]any)) != 5 {
+		t.Fatalf("tasks list page 2 => %d rows=%d", tList2.Status, len(tList2.Body["rows"].([]any)))
+	}
+	tFiltered := e.do("GET", "/api/app/engagements/tasks?status=blocked&priority=urgent&q=VPN", nil, ownerCookies, "")
+	if tFiltered.Status != 200 || len(tFiltered.Body["rows"].([]any)) != 1 || tFiltered.Body["rows"].([]any)[0].(map[string]any)["id"] != undatedBlockedID {
+		t.Fatalf("tasks list filtered => %d %s", tFiltered.Status, string(tFiltered.Raw))
 	}
 }
 

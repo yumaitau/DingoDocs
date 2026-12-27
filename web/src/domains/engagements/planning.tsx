@@ -8,22 +8,25 @@ import {
   LayoutGrid,
   List,
   Plus,
+  Search,
 } from "lucide-react";
-import type { ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useEffect, useRef, type FormEvent, type ReactNode } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { TaskBoard, TaskStatusSelect } from "./task-board";
-import type { RunbookTemplate, Task } from "./types";
+import type { Pagination, RunbookTemplate, Task } from "./types";
 import {
   ActionForm,
   formatDateTime,
+  ListPagination,
   Loading,
   LoadError,
   PageHeader,
+  pageRange,
   usePageData,
 } from "./ui";
 import {
@@ -46,30 +49,122 @@ const P = "/api/app/engagements";
 
 // ---- Tasks ---------------------------------------------------------------
 
+const OPEN_TASK_STATUSES = [
+  "backlog",
+  "todo",
+  "in_progress",
+  "blocked",
+] as const;
+
+const DEFAULT_TASK_PRIORITIES = ["low", "normal", "high", "urgent"] as const;
+
 type TasksData = {
   board: boolean;
   rows: Task[];
   views: Array<{ id: string; name: string; filters: Record<string, unknown> }>;
   newTaskHref: string;
   statuses: string[];
+  priorities?: string[];
+  pagination?: Pagination;
+  columnCounts?: Record<string, number>;
   timeZone: string;
 };
 
 const taskField =
   "h-9 rounded-md border bg-paper px-2.5 text-sm outline-none focus:border-[var(--harbour-500)]";
 
+function tasksHref({
+  board,
+  q,
+  priority,
+  status,
+  page,
+}: {
+  board: boolean;
+  q: string;
+  priority: string;
+  status: string;
+  page?: number;
+}) {
+  const params = new URLSearchParams();
+  if (board) params.set("view", "board");
+  if (q) params.set("q", q);
+  if (priority) params.set("priority", priority);
+  if (!board && status) params.set("status", status);
+  if (!board && page && page > 1) params.set("page", String(page));
+  const suffix = params.toString();
+  return suffix ? `/tasks?${suffix}` : "/tasks";
+}
+
 export function TasksPage() {
   usePageTitle(null);
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const board = params.get("view") === "board";
-  const data = usePageData<TasksData>(
-    `${P}/tasks`,
-    board ? { view: "board" } : {},
-  );
+  const q = (params.get("q") ?? "").trim();
+  const rawPriority = (params.get("priority") ?? "").trim();
+  const priority = (DEFAULT_TASK_PRIORITIES as readonly string[]).includes(
+    rawPriority,
+  )
+    ? rawPriority
+    : "";
+  const rawStatus = (params.get("status") ?? "").trim();
+  const status =
+    !board && (OPEN_TASK_STATUSES as readonly string[]).includes(rawStatus)
+      ? rawStatus
+      : "";
+  const page = !board ? (params.get("page") ?? "").trim() : "";
+
+  const requestQuery: Record<string, string> = {};
+  if (board) requestQuery.view = "board";
+  if (q) requestQuery.q = q;
+  if (priority) requestQuery.priority = priority;
+  if (status) requestQuery.status = status;
+  if (page) requestQuery.page = page;
+
+  const data = usePageData<TasksData>(`${P}/tasks`, requestQuery, {
+    keepPreviousData: true,
+  });
+  const listRef = useRef<HTMLDivElement>(null);
+  const shownPage = useRef(page);
+  useEffect(() => {
+    if (shownPage.current === page) return;
+    shownPage.current = page;
+    listRef.current?.scrollIntoView?.({ block: "start" });
+  }, [page]);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
-  const { rows, views, newTaskHref, statuses, timeZone } = data.data;
-  const filterSnapshot = board ? { view: "board" } : {};
+  const { rows, views, newTaskHref, statuses, timeZone, columnCounts } =
+    data.data;
+  const priorities = data.data.priorities ?? [...DEFAULT_TASK_PRIORITIES];
+  const pagination = data.data.pagination ?? {
+    page: 1,
+    pageSize: Math.max(rows.length, 25),
+    total: rows.length,
+  };
+  const hasFilters = Boolean(q || priority || status);
+  const filterSnapshot: Record<string, string> = {};
+  if (board) filterSnapshot.view = "board";
+  if (q) filterSnapshot.q = q;
+  if (priority) filterSnapshot.priority = priority;
+  if (status) filterSnapshot.status = status;
+
+  function onFilterSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const nextQ = String(formData.get("q") ?? "").trim();
+    const nextPriority = String(formData.get("priority") ?? "").trim();
+    const nextStatus = board ? "" : String(formData.get("status") ?? "").trim();
+    navigate(
+      tasksHref({
+        board,
+        q: nextQ,
+        priority: nextPriority,
+        status: nextStatus,
+      }),
+    );
+  }
+
   return (
     <>
       <PageHeader
@@ -78,13 +173,13 @@ export function TasksPage() {
         actions={
           <div className="flex flex-wrap gap-2">
             <Button asChild variant={board ? "secondary" : "primary"}>
-              <Link to="/tasks">
+              <Link to={tasksHref({ board: false, q, priority, status: "" })}>
                 <List className="size-4" />
                 List
               </Link>
             </Button>
             <Button asChild variant={board ? "primary" : "secondary"}>
-              <Link to="/tasks?view=board">
+              <Link to={tasksHref({ board: true, q, priority, status: "" })}>
                 <LayoutGrid className="size-4" />
                 Board
               </Link>
@@ -154,66 +249,164 @@ export function TasksPage() {
           )}
         </section>
 
-        {board ? (
-          <TaskBoard
-            tasks={rows.map((task) => ({
-              id: task.id,
-              title: task.title,
-              description: task.description,
-              status: task.status,
-              priority: task.priority,
-              dueLabel: task.dueAt
-                ? formatDateTime(task.dueAt, timeZone)
-                : "No due date",
-            }))}
-          />
-        ) : (
-          <div className="overflow-hidden rounded-xl border bg-paper">
-            {rows.length ? (
-              <ul className="divide-y">
-                {rows.map((task) => (
-                  <li
-                    key={task.id}
-                    className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_130px_160px_150px] sm:items-center"
-                  >
-                    <div className="flex gap-3">
-                      <CheckSquare className="mt-0.5 size-4 text-slate-400" />
-                      <div>
-                        <p className="text-sm font-medium">{task.title}</p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          {task.description ?? "No description"}
-                        </p>
-                      </div>
-                    </div>
-                    <StatusPill
-                      tone={
-                        task.priority === "urgent"
-                          ? "danger"
-                          : task.priority === "high"
-                            ? "warning"
-                            : "neutral"
-                      }
-                    >
-                      {task.priority}
-                    </StatusPill>
-                    <TaskStatusSelect
-                      taskId={task.id}
-                      status={task.status}
-                      statuses={statuses}
-                    />
-                    <span className="text-xs text-slate-500">
-                      {task.dueAt
-                        ? formatDateTime(task.dueAt, timeZone)
-                        : "No due date"}
-                    </span>
-                  </li>
+        <form
+          action="/tasks"
+          method="get"
+          onSubmit={onFilterSubmit}
+          key={`${board ? "board" : "list"}:${q}:${priority}:${status}`}
+          className="flex flex-wrap items-center gap-2"
+        >
+          {board ? <input type="hidden" name="view" value="board" /> : null}
+          <label className="relative block w-full max-w-sm flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+            <span className="sr-only">Search tasks</span>
+            <input
+              name="q"
+              type="search"
+              maxLength={200}
+              defaultValue={q}
+              placeholder="Search tasks"
+              className="h-9 w-full rounded-md border bg-paper pl-9 pr-3 text-sm"
+            />
+          </label>
+          <label className="block">
+            <span className="sr-only">Priority</span>
+            <select
+              name="priority"
+              defaultValue={priority}
+              className={taskField}
+            >
+              <option value="">All priorities</option>
+              {priorities.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!board ? (
+            <label className="block">
+              <span className="sr-only">Task status</span>
+              <select name="status" defaultValue={status} className={taskField}>
+                <option value="">All open statuses</option>
+                {OPEN_TASK_STATUSES.map((option) => (
+                  <option key={option} value={option}>
+                    {option.replaceAll("_", " ")}
+                  </option>
                 ))}
-              </ul>
-            ) : (
-              <div className="p-14 text-center text-sm text-slate-500">
-                No open tasks.
-              </div>
-            )}
+              </select>
+            </label>
+          ) : null}
+          <Button type="submit" size="sm" variant="secondary">
+            Filter
+          </Button>
+          {hasFilters ? (
+            <Link
+              to={board ? "/tasks?view=board" : "/tasks"}
+              className="px-2 text-xs font-medium text-[var(--harbour-700)] hover:underline"
+            >
+              Reset
+            </Link>
+          ) : null}
+        </form>
+
+        {board ? (
+          <div
+            aria-busy={data.isPlaceholderData}
+            className={cn(data.isPlaceholderData && "opacity-60")}
+          >
+            <TaskBoard
+              columnCounts={columnCounts}
+              tasks={rows.map((task) => ({
+                id: task.id,
+                title: task.title,
+                description: task.description,
+                status: task.status,
+                priority: task.priority,
+                engagementName: task.engagementName,
+                dueLabel: task.dueAt
+                  ? formatDateTime(task.dueAt, timeZone)
+                  : "No due date",
+              }))}
+            />
+          </div>
+        ) : (
+          <div ref={listRef}>
+            {rows.length ? (
+              <p className="mb-3 text-sm text-slate-600" role="status">
+                {pageRange(pagination, "task")}
+              </p>
+            ) : null}
+            <div
+              aria-busy={data.isPlaceholderData}
+              className={cn(
+                "overflow-hidden rounded-xl border bg-paper",
+                data.isPlaceholderData && "opacity-60",
+              )}
+            >
+              {rows.length ? (
+                <ul className="divide-y">
+                  {rows.map((task) => (
+                    <li
+                      key={task.id}
+                      className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_130px_160px_150px] sm:items-center"
+                    >
+                      <div className="flex gap-3">
+                        <CheckSquare className="mt-0.5 size-4 shrink-0 text-slate-400" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium">{task.title}</p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {task.description ?? "No description"}
+                          </p>
+                          {task.engagementId && task.engagementName ? (
+                            <Link
+                              to={`/engagements/${encodeURIComponent(task.engagementId)}?view=tasks`}
+                              className="mt-1 inline-block text-xs font-medium text-[var(--harbour-700)] hover:underline"
+                            >
+                              {task.engagementName}
+                            </Link>
+                          ) : null}
+                        </div>
+                      </div>
+                      <StatusPill
+                        tone={
+                          task.priority === "urgent"
+                            ? "danger"
+                            : task.priority === "high"
+                              ? "warning"
+                              : "neutral"
+                        }
+                      >
+                        {task.priority}
+                      </StatusPill>
+                      <TaskStatusSelect
+                        taskId={task.id}
+                        status={task.status}
+                        statuses={statuses}
+                      />
+                      <span className="text-xs text-slate-500">
+                        {task.dueAt
+                          ? formatDateTime(task.dueAt, timeZone)
+                          : "No due date"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="p-14 text-center text-sm text-slate-500">
+                  {hasFilters
+                    ? "No tasks match the active filter."
+                    : "No open tasks."}
+                </div>
+              )}
+            </div>
+            <ListPagination
+              pagination={pagination}
+              label="Task pages"
+              pageHref={(target) =>
+                tasksHref({ board: false, q, priority, status, page: target })
+              }
+            />
           </div>
         )}
       </div>

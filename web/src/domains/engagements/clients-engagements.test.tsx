@@ -289,6 +289,64 @@ describe("EngagementsPage and NewEngagementPage", () => {
     );
   });
 
+  it("renders pagination controls, range status, and client names across pages", async () => {
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        requested.push(input);
+        const url = new URL(input, "http://localhost");
+        const page = Number(url.searchParams.get("page") || "1");
+        return jsonResponse({
+          rows: [
+            {
+              id: `eng-p${page}`,
+              clientName: "Harbour Bank",
+              name: `Assessment page ${page}`,
+              reference: `ENG-2026-0${page}`,
+              type: "API Assessment",
+              status: "testing",
+              health: "on_track",
+              progress: 50,
+              startDate: "2026-07-01",
+              endDate: "2026-07-15",
+            },
+          ],
+          pagination: { page, pageSize: 25, total: 60 },
+        });
+      }),
+    );
+
+    const router = renderRoutes(
+      [{ path: "/engagements", element: <EngagementsPage /> }],
+      "/engagements?filter=active",
+    );
+
+    expect(
+      await screen.findByRole("link", { name: "Assessment page 1" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Harbour Bank · ENG-2026-01 · API Assessment/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "1 to 25 of 60 engagements",
+    );
+    expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("link", { name: "Next" }));
+    expect(
+      await screen.findByRole("link", { name: "Assessment page 2" }),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname + router.state.location.search).toBe(
+      "/engagements?filter=active&page=2",
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "26 to 50 of 60 engagements",
+    );
+    expect(requested.some((url) => url.includes("page=2"))).toBe(true);
+  });
+
   it("disables Create engagement when no clients exist and enables it when clients are present", async () => {
     let clients: Array<{ id: string; name: string }> = [];
     vi.stubGlobal(

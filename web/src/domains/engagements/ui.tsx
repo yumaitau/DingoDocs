@@ -1,7 +1,12 @@
 // Shared building blocks for the engagements domain pages. PageHeader is a
 // local copy of src/components/page-header.tsx (owned by platform); the
 // integrator may promote it to web/src/components.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { ChevronRight, CircleAlert } from "lucide-react";
 import {
   useEffect,
@@ -20,8 +25,11 @@ import {
   redirectOnAuthError,
 } from "@/lib/api";
 import { isSafeInternalPath } from "@/lib/internal-path";
+import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
 import { StatusPill } from "@/components/ui/status-pill";
+import { countLabel } from "@/lib/utils";
+import type { Pagination } from "./types";
 
 export function PageHeader({
   title,
@@ -319,9 +327,69 @@ export function LoadError({ error }: { error: unknown }) {
 }
 
 /** GET page data from /api/app/engagements/... (server component data). */
-export function usePageData<T>(path: string, query?: Record<string, string>) {
+export function usePageData<T>(
+  path: string,
+  query?: Record<string, string>,
+  options?: { keepPreviousData?: boolean },
+) {
   return useQuery({
     queryKey: ["engagements", path, query ?? {}],
     queryFn: () => api<T>(path, { query }),
+    placeholderData: options?.keepPreviousData ? keepPreviousData : undefined,
   });
+}
+
+export function pageRange(
+  { page, pageSize, total }: Pagination,
+  singular: string,
+  plural = `${singular}s`,
+) {
+  if (total <= pageSize) return countLabel(total, singular, plural);
+  const first = (page - 1) * pageSize + 1;
+  return `${first} to ${Math.min(first + pageSize - 1, total)} of ${total} ${plural}`;
+}
+
+export function ListPagination({
+  pagination: { page, pageSize, total },
+  label,
+  pageHref,
+}: {
+  pagination: Pagination;
+  label: string;
+  pageHref: (target: number) => string;
+}) {
+  const last = Math.ceil(total / pageSize);
+  if (last <= 1) return null;
+  return (
+    <nav
+      aria-label={label}
+      className="mt-4 flex items-center justify-between gap-3 text-sm"
+    >
+      {page > 1 ? (
+        <Button asChild variant="secondary">
+          <Link to={pageHref(page - 1)} preventScrollReset>
+            Previous
+          </Link>
+        </Button>
+      ) : (
+        <Button variant="secondary" disabled>
+          Previous
+        </Button>
+      )}
+      <span className="text-slate-600">
+        Page {page} of {last}
+      </span>
+      {page < last ? (
+        <Button asChild variant="secondary">
+          <Link to={pageHref(page + 1)} preventScrollReset>
+            Next
+          </Link>
+        </Button>
+      ) : (
+        <Button variant="secondary" disabled>
+          Next
+        </Button>
+      )}
+    </nav>
+  );
 }

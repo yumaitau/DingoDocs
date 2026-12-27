@@ -34,6 +34,7 @@ export type BoardTask = {
   status: string;
   priority: string;
   dueLabel: string;
+  engagementName?: string | null;
 };
 
 function isBoardStatus(value: string): value is BoardStatus {
@@ -59,7 +60,13 @@ export function updateTaskStatus(taskId: string, status: string) {
   return action("/api/app/engagements/update-task-status", { taskId, status });
 }
 
-export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
+export function TaskBoard({
+  tasks,
+  columnCounts,
+}: {
+  tasks: BoardTask[];
+  columnCounts?: Record<string, number>;
+}) {
   const client = useQueryClient();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -137,7 +144,12 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
         )}
       >
         {columns.map((status) => (
-          <BoardColumn key={status} status={status} tasks={grouped[status]} />
+          <BoardColumn
+            key={status}
+            status={status}
+            tasks={grouped[status]}
+            totalCount={columnCounts?.[status]}
+          />
         ))}
       </div>
       <DragOverlay>
@@ -150,11 +162,15 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
 function BoardColumn({
   status,
   tasks,
+  totalCount,
 }: {
   status: BoardStatus;
   tasks: BoardTask[];
+  totalCount?: number;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `column:${status}` });
+  const total = Math.max(tasks.length, totalCount ?? tasks.length);
+  const truncated = total > tasks.length;
   return (
     <section
       ref={setNodeRef}
@@ -166,7 +182,7 @@ function BoardColumn({
       <header className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">{titleCase(status)}</h2>
         <span className="text-xs tabular-nums text-slate-500">
-          {tasks.length}
+          {truncated ? `${tasks.length} of ${total}` : total}
         </span>
       </header>
       <SortableContext
@@ -181,6 +197,11 @@ function BoardColumn({
           ))}
         </ul>
       </SortableContext>
+      {truncated ? (
+        <p className="mt-3 text-[11px] text-slate-500">
+          Showing {tasks.length} of {total}. Filter above to narrow this column.
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -239,6 +260,11 @@ function TaskCard({
       )}
     >
       <p className="text-sm font-medium">{task.title}</p>
+      {task.engagementName ? (
+        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+          {task.engagementName}
+        </p>
+      ) : null}
       <p className="mt-1 line-clamp-2 text-xs text-slate-600">
         {task.description || "No description"}
       </p>

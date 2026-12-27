@@ -33,10 +33,17 @@ export type EngagementStatus =
   | "archived"
   | "cancelled";
 
+export type Pagination = {
+  page: number;
+  pageSize: number;
+  total: number;
+};
+
 export type Engagement = {
   id: string;
   organisationId: string;
   clientId: string;
+  clientName?: string;
   name: string;
   reference: string;
   type: string;
@@ -129,6 +136,7 @@ export type TimelineEvent = {
 export type Task = {
   id: string;
   engagementId: string | null;
+  engagementName?: string | null;
   title: string;
   description: string | null;
   status: string;

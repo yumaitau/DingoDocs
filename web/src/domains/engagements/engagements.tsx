@@ -1,13 +1,21 @@
 // Ports of src/app/(app)/engagements/{page,new/page}.tsx.
 import { CalendarDays, Plus, Search } from "lucide-react";
-import type { FormEvent } from "react";
+import { useEffect, useRef, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { cn, formatDate } from "@/lib/utils";
-import type { Engagement } from "./types";
-import { ActionForm, Loading, LoadError, PageHeader, usePageData } from "./ui";
+import type { Engagement, Pagination } from "./types";
+import {
+  ActionForm,
+  ListPagination,
+  Loading,
+  LoadError,
+  PageHeader,
+  pageRange,
+  usePageData,
+} from "./ui";
 
 const P = "/api/app/engagements";
 
@@ -17,10 +25,11 @@ const FILTERS = [
   { key: "mine", label: "Mine" },
 ] as const;
 
-function engagementsHref(query: string, filter: string) {
+function engagementsHref(query: string, filter: string, page?: number) {
   const params = new URLSearchParams();
   if (query) params.set("q", query);
   if (filter) params.set("filter", filter);
+  if (page && page > 1) params.set("page", String(page));
   const suffix = params.toString();
   return suffix ? `/engagements?${suffix}` : "/engagements";
 }
@@ -34,13 +43,29 @@ export function EngagementsPage() {
   const activeFilter = FILTERS.some((f) => f.key === rawFilter)
     ? rawFilter
     : "";
-  const data = usePageData<{ rows: Engagement[] }>(`${P}/engagements`, {
-    q: query,
-    filter: activeFilter,
-  });
+  const page = (params.get("page") ?? "").trim();
+  const data = usePageData<{ rows: Engagement[]; pagination?: Pagination }>(
+    `${P}/engagements`,
+    page
+      ? { q: query, filter: activeFilter, page }
+      : { q: query, filter: activeFilter },
+    { keepPreviousData: true },
+  );
+  const listRef = useRef<HTMLDivElement>(null);
+  const shownPage = useRef(page);
+  useEffect(() => {
+    if (shownPage.current === page) return;
+    shownPage.current = page;
+    listRef.current?.scrollIntoView?.({ block: "start" });
+  }, [page]);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const rows = data.data.rows;
+  const pagination = data.data.pagination ?? {
+    page: 1,
+    pageSize: Math.max(rows.length, 25),
+    total: rows.length,
+  };
 
   function onSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -118,79 +143,102 @@ export function EngagementsPage() {
             </Link>
           ) : null}
         </div>
-        <div className="overflow-x-auto rounded-xl border bg-paper">
-          <table className="w-full min-w-[780px] text-left">
-            <thead className="border-b bg-[var(--mist)] text-xs text-slate-600">
-              <tr>
-                <th className="px-4 py-3 font-medium">Engagement</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 font-medium">Dates</th>
-                <th className="px-4 py-3 font-medium">Health</th>
-                <th className="px-4 py-3 font-medium">Progress</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {rows.map((engagement) => (
-                <tr
-                  key={engagement.id}
-                  className="hover:bg-[var(--harbour-50)]"
-                >
-                  <td className="px-4 py-3">
-                    <Link
-                      to={`/engagements/${encodeURIComponent(engagement.id)}`}
-                      className="font-medium hover:underline"
-                    >
-                      {engagement.name}
-                    </Link>
-                    <div className="mt-1 font-mono text-xs text-slate-500">
-                      {engagement.reference} · {engagement.type}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <StatusPill tone="info">
-                      {engagement.status.replaceAll("_", " ")}
-                    </StatusPill>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-slate-600">
-                    <CalendarDays className="mr-1.5 inline size-3.5" />
-                    {formatDate(engagement.startDate)} –{" "}
-                    {formatDate(engagement.endDate)}
-                  </td>
-                  <td className="px-4 py-3">
-                    <StatusPill
-                      tone={
-                        engagement.health === "at_risk" ? "warning" : "success"
-                      }
-                    >
-                      {engagement.health.replaceAll("_", " ")}
-                    </StatusPill>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="w-28">
-                      <div className="mb-1 flex justify-between text-[11px] text-slate-500">
-                        <span>{engagement.progress}%</span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-[var(--harbour-500)]"
-                          style={{
-                            width: `${Math.max(0, Math.min(100, Number(engagement.progress) || 0))}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!rows.length ? (
-            <div className="px-5 py-16 text-center text-sm text-slate-500">
-              {query || activeFilter
-                ? "No engagements match the active filter."
-                : "No engagements yet. Create one to begin scoping."}
-            </div>
+        <div ref={listRef}>
+          {rows.length ? (
+            <p className="mb-3 text-sm text-slate-600" role="status">
+              {pageRange(pagination, "engagement")}
+            </p>
           ) : null}
+          <div
+            aria-busy={data.isPlaceholderData}
+            className={cn(
+              "overflow-x-auto rounded-xl border bg-paper",
+              data.isPlaceholderData && "opacity-60",
+            )}
+          >
+            <table className="w-full min-w-[780px] text-left">
+              <thead className="border-b bg-[var(--mist)] text-xs text-slate-600">
+                <tr>
+                  <th className="px-4 py-3 font-medium">Engagement</th>
+                  <th className="px-4 py-3 font-medium">Status</th>
+                  <th className="px-4 py-3 font-medium">Dates</th>
+                  <th className="px-4 py-3 font-medium">Health</th>
+                  <th className="px-4 py-3 font-medium">Progress</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {rows.map((engagement) => (
+                  <tr
+                    key={engagement.id}
+                    className="hover:bg-[var(--harbour-50)]"
+                  >
+                    <td className="px-4 py-3">
+                      <Link
+                        to={`/engagements/${encodeURIComponent(engagement.id)}`}
+                        className="font-medium hover:underline"
+                      >
+                        {engagement.name}
+                      </Link>
+                      <div className="mt-1 font-mono text-xs text-slate-500">
+                        {engagement.clientName
+                          ? `${engagement.clientName} · `
+                          : ""}
+                        {engagement.reference} · {engagement.type}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusPill tone="info">
+                        {engagement.status.replaceAll("_", " ")}
+                      </StatusPill>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      <CalendarDays className="mr-1.5 inline size-3.5" />
+                      {formatDate(engagement.startDate)} –{" "}
+                      {formatDate(engagement.endDate)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusPill
+                        tone={
+                          engagement.health === "at_risk"
+                            ? "warning"
+                            : "success"
+                        }
+                      >
+                        {engagement.health.replaceAll("_", " ")}
+                      </StatusPill>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="w-28">
+                        <div className="mb-1 flex justify-between text-[11px] text-slate-500">
+                          <span>{engagement.progress}%</span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-muted">
+                          <div
+                            className="h-full rounded-full bg-[var(--harbour-500)]"
+                            style={{
+                              width: `${Math.max(0, Math.min(100, Number(engagement.progress) || 0))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!rows.length ? (
+              <div className="px-5 py-16 text-center text-sm text-slate-500">
+                {query || activeFilter
+                  ? "No engagements match the active filter."
+                  : "No engagements yet. Create one to begin scoping."}
+              </div>
+            ) : null}
+          </div>
+          <ListPagination
+            pagination={pagination}
+            label="Engagement pages"
+            pageHref={(target) => engagementsHref(query, activeFilter, target)}
+          />
         </div>
       </div>
     </>

@@ -127,6 +127,121 @@ describe("Planning pages", () => {
     expect(screen.getByText("No saved views yet.")).toBeInTheDocument();
   });
 
+  it("filters and paginates TasksPage list view, shows engagement links, and shows board column totals", async () => {
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        requested.push(input);
+        const url = new URL(input, "http://localhost");
+        const isBoard = url.searchParams.get("view") === "board";
+        const page = Number(url.searchParams.get("page") || "1");
+        if (isBoard) {
+          return jsonResponse({
+            board: true,
+            rows: [
+              {
+                id: "task-open-1",
+                engagementId: "eng-1",
+                engagementName: "Northstar portal",
+                title: "Verify session timeout",
+                description: "Check idle expiry",
+                status: "todo",
+                priority: "high",
+                assigneeId: null,
+                dueAt: null,
+              },
+              {
+                id: "task-done-1",
+                engagementId: "eng-1",
+                engagementName: "Northstar portal",
+                title: "Completed kickoff",
+                description: null,
+                status: "done",
+                priority: "normal",
+                assigneeId: null,
+                dueAt: null,
+              },
+            ],
+            columnCounts: {
+              backlog: 0,
+              todo: 1,
+              in_progress: 0,
+              blocked: 0,
+              done: 110,
+            },
+            columnLimit: 25,
+            views: [],
+            newTaskHref: "/engagements/eng-1?view=tasks",
+            statuses: ["backlog", "todo", "in_progress", "blocked", "done"],
+            priorities: ["low", "normal", "high", "urgent"],
+            timeZone: "Australia/Sydney",
+          });
+        }
+        return jsonResponse({
+          board: false,
+          rows: [
+            {
+              id: `task-p${page}`,
+              engagementId: "eng-1",
+              engagementName: "Northstar portal",
+              title: `Retest finding page ${page}`,
+              description: "Verify fix on staging",
+              status: "in_progress",
+              priority: "high",
+              assigneeId: null,
+              dueAt: null,
+            },
+          ],
+          pagination: { page, pageSize: 25, total: 55 },
+          views: [],
+          newTaskHref: "/engagements/eng-1?view=tasks",
+          statuses: ["backlog", "todo", "in_progress", "blocked", "done"],
+          priorities: ["low", "normal", "high", "urgent"],
+          timeZone: "Australia/Sydney",
+        });
+      }),
+    );
+
+    const router = renderRoutes(
+      [{ path: "/tasks", element: <TasksPage /> }],
+      "/tasks?priority=high",
+    );
+
+    expect(
+      await screen.findByText("Retest finding page 1"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Northstar portal" }),
+    ).toHaveAttribute("href", "/engagements/eng-1?view=tasks");
+    expect(screen.getByRole("status")).toHaveTextContent("1 to 25 of 55 tasks");
+    expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "Next" }));
+    expect(
+      await screen.findByText("Retest finding page 2"),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname + router.state.location.search).toBe(
+      "/tasks?priority=high&page=2",
+    );
+
+    // Switching to Board preserves active priority filter and displays truncated column totals.
+    fireEvent.click(screen.getByRole("link", { name: "Board" }));
+    expect(
+      await screen.findByText("Verify session timeout"),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname + router.state.location.search).toBe(
+      "/tasks?view=board&priority=high",
+    );
+    expect(screen.getByText("1 of 110")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Showing 1 of 110\. Filter above to narrow this column\./,
+      ),
+    ).toBeInTheDocument();
+    expect(requested.some((url) => url.includes("priority=high"))).toBe(true);
+  });
+
   it("renders SchedulePage month navigation, Not set date fallbacks, and recurrence buttons", async () => {
     const calls: Array<{ url: string; method: string }> = [];
     vi.stubGlobal(

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -199,12 +200,80 @@ func (h *handlers) pageNewClient(w http.ResponseWriter, r *http.Request) {
 
 // ---- engagements list / new ----------------------------------------------
 
-var activeStatuses = set("scoping", "ready", "testing", "reporting", "peer_review", "quality_assurance", "client_review", "retesting")
+const (
+	engagementsPageSize = 25
+	tasksPageSize       = 25
+	taskBoardColumnCap  = 25
+)
+
+type pageMeta struct {
+	Page     int `json:"page"`
+	PageSize int `json:"pageSize"`
+	Total    int `json:"total"`
+}
+
+func parsePageParam(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
+}
+
+func clampPage(page, total, pageSize int) int {
+	last := max(1, (total+pageSize-1)/pageSize)
+	if page > last {
+		return last
+	}
+	return page
+}
+
+func ilikePattern(q string) string {
+	return "%" + escapeLike(q) + "%"
+}
+
+var activeStatusList = []string{"scoping", "ready", "testing", "reporting", "peer_review", "quality_assurance", "client_review", "retesting"}
+
+type engagementListRow struct {
+	Engagement
+	ClientName string `json:"clientName"`
+}
 
 type engagementsPage struct {
-	Rows   []Engagement `json:"rows"`
-	Query  string       `json:"query"`
-	Filter string       `json:"filter"`
+	Rows       []engagementListRow `json:"rows"`
+	Query      string              `json:"query"`
+	Filter     string              `json:"filter"`
+	Pagination pageMeta            `json:"pagination"`
+}
+
+func scanEngagementListRow(row pgx.Row) (engagementListRow, error) {
+	var e engagementListRow
+	var window *string
+	err := row.Scan(&e.ID, &e.OrganisationID, &e.ClientID, &e.Name, &e.Reference, &e.Type, &e.Status,
+		&e.StartDate, &e.EndDate, &e.ReportingDeadline, &window, &e.Objectives, &e.Assumptions,
+		&e.Constraints, &e.Dependencies, &e.SecurityClassification, &e.Health, &e.Progress, &e.Tags, &e.ProgramID,
+		&e.Recurrence, &e.RetainUntil, &e.Version, &e.CreatedAt, &e.UpdatedAt, &e.ArchivedAt, &e.DeletedAt,
+		&e.ClientName)
+	e.TestingWindow = jsonOrNull(window)
+	e.Tags = nonNil(e.Tags)
+	return e, err
+}
+
+func (h *handlers) applyHealthToListRows(ctx context.Context, organisationID string, rows []engagementListRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	engs := make([]Engagement, len(rows))
+	for i := range rows {
+		engs[i] = rows[i].Engagement
+	}
+	if err := h.s.applyCurrentHealth(ctx, organisationID, engs); err != nil {
+		return err
+	}
+	for i := range rows {
+		rows[i].Engagement = engs[i]
+	}
+	return nil
 }
 
 // listEngagements mirrors server/repositories/tenant.ts listEngagements.
@@ -233,58 +302,82 @@ func (h *handlers) pageEngagements(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains([]string{"active", "at_risk", "mine"}, filter) {
 		filter = ""
 	}
-	var all []Engagement
-	mine := map[string]bool{}
+	reqPage := parsePageParam(r.URL.Query().Get("page"))
+	var out []engagementListRow
+	var total int
+	var pageNum int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		if all, err = h.listEngagements(ctx, actor); err != nil {
-			return err
+		q := h.d.DB.Q(ctx)
+		var args db.Args
+		parts := []string{
+			"e.organisation_id = " + args.Add(actor.OrganisationID),
+			"e.deleted_at is null",
+			"c.deleted_at is null",
+			authz.EngagementVisibility(actor, "e.id", &args),
 		}
-		if filter != "mine" {
+		if query != "" {
+			pat := args.Add(ilikePattern(query))
+			parts = append(parts, "(e.name ilike "+pat+` escape '\' or e.reference ilike `+pat+` escape '\' or e.type ilike `+pat+` escape '\' or c.name ilike `+pat+` escape '\')`)
+		}
+		switch filter {
+		case "active":
+			parts = append(parts, "e.status::text = any("+args.Add(activeStatusList)+")")
+		case "mine":
+			parts = append(parts, "exists (select 1 from engagement_members em where em.organisation_id = e.organisation_id and em.engagement_id = e.id and em.user_id = "+args.Add(actor.UserID)+" and em.deleted_at is null)")
+		}
+		where := db.And(parts...)
+		from := ` from engagements e join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id where ` + where
+
+		if filter == "at_risk" {
+			rows, err := q.Query(ctx, `select `+engagementColumns+`, c.name`+from+` order by e.start_date asc, e.id asc`, args.Values()...)
+			all, err := collect(rows, err, scanEngagementListRow)
+			if err != nil {
+				return err
+			}
+			if err := h.applyHealthToListRows(ctx, actor.OrganisationID, all); err != nil {
+				return err
+			}
+			atRisk := make([]engagementListRow, 0, len(all))
+			for _, row := range all {
+				if row.Health == "at_risk" {
+					atRisk = append(atRisk, row)
+				}
+			}
+			total = len(atRisk)
+			pageNum = clampPage(reqPage, total, engagementsPageSize)
+			start := (pageNum - 1) * engagementsPageSize
+			if start >= total {
+				out = []engagementListRow{}
+				return nil
+			}
+			end := min(start+engagementsPageSize, total)
+			out = atRisk[start:end]
 			return nil
 		}
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select engagement_id from engagement_members where organisation_id = $1
-and user_id = $2 and deleted_at is null`, actor.OrganisationID, actor.UserID)
-		ids, err := collectStrings(rows, err)
-		for _, id := range ids {
-			mine[id] = true
+
+		if err := q.QueryRow(ctx, `select count(*)`+from, args.Values()...).Scan(&total); err != nil {
+			return err
 		}
-		return err
+		pageNum = clampPage(reqPage, total, engagementsPageSize)
+		offset := (pageNum - 1) * engagementsPageSize
+		limitArg := args.Add(engagementsPageSize)
+		offsetArg := args.Add(offset)
+		rows, err := q.Query(ctx, `select `+engagementColumns+`, c.name`+from+` order by e.start_date asc, e.id asc limit `+limitArg+` offset `+offsetArg, args.Values()...)
+		if out, err = collect(rows, err, scanEngagementListRow); err != nil {
+			return err
+		}
+		return h.applyHealthToListRows(ctx, actor.OrganisationID, out)
 	})
 	if err != nil {
 		h.pageError(w, r, err)
 		return
 	}
-	needle := strings.ToLower(query)
-	out := []Engagement{}
-	for _, e := range all {
-		if needle != "" {
-			match := false
-			for _, f := range []string{e.Name, e.Reference, e.Type} {
-				if f != "" && strings.Contains(strings.ToLower(f), needle) {
-					match = true
-				}
-			}
-			if !match {
-				continue
-			}
-		}
-		switch filter {
-		case "active":
-			if !activeStatuses[e.Status] {
-				continue
-			}
-		case "at_risk":
-			if e.Health != "at_risk" {
-				continue
-			}
-		case "mine":
-			if !mine[e.ID] {
-				continue
-			}
-		}
-		out = append(out, e)
-	}
-	h.writePage(w, engagementsPage{Rows: out, Query: query, Filter: filter})
+	h.writePage(w, engagementsPage{
+		Rows:       out,
+		Query:      query,
+		Filter:     filter,
+		Pagination: pageMeta{Page: pageNum, PageSize: engagementsPageSize, Total: total},
+	})
 }
 
 type idName struct {
@@ -1021,13 +1114,36 @@ where organisation_id = $1 and user_id = $2 and resource = $3 order by name asc,
 	})
 }
 
+var openTaskStatuses = []string{"backlog", "todo", "in_progress", "blocked"}
+var boardTaskStatuses = []string{"backlog", "todo", "in_progress", "blocked", "done"}
+
+type taskListRow struct {
+	Task
+	EngagementName *string `json:"engagementName,omitempty"`
+}
+
+func scanTaskListRow(row pgx.Row) (taskListRow, error) {
+	var t taskListRow
+	err := row.Scan(&t.ID, &t.OrganisationID, &t.EngagementID, &t.FindingID, &t.Title, &t.Description, &t.Status,
+		&t.Priority, &t.AssigneeID, &t.DueAt, &t.ClientVisible, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt,
+		&t.EngagementName)
+	return t, err
+}
+
 type tasksPage struct {
-	Board       bool        `json:"board"`
-	Rows        []Task      `json:"rows"`
-	Views       []savedView `json:"views"`
-	NewTaskHref string      `json:"newTaskHref"`
-	Statuses    []string    `json:"statuses"`
-	TimeZone    string      `json:"timeZone"`
+	Board          bool           `json:"board"`
+	Rows           []taskListRow  `json:"rows"`
+	Views          []savedView    `json:"views"`
+	NewTaskHref    string         `json:"newTaskHref"`
+	Statuses       []string       `json:"statuses"`
+	Priorities     []string       `json:"priorities"`
+	Query          string         `json:"query"`
+	StatusFilter   string         `json:"status"`
+	PriorityFilter string         `json:"priority"`
+	Pagination     *pageMeta      `json:"pagination,omitempty"`
+	ColumnCounts   map[string]int `json:"columnCounts,omitempty"`
+	ColumnLimit    int            `json:"columnLimit,omitempty"`
+	TimeZone       string         `json:"timeZone"`
 }
 
 func (h *handlers) pageTasks(w http.ResponseWriter, r *http.Request) {
@@ -1036,23 +1152,113 @@ func (h *handlers) pageTasks(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
-	page := tasksPage{Board: r.URL.Query().Get("view") == "board", Statuses: taskStatuses, TimeZone: actor.TimeZone}
+	board := r.URL.Query().Get("view") == "board"
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	priorityFilter := strings.TrimSpace(r.URL.Query().Get("priority"))
+	if !slices.Contains(taskPriorities, priorityFilter) {
+		priorityFilter = ""
+	}
+	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
+	if board || !slices.Contains(openTaskStatuses, statusFilter) {
+		statusFilter = ""
+	}
+	reqPage := parsePageParam(r.URL.Query().Get("page"))
+	page := tasksPage{
+		Board:          board,
+		Statuses:       taskStatuses,
+		Priorities:     taskPriorities,
+		Query:          query,
+		StatusFilter:   statusFilter,
+		PriorityFilter: priorityFilter,
+		TimeZone:       actor.TimeZone,
+	}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
-		statuses := []string{"backlog", "todo", "in_progress", "blocked"}
-		if page.Board {
-			statuses = append(statuses, "done")
+		statuses := openTaskStatuses
+		if board {
+			statuses = boardTaskStatuses
+		} else if statusFilter != "" {
+			statuses = []string{statusFilter}
 		}
 		var args db.Args
-		where := db.And("t.organisation_id = "+args.Add(actor.OrganisationID), "t.status::text = any("+args.Add(statuses)+")",
+		parts := []string{
+			"t.organisation_id = " + args.Add(actor.OrganisationID),
+			"t.status::text = any(" + args.Add(statuses) + ")",
 			"(t.engagement_id is null or (e.id is not null and e.deleted_at is null and c.id is not null and c.deleted_at is null))",
-			authz.EngagementVisibility(actor, "t.engagement_id", &args))
-		rows, err := q.Query(ctx, `select `+prefixColumns("t", taskColumns)+` from tasks t
+			authz.EngagementVisibility(actor, "t.engagement_id", &args),
+		}
+		if priorityFilter != "" {
+			parts = append(parts, "t.priority::text = "+args.Add(priorityFilter))
+		}
+		if query != "" {
+			pat := args.Add(ilikePattern(query))
+			parts = append(parts, "(t.title ilike "+pat+` escape '\' or coalesce(t.description, '') ilike `+pat+` escape '\' or coalesce(e.name, '') ilike `+pat+` escape '\')`)
+		}
+		where := db.And(parts...)
+		from := ` from tasks t
 left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
 left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where `+where+` order by t.due_at asc, t.id asc limit 100`, args.Values()...)
-		if page.Rows, err = collect(rows, err, scanTask); err != nil {
-			return err
+where ` + where
+
+		if board {
+			counts := make(map[string]int, len(boardTaskStatuses))
+			for _, s := range boardTaskStatuses {
+				counts[s] = 0
+			}
+			cRows, err := q.Query(ctx, `select t.status::text, count(*)`+from+` group by t.status`, args.Values()...)
+			if err != nil {
+				return err
+			}
+			for cRows.Next() {
+				var st string
+				var cnt int
+				if err := cRows.Scan(&st, &cnt); err != nil {
+					cRows.Close()
+					return err
+				}
+				counts[st] = cnt
+			}
+			cRows.Close()
+			if err := cRows.Err(); err != nil {
+				return err
+			}
+			page.ColumnCounts = counts
+			page.ColumnLimit = taskBoardColumnCap
+
+			capArg := args.Add(taskBoardColumnCap)
+			rows, err := q.Query(ctx, `select id, organisation_id, engagement_id, finding_id, title, description, status, priority,
+assignee_id, due_at, client_visible, created_by, created_at, updated_at, engagement_name
+from (
+	select t.id, t.organisation_id, t.engagement_id, t.finding_id, t.title, t.description, t.status::text as status, t.priority::text as priority,
+		t.assignee_id, t.due_at, t.client_visible, t.created_by, t.created_at, t.updated_at, e.name as engagement_name,
+		row_number() over (
+			partition by t.status
+			order by
+				case when t.status = 'done' then t.updated_at end desc nulls last,
+				t.due_at asc nulls last,
+				t.id asc
+		) as col_rank`+from+`
+) ranked
+where col_rank <= `+capArg+`
+order by case when status = 'done' then updated_at end desc nulls last, due_at asc nulls last, id asc`, args.Values()...)
+			if page.Rows, err = collect(rows, err, scanTaskListRow); err != nil {
+				return err
+			}
+		} else {
+			var total int
+			if err := q.QueryRow(ctx, `select count(*)`+from, args.Values()...).Scan(&total); err != nil {
+				return err
+			}
+			pageNum := clampPage(reqPage, total, tasksPageSize)
+			offset := (pageNum - 1) * tasksPageSize
+			limitArg := args.Add(tasksPageSize)
+			offsetArg := args.Add(offset)
+			rows, err := q.Query(ctx, `select `+prefixColumns("t", taskColumns)+`, e.name`+from+
+				` order by t.due_at asc nulls last, t.id asc limit `+limitArg+` offset `+offsetArg, args.Values()...)
+			if page.Rows, err = collect(rows, err, scanTaskListRow); err != nil {
+				return err
+			}
+			page.Pagination = &pageMeta{Page: pageNum, PageSize: tasksPageSize, Total: total}
 		}
 		if page.Views, err = h.listViews(ctx, actor, "tasks"); err != nil {
 			return err
