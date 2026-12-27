@@ -1051,6 +1051,22 @@ where organisation_id = $1 and action = 'integration.jira.issue_created'`, ids["
 	if !strings.Contains(string(provenance), `"jiraKey": "SEC-42"`) {
 		t.Fatalf("provenance = %s", provenance)
 	}
+	// A JSON null provenance must become an object, not the array [null, {...}].
+	if _, err := f.d.DB.System().Exec(f.ctx, `update findings set source_provenance = 'null'::jsonb where id = $1`, ids["findingVisible"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.in(f.client, func(ctx context.Context) error {
+		return f.svc.recordJiraIssue(ctx, actorOf(f.client), jiraFinding{ID: ids["findingVisible"]}, "SEC-43")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var key *string
+	if err := f.d.DB.System().QueryRow(f.ctx, `select source_provenance->>'jiraKey' from findings where id = $1`, ids["findingVisible"]).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	if key == nil || *key != "SEC-43" {
+		t.Fatalf("jiraKey after null provenance = %v", key)
+	}
 	// previous/new values are stored unredacted too (e.g. clientOwner).
 	if err := f.in(f.client, func(ctx context.Context) error {
 		_, _, err := f.svc.SubmitRemediation(ctx, actorOf(f.client), RemediationInput{FindingID: ids["findingVisible"], Status: "in_progress", Owner: "Token Team"})

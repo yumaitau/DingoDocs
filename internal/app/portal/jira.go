@@ -357,7 +357,7 @@ func outboundError(err error) error {
 // recordJiraIssue stores the key and audit row (tenant scope).
 func (s *Service) recordJiraIssue(ctx context.Context, a Actor, f jiraFinding, key string) error {
 	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
-		if _, err := s.q(ctx).Exec(ctx, `update findings set source_provenance = coalesce(source_provenance, '{}'::jsonb) || jsonb_build_object('jiraKey', $1::text),
+		if _, err := s.q(ctx).Exec(ctx, `update findings set source_provenance = case when jsonb_typeof(source_provenance) = 'object' then source_provenance else '{}'::jsonb end || jsonb_build_object('jiraKey', $1::text),
 updated_at = now() where id = $2 and organisation_id = $3 and deleted_at is null`, key, f.ID, a.OrganisationID); err != nil {
 			return err
 		}
