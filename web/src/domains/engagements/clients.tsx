@@ -20,11 +20,10 @@ import {
 const P = "/api/app/engagements";
 
 function clientsHref(query: string, page?: number) {
-  const params = new URLSearchParams();
-  if (query) params.set("q", query);
-  if (page && page > 1) params.set("page", String(page));
-  const suffix = params.toString();
-  return suffix ? `/clients?${suffix}` : "/clients";
+  const parts: string[] = [];
+  if (query) parts.push(`q=${encodeURIComponent(query)}`);
+  if (page && page > 1) parts.push(`page=${page}`);
+  return parts.length ? `/clients?${parts.join("&")}` : "/clients";
 }
 
 export function ClientsPage() {
