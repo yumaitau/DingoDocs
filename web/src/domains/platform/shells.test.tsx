@@ -160,6 +160,62 @@ describe("AppShell (app-shell.tsx parity)", () => {
     ).toBeInTheDocument();
   });
 
+  it("returns focus to the button that opened the palette or the drawer", async () => {
+    mockFetch(() => ({ notifications: [], unreadCount: 0 }));
+    renderShell("/dashboard");
+    for (const [name, dialogName] of [
+      [/^Search or jump to/, "Command palette"],
+      ["Open command palette", "Command palette"],
+      ["Open navigation", "Navigation"],
+    ] as const) {
+      const opener = screen.getByRole("button", { name });
+      fireEvent.click(opener);
+      const dialog = await screen.findByRole("dialog", { name: dialogName });
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(opener).toHaveFocus());
+    }
+  });
+
+  it("moves focus from the drawer to the palette, then back to the menu button", async () => {
+    mockFetch(() => ({ notifications: [], unreadCount: 0 }));
+    renderShell("/dashboard");
+    const menu = screen.getByRole("button", { name: "Open navigation" });
+    fireEvent.click(menu);
+    const drawer = await screen.findByRole("dialog", { name: "Navigation" });
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: /^Search or jump to/ }),
+    );
+    const palette = await screen.findByRole("dialog", {
+      name: "Command palette",
+    });
+    // Outlast the drawer's deferred focus hand-back before checking.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(palette).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(palette, { key: "Escape" });
+    await waitFor(() => expect(menu).toHaveFocus());
+  });
+
+  it("returns focus to the bell when Escape closes notifications", async () => {
+    mockFetch(() => ({ notifications: [], unreadCount: 0 }));
+    renderShell("/dashboard");
+    const bell = (
+      await screen.findAllByRole("button", { name: "Notifications" })
+    )[0];
+    fireEvent.click(bell);
+    const markAll = await screen.findByRole("button", {
+      name: "Mark all read",
+    });
+    markAll.focus();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Mark all read" }),
+      ).toBeNull(),
+    );
+    expect(bell).toHaveFocus();
+  });
+
   it("notification bell shows unread count, navigates and marks read", async () => {
     const calls = mockFetch(({ init }) =>
       init?.method === "POST"

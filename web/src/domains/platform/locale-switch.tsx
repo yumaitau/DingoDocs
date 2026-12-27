@@ -41,7 +41,7 @@ export function LocaleSwitch({
       <span className="sr-only">{dictionary.locale.label}</span>
       <select
         aria-label={dictionary.locale.label}
-        className="rounded-md border bg-paper px-1.5 py-1 text-xs font-medium text-slate-700"
+        className="min-h-8 w-full rounded-md border bg-paper px-1.5 py-1 text-xs font-medium text-slate-700"
         value={locale}
         onChange={(event) => {
           const next = event.target.value;

@@ -399,12 +399,23 @@ describe("EngagementPage", () => {
       ).toBe(true),
     );
 
-    fireEvent.click(screen.getByRole("link", { name: "Scope" }));
+    // The section row scrolls sideways; opening a section brings it into view.
+    const sections = screen.getByRole("navigation", {
+      name: "Engagement sections",
+    });
+    const scope = screen.getByRole("link", { name: "Scope" });
+    const rect = (left: number, width: number) =>
+      ({ left, right: left + width, width, top: 0, bottom: 40 }) as DOMRect;
+    sections.getBoundingClientRect = () => rect(0, 390);
+    scope.getBoundingClientRect = () => rect(900, 90);
+
+    fireEvent.click(scope);
     await waitFor(() =>
       expect(
         router.state.location.pathname + router.state.location.search,
       ).toBe("/engagements/eng-1?view=scope"),
     );
+    await waitFor(() => expect(sections.scrollLeft).toBe(750));
   });
 
   it("renders LoadError when the engagement is not found", async () => {

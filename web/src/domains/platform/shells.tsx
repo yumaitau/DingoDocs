@@ -23,6 +23,7 @@ import {
   FolderKanban,
   Gauge,
   History,
+  Languages,
   Library,
   LogOut,
   Menu,
@@ -43,6 +44,7 @@ import {
   type ApiErrorBody,
 } from "@/lib/api";
 import { safeInternalPath } from "@/lib/internal-path";
+import { revealInScroller } from "@/lib/scroll";
 import { signOut as authSignOut } from "@/domains/authcore/auth-client";
 import { sessionQueryKey } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -128,11 +130,32 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const appShellRef = useRef<HTMLDivElement>(null);
+  // Radix returns focus to a Dialog.Trigger only. The drawer and the palette
+  // are opened by plain buttons and a shortcut, so the opener is kept here.
+  const openerRef = useRef<HTMLElement | null>(null);
+  const drawerToPaletteRef = useRef(false);
+
+  function returnFocus(event: Event) {
+    event.preventDefault();
+    openerRef.current?.focus();
+  }
+
+  function openPalette(opener: HTMLElement) {
+    openerRef.current = opener;
+    setPaletteOpen(true);
+  }
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        const focused = document.activeElement;
+        // Already inside a dialog: keep the opener of that dialog.
+        if (
+          focused instanceof HTMLElement &&
+          !focused.closest('[role="dialog"]')
+        )
+          openerRef.current = focused === document.body ? null : focused;
         setPaletteOpen((open) => !open);
       }
     };
@@ -163,10 +186,7 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
           organisationName={organisationName}
           userName={userName}
           onNavigate={() => setMobileOpen(false)}
-          onSearch={() => {
-            setMobileOpen(false);
-            setPaletteOpen(true);
-          }}
+          onSearch={openPalette}
         />
       </aside>
 
@@ -175,8 +195,11 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
           <button
             type="button"
             aria-label="Open navigation"
-            className="rounded-md p-2 hover:bg-muted"
-            onClick={() => setMobileOpen(true)}
+            className="-ml-2 grid size-11 place-items-center rounded-md hover:bg-muted"
+            onClick={(event) => {
+              openerRef.current = event.currentTarget;
+              setMobileOpen(true);
+            }}
           >
             <Menu className="size-5" />
           </button>
@@ -190,13 +213,13 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
             />
             <span className="text-sm font-semibold">DingoDocs</span>
           </div>
-          <div className="flex items-center">
+          <div className="-mr-2 flex items-center">
             <NotificationBell align="right" />
             <button
               type="button"
               aria-label="Open command palette"
-              className="rounded-md p-2 hover:bg-muted"
-              onClick={() => setPaletteOpen(true)}
+              className="grid size-11 place-items-center rounded-md hover:bg-muted"
+              onClick={(event) => openPalette(event.currentTarget)}
             >
               <Search className="size-5" />
             </button>
@@ -212,12 +235,19 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
           <Dialog.Overlay className="fixed inset-0 z-40 bg-slate-950/30" />
           <Dialog.Content
             aria-describedby={undefined}
+            onCloseAutoFocus={(event) => {
+              if (drawerToPaletteRef.current) {
+                // The palette takes focus and returns it when it closes.
+                drawerToPaletteRef.current = false;
+                event.preventDefault();
+              } else returnFocus(event);
+            }}
             className="fixed inset-y-0 left-0 z-50 w-[min(88vw,300px)] border-r bg-paper shadow-xl"
           >
             <Dialog.Title className="sr-only">Navigation</Dialog.Title>
             <Dialog.Close
               aria-label="Close navigation"
-              className="absolute right-3 top-3 z-10 rounded-md p-2 hover:bg-muted"
+              className="absolute right-3 top-2.5 z-10 grid size-11 place-items-center rounded-md hover:bg-muted"
             >
               <X className="size-4" />
             </Dialog.Close>
@@ -229,6 +259,7 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
               drawerHeaderPadding
               onNavigate={() => setMobileOpen(false)}
               onSearch={() => {
+                drawerToPaletteRef.current = true;
                 setMobileOpen(false);
                 setPaletteOpen(true);
               }}
@@ -237,7 +268,11 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
         </Dialog.Portal>
       </Dialog.Root>
 
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        onCloseAutoFocus={returnFocus}
+      />
     </div>
   );
 }
@@ -255,13 +290,21 @@ function Navigation({
   organisationName: string;
   userName: string;
   onNavigate: () => void;
-  onSearch: () => void;
+  onSearch: (opener: HTMLElement) => void;
   hideBell?: boolean;
   drawerHeaderPadding?: boolean;
 }) {
   const locale = useStoredLocale();
   const dictionary = getDictionary(locale);
   const { signingOut, signOut } = useSignOut();
+  const listsRef = useRef<HTMLDivElement>(null);
+
+  // On short viewports the lists scroll; keep the current page in view.
+  useEffect(() => {
+    const lists = listsRef.current;
+    const current = lists?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (lists && current) revealInScroller(lists, current);
+  }, [pathname]);
 
   return (
     <div className="flex h-full flex-col px-3 py-3">
@@ -284,13 +327,12 @@ function Navigation({
             {organisationName}
           </div>
         </div>
-        <LocaleSwitch value={locale} />
         {hideBell ? null : <NotificationBell align="left" />}
       </div>
       <button
         type="button"
-        onClick={onSearch}
-        className="state-transition mt-4 flex h-9 w-full items-center gap-2 rounded-md border bg-[var(--mist)] px-2.5 text-left text-sm text-slate-500 hover:border-slate-300 hover:text-slate-700"
+        onClick={(event) => onSearch(event.currentTarget)}
+        className="state-transition mt-4 flex h-9 w-full items-center gap-2 rounded-md border bg-[var(--mist)] px-2.5 text-left text-sm text-slate-600 hover:border-slate-300 hover:text-slate-700"
       >
         <Search className="size-4" aria-hidden="true" />
         <span className="flex-1">Search or jump to</span>
@@ -300,8 +342,11 @@ function Navigation({
       </button>
       {/* Scroll the nav lists so the account/sign-out row stays reachable
           on short viewports instead of overflowing the sticky sidebar. */}
-      <div className="scrollbar-subtle mt-4 min-h-0 flex-1 overflow-y-auto">
-        <nav aria-label="Primary" className="space-y-1">
+      <div
+        ref={listsRef}
+        className="scrollbar-subtle mt-4 min-h-0 flex-1 overflow-y-auto"
+      >
+        <nav aria-label="Primary" className="space-y-0.5">
           {primaryNav.map((item) => (
             <NavLink
               key={item.href}
@@ -315,8 +360,8 @@ function Navigation({
             />
           ))}
         </nav>
-        <div className="my-3 border-t" />
-        <nav aria-label="Administration" className="space-y-1">
+        <div className="my-2 border-t" />
+        <nav aria-label="Administration" className="space-y-0.5">
           {secondaryNav.map((item) => (
             <NavLink
               key={item.href}
@@ -331,7 +376,11 @@ function Navigation({
           ))}
         </nav>
       </div>
-      <div className="mt-3 flex items-center gap-1 border-t pt-3">
+      <div className="mt-2 flex items-center gap-2.5 border-t px-2.5 pt-2 text-slate-600">
+        <Languages aria-hidden="true" className="size-4" />
+        <LocaleSwitch value={locale} className="min-w-0 flex-1" />
+      </div>
+      <div className="mt-1 flex items-center gap-1">
         <Link
           to="/account/security"
           onClick={onNavigate}
@@ -352,7 +401,7 @@ function Navigation({
           aria-label={`Sign out ${userName}`}
           title="Sign out"
           disabled={signingOut}
-          className="rounded-md p-2 text-slate-500 hover:bg-muted hover:text-slate-900 disabled:opacity-50"
+          className="grid size-9 place-items-center rounded-md text-slate-500 hover:bg-muted hover:text-slate-900 disabled:opacity-50"
           onClick={() => void signOut()}
         >
           <LogOut className="size-4" aria-hidden="true" />
@@ -375,6 +424,7 @@ type InboxPayload = { notifications?: InboxItem[]; unreadCount?: number };
 function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   const navigate = useNavigate();
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const hasLoadedRef = useRef(false);
   const markInFlightRef = useRef(false);
   const [open, setOpen] = useState(false);
@@ -420,7 +470,11 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      // The focused item is about to unmount: hand focus back to the bell.
+      if (rootRef.current?.contains(document.activeElement))
+        buttonRef.current?.focus();
+      setOpen(false);
     };
     window.addEventListener("pointerdown", onPointer);
     window.addEventListener("keydown", onKeyDown);
@@ -462,15 +516,22 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   return (
     <div ref={rootRef} className="relative">
       <button
+        ref={buttonRef}
         type="button"
         aria-expanded={open}
         aria-label={
           unread > 0 ? `Notifications, ${unread} unread` : "Notifications"
         }
-        className="relative rounded-md p-2 text-slate-600 hover:bg-muted hover:text-slate-950"
+        className={cn(
+          "relative grid place-items-center rounded-md text-slate-600 hover:bg-muted hover:text-slate-950",
+          align === "left" ? "size-9" : "size-11",
+        )}
         onClick={() => setOpen((current) => !current)}
       >
-        <Bell className="size-4" aria-hidden="true" />
+        <Bell
+          className={align === "left" ? "size-4" : "size-5"}
+          aria-hidden="true"
+        />
         {unread > 0 ? (
           <span className="absolute right-0.5 top-0.5 grid min-w-4 place-items-center rounded-full bg-[var(--harbour-700)] px-1 text-[10px] font-semibold leading-4 text-white">
             {unread > 9 ? "9+" : unread}
@@ -519,6 +580,7 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
                     )}
                     onClick={() => {
                       void mark({ id: item.id });
+                      buttonRef.current?.focus();
                       setOpen(false);
                       const safe = safeInternalPath(item.actionUrl, "");
                       if (safe) navigate(safe);
@@ -575,9 +637,11 @@ type SearchHit = {
 function CommandPalette({
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus: (event: Event) => void;
 }) {
   const navigate = useNavigate();
   const locale = useStoredLocale();
@@ -697,6 +761,7 @@ function CommandPalette({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/35" />
         <Dialog.Content
           aria-describedby={undefined}
+          onCloseAutoFocus={onCloseAutoFocus}
           className="fixed left-1/2 top-[12vh] z-50 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border bg-paper shadow-[0_24px_80px_rgba(28,45,65,0.22)]"
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
@@ -708,9 +773,9 @@ function CommandPalette({
                 maxLength={200}
                 placeholder="Search pages, clients, engagements, or actions"
                 onValueChange={search}
-                className="h-13 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
+                className="h-13 min-w-0 flex-1 bg-transparent px-2 text-sm outline-none placeholder:text-slate-500 focus-visible:outline-offset-[-3px]"
               />
-              <kbd className="rounded border bg-muted px-1.5 py-0.5 text-[10px] text-slate-500">
+              <kbd className="rounded border bg-muted px-1.5 py-0.5 text-[10px] text-slate-600">
                 esc
               </kbd>
             </div>
@@ -758,7 +823,7 @@ function CommandPalette({
                         {result.subtitle}
                       </span>
                     </span>
-                    <span className="text-[10px] uppercase text-slate-400">
+                    <span className="text-[10px] uppercase text-slate-500">
                       {result.type}
                     </span>
                   </Command.Item>
@@ -857,7 +922,7 @@ export function ClientPortalShell({
             </span>
           </Link>
           <nav
-            className="ml-auto flex items-center gap-1"
+            className="-mx-3 flex w-[calc(100%+1.5rem)] items-center justify-between gap-1 sm:mx-0 sm:ml-auto sm:w-auto sm:justify-start"
             aria-label="Client portal"
           >
             <Link
@@ -886,7 +951,7 @@ export function ClientPortalShell({
               aria-label={`Sign out ${userName}`}
               title="Sign out"
               disabled={signingOut}
-              className="ml-1 rounded-md p-2 text-slate-500 hover:bg-muted hover:text-slate-900 disabled:opacity-50"
+              className="ml-1 grid size-9 place-items-center rounded-md text-slate-500 hover:bg-muted hover:text-slate-900 disabled:opacity-50"
               onClick={() => void signOut()}
             >
               <LogOut className="size-4" aria-hidden="true" />
@@ -901,7 +966,7 @@ export function ClientPortalShell({
       >
         {children}
       </main>
-      <footer className="mx-auto flex max-w-6xl items-center gap-2 px-4 pb-8 text-xs text-slate-500 sm:px-6">
+      <footer className="mx-auto flex max-w-6xl items-center gap-2 px-4 pb-8 text-xs text-slate-600 sm:px-6">
         <ShieldCheck className="size-4" /> Restricted to engagements explicitly
         shared with you.
       </footer>

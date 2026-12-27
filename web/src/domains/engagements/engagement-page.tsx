@@ -14,10 +14,12 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
+import { revealInScroller } from "@/lib/scroll";
 import { cn, formatDate } from "@/lib/utils";
 import type { Engagement } from "./types";
 import {
@@ -111,28 +113,7 @@ export function EngagementPage() {
           </>
         }
       />
-      <nav
-        aria-label="Engagement sections"
-        className="scrollbar-subtle overflow-x-auto border-b bg-paper px-4 sm:px-6 lg:px-8"
-      >
-        <div className="flex min-w-max gap-1">
-          {tabs.map((tab) => (
-            <Link
-              key={tab}
-              to={`/engagements/${encodeURIComponent(id)}?view=${slug(tab)}`}
-              aria-current={active === tab ? "page" : undefined}
-              className={cn(
-                "border-b-2 px-3 py-3 text-xs font-medium",
-                active === tab
-                  ? "border-[var(--harbour-600)] text-[var(--harbour-700)]"
-                  : "border-transparent text-slate-500 hover:text-slate-800",
-              )}
-            >
-              {tab}
-            </Link>
-          ))}
-        </div>
-      </nav>
+      <SectionTabs engagementId={id} active={active} />
       <div className="px-4 py-6 sm:px-6 lg:px-8">
         {active === "Overview" ? (
           <>
@@ -154,6 +135,47 @@ export function EngagementPage() {
         )}
       </div>
     </>
+  );
+}
+
+function SectionTabs({
+  engagementId,
+  active,
+}: {
+  engagementId: string;
+  active: string;
+}) {
+  const navRef = useRef<HTMLElement>(null);
+  // The row is wider than most screens: bring the current section into view.
+  useEffect(() => {
+    const nav = navRef.current;
+    const current = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && current) revealInScroller(nav, current);
+  }, [active]);
+  return (
+    <nav
+      ref={navRef}
+      aria-label="Engagement sections"
+      className="scrollbar-subtle overflow-x-auto border-b bg-paper px-4 sm:px-6 lg:px-8"
+    >
+      <div className="flex min-w-max gap-1">
+        {tabs.map((tab) => (
+          <Link
+            key={tab}
+            to={`/engagements/${encodeURIComponent(engagementId)}?view=${slug(tab)}`}
+            aria-current={active === tab ? "page" : undefined}
+            className={cn(
+              "border-b-2 px-3 py-3 text-xs font-medium focus-visible:outline-offset-[-3px]",
+              active === tab
+                ? "border-[var(--harbour-600)] text-[var(--harbour-700)]"
+                : "border-transparent text-slate-500 hover:text-slate-800",
+            )}
+          >
+            {tab}
+          </Link>
+        ))}
+      </div>
+    </nav>
   );
 }
 
@@ -189,7 +211,7 @@ function Overview({
           </div>
         ))}
       </section>
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
         <section className="rounded-xl border bg-paper">
           <div className="border-b p-5">
             <h2 className="text-base font-semibold">Engagement brief</h2>
