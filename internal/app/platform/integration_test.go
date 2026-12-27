@@ -923,6 +923,72 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 			t.Fatalf("expected only expired-ban member in GlobalSearch person results, got %+v", found)
 		}
 	})
+
+	t.Run("security state actions return HTTP 401/mfa_required, reject SAML entryPoint CRLF, and dashboard skips cancelled upcoming engagements", func(t *testing.T) {
+		// Unauthenticated calls to security state actions return HTTP 401 instead of 200 action state.
+		anon := &client{t: t, srv: c.srv}
+		for _, path := range []string{
+			"/api/app/platform/save-mfa-policy",
+			"/api/app/platform/save-jira-connection",
+			"/api/app/platform/test-jira-connection",
+			"/api/app/platform/create-scim-token",
+			"/api/app/platform/add-scim-domain",
+			"/api/app/platform/verify-scim-domain",
+			"/api/app/platform/remove-scim-domain",
+			"/api/app/platform/save-sso-policy",
+		} {
+			resp, body := anon.do("POST", path, map[string]any{})
+			if resp.StatusCode != 401 {
+				t.Fatalf("anon POST %s => %d %s, want 401", path, resp.StatusCode, string(body))
+			}
+		}
+
+		// SAML entryPoint rejects CRLF / NUL control characters.
+		resp, body := c.do("POST", "/api/app/platform/save-sso-policy", map[string]any{
+			"protocol": "saml", "issuer": "https://idp.example.test", "clientId": "dd",
+			"entryPoint": "https://idp.example.test/sso\r\nX-Injected: 1",
+		})
+		if resp.StatusCode != 200 || !strings.Contains(string(body), "control characters") {
+			t.Fatalf("SAML entryPoint CRLF rejection => %d %s", resp.StatusCode, string(body))
+		}
+
+		// MFA-blocked admins receive HTTP 403 mfa_required on security state actions.
+		mfaOrg := f.org("mfa-state-org")
+		mfaOwner := f.user("MFA Blocked Owner")
+		f.member(mfaOrg, mfaOwner, "organisation_owner")
+		f.exec(`update organisations set security_policy = '{"mfaMode":"all_users_required","mfaGracePeriodDays":0}'::jsonb where id = $1`, mfaOrg)
+		mfaClient := f.signedIn(mfaOwner)
+		resp, body = mfaClient.do("POST", "/api/app/platform/save-sso-policy", map[string]any{"protocol": "oidc", "issuer": "https://idp.example.test", "clientId": "dd"})
+		if resp.StatusCode != 403 || !strings.Contains(string(body), `"mfa_required"`) {
+			t.Fatalf("MFA-blocked save-sso-policy => %d %s, want 403 mfa_required", resp.StatusCode, string(body))
+		}
+
+		// Dashboard upcoming engagements excludes cancelled and archived engagements,
+		// and excludes tasks linked to soft-deleted engagements.
+		dashClient := httpx.NewUUID()
+		f.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Dash Client')`, dashClient, org)
+		tomorrow := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02")
+		cancelledEng, activeUpcoming, deletedEng := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status, start_date, deleted_at) values
+($1,$4,$5,'Cancelled Upcoming 99','ENG-CAN-99','Web application','cancelled',$6::date,null),
+($2,$4,$5,'Active Upcoming 99','ENG-ACT-99','Web application','ready',$6::date,null),
+($3,$4,$5,'Deleted Task Eng 99','ENG-DEL-99','Web application','testing',$6::date,now())`,
+			cancelledEng, activeUpcoming, deletedEng, org, dashClient, tomorrow)
+		deletedTaskID := httpx.NewUUID()
+		f.exec(`insert into tasks (id, organisation_id, engagement_id, assignee_id, title, status, due_at) values
+($1,$2,$3,$4,'Hidden Deleted Eng Task 99','todo',now() - interval '1 day')`,
+			deletedTaskID, org, deletedEng, owner)
+		resp, body = c.do("GET", "/api/app/platform/dashboard", nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("dashboard => %d %s", resp.StatusCode, string(body))
+		}
+		if strings.Contains(string(body), "Cancelled Upcoming 99") || !strings.Contains(string(body), "Active Upcoming 99") {
+			t.Fatalf("dashboard upcoming leaked cancelled engagement or missed active upcoming: %s", string(body))
+		}
+		if strings.Contains(string(body), "Hidden Deleted Eng Task 99") {
+			t.Fatalf("dashboard tasks leaked task belonging to soft-deleted engagement: %s", string(body))
+		}
+	})
 }
 
 func chiRouter() chi.Router { return chi.NewRouter() }

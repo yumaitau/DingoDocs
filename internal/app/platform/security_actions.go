@@ -351,12 +351,22 @@ func (h *handler) savePolicy(ctx context.Context, organisationID string, p secur
 	return err
 }
 
+func isAuthOrMFAError(err error) bool {
+	e, ok := apperr.As(err)
+	return ok && (e.Status == http.StatusUnauthorized || e.Code == "mfa_required")
+}
+
 func (h *handler) saveMFAPolicy(w http.ResponseWriter, r *http.Request) {
-	state := func() stateResult {
-		actor, _, err := h.d.Auth.RequirePermission(w, r, authz.UserManage, "")
-		if err != nil {
-			return stateResult{Error: userFacing(err, "Could not save MFA requirement")}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.UserManage, "")
+	if err != nil {
+		if isAuthOrMFAError(err) {
+			httpx.WriteError(w, r, err)
+			return
 		}
+		writeOK(w, stateResult{Error: userFacing(err, "Could not save MFA requirement")})
+		return
+	}
+	state := func() stateResult {
 		f, err := readForm(r)
 		if err != nil {
 			return stateResult{Error: userFacing(err, "Could not save MFA requirement")}
@@ -447,12 +457,17 @@ type jiraOutboundConfig struct {
 var jiraOutbound = jiraOutboundConfig{client: outbound.Client}
 
 func (h *handler) saveJiraConnection(w http.ResponseWriter, r *http.Request) {
-	state := func() stateResult {
-		const fallback = "Could not save Jira connection"
-		actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
-		if err != nil {
-			return stateResult{Error: userFacing(err, fallback)}
+	const fallback = "Could not save Jira connection"
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
+	if err != nil {
+		if isAuthOrMFAError(err) {
+			httpx.WriteError(w, r, err)
+			return
 		}
+		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		return
+	}
+	state := func() stateResult {
 		f, err := readForm(r)
 		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
@@ -558,12 +573,17 @@ func jiraRequestError(err error, fallback string) string {
 }
 
 func (h *handler) testJiraConnection(w http.ResponseWriter, r *http.Request) {
-	state := func() stateResult {
-		const fallback = "Jira connection test failed"
-		actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
-		if err != nil {
-			return stateResult{Error: userFacing(err, fallback)}
+	const fallback = "Jira connection test failed"
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
+	if err != nil {
+		if isAuthOrMFAError(err) {
+			httpx.WriteError(w, r, err)
+			return
 		}
+		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		return
+	}
+	state := func() stateResult {
 		var encrypted string
 		var enabled bool
 		err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
@@ -645,12 +665,17 @@ func (h *handler) scimAdmin() (app.ScimAdmin, error) {
 }
 
 func (h *handler) createSCIMToken(w http.ResponseWriter, r *http.Request) {
-	state := func() stateResult {
-		const fallback = "Could not create SCIM token"
-		actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
-		if err != nil {
-			return stateResult{Error: userFacing(err, fallback)}
+	const fallback = "Could not create SCIM token"
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
+	if err != nil {
+		if isAuthOrMFAError(err) {
+			httpx.WriteError(w, r, err)
+			return
 		}
+		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		return
+	}
+	state := func() stateResult {
 		p, err := h.scimAdmin()
 		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
@@ -699,11 +724,16 @@ func scimDomains(p securityPolicy) []orderedObject {
 }
 
 func (h *handler) scimDomainAction(w http.ResponseWriter, r *http.Request, fallback string, fn func(ctx context.Context, p app.ScimAdmin, actor authz.Actor, domain string) (string, error)) {
-	state := func() stateResult {
-		actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
-		if err != nil {
-			return stateResult{Error: userFacing(err, fallback)}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
+	if err != nil {
+		if isAuthOrMFAError(err) {
+			httpx.WriteError(w, r, err)
+			return
 		}
+		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		return
+	}
+	state := func() stateResult {
 		f, err := readForm(r)
 		if err != nil {
 			return stateResult{Error: userFacing(err, fallback)}
@@ -877,13 +907,18 @@ func ssoAuditSummary(p securityPolicy) orderedObject {
 }
 
 func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
-	state := func() stateResult {
-		const fallback = "Could not save SSO policy"
-		fail := func(err error) stateResult { return stateResult{Error: userFacing(err, fallback)} }
-		actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
-		if err != nil {
-			return fail(err)
+	const fallback = "Could not save SSO policy"
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
+	if err != nil {
+		if isAuthOrMFAError(err) {
+			httpx.WriteError(w, r, err)
+			return
 		}
+		writeOK(w, stateResult{Error: userFacing(err, fallback)})
+		return
+	}
+	state := func() stateResult {
+		fail := func(err error) stateResult { return stateResult{Error: userFacing(err, fallback)} }
 		f, err := readForm(r)
 		if err != nil {
 			return fail(err)
@@ -909,10 +944,10 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			return fail(err)
 		}
 		clientSecret, _ := f.orEmpty("clientSecret")
-		if strings.ContainsAny(issuer, "\r\n\x00") || strings.ContainsAny(clientID, "\r\n\x00") || strings.ContainsAny(clientSecret, "\r\n\x00") {
+		entryPoint, _ := f.orEmpty("entryPoint")
+		if strings.ContainsAny(issuer, "\r\n\x00") || strings.ContainsAny(clientID, "\r\n\x00") || strings.ContainsAny(clientSecret, "\r\n\x00") || strings.ContainsAny(entryPoint, "\r\n\x00") {
 			return stateResult{Error: "SSO identifiers and secrets must not contain control characters"}
 		}
-		entryPoint, _ := f.orEmpty("entryPoint")
 		entryPoint = trimJS(entryPoint)
 		certificate, _ := f.orEmpty("certificate")
 		scimGroupRolesRaw, hasScim := f.orEmpty("scimGroupRoles")

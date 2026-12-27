@@ -78,6 +78,7 @@ func (h *handler) dashboardData(ctx context.Context, actor authz.Actor, now time
 		var a db.Args
 		where := db.And("e.organisation_id = "+a.Add(org),
 			"e.status in ('ready','testing','reporting','peer_review','quality_assurance','client_review','retesting')",
+			"e.archived_at is null",
 			"e.deleted_at is null",
 			"c.deleted_at is null",
 			authz.EngagementVisibility(actor, "e.id", &a))
@@ -121,7 +122,7 @@ where `+where, a.Values()...).Scan(&out.Metrics.HighRiskFindings); err != nil {
 		var a db.Args
 		where := db.And("tasks.organisation_id = "+a.Add(org), "tasks.due_at <= "+a.Add(now),
 			"tasks.status in ('todo','in_progress','blocked')",
-			"(tasks.engagement_id is null or (e.deleted_at is null and c.deleted_at is null))",
+			"(tasks.engagement_id is null or (e.id is not null and e.deleted_at is null and c.id is not null and c.deleted_at is null))",
 			authz.EngagementVisibility(actor, "tasks.engagement_id", &a))
 		if err := q.QueryRow(ctx, `select count(*)::int from tasks
 left join engagements e on e.id = tasks.engagement_id and e.organisation_id = tasks.organisation_id
@@ -137,7 +138,8 @@ where `+where, a.Values()...).Scan(&out.Metrics.OverdueTasks); err != nil {
 		today := now.UTC().Format("2006-01-02")
 		inThirty := now.Add(30 * 24 * time.Hour).UTC().Format("2006-01-02")
 		where := db.And("e.organisation_id = "+a.Add(org), "e.start_date >= "+a.Add(today)+"::date",
-			"e.start_date <= "+a.Add(inThirty)+"::date", "e.deleted_at is null", "c.deleted_at is null",
+			"e.start_date <= "+a.Add(inThirty)+"::date", "e.archived_at is null", "e.status not in ('archived','cancelled')",
+			"e.deleted_at is null", "c.deleted_at is null",
 			authz.EngagementVisibility(actor, "e.id", &a))
 		rows, err := q.Query(ctx, `select e.id, e.name, e.reference, e.status::text, e.health::text, e.progress, e.start_date, e.end_date, c.name
 from engagements e inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -191,7 +193,7 @@ where `+where+` order by f.updated_at desc, f.id desc limit 5`, a.Values()...)
 	{
 		var a db.Args
 		where := db.And("t.organisation_id = "+a.Add(org), "t.status in ('todo','in_progress','blocked')",
-			"(t.engagement_id is null or (e.deleted_at is null and c.deleted_at is null))",
+			"(t.engagement_id is null or (e.id is not null and e.deleted_at is null and c.id is not null and c.deleted_at is null))",
 			authz.EngagementVisibility(actor, "t.engagement_id", &a))
 		rows, err := q.Query(ctx, `select t.id, t.title, t.status::text, t.priority::text, t.due_at
 from tasks t
