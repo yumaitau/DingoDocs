@@ -229,13 +229,17 @@ function EngagementView({
               Remediation status
             </p>
             <ul className="mt-2 space-y-1 text-sm text-slate-700">
-              {Object.entries(portal.analytics.remediationStatusCounts).map(
-                ([status, count]) => (
-                  <li key={status} className="flex justify-between gap-3">
-                    <span className="capitalize">{humanise(status)}</span>
-                    <span className="font-medium">{count}</span>
-                  </li>
-                ),
+              {Object.keys(portal.analytics.remediationStatusCounts).length ? (
+                Object.entries(portal.analytics.remediationStatusCounts).map(
+                  ([status, count]) => (
+                    <li key={status} className="flex justify-between gap-3">
+                      <span className="capitalize">{humanise(status)}</span>
+                      <span className="font-medium">{count}</span>
+                    </li>
+                  ),
+                )
+              ) : (
+                <li className="text-slate-500">No updates yet</li>
               )}
             </ul>
           </div>

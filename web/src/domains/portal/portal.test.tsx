@@ -337,6 +337,27 @@ describe("portal engagement page", () => {
     expect(await screen.findByText(/approved 27 Dec 2026/)).toBeVisible();
   });
 
+  it("shows clear empty states in engagement analytics before findings or remediation updates exist", async () => {
+    const data = engagementData();
+    data.findings = [];
+    data.remediationUpdates = [];
+    data.analytics = {
+      openBySeverity: {},
+      remediationStatusCounts: {},
+      retestOutcomeCounts: {},
+      overdueCount: 0,
+      openCount: 0,
+    };
+    mockFetch(() => data);
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    expect(await screen.findByText("None open")).toBeVisible();
+    expect(screen.getByText("No updates yet")).toBeVisible();
+  });
+
   it("hides every write control for read-only grants", async () => {
     mockFetch(() => engagementData("read_only"));
     renderAt(
