@@ -27,6 +27,10 @@ describe("describeBrowser", () => {
       "Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0",
       "Firefox on Linux",
     ],
+    [
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/143.0.0.0 Safari/537.36",
+      "Chrome on Linux",
+    ],
     ["curl/8.17.0", "curl/8.17.0"],
     ["Firefox on macOS", "Firefox on macOS"],
     ["", "Unknown browser"],

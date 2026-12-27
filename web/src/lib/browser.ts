@@ -5,7 +5,7 @@ const browsers: Array<[RegExp, string]> = [
   [/\b(?:OPR|OPiOS)\/\d/, "Opera"],
   [/\bSamsungBrowser\/\d/, "Samsung Internet"],
   [/\b(?:Firefox|FxiOS)\/\d/, "Firefox"],
-  [/\b(?:Chrome|CriOS)\/\d/, "Chrome"],
+  [/(?:\b|Headless)(?:Chrome|CriOS)\/\d/, "Chrome"],
   [/\bVersion\/[\d.]+.*\bSafari\/\d/, "Safari"],
 ];
 

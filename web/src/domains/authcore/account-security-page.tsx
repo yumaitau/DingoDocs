@@ -1,11 +1,12 @@
 // Port of src/app/(app)/account/security/page.tsx + security-controls.tsx.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
 import { describeBrowser } from "@/lib/browser";
 import { usePageTitle } from "@/lib/head";
+import { qrCode } from "@/lib/qr-code";
 import { sessionQueryKey, useSession } from "@/lib/session";
 import { authClient } from "./auth-client";
 import {
@@ -203,7 +204,33 @@ function DeviceRow({
 
 type Enrolment = { totpURI: string; secret: string | null };
 
+/** Drawn here, so the secret in `value` never leaves the page. */
+function QrCode({ value }: { value: string }) {
+  const rows = useMemo(() => qrCode(value), [value]);
+  if (!rows) return null;
+  const quiet = 4;
+  const size = rows.length + quiet * 2;
+  const path = rows
+    .flatMap((row, y) =>
+      row.map((dark, x) => (dark ? `M${x + quiet} ${y + quiet}h1v1h-1z` : "")),
+    )
+    .join("");
+  return (
+    <svg
+      role="img"
+      aria-label="QR code for your authenticator app"
+      viewBox={`0 0 ${size} ${size}`}
+      shapeRendering="crispEdges"
+      className="size-52 rounded-md border bg-white"
+    >
+      <path d={path} fill="#000" />
+    </svg>
+  );
+}
+
 const textField = "h-10 min-w-0 flex-1 rounded-md border px-3 text-sm";
+
+type Area = "password" | "passkey" | "mfa" | "setup" | "codes";
 
 /**
  * Change password, passkeys, authenticator-app MFA and recovery codes.
@@ -222,6 +249,7 @@ export function SecurityControls({
   const queryClient = useQueryClient();
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
+  const [area, setArea] = useState<Area>("password");
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
@@ -233,6 +261,24 @@ export function SecurityControls({
     setError(isError);
   }
 
+  /** Starts an action whose messages belong beside the form in `next`. */
+  function begin(next: Area) {
+    inFlight.current = true;
+    setPending(true);
+    setArea(next);
+    report("");
+  }
+
+  const notice = (at: Area) =>
+    message && area === at ? (
+      <p
+        role={error ? "alert" : "status"}
+        className={`mt-3 text-sm ${error ? "text-red-700" : "text-slate-700"}`}
+      >
+        {message}
+      </p>
+    ) : null;
+
   async function refresh() {
     await queryClient.invalidateQueries({ queryKey: accountSecurityKey });
     await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
@@ -240,9 +286,7 @@ export function SecurityControls({
 
   async function addPasskey() {
     if (inFlight.current) return;
-    inFlight.current = true;
-    setPending(true);
-    report("");
+    begin("passkey");
     try {
       const result = await authClient.passkey.addPasskey({ name: "DingoDocs" });
       if (result?.error)
@@ -261,9 +305,7 @@ export function SecurityControls({
     if (inFlight.current) return;
     const form = event.currentTarget;
     const formData = new FormData(form);
-    inFlight.current = true;
-    setPending(true);
-    report("");
+    begin("mfa");
     try {
       const result = await authClient.twoFactor.enable({
         password: String(formData.get("password")),
@@ -283,6 +325,7 @@ export function SecurityControls({
         secret: totpSecretFromUri(result.data.totpURI),
       });
       setVerificationCode("");
+      setArea("setup");
       report(
         "Add the key to your authenticator app, save the recovery codes, then enter a code to finish enrolment.",
       );
@@ -300,9 +343,7 @@ export function SecurityControls({
   async function verifyEnrolment(event: FormEvent) {
     event.preventDefault();
     if (inFlight.current) return;
-    inFlight.current = true;
-    setPending(true);
-    report("");
+    begin("setup");
     try {
       const result = await authClient.twoFactor.verifyTotp({
         code: normaliseOtpCode(verificationCode),
@@ -316,6 +357,7 @@ export function SecurityControls({
       }
       setEnrolment(null);
       setVerificationCode("");
+      setArea("mfa");
       report("Multi-factor authentication is now enabled.");
       await refresh();
     } catch {
@@ -334,9 +376,7 @@ export function SecurityControls({
     if (inFlight.current) return;
     const form = event.currentTarget;
     const formData = new FormData(form);
-    inFlight.current = true;
-    setPending(true);
-    report("");
+    begin("mfa");
     try {
       const result = await authClient.twoFactor.generateBackupCodes({
         password: String(formData.get("password")),
@@ -369,12 +409,11 @@ export function SecurityControls({
     const data = new FormData(form);
     const newPassword = String(data.get("newPassword"));
     if (newPassword !== String(data.get("confirmPassword"))) {
+      setArea("password");
       report("The new passwords do not match.", true);
       return;
     }
-    inFlight.current = true;
-    setPending(true);
-    report("");
+    begin("password");
     try {
       const result = await authClient.changePassword({
         currentPassword: String(data.get("currentPassword")),
@@ -404,7 +443,8 @@ export function SecurityControls({
     }
   }
 
-  async function copy(value: string, label: string) {
+  async function copy(value: string, label: string, at: Area) {
+    setArea(at);
     try {
       await navigator.clipboard.writeText(value);
       report(`${label} copied.`);
@@ -417,7 +457,7 @@ export function SecurityControls({
   }
 
   return (
-    <div className="grid gap-4 md:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
       <section
         aria-labelledby="change-password-heading"
         className="rounded-xl border bg-paper p-5 md:col-span-2"
@@ -471,6 +511,7 @@ export function SecurityControls({
             {pending ? "Saving…" : "Change password"}
           </Button>
         </form>
+        {notice("password")}
       </section>
       <section className="rounded-xl border bg-paper p-5">
         <h2 className="font-semibold">Passkeys</h2>
@@ -480,6 +521,7 @@ export function SecurityControls({
         <Button className="mt-4" onClick={addPasskey} disabled={pending}>
           Add passkey
         </Button>
+        {notice("passkey")}
       </section>
       <section className="rounded-xl border bg-paper p-5">
         <h2 className="font-semibold">Multi-factor authentication</h2>
@@ -524,6 +566,7 @@ export function SecurityControls({
             </Button>
           </form>
         ) : null}
+        {notice("mfa")}
       </section>
       {enrolment ? (
         <section
@@ -535,12 +578,24 @@ export function SecurityControls({
           </h2>
           <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-600">
             <li>
-              In your authenticator app, add an account using the setup key (or
-              paste the full otpauth link if your app accepts it).
+              Scan the QR code with your authenticator app, or add an account
+              using the setup key.
             </li>
             <li>Save the recovery codes below somewhere safe.</li>
             <li>Enter the 6-digit code your app shows to confirm.</li>
           </ol>
+          <div className="mt-4 flex flex-wrap items-center gap-4">
+            <QrCode value={enrolment.totpURI} />
+            <p className="max-w-[36ch] text-sm text-slate-600">
+              Is the app on this device?{" "}
+              <a
+                href={enrolment.totpURI}
+                className="font-medium text-[var(--harbour-700)] underline-offset-4 hover:underline"
+              >
+                Open it here
+              </a>
+            </p>
+          </div>
           {enrolment.secret ? (
             <div className="mt-4">
               <label
@@ -561,7 +616,9 @@ export function SecurityControls({
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => void copy(enrolment.secret ?? "", "Setup key")}
+                  onClick={() =>
+                    void copy(enrolment.secret ?? "", "Setup key", "setup")
+                  }
                 >
                   Copy
                 </Button>
@@ -583,7 +640,9 @@ export function SecurityControls({
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => void copy(enrolment.totpURI, "otpauth link")}
+                onClick={() =>
+                  void copy(enrolment.totpURI, "otpauth link", "setup")
+                }
               >
                 Copy
               </Button>
@@ -603,12 +662,13 @@ export function SecurityControls({
               placeholder="6-digit code"
               value={verificationCode}
               onChange={(event) => setVerificationCode(event.target.value)}
-              className={`${textField} max-w-48 font-mono tracking-[0.3em]`}
+              className={`${textField} max-w-48 font-mono tracking-[0.3em] placeholder:tracking-normal`}
             />
             <Button disabled={pending}>
               {pending ? "Verifying…" : "Verify and enable"}
             </Button>
           </form>
+          {notice("setup")}
         </section>
       ) : null}
       {recoveryCodes.length ? (
@@ -625,15 +685,29 @@ export function SecurityControls({
               <li key={code}>{code}</li>
             ))}
           </ul>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() =>
+                void copy(recoveryCodes.join("\n"), "Recovery codes", "codes")
+              }
+            >
+              Copy all
+            </Button>
+            <Button asChild variant="secondary">
+              <a
+                download="dingodocs-recovery-codes.txt"
+                href={`data:text/plain;charset=utf-8,${encodeURIComponent(
+                  `DingoDocs recovery codes\nEach code works once.\n\n${recoveryCodes.join("\n")}\n`,
+                )}`}
+              >
+                Download
+              </a>
+            </Button>
+          </div>
+          {notice("codes")}
         </section>
-      ) : null}
-      {message ? (
-        <p
-          role={error ? "alert" : "status"}
-          className={`md:col-span-2 text-sm ${error ? "text-red-700" : "text-slate-700"}`}
-        >
-          {message}
-        </p>
       ) : null}
     </div>
   );

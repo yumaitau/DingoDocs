@@ -268,7 +268,16 @@ export const authClient = {
           statusText: "BAD_REQUEST",
         },
       };
-      if (!navigator.credentials?.create) return abortedError;
+      if (!navigator.credentials?.create)
+        return {
+          data: null,
+          error: {
+            code: "PASSKEYS_NOT_SUPPORTED",
+            message: "This browser does not support passkeys here.",
+            status: 400,
+            statusText: "BAD_REQUEST",
+          },
+        };
       let credential: PublicKeyCredential | null;
       try {
         credential = (await navigator.credentials.create({

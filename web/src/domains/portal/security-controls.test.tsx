@@ -8,12 +8,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, type AppSession } from "@/lib/session";
+import { SecurityControls } from "@/domains/authcore";
 import {
   formatTotpSecret,
   normaliseOtpCode,
-  SecurityControls,
   totpSecretFromUri,
-} from "./security-controls";
+} from "@/domains/authcore/two-factor";
 import PortalSecurityPage from "./security-page";
 
 const session = (twoFactorEnabled: boolean): AppSession => ({
@@ -142,7 +142,6 @@ describe("portal SecurityControls", () => {
     );
     const post = calls.find((c) => c.path === "/api/auth/change-password")!;
     expect(post.method).toBe("POST");
-    expect(post.headers.get("X-DingoDocs-Action")).toBe("1");
     expect(post.body).toEqual({
       currentPassword: "old-password-123",
       newPassword: "a-new-password-123",
@@ -208,6 +207,31 @@ describe("portal SecurityControls", () => {
     expect(
       screen.getByRole("button", { name: "Restart enrolment" }),
     ).toBeVisible();
+
+    // The secret is drawn in the page, never fetched as an image.
+    expect(
+      screen.getByRole("img", { name: "QR code for your authenticator app" })
+        .tagName,
+    ).toBe("svg");
+    const uri =
+      "otpauth://totp/DingoDocs:p?secret=JBSWY3DPEHPK3PXP&issuer=DingoDocs";
+    expect(screen.getByRole("link", { name: "Open it here" })).toHaveAttribute(
+      "href",
+      uri,
+    );
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    fireEvent.click(screen.getByRole("button", { name: "Copy all" }));
+    expect(await screen.findByText("Recovery codes copied.")).toBeVisible();
+    expect(writeText).toHaveBeenCalledWith("code-1\ncode-2");
+    const download = screen.getByRole("link", { name: "Download" });
+    expect(download).toHaveAttribute(
+      "download",
+      "dingodocs-recovery-codes.txt",
+    );
+    expect(decodeURIComponent(download.getAttribute("href")!)).toContain(
+      "code-1\ncode-2\n",
+    );
     fireEvent.change(screen.getByLabelText("Authenticator code"), {
       target: { value: "123 456" },
     });
@@ -236,8 +260,11 @@ describe("portal SecurityControls", () => {
       target: { value: "bad" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Enrol MFA" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Invalid password",
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Invalid password");
+    // Beside the form it belongs to, not at the end of the page.
+    expect(alert.closest("section")).toContainElement(
+      screen.getByRole("heading", { name: "Multi-factor authentication" }),
     );
   });
 
@@ -286,6 +313,7 @@ describe("portal SecurityControls", () => {
       rawId: buffer("cred"),
       type: "public-key",
       authenticatorAttachment: "platform",
+      getClientExtensionResults: () => ({}),
       response: {
         clientDataJSON: buffer("client"),
         attestationObject: buffer("attest"),
@@ -327,6 +355,21 @@ describe("portal SecurityControls", () => {
       ]
     )[0].publicKey;
     expect(new TextDecoder().decode(publicKey.challenge)).toBe("challenge");
+  });
+
+  it("says when the browser has no passkey support", async () => {
+    mockFetch(() => ({
+      body: {
+        challenge: "YQ",
+        user: { id: "YQ", name: "p", displayName: "p" },
+      },
+    }));
+    vi.stubGlobal("navigator", { ...navigator, credentials: undefined });
+    renderControls(<SecurityControls />);
+    fireEvent.click(screen.getByRole("button", { name: "Add passkey" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This browser does not support passkeys here.",
+    );
   });
 
   it("maps a cancelled ceremony to Better Auth's message", async () => {

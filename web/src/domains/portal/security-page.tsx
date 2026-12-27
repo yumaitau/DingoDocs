@@ -2,12 +2,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { ConfirmButton } from "@/components/ui/confirm-button";
+import { SecurityControls } from "@/domains/authcore";
 import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
 import { describeBrowser } from "@/lib/browser";
 import { usePageTitle } from "@/lib/head";
 import { sessionQueryKey, useSession } from "@/lib/session";
 import { formatDateTime } from "./format";
-import { SecurityControls } from "./security-controls";
 import type { Device } from "./types";
 
 const securityKey = ["portal", "security"] as const;

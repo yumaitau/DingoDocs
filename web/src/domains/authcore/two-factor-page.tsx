@@ -99,7 +99,7 @@ function TwoFactorForm() {
             autoFocus
             autoComplete="one-time-code"
             inputMode="numeric"
-            pattern="[0-9 -]{6,8}"
+            pattern="[0-9 \-]{6,8}"
             maxLength={8}
             value={code}
             onChange={(event) => setCode(event.target.value)}
