@@ -481,7 +481,7 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     ).toBeNull();
   });
 
-  it("renders TemplatesPage latest vs superseded templates with proper links", async () => {
+  it("renders TemplatesPage latest vs superseded templates with client names and filters", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -505,6 +505,7 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
                   name: "Legacy Template",
                   version: 1,
                   clientId: "cli-1",
+                  clientName: "Harbour Bank",
                   supersededAt: "2026-11-01T00:00:00Z",
                   sections: [{ id: "s1", type: "findings" }],
                 },
@@ -518,6 +519,9 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     renderRoutes("/templates", <TemplatesPage />, "/templates");
     expect(await screen.findByText("Consultancy Standard")).toBeInTheDocument();
     expect(screen.getByText("Legacy Template")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Client: Harbour Bank · 1 sections · Superseded/),
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Edit layout" })).toHaveAttribute(
       "href",
       "/templates/tpl-latest",
@@ -527,5 +531,23 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     });
     expect(copyLinks).toHaveLength(2);
     expect(copyLinks[1]).toHaveAttribute("href", "/templates/new?copy=tpl-old");
+
+    fireEvent.change(screen.getByLabelText("Template version"), {
+      target: { value: "latest" },
+    });
+    expect(screen.getByText("Consultancy Standard")).toBeInTheDocument();
+    expect(screen.queryByText("Legacy Template")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Showing 1 of 2 templates",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("Legacy Template")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Search templates"), {
+      target: { value: "Harbour" },
+    });
+    expect(screen.queryByText("Consultancy Standard")).toBeNull();
+    expect(screen.getByText("Legacy Template")).toBeInTheDocument();
   });
 });

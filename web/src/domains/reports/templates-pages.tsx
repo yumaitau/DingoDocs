@@ -1,6 +1,7 @@
 // OWNED BY reports. Ports of src/app/(app)/templates/{page,new/page,[id]/page}.tsx.
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Plus } from "lucide-react";
+import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { action, api } from "@/lib/api";
@@ -18,18 +19,46 @@ type TemplateCard = {
   name: string;
   version: number;
   clientId: string | null;
+  clientName?: string | null;
   supersededAt: string | null;
   sections: Array<{ id: string; type: string }>;
 };
 
+const filterControlClass =
+  "mt-1 min-h-11 w-full rounded-md border bg-paper px-3 text-sm outline-none focus:border-[var(--harbour-500)]";
+
 export function TemplatesPage() {
   usePageTitle("Templates");
+  const [query, setQuery] = useState("");
+  const [versionFilter, setVersionFilter] = useState<
+    "all" | "latest" | "superseded"
+  >("all");
   const { data, error } = useQuery({
     queryKey: ["reports", "templates"],
     queryFn: () =>
       api<{ templates: TemplateCard[] }>("/api/app/reports/templates"),
   });
   throwIfNotFound(error);
+
+  const templates = data?.templates ?? [];
+  const normalisedQuery = query.trim().toLowerCase();
+  const filteredTemplates = templates.filter((template) => {
+    if (versionFilter === "latest" && template.supersededAt) return false;
+    if (versionFilter === "superseded" && !template.supersededAt) return false;
+    if (!normalisedQuery) return true;
+    const scopeText = template.clientId
+      ? `${template.clientName ?? ""} client-specific`
+      : "organisation";
+    const sectionText = template.sections
+      .map((s) => s.type.replaceAll("_", " "))
+      .join(" ");
+    return `${template.name} ${scopeText} ${sectionText}`
+      .toLowerCase()
+      .includes(normalisedQuery);
+  });
+  const hasFilter = normalisedQuery !== "" || versionFilter !== "all";
+  const latestCount = templates.filter((t) => !t.supersededAt).length;
+
   return (
     <>
       <PageHeader
@@ -54,60 +83,123 @@ export function TemplatesPage() {
         {!data ? (
           <PageLoading />
         ) : (
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            {data.templates.map((template) => (
-              <article
-                key={template.id}
-                className="rounded-xl border bg-paper p-5"
+          <>
+            {templates.length ? (
+              <section
+                aria-label="Filter report templates"
+                className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
               >
-                <BookOpen className="size-5 text-[var(--harbour-600)]" />
-                <div className="mt-4 flex items-center justify-between gap-3">
-                  <h2 className="font-semibold">{template.name}</h2>
-                  <span className="font-mono text-xs text-slate-500">
-                    v{template.version}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  {template.clientId ? "Client-specific" : "Organisation"} ·{" "}
-                  {template.sections.length} sections ·{" "}
-                  {template.supersededAt ? "Superseded" : "Latest"}
+                <label className="block min-w-52 flex-1 text-sm font-medium">
+                  Search templates
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Name, client, or section"
+                    className={filterControlClass}
+                  />
+                </label>
+                <label className="block w-full text-sm font-medium sm:w-48">
+                  Template version
+                  <select
+                    value={versionFilter}
+                    onChange={(event) =>
+                      setVersionFilter(
+                        event.target.value as "all" | "latest" | "superseded",
+                      )
+                    }
+                    className={filterControlClass}
+                  >
+                    <option value="all">All versions</option>
+                    <option value="latest">Latest only</option>
+                    <option value="superseded">Superseded</option>
+                  </select>
+                </label>
+                {hasFilter ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setQuery("");
+                      setVersionFilter("all");
+                    }}
+                  >
+                    Reset
+                  </Button>
+                ) : null}
+                <p
+                  role="status"
+                  className="ml-auto self-center text-xs text-slate-500"
+                >
+                  {hasFilter
+                    ? `Showing ${filteredTemplates.length} of ${templates.length} templates`
+                    : `${templates.length} ${templates.length === 1 ? "template" : "templates"}${latestCount < templates.length ? ` · ${latestCount} latest` : ""}`}
                 </p>
-                <div className="mt-4 flex flex-wrap gap-2 text-xs">
-                  {template.sections.map((section, index) => (
-                    <span
-                      key={`${section.id}-${index}`}
-                      className="rounded-full bg-muted px-2 py-1"
-                    >
-                      {section.type.replaceAll("_", " ")}
+              </section>
+            ) : null}
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              {filteredTemplates.map((template) => (
+                <article
+                  key={template.id}
+                  className="rounded-xl border bg-paper p-5"
+                >
+                  <BookOpen className="size-5 text-[var(--harbour-600)]" />
+                  <div className="mt-4 flex items-center justify-between gap-3">
+                    <h2 className="font-semibold">{template.name}</h2>
+                    <span className="font-mono text-xs text-slate-500">
+                      v{template.version}
                     </span>
-                  ))}
-                </div>
-                <div className="mt-5 flex gap-3">
-                  {!template.supersededAt && (
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {template.clientId
+                      ? template.clientName
+                        ? `Client: ${template.clientName}`
+                        : "Client-specific"
+                      : "Organisation"}{" "}
+                    · {template.sections.length} sections ·{" "}
+                    {template.supersededAt ? "Superseded" : "Latest"}
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2 text-xs">
+                    {template.sections.map((section, index) => (
+                      <span
+                        key={`${section.id}-${index}`}
+                        className="rounded-full bg-muted px-2 py-1"
+                      >
+                        {section.type.replaceAll("_", " ")}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="mt-5 flex gap-3">
+                    {!template.supersededAt && (
+                      <Button asChild variant="secondary">
+                        <Link
+                          to={`/templates/${encodeURIComponent(template.id)}`}
+                        >
+                          Edit layout
+                        </Link>
+                      </Button>
+                    )}
                     <Button asChild variant="secondary">
                       <Link
-                        to={`/templates/${encodeURIComponent(template.id)}`}
+                        to={`/templates/new?copy=${encodeURIComponent(template.id)}`}
                       >
-                        Edit layout
+                        Use as starting point
                       </Link>
                     </Button>
-                  )}
-                  <Button asChild variant="secondary">
-                    <Link
-                      to={`/templates/new?copy=${encodeURIComponent(template.id)}`}
-                    >
-                      Use as starting point
-                    </Link>
-                  </Button>
+                  </div>
+                </article>
+              ))}
+              {!templates.length ? (
+                <div className="col-span-full rounded-xl border bg-paper p-14 text-center text-sm text-slate-500">
+                  No report templates yet.
                 </div>
-              </article>
-            ))}
-            {!data.templates.length ? (
-              <div className="col-span-full rounded-xl border bg-paper p-14 text-center text-sm text-slate-500">
-                No report templates yet.
-              </div>
-            ) : null}
-          </div>
+              ) : !filteredTemplates.length ? (
+                <div className="col-span-full rounded-xl border bg-paper p-14 text-center text-sm text-slate-500">
+                  No report templates match the active filter.
+                </div>
+              ) : null}
+            </div>
+          </>
         )}
       </div>
     </>

@@ -617,13 +617,17 @@ func TestReportTemplateClientVisibilityChunkedActionsAndArchivedEdit(t *testing.
 		}
 		return false
 	}
-	hasTemplateCard := func(rows []templateCard, id string) bool {
+	findTemplateCard := func(rows []templateCard, id string) (templateCard, bool) {
 		for _, r := range rows {
 			if r.ID == id {
-				return true
+				return r, true
 			}
 		}
-		return false
+		return templateCard{}, false
+	}
+	hasTemplateCard := func(rows []templateCard, id string) bool {
+		_, ok := findTemplateCard(rows, id)
+		return ok
 	}
 
 	// Owner sees active org/client templates, never templates for soft-deleted clients.
@@ -639,6 +643,12 @@ func TestReportTemplateClientVisibilityChunkedActionsAndArchivedEdit(t *testing.
 	}](t, h.do("GET", "/api/app/reports/templates", nil, false))
 	if hasTemplateCard(ownerTpls.Templates, deletedTplID) {
 		t.Fatalf("owner templates page leaked deleted-client template: %+v", ownerTpls.Templates)
+	}
+	if card, ok := findTemplateCard(ownerTpls.Templates, orgTplID); !ok || card.ClientName != nil {
+		t.Fatalf("expected org template with nil clientName, got %+v (ok=%v)", card, ok)
+	}
+	if card, ok := findTemplateCard(ownerTpls.Templates, hiddenTplID); !ok || card.ClientName == nil || *card.ClientName != "Hidden Template Client" {
+		t.Fatalf("expected clientName on client-specific template, got %+v (ok=%v)", card, ok)
 	}
 	if w := h.do("GET", "/api/app/reports/templates/"+deletedTplID, nil, false); w.Code != 404 {
 		t.Fatalf("owner GET deleted-client template => %d %s, want 404", w.Code, w.Body.String())

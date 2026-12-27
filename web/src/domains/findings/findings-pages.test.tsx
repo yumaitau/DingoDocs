@@ -569,6 +569,86 @@ describe("FindingsSection", () => {
       screen.getByRole("button", { name: "Link selected evidence" }),
     ).toBeDisabled();
   });
+
+  it("filters engagement findings by search query, severity, and status with reset", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          findings: [
+            sampleFinding({
+              id: findingIdOne,
+              identifier: "F-001",
+              title: "Broken object level authorisation",
+              severity: "high",
+              status: "draft",
+              cve: "CVE-2026-1001",
+              comparison: null,
+            }),
+            sampleFinding({
+              id: findingIdTwo,
+              identifier: "F-002",
+              title: "Verbose error stack traces",
+              severity: "low",
+              status: "published",
+              cve: null,
+              cwe: "CWE-209",
+              comparison: null,
+            }),
+          ],
+          templates: [{ id: "tpl-1", title: "BOLA", version: 1 }],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+        }),
+      ),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    expect(
+      await screen.findByText("Broken object level authorisation"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Verbose error stack traces")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("2 findings");
+
+    fireEvent.change(screen.getByLabelText("Filter severity"), {
+      target: { value: "low" },
+    });
+    expect(screen.queryByText("Broken object level authorisation")).toBeNull();
+    expect(screen.getByText("Verbose error stack traces")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Showing 1 of 2 findings",
+    );
+
+    fireEvent.change(screen.getByLabelText("Filter status"), {
+      target: { value: "draft" },
+    });
+    expect(
+      screen.getByText("No findings match the active filter."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(
+      screen.getByText("Broken object level authorisation"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Verbose error stack traces")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter findings"), {
+      target: { value: "CWE-209" },
+    });
+    expect(screen.queryByText("Broken object level authorisation")).toBeNull();
+    expect(screen.getByText("Verbose error stack traces")).toBeInTheDocument();
+  });
 });
 
 describe("FindingAssistPanel", () => {

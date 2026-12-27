@@ -764,6 +764,7 @@ type templateCard struct {
 	Name         string     `json:"name"`
 	Version      int        `json:"version"`
 	ClientID     *string    `json:"clientId"`
+	ClientName   *string    `json:"clientName,omitempty"`
 	SupersededAt *db.Time   `json:"supersededAt"`
 	Sections     []idAndTyp `json:"sections"`
 }
@@ -784,18 +785,35 @@ func (h *handlers) templatesPageData(w http.ResponseWriter, r *http.Request) {
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		var targs db.Args
 		tWhere := templateVisibilityWhere(actor, &targs)
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+templateColsT+` from report_templates t
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select t.id::text, t.name, t.version, t.client_id::text, c.name, t.superseded_at, t.definition from report_templates t
 left join clients c on c.id = t.client_id and c.organisation_id = t.organisation_id
 where `+tWhere+` order by t.created_at desc, t.id desc`, targs.Values()...)
 		if err != nil {
 			return err
 		}
-		list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*TemplateRow, error) { return scanTemplate(row) })
+		type templateListRow struct {
+			ID           string
+			Name         string
+			Version      int
+			ClientID     *string
+			ClientName   *string
+			SupersededAt *db.Time
+			Definition   json.RawMessage
+		}
+		list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (templateListRow, error) {
+			var t templateListRow
+			err := row.Scan(&t.ID, &t.Name, &t.Version, &t.ClientID, &t.ClientName, &t.SupersededAt, &t.Definition)
+			return t, err
+		})
 		if err != nil {
 			return err
 		}
 		for _, t := range list {
-			c := templateCard{ID: t.ID, Name: t.Name, Version: t.Version, ClientID: t.ClientID, SupersededAt: t.SupersededAt, Sections: []idAndTyp{}}
+			c := templateCard{
+				ID: t.ID, Name: t.Name, Version: t.Version,
+				ClientID: t.ClientID, ClientName: t.ClientName,
+				SupersededAt: t.SupersededAt, Sections: []idAndTyp{},
+			}
 			var def struct {
 				Sections []idAndTyp `json:"sections"`
 			}

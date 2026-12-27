@@ -6,6 +6,7 @@ import {
   Plus,
   ShieldCheck,
 } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
@@ -96,6 +97,9 @@ type SectionData = {
 
 export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   const encodedEngagementId = encodeURIComponent(engagementId);
+  const [search, setSearch] = useState("");
+  const [severityFilter, setSeverityFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const { data } = useQuery({
     ...sectionQueryOptions,
     queryKey: ["findings", "engagement", engagementId, "findings"],
@@ -112,6 +116,25 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   );
   if (!data) return null;
   const { findings: rows, templates, evidence, qaIssues } = data;
+  const normalisedSearch = search.trim().toLowerCase();
+  const filteredRows = rows.filter((finding) => {
+    if (severityFilter && finding.severity !== severityFilter) return false;
+    if (statusFilter && finding.status !== statusFilter) return false;
+    if (!normalisedSearch) return true;
+    const haystack = [
+      finding.identifier,
+      finding.title,
+      finding.cve ?? "",
+      finding.cwe ?? "",
+      finding.owasp ?? "",
+      finding.clientOwner ?? "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(normalisedSearch);
+  });
+  const hasFilter =
+    normalisedSearch !== "" || severityFilter !== "" || statusFilter !== "";
 
   return (
     <div className="space-y-6">
@@ -255,8 +278,77 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
         </section>
       ) : null}
 
+      {rows.length ? (
+        <section
+          aria-label="Filter engagement findings"
+          className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
+        >
+          <label className="block min-w-52 flex-1 text-sm font-medium">
+            Filter findings
+            <input
+              type="search"
+              className={field}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Identifier, title, CVE, or CWE"
+            />
+          </label>
+          <label className="block w-full text-sm font-medium sm:w-44">
+            Filter severity
+            <select
+              className={field}
+              value={severityFilter}
+              onChange={(event) => setSeverityFilter(event.target.value)}
+            >
+              <option value="">All severities</option>
+              {severities.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block w-full text-sm font-medium sm:w-48">
+            Filter status
+            <select
+              className={field}
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+            >
+              <option value="">All statuses</option>
+              {statuses.map((status) => (
+                <option key={status} value={status}>
+                  {status.replaceAll("_", " ")}
+                </option>
+              ))}
+            </select>
+          </label>
+          {hasFilter ? (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setSearch("");
+                setSeverityFilter("");
+                setStatusFilter("");
+              }}
+            >
+              Reset
+            </Button>
+          ) : null}
+          <p
+            role="status"
+            className="ml-auto self-center text-xs text-slate-500"
+          >
+            {hasFilter
+              ? `Showing ${filteredRows.length} of ${rows.length} findings`
+              : `${rows.length} ${rows.length === 1 ? "finding" : "findings"}`}
+          </p>
+        </section>
+      ) : null}
+
       <div className="space-y-4">
-        {rows.map((finding) => (
+        {filteredRows.map((finding) => (
           <FindingRecord
             key={finding.id}
             finding={finding}
@@ -268,6 +360,10 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
         {!rows.length ? (
           <div className="rounded-xl border bg-paper p-12 text-center text-sm text-slate-500">
             No findings have been created for this engagement.
+          </div>
+        ) : !filteredRows.length ? (
+          <div className="rounded-xl border bg-paper p-12 text-center text-sm text-slate-500">
+            No findings match the active filter.
           </div>
         ) : null}
       </div>
