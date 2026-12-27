@@ -1070,9 +1070,12 @@ func TestTwoFactorRotatedTokenDisabledUserAndStopImpersonatingRevoked(t *testing
 	// 2. Disabled user holding a two_factor sign-in cookie is rejected with 403 USER_DISABLED
 	// and backup codes are NOT consumed even when disableSession=true.
 	c2 := h.client()
-	ch := c2.do("POST", "/api/auth/sign-in/email", map[string]any{"email": email, "password": pw}, ip(133))
+	ch := c2.do("POST", "/api/auth/sign-in/email", map[string]any{"email": email, "password": pw, "callbackURL": "/engagements"}, ip(133))
 	if ch.status != 200 || ch.body["twoFactorRedirect"] != true {
 		t.Fatalf("challenge: %d %s", ch.status, ch.raw)
+	}
+	if loc := ch.header.Get("Location"); loc != "" {
+		t.Fatalf("2FA challenge must not emit Location header, got %q", loc)
 	}
 	if _, err := h.pool.Exec(ctx, `update users set disabled_at = now() where id = $1`, userID); err != nil {
 		t.Fatal(err)
@@ -1284,5 +1287,47 @@ values ($1, $2, now() + interval '1 hour', $3) returning id::text`, ownerA, "imp
 	// Demoting the disabled ownerB while active ownerA remains must succeed.
 	if role, err := port.UpdateOrganisationMemberRole(ctx, authz.Actor{OrganisationID: org, UserID: ownerA}, ownerB, "consultant"); err != nil || role != "consultant" {
 		t.Fatalf("expected demoting disabled second owner to succeed, got role=%q err=%v", role, err)
+	}
+
+	// Disabled or actively banned invitees cannot accept an invitation, while an expired-ban
+	// invitee can accept via HTTP and receives the active-organisation cookie.
+	disabledInviteeEmail := unique("disabled-invitee")
+	disabledInviteeID := h.createUser(disabledInviteeEmail, pw, true, false)
+	disabledInvToken := h.invitation(org, disabledInviteeEmail, "consultant", ownerA)
+	if _, err := h.pool.Exec(ctx, `update users set disabled_at = now() where id = $1`, disabledInviteeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := port.AcceptSecureInvitation(ctx, disabledInviteeID, disabledInviteeEmail, disabledInvToken); !strings.Contains(domainMessage(err), "invalid") {
+		t.Fatalf("expected disabled invitee acceptance to fail, got %v", err)
+	}
+
+	bannedInviteeEmail := unique("banned-invitee")
+	bannedInviteeID := h.createUser(bannedInviteeEmail, pw, true, false)
+	bannedInvToken := h.invitation(org, bannedInviteeEmail, "consultant", ownerA)
+	if _, err := h.pool.Exec(ctx, `update users set banned = true, ban_expires = now() + interval '1 day' where id = $1`, bannedInviteeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := port.AcceptSecureInvitation(ctx, bannedInviteeID, bannedInviteeEmail, bannedInvToken); !strings.Contains(domainMessage(err), "invalid") {
+		t.Fatalf("expected actively banned invitee acceptance to fail, got %v", err)
+	}
+
+	// Expire the ban and accept via the SPA endpoint; response must set active org cookie.
+	if _, err := h.pool.Exec(ctx, `update users set ban_expires = now() - interval '1 hour' where id = $1`, bannedInviteeID); err != nil {
+		t.Fatal(err)
+	}
+	invClient := h.signIn(bannedInviteeEmail, pw, ip(141))
+	acc := invClient.do("POST", "/api/app/authcore/invite/"+bannedInvToken+"/accept", map[string]any{}, ip(142))
+	if acc.status != 200 || acc.body["ok"] != true {
+		t.Fatalf("accept invitation => %d %s", acc.status, acc.raw)
+	}
+	foundOrgCookie := false
+	for _, sc := range acc.header.Values("Set-Cookie") {
+		if strings.HasPrefix(sc, authz.ActiveOrganisationCookie+"="+org+";") {
+			foundOrgCookie = true
+			break
+		}
+	}
+	if !foundOrgCookie {
+		t.Fatalf("expected %s=%s Set-Cookie on accept invitation, got %v", authz.ActiveOrganisationCookie, org, acc.header.Values("Set-Cookie"))
 	}
 }

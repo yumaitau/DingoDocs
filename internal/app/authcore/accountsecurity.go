@@ -85,7 +85,7 @@ func (s *AccountSecurity) actorRole(ctx context.Context, a authz.Actor) (authz.R
 join organisations o on o.id = m.organisation_id
 join users u on u.id = m.user_id
 where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null
-  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`,
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1 for share of m`,
 		a.OrganisationID, a.UserID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", apperr.Domain("User is not an active organisation member")
@@ -103,14 +103,15 @@ func (s *AccountSecurity) RevokeOrganisationUserSessions(ctx context.Context, a 
 func (s *AccountSecurity) RevokeOrganisationUserSessionsCount(ctx context.Context, a authz.Actor, userID string) (int, error) {
 	var count int
 	err := s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
-		actorRole, err := s.actorRole(ctx, a)
-		if err != nil {
+		q := s.d.DB.Q(ctx)
+		// Serialise member role mutations per organisation before reading actor
+		// role or taking row locks so concurrent owner demotions or SCIM
+		// deactivations cannot race or deadlock.
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+a.OrganisationID); err != nil {
 			return err
 		}
-		q := s.d.DB.Q(ctx)
-		// Serialise member role mutations per organisation before taking row locks
-		// so concurrent owner demotions or SCIM deactivations cannot deadlock.
-		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+a.OrganisationID); err != nil {
+		actorRole, err := s.actorRole(ctx, a)
+		if err != nil {
 			return err
 		}
 		var memberID, memberRole string
@@ -181,6 +182,10 @@ func (s *AccountSecurity) CreateSecureInvitation(ctx context.Context, a authz.Ac
 	}
 	var id string
 	err := s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+a.OrganisationID); err != nil {
+			return err
+		}
 		actorRole, err := s.actorRole(ctx, a)
 		if err != nil {
 			return err
@@ -188,7 +193,7 @@ func (s *AccountSecurity) CreateSecureInvitation(ctx context.Context, a authz.Ac
 		if !authz.CanGrantRole(actorRole, authz.Role(role)) {
 			return apperr.Domain("Cannot invite a more privileged role")
 		}
-		if err := s.d.DB.Q(ctx).QueryRow(ctx, `insert into organisation_invitations (organisation_id, email, role, token_hash, invited_by, expires_at)
+		if err := q.QueryRow(ctx, `insert into organisation_invitations (organisation_id, email, role, token_hash, invited_by, expires_at)
 values ($1, $2, $3, $4, $5, $6) returning id`, a.OrganisationID, emailAddr, role, sha256Hex(token), a.UserID, time.Now().Add(72*time.Hour)).Scan(&id); err != nil {
 			return err
 		}
@@ -243,6 +248,15 @@ func (s *AccountSecurity) AcceptSecureInvitation(ctx context.Context, userID, us
 where token_hash = $2 and email = $3 and accepted_at is null and revoked_at is null and expires_at > $1
   and exists (select 1 from organisations o where o.id = organisation_invitations.organisation_id and o.deleted_at is null)
 returning id, organisation_id, role, invited_by`, now, sha256Hex(token), strings.ToLower(strings.TrimSpace(userEmail))).Scan(&invID, &orgID, &role, &invitedBy)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperr.Domain(invalidInvitation)
+		}
+		if err != nil {
+			return err
+		}
+		var activeUser string
+		err = q.QueryRow(ctx, `select id from users
+where id = $1 and disabled_at is null and not (banned and (ban_expires is null or ban_expires > $2)) limit 1 for share`, userID, now).Scan(&activeUser)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperr.Domain(invalidInvitation)
 		}
@@ -316,30 +330,21 @@ func (s *AccountSecurity) UpdateOrganisationMemberRole(ctx context.Context, a au
 	var updated string
 	err := s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
-		var actorRoleStr string
-		err := q.QueryRow(ctx, `select m.role from organisation_members m
-join organisations o on o.id = m.organisation_id
-join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.deleted_at is null
-  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`,
-			a.OrganisationID, a.UserID).Scan(&actorRoleStr)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apperr.Domain("User is not an active organisation member")
+		// Serialise member role mutations per organisation before reading actor
+		// role or taking row locks so concurrent owner demotions or SCIM
+		// deactivations cannot race or deadlock.
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+a.OrganisationID); err != nil {
+			return err
 		}
+		actorRole, err := s.actorRole(ctx, a)
 		if err != nil {
 			return err
 		}
 		if userID == a.UserID {
 			return apperr.Domain("Cannot change your own role")
 		}
-		actorRole := authz.Role(actorRoleStr)
 		if !authz.CanGrantRole(actorRole, authz.Role(role)) {
 			return apperr.Domain("Cannot assign a more privileged role")
-		}
-		// Serialise member role mutations per organisation before taking row locks
-		// so concurrent owner demotions or SCIM deactivations cannot deadlock.
-		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+a.OrganisationID); err != nil {
-			return err
 		}
 		var memberID, memberRole string
 		err = q.QueryRow(ctx, `select id, role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`,

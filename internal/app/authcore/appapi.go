@@ -347,9 +347,15 @@ func (a *appAPI) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteActionError(w, r, apperr.Validation(apperr.Issue{Code: "too_small", Path: []any{}, Message: "Too small: expected string to have >=20 characters"}), "")
 		return
 	}
-	if _, err := a.security.AcceptSecureInvitation(r.Context(), s.User.ID, s.User.Email, token); err != nil {
+	orgID, err := a.security.AcceptSecureInvitation(r.Context(), s.User.ID, s.User.Email, token)
+	if err != nil {
 		httpx.WriteActionError(w, r, err, "Could not accept the invitation")
 		return
+	}
+	if orgID != "" {
+		maxAge := 60 * 60 * 24 * 30
+		w.Header().Add("Set-Cookie", session.Serialize(authz.ActiveOrganisationCookie, orgID, session.CookieOptions{
+			MaxAge: &maxAge, Path: "/", HTTPOnly: true, Secure: a.d.Config.SecureCookies || a.d.Config.Production, SameSite: "lax"}))
 	}
 	httpx.WriteJSON(w, http.StatusOK, actionOK{OK: true, Redirect: "/dashboard"})
 }

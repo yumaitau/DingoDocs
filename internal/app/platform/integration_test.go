@@ -988,6 +988,46 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 		if strings.Contains(string(body), "Hidden Deleted Eng Task 99") {
 			t.Fatalf("dashboard tasks leaked task belonging to soft-deleted engagement: %s", string(body))
 		}
+
+		// Platform acceptInvitation refuses disabled invitees and sets active-org cookie on accept.
+		invOrg := f.org("Invite Cookie Org")
+		invOwner := f.user("Invite Cookie Owner")
+		f.member(invOrg, invOwner, "organisation_owner")
+		disabledInvitee := f.user("Disabled Platform Invitee")
+		var disabledInviteeEmail string
+		if err := f.pool.QueryRow(context.Background(), `select email from users where id = $1`, disabledInvitee).Scan(&disabledInviteeEmail); err != nil {
+			t.Fatal(err)
+		}
+		tokDisabled := "platform-disabled-invite-token-12345"
+		f.exec(`insert into organisation_invitations (organisation_id, email, role, token_hash, invited_by, expires_at) values ($1, $2, 'consultant', $3, $4, now() + interval '1 day')`,
+			invOrg, disabledInviteeEmail, hashOf(tokDisabled), invOwner)
+		f.exec(`update users set disabled_at = now() where id = $1`, disabledInvitee)
+		if _, err := f.h.AcceptSecureInvitation(context.Background(), disabledInvitee, disabledInviteeEmail, tokDisabled); err == nil || !strings.Contains(err.Error(), "invalid") {
+			t.Fatalf("expected disabled invitee refusal, got %v", err)
+		}
+		activeInvitee := f.user("Active Platform Invitee")
+		var activeInviteeEmail string
+		if err := f.pool.QueryRow(context.Background(), `select email from users where id = $1`, activeInvitee).Scan(&activeInviteeEmail); err != nil {
+			t.Fatal(err)
+		}
+		tokActive := "platform-active-invite-token-123456"
+		f.exec(`insert into organisation_invitations (organisation_id, email, role, token_hash, invited_by, expires_at) values ($1, $2, 'consultant', $3, $4, now() + interval '1 day')`,
+			invOrg, activeInviteeEmail, hashOf(tokActive), invOwner)
+		invClient := f.signedIn(activeInvitee)
+		resp, body = invClient.do("POST", "/api/app/platform/invitations/"+tokActive+"/accept", nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("platform accept invitation => %d %s", resp.StatusCode, string(body))
+		}
+		hasCookie := false
+		for _, sc := range resp.Header.Values("Set-Cookie") {
+			if strings.HasPrefix(sc, authz.ActiveOrganisationCookie+"="+invOrg+";") {
+				hasCookie = true
+				break
+			}
+		}
+		if !hasCookie {
+			t.Fatalf("expected %s=%s Set-Cookie on platform acceptInvitation, got %v", authz.ActiveOrganisationCookie, invOrg, resp.Header.Values("Set-Cookie"))
+		}
 	})
 }
 

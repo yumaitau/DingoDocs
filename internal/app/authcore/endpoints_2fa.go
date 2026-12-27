@@ -98,6 +98,7 @@ func (e *Engine) twoFactorSignInHook(c *rc, user *userRow, s *sessionRow) (any, 
 	}); err != nil {
 		return nil, false, err
 	}
+	c.headers.Del("Location")
 	c.deleteSessionCookie(true)
 	c.setSignedCookie(c.twoFactorCookieName(), identifier, e.authCookieOptions(&maxAge))
 	methods := []string{}

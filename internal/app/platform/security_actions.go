@@ -22,6 +22,7 @@ import (
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
@@ -200,9 +201,15 @@ func (h *handler) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteActionError(w, r, tooSmall("token", 20), "")
 		return
 	}
-	if err := h.acceptInvitationVia(r.Context(), s.User.ID, s.User.Email, token); err != nil {
+	orgID, err := h.acceptInvitationVia(r.Context(), s.User.ID, s.User.Email, token)
+	if err != nil {
 		httpx.WriteActionError(w, r, err, "")
 		return
+	}
+	if orgID != "" {
+		maxAge := 60 * 60 * 24 * 30
+		w.Header().Add("Set-Cookie", session.Serialize(authz.ActiveOrganisationCookie, orgID, session.CookieOptions{
+			MaxAge: &maxAge, Path: "/", HTTPOnly: true, Secure: h.d.Config.SecureCookies || h.d.Config.Production, SameSite: "lax"}))
 	}
 	writeRedirect(w, "/dashboard")
 }

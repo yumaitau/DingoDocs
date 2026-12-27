@@ -61,13 +61,11 @@ func (h *handler) createInvitationVia(ctx context.Context, actor authz.Actor, ad
 	return err
 }
 
-func (h *handler) acceptInvitationVia(ctx context.Context, userID, email, token string) error {
+func (h *handler) acceptInvitationVia(ctx context.Context, userID, email, token string) (string, error) {
 	if p := h.security(); p != nil {
-		_, err := p.AcceptSecureInvitation(ctx, userID, email, token)
-		return err
+		return p.AcceptSecureInvitation(ctx, userID, email, token)
 	}
-	_, err := h.AcceptSecureInvitation(ctx, userID, email, token)
-	return err
+	return h.AcceptSecureInvitation(ctx, userID, email, token)
 }
 
 func (h *handler) revokeInvitationVia(ctx context.Context, actor authz.Actor, invitationID string) error {

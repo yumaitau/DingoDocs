@@ -216,7 +216,7 @@ func (h *handlers) createFor(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if principal.UserID == "" {
-		return errors.New("API key does not have an attributable owner")
+		return apperr.Domain("API key does not have an attributable owner")
 	}
 	var created *Created
 	err = h.d.Auth.RunInOrganisation(r.Context(), principal, func(ctx context.Context) error {
@@ -306,7 +306,7 @@ func (h *handlers) transitionFor(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if writer.UserID == "" {
-		return errors.New("API key does not have an attributable owner")
+		return apperr.Domain("API key does not have an attributable owner")
 	}
 	var updated *ReportRow
 	var emit func(context.Context)
@@ -364,7 +364,7 @@ func (h *handlers) exportFor(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if writer.UserID == "" {
-		return errors.New("API key does not have an attributable owner")
+		return apperr.Domain("API key does not have an attributable owner")
 	}
 	var body struct {
 		Format *string `json:"format"`
