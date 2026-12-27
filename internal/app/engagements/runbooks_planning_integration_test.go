@@ -311,6 +311,25 @@ where organisation_id = $1 and id <> $2 and name = 'Recurring assessment'`, org,
 			t.Fatalf("expected clientId and archived flag in /programs engagements, got %s", string(progsResp.Raw))
 		}
 
+		// /schedule exposes archived state so the UI can disable read-only recurrence edits.
+		schedResp := e.do("GET", "/api/app/engagements/schedule", nil, ownerCookie, "")
+		if schedResp.Status != 200 {
+			t.Fatalf("schedule status = %d %s", schedResp.Status, string(schedResp.Raw))
+		}
+		var sawSchedActive, sawSchedArchived bool
+		for _, raw := range schedResp.Body["rows"].([]any) {
+			row := raw.(map[string]any)
+			if row["id"] == engagement && row["archived"] == nil {
+				sawSchedActive = true
+			}
+			if row["id"] == archived && row["archived"] == true {
+				sawSchedArchived = true
+			}
+		}
+		if !sawSchedActive || !sawSchedArchived {
+			t.Fatalf("expected archived flag in /schedule rows, got %s", string(schedResp.Raw))
+		}
+
 		// Opportunity stage updates work for visible opportunities, audit transitions, and reject invalid/hidden targets.
 		oppID := httpx.NewUUID()
 		e.exec(`insert into opportunities (id, organisation_id, client_id, name, stage) values ($1, $2, $3, 'API Assessment', 'lead')`, oppID, org, client)

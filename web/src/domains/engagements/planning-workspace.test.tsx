@@ -271,6 +271,25 @@ describe("Planning pages", () => {
               recurrence: null,
               clientName: "Harbour Health",
             },
+            {
+              id: "eng-3",
+              name: "Dateless recurring test",
+              status: "proposed",
+              startDate: null,
+              endDate: null,
+              recurrence: "monthly",
+              clientName: "Harbour Health",
+            },
+            {
+              id: "eng-4",
+              name: "Archived annual review",
+              status: "archived",
+              archived: true,
+              startDate: "2026-08-01",
+              endDate: "2026-08-05",
+              recurrence: "quarterly",
+              clientName: "Northstar Bank",
+            },
           ],
         });
       }),
@@ -291,7 +310,12 @@ describe("Planning pages", () => {
       "/schedule?month=2026-09",
     );
     expect(
-      screen.getByText(/Harbour Health · Not set → Not set · proposed/),
+      screen.getAllByText(/Harbour Health · Not set → Not set · proposed/),
+    ).toHaveLength(2);
+    expect(
+      screen.getByText(
+        "Set start and end dates on the engagement to create the next occurrence.",
+      ),
     ).toBeInTheDocument();
 
     const createNextButtons = screen.getAllByRole("button", {
@@ -299,6 +323,15 @@ describe("Planning pages", () => {
     });
     expect(createNextButtons[0]).toBeEnabled();
     expect(createNextButtons[1]).toBeDisabled();
+    expect(createNextButtons[2]).toBeDisabled();
+    expect(createNextButtons[3]).toBeEnabled();
+
+    const recurrenceSelects = screen.getAllByLabelText("Recurrence");
+    const saveButtons = screen.getAllByRole("button", { name: "Save" });
+    expect(recurrenceSelects[0]).toBeEnabled();
+    expect(saveButtons[0]).toBeEnabled();
+    expect(recurrenceSelects[3]).toBeDisabled();
+    expect(saveButtons[3]).toBeDisabled();
 
     fireEvent.submit(createNextButtons[0].closest("form")!);
     await waitFor(() =>

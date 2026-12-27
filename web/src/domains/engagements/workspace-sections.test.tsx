@@ -13,7 +13,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserNavigation } from "@/lib/api";
 import type { Engagement, Workspace } from "./types";
-import { ActionForm } from "./ui";
+import { ActionForm, formatDateTime } from "./ui";
 import { EngagementWorkspaceSection } from "./workspace-sections";
 
 const engagementId = "11111111-1111-4111-8111-111111111111";
@@ -851,6 +851,16 @@ describe("Managed engagement workspace sections", () => {
           status: "in_progress",
           priority: "urgent",
           assigneeId: "user-1",
+          dueAt: "2026-08-12T04:00:00Z",
+        },
+        {
+          id: "task-2",
+          engagementId,
+          title: "Verify logout revocation",
+          description: null,
+          status: "todo",
+          priority: "normal",
+          assigneeId: null,
           dueAt: null,
         },
       ],
@@ -962,6 +972,20 @@ describe("Managed engagement workspace sections", () => {
     expect(
       await screen.findByText("Retest token validation"),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        `Assigned to Casey Lee · Due ${formatDateTime("2026-08-12T04:00:00Z", baseProps.timeZone)}`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Unassigned").length).toBeGreaterThanOrEqual(2);
+    const statusSelects = screen.getAllByLabelText("Status");
+    expect(statusSelects[0]).toHaveValue("in_progress");
+    fireEvent.change(statusSelects[0], { target: { value: "done" } });
+    await waitFor(() => expect(taskPosts).toHaveLength(1));
+    expect(taskPosts[0]).toEqual({
+      url: "/api/app/engagements/update-task-status",
+      body: { taskId: "task-1", status: "done" },
+    });
     const taskForm = screen
       .getByRole("button", { name: "Create task" })
       .closest("form")!;
@@ -975,11 +999,11 @@ describe("Managed engagement workspace sections", () => {
       target: { value: "user-1" },
     });
     fireEvent.submit(taskForm);
-    await waitFor(() => expect(taskPosts).toHaveLength(1));
-    expect(taskPosts[0].url).toBe(
+    await waitFor(() => expect(taskPosts).toHaveLength(2));
+    expect(taskPosts[1].url).toBe(
       `/api/app/engagements/engagements/${engagementId}/create-workspace-task`,
     );
-    expect(taskPosts[0].body).toMatchObject({
+    expect(taskPosts[1].body).toMatchObject({
       title: "Draft executive summary",
       priority: "high",
       assigneeId: "user-1",

@@ -18,7 +18,7 @@ import {
   EngagementQaSection,
   EngagementReportsSection,
 } from "./panels";
-import { priorityTone } from "./task-board";
+import { priorityTone, TaskStatusSelect, taskStatuses } from "./task-board";
 import type {
   EngagementRunbook,
   LinkOption,
@@ -1057,7 +1057,18 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
   );
 }
 
-function TasksSection({ workspace, engagementId }: SectionProps) {
+function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
+  const readOnly =
+    Boolean(workspace.engagement.archivedAt) ||
+    workspace.engagement.status === "archived" ||
+    workspace.engagement.status === "cancelled";
+  const memberNames = new Map<string, string>();
+  for (const member of workspace.availableMembers) {
+    memberNames.set(member.userId, member.name);
+  }
+  for (const member of workspace.members) {
+    memberNames.set(member.userId, member.name);
+  }
   return (
     <Stack>
       <SectionHeader
@@ -1117,29 +1128,48 @@ function TasksSection({ workspace, engagementId }: SectionProps) {
         </ActionForm>
       </ActionDetails>
       <RecordList empty="No tasks.">
-        {workspace.tasks.map((task) => (
-          <article
-            key={task.id}
-            className="flex flex-wrap items-start justify-between gap-3 border-b p-4 last:border-b-0"
-          >
-            <div>
-              <h3 className="font-medium">{task.title}</h3>
-              {task.description ? (
-                <p className="mt-1 text-sm text-slate-500">
-                  {task.description}
+        {workspace.tasks.map((task) => {
+          const assigneeLabel = task.assigneeId
+            ? `Assigned to ${memberNames.get(task.assigneeId) ?? "team member"}`
+            : "Unassigned";
+          return (
+            <article
+              key={task.id}
+              className="flex flex-wrap items-start justify-between gap-3 border-b p-4 last:border-b-0"
+            >
+              <div className="min-w-0">
+                <h3 className="font-medium">{task.title}</h3>
+                {task.description ? (
+                  <p className="mt-1 text-sm text-slate-500">
+                    {task.description}
+                  </p>
+                ) : null}
+                <p className="mt-1.5 text-xs text-slate-500">
+                  {assigneeLabel}
+                  {task.dueAt
+                    ? ` · Due ${formatDateTime(task.dueAt, timeZone)}`
+                    : ""}
                 </p>
-              ) : null}
-            </div>
-            <div className="flex gap-2">
-              <StatusPill tone="neutral">
-                {task.status.replaceAll("_", " ")}
-              </StatusPill>
-              <StatusPill tone={priorityTone(task.priority)}>
-                {task.priority}
-              </StatusPill>
-            </div>
-          </article>
-        ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {readOnly ? (
+                  <StatusPill tone="neutral">
+                    {task.status.replaceAll("_", " ")}
+                  </StatusPill>
+                ) : (
+                  <TaskStatusSelect
+                    taskId={task.id}
+                    status={task.status}
+                    statuses={taskStatuses}
+                  />
+                )}
+                <StatusPill tone={priorityTone(task.priority)}>
+                  {task.priority}
+                </StatusPill>
+              </div>
+            </article>
+          );
+        })}
       </RecordList>
     </Stack>
   );

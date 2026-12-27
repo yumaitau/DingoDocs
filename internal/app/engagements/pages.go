@@ -905,6 +905,7 @@ type scheduleRow struct {
 	EndDate    *db.Date `json:"endDate"`
 	Recurrence *string  `json:"recurrence"`
 	ClientName string   `json:"clientName"`
+	Archived   bool     `json:"archived,omitempty"`
 }
 
 func (h *handlers) pageSchedule(w http.ResponseWriter, r *http.Request) {
@@ -918,12 +919,17 @@ func (h *handlers) pageSchedule(w http.ResponseWriter, r *http.Request) {
 		var args db.Args
 		org := args.Add(actor.OrganisationID)
 		where := db.And("e.organisation_id = "+org, "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
-		res, err := h.d.DB.Q(ctx).Query(ctx, `select e.id, e.name, e.status::text, e.start_date, e.end_date, e.recurrence, c.name
+		res, err := h.d.DB.Q(ctx).Query(ctx, `select e.id, e.name, e.status::text, e.start_date, e.end_date, e.recurrence, c.name, e.archived_at
 from engagements e join clients c on c.id = e.client_id and c.organisation_id = `+org+`
 where `+where+` order by e.start_date asc, e.id asc`, args.Values()...)
 		rows, err = collect(res, err, func(row pgx.Row) (scheduleRow, error) {
 			var x scheduleRow
-			return x, row.Scan(&x.ID, &x.Name, &x.Status, &x.StartDate, &x.EndDate, &x.Recurrence, &x.ClientName)
+			var archivedAt *time.Time
+			if err := row.Scan(&x.ID, &x.Name, &x.Status, &x.StartDate, &x.EndDate, &x.Recurrence, &x.ClientName, &archivedAt); err != nil {
+				return x, err
+			}
+			x.Archived = !IsEngagementWritable(x.Status, archivedAt)
+			return x, nil
 		})
 		return err
 	})

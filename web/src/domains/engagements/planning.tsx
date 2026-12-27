@@ -430,6 +430,7 @@ type ScheduleRow = {
   endDate: string | null;
   recurrence: string | null;
   clientName: string;
+  archived?: boolean;
 };
 
 const scheduleField =
@@ -553,62 +554,97 @@ export function SchedulePage() {
             </p>
           </div>
           <ul className="divide-y">
-            {rows.map((row) => (
-              <li
-                key={row.id}
-                className="grid gap-3 p-4 lg:grid-cols-[minmax(0,1.4fr)_1fr_auto] lg:items-end"
-              >
-                <div>
-                  <Link
-                    to={`/engagements/${encodeURIComponent(row.id)}`}
-                    className="text-sm font-medium hover:underline"
-                  >
-                    {row.name}
-                  </Link>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {row.clientName} · {formatDate(row.startDate)} →{" "}
-                    {formatDate(row.endDate)} ·{" "}
-                    {row.status.replaceAll("_", " ")}
-                  </p>
-                </div>
-                <ActionForm
-                  key={`${row.id}-${row.recurrence ?? ""}`}
-                  path={`${P}/set-engagement-recurrence`}
-                  reset={false}
-                  className="flex flex-wrap items-end gap-2"
+            {rows.map((row) => {
+              const readOnly =
+                Boolean(row.archived) ||
+                row.status === "archived" ||
+                row.status === "cancelled";
+              const missingDates = !row.startDate || !row.endDate;
+              const canCreateNext = Boolean(row.recurrence) && !missingDates;
+              return (
+                <li
+                  key={row.id}
+                  className="grid gap-3 p-4 lg:grid-cols-[minmax(0,1.4fr)_1fr_auto] lg:items-end"
                 >
-                  <input type="hidden" name="engagementId" value={row.id} />
-                  <label className="min-w-[160px] flex-1">
-                    <span className="mb-1 block text-xs text-slate-600">
-                      Recurrence
-                    </span>
-                    <select
-                      className={scheduleField}
-                      name="recurrence"
-                      defaultValue={row.recurrence ?? ""}
-                    >
-                      <option value="">None</option>
-                      <option value="weekly">Weekly</option>
-                      <option value="monthly">Monthly</option>
-                      <option value="quarterly">Quarterly</option>
-                    </select>
-                  </label>
-                  <Button type="submit" variant="secondary">
-                    Save
-                  </Button>
-                </ActionForm>
-                <ActionForm path={`${P}/create-next-occurrence`}>
-                  <input type="hidden" name="engagementId" value={row.id} />
-                  <Button
-                    type="submit"
-                    variant="secondary"
-                    disabled={!row.recurrence}
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        to={`/engagements/${encodeURIComponent(row.id)}`}
+                        className="text-sm font-medium hover:underline"
+                      >
+                        {row.name}
+                      </Link>
+                      {readOnly ? (
+                        <StatusPill tone="neutral">
+                          {row.status === "cancelled"
+                            ? "cancelled"
+                            : "archived"}
+                        </StatusPill>
+                      ) : null}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {row.clientName} · {formatDate(row.startDate)} →{" "}
+                      {formatDate(row.endDate)} ·{" "}
+                      {row.status.replaceAll("_", " ")}
+                    </p>
+                    {row.recurrence && missingDates ? (
+                      <p className="mt-1 text-xs text-amber-700">
+                        Set start and end dates on the engagement to create the
+                        next occurrence.
+                      </p>
+                    ) : null}
+                  </div>
+                  <ActionForm
+                    key={`${row.id}-${row.recurrence ?? ""}`}
+                    path={`${P}/set-engagement-recurrence`}
+                    reset={false}
+                    className="flex flex-wrap items-end gap-2"
                   >
-                    Create next
-                  </Button>
-                </ActionForm>
-              </li>
-            ))}
+                    <input type="hidden" name="engagementId" value={row.id} />
+                    <label className="min-w-[160px] flex-1">
+                      <span className="mb-1 block text-xs text-slate-600">
+                        Recurrence
+                      </span>
+                      <select
+                        className={scheduleField}
+                        name="recurrence"
+                        defaultValue={row.recurrence ?? ""}
+                        disabled={readOnly}
+                      >
+                        <option value="">None</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                        <option value="quarterly">Quarterly</option>
+                      </select>
+                    </label>
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      disabled={readOnly}
+                    >
+                      Save
+                    </Button>
+                  </ActionForm>
+                  <ActionForm path={`${P}/create-next-occurrence`}>
+                    <input type="hidden" name="engagementId" value={row.id} />
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      disabled={!canCreateNext}
+                      title={
+                        !row.recurrence
+                          ? "Set a recurrence cadence first"
+                          : missingDates
+                            ? "Set start and end dates on the engagement first"
+                            : undefined
+                      }
+                    >
+                      Create next
+                    </Button>
+                  </ActionForm>
+                </li>
+              );
+            })}
           </ul>
           {!rows.length ? (
             <p className="px-4 py-10 text-center text-sm text-slate-500">
