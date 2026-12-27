@@ -176,6 +176,22 @@ func RetainUntilFromDays(days int, ok bool, from time.Time) *time.Time {
 	return &t
 }
 
+func retainUntilFromPolicyJSON(retentionRaw *string, from time.Time) *time.Time {
+	if retentionRaw == nil || *retentionRaw == "" {
+		return nil
+	}
+	retention := map[string]any{}
+	if err := json.Unmarshal([]byte(*retentionRaw), &retention); err != nil {
+		return nil
+	}
+	raw, present := retention["engagementDays"]
+	if !present {
+		return nil
+	}
+	days, hasDays := PositiveDays(raw)
+	return RetainUntilFromDays(days, hasDays, from)
+}
+
 func (h *handlers) saveClientDefaults(w http.ResponseWriter, r *http.Request) {
 	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
 	if err != nil {
@@ -313,16 +329,7 @@ func (h *handlers) createEngagement(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			retention := map[string]any{}
-			if retentionRaw != nil {
-				_ = json.Unmarshal([]byte(*retentionRaw), &retention)
-			}
-			var days int
-			var hasDays bool
-			if raw, present := retention["engagementDays"]; present {
-				days, hasDays = PositiveDays(raw)
-			}
-			retainUntil := RetainUntilFromDays(days, hasDays, time.Now())
+			retainUntil := retainUntilFromPolicyJSON(retentionRaw, time.Now())
 			if _, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status,
 start_date, end_date, retain_until) values ($1, $2, $3, $4, $5, $6, 'scoping', $7, $8, $9)`,
 				id, actor.OrganisationID, *clientID, *name, reference, *typ, *start, *end, retainUntil); err != nil {
@@ -968,8 +975,32 @@ func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 		var engagementID *string
 		if err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
+			// Acquire locks in parent-before-child order (engagements/clients FOR SHARE
+			// -> tasks FOR UPDATE) so task updates cannot deadlock against archival.
+			var initialEngID *string
+			err := q.QueryRow(ctx, `select engagement_id from tasks where id = $1 and organisation_id = $2 limit 1`,
+				*taskID, actor.OrganisationID).Scan(&initialEngID)
+			if db.IsNoRows(err) {
+				return errPlain("Task not found")
+			}
+			if err != nil {
+				return err
+			}
+			var engStatus string
+			var archivedAt *time.Time
+			if initialEngID != nil && *initialEngID != "" {
+				err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, *initialEngID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
+				if db.IsNoRows(err) {
+					return errPlain("Task not found")
+				}
+				if err != nil {
+					return err
+				}
+			}
 			var assigneeID *string
-			err := q.QueryRow(ctx, `select engagement_id, assignee_id from tasks where id = $1 and organisation_id = $2 limit 1 for update`,
+			err = q.QueryRow(ctx, `select engagement_id, assignee_id from tasks where id = $1 and organisation_id = $2 limit 1 for update`,
 				*taskID, actor.OrganisationID).Scan(&engagementID, &assigneeID)
 			if db.IsNoRows(err) {
 				return errPlain("Task not found")
@@ -977,18 +1008,20 @@ func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			if engagementID != nil && *engagementID != "" {
-				var engStatus string
-				var archivedAt *time.Time
-				err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+			if deref(engagementID) != deref(initialEngID) {
+				if engagementID != nil && *engagementID != "" {
+					err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
-				if db.IsNoRows(err) {
-					return errPlain("Task not found")
+					if db.IsNoRows(err) {
+						return errPlain("Task not found")
+					}
+					if err != nil {
+						return err
+					}
 				}
-				if err != nil {
-					return err
-				}
+			}
+			if engagementID != nil && *engagementID != "" {
 				if assigneeID == nil || *assigneeID != actor.UserID {
 					if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, *engagementID); err != nil {
 						return err
@@ -1126,9 +1159,6 @@ where `+where+` limit 1`, args.Values()...))
 		if src.StartDate == nil || src.EndDate == nil {
 			return errPlain("Engagement needs start and end dates")
 		}
-		if err := h.requireClient(ctx, actor, src.ClientID); err != nil {
-			return err
-		}
 		start := addPeriod(src.StartDate.String(), rec)
 		end := addPeriod(src.EndDate.String(), rec)
 		var deadline *string
@@ -1140,17 +1170,42 @@ where `+where+` limit 1`, args.Values()...))
 		reference := "ENG-" + strconv.Itoa(time.Now().Year()) + "-" + strings.ToUpper(newID)
 		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
-			if _, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status,
-start_date, end_date, reporting_deadline, objectives, assumptions, constraints, dependencies, security_classification,
-tags, program_id, recurrence) values ($1, $2, $3, $4, $5, $6, 'proposed', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
-				newID, actor.OrganisationID, src.ClientID, src.Name, reference, src.Type, start, end, deadline,
-				src.Objectives, src.Assumptions, src.Constraints, src.Dependencies, src.SecurityClassification,
-				src.Tags, src.ProgramID, src.Recurrence); err != nil {
+			var retentionRaw *string
+			err := q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+				src.ClientID, actor.OrganisationID).Scan(&retentionRaw)
+			if db.IsNoRows(err) {
+				return errPlain("Client not found")
+			}
+			if err != nil {
 				return err
 			}
-			_, err := q.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
-values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, newID, actor.UserID)
-			return err
+			retainUntil := retainUntilFromPolicyJSON(retentionRaw, time.Now())
+			programID := src.ProgramID
+			if programID != nil && *programID != "" {
+				var liveProgram string
+				err := q.QueryRow(ctx, `select id from programs where id = $1 and organisation_id = $2 and client_id = $3 and deleted_at is null limit 1 for share`,
+					*programID, actor.OrganisationID, src.ClientID).Scan(&liveProgram)
+				if db.IsNoRows(err) {
+					programID = nil
+				} else if err != nil {
+					return err
+				}
+			}
+			if _, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status,
+start_date, end_date, reporting_deadline, objectives, assumptions, constraints, dependencies, security_classification,
+tags, program_id, recurrence, retain_until) values ($1, $2, $3, $4, $5, $6, 'proposed', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+				newID, actor.OrganisationID, src.ClientID, src.Name, reference, src.Type, start, end, deadline,
+				src.Objectives, src.Assumptions, src.Constraints, src.Dependencies, src.SecurityClassification,
+				src.Tags, programID, src.Recurrence, retainUntil); err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
+values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, newID, actor.UserID); err != nil {
+				return err
+			}
+			return h.s.record(ctx, auditEvent(actor, "engagement.created", "engagement", newID, map[string]any{
+				"reference": reference, "type": src.Type, "source": "recurrence", "sourceEngagementId": src.ID,
+			}))
 		})
 	})
 	if err != nil {

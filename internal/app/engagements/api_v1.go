@@ -264,9 +264,9 @@ func (h *handlers) createEngagementV1(w http.ResponseWriter, r *http.Request) {
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
-			var found string
-			err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
-				*clientID, actor.OrganisationID).Scan(&found)
+			var retentionRaw *string
+			err := q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+				*clientID, actor.OrganisationID).Scan(&retentionRaw)
 			if db.IsNoRows(err) {
 				clientMissing = true
 				return nil
@@ -274,19 +274,22 @@ func (h *handlers) createEngagementV1(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
+			retainUntil := retainUntilFromPolicyJSON(retentionRaw, time.Now())
 			e, err := scanEngagement(q.QueryRow(ctx, `insert into engagements as e
-(organisation_id, client_id, name, reference, type, start_date, end_date, objectives)
-values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+engagementColumns,
-				actor.OrganisationID, *clientID, *name, *reference, *typ, start, end, objectives))
+(organisation_id, client_id, name, reference, type, start_date, end_date, objectives, retain_until)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning `+engagementColumns,
+				actor.OrganisationID, *clientID, *name, *reference, *typ, start, end, objectives, retainUntil))
 			if err != nil {
 				return err
 			}
 			created = &e
 			if actor.UserID != "" && actor.ServiceAccountID == "" {
-				_, err = q.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
-values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, e.ID, actor.UserID)
+				if _, err := q.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
+values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, e.ID, actor.UserID); err != nil {
+					return err
+				}
 			}
-			return err
+			return h.s.record(ctx, auditEvent(actor, "engagement.created", "engagement", e.ID, map[string]any{"reference": *reference, "type": *typ}))
 		})
 	})
 	if err != nil {

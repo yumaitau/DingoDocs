@@ -439,13 +439,13 @@ func (h *handlers) sessionWorkspace(w http.ResponseWriter, r *http.Request, id s
 		if err != nil {
 			return err
 		}
-		_, err = h.d.Checker.AssertEngagementAccess(ctx, org.UserID, org.OrganisationID, ws.Report.EngagementID)
+		if _, err = h.d.Checker.AssertEngagementAccess(ctx, org.UserID, org.OrganisationID, ws.Report.EngagementID); err != nil {
+			return err
+		}
+		_, err = h.d.Checker.RequireActorPermission(ctx, org.UserID, org.OrganisationID, authz.DataExport, ws.Report.EngagementID)
 		return err
 	})
 	if err != nil {
-		return authz.Actor{}, nil, err
-	}
-	if _, err := h.d.Checker.RequireActorPermission(r.Context(), org.UserID, org.OrganisationID, authz.DataExport, ws.Report.EngagementID); err != nil {
 		return authz.Actor{}, nil, err
 	}
 	return org, ws, nil

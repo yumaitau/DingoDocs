@@ -102,6 +102,7 @@ func TestV1RoutesContract(t *testing.T) {
 	})
 
 	t.Run("engagement create, read and visibility", func(t *testing.T) {
+		e.exec(`update clients set retention_policy = '{"engagementDays":90}'::jsonb where id = $1`, client)
 		body := map[string]any{"clientId": client, "name": "API engagement", "reference": "API-" + engagement[:6], "type": "API Assessment", "startDate": "2026-10-01"}
 		r := e.do("POST", "/api/v1/engagements", body, nil, writeKey)
 		if r.Status != 201 {
@@ -112,6 +113,12 @@ func TestV1RoutesContract(t *testing.T) {
 			t.Fatal(created)
 		}
 		id := created["id"].(string)
+		if hasRetain := e.scalar(`select retain_until is not null from engagements where id = $1`, id); hasRetain != true {
+			t.Fatalf("v1 engagement create did not apply client retention policy")
+		}
+		if audited := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'engagement.created' and target_id = $2`, org, id); audited != int32(1) {
+			t.Fatalf("v1 engagement create audit count = %v, want 1", audited)
+		}
 		if n := e.scalar(`select count(*)::int from engagement_members where engagement_id = $1 and user_id = $2 and role = 'engagement_manager'`, id, owner); n != int32(1) {
 			t.Fatal(n)
 		}

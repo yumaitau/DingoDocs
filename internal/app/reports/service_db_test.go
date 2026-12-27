@@ -704,7 +704,7 @@ values ($1,$2::uuid,$3,$4::uuid,'unscanned.png','local',$2::text||'/'||$4::text|
 
 	t.Run("merges template and client redaction terms and scrubs header, footer, title and evidence filenames", func(t *testing.T) {
 		cID, eID := uuid.NewString(), uuid.NewString()
-		f.exec(`insert into clients (id, organisation_id, name, report_preferences) values ($1, $2, 'MergeCorp', '{"redactionTerms":"CLIENT-ONLY-TOKEN"}')`, cID, f.orgA)
+		f.exec(`insert into clients (id, organisation_id, name, address, report_preferences) values ($1, $2, 'MergeCorp', '10 CLIENT-ONLY-TOKEN Way', '{"redactionTerms":"CLIENT-ONLY-TOKEN"}')`, cID, f.orgA)
 		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1::uuid, $2, $3, 'Audit for CLIENT-ONLY-TOKEN', 'REF-TPL-TOKEN', 'Web')`, eID, f.orgA, cID)
 		evID := uuid.NewString()
 		f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status)
@@ -733,6 +733,9 @@ values ($1,$2::uuid,$3,$4::uuid,'CLIENT-ONLY-TOKEN-capture.png','local',$2::text
 		}
 		if !slices.Contains(created.Version.RedactionTerms, "TPL-TOKEN") || !slices.Contains(created.Version.RedactionTerms, "CLIENT-ONLY-TOKEN") {
 			t.Fatalf("expected both template and client redaction terms, got %v", created.Version.RedactionTerms)
+		}
+		if created.Model.Address == nil || strings.Contains(*created.Model.Address, "CLIENT-ONLY-TOKEN") || !strings.Contains(*created.Model.Address, "[REDACTED]") {
+			t.Fatalf("client address was not redacted: %v", created.Model.Address)
 		}
 	})
 

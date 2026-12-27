@@ -1009,6 +1009,10 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		modelClientName = RedactReportText(modelClientName, terms)
 		engagementName = RedactReportText(engagementName, terms)
 		engagementRef = RedactReportText(engagementRef, terms)
+		if address != nil {
+			redactedAddr := RedactReportText(*address, terms)
+			address = &redactedAddr
+		}
 	}
 	model := &DocumentModel{
 		Exam:                def.Exam,

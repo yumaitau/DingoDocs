@@ -231,9 +231,14 @@ values ($1, $2, $3, 'Recurring assessment', $4, 'Web application', '2026-01-01',
 			t.Fatal(r.Status, string(r.Raw))
 		}
 		// A member with engagement:create... the consultant lacks it; an
-		// owner creates the next occurrence with shifted dates.
+		// owner creates the next occurrence with shifted dates, client retention,
+		// audit logging, and drops a soft-deleted source program link.
 		owner := e.user("Owner")
 		e.member(org, owner, "organisation_owner")
+		deletedProgram := httpx.NewUUID()
+		e.exec(`insert into programs (id, organisation_id, client_id, name, year, deleted_at) values ($1, $2, $3, 'Retired Program', 2025, now())`, deletedProgram, org, client)
+		e.exec(`update clients set retention_policy = '{"engagementDays":180}'::jsonb where id = $1`, client)
+		e.exec(`update engagements set program_id = $1 where id = $2`, deletedProgram, engagement)
 		r = e.do("POST", "/api/app/engagements/create-next-occurrence", map[string]any{"engagementId": engagement}, e.sessionCookie(owner, org), "")
 		if r.Status != 200 {
 			t.Fatal(r.Status, string(r.Raw))
@@ -242,6 +247,16 @@ values ($1, $2, $3, 'Recurring assessment', $4, 'Web application', '2026-01-01',
 where organisation_id = $1 and id <> $2 and name = 'Recurring assessment'`, org, engagement)
 		if got != "2026-02-01/2026-02-10/proposed" {
 			t.Fatal(got)
+		}
+		nextID := e.scalar(`select id::text from engagements where organisation_id = $1 and id <> $2 and name = 'Recurring assessment'`, org, engagement).(string)
+		if prog := e.scalar(`select program_id::text from engagements where id = $1`, nextID); prog != nil {
+			t.Fatalf("recurring engagement inherited soft-deleted program_id = %v, want nil", prog)
+		}
+		if hasRetain := e.scalar(`select retain_until is not null from engagements where id = $1`, nextID); hasRetain != true {
+			t.Fatalf("recurring engagement missing retain_until from client retention policy: %v", hasRetain)
+		}
+		if audited := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'engagement.created' and target_id = $2`, org, nextID); audited != int32(1) {
+			t.Fatalf("recurring engagement audit count = %v, want 1", audited)
 		}
 	})
 
