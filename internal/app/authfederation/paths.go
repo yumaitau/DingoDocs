@@ -207,7 +207,19 @@ func isSafeInternalPath(value string) bool {
 	if !strings.HasPrefix(value, "/") || len(value) > 2048 {
 		return false
 	}
-	if strings.ContainsAny(value, "\x00\r\n\t\\") || strings.Contains(value, "://") {
+	if strings.Contains(value, `\`) || strings.Contains(value, "://") {
+		return false
+	}
+	for _, r := range value {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return false
+		}
+	}
+	pathPart := value
+	if i := strings.IndexAny(value, "?#"); i >= 0 {
+		pathPart = value[:i]
+	}
+	if strings.Contains(strings.ToLower(pathPart), "%5c") {
 		return false
 	}
 	base, _ := url.Parse(safePathOrigin + "/")

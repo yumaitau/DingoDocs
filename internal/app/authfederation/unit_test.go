@@ -471,6 +471,7 @@ func TestSafeInternalPath(t *testing.T) {
 	for in, want := range map[string]string{
 		"/findings?x=1": "/findings?x=1", "//evil.example": "/dashboard", "https://evil": "/dashboard", "": "/dashboard",
 		"/a/../b": "/b", "/x#frag": "/x#frag", `/\evil`: "/dashboard",
+		"/\x0bvertical": "/dashboard", "/\x7fdel": "/dashboard", "/\u0085nel": "/dashboard", "/%5cevil.example": "/dashboard",
 	} {
 		if got := safeInternalPath(in); got != want {
 			t.Fatalf("%q -> %q, want %q", in, got, want)

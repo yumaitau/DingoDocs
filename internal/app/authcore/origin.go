@@ -15,20 +15,48 @@ import (
 
 var controlChars = regexp.MustCompile("[\u0000-\u001f\u007f-\u009f]")
 
-// jsOrigin mirrors getOrigin(url): new URL(url).origin, null (ok=false)
-// when unparsable or opaque. Host is lower-cased, default ports dropped.
-func jsOrigin(raw string) (string, bool) {
+// parseSpecialURL validates an authority-bearing URL for origin checks,
+// rejecting control characters, userinfo (@), and backslashes in the
+// authority (where WHATWG browsers and Go's RFC 3986 net/url diverge).
+func parseSpecialURL(raw string, allowExtraSchemes bool) (*url.URL, bool) {
+	if controlChars.MatchString(raw) {
+		return nil, false
+	}
+	_, rest, ok := strings.Cut(raw, "://")
+	if !ok {
+		return nil, false
+	}
+	authority := rest
+	if i := strings.IndexAny(authority, "/?#"); i >= 0 {
+		authority = authority[:i]
+	}
+	if authority == "" || strings.Contains(authority, `\`) {
+		return nil, false
+	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", false
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil {
+		return nil, false
 	}
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
-	case "http", "https", "ws", "wss", "ftp":
-	default:
-		return "", false // non-special schemes have an opaque ("null") origin
+	case "http", "https":
+		return u, true
+	case "ws", "wss", "ftp":
+		if allowExtraSchemes {
+			return u, true
+		}
 	}
-	return scheme + "://" + jsHost(u), true
+	return nil, false
+}
+
+// jsOrigin mirrors getOrigin(url): new URL(url).origin, null (ok=false)
+// when unparsable or opaque. Host is lower-cased, default ports dropped.
+func jsOrigin(raw string) (string, bool) {
+	u, ok := parseSpecialURL(raw, true)
+	if !ok {
+		return "", false
+	}
+	return strings.ToLower(u.Scheme) + "://" + jsHost(u), true
 }
 
 // jsHost mirrors new URL(url).host (hostname[:port], default port omitted).
@@ -58,13 +86,16 @@ func jsProtocol(raw string) (string, bool) {
 
 // matchesOriginPattern mirrors matchesOriginPattern(url, pattern, {allowRelativePaths}).
 func matchesOriginPattern(raw, pattern string, allowRelative bool) bool {
+	if controlChars.MatchString(raw) {
+		return false
+	}
 	if strings.HasPrefix(raw, "/") {
 		return allowRelative && isSafeRelativeURL(raw)
 	}
 	hasWildcard := strings.ContainsAny(pattern, "*?")
 	if hasWildcard && !strings.Contains(pattern, "://") {
-		u, err := url.Parse(raw)
-		if err != nil || u.Host == "" {
+		u, ok := parseSpecialURL(raw, false)
+		if !ok {
 			return false
 		}
 		host := jsHost(u)
@@ -220,12 +251,13 @@ func wildcardTransform(pattern string) string {
 			}
 			continue
 		}
-		for c := 0; c < len(segment); c++ {
-			ch := segment[c]
+		runes := []rune(segment)
+		for c := 0; c < len(runes); c++ {
+			ch := runes[c]
 			switch {
 			case ch == '\\':
-				if c < len(segment)-1 {
-					b.WriteString(regexp.QuoteMeta(string(segment[c+1])))
+				if c < len(runes)-1 {
+					b.WriteString(regexp.QuoteMeta(string(runes[c+1])))
 					c++
 				}
 			case ch == '?':
