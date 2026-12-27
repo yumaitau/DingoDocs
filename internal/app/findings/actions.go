@@ -1374,6 +1374,10 @@ func (x *actions) requestAssist(w http.ResponseWriter, r *http.Request) {
 	}
 	s, err := state()
 	if err != nil {
+		if e, okE := apperr.As(err); okE && (e.Status == http.StatusUnauthorized || e.Code == "mfa_required") {
+			x.writeErr(w, r, err)
+			return
+		}
 		ok(w, findingAssistError{Error: userFacing(err, "AI assist failed")})
 		return
 	}

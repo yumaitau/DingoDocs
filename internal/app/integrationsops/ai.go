@@ -55,6 +55,9 @@ type AIConfigInput struct {
 // an omitted API key keeps the stored one only when staying on the same
 // provider, and switching to Ollama without a key clears any stored key).
 func (s *Service) ConfigureAIProvider(ctx context.Context, a authz.Actor, in AIConfigInput) (string, error) {
+	if !slices.Contains(AIProviders, in.Provider) {
+		return "", fieldError([]any{"provider"}, "invalid_value", enumMessage(AIProviders))
+	}
 	trimmedKey := strings.TrimSpace(in.APIKey)
 	if strings.ContainsAny(trimmedKey, "\r\n\x00") {
 		return "", apperr.Domain("API key must not contain control characters")
@@ -339,7 +342,7 @@ func (s *Service) callProvider(ctx context.Context, provider, baseURL, model, ap
 			"content-type": "application/json", "authorization": "Bearer " + apiKey,
 		}, raw)
 		if err != nil {
-			return "", err
+			return "", domainURLError(err)
 		}
 		var data struct {
 			OutputText *string `json:"output_text"`
@@ -377,7 +380,7 @@ func (s *Service) callProvider(ctx context.Context, provider, baseURL, model, ap
 			"content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01",
 		}, raw)
 		if err != nil {
-			return "", err
+			return "", domainURLError(err)
 		}
 		var data struct {
 			Content []struct {
@@ -401,7 +404,7 @@ func (s *Service) callProvider(ctx context.Context, provider, baseURL, model, ap
 	raw, _ := marshalJS(map[string]any{"model": model, "stream": false, "messages": []any{map[string]any{"role": "user", "content": prompt}}})
 	r, err := s.providerPost(ctx, provider, baseURL+"/api/chat", map[string]string{"content-type": "application/json"}, raw)
 	if err != nil {
-		return "", err
+		return "", domainURLError(err)
 	}
 	var data struct {
 		Message struct {

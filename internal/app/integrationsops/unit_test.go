@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/config"
@@ -414,5 +415,29 @@ func TestIsSafeInternalPathRejectsControlCharacters(t *testing.T) {
 	}
 	if !IsSafeInternalPath("/reports/123?tab=summary") {
 		t.Fatal("expected normal relative path to be accepted")
+	}
+}
+
+func TestCallProviderWrapsOutboundURLErrorAsDomain(t *testing.T) {
+	cfg, _ := config.FromEnv(func(k string) string {
+		if k == "NODE_ENV" {
+			return "production"
+		}
+		return ""
+	})
+	svc := NewService(&app.Deps{Config: cfg})
+	for _, provider := range AIProviders {
+		_, err := svc.callProvider(context.Background(), provider, "https://127.0.0.1:9999", "test-model", "test-key", "hello", nil)
+		if err == nil {
+			t.Fatalf("%s: expected outbound URL rejection, got nil", provider)
+		}
+		appErr, ok := apperr.As(err)
+		if !ok || appErr.Message == "" {
+			t.Fatalf("%s: expected apperr.Error wrapping outbound.URLError, got %T: %v", provider, err, err)
+		}
+		var urlErr *outbound.URLError
+		if !errors.As(err, &urlErr) {
+			t.Fatalf("%s: expected wrapped *outbound.URLError cause, got %v", provider, err)
+		}
 	}
 }

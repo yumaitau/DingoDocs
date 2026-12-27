@@ -312,10 +312,8 @@ func (s *ScimService) auditScim(ctx context.Context, organisationID, action, use
 func (s *ScimService) setScimMembershipActive(ctx context.Context, organisationID, userID string, active bool) error {
 	return s.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.DB.Q(ctx)
-		if !active {
-			if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+organisationID); err != nil {
-				return err
-			}
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+organisationID); err != nil {
+			return err
 		}
 		var id, role string
 		var deletedAt *time.Time
@@ -829,6 +827,9 @@ func (s *ScimService) PatchScimGroup(ctx context.Context, sc ScimOrgContext, gro
 		sort.Strings(orderedIDs)
 		if err := s.DB.Tx(ctx, func(ctx context.Context) error {
 			q := s.DB.Q(ctx)
+			if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+sc.OrganisationID); err != nil {
+				return err
+			}
 			for _, userID := range orderedIDs {
 				var id, role string
 				// Non-UUID values cannot match; TS would surface a cast error as a

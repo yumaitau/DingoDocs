@@ -3,6 +3,7 @@ package authfederation
 import (
 	"bytes"
 	"compress/flate"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -549,5 +550,82 @@ func TestSoftDeletedOrgOwnerDoesNotBlockSAMLProtectedRole(t *testing.T) {
 	}
 	if !protected {
 		t.Fatal("active organisation_owner membership must trigger holdsProtectedRole")
+	}
+}
+
+type raceSAMLAdapter struct {
+	createUser  func(ctx context.Context, email, name string) (string, error)
+	linkAccount func(ctx context.Context, userID, providerID, accountID string) error
+}
+
+func (a raceSAMLAdapter) CreateUser(ctx context.Context, email, name string) (string, error) {
+	return a.createUser(ctx, email, name)
+}
+
+func (a raceSAMLAdapter) LinkAccount(ctx context.Context, userID, providerID, accountID string) error {
+	if a.linkAccount != nil {
+		return a.linkAccount(ctx, userID, providerID, accountID)
+	}
+	return nil
+}
+
+func TestResolveSAMLSignInJITConflictChecksRevocationAndProtectedRole(t *testing.T) {
+	e := newTestEnv(t, nil)
+	orgID := uuid.NewString()
+	domain := "jit-conflict-" + orgID + ".test.invalid"
+	now := time.Now().UTC().Truncate(time.Second)
+	e.exec(`insert into organisations (id, slug, name) values ($1, $2, 'JIT Conflict Org')`, orgID, "jit-conflict-"+orgID)
+	var createdUsers []string
+	t.Cleanup(func() {
+		e.cleanup([]string{orgID}, createdUsers)
+	})
+
+	verifiedAt := now.Format(time.RFC3339Nano)
+	org := &SAMLOrganisation{
+		ID:   orgID,
+		Slug: "jit-conflict-" + orgID,
+		SecurityPolicy: SecurityPolicy{
+			ScimDomains: []ScimDomain{{Domain: domain, Token: "tok", VerifiedAt: &verifiedAt}},
+		},
+	}
+	sso := &SSOPolicy{Protocol: "saml", JITProvisioning: true}
+	svc := &SAMLService{DB: e.DB, Now: func() time.Time { return now }}
+
+	// Case 1: concurrent insert creates a membership with sessions_revoked_at >= now.
+	revokedUser := uuid.NewString()
+	createdUsers = append(createdUsers, revokedUser)
+	revokedAdapter := raceSAMLAdapter{
+		createUser: func(_ context.Context, email, name string) (string, error) {
+			e.exec(`insert into users (id, email, name, email_verified) values ($1, $2, $3, true)`, revokedUser, email, name)
+			e.exec(`insert into organisation_members (organisation_id, user_id, role, sessions_revoked_at) values ($1, $2, 'read_only', $3)`,
+				orgID, revokedUser, now.Add(time.Minute))
+			return revokedUser, nil
+		},
+	}
+	res, err := svc.ResolveSAMLSignIn(e.ctx, org, sso, SAMLIdentity{NameID: "revoked-sub", Email: "revoked@" + domain}, revokedAdapter, SAMLRequestMeta{})
+	if err != nil {
+		t.Fatalf("revoked conflict err = %v", err)
+	}
+	if res.OK || res.Reason != "membership_revoked" {
+		t.Fatalf("revoked conflict = %+v, want Reason=membership_revoked", res)
+	}
+
+	// Case 2: concurrent insert creates a protected organisation_owner membership.
+	ownerUser := uuid.NewString()
+	createdUsers = append(createdUsers, ownerUser)
+	ownerAdapter := raceSAMLAdapter{
+		createUser: func(_ context.Context, email, name string) (string, error) {
+			e.exec(`insert into users (id, email, name, email_verified) values ($1, $2, $3, true)`, ownerUser, email, name)
+			e.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'organisation_owner')`,
+				orgID, ownerUser)
+			return ownerUser, nil
+		},
+	}
+	res, err = svc.ResolveSAMLSignIn(e.ctx, org, sso, SAMLIdentity{NameID: "owner-sub", Email: "owner@" + domain}, ownerAdapter, SAMLRequestMeta{})
+	if err != nil {
+		t.Fatalf("protected role conflict err = %v", err)
+	}
+	if res.OK || res.Reason != "protected_role" {
+		t.Fatalf("protected role conflict = %+v, want Reason=protected_role", res)
 	}
 }

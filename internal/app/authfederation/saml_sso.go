@@ -261,6 +261,16 @@ on conflict do nothing returning id`, org.ID, userID, string(role), now).Scan(&i
 			if m == nil || m.DeletedAt != nil {
 				return SAMLResolution{Reason: "membership_inactive", UserID: userID}, nil
 			}
+			if m.SessionsRevokedAt != nil && !m.SessionsRevokedAt.Before(now) {
+				return SAMLResolution{Reason: "membership_revoked", UserID: userID}, nil
+			}
+			protected, err := s.holdsProtectedRole(ctx, userID)
+			if err != nil {
+				return SAMLResolution{}, err
+			}
+			if protected {
+				return SAMLResolution{Reason: "protected_role", UserID: userID}, nil
+			}
 		}
 	}
 	if linkedUserID == "" {

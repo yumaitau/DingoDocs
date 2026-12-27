@@ -823,7 +823,7 @@ func (h *handler) unlinkAccount(w http.ResponseWriter, r *http.Request) {
 	var baErr *baError
 	err = h.db.Tx(db.WithoutScope(r.Context()), func(ctx context.Context) error {
 		q := h.db.Q(ctx)
-		rows, err := q.Query(ctx, `select id from accounts where user_id = $1 for update`, s.User.ID)
+		rows, err := q.Query(ctx, `select id from accounts where user_id = $1 order by id asc for update`, s.User.ID)
 		if err != nil {
 			return err
 		}

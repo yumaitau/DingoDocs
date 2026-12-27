@@ -344,6 +344,13 @@ func TestConfigureAIProviderPreservesSameProviderKeyAndClearsOnSwitch(t *testing
 	f.stubServer(func(w http.ResponseWriter, r *http.Request) {})
 	ctx := context.Background()
 
+	// Unsupported providers are rejected before persistence.
+	if _, err := f.svc.ConfigureAIProvider(ctx, f.actor(), AIConfigInput{
+		Provider: "unknown-provider", Model: "gpt-4o", APIKey: "sk-good-key", Enabled: true,
+	}); err == nil || !strings.Contains(userFacingError(err, ""), "ollama") {
+		t.Fatalf("expected unsupported provider rejection, got %v (%q)", err, userFacingError(err, ""))
+	}
+
 	// Control characters in API keys are rejected before persistence.
 	if _, err := f.svc.ConfigureAIProvider(ctx, f.actor(), AIConfigInput{
 		Provider: "openai", Model: "gpt-4o", APIKey: "sk-good\r\nX-Injected: 1", Enabled: true,

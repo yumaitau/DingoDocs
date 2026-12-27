@@ -985,6 +985,9 @@ func TestFindingsAndEvidenceEnforceActiveClient(t *testing.T) {
 	unassignedID := f.user("Unassigned Consultant")
 	f.member(org, visConsultantID, "consultant")
 	f.member(org, unassignedID, "consultant")
+	if _, err := assist.RequestFindingAssist(ctx, authz.Actor{OrganisationID: org, UserID: unassignedID}, redFinding.ID, "remediation", "", AIConfirmation); err == nil || strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("RequestFindingAssist on archived engagement for unassigned consultant = %v, want permission error (not read-only)", err)
+	}
 	f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1,$2,$3,'consultant')`, org, visEng, visConsultantID)
 	visConsultant, unassigned := f.session(visConsultantID), f.session(unassignedID)
 	visFinding := must(tenant(f, org, func(ctx context.Context) (Finding, error) {

@@ -420,12 +420,12 @@ where f.id = $1 and f.organisation_id = $2 and f.deleted_at is null and e.delete
 		if err != nil {
 			return err
 		}
-		if finding.engagementArchivedAt != nil || finding.engagementStatus == "archived" || finding.engagementStatus == "cancelled" {
-			return apperr.EngagementReadOnly()
-		}
 		roles, err := x.svc.d.Checker.RequireActorPermission(ctx, a.UserID, org, authz.FindingCreate, finding.engagementID)
 		if err != nil {
 			return err
+		}
+		if finding.engagementArchivedAt != nil || finding.engagementStatus == "archived" || finding.engagementStatus == "cancelled" {
+			return apperr.EngagementReadOnly()
 		}
 		if action == "vision_caption" {
 			if cfg.provider == "ollama" {
