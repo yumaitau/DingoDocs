@@ -249,6 +249,75 @@ describe("portal engagement page", () => {
     );
   });
 
+  it("filters published findings by search, severity, and status and resets cleanly", async () => {
+    const data = engagementData();
+    data.findings.push({
+      id: "0197f30f-122c-7000-8000-000000000202",
+      identifier: "ARMY-PORTAL-002",
+      title: "TLS 1.0 still accepted on legacy gateway",
+      status: "resolved",
+      severity: "low",
+      executiveSummary: "Legacy cipher enabled.",
+      businessImpact: null,
+      remediation: null,
+      verificationGuidance: null,
+      clientOwner: "Platform Ops",
+      dueAt: null,
+      retestStatus: null,
+      version: 1,
+      publishedAt: "2026-01-02T00:00:00.000Z",
+    });
+    mockFetch(() => data);
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    expect(
+      await screen.findByText("Synthetic published portal finding"),
+    ).toBeVisible();
+    expect(
+      screen.getByText("TLS 1.0 still accepted on legacy gateway"),
+    ).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText("Filter severity"), {
+      target: { value: "low" },
+    });
+    expect(screen.queryByText("Synthetic published portal finding")).toBeNull();
+    expect(
+      screen.getByText("TLS 1.0 still accepted on legacy gateway"),
+    ).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Showing 1 of 2 published findings.",
+    );
+
+    fireEvent.change(screen.getByLabelText("Filter status"), {
+      target: { value: "published" },
+    });
+    expect(
+      screen.getByText("No published findings match the active filter."),
+    ).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(
+      screen.getByText("Synthetic published portal finding"),
+    ).toBeVisible();
+    expect(
+      screen.getByText("TLS 1.0 still accepted on legacy gateway"),
+    ).toBeVisible();
+
+    // Matches remediation update owner as well as finding fields.
+    fireEvent.change(screen.getByLabelText("Filter published findings"), {
+      target: { value: "Synthetic remediation owner" },
+    });
+    expect(
+      screen.getByText("Synthetic published portal finding"),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("TLS 1.0 still accepted on legacy gateway"),
+    ).toBeNull();
+  });
+
   it("displays the client approval timestamp on approved reports", async () => {
     const data = engagementData();
     data.reports = [
@@ -548,6 +617,18 @@ describe("portal security page", () => {
       "href",
       "/portal/engagements/eng%2F1%3Ffoo%3Dbar",
     );
+  });
+
+  it("shows a Reset link when a portal search query is active", async () => {
+    const list: PortalListData = {
+      query: "token",
+      engagements: [],
+      results: [],
+    };
+    mockFetch(() => list);
+    renderAt("/portal?q=token", "/portal", <PortalPage />);
+    const resetLink = await screen.findByRole("link", { name: "Reset" });
+    expect(resetLink).toHaveAttribute("href", "/portal");
   });
 });
 

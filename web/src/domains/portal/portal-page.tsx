@@ -60,7 +60,11 @@ export default function PortalPage() {
           shared with your account.
         </p>
       </div>
-      <form className="flex max-w-2xl gap-2" action="/portal" onSubmit={search}>
+      <form
+        className="flex max-w-2xl flex-wrap gap-2"
+        action="/portal"
+        onSubmit={search}
+      >
         <label className="sr-only" htmlFor="portal-search">
           Search shared records
         </label>
@@ -73,9 +77,17 @@ export default function PortalPage() {
           placeholder="Search shared engagements, findings, scope, evidence, reports, and tasks"
           className="min-h-11 min-w-0 flex-1 rounded-md border bg-paper px-3 text-sm"
         />
-        <button className="rounded-md bg-primary px-4 text-sm font-medium text-white">
+        <button className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-white">
           Search
         </button>
+        {query ? (
+          <Link
+            to="/portal"
+            className="inline-flex min-h-11 items-center rounded-md border bg-paper px-4 text-sm font-medium text-slate-700 hover:bg-muted"
+          >
+            Reset
+          </Link>
+        ) : null}
       </form>
       {query && data.data && (
         <section className="rounded-xl border bg-paper">

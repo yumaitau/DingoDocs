@@ -24,6 +24,24 @@ import { usePortalAction } from "./use-action";
 export const portalEngagementKey = (id: string) =>
   ["portal", "engagement", id] as const;
 
+const PORTAL_SEVERITIES = [
+  "critical",
+  "high",
+  "medium",
+  "low",
+  "informational",
+] as const;
+
+const PORTAL_FINDING_STATUSES = [
+  "published",
+  "remediation_in_progress",
+  "ready_for_retest",
+  "retested",
+  "resolved",
+  "risk_accepted",
+  "closed",
+] as const;
+
 function canWritePortal(accessLevel: string) {
   return accessLevel === "standard" || accessLevel === "administrator";
 }
@@ -49,7 +67,9 @@ export default function PortalEngagementPage() {
     throw query.error;
   }
   if (!query.data) return <Loading />;
-  return <EngagementView portal={query.data} id={id} timeZone={timeZone} />;
+  return (
+    <EngagementView key={id} portal={query.data} id={id} timeZone={timeZone} />
+  );
 }
 
 function EngagementView({
@@ -64,6 +84,42 @@ function EngagementView({
   const { engagement } = portal;
   const canWrite = canWritePortal(engagement.accessLevel);
   const key = portalEngagementKey(id);
+  const [findingQuery, setFindingQuery] = useState("");
+  const [findingSeverity, setFindingSeverity] = useState("");
+  const [findingStatus, setFindingStatus] = useState("");
+  const ownersByFinding = new Map<string, string[]>();
+  for (const update of portal.remediationUpdates) {
+    if (!update.owner) continue;
+    const list = ownersByFinding.get(update.findingId);
+    if (list) list.push(update.owner);
+    else ownersByFinding.set(update.findingId, [update.owner]);
+  }
+  const statusOptions = Array.from(
+    new Set<string>([
+      ...PORTAL_FINDING_STATUSES,
+      ...portal.findings.map((finding) => finding.status),
+    ]),
+  );
+  const needle = findingQuery.trim().toLowerCase();
+  const hasFindingFilter = Boolean(needle || findingSeverity || findingStatus);
+  const filteredFindings = hasFindingFilter
+    ? portal.findings.filter((finding) => {
+        if (findingSeverity && finding.severity !== findingSeverity) {
+          return false;
+        }
+        if (findingStatus && finding.status !== findingStatus) {
+          return false;
+        }
+        if (!needle) return true;
+        const fields = [
+          finding.identifier,
+          finding.title,
+          finding.clientOwner ?? "",
+          ...(ownersByFinding.get(finding.id) ?? []),
+        ];
+        return fields.some((value) => value.toLowerCase().includes(needle));
+      })
+    : portal.findings;
   return (
     <div className="space-y-8">
       <div>
@@ -232,17 +288,95 @@ function EngagementView({
           </div>
         </div>
         {portal.findings.length ? (
-          portal.findings.map((finding) => (
-            <FindingCard
-              key={finding.id}
-              portal={portal}
-              finding={finding}
-              id={id}
-              timeZone={timeZone}
-              canWrite={canWrite}
-              queryKey={[...key]}
-            />
-          ))
+          <>
+            <div className="rounded-xl border bg-paper p-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_180px_210px_auto] lg:items-end">
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">
+                    Filter published findings
+                  </span>
+                  <input
+                    type="search"
+                    value={findingQuery}
+                    onChange={(event) => setFindingQuery(event.target.value)}
+                    placeholder="Identifier, title, or owner"
+                    className="h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">
+                    Filter severity
+                  </span>
+                  <select
+                    value={findingSeverity}
+                    onChange={(event) => setFindingSeverity(event.target.value)}
+                    className="h-9 w-full rounded-md border bg-paper px-2.5 text-sm capitalize"
+                  >
+                    <option value="">All severities</option>
+                    {PORTAL_SEVERITIES.map((severity) => (
+                      <option key={severity} value={severity}>
+                        {severity}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">
+                    Filter status
+                  </span>
+                  <select
+                    value={findingStatus}
+                    onChange={(event) => setFindingStatus(event.target.value)}
+                    className="h-9 w-full rounded-md border bg-paper px-2.5 text-sm capitalize"
+                  >
+                    <option value="">All statuses</option>
+                    {statusOptions.map((status) => (
+                      <option key={status} value={status}>
+                        {humanise(status)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {hasFindingFilter ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="h-9"
+                    onClick={() => {
+                      setFindingQuery("");
+                      setFindingSeverity("");
+                      setFindingStatus("");
+                    }}
+                  >
+                    Reset
+                  </Button>
+                ) : null}
+              </div>
+              {hasFindingFilter ? (
+                <p role="status" className="mt-2.5 text-xs text-slate-600">
+                  Showing {filteredFindings.length} of {portal.findings.length}{" "}
+                  published{" "}
+                  {portal.findings.length === 1 ? "finding" : "findings"}.
+                </p>
+              ) : null}
+            </div>
+            {filteredFindings.length ? (
+              filteredFindings.map((finding) => (
+                <FindingCard
+                  key={finding.id}
+                  portal={portal}
+                  finding={finding}
+                  id={id}
+                  timeZone={timeZone}
+                  canWrite={canWrite}
+                  queryKey={[...key]}
+                />
+              ))
+            ) : (
+              <EmptyState message="No published findings match the active filter." />
+            )}
+          </>
         ) : (
           <EmptyState message="No published findings have been shared." />
         )}
