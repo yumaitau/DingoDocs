@@ -39,8 +39,46 @@
   --font-mono: var(--font-geist-mono);
 }
 
-* {
-  border-color: var(--border);
+/*
+ * Element defaults sit in the base layer so that Tailwind utilities can
+ * override them. Unlayered rules beat every utility, whatever their
+ * specificity, which used to drop `border-*`, `text-*`, and `font-*` classes.
+ */
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--border);
+  }
+  body {
+    overflow-wrap: break-word;
+  }
+  /* Shows an ellipsis when a placeholder is wider than its field. */
+  input {
+    text-overflow: ellipsis;
+  }
+  /* Icons keep their size beside long text. */
+  svg.lucide {
+    flex-shrink: 0;
+  }
+  :focus-visible {
+    outline-offset: 2px;
+  }
+  input[type="file"]::file-selector-button {
+    margin-right: 0.75rem;
+    min-height: 2.25rem;
+    cursor: pointer;
+    border-width: 1px;
+    border-radius: var(--radius-sm);
+    background: var(--paper);
+    padding: 0 0.75rem;
+    font-weight: 500;
+  }
+  input[type="file"]::file-selector-button:hover {
+    background: var(--mist-strong);
+  }
 }
 html {
   color-scheme: light;
@@ -55,12 +93,6 @@ body {
 }
 
 button,
-input,
-textarea,
-select {
-  font: inherit;
-}
-button,
 a {
   -webkit-tap-highlight-color: transparent;
 }
@@ -70,7 +102,31 @@ a {
 }
 :focus-visible {
   outline: 3px solid var(--harbour-500);
-  outline-offset: 2px;
+}
+
+/* iOS Safari zooms the page when a focused control is smaller than 16px. */
+@media (max-width: 639px) {
+  input:not([type="checkbox"], [type="radio"]),
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+}
+
+/* A checkbox row is as easy to tap as a small button. */
+@media (pointer: coarse) {
+  label:has(> input:is([type="checkbox"], [type="radio"])) {
+    min-height: 1.75rem;
+  }
+}
+
+@keyframes loading-appear {
+  from {
+    opacity: 0;
+  }
+}
+.loading-delayed {
+  animation: loading-appear 150ms 300ms both;
 }
 
 .scrollbar-subtle {
