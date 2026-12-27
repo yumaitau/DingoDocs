@@ -549,6 +549,26 @@ describe("Planning pages", () => {
     expect(await screen.findByText("API auth checklist")).toBeInTheDocument();
     expect(screen.getByText("No description supplied.")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Publish" })).toHaveLength(1);
+    expect(screen.getByText("3 of 50 steps")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add step" }));
+    expect(screen.getByText("4 of 50 steps")).toBeInTheDocument();
+    expect(screen.getByLabelText("Step 4 title")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove step 4" }));
+    expect(screen.getByText("3 of 50 steps")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Step 4 title")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Filter status"), {
+      target: { value: "published" },
+    });
+    expect(screen.queryByText("API auth checklist")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Showing 1 of 2 runbooks",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("API auth checklist")).toBeInTheDocument();
   });
 });
 

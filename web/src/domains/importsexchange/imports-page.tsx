@@ -146,7 +146,7 @@ export default function ImportsPage() {
             Data exports include operational records and evidence metadata.
             Migration exports add templates, notes, and member mappings.
           </p>
-          {canExport && (
+          {canExport ? (
             <div className="mt-5 flex flex-wrap gap-3">
               {/* Native form posts: the response is a file download. */}
               <form action={endpoints.organisationExport("data")} method="post">
@@ -161,6 +161,10 @@ export default function ImportsPage() {
                 <Button type="submit">Download migration export</Button>
               </form>
             </div>
+          ) : (
+            <p className="mt-5 rounded-md border bg-muted px-3 py-2 text-xs text-slate-600">
+              Organisation exports require administrator or owner access.
+            </p>
           )}
         </section>
         <section className="rounded-xl border bg-paper lg:col-span-2">

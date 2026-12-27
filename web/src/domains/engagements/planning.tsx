@@ -1146,12 +1146,36 @@ function RbField({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+const MAX_RUNBOOK_STEPS = 50;
+
 export function RunbooksPage() {
   usePageTitle(null);
+  const [stepKeys, setStepKeys] = useState<number[]>([1, 2, 3]);
+  const nextStepKey = useRef(4);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const data = usePageData<{ templates: RunbookTemplate[] }>(`${P}/runbooks`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const templates = data.data.templates;
+  const normalisedQuery = query.trim().toLowerCase();
+  const hasFilter = normalisedQuery !== "" || statusFilter !== "";
+  const filteredTemplates = hasFilter
+    ? templates.filter((template) => {
+        if (statusFilter && template.status !== statusFilter) return false;
+        if (!normalisedQuery) return true;
+        const searchable = [
+          template.name,
+          template.description ?? "",
+          ...template.assessmentTypes,
+          ...template.steps.map((step) => step.title),
+        ]
+          .join(" ")
+          .toLowerCase();
+        return searchable.includes(normalisedQuery);
+      })
+    : templates;
+
   return (
     <>
       <PageHeader
@@ -1206,42 +1230,85 @@ export function RunbooksPage() {
                 procedure.
               </p>
               <div className="mt-4 space-y-4">
-                {[1, 2, 3].map((position) => (
-                  <section
-                    key={position}
-                    className="rounded-lg border bg-[var(--mist)] p-4"
-                  >
-                    <h3 className="text-sm font-semibold">Step {position}</h3>
-                    <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                      <RbField label={`Step ${position} title`}>
-                        <input
-                          className={rbField}
-                          name="stepTitle"
-                          required={position === 1}
-                          maxLength={160}
-                        />
-                      </RbField>
-                      <RbField label={`Step ${position} objective`}>
-                        <input className={rbField} name="stepObjective" />
-                      </RbField>
-                      <RbField label={`Step ${position} procedure`}>
-                        <textarea
-                          className={rbArea}
-                          name="stepProcedure"
-                          required={position === 1}
-                          rows={3}
-                        />
-                      </RbField>
-                      <RbField label={`Step ${position} expected evidence`}>
-                        <textarea
-                          className={rbArea}
-                          name="stepExpectedEvidence"
-                          rows={3}
-                        />
-                      </RbField>
-                    </div>
-                  </section>
-                ))}
+                {stepKeys.map((stepKey, index) => {
+                  const position = index + 1;
+                  return (
+                    <section
+                      key={stepKey}
+                      className="rounded-lg border bg-[var(--mist)] p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold">
+                          Step {position}
+                        </h3>
+                        {stepKeys.length > 1 ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            aria-label={`Remove step ${position}`}
+                            onClick={() =>
+                              setStepKeys((prev) =>
+                                prev.length > 1
+                                  ? prev.filter((id) => id !== stepKey)
+                                  : prev,
+                              )
+                            }
+                          >
+                            Remove
+                          </Button>
+                        ) : null}
+                      </div>
+                      <div className="mt-3 grid gap-3 lg:grid-cols-2">
+                        <RbField label={`Step ${position} title`}>
+                          <input
+                            className={rbField}
+                            name="stepTitle"
+                            required={position === 1}
+                            maxLength={160}
+                          />
+                        </RbField>
+                        <RbField label={`Step ${position} objective`}>
+                          <input className={rbField} name="stepObjective" />
+                        </RbField>
+                        <RbField label={`Step ${position} procedure`}>
+                          <textarea
+                            className={rbArea}
+                            name="stepProcedure"
+                            required={position === 1}
+                            rows={3}
+                          />
+                        </RbField>
+                        <RbField label={`Step ${position} expected evidence`}>
+                          <textarea
+                            className={rbArea}
+                            name="stepExpectedEvidence"
+                            rows={3}
+                          />
+                        </RbField>
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={stepKeys.length >= MAX_RUNBOOK_STEPS}
+                  onClick={() => {
+                    const id = nextStepKey.current++;
+                    setStepKeys((prev) =>
+                      prev.length >= MAX_RUNBOOK_STEPS ? prev : [...prev, id],
+                    );
+                  }}
+                >
+                  <Plus className="size-4" /> Add step
+                </Button>
+                <span className="text-xs text-slate-500">
+                  {stepKeys.length} of {MAX_RUNBOOK_STEPS} steps
+                </span>
               </div>
             </div>
             <Button type="submit">Save draft runbook</Button>
@@ -1250,15 +1317,68 @@ export function RunbooksPage() {
 
         <section className="rounded-xl border bg-paper">
           <div className="border-b p-5">
-            <h2 className="font-semibold">Procedure library</h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Published versions are immutable snapshots when applied to an
-              engagement.
-            </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-semibold">Procedure library</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Published versions are immutable snapshots when applied to an
+                  engagement.
+                </p>
+              </div>
+              {templates.length ? (
+                <p role="status" className="text-xs text-slate-500">
+                  {hasFilter
+                    ? `Showing ${filteredTemplates.length} of ${templates.length} ${templates.length === 1 ? "runbook" : "runbooks"}`
+                    : `${templates.length} ${templates.length === 1 ? "runbook" : "runbooks"}`}
+                </p>
+              ) : null}
+            </div>
+            {templates.length ? (
+              <div className="mt-4 flex flex-wrap items-end gap-3">
+                <SmallLabel
+                  text="Search runbooks"
+                  className="block min-w-52 flex-1"
+                >
+                  <input
+                    type="search"
+                    className={wideField}
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Name, assessment type, or step"
+                  />
+                </SmallLabel>
+                <SmallLabel
+                  text="Filter status"
+                  className="block w-full sm:w-44"
+                >
+                  <select
+                    className={wideField}
+                    value={statusFilter}
+                    onChange={(event) => setStatusFilter(event.target.value)}
+                  >
+                    <option value="">All statuses</option>
+                    <option value="draft">draft</option>
+                    <option value="published">published</option>
+                  </select>
+                </SmallLabel>
+                {hasFilter ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setQuery("");
+                      setStatusFilter("");
+                    }}
+                  >
+                    Reset
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-          {templates.length ? (
+          {filteredTemplates.length ? (
             <div className="divide-y">
-              {templates.map((template) => (
+              {filteredTemplates.map((template) => (
                 <article key={template.id} className="p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -1317,6 +1437,10 @@ export function RunbooksPage() {
                 </article>
               ))}
             </div>
+          ) : templates.length ? (
+            <p className="p-8 text-center text-sm text-slate-500">
+              No runbook templates match the active filter.
+            </p>
           ) : (
             <p className="p-8 text-center text-sm text-slate-500">
               No reusable runbooks yet.

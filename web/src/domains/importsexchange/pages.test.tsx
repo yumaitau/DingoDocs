@@ -168,6 +168,11 @@ describe("imports page", () => {
     );
     const router = renderAt("/imports");
     await screen.findByRole("heading", { name: "Imports and exports" });
+    expect(
+      screen.getByText(
+        "Organisation exports require administrator or owner access.",
+      ),
+    ).toBeInTheDocument();
     const hidden = () =>
       (document.querySelector('input[name="attemptId"]') as HTMLInputElement)
         .value;
