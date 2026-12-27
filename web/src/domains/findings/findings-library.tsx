@@ -363,7 +363,11 @@ function TemplateRecord({
             </details>
           ) : null}
         </div>
-        <ReviewControls id={row.id} status={row.reviewStatus} />
+        <ReviewControls
+          id={row.id}
+          status={row.reviewStatus}
+          superseded={Boolean(row.supersededAt)}
+        />
       </div>
     </article>
   );
@@ -501,9 +505,18 @@ function TemplateForm({
   );
 }
 
-function ReviewControls({ id, status }: { id: string; status: string }) {
-  const options =
-    status === "draft"
+function ReviewControls({
+  id,
+  status,
+  superseded,
+}: {
+  id: string;
+  status: string;
+  superseded: boolean;
+}) {
+  const options = superseded
+    ? []
+    : status === "draft"
       ? ["in_review"]
       : status === "in_review"
         ? ["changes_requested", "approved"]
@@ -542,7 +555,7 @@ function ReviewForm({ id, option }: { id: string; option: string }) {
         <textarea
           className={area}
           name="reason"
-          maxLength={4000}
+          maxLength={2000}
           required
           placeholder="Required changes"
         />

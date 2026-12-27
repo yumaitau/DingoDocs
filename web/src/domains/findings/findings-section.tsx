@@ -576,7 +576,7 @@ function FindingRecord({
               Linked evidence and screenshots ({finding.evidenceIds.length})
             </summary>
             <form
-              key={finding.evidenceIds.join(",")}
+              key={[...finding.evidenceIds].sort().join(",")}
               onSubmit={link.onSubmit}
               className="mt-3 space-y-3"
             >

@@ -1,0 +1,1248 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserNavigation } from "@/lib/api";
+import { aiConfirmation, FindingAssistPanel } from "./assist-panel";
+import FindingsLibraryPage, { type Template } from "./findings-library";
+import { FindingsSection, type FindingRow } from "./findings-section";
+
+const engagementProps = {
+  engagementId: "11111111-1111-4111-8111-111111111111",
+  organisationId: "org-1",
+  userId: "user-1",
+  timeZone: "Australia/Sydney",
+};
+
+const findingIdOne = "22222222-2222-4222-8222-222222222222";
+const findingIdTwo = "33333333-3333-4333-8333-333333333333";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function renderRoutes(
+  routes: Array<{ path: string; element: ReactNode }>,
+  initialEntry: string,
+) {
+  const router = createMemoryRouter(routes, { initialEntries: [initialEntry] });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { router, client };
+}
+
+function sampleFinding(overrides: Partial<FindingRow> = {}): FindingRow {
+  return {
+    id: findingIdOne,
+    engagementId: engagementProps.engagementId,
+    identifier: "F-001",
+    title: "Broken object level authorisation",
+    status: "draft",
+    severity: "high",
+    version: 1,
+    templateVersion: 1,
+    approvedVersion: null,
+    cve: "CVE-2026-1001",
+    epssScore: "0.42",
+    kev: true,
+    cvssScore: "8.1",
+    cvssVector: "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+    likelihood: "likely",
+    impact: "major",
+    cwe: "CWE-639",
+    owasp: "API1:2023",
+    attackTechniques: ["T1190"],
+    complianceTags: ["Essential Eight"],
+    executiveSummary: "Users can access records belonging to other accounts.",
+    technicalDetail: "Missing tenant ownership check on invoice lookup.",
+    reproductionSteps: "1. Authenticate as user A.\n2. Request invoice B.",
+    proofOfConcept: "GET /api/invoices/9002 HTTP/1.1",
+    businessImpact: "Unauthorised disclosure of customer invoices.",
+    technicalImpact: "Cross-tenant read and update access.",
+    remediation: "Enforce tenant scoping on every invoice query.",
+    verificationGuidance: "Repeat request with a second tenant token.",
+    references: ["https://owasp.org/API-Security/"],
+    mappings: [{ framework: "OWASP", reference: "API1:2023", title: "BOLA" }],
+    clientOwner: "Platform Engineering",
+    dueAt: "2026-09-30T00:00:00Z",
+    evidenceIds: ["ev-b", "ev-a"],
+    comments: [
+      {
+        id: "comment-1",
+        body: "Verified against staging API.",
+        visibility: "team",
+      },
+    ],
+    comparison: {
+      latest: { version: 3 },
+      changes: [{ field: "remediation" }, { field: "technicalDetail" }],
+    },
+    ...overrides,
+  };
+}
+
+function sampleTemplate(overrides: Partial<Template> = {}): Template {
+  return {
+    id: "tpl-v1",
+    stableKey: "bola-api",
+    version: 1,
+    title: "Broken object level authorisation",
+    summary: "Endpoint returns records across tenant boundaries.",
+    executiveDescription: "Customer records can be read by another user.",
+    technicalDescription: "Identifier lookup does not filter by account.",
+    businessImpact: "Confidential customer records exposed.",
+    technicalImpact: "Read access to arbitrary record identifiers.",
+    likelihood: "likely",
+    severity: "high",
+    riskRationale: "Exploitable by any authenticated standard user.",
+    remediation: "Scope database queries by the authenticated organisation.",
+    verificationSteps: "Confirm HTTP 404 when requesting another account ID.",
+    references: ["https://owasp.org/API-Security/"],
+    tags: ["api", "authz"],
+    assessmentTypes: ["API Assessment"],
+    mappings: [{ framework: "CWE", reference: "CWE-639" }],
+    reviewStatus: "draft",
+    supersededAt: null,
+    ...overrides,
+  };
+}
+
+describe("FindingsSection", () => {
+  it("renders empty state and disables finding creation when no approved templates exist", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          findings: [],
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+        }),
+      ),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    expect(
+      await screen.findByText(
+        "No findings have been created for this engagement.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Approve a finding template in the library before creating an engagement finding.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Create finding" }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole("heading", { name: "QA lint" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Bulk update" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders QA lint issues, creates a finding with assets, and submits bulk updates", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "POST") {
+          posts.push({
+            url,
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          findings: [
+            sampleFinding({
+              id: findingIdOne,
+              identifier: "F-001",
+              title: "Broken object level authorisation",
+              comparison: null,
+            }),
+            sampleFinding({
+              id: findingIdTwo,
+              identifier: "F-002",
+              title: "Verbose error stack traces",
+              severity: "low",
+              comparison: null,
+            }),
+          ],
+          templates: [
+            { id: "tpl-approved", title: "SQL injection", version: 2 },
+          ],
+          evidence: [],
+          assets: [
+            { id: "asset-1", name: "Customer API" },
+            { id: "asset-2", name: "Admin portal" },
+          ],
+          qaIssues: [
+            {
+              code: "missing_evidence",
+              findingId: findingIdTwo,
+              message: "F-002 has no linked evidence.",
+            },
+          ],
+          captionImages: {},
+        });
+      }),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "QA lint" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("F-002 has no linked evidence."),
+    ).toBeInTheDocument();
+
+    const createButton = screen.getByRole("button", { name: "Create finding" });
+    expect(createButton).toBeEnabled();
+    const createForm = createButton.closest("form")!;
+    fireEvent.change(within(createForm).getByLabelText("Approved template"), {
+      target: { value: "tpl-approved" },
+    });
+    fireEvent.change(within(createForm).getByLabelText("Finding identifier"), {
+      target: { value: "F-003" },
+    });
+    fireEvent.click(within(createForm).getByLabelText("Customer API"));
+    fireEvent.submit(createForm);
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: `/api/app/findings/engagements/${engagementProps.engagementId}/findings`,
+      body: {
+        templateId: "tpl-approved",
+        identifier: "F-003",
+        assetIds: "asset-1",
+      },
+    });
+
+    const selectCheckboxes = screen.getAllByLabelText("Select");
+    expect(selectCheckboxes).toHaveLength(2);
+    fireEvent.click(selectCheckboxes[0]);
+    fireEvent.click(selectCheckboxes[1]);
+
+    const bulkForm = screen
+      .getByRole("button", { name: "Apply bulk update" })
+      .closest("form")!;
+    fireEvent.change(within(bulkForm).getByLabelText("Status"), {
+      target: { value: "ready_for_review" },
+    });
+    fireEvent.change(within(bulkForm).getByLabelText("Severity"), {
+      target: { value: "high" },
+    });
+    fireEvent.change(within(bulkForm).getByLabelText("Client visible"), {
+      target: { value: "false" },
+    });
+    fireEvent.submit(bulkForm);
+
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({
+      url: `/api/app/findings/engagements/${engagementProps.engagementId}/bulk-update`,
+      body: {
+        ids: [findingIdOne, findingIdTwo],
+        status: "ready_for_review",
+        severity: "high",
+        clientVisible: "false",
+      },
+    });
+  });
+
+  it("handles narrative saves, template apply banners, transitions, comments, and stable sorted evidence-link forms", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let getCount = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "POST") {
+          posts.push({
+            url,
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ ok: true });
+        }
+        getCount += 1;
+        // Return the same evidence set in reversed order on refetches to verify
+        // the sorted form key prevents unmounting unsaved checkbox state.
+        const evidenceIds =
+          getCount === 1 ? ["ev-b", "ev-a"] : ["ev-a", "ev-b"];
+        return jsonResponse({
+          findings: [sampleFinding({ evidenceIds })],
+          templates: [{ id: "tpl-1", title: "BOLA", version: 3 }],
+          evidence: [
+            {
+              id: "ev-a",
+              originalFilename: "invoice-request.png",
+              version: 1,
+              classification: "internal",
+            },
+            {
+              id: "ev-b",
+              originalFilename: "response-trace.txt",
+              version: 2,
+              classification: "restricted",
+            },
+          ],
+          assets: [],
+          qaIssues: [],
+          captionImages: {
+            [findingIdOne]: [{ id: "ev-a", name: "invoice-request.png" }],
+          },
+        });
+      }),
+    );
+
+    const { client } = renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    expect(
+      await screen.findByText("Template v3 available"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Changed: remediation")).toBeInTheDocument();
+    expect(screen.getByText("Changed: technicalDetail")).toBeInTheDocument();
+
+    // Template comparison apply banner.
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Apply latest approved template" })
+        .closest("form")!,
+    );
+    await waitFor(() =>
+      expect(
+        posts.some(
+          (p) =>
+            p.url ===
+            `/api/app/findings/findings/${findingIdOne}/apply-template`,
+        ),
+      ).toBe(true),
+    );
+    expect(posts[0].body).toEqual({
+      engagementId: engagementProps.engagementId,
+    });
+
+    // Narrative save.
+    const narrativeForm = screen
+      .getByRole("button", { name: "Save new version" })
+      .closest("form")!;
+    fireEvent.change(within(narrativeForm).getByLabelText("Title"), {
+      target: { value: "Updated BOLA finding title" },
+    });
+    fireEvent.click(
+      within(narrativeForm).getByLabelText(
+        "Lock severity (skip risk-matrix override)",
+      ),
+    );
+    fireEvent.change(within(narrativeForm).getByLabelText("Change summary"), {
+      target: { value: "Clarified tenant scope reproduction" },
+    });
+    fireEvent.submit(narrativeForm);
+
+    await waitFor(() =>
+      expect(
+        posts.some(
+          (p) =>
+            p.url === `/api/app/findings/findings/${findingIdOne}/narrative`,
+        ),
+      ).toBe(true),
+    );
+    const narrativePost = posts.find(
+      (p) => p.url === `/api/app/findings/findings/${findingIdOne}/narrative`,
+    )!;
+    expect(narrativePost.body.engagementId).toBe(engagementProps.engagementId);
+    expect(narrativePost.body.title).toBe("Updated BOLA finding title");
+    expect(narrativePost.body.severityLocked).toBe("on");
+    expect(narrativePost.body.changeSummary).toBe(
+      "Clarified tenant scope reproduction",
+    );
+
+    // Workflow transition form.
+    fireEvent.click(screen.getByText("Workflow transition"));
+    const transitionForm = screen
+      .getByRole("button", { name: "Apply transition" })
+      .closest("form")!;
+    fireEvent.change(within(transitionForm).getByLabelText("Move to"), {
+      target: { value: "ready_for_review" },
+    });
+    fireEvent.change(within(transitionForm).getByLabelText("Comment"), {
+      target: { value: "Ready for QA check" },
+    });
+    fireEvent.click(
+      within(transitionForm).getByLabelText("Authorised workflow override"),
+    );
+    fireEvent.change(within(transitionForm).getByLabelText("Override reason"), {
+      target: { value: "Expedited client briefing" },
+    });
+    fireEvent.submit(transitionForm);
+
+    await waitFor(() =>
+      expect(
+        posts.some(
+          (p) =>
+            p.url === `/api/app/findings/findings/${findingIdOne}/transition`,
+        ),
+      ).toBe(true),
+    );
+    expect(
+      posts.find(
+        (p) =>
+          p.url === `/api/app/findings/findings/${findingIdOne}/transition`,
+      )?.body,
+    ).toEqual({
+      engagementId: engagementProps.engagementId,
+      toStatus: "ready_for_review",
+      comment: "Ready for QA check",
+      override: "on",
+      overrideReason: "Expedited client briefing",
+    });
+
+    // Evidence linking and sorted-key stability across reordered refetch.
+    fireEvent.click(screen.getByText("Linked evidence and screenshots (2)"));
+    const evidenceForm = screen
+      .getByRole("button", { name: "Link selected evidence" })
+      .closest("form")!;
+    const traceCheckbox = within(evidenceForm).getByLabelText(
+      /response-trace\.txt/,
+    ) as HTMLInputElement;
+    expect(traceCheckbox.checked).toBe(true);
+    // Uncheck locally, then trigger a refetch returning reversed evidenceIds.
+    fireEvent.click(traceCheckbox);
+    expect(traceCheckbox.checked).toBe(false);
+
+    const priorGetCount = getCount;
+    await client.invalidateQueries({ queryKey: ["findings"] });
+    await waitFor(() => expect(getCount).toBeGreaterThan(priorGetCount));
+
+    // The form must remain mounted and preserve the unsaved checkbox toggle.
+    expect(
+      screen
+        .getByRole("button", { name: "Link selected evidence" })
+        .closest("form"),
+    ).toBe(evidenceForm);
+    expect(traceCheckbox.checked).toBe(false);
+
+    fireEvent.submit(evidenceForm);
+    await waitFor(() =>
+      expect(
+        posts.some(
+          (p) =>
+            p.url ===
+            `/api/app/findings/findings/${findingIdOne}/evidence-links`,
+        ),
+      ).toBe(true),
+    );
+    expect(
+      posts.find(
+        (p) =>
+          p.url === `/api/app/findings/findings/${findingIdOne}/evidence-links`,
+      )?.body,
+    ).toEqual({
+      engagementId: engagementProps.engagementId,
+      evidenceIds: "ev-a",
+    });
+
+    // Comments section.
+    fireEvent.click(screen.getByText("Comments (1)"));
+    expect(
+      screen.getByText("Verified against staging API."),
+    ).toBeInTheDocument();
+    const commentForm = screen
+      .getByRole("button", { name: "Add comment" })
+      .closest("form")!;
+    fireEvent.change(
+      within(commentForm).getByPlaceholderText(
+        "Review note or implementation comment",
+      ),
+      { target: { value: "Client confirmed fix is scheduled." } },
+    );
+    fireEvent.change(commentForm.querySelector('select[name="visibility"]')!, {
+      target: { value: "client" },
+    });
+    fireEvent.submit(commentForm);
+
+    await waitFor(() =>
+      expect(
+        posts.some(
+          (p) =>
+            p.url === `/api/app/findings/findings/${findingIdOne}/comments`,
+        ),
+      ).toBe(true),
+    );
+    expect(
+      posts.find(
+        (p) => p.url === `/api/app/findings/findings/${findingIdOne}/comments`,
+      )?.body,
+    ).toEqual({
+      engagementId: engagementProps.engagementId,
+      body: "Client confirmed fix is scheduled.",
+      visibility: "client",
+    });
+  });
+
+  it("disables evidence linking when no engagement evidence has been uploaded", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          findings: [sampleFinding({ evidenceIds: [], comparison: null })],
+          templates: [{ id: "tpl-1", title: "BOLA", version: 1 }],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+        }),
+      ),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    expect(
+      await screen.findByText("Linked evidence and screenshots (0)"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Upload evidence first.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Link selected evidence" }),
+    ).toBeDisabled();
+  });
+});
+
+describe("FindingAssistPanel", () => {
+  it("generates an untrusted draft, accepts it into the target field, and enriches intel", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        posts.push({
+          url,
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<
+            string,
+            unknown
+          >,
+        });
+        if (url.endsWith("/assist")) {
+          return jsonResponse({
+            ok: true,
+            data: {
+              draft: "Restrict invoice lookups to the active organisation.",
+              field: "executiveSummary",
+            },
+          });
+        }
+        if (url.endsWith("/enrich-intel")) {
+          return jsonResponse({
+            ok: true,
+            data: { error: "No CVE is recorded on this finding." },
+          });
+        }
+        return jsonResponse({ ok: true });
+      }),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: (
+            <FindingAssistPanel
+              engagementId={engagementProps.engagementId}
+              findingId={findingIdOne}
+              images={[{ id: "img-1", name: "admin-view.png" }]}
+            />
+          ),
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    fireEvent.click(screen.getByText("AI assist and intel"));
+    fireEvent.change(screen.getByLabelText("Action"), {
+      target: { value: "executive" },
+    });
+    fireEvent.change(screen.getByLabelText("Confirmation"), {
+      target: { value: aiConfirmation },
+    });
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Generate untrusted draft" })
+        .closest("form")!,
+    );
+
+    expect(
+      await screen.findByText(
+        "Restrict invoice lookups to the active organisation.",
+      ),
+    ).toBeInTheDocument();
+    expect(posts[0]).toEqual({
+      url: `/api/app/findings/findings/${findingIdOne}/assist`,
+      body: {
+        engagementId: engagementProps.engagementId,
+        findingId: findingIdOne,
+        action: "executive",
+        confirmation: aiConfirmation,
+      },
+    });
+
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Accept into executiveSummary" })
+        .closest("form")!,
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Draft accepted into executiveSummary.",
+    );
+    expect(posts[1]).toEqual({
+      url: `/api/app/findings/findings/${findingIdOne}/assist/accept`,
+      body: {
+        engagementId: engagementProps.engagementId,
+        findingId: findingIdOne,
+        field: "executiveSummary",
+        draft: "Restrict invoice lookups to the active organisation.",
+      },
+    });
+    expect(
+      screen.queryByText(
+        "Restrict invoice lookups to the active organisation.",
+      ),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Enrich EPSS / KEV / Exploit-DB" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No CVE is recorded on this finding.",
+    );
+    expect(posts[2]).toEqual({
+      url: `/api/app/findings/findings/${findingIdOne}/enrich-intel`,
+      body: { engagementId: engagementProps.engagementId },
+    });
+  });
+
+  it("shows the evidence image picker for vision caption and displays the manual copy notice", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        posts.push({
+          url: String(input),
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<
+            string,
+            unknown
+          >,
+        });
+        return jsonResponse({
+          ok: true,
+          data: {
+            draft: "Login portal showing unrestricted admin navigation.",
+            field: "caption",
+          },
+        });
+      }),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: (
+            <FindingAssistPanel
+              engagementId={engagementProps.engagementId}
+              findingId={findingIdOne}
+              images={[{ id: "img-42", name: "admin-portal.png" }]}
+            />
+          ),
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    fireEvent.click(screen.getByText("AI assist and intel"));
+    expect(
+      screen.queryByLabelText("Evidence image to send"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Action"), {
+      target: { value: "vision_caption" },
+    });
+    const imagePicker = screen.getByLabelText("Evidence image to send");
+    expect(
+      within(imagePicker).getByRole("option", { name: "Select an image" }),
+    ).toBeInTheDocument();
+    fireEvent.change(imagePicker, { target: { value: "img-42" } });
+    fireEvent.change(screen.getByLabelText("Confirmation"), {
+      target: { value: aiConfirmation },
+    });
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Generate untrusted draft" })
+        .closest("form")!,
+    );
+
+    expect(
+      await screen.findByText(
+        "Login portal showing unrestricted admin navigation.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Copy this caption into an evidence note manually."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Accept into / }),
+    ).not.toBeInTheDocument();
+    expect(posts[0].body).toEqual({
+      engagementId: engagementProps.engagementId,
+      findingId: findingIdOne,
+      action: "vision_caption",
+      evidenceId: "img-42",
+      confirmation: aiConfirmation,
+    });
+
+    // When no linked images exist, vision caption displays the empty picker option.
+    cleanup();
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: (
+            <FindingAssistPanel
+              engagementId={engagementProps.engagementId}
+              findingId={findingIdOne}
+              images={[]}
+            />
+          ),
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+    fireEvent.click(screen.getByText("AI assist and intel"));
+    fireEvent.change(screen.getByLabelText("Action"), {
+      target: { value: "vision_caption" },
+    });
+    expect(
+      within(screen.getByLabelText("Evidence image to send")).getByRole(
+        "option",
+        { name: "No accessible linked images" },
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("redirects to sign-in on 401 responses for assist, accept, and enrich intel", async () => {
+    const assign = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    let phase: "assist-401" | "accept-401" | "enrich-401" = "assist-401";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.endsWith("/assist") && phase === "accept-401") {
+          return jsonResponse({
+            ok: true,
+            data: { draft: "Use prepared statements.", field: "remediation" },
+          });
+        }
+        return jsonResponse(
+          {
+            error: {
+              code: "authentication_required",
+              message: "Session expired",
+            },
+          },
+          401,
+        );
+      }),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: (
+            <FindingAssistPanel
+              engagementId={engagementProps.engagementId}
+              findingId={findingIdOne}
+              images={[]}
+            />
+          ),
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    fireEvent.click(screen.getByText("AI assist and intel"));
+    fireEvent.change(screen.getByLabelText("Confirmation"), {
+      target: { value: aiConfirmation },
+    });
+
+    // 401 on draft generation.
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Generate untrusted draft" })
+        .closest("form")!,
+    );
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    expect(assign).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^\/sign-in\?next=/),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // 401 on draft acceptance.
+    phase = "accept-401";
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Generate untrusted draft" })
+        .closest("form")!,
+    );
+    expect(
+      await screen.findByText("Use prepared statements."),
+    ).toBeInTheDocument();
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Accept into remediation" })
+        .closest("form")!,
+    );
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+    expect(assign).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^\/sign-in\?next=/),
+    );
+
+    // 401 on intel enrichment.
+    phase = "enrich-401";
+    fireEvent.click(
+      screen.getByRole("button", { name: "Enrich EPSS / KEV / Exploit-DB" }),
+    );
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(3));
+    expect(assign).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^\/sign-in\?next=/),
+    );
+  });
+});
+
+describe("FindingsLibraryPage", () => {
+  it("reads and updates search params and submits risk matrix configuration", async () => {
+    const requestedUrls: string[] = [];
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "POST") {
+          posts.push({
+            url,
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ ok: true });
+        }
+        requestedUrls.push(url);
+        return jsonResponse({
+          templates: [],
+          clients: [{ id: "client-1", name: "Harbour Bank" }],
+          matrices: [
+            {
+              id: "mat-1",
+              name: "Standard Matrix",
+              version: 2,
+              clientId: null,
+              isDefault: true,
+            },
+            {
+              id: "mat-2",
+              name: "Harbour Matrix",
+              version: 1,
+              clientId: "client-1",
+              isDefault: false,
+            },
+          ],
+          timeZone: "Australia/Sydney",
+        });
+      }),
+    );
+
+    const { router } = renderRoutes(
+      [{ path: "/findings-library", element: <FindingsLibraryPage /> }],
+      "/findings-library?q=auth&severity=high&tag=api&framework=OWASP&assessmentType=Web",
+    );
+
+    expect(await screen.findByText("Standard Matrix · v2")).toBeInTheDocument();
+    expect(screen.getByText("Organisation · default")).toBeInTheDocument();
+    expect(screen.getByText("Harbour Matrix · v1")).toBeInTheDocument();
+    expect(requestedUrls[0]).toBe(
+      "/api/app/findings/library?q=auth&severity=high&tag=api&framework=OWASP&assessmentType=Web",
+    );
+
+    const searchForm = screen
+      .getByRole("button", { name: "Search" })
+      .closest("form")!;
+    expect(within(searchForm).getByLabelText("Search templates")).toHaveValue(
+      "auth",
+    );
+    expect(within(searchForm).getByLabelText("Severity")).toHaveValue("high");
+    expect(within(searchForm).getByLabelText("Tag")).toHaveValue("api");
+    expect(within(searchForm).getByLabelText("Framework")).toHaveValue("OWASP");
+    expect(within(searchForm).getByLabelText("Assessment type")).toHaveValue(
+      "Web",
+    );
+
+    fireEvent.change(within(searchForm).getByLabelText("Search templates"), {
+      target: { value: "  csrf  " },
+    });
+    fireEvent.change(within(searchForm).getByLabelText("Severity"), {
+      target: { value: "" },
+    });
+    fireEvent.change(within(searchForm).getByLabelText("Tag"), {
+      target: { value: "" },
+    });
+    fireEvent.change(within(searchForm).getByLabelText("Framework"), {
+      target: { value: "CWE-352" },
+    });
+    fireEvent.change(within(searchForm).getByLabelText("Assessment type"), {
+      target: { value: "" },
+    });
+    fireEvent.submit(searchForm);
+
+    await waitFor(() =>
+      expect(router.state.location.search).toBe("?q=csrf&framework=CWE-352"),
+    );
+    await waitFor(() =>
+      expect(requestedUrls).toContain(
+        "/api/app/findings/library?q=csrf&framework=CWE-352",
+      ),
+    );
+
+    const matrixForm = screen
+      .getByRole("button", { name: "Save risk matrix version" })
+      .closest("form")!;
+    fireEvent.change(within(matrixForm).getByLabelText("Matrix name"), {
+      target: { value: "Harbour Custom Matrix" },
+    });
+    fireEvent.change(within(matrixForm).getByLabelText("Client scope"), {
+      target: { value: "client-1" },
+    });
+    fireEvent.click(
+      within(matrixForm).getByLabelText("Default matrix for this scope"),
+    );
+    fireEvent.submit(matrixForm);
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].url).toBe("/api/app/findings/risk-matrices");
+    expect(posts[0].body.name).toBe("Harbour Custom Matrix");
+    expect(posts[0].body.clientId).toBe("client-1");
+    expect(posts[0].body.isDefault).toBe("on");
+    expect(String(posts[0].body.definition)).toContain('"colour"');
+  });
+
+  it("creates and revises templates and enforces superseded review guards and changes_requested reason limits", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "POST") {
+          posts.push({
+            url,
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          templates: [
+            sampleTemplate({
+              id: "tpl-superseded-draft",
+              stableKey: "legacy-csrf",
+              version: 1,
+              title: "Legacy CSRF v1",
+              reviewStatus: "draft",
+              supersededAt: "2026-10-01T00:00:00Z",
+            }),
+            sampleTemplate({
+              id: "tpl-superseded-review",
+              stableKey: "legacy-xss",
+              version: 1,
+              title: "Legacy XSS v1",
+              reviewStatus: "in_review",
+              supersededAt: "2026-10-02T00:00:00Z",
+            }),
+            sampleTemplate({
+              id: "tpl-superseded-changes",
+              stableKey: "legacy-ssrf",
+              version: 1,
+              title: "Legacy SSRF v1",
+              reviewStatus: "changes_requested",
+              supersededAt: "2026-10-03T00:00:00Z",
+            }),
+            sampleTemplate({
+              id: "tpl-active-draft",
+              stableKey: "api-rate-limit",
+              version: 1,
+              title: "Active rate limit v1",
+              reviewStatus: "draft",
+              supersededAt: null,
+            }),
+            sampleTemplate({
+              id: "tpl-active-review",
+              stableKey: "api-bola",
+              version: 2,
+              title: "Active BOLA v2",
+              reviewStatus: "in_review",
+              supersededAt: null,
+            }),
+          ],
+          clients: [],
+          matrices: [],
+          timeZone: "Australia/Sydney",
+        });
+      }),
+    );
+
+    renderRoutes(
+      [{ path: "/findings-library", element: <FindingsLibraryPage /> }],
+      "/findings-library",
+    );
+
+    expect(await screen.findByText("Legacy CSRF v1")).toBeInTheDocument();
+
+    // Create a new draft template.
+    const createForm = screen
+      .getByRole("button", { name: "Create draft template" })
+      .closest("form")!;
+    fireEvent.change(within(createForm).getByLabelText("Stable key"), {
+      target: { value: "ssrf-metadata" },
+    });
+    fireEvent.change(within(createForm).getByLabelText("Title"), {
+      target: { value: "Server-side request forgery" },
+    });
+    fireEvent.change(within(createForm).getByLabelText("Severity"), {
+      target: { value: "critical" },
+    });
+    fireEvent.change(within(createForm).getByLabelText("Summary"), {
+      target: { value: "Application fetches attacker-supplied URLs." },
+    });
+    fireEvent.change(
+      within(createForm).getByLabelText("Technical description"),
+      {
+        target: { value: "Webhook handler performs unvalidated HTTP GET." },
+      },
+    );
+    fireEvent.change(within(createForm).getByLabelText("Remediation"), {
+      target: { value: "Validate hostnames and block private IP ranges." },
+    });
+    fireEvent.submit(createForm);
+
+    await waitFor(() =>
+      expect(posts.some((p) => p.url === "/api/app/findings/templates")).toBe(
+        true,
+      ),
+    );
+    expect(
+      posts.find((p) => p.url === "/api/app/findings/templates")?.body,
+    ).toMatchObject({
+      stableKey: "ssrf-metadata",
+      title: "Server-side request forgery",
+      severity: "critical",
+      summary: "Application fetches attacker-supplied URLs.",
+      technicalDescription: "Webhook handler performs unvalidated HTTP GET.",
+      remediation: "Validate hostnames and block private IP ranges.",
+    });
+
+    // Superseded versions must have no review transition buttons and no revise form.
+    const supersededDraftCard = screen
+      .getByRole("heading", { name: "Legacy CSRF v1" })
+      .closest("article")!;
+    expect(
+      within(supersededDraftCard).getByText(
+        "No further review transition is available for this version.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(supersededDraftCard).queryByRole("button", { name: "in review" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(supersededDraftCard).queryByText("Create revised version"),
+    ).not.toBeInTheDocument();
+
+    const supersededReviewCard = screen
+      .getByRole("heading", { name: "Legacy XSS v1" })
+      .closest("article")!;
+    expect(
+      within(supersededReviewCard).getByText(
+        "No further review transition is available for this version.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(supersededReviewCard).queryByRole("button", {
+        name: "changes requested",
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(supersededReviewCard).queryByRole("button", { name: "approved" }),
+    ).not.toBeInTheDocument();
+
+    const supersededChangesCard = screen
+      .getByRole("heading", { name: "Legacy SSRF v1" })
+      .closest("article")!;
+    expect(
+      within(supersededChangesCard).getByText(
+        "No further review transition is available for this version.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(supersededChangesCard).queryByRole("button", {
+        name: "in review",
+      }),
+    ).not.toBeInTheDocument();
+
+    // Active draft version retains the transition to in_review.
+    const activeDraftCard = screen
+      .getByRole("heading", { name: "Active rate limit v1" })
+      .closest("article")!;
+    fireEvent.submit(
+      within(activeDraftCard)
+        .getByRole("button", { name: "in review" })
+        .closest("form")!,
+    );
+    await waitFor(() =>
+      expect(
+        posts.some(
+          (p) =>
+            p.url === "/api/app/findings/templates/tpl-active-draft/review",
+        ),
+      ).toBe(true),
+    );
+    expect(
+      posts.find(
+        (p) => p.url === "/api/app/findings/templates/tpl-active-draft/review",
+      )?.body,
+    ).toEqual({ toStatus: "in_review" });
+
+    // Active in_review version: revise form and changes_requested reason field with maxLength 2000.
+    const activeCard = screen
+      .getByRole("heading", { name: "Active BOLA v2" })
+      .closest("article")!;
+    fireEvent.click(within(activeCard).getByText("Create revised version"));
+    const reviseForm = within(activeCard)
+      .getByRole("button", { name: "Create v3" })
+      .closest("form")!;
+    expect(
+      within(reviseForm).queryByLabelText("Stable key"),
+    ).not.toBeInTheDocument();
+    fireEvent.change(within(reviseForm).getByLabelText("Title"), {
+      target: { value: "Active BOLA v3 draft" },
+    });
+    fireEvent.submit(reviseForm);
+
+    await waitFor(() =>
+      expect(
+        posts.some(
+          (p) =>
+            p.url === "/api/app/findings/templates/tpl-active-review/revise",
+        ),
+      ).toBe(true),
+    );
+    expect(
+      posts.find(
+        (p) => p.url === "/api/app/findings/templates/tpl-active-review/revise",
+      )?.body,
+    ).toMatchObject({
+      title: "Active BOLA v3 draft",
+    });
+
+    const reasonInput = within(activeCard).getByPlaceholderText(
+      "Required changes",
+    ) as HTMLTextAreaElement;
+    expect(reasonInput).toBeRequired();
+    expect(reasonInput).toHaveAttribute("maxlength", "2000");
+
+    fireEvent.change(reasonInput, {
+      target: { value: "Add concrete API verification steps." },
+    });
+    fireEvent.submit(
+      within(activeCard)
+        .getByRole("button", { name: "changes requested" })
+        .closest("form")!,
+    );
+
+    await waitFor(() =>
+      expect(
+        posts.some(
+          (p) =>
+            p.url === "/api/app/findings/templates/tpl-active-review/review",
+        ),
+      ).toBe(true),
+    );
+    expect(
+      posts.find(
+        (p) => p.url === "/api/app/findings/templates/tpl-active-review/review",
+      )?.body,
+    ).toEqual({
+      toStatus: "changes_requested",
+      reason: "Add concrete API verification steps.",
+    });
+  });
+});
