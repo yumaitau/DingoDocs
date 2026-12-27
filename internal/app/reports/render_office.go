@@ -254,18 +254,13 @@ func pptxSlide(index int, title, body string) string {
 		if line == "" {
 			line = " "
 		}
-		paras.WriteString(`<a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>` + escapeXML(line) + `</a:t></a:r></a:p>`)
+		paras.WriteString(`<a:p><a:r><a:rPr lang="en-AU" sz="1800"/><a:t>` + escapeXML(line) + `</a:t></a:r></a:p>`)
 	}
-	return xmlHeader + `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
-<p:cSld><p:spTree>
-<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
-<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title ` + fmt.Sprint(index) + `"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-<p:spPr><a:xfrm><a:off x="457200" y="274320"/><a:ext cx="8229600" cy="` + fmt.Sprint(titleHeight) + `"/></a:xfrm></p:spPr>
-<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="` + fmt.Sprint(size*100) + `" b="1"/><a:t>` + escapeXML(title) + `</a:t></a:r></a:p></p:txBody></p:sp>
-<p:sp><p:nvSpPr><p:cNvPr id="3" name="Body ` + fmt.Sprint(index) + `"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-<p:spPr><a:xfrm><a:off x="457200" y="` + fmt.Sprint(bodyTop) + `"/><a:ext cx="8229600" cy="` + fmt.Sprint(bodyHeight) + `"/></a:xfrm></p:spPr>
-<p:txBody><a:bodyPr/><a:lstStyle/>` + paras.String() + `</p:txBody></p:sp>
-</p:spTree></p:cSld></p:sld>`
+	heading := fmt.Sprintf(`<a:p><a:r><a:rPr lang="en-AU" sz="%d" b="1"/><a:t>%s</a:t></a:r></a:p>`, size*100, escapeXML(title))
+	return xmlHeader + `<p:sld ` + pptxNamespaces + `><p:cSld><p:spTree>` + pptxGroup +
+		pptxShape(2, fmt.Sprintf("Title %d", index), pptxTitlePh, 274320, titleHeight, heading) +
+		pptxShape(3, fmt.Sprintf("Body %d", index), pptxBodyPh, bodyTop, bodyHeight, paras.String()) +
+		`</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`
 }
 
 func renderPPTX(m *DocumentModel) []byte {
@@ -296,34 +291,7 @@ func renderPPTX(m *DocumentModel) []byte {
 		}
 		slides = append(slides, pptxSlide(len(slides)+1, title, body))
 	}
-	var ids, rels, overrides strings.Builder
-	for i := range slides {
-		fmt.Fprintf(&ids, `<p:sldId id="%d" r:id="rId%d"/>`, 256+i, i+1)
-		fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide%d.xml"/>`, i+1, i+1)
-		fmt.Fprintf(&overrides, `<Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`, i+1)
-	}
-	entries := []zipEntry{
-		{"[Content_Types].xml", []byte(xmlHeader + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-<Default Extension="xml" ContentType="application/xml"/>
-<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
-` + overrides.String() + `
-</Types>`)},
-		{"_rels/.rels", []byte(xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
-</Relationships>`)},
-		{"ppt/presentation.xml", []byte(xmlHeader + `<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
-<p:sldIdLst>` + ids.String() + `</p:sldIdLst>
-<p:sldSz cx="9144000" cy="6858000"/>
-</p:presentation>`)},
-		{"ppt/_rels/presentation.xml.rels", []byte(xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-` + rels.String() + `
-</Relationships>`)},
-	}
-	for i, s := range slides {
-		entries = append(entries, zipEntry{fmt.Sprintf("ppt/slides/slide%d.xml", i+1), []byte(s)})
-	}
-	return createStoredZip(entries)
+	return pptxPackage(slides, m.Theme)
 }
 
 // ---- screenshots -------------------------------------------------------

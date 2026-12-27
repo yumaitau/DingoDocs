@@ -14,6 +14,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1306,5 +1307,118 @@ func TestStoredValuesAreShownAsLabels(t *testing.T) {
 	}
 	if j := string(mustRender(t, m, "json")); !strings.Contains(j, `"status": "out_of_scope"`) || !strings.Contains(j, `"classification": "client_visible"`) {
 		t.Error("the JSON export no longer holds the stored values")
+	}
+}
+
+// assertPackageResolves checks an Office file the way Office does on opening:
+// every relationship leads to a part, every r:id has a relationship and every
+// part has a content type.
+func assertPackageResolves(t *testing.T, files map[string]string) {
+	t.Helper()
+	attr := func(tag, name string) string {
+		if found := regexp.MustCompile(`\b` + name + `="([^"]*)"`).FindStringSubmatch(tag); found != nil {
+			return found[1]
+		}
+		return ""
+	}
+	defaults, overrides := map[string]string{}, map[string]string{}
+	for _, tag := range regexp.MustCompile(`<(?:Default|Override) [^>]+>`).FindAllString(files["[Content_Types].xml"], -1) {
+		if part := attr(tag, "PartName"); part != "" {
+			overrides[strings.TrimPrefix(part, "/")] = attr(tag, "ContentType")
+		} else {
+			defaults[attr(tag, "Extension")] = attr(tag, "ContentType")
+		}
+	}
+	for part := range overrides {
+		if _, ok := files[part]; !ok {
+			t.Errorf("content type for the missing part %s", part)
+		}
+	}
+	reached := map[string]bool{"[Content_Types].xml": true}
+	ids := map[string]map[string]bool{}
+	for name, body := range files {
+		if !strings.HasSuffix(name, ".rels") {
+			if contentType := overrides[name]; name != "[Content_Types].xml" && (contentType == "" && defaults[strings.TrimPrefix(path.Ext(name), ".")] == "" || strings.HasSuffix(name, ".xml") && contentType == "") {
+				t.Errorf("%s has no content type of its own", name)
+			}
+			continue
+		}
+		source := path.Join(path.Dir(path.Dir(name)), strings.TrimSuffix(path.Base(name), ".rels"))
+		if _, ok := files[source]; !ok && name != "_rels/.rels" {
+			t.Errorf("%s describes a missing part", name)
+		}
+		ids[source] = map[string]bool{}
+		for _, tag := range regexp.MustCompile(`<Relationship [^>]+>`).FindAllString(body, -1) {
+			target := path.Join(path.Dir(source), attr(tag, "Target"))
+			if _, ok := files[target]; !ok {
+				t.Errorf("%s points at the missing part %s", name, target)
+			}
+			if ids[source][attr(tag, "Id")] {
+				t.Errorf("%s repeats %s", name, attr(tag, "Id"))
+			}
+			ids[source][attr(tag, "Id")] = true
+			reached[target] = true
+		}
+	}
+	for name, body := range files {
+		if strings.HasSuffix(name, ".rels") {
+			continue
+		}
+		if !reached[name] {
+			t.Errorf("nothing refers to %s", name)
+		}
+		for _, id := range regexp.MustCompile(`r:(?:id|embed)="([^"]+)"`).FindAllStringSubmatch(body, -1) {
+			if !ids[name][id[1]] {
+				t.Errorf("%s uses the undefined relationship %s", name, id[1])
+			}
+		}
+	}
+}
+
+func TestOfficePackagesResolve(t *testing.T) {
+	m := fixtureModel()
+	m.LogoDataURI = ptr(onePixelPNG)
+	m.Theme.HeadingFont, m.Theme.PrimaryColour = `Bad"<Font`, "red"
+	for _, format := range []string{"pptx", "docx", "xlsx"} {
+		t.Run(format, func(t *testing.T) { assertPackageResolves(t, assertValidZipXML(t, mustRender(t, m, format))) })
+	}
+}
+
+func TestPPTXHasMasterLayoutAndTheme(t *testing.T) {
+	files := assertValidZipXML(t, mustRender(t, fixtureModel(), "pptx"))
+	relType := func(part, kind, target string) {
+		t.Helper()
+		if !strings.Contains(files[part], `/relationships/`+kind+`" Target="`+target+`"`) {
+			t.Errorf("%s has no %s relationship to %s", part, kind, target)
+		}
+	}
+	relType("ppt/_rels/presentation.xml.rels", "slideMaster", "slideMasters/slideMaster1.xml")
+	relType("ppt/slideMasters/_rels/slideMaster1.xml.rels", "theme", "../theme/theme1.xml")
+	relType("ppt/slideMasters/_rels/slideMaster1.xml.rels", "slideLayout", "../slideLayouts/slideLayout1.xml")
+	relType("ppt/slideLayouts/_rels/slideLayout1.xml.rels", "slideMaster", "../slideMasters/slideMaster1.xml")
+	slides := 0
+	for name, body := range files {
+		if !strings.HasPrefix(name, "ppt/slides/slide") {
+			continue
+		}
+		slides++
+		relType("ppt/slides/_rels/"+path.Base(name)+".rels", "slideLayout", "../slideLayouts/slideLayout1.xml")
+		if strings.Count(body, `<p:ph type="title"/>`) != 1 || strings.Count(body, `<p:ph type="body" idx="1"/>`) != 1 {
+			t.Errorf("%s does not fill the layout's title and body", name)
+		}
+	}
+	if slides != 6 {
+		t.Errorf("got %d slides, want 6", slides)
+	}
+	order := regexp.MustCompile(`(?s)<p:sldMasterIdLst>.*<p:sldIdLst>.*<p:sldSz .*<p:notesSz `)
+	if !order.MatchString(files["ppt/presentation.xml"]) {
+		t.Error("presentation.xml is missing a required element or has them out of order")
+	}
+	theme := files["ppt/theme/theme1.xml"]
+	for _, list := range []string{"fillStyleLst", "lnStyleLst", "effectStyleLst", "bgFillStyleLst"} {
+		body := regexp.MustCompile(`<a:` + list + `>(.*?)</a:` + list + `>`).FindStringSubmatch(theme)
+		if body == nil || len(regexp.MustCompile(`<a:(?:solidFill|ln |effectStyle)`).FindAllString(body[1], -1)) < 3 {
+			t.Errorf("theme %s needs three entries", list)
+		}
 	}
 }
