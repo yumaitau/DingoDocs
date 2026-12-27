@@ -3,7 +3,8 @@ import {
   DndContext,
   DragOverlay,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   closestCorners,
   useDroppable,
   useSensor,
@@ -65,7 +66,11 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
   const [pending, startTransition] = useTransition();
   const inFlight = useRef(false);
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    // Press and hold to drag, so a swipe over a card still scrolls the page.
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 200, tolerance: 8 },
+    }),
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
     }),
@@ -127,7 +132,7 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
       ) : null}
       <div
         className={cn(
-          "grid gap-4 overflow-x-auto pb-2 md:grid-cols-2 xl:grid-cols-5",
+          "grid grid-cols-1 gap-4 overflow-x-auto pb-2 md:grid-cols-2 xl:grid-cols-5",
           pending && "opacity-70",
         )}
       >
@@ -154,7 +159,7 @@ function BoardColumn({
     <section
       ref={setNodeRef}
       className={cn(
-        "min-h-64 rounded-xl border bg-paper p-3",
+        "min-h-28 rounded-xl border bg-paper p-3 md:min-h-64",
         isOver && "border-[var(--harbour-500)] bg-[var(--harbour-50)]",
       )}
     >
@@ -199,7 +204,10 @@ function SortableTask({ task }: { task: BoardTask }) {
     <div
       ref={setNodeRef}
       style={style}
-      className={cn(isDragging && "opacity-40")}
+      className={cn(
+        "touch-manipulation select-none [-webkit-touch-callout:none]",
+        isDragging && "opacity-40",
+      )}
       {...listeners}
       {...attributes}
     >
@@ -208,7 +216,7 @@ function SortableTask({ task }: { task: BoardTask }) {
   );
 }
 
-function priorityTone(priority: string) {
+export function priorityTone(priority: string) {
   return priority === "urgent"
     ? ("danger" as const)
     : priority === "high"
@@ -231,14 +239,14 @@ function TaskCard({
       )}
     >
       <p className="text-sm font-medium">{task.title}</p>
-      <p className="mt-1 line-clamp-2 text-xs text-slate-500">
+      <p className="mt-1 line-clamp-2 text-xs text-slate-600">
         {task.description || "No description"}
       </p>
       <div className="mt-3 flex items-center justify-between gap-2">
         <StatusPill tone={priorityTone(task.priority)}>
           {task.priority}
         </StatusPill>
-        <span className="text-[11px] text-slate-500">{task.dueLabel}</span>
+        <span className="text-[11px] text-slate-600">{task.dueLabel}</span>
       </div>
     </article>
   );

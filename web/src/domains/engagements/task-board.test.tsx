@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -223,6 +224,32 @@ describe("TaskBoard", () => {
         queryKey: ["engagements"],
       }),
     );
+  });
+
+  it("drags a card on touch after a press and hold, and leaves swipes to scrolling", async () => {
+    renderWithQuery(<TaskBoard tasks={sampleTasks()} />);
+    const card = screen
+      .getByText("Verify scope exclusions")
+      .closest('[role="button"]') as HTMLElement;
+    const touch = (clientY: number) => ({
+      touches: [{ identifier: 1, target: card, clientX: 20, clientY }],
+    });
+    const wait = (ms: number) =>
+      act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
+    fireEvent.touchStart(card, touch(20));
+    fireEvent.touchMove(card, touch(80));
+    await wait(300);
+    expect(screen.getAllByText("Verify scope exclusions")).toHaveLength(1);
+    fireEvent.touchEnd(card);
+
+    fireEvent.touchStart(card, touch(20));
+    await wait(300);
+    // The drag overlay shows a second copy of the card.
+    await waitFor(() =>
+      expect(screen.getAllByText("Verify scope exclusions")).toHaveLength(2),
+    );
+    fireEvent.touchCancel(card);
   });
 
   it("shows an error alert on 403 drop failure, clears it on next drag, and redirects on 401", async () => {
