@@ -6,7 +6,12 @@ import { Button } from "@/components/ui/button";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
 import { sessionQueryKey } from "@/lib/session";
-import { AUTH_BASE, authClient, isSafeAuthRedirect } from "./auth-client";
+import {
+  AUTH_BASE,
+  authClient,
+  authNavigation,
+  isSafeAuthRedirect,
+} from "./auth-client";
 import {
   ORGANISATION_SLUG_PATTERN,
   SAML_PATH_PREFIX,
@@ -120,9 +125,19 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
         setError(result.error.message ?? "Unable to sign in");
         return;
       }
-      // The client is already navigating (two-factor page or callbackURL).
+      if ("twoFactorRedirect" in result.data) {
+        // authClient already navigated to the two-factor challenge page.
+        keepPending = true;
+        return;
+      }
+      const redirected = Boolean(
+        result.data.redirect &&
+        result.data.url &&
+        isSafeAuthRedirect(result.data.url),
+      );
       keepPending = true;
-      if (!("twoFactorRedirect" in result.data)) await finish();
+      await finish();
+      if (!redirected) navigate(callbackURL, { replace: true });
     } catch {
       setError("Unable to reach the sign-in service. Try again.");
     } finally {
@@ -170,6 +185,14 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
         );
         return;
       }
+      if (!(
+        result.data?.redirect &&
+        result.data.url &&
+        isSafeAuthRedirect(result.data.url)
+      )) {
+        setError(`Unable to sign in with ${provider.label}`);
+        return;
+      }
       keepPending = true;
     } catch {
       setError(`Unable to sign in with ${provider.label}. Try again.`);
@@ -204,7 +227,7 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
           return;
         }
         navigating = true;
-        window.location.assign(result.data.url);
+        authNavigation.navigate(result.data.url);
       } catch {
         setError(SSO_FAILED_MESSAGE);
       } finally {
@@ -226,7 +249,7 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
       window.location.origin,
     );
     url.searchParams.set("callbackURL", callbackURL);
-    window.location.assign(url.toString());
+    authNavigation.navigate(url.toString());
   }
 
   async function signInWithPasskey() {
