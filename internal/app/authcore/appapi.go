@@ -119,6 +119,7 @@ type accountSecurityData struct {
 	TwoFactorEnabled bool     `json:"twoFactorEnabled"`
 	TimeZone         string   `json:"timeZone"`
 	Devices          []Device `json:"devices"`
+	CurrentSessionID string   `json:"currentSessionId"`
 }
 
 // accountSecurity mirrors AccountSecurityPage (requireOrganisationContext;
@@ -140,7 +141,7 @@ func (a *appAPI) accountSecurity(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, accountSecurityData{TwoFactorEnabled: twoFactor, TimeZone: actor.TimeZone, Devices: devices})
+	httpx.WriteJSON(w, http.StatusOK, accountSecurityData{TwoFactorEnabled: twoFactor, TimeZone: actor.TimeZone, Devices: devices, CurrentSessionID: actor.SessionID})
 }
 
 // securityActor is requireOrganisationContext with the account-security

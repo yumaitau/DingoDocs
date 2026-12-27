@@ -431,6 +431,7 @@ describe("portal security page", () => {
       await screen.findByRole("heading", { name: "Account security" }),
     ).toBeVisible();
     expect(await screen.findByText("Unknown browser")).toBeVisible();
+    expect(screen.getByText("This device")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
     expect(
       await screen.findByRole("dialog", { name: "Sign out this device?" }),

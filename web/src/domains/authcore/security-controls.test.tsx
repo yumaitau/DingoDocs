@@ -275,7 +275,17 @@ describe("SecurityControls", () => {
                 updatedAt: "2026-01-01T00:00:00.000Z",
                 expiresAt: "2026-01-02T00:00:00.000Z",
               },
+              {
+                id: "sess-current",
+                userAgent:
+                  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+                ipAddress: "203.0.113.12",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                expiresAt: "2026-01-02T00:00:00.000Z",
+              },
             ],
+            currentSessionId: "sess-current",
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
@@ -284,6 +294,9 @@ describe("SecurityControls", () => {
     try {
       renderWith(session(false), <AccountSecurityPage />);
       const row = (await screen.findByText("Firefox on macOS")).closest("li")!;
+      expect(within(row).queryByText("This device")).toBeNull();
+      const currentRow = screen.getByText("Chrome on macOS").closest("li")!;
+      expect(within(currentRow).getByText("This device")).toBeVisible();
       fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
       const dialog = await screen.findByRole("dialog", {
         name: "Sign out this device?",

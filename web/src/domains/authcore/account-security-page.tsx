@@ -4,6 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
+import { describeBrowser } from "@/lib/browser";
 import { usePageTitle } from "@/lib/head";
 import { sessionQueryKey, useSession } from "@/lib/session";
 import { authClient } from "./auth-client";
@@ -26,6 +27,7 @@ type SecurityData = {
   twoFactorEnabled: boolean;
   timeZone: string;
   devices: Device[];
+  currentSessionId: string;
 };
 
 export const accountSecurityKey = ["authcore", "account-security"] as const;
@@ -117,6 +119,7 @@ export default function AccountSecurityPage() {
                   key={device.id}
                   device={device}
                   timeZone={data?.timeZone ?? "Australia/Sydney"}
+                  current={device.id === data?.currentSessionId}
                 />
               ))
             )}
@@ -127,7 +130,15 @@ export default function AccountSecurityPage() {
   );
 }
 
-function DeviceRow({ device, timeZone }: { device: Device; timeZone: string }) {
+function DeviceRow({
+  device,
+  timeZone,
+  current,
+}: {
+  device: Device;
+  timeZone: string;
+  current: boolean;
+}) {
   const queryClient = useQueryClient();
   const inFlight = useRef(false);
   const revoke = useMutation({
@@ -145,9 +156,17 @@ function DeviceRow({ device, timeZone }: { device: Device; timeZone: string }) {
   return (
     <li className="flex items-center gap-4 p-5">
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">
-          {device.userAgent || "Unknown browser"}
+        <p
+          className="truncate text-sm font-medium"
+          title={device.userAgent ?? undefined}
+        >
+          {describeBrowser(device.userAgent)}
         </p>
+        {current ? (
+          <p className="mt-1 text-xs font-medium text-[var(--harbour-700)]">
+            This device
+          </p>
+        ) : null}
         <p className="mt-1 text-xs text-slate-500">
           {device.ipAddress || "Unknown network"} · expires{" "}
           {formatDateTime(device.expiresAt, timeZone)}

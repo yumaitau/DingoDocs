@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
+import { describeBrowser } from "@/lib/browser";
 import { usePageTitle } from "@/lib/head";
 import { sessionQueryKey, useSession } from "@/lib/session";
 import { formatDateTime } from "./format";
@@ -92,9 +93,17 @@ export default function PortalSecurityPage() {
             (query.data?.devices ?? []).map((device) => (
               <li key={device.id} className="flex items-center gap-4 p-5">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
-                    {device.userAgent || "Unknown browser"}
+                  <p
+                    className="truncate text-sm font-medium"
+                    title={device.userAgent ?? undefined}
+                  >
+                    {describeBrowser(device.userAgent)}
                   </p>
+                  {device.id === query.data?.currentSessionId ? (
+                    <p className="mt-1 text-xs font-medium text-[var(--harbour-700)]">
+                      This device
+                    </p>
+                  ) : null}
                   <p className="mt-1 text-xs text-slate-500">
                     {device.ipAddress || "Unknown network"} · expires{" "}
                     {formatDateTime(device.expiresAt, timeZone)}

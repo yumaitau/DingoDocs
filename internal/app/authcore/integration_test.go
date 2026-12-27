@@ -619,6 +619,15 @@ func TestChangePasswordAndDevices(t *testing.T) {
 	if data.status != 200 || len(data.body["devices"].([]any)) != 2 {
 		t.Fatalf("devices %d %s", data.status, data.raw)
 	}
+	current := ""
+	for _, d := range data.body["devices"].([]any) {
+		if dev := d.(map[string]any); dev["userAgent"] != "other-device" {
+			current = dev["id"].(string)
+		}
+	}
+	if current == "" || data.body["currentSessionId"] != current {
+		t.Fatalf("current session %v, want %q", data.body["currentSessionId"], current)
+	}
 	bad := c.do("POST", "/api/auth/change-password", map[string]any{"currentPassword": "wrong", "newPassword": "Another-Password-2026!"}, nil)
 	if bad.status != 400 || bad.body["code"] != "INVALID_PASSWORD" {
 		t.Fatal(bad.status, bad.raw)
