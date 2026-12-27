@@ -134,16 +134,19 @@ export function TasksPage() {
           </div>
           {views.length ? (
             <ul className="mt-3 flex flex-wrap gap-2">
-              {views.map((saved) => (
-                <li key={saved.id}>
-                  <Link
-                    className="inline-flex rounded-md border px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--harbour-50)]"
-                    to={`/tasks?${toQuery(saved.filters)}`}
-                  >
-                    {saved.name}
-                  </Link>
-                </li>
-              ))}
+              {views.map((saved) => {
+                const query = toQuery(saved.filters);
+                return (
+                  <li key={saved.id}>
+                    <Link
+                      className="inline-flex rounded-md border px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--harbour-50)]"
+                      to={query ? `/tasks?${query}` : "/tasks"}
+                    >
+                      {saved.name}
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <p className="mt-3 text-xs text-slate-500">No saved views yet.</p>
@@ -363,8 +366,8 @@ export function SchedulePage() {
                     {row.name}
                   </Link>
                   <p className="mt-1 text-xs text-slate-500">
-                    {row.clientName} · {row.startDate ?? "—"} →{" "}
-                    {row.endDate ?? "—"} · {row.status}
+                    {row.clientName} · {row.startDate ?? "Not set"} →{" "}
+                    {row.endDate ?? "Not set"} · {row.status}
                   </p>
                 </div>
                 <ActionForm
@@ -748,7 +751,7 @@ export function OpportunitiesPage() {
                     {row.stage}
                   </StatusPill>
                   <span className="text-sm tabular-nums text-slate-600">
-                    {row.value ?? "—"}
+                    {row.value ?? "Not set"}
                   </span>
                 </li>
               ))}

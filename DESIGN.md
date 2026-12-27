@@ -85,7 +85,7 @@ Interaction follows the responsiveness of Linear and Raycast, GitHub and Stripe'
 - Responsive from mobile to wide desktop
 - Familiar controls with visible security and workflow state
 
-## 2. Colors
+## 2. Colours
 
 The palette uses cool paper and mist neutrals with one quiet, medium-depth blue accent. Semantic states use distinct text, iconography, and labels in addition to colour.
 

@@ -416,14 +416,14 @@ export default function AnalyticsPage() {
               <div className="flex justify-between gap-4">
                 <dt className="text-slate-600">Mean days to remediate</dt>
                 <dd className="font-semibold tabular-nums">
-                  {data.metrics.meanRemediationDays ?? "—"}
+                  {data.metrics.meanRemediationDays ?? "N/A"}
                 </dd>
               </div>
               <div className="flex justify-between gap-4">
                 <dt className="text-slate-600">Retest pass rate</dt>
                 <dd className="font-semibold tabular-nums">
                   {data.metrics.retestPassRate === null
-                    ? "—"
+                    ? "N/A"
                     : `${data.metrics.retestPassRate}% (${data.metrics.retestTotal})`}
                 </dd>
               </div>

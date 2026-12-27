@@ -1,0 +1,431 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EngagementPage } from "./engagement-page";
+import {
+  OpportunitiesPage,
+  ProgramsPage,
+  RunbooksPage,
+  SchedulePage,
+  TasksPage,
+} from "./planning";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function renderRoutes(
+  routes: Array<{ path: string; element: React.ReactNode }>,
+  initialEntry: string,
+) {
+  const router = createMemoryRouter(routes, { initialEntries: [initialEntry] });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+describe("Planning pages", () => {
+  it("renders TasksPage saved views without trailing query marks, sanitises newTaskHref, and toggles board view", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          board: false,
+          rows: [
+            {
+              id: "task-1",
+              engagementId: "eng-1",
+              title: "Confirm external scope",
+              description: "Verify DNS exclusions with client",
+              status: "todo",
+              priority: "urgent",
+              assigneeId: null,
+              dueAt: null,
+            },
+          ],
+          views: [
+            { id: "v-list", name: "Default list", filters: {} },
+            { id: "v-board", name: "Board view", filters: { view: "board" } },
+          ],
+          newTaskHref: "https://evil.example/phish",
+          statuses: ["todo", "in_progress", "done"],
+          timeZone: "Australia/Sydney",
+        }),
+      ),
+    );
+
+    const router = renderRoutes(
+      [{ path: "/tasks", element: <TasksPage /> }],
+      "/tasks",
+    );
+
+    expect(
+      await screen.findByText("Confirm external scope"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Default list" })).toHaveAttribute(
+      "href",
+      "/tasks",
+    );
+    expect(screen.getByRole("link", { name: "Board view" })).toHaveAttribute(
+      "href",
+      "/tasks?view=board",
+    );
+    expect(screen.getByRole("link", { name: /New task/ })).toHaveAttribute(
+      "href",
+      "/engagements",
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: "Board" }));
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe("/tasks?view=board"),
+    );
+  });
+
+  it("renders TasksPage empty state when no tasks exist", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          board: false,
+          rows: [],
+          views: [],
+          newTaskHref: "/engagements/eng-1?view=tasks",
+          statuses: ["todo", "done"],
+          timeZone: "UTC",
+        }),
+      ),
+    );
+
+    renderRoutes([{ path: "/tasks", element: <TasksPage /> }], "/tasks");
+
+    expect(await screen.findByText("No open tasks.")).toBeInTheDocument();
+    expect(screen.getByText("No saved views yet.")).toBeInTheDocument();
+  });
+
+  it("renders SchedulePage month navigation, Not set date fallbacks, and recurrence buttons", async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, method: init?.method ?? "GET" });
+        if (init?.method === "POST") {
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          rows: [
+            {
+              id: "eng-1",
+              name: "Quarterly API test",
+              status: "scheduled",
+              startDate: "2026-08-10",
+              endDate: "2026-08-14",
+              recurrence: "quarterly",
+              clientName: "Northstar Bank",
+            },
+            {
+              id: "eng-2",
+              name: "Unscheduled scoping",
+              status: "proposed",
+              startDate: null,
+              endDate: null,
+              recurrence: null,
+              clientName: "Harbour Health",
+            },
+          ],
+        });
+      }),
+    );
+
+    renderRoutes(
+      [{ path: "/schedule", element: <SchedulePage /> }],
+      "/schedule?month=2026-08",
+    );
+
+    expect(await screen.findByText("August 2026")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Previous" })).toHaveAttribute(
+      "href",
+      "/schedule?month=2026-07",
+    );
+    expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute(
+      "href",
+      "/schedule?month=2026-09",
+    );
+    expect(
+      screen.getByText(/Harbour Health · Not set → Not set · proposed/),
+    ).toBeInTheDocument();
+
+    const createNextButtons = screen.getAllByRole("button", {
+      name: "Create next",
+    });
+    expect(createNextButtons[0]).toBeEnabled();
+    expect(createNextButtons[1]).toBeDisabled();
+
+    fireEvent.submit(createNextButtons[0].closest("form")!);
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" && c.url.endsWith("/create-next-occurrence"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("renders ProgramsPage roll-up counts and submits program creation", async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, method: init?.method ?? "GET" });
+        if (init?.method === "POST") {
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          programs: [
+            {
+              id: "prog-1",
+              name: "FY26 Assurance",
+              year: 2026,
+              clientName: "Northstar Bank",
+              engagementCount: 3,
+              findingCount: 14,
+            },
+          ],
+          clients: [{ id: "client-1", name: "Northstar Bank" }],
+          engagements: [
+            {
+              id: "eng-1",
+              name: "External perimeter",
+              programId: "prog-1",
+              clientName: "Northstar Bank",
+            },
+          ],
+        });
+      }),
+    );
+
+    renderRoutes(
+      [{ path: "/programs", element: <ProgramsPage /> }],
+      "/programs",
+    );
+
+    expect(await screen.findByText("FY26 Assurance")).toBeInTheDocument();
+    expect(screen.getByText("3 engagements")).toBeInTheDocument();
+    expect(screen.getByText("14 findings")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Client"), {
+      target: { value: "client-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "FY27 Assurance" },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Create program" }).closest("form")!,
+    );
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.method === "POST" && c.url.endsWith("/create-program"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("renders OpportunitiesPage with Not set value fallback and RunbooksPage publish action for drafts", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/opportunities")) {
+          return jsonResponse({
+            rows: [
+              {
+                id: "opp-1",
+                name: "Cloud review",
+                stage: "won",
+                value: null,
+                sowTemplate: "Assess IAM and storage buckets",
+                clientName: null,
+              },
+            ],
+            clients: [],
+          });
+        }
+        return jsonResponse({
+          templates: [
+            {
+              id: "rb-draft",
+              name: "API auth checklist",
+              description: null,
+              assessmentTypes: ["API"],
+              version: 1,
+              status: "draft",
+              steps: [
+                {
+                  id: "s-1",
+                  position: 1,
+                  title: "Verify JWT validation",
+                  procedure: "Test alg none and key confusion.",
+                },
+              ],
+            },
+            {
+              id: "rb-pub",
+              name: "Web baseline",
+              description: "Standard OWASP checks",
+              assessmentTypes: ["Web application"],
+              version: 2,
+              status: "published",
+              steps: [],
+            },
+          ],
+        });
+      }),
+    );
+
+    renderRoutes(
+      [{ path: "/opportunities", element: <OpportunitiesPage /> }],
+      "/opportunities",
+    );
+
+    expect(await screen.findByText("Cloud review")).toBeInTheDocument();
+    expect(screen.getByText("No client")).toBeInTheDocument();
+    expect(screen.getByText("Not set")).toBeInTheDocument();
+
+    cleanup();
+    renderRoutes(
+      [{ path: "/runbooks", element: <RunbooksPage /> }],
+      "/runbooks",
+    );
+
+    expect(await screen.findByText("API auth checklist")).toBeInTheDocument();
+    expect(screen.getByText("No description supplied.")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Publish" })).toHaveLength(1);
+  });
+});
+
+describe("EngagementPage", () => {
+  it("renders Overview metrics, clamped progress bar, status transition form, and navigates tabs", async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, method: init?.method ?? "GET" });
+        if (init?.method === "POST") {
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          engagement: {
+            id: "eng-1",
+            organisationId: "org-1",
+            clientId: "client-1",
+            name: "Customer Portal Review",
+            reference: "ENG-2026-01",
+            type: "Web application",
+            status: "testing",
+            startDate: "2026-08-01",
+            endDate: "2026-08-15",
+            reportingDeadline: "2026-08-22",
+            objectives: "Assess authentication and multi-tenant isolation.",
+            securityClassification: "Confidential",
+            health: "at_risk",
+            progress: 140,
+            programId: null,
+            recurrence: null,
+            createdAt: "2026-07-01T00:00:00Z",
+            updatedAt: "2026-08-02T00:00:00Z",
+            archivedAt: null,
+          },
+          clientName: "Northstar Bank",
+          counts: { findings: 5, evidence: 12, tasks: 3, members: 4 },
+          organisationId: "org-1",
+          userId: "user-1",
+          timeZone: "Australia/Sydney",
+          nextStatuses: ["reporting", "complete"],
+        });
+      }),
+    );
+
+    const router = renderRoutes(
+      [{ path: "/engagements/:id", element: <EngagementPage /> }],
+      "/engagements/eng-1",
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Customer Portal Review" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("at risk")).toBeInTheDocument();
+    expect(screen.getByText("140%")).toBeInTheDocument();
+    const progressBar = document.querySelector('div[style*="width: 100%"]');
+    expect(progressBar).not.toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Reason"), {
+      target: { value: "Fieldwork complete" },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Change status" }).closest("form")!,
+    );
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url.endsWith("/engagements/eng-1/transition-engagement"),
+        ),
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: "Scope" }));
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe("/engagements/eng-1?view=scope"),
+    );
+  });
+
+  it("renders LoadError when the engagement is not found", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { error: { code: "not_found", message: "Engagement not found" } },
+          404,
+        ),
+      ),
+    );
+
+    renderRoutes(
+      [{ path: "/engagements/:id", element: <EngagementPage /> }],
+      "/engagements/missing",
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Page not found" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/404 · Not found/)).toBeInTheDocument();
+  });
+});
