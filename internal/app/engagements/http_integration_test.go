@@ -297,6 +297,42 @@ func TestActionEndpointsWorkflows(t *testing.T) {
 		t.Fatal(n)
 	}
 
+	// client contact creation, portal user linking, duplicate rejection, and permission checks
+	portalUser := e.user("Client Portal User")
+	e.member(org, portalUser, "client_user")
+	otherOrg := e.org()
+	otherPortalUser := e.user("Other Org Client")
+	e.member(otherOrg, otherPortalUser, "client_user")
+	if r := post("/create-client-contact", map[string]any{"clientId": clientID, "name": "Bad Email", "email": "not-an-email"}); r.Status != 400 {
+		t.Fatalf("invalid email status = %d, want 400 (%s)", r.Status, string(r.Raw))
+	}
+	if r := post("/create-client-contact", map[string]any{"clientId": clientID, "name": "Internal Link", "email": "alex@army.example", "userId": alex}); r.Status != 422 {
+		t.Fatalf("non-client userId status = %d, want 422 (%s)", r.Status, string(r.Raw))
+	}
+	if r := post("/create-client-contact", map[string]any{"clientId": clientID, "name": "Cross Org Link", "email": "other@army.example", "userId": otherPortalUser}); r.Status != 422 {
+		t.Fatalf("cross-org userId status = %d, want 422 (%s)", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", "/api/app/engagements/create-client-contact", map[string]any{"clientId": clientID, "name": "Unauthorised", "email": "nope@army.example"}, e.sessionCookie(alex, org), ""); r.Status != 403 {
+		t.Fatalf("consultant create-client-contact status = %d, want 403 (%s)", r.Status, string(r.Raw))
+	}
+	if r := post("/create-client-contact", map[string]any{
+		"clientId": clientID, "name": "Jane CISO", "email": "Jane.CISO@Army.Example", "contactType": "executive", "role": "CISO", "phone": "+61 2 5550 0100", "userId": portalUser,
+	}); r.Status != 200 {
+		t.Fatalf("create-client-contact status = %d %s", r.Status, string(r.Raw))
+	}
+	if r := post("/create-client-contact", map[string]any{"clientId": clientID, "name": "Duplicate", "email": "jane.ciso@army.example"}); r.Status != 409 {
+		t.Fatalf("duplicate contact status = %d, want 409 (%s)", r.Status, string(r.Raw))
+	}
+	pageAfterContact := get("/clients/" + clientID)
+	contacts := pageAfterContact.Body["contacts"].([]any)
+	if len(contacts) != 1 || contacts[0].(map[string]any)["email"] != "jane.ciso@army.example" ||
+		contacts[0].(map[string]any)["portalUserLinked"] != true || pageAfterContact.Body["canManageContacts"] != true {
+		t.Fatalf("unexpected client page contacts: %s", string(pageAfterContact.Raw))
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where action = 'client_contact.created' and target_id = $1`, clientID); n != int32(1) {
+		t.Fatalf("expected 1 client_contact.created audit event, got %v", n)
+	}
+
 	// engagement creation (retain_until from engagementDays)
 	r = post("/create-engagement", map[string]any{"name": "Army engagement", "clientId": clientID, "type": "API Assessment", "startDate": "2026-10-01", "endDate": "2026-10-31"})
 	if r.Status != 200 || !uuidPath.MatchString(r.Body["redirect"].(string)) {

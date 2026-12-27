@@ -180,7 +180,7 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
-        if (init?.method === "POST" && url.endsWith("/save-client-defaults")) {
+        if (init?.method === "POST") {
           posts.push({
             url,
             body: JSON.parse(String(init.body ?? "{}")) as Record<
@@ -222,8 +222,19 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
               name: "Alex Morgan",
               email: "alex@example.test",
               contactType: "primary",
+              role: "Head of Security",
+              portalUserLinked: true,
             },
           ],
+          portalUsers: [
+            {
+              id: "u-portal-1",
+              name: "Sam Client",
+              email: "sam@example.test",
+              role: "client_user",
+            },
+          ],
+          canManageContacts: true,
           engagementCount: 3,
         });
       }),
@@ -238,12 +249,44 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
       await screen.findByRole("heading", { name: "Harbour Logistics" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Alex Morgan")).toBeInTheDocument();
+    expect(screen.getByText("portal account")).toBeInTheDocument();
     expect(screen.getByText("10 Circular Quay, Sydney")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "View engagements" }),
     ).toHaveAttribute("href", "/engagements?q=Harbour%20Logistics");
     expect(screen.getByLabelText("Default page size")).toHaveValue("A4");
     expect(screen.getByLabelText("Evidence days")).toHaveValue(90);
+
+    fireEvent.change(screen.getByLabelText("Contact name"), {
+      target: { value: "Sam Client" },
+    });
+    fireEvent.change(screen.getByLabelText("Contact email"), {
+      target: { value: "sam@example.test" },
+    });
+    fireEvent.change(screen.getByLabelText("Contact type"), {
+      target: { value: "technical" },
+    });
+    fireEvent.change(screen.getByLabelText("Job title"), {
+      target: { value: "Security Engineer" },
+    });
+    fireEvent.change(screen.getByLabelText("Portal account"), {
+      target: { value: "u-portal-1" },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Add contact" }).closest("form")!,
+    );
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: "/api/app/engagements/create-client-contact",
+      body: expect.objectContaining({
+        clientId: "c-1",
+        name: "Sam Client",
+        email: "sam@example.test",
+        contactType: "technical",
+        role: "Security Engineer",
+        userId: "u-portal-1",
+      }),
+    });
 
     fireEvent.change(screen.getByLabelText("Default page size"), {
       target: { value: "LETTER" },
@@ -255,8 +298,8 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
       screen.getByRole("button", { name: "Save defaults" }).closest("form")!,
     );
 
-    await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]).toEqual({
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({
       url: "/api/app/engagements/save-client-defaults",
       body: expect.objectContaining({
         clientId: "c-1",

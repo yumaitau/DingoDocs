@@ -241,10 +241,29 @@ type ClientPageData = {
     name: string;
     email: string;
     contactType: string;
+    role?: string | null;
+    phone?: string | null;
+    portalUserLinked?: boolean;
   }>;
   contactCount?: number;
   engagementCount: number;
+  portalUsers?: Array<{
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+  }>;
+  canManageContacts?: boolean;
 };
+
+const CONTACT_TYPES = [
+  "security",
+  "primary",
+  "technical",
+  "executive",
+  "billing",
+  "emergency",
+] as const;
 
 export function ClientPage() {
   const { id = "" } = useParams();
@@ -254,7 +273,14 @@ export function ClientPage() {
   usePageTitle(null);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
-  const { client, contacts, contactCount, engagementCount } = data.data;
+  const {
+    client,
+    contacts,
+    contactCount,
+    engagementCount,
+    portalUsers = [],
+    canManageContacts = true,
+  } = data.data;
   const preferences = client.reportPreferences ?? {};
   const retention = client.retentionPolicy ?? {};
   return (
@@ -268,7 +294,7 @@ export function ClientPage() {
         ]}
         actions={<StatusPill tone="success">Active client</StatusPill>}
       />
-      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:px-8">
+      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:px-8">
         <section className="rounded-xl border bg-paper">
           <div className="border-b p-5">
             <h2 className="text-base font-semibold">Client profile</h2>
@@ -315,10 +341,21 @@ export function ClientPage() {
             <ul className="divide-y">
               {contacts.map((contact) => (
                 <li key={contact.id} className="px-5 py-4">
-                  <p className="text-sm font-medium">{contact.name}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-medium">{contact.name}</p>
+                    {contact.portalUserLinked ? (
+                      <StatusPill tone="info">portal account</StatusPill>
+                    ) : null}
+                  </div>
                   <p className="mt-1 text-xs text-slate-500">
                     {contact.email} · {contact.contactType}
+                    {contact.role ? ` · ${contact.role}` : ""}
                   </p>
+                  {contact.phone ? (
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {contact.phone}
+                    </p>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -327,6 +364,95 @@ export function ClientPage() {
               No contacts have been added.
             </p>
           )}
+          {canManageContacts ? (
+            <details className="border-t p-5" open={!contacts.length}>
+              <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-semibold">
+                <Plus className="size-4" /> Add contact
+              </summary>
+              <ActionForm
+                path={`${P}/create-client-contact`}
+                reset
+                className="mt-4 space-y-3"
+              >
+                <input type="hidden" name="clientId" value={client.id} />
+                <label className="block text-xs font-medium text-slate-600">
+                  Contact name
+                  <input
+                    name="name"
+                    required
+                    minLength={2}
+                    maxLength={160}
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Contact email
+                  <input
+                    name="email"
+                    type="email"
+                    required
+                    maxLength={254}
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Contact type
+                  <select
+                    name="contactType"
+                    defaultValue="security"
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-2.5 text-sm capitalize"
+                  >
+                    {CONTACT_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Job title
+                  <input
+                    name="role"
+                    maxLength={120}
+                    placeholder="Optional, e.g. CISO"
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Phone
+                  <input
+                    name="phone"
+                    maxLength={50}
+                    placeholder="Optional"
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Portal account
+                  <select
+                    name="userId"
+                    defaultValue=""
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-2.5 text-sm"
+                  >
+                    <option value="">None (directory only)</option>
+                    {portalUsers.map((user) => (
+                      <option key={user.id} value={user.id}>
+                        {user.name} ({user.email})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-[11px] text-slate-500">
+                  {portalUsers.length
+                    ? "Link an active client account so this contact can be granted portal access on engagements."
+                    : "Invite a client user from Settings to link a portal account."}
+                </p>
+                <Button type="submit" size="sm">
+                  Add contact
+                </Button>
+              </ActionForm>
+            </details>
+          ) : null}
         </section>
         <section className="rounded-xl border bg-paper lg:col-span-2">
           <div className="border-b p-5">

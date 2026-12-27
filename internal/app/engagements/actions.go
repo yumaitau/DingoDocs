@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,7 @@ func (h *handlers) registerActions(r app.Router) {
 	p := pagePrefix
 	// clients.ts
 	g.Post(p+"/create-client", detached(h.createClient))
+	g.Post(p+"/create-client-contact", detached(h.createClientContact))
 	g.Post(p+"/save-client-defaults", detached(h.saveClientDefaults))
 	// engagements.ts
 	g.Post(p+"/create-engagement", detached(h.createEngagement))
@@ -138,6 +140,127 @@ func (h *handlers) createClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, "/clients/"+id)
+}
+
+var clientContactTypes = []string{"security", "primary", "technical", "executive", "billing", "emergency"}
+
+func parseContactEmail(raw string) (string, bool) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" || len(trimmed) > 254 || strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", false
+	}
+	addr, err := mail.ParseAddress(trimmed)
+	if err != nil || strings.ToLower(addr.Address) != trimmed {
+		return "", false
+	}
+	at := strings.LastIndexByte(trimmed, '@')
+	if at <= 0 || !strings.Contains(trimmed[at+1:], ".") {
+		return "", false
+	}
+	return trimmed, true
+}
+
+func (h *handlers) createClientContact(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	clientID := val.str(in, "clientId", strSpec{uuid: true})
+	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	rawEmail := val.str(in, "email", strSpec{trim: true, min: 3, max: 254})
+	contactType := val.str(in, "contactType", strSpec{trim: true, optional: true})
+	role := val.str(in, "role", strSpec{trim: true, max: 120, optional: true})
+	phone := val.str(in, "phone", strSpec{trim: true, max: 50, optional: true})
+	rawUserID := val.str(in, "userId", strSpec{trim: true, optional: true})
+	ct := "security"
+	if contactType != nil && *contactType != "" {
+		ct = *contactType
+		valid := false
+		for _, allowed := range clientContactTypes {
+			if ct == allowed {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			val.add([]any{"contactType"}, "invalid_value", "Invalid contact type")
+		}
+	}
+	var emailVal string
+	if rawEmail != nil {
+		parsed, okEmail := parseContactEmail(*rawEmail)
+		if !okEmail {
+			val.add([]any{"email"}, "invalid_format", "Invalid email address")
+		} else {
+			emailVal = parsed
+		}
+	}
+	var userID *string
+	if rawUserID != nil && *rawUserID != "" {
+		if !db.IsUUID(*rawUserID) {
+			val.add([]any{"userId"}, "invalid_format", "Invalid portal user")
+		} else {
+			u := *rawUserID
+			userID = &u
+		}
+	}
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	id := uuidV7()
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var existingClient string
+			if err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+				*clientID, actor.OrganisationID).Scan(&existingClient); db.IsNoRows(err) {
+				return errPlain("Client not found")
+			} else if err != nil {
+				return err
+			}
+			if userID != nil {
+				var verifiedUser string
+				err := q.QueryRow(ctx, `select u.id from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
+  and m.role in ('client_user', 'client_administrator')
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
+limit 1`, actor.OrganisationID, *userID).Scan(&verifiedUser)
+				if db.IsNoRows(err) {
+					return errPlain("Portal user is not an active client member of this organisation")
+				}
+				if err != nil {
+					return err
+				}
+			}
+			if _, err := q.Exec(ctx, `insert into client_contacts (id, organisation_id, client_id, user_id, name, email, phone, role, contact_type)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				id, actor.OrganisationID, *clientID, userID, *name, emailVal, emptyToNil(phone), emptyToNil(role), ct); err != nil {
+				if db.IsUniqueViolation(err) {
+					return errTransition("A contact with this email already exists for this client")
+				}
+				return err
+			}
+			return h.s.record(ctx, auditEvent(actor, "client_contact.created", "client", *clientID, map[string]any{
+				"contactId":        id,
+				"email":            emailVal,
+				"contactType":      ct,
+				"portalUserLinked": userID != nil,
+			}))
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
 }
 
 func emptyToNil(s *string) *string {

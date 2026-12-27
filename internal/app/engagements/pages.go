@@ -147,17 +147,29 @@ func (h *handlers) pageClients(w http.ResponseWriter, r *http.Request) {
 }
 
 type contactRow struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Email       string `json:"email"`
-	ContactType string `json:"contactType"`
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	Email            string  `json:"email"`
+	ContactType      string  `json:"contactType"`
+	Role             *string `json:"role,omitempty"`
+	Phone            *string `json:"phone,omitempty"`
+	PortalUserLinked bool    `json:"portalUserLinked,omitempty"`
+}
+
+type clientPortalUser struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Role  string `json:"role"`
 }
 
 type clientPage struct {
-	Client          Client       `json:"client"`
-	Contacts        []contactRow `json:"contacts"`
-	ContactCount    int          `json:"contactCount"`
-	EngagementCount int          `json:"engagementCount"`
+	Client            Client             `json:"client"`
+	Contacts          []contactRow       `json:"contacts"`
+	ContactCount      int                `json:"contactCount"`
+	EngagementCount   int                `json:"engagementCount"`
+	PortalUsers       []clientPortalUser `json:"portalUsers,omitempty"`
+	CanManageContacts bool               `json:"canManageContacts"`
 }
 
 func (h *handlers) pageClient(w http.ResponseWriter, r *http.Request) {
@@ -189,11 +201,11 @@ func (h *handlers) pageClient(w http.ResponseWriter, r *http.Request) {
 where organisation_id = $1 and client_id = $2 and deleted_at is null`, actor.OrganisationID, id).Scan(&p.ContactCount); err != nil {
 			return err
 		}
-		rows, err := q.Query(ctx, `select id, name, email, contact_type from client_contacts
+		rows, err := q.Query(ctx, `select id, name, email, contact_type, role, phone, (user_id is not null) from client_contacts
 where organisation_id = $1 and client_id = $2 and deleted_at is null order by name asc, id asc limit 50`, actor.OrganisationID, id)
 		if p.Contacts, err = collect(rows, err, func(row pgx.Row) (contactRow, error) {
 			var c contactRow
-			return c, row.Scan(&c.ID, &c.Name, &c.Email, &c.ContactType)
+			return c, row.Scan(&c.ID, &c.Name, &c.Email, &c.ContactType, &c.Role, &c.Phone, &c.PortalUserLinked)
 		}); err != nil {
 			return err
 		}
@@ -202,6 +214,21 @@ where organisation_id = $1 and client_id = $2 and deleted_at is null order by na
 			"e.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &cargs))
 		if err := q.QueryRow(ctx, `select count(*)::int from engagements e where `+cwhere, cargs.Values()...).Scan(&p.EngagementCount); err != nil {
 			return err
+		}
+		if _, permErr := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ClientManage, ""); permErr == nil {
+			p.CanManageContacts = true
+			uRows, err := q.Query(ctx, `select u.id, u.name, u.email, m.role::text from organisation_members m
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.deleted_at is null
+  and m.role in ('client_user', 'client_administrator')
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
+order by u.name asc, u.id asc limit 100`, actor.OrganisationID)
+			if p.PortalUsers, err = collect(uRows, err, func(row pgx.Row) (clientPortalUser, error) {
+				var u clientPortalUser
+				return u, row.Scan(&u.ID, &u.Name, &u.Email, &u.Role)
+			}); err != nil {
+				return err
+			}
 		}
 		page = &p
 		return nil
