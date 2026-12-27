@@ -133,6 +133,12 @@ func (s *Service) requireEngagement(ctx context.Context, a Actor, engagementID s
 }
 
 func (s *Service) requireEngagementWithLock(ctx context.Context, a Actor, engagementID string, allowReadOnly bool, lockClause string) (Engagement, error) {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(engagementID) {
+		return Engagement{}, errScope("")
+	}
+	if !db.IsUUID(a.UserID) {
+		return Engagement{}, apperr.EngagementAccess()
+	}
 	if _, err := s.d.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID); err != nil {
 		return Engagement{}, err
 	}
@@ -140,6 +146,8 @@ func (s *Service) requireEngagementWithLock(ctx context.Context, a Actor, engage
 	switch lockClause {
 	case " for share":
 		joinLock = " for share of e, c"
+	case " for no key update":
+		joinLock = " for no key update of e for share of c"
 	case " for update":
 		joinLock = " for update of e for share of c"
 	}
@@ -164,6 +172,9 @@ func (s *Service) requireDraftScope(ctx context.Context, a Actor, engagementID, 
 	if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
 		return ScopeVersion{}, err
 	}
+	if !db.IsUUID(scopeVersionID) {
+		return ScopeVersion{}, errTransition("Scope version is not editable")
+	}
 	v, err := scanScopeVersion(s.d.DB.Q(ctx).QueryRow(ctx, `select `+scopeVersionColumns+` from scope_versions
 where id = $1 and organisation_id = $2 and engagement_id = $3 and status = 'draft' limit 1 for update`,
 		scopeVersionID, a.OrganisationID, engagementID))
@@ -183,20 +194,25 @@ func unique(ids []string) []string {
 	return out
 }
 
-// requireIDs mirrors requireScopeItemIds / requireAssetIds. A non-UUID id
-// fails the uuid cast in Postgres (TS: a DB error) — treated the same as a
-// missing row here only after the cast succeeds, so pass validated ids.
+// requireIDs mirrors requireScopeItemIds / requireAssetIds. Non-UUID ids are
+// rejected before Postgres casts them to uuid[], and matched rows are locked
+// in deterministic id order so concurrent soft-deletes cannot slip past links.
 func (s *Service) requireIDs(ctx context.Context, table, organisationID, engagementID string, ids []string, deleted bool) ([]string, error) {
 	if len(ids) == 0 {
 		return []string{}, nil
 	}
 	u := unique(ids)
+	for _, id := range u {
+		if !db.IsUUID(id) {
+			return nil, errScope("")
+		}
+	}
 	extra := ""
 	if deleted {
 		extra = " and deleted_at is null"
 	}
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select id from `+table+`
-where organisation_id = $1 and engagement_id = $2 and id = any($3::uuid[])`+extra, organisationID, engagementID, u)
+where organisation_id = $1 and engagement_id = $2 and id = any($3::uuid[])`+extra+` order by id asc for share`, organisationID, engagementID, u)
 	found, err := collectStrings(rows, err)
 	if err != nil {
 		return nil, err
@@ -338,6 +354,9 @@ func (s *Service) UpdateScopeItem(ctx context.Context, a Actor, in UpdateScopeIt
 		if _, err := s.requireDraftScope(ctx, a, in.EngagementID, in.ScopeVersionID); err != nil {
 			return err
 		}
+		if !db.IsUUID(in.ItemID) {
+			return errScope("")
+		}
 		var args db.Args
 		sets := []string{
 			"name = " + args.Add(in.Name),
@@ -375,6 +394,12 @@ func (s *Service) UpdateScopeItem(ctx context.Context, a Actor, in UpdateScopeIt
 
 // ApproveScopeVersion mirrors approveScopeVersion.
 func (s *Service) ApproveScopeVersion(ctx context.Context, a Actor, engagementID, scopeVersionID string) (ScopeVersion, error) {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(engagementID) {
+		return ScopeVersion{}, errScope("")
+	}
+	if !db.IsUUID(a.UserID) {
+		return ScopeVersion{}, apperr.EngagementAccess()
+	}
 	if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.EngagementEdit, engagementID); err != nil {
 		return ScopeVersion{}, err
 	}
@@ -389,8 +414,8 @@ func (s *Service) ApproveScopeVersion(ctx context.Context, a Actor, engagementID
 		}
 		q := s.d.DB.Q(ctx)
 		var one string
-		err = q.QueryRow(ctx, `select id from scope_items where organisation_id = $1 and scope_version_id = $2 limit 1`,
-			a.OrganisationID, scopeVersionID).Scan(&one)
+		err = q.QueryRow(ctx, `select id from scope_items where organisation_id = $1 and engagement_id = $2 and scope_version_id = $3 limit 1`,
+			a.OrganisationID, engagementID, scopeVersionID).Scan(&one)
 		if db.IsNoRows(err) {
 			return errTransition("Scope cannot be approved empty")
 		}
@@ -440,6 +465,9 @@ func (s *Service) CreateAsset(ctx context.Context, a Actor, in AssetInput) (Asse
 (organisation_id, engagement_id, name, type, identifier, environment, owner, criticality)
 values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+assetColumns,
 			a.OrganisationID, in.EngagementID, in.Name, in.Type, in.Identifier, in.Environment, in.Owner, in.Criticality))
+		if db.IsUniqueViolation(err) {
+			return errTransition("An asset with this identifier already exists on this engagement")
+		}
 		if err != nil {
 			return err
 		}
@@ -504,6 +532,18 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning `+rulesColu
 
 // ApproveRules mirrors approveRules.
 func (s *Service) ApproveRules(ctx context.Context, a Actor, engagementID, rulesID string) (Rules, error) {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(engagementID) {
+		return Rules{}, errScope("")
+	}
+	if !db.IsUUID(a.UserID) {
+		return Rules{}, apperr.EngagementAccess()
+	}
+	if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.EngagementEdit, engagementID); err != nil {
+		return Rules{}, err
+	}
+	if !db.IsUUID(rulesID) {
+		return Rules{}, errScope("")
+	}
 	var out Rules
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
@@ -544,13 +584,16 @@ func (s *Service) AcknowledgeRules(ctx context.Context, a Actor, engagementID, r
 		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
 			return err
 		}
+		if !db.IsUUID(rulesID) {
+			return errScope("")
+		}
 		q := s.d.DB.Q(ctx)
 		var id string
 		var approvedAt *time.Time
 		err := q.QueryRow(ctx, `select r.id, r.approved_at from rules_of_engagement r
 join engagement_members m on m.engagement_id = r.engagement_id and m.organisation_id = r.organisation_id
 where r.id = $1 and r.organisation_id = $2 and r.engagement_id = $3 and m.user_id = $4 and m.deleted_at is null
-limit 1`, rulesID, a.OrganisationID, engagementID, a.UserID).Scan(&id, &approvedAt)
+limit 1 for share of r, m`, rulesID, a.OrganisationID, engagementID, a.UserID).Scan(&id, &approvedAt)
 		if db.IsNoRows(err) {
 			return errScope("")
 		}
@@ -594,6 +637,12 @@ type EngagementMember struct {
 
 // AssignEngagementMember mirrors assignEngagementMember.
 func (s *Service) AssignEngagementMember(ctx context.Context, a Actor, engagementID, userID, role string) (EngagementMember, error) {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(engagementID) {
+		return EngagementMember{}, errScope("")
+	}
+	if !db.IsUUID(a.UserID) {
+		return EngagementMember{}, apperr.EngagementAccess()
+	}
 	roles, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.EngagementManageMembers, engagementID)
 	if err != nil {
 		return EngagementMember{}, err
@@ -610,6 +659,9 @@ func (s *Service) AssignEngagementMember(ctx context.Context, a Actor, engagemen
 	if best == "" || !authz.CanGrantRole(best, authz.Role(role)) {
 		return EngagementMember{}, errScope("Cannot assign a more privileged role")
 	}
+	if !db.IsUUID(userID) {
+		return EngagementMember{}, errScope("User is not an active member")
+	}
 	var out EngagementMember
 	err = s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
@@ -620,7 +672,7 @@ func (s *Service) AssignEngagementMember(ctx context.Context, a Actor, engagemen
 		err := s.d.DB.Q(ctx).QueryRow(ctx, `select m.role::text from organisation_members m
 join users u on u.id = m.user_id
 where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
-  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`, a.OrganisationID, userID).Scan(&memberRole)
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1 for share of m, u`, a.OrganisationID, userID).Scan(&memberRole)
 		if db.IsNoRows(err) {
 			return errScope("User is not an active member")
 		}
@@ -631,13 +683,14 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
 			return errScope("Client accounts must use portal access grants")
 		}
 		var existingEngRole string
-		err = s.d.DB.Q(ctx).QueryRow(ctx, `select role::text from engagement_members
-where organisation_id = $1 and engagement_id = $2 and user_id = $3 and deleted_at is null limit 1 for update`,
-			a.OrganisationID, engagementID, userID).Scan(&existingEngRole)
+		var existingDeletedAt *time.Time
+		err = s.d.DB.Q(ctx).QueryRow(ctx, `select role::text, deleted_at from engagement_members
+where organisation_id = $1 and engagement_id = $2 and user_id = $3 limit 1 for update`,
+			a.OrganisationID, engagementID, userID).Scan(&existingEngRole, &existingDeletedAt)
 		if err != nil && !db.IsNoRows(err) {
 			return err
 		}
-		if existingEngRole != "" && !authz.CanGrantRole(best, authz.Role(existingEngRole)) {
+		if existingDeletedAt == nil && existingEngRole != "" && !authz.CanGrantRole(best, authz.Role(existingEngRole)) {
 			return errScope("Cannot change a more privileged member")
 		}
 		err = s.d.DB.Q(ctx).QueryRow(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
@@ -802,19 +855,26 @@ func (s *Service) CreateWorkspaceTask(ctx context.Context, a Actor, in TaskInput
 	}
 	var out Task
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
-		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
+		// Lock the engagement for no-key update upfront because refreshHealth
+		// updates health/progress in the same tenant transaction; taking FOR SHARE
+		// here would deadlock under concurrent task writes.
+		if _, err := s.requireEngagementWithLock(ctx, a, in.EngagementID, false, " for no key update"); err != nil {
 			return err
 		}
 		q := s.d.DB.Q(ctx)
 		var assignee *string
 		if in.AssigneeID != "" {
+			if !db.IsUUID(in.AssigneeID) {
+				return errScope("Assignee is not on the engagement")
+			}
 			var id string
 			err := q.QueryRow(ctx, `select em.id from engagement_members em
 join organisation_members m on m.organisation_id = em.organisation_id and m.user_id = em.user_id
 join users u on u.id = em.user_id
 where em.organisation_id = $1 and em.engagement_id = $2 and em.user_id = $3
   and em.deleted_at is null and m.deleted_at is null
-  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`, a.OrganisationID, in.EngagementID, in.AssigneeID).Scan(&id)
+  and m.role not in ('client_user', 'client_administrator')
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1 for share of em, m, u`, a.OrganisationID, in.EngagementID, in.AssigneeID).Scan(&id)
 			if db.IsNoRows(err) {
 				return errScope("Assignee is not on the engagement")
 			}
@@ -927,6 +987,13 @@ func (s *Service) TransitionEngagement(ctx context.Context, a Actor, engagementI
 		if err != nil {
 			return err
 		}
+		p := authz.EngagementEdit
+		if toStatus == "archived" || toStatus == "cancelled" {
+			p = authz.EngagementArchive
+		}
+		if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, p, engagementID); err != nil {
+			return err
+		}
 		if !slices.Contains(TransitionGraph[e.Status], toStatus) {
 			return errTransition(fmt.Sprintf("Cannot transition engagement from %s to %s", e.Status, toStatus))
 		}
@@ -965,8 +1032,10 @@ values ($1, $2, $3, $4, $5, $6)`, a.OrganisationID, engagementID, e.Status, toSt
 	if err != nil {
 		return Engagement{}, err
 	}
-	if _, err := s.refreshHealth(ctx, a.OrganisationID, engagementID); err != nil {
+	if scored, err := s.refreshHealth(ctx, a.OrganisationID, engagementID); err != nil {
 		return Engagement{}, err
+	} else if scored != nil {
+		out.Health, out.Progress, out.UpdatedAt = scored.Health, scored.Progress, db.Time{Time: scored.UpdatedAt}
 	}
 	return out, nil
 }
@@ -1008,11 +1077,14 @@ func (p Port) RefreshHealth(ctx context.Context, organisationID, engagementID st
 // AssertWritable implements the port (assertEngagementWritable for an
 // engagement row looked up by id).
 func (p Port) AssertWritable(ctx context.Context, organisationID, engagementID string) error {
+	if !db.IsUUID(organisationID) || !db.IsUUID(engagementID) {
+		return errScope("")
+	}
 	var status string
 	var archivedAt *time.Time
 	err := p.S.d.DB.Q(ctx).QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, engagementID, organisationID).Scan(&status, &archivedAt)
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, engagementID, organisationID).Scan(&status, &archivedAt)
 	if db.IsNoRows(err) {
 		return errScope("")
 	}

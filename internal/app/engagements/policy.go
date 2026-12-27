@@ -87,9 +87,18 @@ type ClientReportDefaults struct {
 
 // ReadClientReportDefaults mirrors readClientReportDefaults(clientId).
 func (s *Service) ReadClientReportDefaults(ctx context.Context, clientID string) (ClientReportDefaults, error) {
+	if !db.IsUUID(clientID) {
+		return ClientReportDefaults{}, errPlain("Client was not found")
+	}
 	var prefs, retention *string
-	err := s.d.DB.Q(ctx).QueryRow(ctx, `select report_preferences::text, retention_policy::text from clients
+	var err error
+	if org := db.CurrentOrganisationID(ctx); org != "" {
+		err = s.d.DB.Q(ctx).QueryRow(ctx, `select report_preferences::text, retention_policy::text from clients
+where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, clientID, org).Scan(&prefs, &retention)
+	} else {
+		err = s.d.DB.Q(ctx).QueryRow(ctx, `select report_preferences::text, retention_policy::text from clients
 where id = $1 and deleted_at is null limit 1`, clientID).Scan(&prefs, &retention)
+	}
 	if db.IsNoRows(err) {
 		return ClientReportDefaults{}, errPlain("Client was not found")
 	}

@@ -123,6 +123,9 @@ func (h *handlers) createClient(w http.ResponseWriter, r *http.Request) {
 			q := h.d.DB.Q(ctx)
 			if _, err := q.Exec(ctx, `insert into clients (id, organisation_id, name, legal_name, industry) values ($1, $2, $3, $4, $5)`,
 				id, actor.OrganisationID, *name, emptyToNil(legal), emptyToNil(industry)); err != nil {
+				if db.IsUniqueViolation(err) {
+					return errTransition("A client with this name already exists")
+				}
 				return err
 			}
 			return h.s.record(ctx, auditEvent(actor, "client.created", "client", id, map[string]any{"name": *name}))
@@ -333,6 +336,9 @@ func (h *handlers) createEngagement(w http.ResponseWriter, r *http.Request) {
 			if _, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status,
 start_date, end_date, retain_until) values ($1, $2, $3, $4, $5, $6, 'scoping', $7, $8, $9)`,
 				id, actor.OrganisationID, *clientID, *name, reference, *typ, *start, *end, retainUntil); err != nil {
+				if db.IsUniqueViolation(err) {
+					return errTransition("An engagement with this reference already exists")
+				}
 				return err
 			}
 			if _, err := q.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
@@ -420,7 +426,7 @@ func (h *handlers) addScopeItem(w http.ResponseWriter, r *http.Request) {
 	status := val.str(in, "scopeStatus", strSpec{enum: []string{"in_scope", "excluded"}})
 	exclusion := val.str(in, "exclusionReason", optionalTextSpec)
 	restrictions := val.str(in, "testingRestrictions", optionalTextSpec)
-	methods := val.str(in, "approvedMethods", strSpec{optional: true})
+	methods := val.str(in, "approvedMethods", strSpec{max: 10_000, optional: true})
 	if err := val.err(); err != nil {
 		h.fail(w, r, err)
 		return
@@ -478,9 +484,12 @@ func (h *handlers) updateScopeItem(w http.ResponseWriter, r *http.Request) {
 }
 
 // validUUIDs filters getAll() values: invalid ids would make the Postgres
-// uuid cast fail (a DB error → fallback message in TS); treat them as a
+// uuid cast fail (a DB error -> fallback message in TS); treat them as a
 // scope miss, which the TS user also saw as a failed action.
-func validUUIDs(ids []string) ([]string, error) {
+func validUUIDs(field string, ids []string) ([]string, error) {
+	if len(ids) > 100 {
+		return nil, apperr.Validation(apperr.Issue{Code: "too_big", Path: []any{field}, Message: "Too big: expected array to have <=100 items"})
+	}
 	for _, id := range ids {
 		if !db.IsUUID(id) {
 			return nil, errPlain(actionFallback)
@@ -505,7 +514,7 @@ func (h *handlers) createAsset(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	scopeIDs, err := validUUIDs(in.all("scopeItemIds"))
+	scopeIDs, err := validUUIDs("scopeItemIds", in.all("scopeItemIds"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -526,9 +535,9 @@ func (h *handlers) createRulesVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	var val v
 	times := val.str(in, "permittedTestTimes", optionalTextSpec)
-	ips := val.str(in, "sourceIpAddresses", strSpec{optional: true})
-	tooling := val.str(in, "approvedTooling", strSpec{optional: true})
-	prohibited := val.str(in, "prohibitedTechniques", strSpec{optional: true})
+	ips := val.str(in, "sourceIpAddresses", strSpec{max: 10_000, optional: true})
+	tooling := val.str(in, "approvedTooling", strSpec{max: 10_000, optional: true})
+	prohibited := val.str(in, "prohibitedTechniques", strSpec{max: 10_000, optional: true})
 	stop := val.str(in, "stopTestingProcedure", textSpec)
 	escalation := val.str(in, "escalationProcedure", textSpec)
 	evidence := val.str(in, "evidenceHandling", textSpec)
@@ -607,7 +616,7 @@ func (h *handlers) createWorkspaceNote(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	assetIDs, err := validUUIDs(in.all("assetIds"))
+	assetIDs, err := validUUIDs("assetIds", in.all("assetIds"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -674,7 +683,7 @@ func (h *handlers) createWorkspaceTask(w http.ResponseWriter, r *http.Request) {
 		}
 		due = &t
 	}
-	assetIDs, err := validUUIDs(in.all("assetIds"))
+	assetIDs, err := validUUIDs("assetIds", in.all("assetIds"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -777,8 +786,8 @@ func (h *handlers) createRunbookTemplate(w http.ResponseWriter, r *http.Request)
 	var val v
 	name := val.str(in, "name", strSpec{trim: true, min: 3, max: 160})
 	description := val.str(in, "description", strSpec{trim: true, max: 2_000, optional: true})
-	types := val.str(in, "assessmentTypes", strSpec{optional: true})
-	tags := val.str(in, "tags", strSpec{optional: true})
+	types := val.str(in, "assessmentTypes", strSpec{max: 10_000, optional: true})
+	tags := val.str(in, "tags", strSpec{max: 10_000, optional: true})
 	if err := val.err(); err != nil {
 		h.fail(w, r, err)
 		return
@@ -975,8 +984,9 @@ func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 		var engagementID *string
 		if err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
-			// Acquire locks in parent-before-child order (engagements/clients FOR SHARE
-			// -> tasks FOR UPDATE) so task updates cannot deadlock against archival.
+			// Acquire locks in parent-before-child order (engagements FOR NO KEY UPDATE,
+			// clients FOR SHARE -> tasks FOR UPDATE) so concurrent task status updates
+			// cannot deadlock on refreshHealth's engagement update or against archival.
 			var initialEngID *string
 			err := q.QueryRow(ctx, `select engagement_id from tasks where id = $1 and organisation_id = $2 limit 1`,
 				*taskID, actor.OrganisationID).Scan(&initialEngID)
@@ -991,7 +1001,7 @@ func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 			if initialEngID != nil && *initialEngID != "" {
 				err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, *initialEngID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for no key update of e for share of c`, *initialEngID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
 				if db.IsNoRows(err) {
 					return errPlain("Task not found")
 				}
@@ -1009,17 +1019,7 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 				return err
 			}
 			if deref(engagementID) != deref(initialEngID) {
-				if engagementID != nil && *engagementID != "" {
-					err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
-join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, *engagementID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
-					if db.IsNoRows(err) {
-						return errPlain("Task not found")
-					}
-					if err != nil {
-						return err
-					}
-				}
+				return errTransition("Task changed; reload and try again")
 			}
 			if engagementID != nil && *engagementID != "" {
 				if assigneeID == nil || *assigneeID != actor.UserID {
@@ -1139,39 +1139,40 @@ func (h *handlers) createNextOccurrence(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	err = h.tenant(r, actor, func(ctx context.Context) error {
-		q := h.d.DB.Q(ctx)
-		var args db.Args
-		where := db.And("e.id = "+args.Add(*engagementID), "e.organisation_id = "+args.Add(actor.OrganisationID),
-			"e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
-		src, err := scanEngagement(q.QueryRow(ctx, `select `+engagementColumns+` from engagements e
-join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where `+where+` limit 1`, args.Values()...))
-		if db.IsNoRows(err) {
-			return errPlain("Engagement not found")
-		}
-		if err != nil {
-			return err
-		}
-		rec := deref(src.Recurrence)
-		if rec != "weekly" && rec != "monthly" && rec != "quarterly" {
-			return errPlain("Engagement has no recurrence")
-		}
-		if src.StartDate == nil || src.EndDate == nil {
-			return errPlain("Engagement needs start and end dates")
-		}
-		start := addPeriod(src.StartDate.String(), rec)
-		end := addPeriod(src.EndDate.String(), rec)
-		var deadline *string
-		if src.ReportingDeadline != nil {
-			d := addPeriod(src.ReportingDeadline.String(), rec)
-			deadline = &d
-		}
-		newID := uuidV7()
-		reference := "ENG-" + strconv.Itoa(time.Now().Year()) + "-" + strings.ToUpper(newID)
 		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
+			var args db.Args
+			where := db.And("e.id = "+args.Add(*engagementID), "e.organisation_id = "+args.Add(actor.OrganisationID),
+				"e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
+			// Lock the source engagement and client upfront in canonical parent order
+			// (engagements/clients FOR SHARE -> programs FOR SHARE) to close TOCTOU races.
+			src, err := scanEngagement(q.QueryRow(ctx, `select `+engagementColumns+` from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where+` limit 1 for share of e, c`, args.Values()...))
+			if db.IsNoRows(err) {
+				return errPlain("Engagement not found")
+			}
+			if err != nil {
+				return err
+			}
+			rec := deref(src.Recurrence)
+			if rec != "weekly" && rec != "monthly" && rec != "quarterly" {
+				return errPlain("Engagement has no recurrence")
+			}
+			if src.StartDate == nil || src.EndDate == nil {
+				return errPlain("Engagement needs start and end dates")
+			}
+			start := addPeriod(src.StartDate.String(), rec)
+			end := addPeriod(src.EndDate.String(), rec)
+			var deadline *string
+			if src.ReportingDeadline != nil {
+				d := addPeriod(src.ReportingDeadline.String(), rec)
+				deadline = &d
+			}
+			newID := uuidV7()
+			reference := "ENG-" + strconv.Itoa(time.Now().Year()) + "-" + strings.ToUpper(newID)
 			var retentionRaw *string
-			err := q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+			err = q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
 				src.ClientID, actor.OrganisationID).Scan(&retentionRaw)
 			if db.IsNoRows(err) {
 				return errPlain("Client not found")
@@ -1197,6 +1198,9 @@ tags, program_id, recurrence, retain_until) values ($1, $2, $3, $4, $5, $6, 'pro
 				newID, actor.OrganisationID, src.ClientID, src.Name, reference, src.Type, start, end, deadline,
 				src.Objectives, src.Assumptions, src.Constraints, src.Dependencies, src.SecurityClassification,
 				src.Tags, programID, src.Recurrence, retainUntil); err != nil {
+				if db.IsUniqueViolation(err) {
+					return errTransition("An engagement with this reference already exists")
+				}
 				return err
 			}
 			if _, err := q.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)

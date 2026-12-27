@@ -139,6 +139,9 @@ func (s *Service) RefreshHealth(ctx context.Context, organisationID, engagementI
 }
 
 func (s *Service) refreshHealth(ctx context.Context, organisationID, engagementID string) (*HealthResult, error) {
+	if !db.IsUUID(organisationID) || !db.IsUUID(engagementID) {
+		return nil, nil
+	}
 	q := s.d.DB.Q(ctx)
 	var (
 		status, health string
@@ -146,9 +149,12 @@ func (s *Service) refreshHealth(ctx context.Context, organisationID, engagementI
 		progress       int
 		updatedAt      time.Time
 	)
+	// Lock the engagement row for no-key update before scoring so concurrent
+	// mutations and page refreshes do not deadlock on lock upgrades or overwrite
+	// fresh progress with stale snapshots.
 	err := q.QueryRow(ctx, `select e.status::text, e.end_date, e.health, e.progress, e.updated_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, engagementID, organisationID).
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for no key update of e for share of c`, engagementID, organisationID).
 		Scan(&status, &endDate, &health, &progress, &updatedAt)
 	if db.IsNoRows(err) {
 		return nil, nil

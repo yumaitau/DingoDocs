@@ -45,6 +45,9 @@ func (s *Service) CreateRunbookTemplate(ctx context.Context, a Actor, in Templat
 (organisation_id, name, description, assessment_types, tags, created_by)
 values ($1, $2, $3, $4, $5, $6) returning `+templateColumns,
 			a.OrganisationID, in.Name, in.Description, nonNil(in.AssessmentTypes), nonNil(in.Tags), a.UserID))
+		if db.IsUniqueViolation(err) {
+			return errTransition("A runbook template with this name already exists")
+		}
 		if err != nil {
 			return err
 		}
@@ -72,6 +75,9 @@ values ($1, $2, $3, $4, $5, $6, $7, $8)`, a.OrganisationID, t.ID, i+1, step.Titl
 
 // PublishRunbookTemplate mirrors publishRunbookTemplate.
 func (s *Service) PublishRunbookTemplate(ctx context.Context, a Actor, templateID string) (RunbookTemplate, error) {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(templateID) {
+		return RunbookTemplate{}, errRunbookScope("")
+	}
 	var out RunbookTemplate
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
@@ -87,7 +93,7 @@ where id = $1 and organisation_id = $2 and archived_at is null limit 1 for updat
 			return errRunbookTransition("Only draft runbooks can be published")
 		}
 		updated, err := scanTemplate(q.QueryRow(ctx, `update runbook_templates set status = 'published', updated_at = $1
-where id = $2 and organisation_id = $3 returning `+templateColumns, time.Now(), t.ID, a.OrganisationID))
+where id = $2 and organisation_id = $3 and status = 'draft' and archived_at is null returning `+templateColumns, time.Now(), t.ID, a.OrganisationID))
 		if err != nil {
 			return err
 		}
@@ -138,14 +144,22 @@ where organisation_id = $1 and template_id = any($2::uuid[]) order by position a
 
 // ApplyRunbookTemplate mirrors applyRunbookTemplate.
 func (s *Service) ApplyRunbookTemplate(ctx context.Context, a Actor, engagementID, templateID string) (EngagementRunbook, error) {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(engagementID) {
+		return EngagementRunbook{}, errRunbookScope("Engagement is unavailable")
+	}
+	if !db.IsUUID(templateID) {
+		return EngagementRunbook{}, errRunbookScope("Published runbook is unavailable")
+	}
 	var out EngagementRunbook
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
 		var status string
 		var archivedAt *time.Time
+		// Lock the engagement for no-key update upfront because refreshHealth
+		// updates health/progress in the same tenant transaction.
 		err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, engagementID, a.OrganisationID).Scan(&status, &archivedAt)
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for no key update of e for share of c`, engagementID, a.OrganisationID).Scan(&status, &archivedAt)
 		if db.IsNoRows(err) {
 			return errRunbookScope("Engagement is unavailable")
 		}
@@ -226,14 +240,23 @@ type StepUpdate struct {
 
 // UpdateEngagementRunbookStep mirrors updateEngagementRunbookStep.
 func (s *Service) UpdateEngagementRunbookStep(ctx context.Context, a Actor, in StepUpdate) (EngagementRunbookStep, error) {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(in.EngagementID) || !db.IsUUID(in.StepID) {
+		return EngagementRunbookStep{}, errRunbookScope("Runbook step is unavailable")
+	}
+	if !slices.Contains(runbookStepStatuses, in.Status) {
+		return EngagementRunbookStep{}, errRunbookTransition("Invalid runbook step status")
+	}
 	var out EngagementRunbookStep
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
 		var engStatus string
 		var engArchivedAt *time.Time
+		// Canonical parent-before-child lock order: engagements (FOR NO KEY UPDATE,
+		// matching refreshHealth) + clients (FOR SHARE) -> engagement_runbooks
+		// (FOR UPDATE) -> engagement_runbook_steps (FOR UPDATE).
 		if err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, in.EngagementID, a.OrganisationID).Scan(&engStatus, &engArchivedAt); db.IsNoRows(err) {
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for no key update of e for share of c`, in.EngagementID, a.OrganisationID).Scan(&engStatus, &engArchivedAt); db.IsNoRows(err) {
 			return errRunbookScope("Runbook step is unavailable")
 		} else if err != nil {
 			return err
@@ -241,19 +264,25 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 		if err := AssertEngagementWritableRow(engStatus, engArchivedAt); err != nil {
 			return err
 		}
-		var current EngagementRunbookStep
 		var runbookID string
 		var runbookStarted, runbookExistingCompleted *time.Time
-		row := q.QueryRow(ctx, `select s.id, s.organisation_id, s.engagement_runbook_id, s.position, s.title, s.objective,
-s.procedure, s.expected_evidence, s.required, s.status, s.notes, s.finding_id, s.evidence_id, s.task_id,
-s.completed_by, s.completed_at, s.updated_at, r.id, r.started_at, r.completed_at
-from engagement_runbook_steps s
-join engagement_runbooks r on r.id = s.engagement_runbook_id and r.organisation_id = s.organisation_id
-where s.id = $1 and s.organisation_id = $2 and r.engagement_id = $3 limit 1 for update of s, r`, in.StepID, a.OrganisationID, in.EngagementID)
-		err := row.Scan(&current.ID, &current.OrganisationID, &current.EngagementRunbookID, &current.Position, &current.Title,
-			&current.Objective, &current.Procedure, &current.ExpectedEvidence, &current.Required, &current.Status,
-			&current.Notes, &current.FindingID, &current.EvidenceID, &current.TaskID, &current.CompletedBy,
-			&current.CompletedAt, &current.UpdatedAt, &runbookID, &runbookStarted, &runbookExistingCompleted)
+		err := q.QueryRow(ctx, `select r.id, r.started_at, r.completed_at
+from engagement_runbooks r
+where r.organisation_id = $1 and r.engagement_id = $2
+  and exists (
+    select 1 from engagement_runbook_steps s
+    where s.id = $3 and s.organisation_id = r.organisation_id and s.engagement_runbook_id = r.id
+  )
+limit 1 for update of r`, a.OrganisationID, in.EngagementID, in.StepID).Scan(&runbookID, &runbookStarted, &runbookExistingCompleted)
+		if db.IsNoRows(err) {
+			return errRunbookScope("Runbook step is unavailable")
+		}
+		if err != nil {
+			return err
+		}
+		current, err := scanRunbookStep(q.QueryRow(ctx, `select `+runbookStepColumns+`
+from engagement_runbook_steps
+where id = $1 and organisation_id = $2 and engagement_runbook_id = $3 limit 1 for update`, in.StepID, a.OrganisationID, runbookID))
 		if db.IsNoRows(err) {
 			return errRunbookScope("Runbook step is unavailable")
 		}
@@ -447,6 +476,9 @@ func (s *Service) validateLink(ctx context.Context, q db.Querier, table string, 
 	if id == nil || *id == "" {
 		return nil
 	}
+	if !db.IsUUID(*id) {
+		return errRunbookScope("Linked record is unavailable")
+	}
 	if !slices.Contains([]string{"findings", "evidence", "tasks"}, table) {
 		panic("validateLink: unexpected table " + table)
 	}
@@ -463,7 +495,7 @@ func (s *Service) validateLink(ctx context.Context, q db.Querier, table string, 
 			s.evidenceAccessSQL(viewerUserID, canViewRestricted, "ev", &args),
 		)
 		var found string
-		err := q.QueryRow(ctx, `select ev.id from evidence ev where `+where+` limit 1`, args.Values()...).Scan(&found)
+		err := q.QueryRow(ctx, `select ev.id from evidence ev where `+where+` limit 1 for share`, args.Values()...).Scan(&found)
 		if db.IsNoRows(err) {
 			return errRunbookScope("Linked record is unavailable")
 		}
@@ -474,7 +506,7 @@ func (s *Service) validateLink(ctx context.Context, q db.Querier, table string, 
 		extra = " and deleted_at is null"
 	}
 	var found string
-	err := q.QueryRow(ctx, `select id from `+table+` where id = $1 and organisation_id = $2 and engagement_id = $3`+extra+` limit 1`,
+	err := q.QueryRow(ctx, `select id from `+table+` where id = $1 and organisation_id = $2 and engagement_id = $3`+extra+` limit 1 for share`,
 		*id, a.OrganisationID, engagementID).Scan(&found)
 	if db.IsNoRows(err) {
 		return errRunbookScope("Linked record is unavailable")
@@ -484,9 +516,15 @@ func (s *Service) validateLink(ctx context.Context, q db.Querier, table string, 
 
 // ListEngagementRunbooks mirrors listEngagementRunbooks.
 func (s *Service) ListEngagementRunbooks(ctx context.Context, organisationID, engagementID string) ([]EngagementRunbook, error) {
+	if !db.IsUUID(organisationID) || !db.IsUUID(engagementID) {
+		return []EngagementRunbook{}, nil
+	}
 	q := s.d.DB.Q(ctx)
-	rows, err := q.Query(ctx, `select `+runbookColumns+` from engagement_runbooks
-where organisation_id = $1 and engagement_id = $2 order by created_at desc, id desc`, organisationID, engagementID)
+	rows, err := q.Query(ctx, `select `+prefixColumns("r", runbookColumns)+` from engagement_runbooks r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null and c.deleted_at is null
+order by r.created_at desc, r.id desc`, organisationID, engagementID)
 	runbooks, err := collect(rows, err, scanRunbook)
 	if err != nil || len(runbooks) == 0 {
 		return runbooks, err
@@ -548,6 +586,9 @@ func (s *Service) GetRunbookLinkOptionsForActor(ctx context.Context, a Actor, en
 }
 
 func (s *Service) getRunbookLinkOptions(ctx context.Context, organisationID, engagementID, userID string, canViewRestricted, enforceAccess bool) (LinkOptions, error) {
+	if !db.IsUUID(organisationID) || !db.IsUUID(engagementID) {
+		return LinkOptions{Findings: []LinkOption{}, Evidence: []LinkOption{}, Tasks: []LinkOption{}}, nil
+	}
 	q := s.d.DB.Q(ctx)
 	scanOpt := func(withTitle bool) func(pgx.Row) (LinkOption, error) {
 		return func(row pgx.Row) (LinkOption, error) {

@@ -279,6 +279,9 @@ func (h *handlers) createEngagementV1(w http.ResponseWriter, r *http.Request) {
 (organisation_id, client_id, name, reference, type, start_date, end_date, objectives, retain_until)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning `+engagementColumns,
 				actor.OrganisationID, *clientID, *name, *reference, *typ, start, end, objectives, retainUntil))
+			if db.IsUniqueViolation(err) {
+				return errTransition("An engagement with this reference already exists")
+			}
 			if err != nil {
 				return err
 			}
@@ -415,7 +418,7 @@ func (h *handlers) createAssetV1(w http.ResponseWriter, r *http.Request) {
 	}
 	var asset Asset
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		asset, err = h.s.CreateAsset(ctx, Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID}, AssetInput{
+		asset, err = h.s.CreateAsset(ctx, actorOf(actor), AssetInput{
 			EngagementID: id, Name: *name, Type: *typ, Identifier: *identifier, Environment: env, Owner: owner, Criticality: crit,
 		})
 		return err
@@ -506,7 +509,7 @@ func (h *handlers) createNoteV1(w http.ResponseWriter, r *http.Request) {
 	}
 	var note Note
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		note, err = h.s.CreateWorkspaceNote(ctx, Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID, ServiceAccountID: actor.ServiceAccountID}, NoteInput{
+		note, err = h.s.CreateWorkspaceNote(ctx, actorOf(actor), NoteInput{
 			EngagementID: id, Title: *title, Body: *body, Kind: kind, Visibility: visibility, AssetIDs: assetIDs,
 		})
 		return err
@@ -565,7 +568,7 @@ func (h *handlers) updateRunbookStepV1(w http.ResponseWriter, r *http.Request) {
 		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
 			return err
 		}
-		step, err = h.s.UpdateEngagementRunbookStep(ctx, Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID, ServiceAccountID: actor.ServiceAccountID}, StepUpdate{
+		step, err = h.s.UpdateEngagementRunbookStep(ctx, actorOf(actor), StepUpdate{
 			EngagementID: id, StepID: stepID, Status: status, Notes: notes, FindingID: findingID, EvidenceID: evidenceID, TaskID: taskID,
 		})
 		return err
@@ -672,7 +675,7 @@ func (h *handlers) logTimeV1(w http.ResponseWriter, r *http.Request) {
 		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
 			return err
 		}
-		entry, err = h.s.LogWorkspaceTime(ctx, Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID}, TimeInput{
+		entry, err = h.s.LogWorkspaceTime(ctx, actorOf(actor), TimeInput{
 			EngagementID: id, Category: *category, Hours: *hours, Description: description, StartedAt: started, Billable: billable,
 		})
 		return err
@@ -767,7 +770,7 @@ func (h *handlers) createTimelineV1(w http.ResponseWriter, r *http.Request) {
 	}
 	var entry TimelineEvent
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		entry, err = h.s.CreateTimelineEntry(ctx, Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID, ServiceAccountID: actor.ServiceAccountID}, TimelineInput{
+		entry, err = h.s.CreateTimelineEntry(ctx, actorOf(actor), TimelineInput{
 			EngagementID: id, Phase: *phase, Description: *description, Commands: commands, ClientVisible: visible,
 			AttackMappings: deref(mappings), OccurredAt: occurred,
 		})
@@ -882,7 +885,7 @@ func (h *handlers) createTaskV1(w http.ResponseWriter, r *http.Request) {
 	}
 	var task Task
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		task, err = h.s.CreateWorkspaceTask(ctx, Actor{OrganisationID: actor.OrganisationID, UserID: actor.UserID}, TaskInput{
+		task, err = h.s.CreateWorkspaceTask(ctx, actorOf(actor), TaskInput{
 			EngagementID: *engagementID, Title: *title, Description: description, Priority: priority,
 			AssigneeID: deref(assigneeID), DueAt: due, AssetIDs: assetIDs,
 		})

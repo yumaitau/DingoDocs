@@ -439,6 +439,9 @@ type Workspace struct {
 // HasEngagementAccess reports whether the actor can view the non-deleted
 // engagement without loading the full workspace payload.
 func (s *Service) HasEngagementAccess(ctx context.Context, a Actor, engagementID string) (bool, error) {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(engagementID) || !db.IsUUID(a.UserID) {
+		return false, nil
+	}
 	if _, err := s.d.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID); err != nil {
 		if e, ok := apperr.As(err); ok && e.Name == "EngagementAccessError" {
 			return false, nil
@@ -457,6 +460,9 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 
 // GetEngagementWorkspace mirrors getEngagementWorkspace (nil = not visible).
 func (s *Service) GetEngagementWorkspace(ctx context.Context, a Actor, engagementID string) (*Workspace, error) {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(engagementID) || !db.IsUUID(a.UserID) {
+		return nil, nil
+	}
 	if _, err := s.d.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID); err != nil {
 		if e, ok := apperr.As(err); ok && e.Name == "EngagementAccessError" {
 			return nil, nil
@@ -520,9 +526,13 @@ order by a.acknowledged_at asc, a.id asc`, org, engagementID)
 	}); err != nil {
 		return nil, err
 	}
+	noteViewer := a.UserID
+	if a.ServiceAccountID != "" {
+		noteViewer = ""
+	}
 	var args db.Args
 	where := db.And("organisation_id = "+args.Add(org), "engagement_id = "+args.Add(engagementID),
-		authz.VisibleToAuthor("visibility", "author_id", a.UserID, &args), "deleted_at is null")
+		authz.VisibleToAuthor("visibility", "author_id", noteViewer, &args), "deleted_at is null")
 	rows, err = q.Query(ctx, `select `+noteColumns+` from notes where `+where+` order by created_at desc, id desc`, args.Values()...)
 	if ws.Notes, err = collect(rows, err, scanNote); err != nil {
 		return nil, err
@@ -546,8 +556,8 @@ order by started_at desc, id desc`, org, engagementID)
 	if len(ws.ScopeVersions) > 0 {
 		cur := ws.ScopeVersions[0]
 		ws.CurrentScope = &cur
-		rows, err = q.Query(ctx, `select `+scopeItemColumns+` from scope_items where organisation_id = $1 and scope_version_id = $2
-order by name asc, id asc`, org, cur.ID)
+		rows, err = q.Query(ctx, `select `+scopeItemColumns+` from scope_items where organisation_id = $1 and engagement_id = $2 and scope_version_id = $3
+order by name asc, id asc`, org, engagementID, cur.ID)
 		if ws.CurrentScopeItems, err = collect(rows, err, scanScopeItem); err != nil {
 			return nil, err
 		}
@@ -648,6 +658,9 @@ type reportRow struct {
 
 // ListEngagementReports mirrors listEngagementReports.
 func (s *Service) ListEngagementReports(ctx context.Context, organisationID, engagementID string) ([]reportRow, error) {
+	if !db.IsUUID(organisationID) || !db.IsUUID(engagementID) {
+		return []reportRow{}, nil
+	}
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select r.id, r.title, r.status::text, r.created_at, r.updated_at from reports r
 inner join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -668,9 +681,14 @@ type qaRow struct {
 
 // ListEngagementQAFindings mirrors listEngagementQaFindings.
 func (s *Service) ListEngagementQAFindings(ctx context.Context, organisationID, engagementID string) ([]qaRow, error) {
-	rows, err := s.d.DB.Q(ctx).Query(ctx, `select id, identifier, title, severity::text, status::text from findings
-where organisation_id = $1 and engagement_id = $2 and deleted_at is null
-and status in ('ready_for_review', 'changes_requested', 'peer_reviewed', 'qa_approved') order by updated_at desc, id desc`, organisationID, engagementID)
+	if !db.IsUUID(organisationID) || !db.IsUUID(engagementID) {
+		return []qaRow{}, nil
+	}
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select f.id, f.identifier, f.title, f.severity::text, f.status::text from findings f
+inner join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null
+and f.status in ('ready_for_review', 'changes_requested', 'peer_reviewed', 'qa_approved') order by f.updated_at desc, f.id desc`, organisationID, engagementID)
 	return collect(rows, err, func(row pgx.Row) (qaRow, error) {
 		var x qaRow
 		return x, row.Scan(&x.ID, &x.Identifier, &x.Title, &x.Severity, &x.Status)
@@ -687,9 +705,18 @@ type auditRow struct {
 
 // ListEngagementAuditEvents mirrors listEngagementAuditEvents.
 func (s *Service) ListEngagementAuditEvents(ctx context.Context, organisationID, engagementID string) ([]auditRow, error) {
+	if !db.IsUUID(organisationID) || !db.IsUUID(engagementID) {
+		return []auditRow{}, nil
+	}
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select a.id, a.created_at, a.action, a.target_type, u.name
 from audit_events a left join users u on u.id = a.actor_id
-where a.organisation_id = $1 and (
+where a.organisation_id = $1
+  and exists (
+    select 1 from engagements e
+    join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+    where e.id = $2::uuid and e.organisation_id = $1::uuid and e.deleted_at is null and c.deleted_at is null
+  )
+  and (
   a.target_id = $2::uuid::text
   or (a.target_type = 'finding' and a.target_id in (select id::text from findings where organisation_id = $1::uuid and engagement_id = $2::uuid))
   or (a.target_type = 'report' and a.target_id in (select id::text from reports where organisation_id = $1::uuid and engagement_id = $2::uuid))
@@ -849,12 +876,17 @@ join clients c on c.id = e.client_id and c.organisation_id = `+o+` where `+where
 		}); err != nil {
 			return err
 		}
-		// Finding roll-up is NOT visibility-filtered (TS parity).
+		// Scope finding roll-ups to visible engagements so scoped members
+		// cannot infer finding counts from unassigned engagements.
 		counts := map[string]int{}
+		var fargs db.Args
+		fOrg := fargs.Add(org)
+		fWhere := db.And("e.organisation_id = "+fOrg, "e.deleted_at is null", "c.deleted_at is null",
+			authz.EngagementVisibility(actor, "e.id", &fargs))
 		res, err := q.Query(ctx, `select e.program_id, count(f.id)::int from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-left join findings f on f.engagement_id = e.id and f.organisation_id = $1 and f.deleted_at is null
-where e.organisation_id = $1 and e.deleted_at is null and c.deleted_at is null group by e.program_id`, org)
+left join findings f on f.engagement_id = e.id and f.organisation_id = `+fOrg+` and f.deleted_at is null
+where `+fWhere+` group by e.program_id`, fargs.Values()...)
 		if err != nil {
 			return err
 		}
