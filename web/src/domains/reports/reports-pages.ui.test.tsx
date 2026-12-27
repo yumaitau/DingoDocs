@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -196,7 +197,7 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
               examStem: "OSAI-OS-123456-Exam-Report",
               guideUrl: "https://help.offsec.com/hc/en-us/articles/example",
               formats: ["pdf", "docx"],
-              statuses: ["draft", "published"],
+              nextStatuses: ["superseded", "archived"],
             }),
             { status: 200, headers: { "content-type": "application/json" } },
           ),
@@ -220,9 +221,16 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     expect(
       screen.getByRole("button", { name: "Queue generation" }),
     ).toBeDisabled();
+    // A published version is locked, but can still be superseded or archived.
+    const move = screen.getByLabelText("Move to");
+    expect(
+      within(move)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["superseded", "archived"]);
     expect(
       screen.getByRole("button", { name: "Apply transition" }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Create new revision" }),
     ).toBeEnabled();

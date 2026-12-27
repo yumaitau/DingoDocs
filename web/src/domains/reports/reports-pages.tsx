@@ -289,13 +289,60 @@ type ReportData = {
   examStem: string;
   guideUrl: string;
   formats: string[];
-  statuses: string[];
+  nextStatuses: string[];
 };
 
 export function reportPollInterval(
   renderStatus: string | undefined,
 ): number | false {
   return renderStatus === "queued" || renderStatus === "running" ? 2000 : false;
+}
+
+function TransitionForm({
+  statuses,
+  pending,
+  error,
+  onSubmit,
+}: {
+  statuses: string[];
+  pending: boolean;
+  error: unknown;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  const [status, setStatus] = useState(statuses[0]);
+  const needsComment = status === "changes_requested";
+  return (
+    <form onSubmit={onSubmit} className="mt-4 space-y-3">
+      <label className="block text-sm font-medium">
+        Move to
+        <select
+          className={field}
+          name="toStatus"
+          value={status}
+          onChange={(event) => setStatus(event.target.value)}
+        >
+          {statuses.map((item) => (
+            <option key={item} value={item}>
+              {item.replaceAll("_", " ")}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block text-sm font-medium">
+        Review comment{needsComment ? "" : " (optional)"}
+        <textarea
+          className={area}
+          name="comment"
+          maxLength={4000}
+          required={needsComment}
+        />
+      </label>
+      <Button type="submit" disabled={pending}>
+        Apply transition
+      </Button>
+      <ActionError error={error} />
+    </form>
+  );
 }
 
 export function ReportPage() {
@@ -589,42 +636,24 @@ export function ReportPage() {
           <section className="rounded-xl border bg-paper p-5">
             <h2 className="font-semibold">Workflow</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Invalid transitions and edits to published versions are rejected
-              server-side.
+              Now: {report.status.replaceAll("_", " ")}. Every move is recorded
+              in the audit trail.
             </p>
-            <form
-              key={report.status}
-              onSubmit={(event) =>
-                void transition.run(event, `${base}/transition`)
-              }
-              className="mt-4 space-y-3"
-            >
-              <label className="text-sm font-medium">
-                Move to
-                <select
-                  className={field}
-                  name="toStatus"
-                  defaultValue={report.status}
-                >
-                  {data.statuses.map((status) => (
-                    <option key={status} value={status}>
-                      {status.replaceAll("_", " ")}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-sm font-medium">
-                Review comment
-                <textarea className={area} name="comment" maxLength={4000} />
-              </label>
-              <Button
-                type="submit"
-                disabled={current.immutable || transition.pending}
-              >
-                Apply transition
-              </Button>
-              <ActionError error={transition.error} />
-            </form>
+            {data.nextStatuses.length ? (
+              <TransitionForm
+                key={report.status}
+                statuses={data.nextStatuses}
+                pending={transition.pending}
+                error={transition.error}
+                onSubmit={(event) =>
+                  void transition.run(event, `${base}/transition`)
+                }
+              />
+            ) : (
+              <p className="mt-4 text-sm text-slate-600">
+                There is no further step you can take for this report.
+              </p>
+            )}
           </section>
           <section className="rounded-xl border bg-paper p-5">
             <h2 className="font-semibold">Model snapshot</h2>

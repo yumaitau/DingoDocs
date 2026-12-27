@@ -18,6 +18,7 @@ import (
 
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/audit"
+	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/events"
 	"dingodocs/internal/logx"
@@ -83,12 +84,29 @@ var Statuses = func() []string {
 func IsStatus(s string) bool { return slices.Contains(Statuses, s) }
 
 func allowedTransition(from, to string) bool {
+	return slices.Contains(nextStatuses(from), to)
+}
+
+// nextStatuses lists the statuses the workflow allows after from.
+func nextStatuses(from string) []string {
 	for _, w := range Workflow {
 		if w.From == from {
-			return slices.Contains(w.To, to)
+			return w.To
 		}
 	}
-	return false
+	return nil
+}
+
+// permittedNextStatuses keeps the moves that one of roles may make.
+func permittedNextStatuses(from string, roles []authz.Role) []string {
+	out := []string{}
+	for _, status := range nextStatuses(from) {
+		permission := TransitionPermission(status)
+		if slices.ContainsFunc(roles, func(r authz.Role) bool { return authz.HasPermission(r, permission) }) {
+			out = append(out, status)
+		}
+	}
+	return out
 }
 
 // Kinds mirrors ReportKind.

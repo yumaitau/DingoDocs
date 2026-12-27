@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -258,6 +259,9 @@ func TestReportsHTTP(t *testing.T) {
 	}
 	if rp.Current.RenderStatus != "completed" || len(rp.Current.ExportKeys) != 7 {
 		t.Fatalf("render %s %v", rp.Current.RenderStatus, rp.Current.RenderError)
+	}
+	if !slices.Equal(rp.NextStatuses, []string{"internal_review"}) {
+		t.Fatalf("draft moves %v", rp.NextStatuses)
 	}
 	for _, format := range Formats {
 		w := h.do("POST", "/api/v1/reports/"+reportID+"/exports/"+format, nil, false)

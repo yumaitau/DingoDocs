@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -496,5 +497,28 @@ func TestIsSafeRedirectURL(t *testing.T) {
 		if isSafeRedirectURL(bad) {
 			t.Fatalf("accepted unsafe redirect URL %q", bad)
 		}
+	}
+}
+
+func TestPermittedNextStatuses(t *testing.T) {
+	for _, tc := range []struct {
+		from string
+		role authz.Role
+		want []string
+	}{
+		{"draft", authz.Consultant, []string{"internal_review"}},
+		{"internal_review", authz.Consultant, []string{}},
+		{"internal_review", authz.OrganisationOwner, []string{"changes_requested", "qa_approved"}},
+		{"published", authz.OrganisationOwner, []string{"superseded", "archived"}},
+		{"published", authz.Consultant, []string{}},
+		{"archived", authz.OrganisationOwner, []string{}},
+		{"unknown", authz.OrganisationOwner, []string{}},
+	} {
+		if got := permittedNextStatuses(tc.from, []authz.Role{tc.role}); !slices.Equal(got, tc.want) {
+			t.Errorf("%s from %s: %v, want %v", tc.role, tc.from, got, tc.want)
+		}
+	}
+	if got := permittedNextStatuses("draft", nil); got == nil || len(got) != 0 {
+		t.Errorf("no roles: %#v, want an empty list", got)
 	}
 }

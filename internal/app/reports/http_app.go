@@ -556,7 +556,8 @@ type reportPage struct {
 	ExamStem    string           `json:"examStem"`
 	GuideURL    string           `json:"guideUrl"`
 	Formats     []string         `json:"formats"`
-	Statuses    []string         `json:"statuses"`
+	// NextStatuses are the workflow moves this person may make now.
+	NextStatuses []string `json:"nextStatuses"`
 }
 
 // GET /api/app/reports/reports/{id} (ReportPage)
@@ -575,12 +576,13 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var ws *Workspace
+	var roles []authz.Role
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		ws, err = h.svc.GetWorkspace(ctx, actor.OrganisationID, id)
 		if err != nil {
 			return err
 		}
-		_, err = h.d.Checker.AssertEngagementAccess(ctx, actor.UserID, actor.OrganisationID, ws.Report.EngagementID)
+		roles, err = h.d.Checker.AssertEngagementAccess(ctx, actor.UserID, actor.OrganisationID, ws.Report.EngagementID)
 		return err
 	})
 	if err != nil {
@@ -594,7 +596,7 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 	}
 	out := reportPage{TimeZone: actor.TimeZone, Report: ws.Report, Current: summarise(ws.Current), Versions: []versionSummary{},
 		Transitions: ws.Transitions, Exam: model.Exam, ExamIssues: []string{}, ExamStem: "OSAI-OS-XXXXX-Exam-Report",
-		GuideURL: OSAIGuideURL, Formats: Formats, Statuses: Statuses}
+		GuideURL: OSAIGuideURL, Formats: Formats, NextStatuses: permittedNextStatuses(ws.Report.Status, roles)}
 	for _, v := range ws.Versions {
 		out.Versions = append(out.Versions, summarise(v))
 		if v.Version == ws.Current.Version-1 {
