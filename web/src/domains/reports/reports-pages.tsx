@@ -210,7 +210,7 @@ export function ReportsPage() {
                   className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_160px_110px] sm:items-center"
                 >
                   <div className="flex gap-3">
-                    <span className="grid size-9 place-items-center rounded-md bg-muted">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted">
                       <FileText className="size-4 text-slate-500" />
                     </span>
                     <div>
@@ -379,7 +379,7 @@ export function ReportPage() {
       <div className="px-4 pt-3 sm:px-6 lg:px-8">
         <ActionError error={refresh.error} />
       </div>
-      <div className="grid gap-6 px-4 py-6 sm:px-6 lg:px-8 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:px-8 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
           {exam && (
             <section className="rounded-xl border border-sky-200 bg-sky-50 p-5 text-slate-900">
@@ -513,8 +513,12 @@ export function ReportPage() {
                     {version.status.replaceAll("_", " ")}
                   </span>
                   <span className="text-xs text-slate-500">
-                    {version.immutable ? "Immutable" : "Editable"} ·{" "}
-                    {formatDateTime(version.createdAt, data.timeZone)}
+                    {version.immutable
+                      ? "Immutable"
+                      : ["draft", "changes_requested"].includes(version.status)
+                        ? "Editable"
+                        : "Locked"}{" "}
+                    · {formatDateTime(version.createdAt, data.timeZone)}
                   </span>
                 </div>
               ))}
@@ -684,7 +688,7 @@ export function EditReportPage() {
           { label: "Write report" },
         ]}
       />
-      <div className="p-4 sm:p-6">
+      <div className="px-4 py-6 sm:px-6 lg:px-8">
         {data.editable ? (
           <ReportLayoutEditor
             key={data.versionId}
@@ -713,10 +717,15 @@ export function EditReportPage() {
             />
           </ReportLayoutEditor>
         ) : (
-          <p>
-            This version is in review or published. Request changes or create a
-            revision before editing.
-          </p>
+          <section className="max-w-2xl rounded-xl border bg-paper p-5">
+            <p className="text-sm leading-6 text-slate-700">
+              This version is in review or published. Request changes or create
+              a revision before editing.
+            </p>
+            <Button asChild variant="secondary" className="mt-4">
+              <Link to={`/reports/${encodedId}`}>Open report</Link>
+            </Button>
+          </section>
         )}
       </div>
     </>

@@ -10,6 +10,7 @@ import { CheckCircle2, Clock3, Plus } from "lucide-react";
 import { lazy, Suspense, type ComponentType } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
+import { countLabel } from "@/lib/utils";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { AttackChain } from "./attack-chain";
 import {
@@ -17,6 +18,7 @@ import {
   EngagementQaSection,
   EngagementReportsSection,
 } from "./panels";
+import { priorityTone } from "./task-board";
 import type {
   EngagementRunbook,
   LinkOption,
@@ -413,7 +415,7 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
           </ActionForm>
         </ActionDetails>
       ) : (
-        <div className="grid gap-4 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <ActionDetails label="Add scope item" open>
             <ActionForm
               path={action(engagementId, "add-scope-item")}
@@ -581,7 +583,7 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
         ))}
       </RecordList>
       {workspace.scopeVersions.length ? (
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-slate-600">
           Version history:{" "}
           {workspace.scopeVersions
             .map((version) => `v${version.version} ${version.status}`)
@@ -598,7 +600,7 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
       <SectionHeader
         title="Assets"
         description="Assets remain linked to the engagement and its versioned scope."
-        state={`${workspace.assets.length} assets`}
+        state={countLabel(workspace.assets.length, "asset")}
       />
       <ActionDetails label="Add asset" open>
         <ActionForm
@@ -894,7 +896,7 @@ function NotesSection({ workspace, engagementId }: SectionProps) {
       <SectionHeader
         title="Notes and testing journal"
         description="Internal working notes and client-visible updates are stored separately by visibility."
-        state={`${workspace.notes.length} entries`}
+        state={countLabel(workspace.notes.length, "entry", "entries")}
       />
       <ActionDetails label="Add note or journal entry" open>
         <ActionForm
@@ -972,7 +974,7 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
       <SectionHeader
         title="Attack timeline"
         description="Timestamped testing activity preserves commands and client visibility state."
-        state={`${workspace.timeline.length} events`}
+        state={countLabel(workspace.timeline.length, "event")}
       />
       <AttackChain timeline={workspace.timeline} />
       <ActionDetails label="Add timeline event" open>
@@ -1061,7 +1063,7 @@ function TasksSection({ workspace, engagementId }: SectionProps) {
       <SectionHeader
         title="Tasks"
         description="Tasks are scoped to this engagement and can only be assigned to its team."
-        state={`${workspace.tasks.length} tasks`}
+        state={countLabel(workspace.tasks.length, "task")}
       />
       <ActionDetails label="Add task" open>
         <ActionForm
@@ -1132,13 +1134,7 @@ function TasksSection({ workspace, engagementId }: SectionProps) {
               <StatusPill tone="neutral">
                 {task.status.replaceAll("_", " ")}
               </StatusPill>
-              <StatusPill
-                tone={
-                  task.priority === "urgent" || task.priority === "high"
-                    ? "warning"
-                    : "info"
-                }
-              >
+              <StatusPill tone={priorityTone(task.priority)}>
                 {task.priority}
               </StatusPill>
             </div>

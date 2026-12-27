@@ -445,7 +445,7 @@ describe("Managed engagement workspace sections", () => {
     );
 
     mount(<EngagementWorkspaceSection {...baseProps} title="Assets" />);
-    expect(await screen.findByText("1 assets")).toBeInTheDocument();
+    expect(await screen.findByText("1 asset")).toBeInTheDocument();
     expect(screen.getByText("Identity Provider")).toBeInTheDocument();
 
     const form = screen
@@ -922,7 +922,8 @@ describe("Managed engagement workspace sections", () => {
     expect(
       screen.getByText("curl -i https://api.example.test/token"),
     ).toBeInTheDocument();
-    expect(screen.getByText("1 event")).toBeInTheDocument();
+    // The section count and the attack chain node.
+    expect(screen.getAllByText("1 event")).toHaveLength(2);
 
     const tlForm = screen
       .getByRole("button", { name: "Add event" })

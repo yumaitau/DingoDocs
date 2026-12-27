@@ -7,6 +7,7 @@ import { Link } from "react-router";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
+import { countLabel } from "@/lib/utils";
 import { formatDateTime, throwIfNotFound } from "./lib";
 
 type Row = { id: string; title: string; status: string; updatedAt: string };
@@ -34,7 +35,7 @@ export function EngagementReportsSection({
           </p>
         </div>
         <StatusPill tone="info">
-          {isPending ? "Loading…" : `${rows.length} reports`}
+          {isPending ? "Loading…" : countLabel(rows.length, "report")}
         </StatusPill>
       </header>
       {isPending ? (

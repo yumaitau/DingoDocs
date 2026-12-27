@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { action, api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
+import { countLabel } from "@/lib/utils";
 import {
   AiConfigurationForm,
   AiDraftForm,
@@ -102,7 +103,7 @@ export function IntegrationsView({ data }: { data: IntegrationsPageData }) {
         title="Integrations and automation"
         description="Capture pen-test write-ups and evidence from the CLI with scoped MCP tools, alongside webhooks and automation."
       />
-      <div className="grid gap-6 px-4 py-6 sm:px-6 xl:grid-cols-2 lg:px-8">
+      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:px-8 xl:grid-cols-2">
         <section className="rounded-xl border border-cyan-200 bg-cyan-50 p-5 xl:col-span-2">
           <p className="text-xs font-semibold uppercase tracking-wide text-cyan-800">
             Built for the terminal
@@ -152,24 +153,33 @@ Authorization: Bearer dd_svc_…`}</code>
               maxDays={data.maxApiKeyLifetimeDays}
             />
           </div>
-          <ul className="mt-5 divide-y border-t">
-            {keys.map((key) => (
-              <li key={key.id} className="flex items-start gap-3 py-3 text-sm">
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium">
-                    {key.name} · {key.prefix}…
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {key.kind}
-                    {key.serviceAccount
-                      ? ` · ${key.serviceAccount}`
-                      : ""} · {key.scopes.join(", ")}
-                  </p>
-                </div>
-                <RevokeKey apiKey={key} />
-              </li>
-            ))}
-          </ul>
+          {keys.length ? (
+            <ul className="mt-5 divide-y border-t">
+              {keys.map((key) => (
+                <li
+                  key={key.id}
+                  className="flex items-start gap-3 py-3 text-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium">
+                      {key.name} · {key.prefix}…
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {key.kind}
+                      {key.serviceAccount
+                        ? ` · ${key.serviceAccount}`
+                        : ""} · {key.scopes.join(", ")}
+                    </p>
+                  </div>
+                  <RevokeKey apiKey={key} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-5 border-t pt-3 text-sm text-slate-500">
+              No API credentials yet.
+            </p>
+          )}
         </section>
 
         <section className="rounded-xl border bg-paper p-5">
@@ -181,22 +191,35 @@ Authorization: Bearer dd_svc_…`}</code>
           <div className="mt-4">
             <WebhookForm />
           </div>
-          <ul className="mt-5 divide-y border-t">
-            {hooks.map((hook) => (
-              <li key={hook.id} className="py-3 text-sm">
-                <p className="font-medium">
-                  {hook.name} · secret v{hook.version}
-                </p>
-                <p className="truncate text-xs text-slate-500">{hook.url}</p>
-                <div className="mt-2">
-                  <RotateWebhookForm webhookId={hook.id} />
-                </div>
-              </li>
-            ))}
-          </ul>
+          {hooks.length ? (
+            <ul className="mt-5 divide-y border-t">
+              {hooks.map((hook) => (
+                <li key={hook.id} className="py-3 text-sm">
+                  <p className="font-medium">
+                    {hook.name} · secret v{hook.version}
+                  </p>
+                  <p className="wrap-anywhere text-xs text-slate-500">
+                    {hook.url}
+                  </p>
+                  <div className="mt-2">
+                    <RotateWebhookForm webhookId={hook.id} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-5 border-t pt-3 text-sm text-slate-500">
+              No webhooks yet.
+            </p>
+          )}
           {failures.length ? (
             <p className="mt-3 rounded bg-red-50 p-3 text-sm text-red-800">
-              {failures.length} webhook delivery failure(s) require attention.
+              {countLabel(
+                failures.length,
+                "webhook delivery failure requires",
+                "webhook delivery failures require",
+              )}{" "}
+              attention.
             </p>
           ) : null}
         </section>
@@ -210,13 +233,19 @@ Authorization: Bearer dd_svc_…`}</code>
           <div className="mt-4">
             <NotificationChannelForm providers={data.notificationProviders} />
           </div>
-          <ul className="mt-5 divide-y border-t">
-            {channels.map((channel) => (
-              <li key={channel.id} className="py-3 text-sm">
-                {channel.name} · {channel.provider}
-              </li>
-            ))}
-          </ul>
+          {channels.length ? (
+            <ul className="mt-5 divide-y border-t">
+              {channels.map((channel) => (
+                <li key={channel.id} className="py-3 text-sm">
+                  {channel.name} · {channel.provider}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-5 border-t pt-3 text-sm text-slate-500">
+              No notification channels yet.
+            </p>
+          )}
         </section>
 
         <section className="rounded-xl border bg-paper p-5">

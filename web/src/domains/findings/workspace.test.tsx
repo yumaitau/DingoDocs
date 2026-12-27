@@ -112,7 +112,7 @@ describe("findings workspace sections", () => {
       "href",
       `/engagements/${props.engagementId}?view=findings`,
     );
-    expect(screen.getByText("1 findings")).toBeInTheDocument();
+    expect(screen.getByText("1 finding")).toBeInTheDocument();
     expect(screen.getByText("peer reviewed")).toBeInTheDocument();
   });
 

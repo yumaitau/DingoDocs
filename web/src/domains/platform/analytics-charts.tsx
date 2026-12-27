@@ -43,7 +43,7 @@ export function AnalyticsCharts({
   monthlyCounts: MonthCount[];
 }) {
   return (
-    <div className="grid gap-6 xl:grid-cols-3">
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
       <ChartCard title="Severity distribution">
         <ResponsiveContainer width="100%" height={220}>
           <BarChart data={severityCounts}>
@@ -128,7 +128,7 @@ export function TimeRollupTable({
 }) {
   if (!rows.length) {
     return (
-      <p className="px-5 py-10 text-center text-sm text-slate-500">
+      <p className="rounded-xl border bg-paper px-5 py-10 text-center text-sm text-slate-500">
         No time entries yet.
       </p>
     );
@@ -136,7 +136,7 @@ export function TimeRollupTable({
   return (
     <div className="overflow-x-auto rounded-xl border bg-paper">
       <table className="w-full min-w-[420px] text-left text-sm">
-        <thead className="border-b bg-[var(--mist)] text-xs font-medium text-slate-500">
+        <thead className="border-b bg-[var(--mist)] text-xs font-medium text-slate-600">
           <tr>
             {[nameHeader, "Hours", "Billable", "Non-billable"].map((header) => (
               <th key={header} className="px-4 py-3">

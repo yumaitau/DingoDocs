@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
+import { countLabel } from "@/lib/utils";
 import { sectionQueryOptions, severityTone } from "./ui";
 
 export { EvidenceSection } from "./evidence-section";
@@ -41,7 +42,9 @@ export function EngagementQaSection({ engagementId }: WorkspaceSectionProps) {
             Findings in review, changes requested, peer review, or QA approval.
           </p>
         </div>
-        <StatusPill tone="info">{`${rows.length} findings`}</StatusPill>
+        <StatusPill tone="info">
+          {countLabel(rows.length, "finding")}
+        </StatusPill>
       </header>
       <section className="overflow-hidden rounded-xl border bg-paper">
         {rows.length ? (

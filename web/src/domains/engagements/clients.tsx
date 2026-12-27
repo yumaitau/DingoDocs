@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
+import { countLabel } from "@/lib/utils";
 import type { Client } from "./types";
 import { ActionForm, Loading, LoadError, PageHeader, usePageData } from "./ui";
 
@@ -78,10 +79,10 @@ export function ClientsPage() {
               </Link>
             ) : null}
           </form>
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-slate-600">
             {query
               ? `${rows.length} of ${total} clients`
-              : `${rows.length} clients`}
+              : countLabel(rows.length, "client")}
           </span>
         </div>
         <div className="overflow-hidden rounded-xl border bg-paper">
@@ -220,7 +221,7 @@ export function ClientPage() {
         ]}
         actions={<StatusPill tone="success">Active client</StatusPill>}
       />
-      <div className="grid gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:px-8">
+      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:px-8">
         <section className="rounded-xl border bg-paper">
           <div className="border-b p-5">
             <h2 className="text-base font-semibold">Client profile</h2>
@@ -251,7 +252,7 @@ export function ClientPage() {
           {contacts.length ? (
             <ul className="divide-y">
               {contacts.map((contact) => (
-                <li key={contact.id} className="p-4">
+                <li key={contact.id} className="px-5 py-4">
                   <p className="text-sm font-medium">{contact.name}</p>
                   <p className="mt-1 text-xs text-slate-500">
                     {contact.email} · {contact.contactType}

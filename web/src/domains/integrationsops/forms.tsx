@@ -125,7 +125,7 @@ export function ApiKeyForm({
           <option value="personal">Personal access token</option>
           <option value="service">Service account</option>
         </select>
-        <div>
+        <div className="sm:col-span-2">
           <input
             className={field}
             name="serviceAccountName"
@@ -251,7 +251,7 @@ export function NotificationChannelForm({
           ))}
         </select>
         <input
-          className={field}
+          className={`${field} sm:col-span-2`}
           name="url"
           type="url"
           placeholder="Webhook URL for Teams, Slack, Discord, generic"

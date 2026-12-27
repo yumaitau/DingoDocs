@@ -302,7 +302,7 @@ export function MarkdownField({
       ) : null}
       <div className="flex justify-end">
         <button
-          className="text-xs font-medium text-slate-500 hover:text-slate-800"
+          className="min-h-8 text-xs font-medium text-slate-500 hover:text-slate-800"
           type="button"
           onClick={() => {
             if (!editor) return;

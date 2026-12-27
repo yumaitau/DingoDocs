@@ -7,9 +7,11 @@ import { CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
+import { Loading } from "@/components/ui/loading";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
+import { countLabel } from "@/lib/utils";
 import { formatDateTime, humanise } from "./format";
 import type { EngagementRetests, PortalAdministration } from "./types";
 import { usePortalAction } from "./use-action";
@@ -40,7 +42,7 @@ export function RetestingSection({
       <SectionHeader
         title="Retesting"
         description="Schedule client requests, preserve evidence and notes, compare results, and generate a new report revision."
-        state={`${retests.attempts.length} attempts`}
+        state={countLabel(retests.attempts.length, "attempt")}
       />
       <RecordList empty="No retest requests have been submitted.">
         {retests.attempts.map(({ attempt, finding }) => (
@@ -291,9 +293,9 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
       <SectionHeader
         title="Client portal"
         description="Grant named contacts access, then explicitly share only published findings and permitted report versions."
-        state={`${portal.grants.length} contacts`}
+        state={countLabel(portal.grants.length, "contact")}
       />
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <ActionDetails label="Grant contact access" open>
           <form
             onSubmit={grant.submit(`${base}/grant-access`)}
@@ -369,7 +371,7 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
         </div>
       </div>
       <ActionError error={shareFinding.error ?? shareReport.error} />
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <div className="rounded-xl border bg-paper">
           <div className="border-b p-4">
             <h3 className="font-semibold">Finding publication</h3>
@@ -495,14 +497,6 @@ function ActionError({ error }: { error: string | null }) {
     <p role="alert" className="text-xs text-red-700">
       {error}
     </p>
-  );
-}
-
-function Loading() {
-  return (
-    <div role="status" aria-live="polite" className="sr-only">
-      Loading
-    </div>
   );
 }
 

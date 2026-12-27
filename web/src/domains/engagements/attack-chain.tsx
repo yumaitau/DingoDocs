@@ -43,7 +43,7 @@ export function AttackChain({ timeline }: { timeline: TimelineLike[] }) {
   const groups = groupByTechnique(timeline);
   if (!groups.length) {
     return (
-      <div className="rounded-lg border border-dashed bg-[var(--mist)] px-4 py-6 text-center text-sm text-slate-500">
+      <div className="rounded-lg border border-dashed bg-[var(--mist)] px-4 py-6 text-center text-sm text-slate-600">
         No ATT&amp;CK mappings on timeline events yet. Add technique IDs when
         logging activity to build the attack chain.
       </div>

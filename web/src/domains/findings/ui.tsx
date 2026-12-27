@@ -49,12 +49,12 @@ export function PageHeader({
   return (
     <header className="border-b bg-paper px-4 py-5 sm:px-6 lg:px-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-[-0.02em] sm:text-2xl">
             {title}
           </h1>
           {description ? (
-            <p className="mt-1 max-w-[70ch] text-sm leading-6 text-slate-600">
+            <p className="mt-1 max-w-[70ch] wrap-anywhere text-sm leading-6 text-slate-600">
               {description}
             </p>
           ) : null}

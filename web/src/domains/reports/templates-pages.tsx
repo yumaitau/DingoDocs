@@ -54,7 +54,7 @@ export function TemplatesPage() {
         {!data ? (
           <PageLoading />
         ) : (
-          <div className="grid gap-4 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {data.templates.map((template) => (
               <article
                 key={template.id}
@@ -155,7 +155,7 @@ export function NewTemplatePage() {
           { label: "New template" },
         ]}
       />
-      <div className="p-4 sm:p-6">
+      <div className="px-4 py-6 sm:px-6 lg:px-8">
         {!data ? (
           <PageLoading />
         ) : (
@@ -228,7 +228,7 @@ export function TemplatePage() {
           { label: template.name },
         ]}
       />
-      <div className="p-4 sm:p-6">
+      <div className="px-4 py-6 sm:px-6 lg:px-8">
         {template.supersededAt ? (
           <p>
             This template has a newer version. Open the latest version from

@@ -133,7 +133,7 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        <div className="grid gap-8 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.8fr)]">
+        <div className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.8fr)]">
           <section aria-labelledby="upcoming-heading">
             <div className="mb-3 flex items-center justify-between">
               <h2 id="upcoming-heading" className="text-base font-semibold">
@@ -275,7 +275,7 @@ export default function DashboardPage() {
           </div>
           <div className="overflow-x-auto rounded-xl border bg-paper">
             <table className="w-full min-w-[680px] text-left text-sm">
-              <thead className="border-b bg-[var(--mist)] text-xs font-medium text-slate-500">
+              <thead className="border-b bg-[var(--mist)] text-xs font-medium text-slate-600">
                 <tr>
                   <th className="px-4 py-3">Finding</th>
                   <th className="px-4 py-3">Severity</th>
@@ -291,7 +291,7 @@ export default function DashboardPage() {
                         to={`/engagements/${encodeURIComponent(finding.engagementId)}?view=findings`}
                         className="group inline-flex items-baseline"
                       >
-                        <span className="font-mono text-xs text-slate-500">
+                        <span className="whitespace-nowrap font-mono text-xs text-slate-500">
                           {finding.identifier}
                         </span>
                         <span className="ml-3 font-medium group-hover:underline">

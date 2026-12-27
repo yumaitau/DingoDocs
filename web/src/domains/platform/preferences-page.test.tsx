@@ -266,7 +266,7 @@ describe("EngagementAuditSection", () => {
     expect(
       await screen.findByRole("heading", { name: "finding.created" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("1 events")).toBeInTheDocument();
+    expect(screen.getByText("1 event")).toBeInTheDocument();
     expect(screen.getByText("finding · Owner Person")).toBeInTheDocument();
     expect(fetch.mock.calls[0]?.[0]).toBe(
       "/api/app/platform/engagements/e1/audit",

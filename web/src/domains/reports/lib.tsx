@@ -215,18 +215,21 @@ export function PageHeader({
       {breadcrumbs?.length ? (
         <nav
           aria-label="Breadcrumb"
-          className="mb-3 flex items-center gap-1 text-xs text-slate-500"
+          className="mb-3 flex flex-wrap items-center gap-1 text-xs text-slate-500"
         >
           {breadcrumbs.map((crumb, index) => (
             <span
-              className="flex items-center gap-1"
+              className="flex min-w-0 items-center gap-1"
               key={`${crumb.label}-${index}`}
             >
               {index ? (
                 <ChevronRight aria-hidden="true" className="size-3" />
               ) : null}
               {crumb.href ? (
-                <Link to={crumb.href} className="hover:text-slate-800">
+                <Link
+                  to={crumb.href}
+                  className="-my-1 py-1 hover:text-slate-800"
+                >
                   {crumb.label}
                 </Link>
               ) : (
@@ -237,18 +240,20 @@ export function PageHeader({
         </nav>
       ) : null}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-[-0.02em] sm:text-2xl">
             {title}
           </h1>
           {description ? (
-            <p className="mt-1 max-w-[70ch] text-sm leading-6 text-slate-600">
+            <p className="mt-1 max-w-[70ch] wrap-anywhere text-sm leading-6 text-slate-600">
               {description}
             </p>
           ) : null}
         </div>
         {actions ? (
-          <div className="flex shrink-0 items-center gap-2">{actions}</div>
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+            {actions}
+          </div>
         ) : null}
       </div>
     </header>

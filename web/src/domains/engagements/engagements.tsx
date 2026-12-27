@@ -120,7 +120,7 @@ export function EngagementsPage() {
         </div>
         <div className="overflow-x-auto rounded-xl border bg-paper">
           <table className="w-full min-w-[780px] text-left">
-            <thead className="border-b bg-[var(--mist)] text-xs text-slate-500">
+            <thead className="border-b bg-[var(--mist)] text-xs text-slate-600">
               <tr>
                 <th className="px-4 py-3 font-medium">Engagement</th>
                 <th className="px-4 py-3 font-medium">Status</th>

@@ -104,7 +104,7 @@ export default function FindingsLibraryPage() {
         description="Versioned, reviewed language and accessible risk models for consistent assessment findings."
       />
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.65fr)]">
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.65fr)]">
           <section className="rounded-xl border bg-paper p-5">
             <div className="flex items-center gap-2">
               <Plus className="size-4" />
@@ -316,7 +316,7 @@ function TemplateRecord({
           </StatusPill>
         </div>
       </header>
-      <div className="grid gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.5fr)]">
+      <div className="grid grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.5fr)]">
         <div>
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             <Item
@@ -526,7 +526,7 @@ function ReviewControls({
   return (
     <section className="rounded-lg bg-muted p-4">
       <h3 className="font-medium">Independent review</h3>
-      <p className="mt-1 text-xs text-slate-500">
+      <p className="mt-1 text-xs text-slate-600">
         Review transitions and requested-change reasons are audited.
       </p>
       {options.length ? (
@@ -536,7 +536,7 @@ function ReviewControls({
           ))}
         </div>
       ) : (
-        <p className="mt-3 text-sm text-slate-500">
+        <p className="mt-3 text-sm text-slate-600">
           No further review transition is available for this version.
         </p>
       )}

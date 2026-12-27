@@ -10,7 +10,7 @@ import {
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserNavigation } from "@/lib/api";
-import { ReportPage, ReportsPage } from "./reports-pages";
+import { EditReportPage, ReportPage, ReportsPage } from "./reports-pages";
 import { TemplatesPage } from "./templates-pages";
 
 afterEach(() => {
@@ -228,6 +228,37 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     ).toBeEnabled();
     expect(screen.getByRole("button", { name: "PDF" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "DOCX" })).toBeNull();
+  });
+
+  it("explains a locked report and links back to it instead of the editor", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          report: { id: "rep-1", title: "Q4 API Penetration Test" },
+          versionId: "v-1",
+          expectedRevision: "1",
+          editable: false,
+          definition: {},
+          customCss: "",
+        }),
+      ),
+    );
+    renderRoutes(
+      "/reports/rep-1/edit",
+      <EditReportPage />,
+      "/reports/:id/edit",
+    );
+    expect(
+      await screen.findByText(/^This version is in review or published\./),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open report" })).toHaveAttribute(
+      "href",
+      "/reports/rep-1",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Save report draft" }),
+    ).toBeNull();
   });
 
   it("renders TemplatesPage latest vs superseded templates with proper links", async () => {

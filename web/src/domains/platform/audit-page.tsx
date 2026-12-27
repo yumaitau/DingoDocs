@@ -105,7 +105,7 @@ export default function AuditPage() {
         </form>
         <div className="overflow-x-auto rounded-xl border bg-paper">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="border-b bg-muted text-xs text-slate-500">
+            <thead className="border-b bg-muted text-xs text-slate-600">
               <tr>
                 <th className="px-4 py-3">Event</th>
                 <th className="px-4 py-3">Target</th>

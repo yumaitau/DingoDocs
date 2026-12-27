@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
+import { formatDate } from "@/lib/utils";
 import { TaskBoard, TaskStatusSelect } from "./task-board";
 import type { RunbookTemplate, Task } from "./types";
 import {
@@ -285,7 +286,7 @@ export function SchedulePage() {
                 key={week.label}
                 className="rounded-lg border bg-[var(--mist)] px-3 py-2 text-sm"
               >
-                <span className="block text-xs text-slate-500">
+                <span className="block text-xs text-slate-600">
                   {week.label}
                 </span>
                 <span className="mt-1 block font-semibold tabular-nums">
@@ -297,7 +298,7 @@ export function SchedulePage() {
         </section>
 
         <div className="overflow-x-auto rounded-xl border bg-paper">
-          <div className="grid min-w-[720px] grid-cols-7 border-b bg-[var(--mist)] text-center text-xs font-medium text-slate-500">
+          <div className="grid min-w-[720px] grid-cols-7 border-b bg-[var(--mist)] text-center text-xs font-medium text-slate-600">
             {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => (
               <div key={day} className="px-2 py-2">
                 {day}
@@ -317,7 +318,7 @@ export function SchedulePage() {
                   className={`min-h-28 border-b border-r p-2 ${inMonth ? "bg-paper" : "bg-[var(--mist)]/60"}`}
                 >
                   <div
-                    className={`text-xs tabular-nums ${inMonth ? "text-slate-700" : "text-slate-400"}`}
+                    className={`text-xs tabular-nums ${inMonth ? "text-slate-700" : "text-slate-600"}`}
                   >
                     {day.getUTCDate()}
                   </div>
@@ -366,8 +367,9 @@ export function SchedulePage() {
                     {row.name}
                   </Link>
                   <p className="mt-1 text-xs text-slate-500">
-                    {row.clientName} · {row.startDate ?? "Not set"} →{" "}
-                    {row.endDate ?? "Not set"} · {row.status}
+                    {row.clientName} · {formatDate(row.startDate)} →{" "}
+                    {formatDate(row.endDate)} ·{" "}
+                    {row.status.replaceAll("_", " ")}
                   </p>
                 </div>
                 <ActionForm
@@ -527,7 +529,7 @@ export function ProgramsPage() {
                   className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_120px_120px] sm:items-center"
                 >
                   <div className="flex gap-3">
-                    <span className="grid size-9 place-items-center rounded-md bg-muted text-slate-500">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-slate-500">
                       <FolderKanban className="size-4" />
                     </span>
                     <div>

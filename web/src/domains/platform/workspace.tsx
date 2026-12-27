@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
+import { countLabel } from "@/lib/utils";
 
 type AuditEvent = {
   id: string;
@@ -39,7 +40,7 @@ export function EngagementAuditSection({
           </p>
         </div>
         <StatusPill tone="info">
-          {query.isPending ? "Loading…" : `${rows.length} events`}
+          {query.isPending ? "Loading…" : countLabel(rows.length, "event")}
         </StatusPill>
       </header>
       {query.isPending ? (

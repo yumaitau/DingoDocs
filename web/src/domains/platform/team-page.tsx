@@ -43,14 +43,14 @@ export default function TeamPage() {
               <div className="flex items-center gap-3">
                 <span
                   aria-hidden="true"
-                  className="grid size-9 place-items-center rounded-full bg-[var(--harbour-100)] text-xs font-semibold text-[var(--harbour-700)]"
+                  className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--harbour-100)] text-xs font-semibold text-[var(--harbour-700)]"
                 >
                   {Array.from(member.name.trim())
                     .slice(0, 2)
                     .join("")
                     .toUpperCase() || "?"}
                 </span>
-                <div>
+                <div className="min-w-0">
                   <p className="text-sm font-medium">{member.name}</p>
                   <p className="mt-0.5 text-xs text-slate-500">
                     {member.email}

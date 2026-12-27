@@ -115,7 +115,7 @@ describe("EngagementReportsSection", () => {
     expect(
       await screen.findByRole("link", { name: "Q4 Web Assessment" }),
     ).toHaveAttribute("href", "/reports/rep-1");
-    expect(screen.getByText("1 reports")).toBeInTheDocument();
+    expect(screen.getByText("1 report")).toBeInTheDocument();
     expect(screen.getByText("published")).toBeInTheDocument();
   });
 });

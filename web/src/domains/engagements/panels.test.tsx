@@ -90,7 +90,7 @@ describe("engagement Reports / QA / Audit History tabs", () => {
     const link = await screen.findByRole("link", { name: "Final report" });
     expect(link.getAttribute("href")).toBe("/reports/r1");
     expect(screen.getByText("changes requested")).toBeTruthy();
-    expect(screen.getByText("1 reports")).toBeTruthy();
+    expect(screen.getByText("1 report")).toBeTruthy();
   });
 
   it("lists QA findings linking to the findings tab", async () => {

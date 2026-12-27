@@ -241,14 +241,17 @@ export default function AnalyticsPage() {
         </form>
 
         <section className="rounded-xl border bg-paper p-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-semibold">Saved views</h2>
               <p className="mt-1 text-xs text-slate-500">
                 Store the current filter query for quick return.
               </p>
             </div>
-            <form onSubmit={saveView.onSubmit} className="flex flex-wrap gap-2">
+            <form
+              onSubmit={saveView.onSubmit}
+              className="flex w-full items-center gap-2 sm:w-auto"
+            >
               <input type="hidden" name="resource" value="analytics" />
               <input
                 type="hidden"
@@ -256,7 +259,7 @@ export default function AnalyticsPage() {
                 value={JSON.stringify(filterSnapshot)}
               />
               <input
-                className={field}
+                className={`${field} min-w-0 sm:w-56`}
                 name="name"
                 placeholder="View name"
                 required
@@ -265,6 +268,7 @@ export default function AnalyticsPage() {
               <Button
                 type="submit"
                 variant="secondary"
+                className="shrink-0"
                 disabled={saveView.pending}
               >
                 Save view
@@ -401,7 +405,7 @@ export default function AnalyticsPage() {
           monthlyCounts={data.monthlyCounts}
         />
 
-        <div className="grid gap-6 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
           <ChartCard title="Finding age">
             <BarList
               rows={data.ageBands}
@@ -465,14 +469,14 @@ export default function AnalyticsPage() {
               <h2 id="client-risk-heading" className="text-base font-semibold">
                 Client risk comparison
               </h2>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-600">
                 Ranked by critical and high findings, then missed target dates.
               </p>
             </div>
           </div>
           <div className="overflow-x-auto rounded-xl border bg-paper">
             <table className="w-full min-w-[620px] text-left text-sm">
-              <thead className="border-b bg-[var(--mist)] text-xs font-medium text-slate-500">
+              <thead className="border-b bg-[var(--mist)] text-xs font-medium text-slate-600">
                 <tr>
                   <th className="px-4 py-3">Client</th>
                   <th className="px-4 py-3">Findings</th>
@@ -513,11 +517,11 @@ export default function AnalyticsPage() {
             <h2 id="time-rollups-heading" className="text-base font-semibold">
               Time rollups
             </h2>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-slate-600">
               Hours logged by consultant and by engagement.
             </p>
           </div>
-          <div className="grid gap-6 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
             <TimeRollupTable
               nameHeader="User"
               rows={data.timeByUser.map((row) => ({
@@ -549,14 +553,14 @@ export default function AnalyticsPage() {
             >
               Findings in this view
             </h2>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-slate-600">
               Most recently updated 50 results. Open an engagement to review the
               full record.
             </p>
           </div>
           <div className="overflow-x-auto rounded-xl border bg-paper">
             <table className="w-full min-w-[840px] text-left text-sm">
-              <thead className="border-b bg-[var(--mist)] text-xs font-medium text-slate-500">
+              <thead className="border-b bg-[var(--mist)] text-xs font-medium text-slate-600">
                 <tr>
                   <th className="px-4 py-3">Finding</th>
                   <th className="px-4 py-3">Client / engagement</th>

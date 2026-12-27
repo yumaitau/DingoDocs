@@ -95,7 +95,7 @@ describe("integrations page", () => {
     expect(screen.getByText("Hook · secret v2")).toBeInTheDocument();
     expect(screen.getByText("Team · slack")).toBeInTheDocument();
     expect(
-      screen.getByText("1 webhook delivery failure(s) require attention."),
+      screen.getByText("1 webhook delivery failure requires attention."),
     ).toBeInTheDocument();
     expect(screen.getByText(/Organisation:\s*disabled/)).toBeInTheDocument();
     expect(
@@ -103,6 +103,17 @@ describe("integrations page", () => {
         "Optional. Defaults to 90 days; the maximum is 365 days.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("says so when there are no credentials, webhooks or channels", async () => {
+    mockFetch(() => ({ ...page, keys: [], hooks: [], channels: [] }));
+    renderPage();
+    for (const text of [
+      "No API credentials yet.",
+      "No webhooks yet.",
+      "No notification channels yet.",
+    ])
+      expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
   it("creates a credential and shows the one-time secret", async () => {

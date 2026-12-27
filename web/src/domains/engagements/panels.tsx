@@ -7,6 +7,7 @@ import { CircleAlert } from "lucide-react";
 import { Link } from "react-router";
 import { StatusPill } from "@/components/ui/status-pill";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
+import { countLabel } from "@/lib/utils";
 import {
   formatDateTime,
   Loading,
@@ -61,7 +62,7 @@ export function EngagementReportsSection({
       <SectionHeader
         title="Reports"
         description="Reports produced for this engagement."
-        state={`${rows.length} reports`}
+        state={countLabel(rows.length, "report")}
       />
       {rows.length ? (
         <RecordList empty="No reports for this engagement yet">
@@ -129,7 +130,7 @@ export function EngagementQaSection({ engagementId }: WorkspaceSectionProps) {
       <SectionHeader
         title="QA"
         description="Findings in review, changes requested, peer review, or QA approval."
-        state={`${rows.length} findings`}
+        state={countLabel(rows.length, "finding")}
       />
       <RecordList empty="No findings are in QA review.">
         {rows.map((finding) => (
@@ -178,7 +179,7 @@ export function EngagementAuditSection({
       <SectionHeader
         title="Audit History"
         description="Recent audit events for this engagement and its findings, reports, evidence, tasks, and assets."
-        state={`${rows.length} events`}
+        state={countLabel(rows.length, "event")}
       />
       <RecordList empty="No audit history for this engagement.">
         {rows.map((event) => (

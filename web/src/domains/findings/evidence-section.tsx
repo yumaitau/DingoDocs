@@ -65,7 +65,7 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
           {rows.map((row) => (
             <article
               key={row.id}
-              className="grid gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.65fr)]"
+              className="grid grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.65fr)]"
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -150,7 +150,7 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                   evidenceId={row.id}
                 />
               ) : (
-                <div className="rounded-lg bg-muted p-4 text-sm text-slate-500">
+                <div className="rounded-lg bg-muted p-4 text-sm text-slate-600">
                   Screenshot annotations are available for PNG, JPEG, and WebP
                   evidence.
                 </div>

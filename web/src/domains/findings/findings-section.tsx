@@ -314,8 +314,10 @@ function FindingRecord({
             <h2 className="font-semibold">{finding.title}</h2>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            Finding v{finding.version} · template v
-            {finding.templateVersion ?? "custom"}
+            Finding v{finding.version} ·{" "}
+            {finding.templateVersion
+              ? `template v${finding.templateVersion}`
+              : "no template"}
             {finding.approvedVersion
               ? ` · approved v${finding.approvedVersion}`
               : ""}
@@ -333,7 +335,7 @@ function FindingRecord({
           </StatusPill>
         </div>
       </header>
-      <div className="grid gap-5 p-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.65fr)]">
+      <div className="grid grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.65fr)]">
         <details open>
           <summary className="cursor-pointer font-medium">
             Authoring and scoring

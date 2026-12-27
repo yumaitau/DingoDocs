@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { usePageTitle } from "@/lib/head";
+import { countLabel } from "@/lib/utils";
 import { PageHeader } from "./page-header";
 import {
   InlineError,
@@ -109,7 +110,7 @@ export default function SettingsPage() {
         title="Security and operations"
         description={`Authentication, sessions, invitations, and retention for ${data.organisationName}.`}
       />
-      <div className="grid gap-6 px-4 py-6 sm:px-6 xl:grid-cols-2 lg:px-8">
+      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:px-8 xl:grid-cols-2">
         <section id="invite" className="rounded-xl border bg-paper p-5">
           <h2 className="font-semibold">Invite a team member</h2>
           <p className="mt-1 text-sm text-slate-500">
@@ -118,9 +119,9 @@ export default function SettingsPage() {
           </p>
           <form
             onSubmit={invite.onSubmit}
-            className="mt-4 grid gap-3 sm:grid-cols-[1fr_220px_auto]"
+            className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"
           >
-            <label className="block">
+            <label className="block sm:col-span-2">
               <span className="sr-only">Invitee email address</span>
               <input
                 className={`${field} w-full`}
@@ -150,34 +151,40 @@ export default function SettingsPage() {
             </Button>
           </form>
           <InlineError message={invite.error} />
-          <ul className="mt-5 divide-y border-t">
-            {data.pendingInvitations.map((invitation) => (
-              <li
-                key={invitation.id}
-                className="flex items-center gap-3 py-3 text-sm"
-              >
-                <span className="min-w-0 flex-1 truncate">
-                  {invitation.email} · {invitation.role.replaceAll("_", " ")} ·
-                  expires {invitation.expiresAtLabel}
-                </span>
-                <form onSubmit={revokeInvite.onSubmit}>
-                  <input
-                    type="hidden"
-                    name="invitationId"
-                    value={invitation.id}
-                  />
-                  <ConfirmButton
-                    disabled={revokeInvite.pending}
-                    title="Revoke invitation?"
-                    description={`The invitation link sent to ${invitation.email} will stop working.`}
-                    confirmLabel="Revoke invitation"
-                  >
-                    Revoke
-                  </ConfirmButton>
-                </form>
-              </li>
-            ))}
-          </ul>
+          {data.pendingInvitations.length ? (
+            <ul className="mt-5 divide-y border-t">
+              {data.pendingInvitations.map((invitation) => (
+                <li
+                  key={invitation.id}
+                  className="flex items-center gap-3 py-3 text-sm"
+                >
+                  <span className="min-w-0 flex-1 wrap-anywhere">
+                    {invitation.email} · {invitation.role.replaceAll("_", " ")}{" "}
+                    · expires {invitation.expiresAtLabel}
+                  </span>
+                  <form onSubmit={revokeInvite.onSubmit}>
+                    <input
+                      type="hidden"
+                      name="invitationId"
+                      value={invitation.id}
+                    />
+                    <ConfirmButton
+                      disabled={revokeInvite.pending}
+                      title="Revoke invitation?"
+                      description={`The invitation link sent to ${invitation.email} will stop working.`}
+                      confirmLabel="Revoke invitation"
+                    >
+                      Revoke
+                    </ConfirmButton>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-5 border-t pt-3 text-sm text-slate-500">
+              No pending invitations.
+            </p>
+          )}
           <InlineError message={revokeInvite.error} />
         </section>
 
@@ -222,25 +229,25 @@ export default function SettingsPage() {
                 key={member.userId}
                 className="flex flex-wrap items-center gap-4 p-4"
               >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
+                <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+                  <p className="wrap-anywhere text-sm font-medium">
                     {member.name} · {member.email}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {member.role.replaceAll("_", " ")} · {member.activeSessions}{" "}
-                    active session(s)
+                    {member.role.replaceAll("_", " ")} ·{" "}
+                    {countLabel(member.activeSessions, "active session")}
                   </p>
                 </div>
                 <form
                   key={`${member.userId}:${member.role}`}
                   onSubmit={updateRole.onSubmit}
-                  className="flex gap-2"
+                  className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap"
                 >
                   <input type="hidden" name="userId" value={member.userId} />
-                  <label className="block">
+                  <label className="block w-full sm:w-auto">
                     <span className="sr-only">Role for {member.email}</span>
                     <select
-                      className={field}
+                      className={`${field} w-full`}
                       name="role"
                       defaultValue={member.role}
                       disabled={member.userId === data.userId}
@@ -260,6 +267,7 @@ export default function SettingsPage() {
                   <Button
                     variant="secondary"
                     size="sm"
+                    className="shrink-0"
                     disabled={
                       member.userId === data.userId || updateRole.pending
                     }
@@ -315,38 +323,44 @@ export default function SettingsPage() {
             <Button disabled={placeHold.pending}>Place hold</Button>
           </form>
           <InlineError message={placeHold.error} />
-          <ul className="mt-5 divide-y border-t">
-            {data.activeHolds.map((hold) => (
-              <li
-                key={hold.id}
-                className="flex items-center gap-3 py-3 text-sm"
-              >
-                <span className="min-w-0 flex-1 truncate">
-                  {hold.filename} · {hold.reason}
-                </span>
-                <form onSubmit={releaseHold.onSubmit}>
-                  <input type="hidden" name="holdId" value={hold.id} />
-                  <ConfirmButton
-                    disabled={releaseHold.pending}
-                    title="Release legal hold?"
-                    description={`Releasing the hold on ${hold.filename} allows scheduled retention and destruction rules to apply again.`}
-                    confirmLabel="Release hold"
-                  >
-                    Release
-                  </ConfirmButton>
-                </form>
-              </li>
-            ))}
-          </ul>
+          {data.activeHolds.length ? (
+            <ul className="mt-5 divide-y border-t">
+              {data.activeHolds.map((hold) => (
+                <li
+                  key={hold.id}
+                  className="flex items-center gap-3 py-3 text-sm"
+                >
+                  <span className="min-w-0 flex-1 wrap-anywhere">
+                    {hold.filename} · {hold.reason}
+                  </span>
+                  <form onSubmit={releaseHold.onSubmit}>
+                    <input type="hidden" name="holdId" value={hold.id} />
+                    <ConfirmButton
+                      disabled={releaseHold.pending}
+                      title="Release legal hold?"
+                      description={`Releasing the hold on ${hold.filename} allows scheduled retention and destruction rules to apply again.`}
+                      confirmLabel="Release hold"
+                    >
+                      Release
+                    </ConfirmButton>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-5 border-t pt-3 text-sm text-slate-500">
+              No active legal holds.
+            </p>
+          )}
           <InlineError message={releaseHold.error} />
         </section>
 
         <section className="rounded-xl border bg-paper p-5">
           <h2 className="font-semibold">Retention preview and purge</h2>
           <p className="mt-1 text-sm text-slate-500">
-            {data.retentionPreview.length} object(s), {data.retentionBytesLabel}{" "}
-            bytes are eligible now. Metadata and destruction audits remain after
-            blobs are removed.
+            {countLabel(data.retentionPreview.length, "object")} (
+            {data.retentionBytesLabel} bytes) eligible now. Metadata and
+            destruction audits remain after blobs are removed.
           </p>
           <ul className="mt-3 max-h-36 space-y-1 overflow-auto text-xs text-slate-600">
             {data.retentionPreview.map((item) => (
