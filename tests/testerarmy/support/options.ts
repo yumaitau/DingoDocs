@@ -68,11 +68,12 @@ export async function checkSelectOptions(browser: Browser) {
     )
       continue;
     opened.add(disclosure.schema);
-    if (!disclosure.open)
-      await browser
+    if (!disclosure.open) {
+      const summary = browser
         .locator("details > summary")
-        .nth(disclosure.summary)
-        .click();
+        .nth(disclosure.summary);
+      if (await summary.isVisible()) await summary.click();
+    }
   }
   const controls = await browser.evaluate(() =>
     Array.from(document.querySelectorAll("select")).map((select, index) => ({

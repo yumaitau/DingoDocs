@@ -916,7 +916,7 @@ describe("Managed engagement workspace sections", () => {
           engagementId,
           title: "Verify logout revocation",
           description: null,
-          status: "todo",
+          status: "cancelled",
           priority: "normal",
           assigneeId: null,
           dueAt: null,
@@ -1038,11 +1038,12 @@ describe("Managed engagement workspace sections", () => {
     expect(screen.getAllByText("Unassigned").length).toBeGreaterThanOrEqual(2);
     const statusSelects = screen.getAllByLabelText("Status");
     expect(statusSelects[0]).toHaveValue("in_progress");
-    fireEvent.change(statusSelects[0], { target: { value: "done" } });
+    expect(statusSelects[1]).toHaveValue("cancelled");
+    fireEvent.change(statusSelects[0], { target: { value: "cancelled" } });
     await waitFor(() => expect(taskPosts).toHaveLength(1));
     expect(taskPosts[0]).toEqual({
       url: "/api/app/engagements/update-task-status",
-      body: { taskId: "task-1", status: "done" },
+      body: { taskId: "task-1", status: "cancelled" },
     });
     const taskForm = screen
       .getByRole("button", { name: "Create task" })

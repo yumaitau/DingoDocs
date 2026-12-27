@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 
 const columns = ["backlog", "todo", "in_progress", "blocked", "done"] as const;
 export const taskStatuses = columns;
+export const allTaskStatuses = [...columns, "cancelled"] as const;
 type BoardStatus = (typeof columns)[number];
 
 export type BoardTask = {

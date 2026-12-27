@@ -19,7 +19,7 @@ import {
   EngagementQaSection,
   EngagementReportsSection,
 } from "./panels";
-import { priorityTone, TaskStatusSelect, taskStatuses } from "./task-board";
+import { allTaskStatuses, priorityTone, TaskStatusSelect } from "./task-board";
 import type {
   EngagementRunbook,
   LinkOption,
@@ -1517,7 +1517,7 @@ function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
                   <TaskStatusSelect
                     taskId={task.id}
                     status={task.status}
-                    statuses={taskStatuses}
+                    statuses={allTaskStatuses}
                   />
                 )}
                 <StatusPill tone={priorityTone(task.priority)}>
