@@ -172,3 +172,36 @@ export function formObject(form: HTMLFormElement | FormData) {
   }
   return out;
 }
+
+/**
+ * Returns the sign-in or MFA enrolment path when an API call fails due to an
+ * expired session (401) or org MFA policy (403 mfa_required), or null for
+ * ordinary application errors.
+ */
+export function authRedirectForError(
+  error: unknown,
+  location: { pathname: string; search: string } = window.location,
+): string | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.status === 401) {
+    return `/sign-in?next=${encodeURIComponent(location.pathname + location.search)}`;
+  }
+  if (error.code === "mfa_required") {
+    return "/account/security";
+  }
+  return null;
+}
+
+export const browserNavigation = {
+  assign(url: string) {
+    window.location.assign(url);
+  },
+};
+
+/** Redirects the browser when an action fails auth or MFA; returns true if handled. */
+export function redirectOnAuthError(error: unknown): boolean {
+  const target = authRedirectForError(error);
+  if (!target) return false;
+  browserNavigation.assign(target);
+  return true;
+}

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
-import { action, ApiError, formObject } from "@/lib/api";
+import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
 
 /**
  * Form submit -> POST /api/app/portal/... (server-action replacement).
@@ -33,6 +33,7 @@ export function usePortalAction(invalidate: readonly unknown[][]) {
           invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
         );
       } catch (caught) {
+        if (redirectOnAuthError(caught)) return;
         setError(
           caught instanceof ApiError
             ? caught.message

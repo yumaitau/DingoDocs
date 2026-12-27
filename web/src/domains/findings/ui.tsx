@@ -2,7 +2,7 @@
 // promote PageHeader/time formatting to shared components).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { action, ApiError, formObject } from "@/lib/api";
+import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
 
 export const field =
   "mt-1 min-h-11 w-full rounded-md border bg-paper px-3 text-sm outline-none focus:border-[var(--harbour-500)]";
@@ -144,7 +144,10 @@ export function useFormAction(
       setError(null);
       await refreshEngagementQueries(queryClient);
     },
-    onError: (e) => setError(errorText(e)),
+    onError: (e) => {
+      if (redirectOnAuthError(e)) return;
+      setError(errorText(e));
+    },
   });
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

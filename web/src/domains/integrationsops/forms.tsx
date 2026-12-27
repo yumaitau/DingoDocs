@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { action, ApiError, formObject } from "@/lib/api";
+import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
 import { apiKeyDateBounds } from "./key-lifetime";
 
 const field = "h-10 w-full rounded-md border bg-paper px-3 text-sm";
@@ -61,16 +61,7 @@ export function useSecretAction(path: string, fallback: string) {
       void queryClient.invalidateQueries({ queryKey: integrationsQueryKey });
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.status === 401) {
-        window.location.assign(
-          `/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`,
-        );
-        return;
-      }
-      if (error instanceof ApiError && error.code === "mfa_required") {
-        window.location.assign("/account/security");
-        return;
-      }
+      if (redirectOnAuthError(error)) return;
       setState({
         error:
           error instanceof ApiError && error.status < 500

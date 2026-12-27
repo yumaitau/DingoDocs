@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { formObject } from "@/lib/api";
+import { formObject, redirectOnAuthError } from "@/lib/api";
 import { safeInternalPath } from "@/lib/internal-path";
 import {
   MAX_IMAGE_LENGTH,
@@ -106,6 +106,7 @@ export function ReportLayoutEditor({
             const redirect = safeInternalPath(result?.redirect, "");
             if (redirect) window.location.assign(redirect);
           } catch (error) {
+            if (redirectOnAuthError(error)) return;
             const raw =
               error instanceof Error && error.message.trim()
                 ? error.message.trim()

@@ -4,9 +4,12 @@ import {
   action,
   api,
   ApiError,
+  authRedirectForError,
+  browserNavigation,
   buildUrl,
   formObject,
   KEEPALIVE_BODY_LIMIT,
+  redirectOnAuthError,
 } from "./api";
 
 afterEach(() => vi.restoreAllMocks());
@@ -112,5 +115,43 @@ describe("api client", () => {
     expect(obj.toString).toBe("custom");
     expect(Object.prototype.hasOwnProperty.call(obj, "__proto__")).toBe(true);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it("computes auth and MFA redirect targets only for 401 and mfa_required errors", () => {
+    const loc = { pathname: "/engagements/1", search: "?view=findings" };
+    expect(
+      authRedirectForError(
+        new ApiError(401, { error: { code: "authentication_required" } }),
+        loc,
+      ),
+    ).toBe("/sign-in?next=%2Fengagements%2F1%3Fview%3Dfindings");
+    expect(
+      authRedirectForError(
+        new ApiError(403, { error: { code: "mfa_required" } }),
+        loc,
+      ),
+    ).toBe("/account/security");
+    expect(
+      authRedirectForError(
+        new ApiError(403, { error: { code: "permission_denied" } }),
+        loc,
+      ),
+    ).toBeNull();
+    expect(authRedirectForError(new Error("boom"), loc)).toBeNull();
+
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    expect(
+      redirectOnAuthError(
+        new ApiError(403, { error: { code: "mfa_required" } }),
+      ),
+    ).toBe(true);
+    expect(assignSpy).toHaveBeenCalledWith("/account/security");
+    expect(
+      redirectOnAuthError(
+        new ApiError(403, { error: { code: "permission_denied" } }),
+      ),
+    ).toBe(false);
   });
 });

@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import {
   createBrowserRouter,
   isRouteErrorResponse,
+  Navigate,
   Outlet,
   useLocation,
   useRouteError,
@@ -11,6 +12,7 @@ import {
 } from "react-router";
 import { Button } from "@/components/ui/button";
 import { AuthLayout } from "@/domains/authcore/auth-layout";
+import { ApiError, authRedirectForError } from "@/lib/api";
 import { allRoutes } from "@/routes";
 import type { DomainRoute, RouteGroup } from "@/routes/types";
 import { GroupGuard } from "./guards";
@@ -66,10 +68,18 @@ export function NotFound() {
 }
 
 /** Port of src/components/route-error.tsx (never renders error.message). */
-function RouteError() {
+export function RouteError() {
   const error = useRouteError();
-  if (isRouteErrorResponse(error) && error.status === 404) return <NotFound />;
-  const inPortal = window.location.pathname.startsWith("/portal");
+  const location = useLocation();
+  const authRedirect = authRedirectForError(error, location);
+  if (authRedirect) return <Navigate to={authRedirect} replace />;
+  if (
+    (isRouteErrorResponse(error) && error.status === 404) ||
+    (error instanceof ApiError && error.status === 404)
+  ) {
+    return <NotFound />;
+  }
+  const inPortal = location.pathname.startsWith("/portal");
   return (
     <div
       role="alert"

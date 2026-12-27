@@ -6,7 +6,13 @@ import { ChevronRight, CircleAlert } from "lucide-react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { NotFound } from "@/app/router";
-import { action, api, ApiError, formObject } from "@/lib/api";
+import {
+  action,
+  api,
+  ApiError,
+  formObject,
+  redirectOnAuthError,
+} from "@/lib/api";
 import { isSafeInternalPath } from "@/lib/internal-path";
 import { StatusPill } from "@/components/ui/status-pill";
 
@@ -108,6 +114,7 @@ export function ActionForm({
       if (result.redirect && isSafeInternalPath(result.redirect))
         navigate(result.redirect);
     } catch (err) {
+      if (redirectOnAuthError(err)) return;
       setError(
         err instanceof ApiError
           ? err.message

@@ -2,7 +2,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { action, ApiError, formObject } from "@/lib/api";
+import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
 import { errorText, field, refreshEngagementQueries } from "./ui";
 
 export const aiConfirmation =
@@ -63,6 +63,7 @@ export function FindingAssistPanel({
       );
       setState(result.data ?? {});
     } catch (error) {
+      if (redirectOnAuthError(error)) return;
       setState({ error: errorText(error) });
     } finally {
       requestInFlight.current = false;
@@ -86,6 +87,7 @@ export function FindingAssistPanel({
       );
       await refreshEngagementQueries(queryClient);
     } catch (error) {
+      if (redirectOnAuthError(error)) return;
       setAcceptError(errorText(error));
     } finally {
       acceptInFlight.current = false;
@@ -105,6 +107,7 @@ export function FindingAssistPanel({
       if (result.data?.error) setIntelError(result.data.error);
       await refreshEngagementQueries(queryClient);
     } catch (error) {
+      if (redirectOnAuthError(error)) return;
       setIntelError(
         error instanceof ApiError
           ? error.message

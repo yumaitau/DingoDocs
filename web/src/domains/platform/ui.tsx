@@ -3,7 +3,7 @@
 // replace the Next server actions.
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { action, ApiError, formObject } from "@/lib/api";
+import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
 
 export const field =
   "h-10 w-full rounded-md border bg-paper px-3 text-sm outline-none focus:border-[var(--harbour-500)]";
@@ -67,6 +67,7 @@ export function useFormAction(
       await client.invalidateQueries({ queryKey: invalidate });
       if (options?.reset !== false) form.reset();
     } catch (err) {
+      if (redirectOnAuthError(err)) return;
       setError(messageOf(err));
     } finally {
       inFlight.current = false;
@@ -91,6 +92,7 @@ export function useStateAction(path: string, invalidate?: QueryKey) {
       setState(result.data ?? {});
       if (invalidate) await client.invalidateQueries({ queryKey: invalidate });
     } catch (err) {
+      if (redirectOnAuthError(err)) return;
       setState({ error: messageOf(err) });
     } finally {
       inFlight.current = false;

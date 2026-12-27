@@ -2,7 +2,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { action, ApiError } from "@/lib/api";
+import { action, ApiError, redirectOnAuthError } from "@/lib/api";
 import { endpoints, importsKey, type OrganisationImportState } from "./api";
 
 export function OrganisationImportForm() {
@@ -17,16 +17,7 @@ export function OrganisationImportForm() {
       void queryClient.invalidateQueries({ queryKey: importsKey });
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.status === 401) {
-        window.location.assign(
-          `/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`,
-        );
-        return;
-      }
-      if (error instanceof ApiError && error.code === "mfa_required") {
-        window.location.assign("/account/security");
-        return;
-      }
+      if (redirectOnAuthError(error)) return;
       setState({
         error:
           error instanceof ApiError
