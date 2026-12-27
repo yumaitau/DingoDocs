@@ -2,9 +2,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { ConfirmButton } from "@/components/ui/confirm-button";
+import { StatusPill } from "@/components/ui/status-pill";
 import { action, api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
-import { countLabel } from "@/lib/utils";
+import { countLabel, formatDate } from "@/lib/utils";
 import {
   AiConfigurationForm,
   AiDraftForm,
@@ -35,7 +36,16 @@ export type IntegrationsPageData = {
   }>;
   channels: Array<{ id: string; name: string; provider: string }>;
   ai: { provider: string; model: string; enabled: boolean } | null;
-  failures: Array<{ id: string }>;
+  failures: Array<{
+    id: string;
+    webhookId?: string;
+    eventType?: string;
+    status?: string;
+    attempts?: number;
+    responseStatus?: string | null;
+    lastError?: string | null;
+    createdAt?: string;
+  }>;
   scopes: string[];
   notificationProviders: string[];
   aiProviders: string[];
@@ -97,6 +107,14 @@ function RevokeKey({
 
 export function IntegrationsView({ data }: { data: IntegrationsPageData }) {
   const { keys, hooks, channels, ai, failures } = data;
+  const hookNames = new Map(hooks.map((hook) => [hook.id, hook.name]));
+  const detailedFailures = failures.filter(
+    (failure) =>
+      failure.eventType ||
+      failure.lastError ||
+      failure.status ||
+      failure.responseStatus,
+  );
   return (
     <>
       <PageHeader
@@ -155,25 +173,48 @@ Authorization: Bearer dd_svc_…`}</code>
           </div>
           {keys.length ? (
             <ul className="mt-5 divide-y border-t">
-              {keys.map((key) => (
-                <li
-                  key={key.id}
-                  className="flex items-start gap-3 py-3 text-sm"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="font-medium">
-                      {key.name} · {key.prefix}…
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {key.kind}
-                      {key.serviceAccount
-                        ? ` · ${key.serviceAccount}`
-                        : ""} · {key.scopes.join(", ")}
-                    </p>
-                  </div>
-                  <RevokeKey apiKey={key} />
-                </li>
-              ))}
+              {keys.map((key) => {
+                const parsedExpiry = key.expiresAt
+                  ? Date.parse(key.expiresAt)
+                  : Number.NaN;
+                const expired =
+                  Number.isFinite(parsedExpiry) && parsedExpiry <= Date.now();
+                return (
+                  <li
+                    key={key.id}
+                    className="flex items-start gap-3 py-3 text-sm"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-medium">
+                          {key.name} · {key.prefix}…
+                        </p>
+                        {expired ? (
+                          <StatusPill tone="danger">expired</StatusPill>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {key.kind}
+                        {key.serviceAccount
+                          ? ` · ${key.serviceAccount}`
+                          : ""} · {key.scopes.join(", ")}
+                      </p>
+                      <p
+                        className={
+                          expired
+                            ? "mt-1 text-xs font-medium text-red-700"
+                            : "mt-1 text-xs text-slate-500"
+                        }
+                      >
+                        {key.expiresAt
+                          ? `${expired ? "Expired" : "Expires"} ${formatDate(key.expiresAt)}`
+                          : "No expiry"}
+                      </p>
+                    </div>
+                    <RevokeKey apiKey={key} />
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <p className="mt-5 border-t pt-3 text-sm text-slate-500">
@@ -201,6 +242,10 @@ Authorization: Bearer dd_svc_…`}</code>
                   <p className="wrap-anywhere text-xs text-slate-500">
                     {hook.url}
                   </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Events:{" "}
+                    {hook.events.length ? hook.events.join(", ") : "all"}
+                  </p>
                   <div className="mt-2">
                     <RotateWebhookForm webhookId={hook.id} />
                   </div>
@@ -213,14 +258,56 @@ Authorization: Bearer dd_svc_…`}</code>
             </p>
           )}
           {failures.length ? (
-            <p className="mt-3 rounded bg-red-50 p-3 text-sm text-red-800">
-              {countLabel(
-                failures.length,
-                "webhook delivery failure requires",
-                "webhook delivery failures require",
-              )}{" "}
-              attention.
-            </p>
+            <div className="mt-3 rounded bg-red-50 p-3 text-sm text-red-800">
+              <p>
+                {countLabel(
+                  failures.length,
+                  "webhook delivery failure requires",
+                  "webhook delivery failures require",
+                )}{" "}
+                attention.
+              </p>
+              {detailedFailures.length ? (
+                <details className="mt-2 text-xs">
+                  <summary className="cursor-pointer font-medium">
+                    View delivery failures
+                  </summary>
+                  <ul className="mt-2 space-y-2 border-t border-red-200 pt-2">
+                    {detailedFailures.slice(0, 10).map((failure) => {
+                      const hookName = failure.webhookId
+                        ? hookNames.get(failure.webhookId)
+                        : undefined;
+                      const summaryParts = [
+                        hookName,
+                        failure.eventType,
+                        failure.status,
+                        typeof failure.attempts === "number"
+                          ? countLabel(failure.attempts, "attempt")
+                          : null,
+                        failure.responseStatus
+                          ? `HTTP ${failure.responseStatus}`
+                          : null,
+                      ].filter(Boolean);
+                      return (
+                        <li
+                          key={failure.id}
+                          className="rounded border border-red-200 bg-paper p-2 text-slate-700"
+                        >
+                          <p className="font-medium text-red-900">
+                            {summaryParts.join(" · ")}
+                          </p>
+                          {failure.lastError ? (
+                            <p className="mt-1 wrap-anywhere text-xs text-slate-600">
+                              {failure.lastError}
+                            </p>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </details>
+              ) : null}
+            </div>
           ) : null}
         </section>
 

@@ -271,6 +271,68 @@ describe("integrations page", () => {
       "The previous secret remains valid for 24 hours",
     );
   });
+
+  it("displays API key expiry status, webhook events, and delivery failure diagnostics", async () => {
+    mockFetch(() => ({
+      ...page,
+      keys: [
+        {
+          id: "22222222-2222-4222-8222-222222222222",
+          name: "Expired scanner",
+          kind: "service_account",
+          prefix: "dd_svc_old12345",
+          scopes: ["imports:write"],
+          expiresAt: "2020-01-15T00:00:00.000Z",
+          serviceAccount: "nuclei-ci",
+        },
+        {
+          id: "33333333-3333-4333-8333-333333333333",
+          name: "Active key",
+          kind: "personal",
+          prefix: "dd_pat_act12345",
+          scopes: ["findings:read"],
+          expiresAt: "2099-06-15T00:00:00.000Z",
+          serviceAccount: null,
+        },
+      ],
+      hooks: [
+        {
+          id: "h1",
+          name: "SIEM relay",
+          url: "https://siem.example/hook",
+          events: ["finding.published", "report.published"],
+          version: 3,
+        },
+      ],
+      failures: [
+        {
+          id: "f1",
+          webhookId: "h1",
+          eventType: "report.published",
+          status: "retrying",
+          attempts: 3,
+          responseStatus: "503",
+          lastError: "Upstream receiver timed out",
+          createdAt: "2026-12-27T01:00:00.000Z",
+        },
+      ],
+    }));
+    renderPage();
+    expect(await screen.findByText("expired")).toBeInTheDocument();
+    expect(screen.getByText(/Expired 15 Jan 2020/)).toBeInTheDocument();
+    expect(screen.getByText(/Expires 15 Jun 2099/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Events: finding.published, report.published"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("View delivery failures"));
+    expect(
+      screen.getByText(
+        "SIEM relay · report.published · retrying · 3 attempts · HTTP 503",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Upstream receiver timed out")).toBeInTheDocument();
+  });
 });
 
 describe("api key date bounds", () => {
