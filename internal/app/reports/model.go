@@ -343,6 +343,51 @@ func FindingFieldBlocks(f FindingModel) []fieldBlock {
 	}
 }
 
+// recordedFieldBlocks drops the fields nobody filled in, so documents do not
+// show a run of labels with nothing under them.
+func recordedFieldBlocks(f FindingModel) []fieldBlock {
+	var out []fieldBlock
+	for _, fb := range FindingFieldBlocks(f) {
+		if strings.TrimSpace(fb.Text) != "" {
+			out = append(out, fb)
+		}
+	}
+	return out
+}
+
+type textBlock struct {
+	code bool
+	text string
+}
+
+// splitFences separates ``` fenced code from prose, matching the finding
+// editor: a line starting with ``` opens or closes a block, and an unclosed
+// block runs to the end. Text without fences comes back unchanged.
+func splitFences(text string) []textBlock {
+	if !strings.Contains(text, "```") {
+		return []textBlock{{text: text}}
+	}
+	var out []textBlock
+	var lines []string
+	code := false
+	flush := func() {
+		if joined := strings.Join(lines, "\n"); strings.TrimSpace(joined) != "" {
+			out = append(out, textBlock{code, strings.Trim(joined, "\n")})
+		}
+		lines = nil
+	}
+	for _, line := range normaliseLines(text) {
+		if strings.HasPrefix(line, "```") {
+			flush()
+			code = !code
+			continue
+		}
+		lines = append(lines, line)
+	}
+	flush()
+	return out
+}
+
 // SeverityChartRows mirrors severityChartRows.
 func SeverityChartRows(c Counts) [][]string {
 	rows := [][]string{}
@@ -399,18 +444,27 @@ func titleFor(t string) string {
 
 func sectionTitle(d SectionDefinition) string { return or(d.Title, titleFor(d.Type)) }
 
+const signaturesTitle = "Approvals and signatures"
+
+// inContents reports whether a section type is listed in the contents.
+func inContents(t string) bool {
+	return t != "cover" && t != "page_break" && t != "table_of_contents"
+}
+
 func structuredSection(m *DocumentModel, t string) *structured {
 	switch t {
 	case "table_of_contents":
 		items := []string{}
 		n := 0
 		for _, s := range m.Sections {
-			switch s.Definition.Type {
-			case "cover", "page_break", "table_of_contents":
+			if !inContents(s.Definition.Type) {
 				continue
 			}
 			n++
 			items = append(items, fmt.Sprintf("%d. %s", n, sectionTitle(s.Definition)))
+		}
+		if len(m.Signatures) > 0 {
+			items = append(items, fmt.Sprintf("%d. %s", n+1, signaturesTitle))
 		}
 		return &structured{kind: "list", items: items}
 	case "document_control":

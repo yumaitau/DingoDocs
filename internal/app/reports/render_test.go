@@ -3,9 +3,11 @@ package reports
 import (
 	"archive/zip"
 	"bytes"
+	"compress/zlib"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -13,8 +15,12 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
+
+	"golang.org/x/text/encoding/charmap"
 )
 
 // Ports of src/server/services/report-renderers.test.ts.
@@ -543,5 +549,454 @@ func TestXLSXFormulaInjectionGuardAndDOCXSafeFont(t *testing.T) {
 	docxFiles := assertValidZipXML(t, docx)
 	if strings.Contains(docxFiles["word/styles.xml"], "BadFont") || !strings.Contains(docxFiles["word/styles.xml"], `w:ascii="Arial"`) {
 		t.Fatalf("docx did not sanitise unsafe font family:\n%s", docxFiles["word/styles.xml"])
+	}
+}
+
+// ---- rendered layout -----------------------------------------------------
+
+// pdfRun is one drawn string; y is measured up from the bottom of the page.
+type pdfRun struct {
+	page       int
+	x, y, size float64
+	font, text string
+}
+
+var (
+	pdfStreamPattern = regexp.MustCompile(`(?s)stream\n(.*?)\nendstream`)
+	pdfFontRef       = regexp.MustCompile(`/F([0-9a-f]+) (\d+) 0 R`)
+	pdfTextOp        = regexp.MustCompile(`(?s)BT /F([0-9a-f]+) ([\d.]+) Tf ET|BT ([\d.-]+) ([\d.-]+) Td \(((?:\\.|[^\\)])*)\)Tj ET`)
+	pdfEscape        = regexp.MustCompile(`(?s)\\(.)`)
+)
+
+// pdfRuns extracts every drawn string with its page, position and font.
+func pdfRuns(t *testing.T, pdf []byte) []pdfRun {
+	t.Helper()
+	fonts := map[string]string{}
+	for _, ref := range pdfFontRef.FindAllSubmatch(pdf, -1) {
+		object := regexp.MustCompile(`(?s)\n` + string(ref[2]) + ` 0 obj.*?/BaseFont /([\w-]+)`).FindSubmatch(pdf)
+		if object != nil {
+			fonts[string(ref[1])] = string(object[1])
+		}
+	}
+	var runs []pdfRun
+	page := 0
+	for _, stream := range pdfStreamPattern.FindAllSubmatch(pdf, -1) {
+		zr, err := zlib.NewReader(bytes.NewReader(stream[1]))
+		if err != nil {
+			continue
+		}
+		content, err := io.ReadAll(zr)
+		if err != nil || !bytes.Contains(content, []byte(" Td (")) {
+			continue
+		}
+		page++
+		font, size := "", 0.0
+		for _, op := range pdfTextOp.FindAllSubmatch(content, -1) {
+			if len(op[1]) > 0 {
+				font = fonts[string(op[1])]
+				size, _ = strconv.ParseFloat(string(op[2]), 64)
+				continue
+			}
+			raw := pdfEscape.ReplaceAllFunc(op[5], func(m []byte) []byte {
+				if m[1] == 'r' {
+					return []byte{'\r'}
+				}
+				return m[1:]
+			})
+			text := ""
+			if strings.HasPrefix(font, "Helvetica") {
+				decoded, err := charmap.Windows1252.NewDecoder().Bytes(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				text = string(decoded)
+			} else {
+				units := make([]uint16, len(raw)/2)
+				for i := range units {
+					units[i] = uint16(raw[2*i])<<8 | uint16(raw[2*i+1])
+				}
+				text = string(utf16.Decode(units))
+			}
+			x, _ := strconv.ParseFloat(string(op[3]), 64)
+			y, _ := strconv.ParseFloat(string(op[4]), 64)
+			runs = append(runs, pdfRun{page, x, y, size, font, text})
+		}
+	}
+	if page == 0 {
+		t.Fatal("no text extracted from PDF")
+	}
+	return runs
+}
+
+// pdfLines joins runs that share a baseline, in drawing order.
+func pdfLines(runs []pdfRun) []pdfRun {
+	var lines []pdfRun
+	for _, r := range runs {
+		if n := len(lines); n > 0 && lines[n-1].page == r.page && math.Abs(lines[n-1].y-r.y) < 0.01 && r.x > lines[n-1].x {
+			lines[n-1].text += r.text
+			continue
+		}
+		lines = append(lines, r)
+	}
+	return lines
+}
+
+func mustRender(t *testing.T, m *DocumentModel, format string) []byte {
+	t.Helper()
+	out, err := Render(m, format)
+	if err != nil {
+		t.Fatalf("render %s: %v", format, err)
+	}
+	return out
+}
+
+func pdfText(runs []pdfRun) string {
+	var b strings.Builder
+	for _, line := range pdfLines(runs) {
+		b.WriteString(line.text + "\n")
+	}
+	return b.String()
+}
+
+func TestPDFDrawsCharactersOutsideLatin1(t *testing.T) {
+	m := fixtureModel()
+	m.Title = "Whānau portal"
+	m.ClientName = "Tāmaki Makaurau Trust"
+	m.Theme.HeaderLeft = ptr("Ōrākei Advisory")
+	m.Findings[0].ExecutiveSummary = ptr("Zoë Łukasiewicz said “yes” 🔥")
+	m.Findings[0].TechnicalDetail = ptr("Decomposed: Ma\u0304ori")
+	// An emoji in a code block used to fail the whole export.
+	m.Sections = append(m.Sections, ModelSection{Definition: sec("code", "code", "Output"), Content: ptr("\tname: Hēmi 🔥")})
+	runs := pdfRuns(t, mustRender(t, m, "pdf"))
+	text := pdfText(runs)
+	for _, want := range []string{"Whānau portal", "Tāmaki Makaurau Trust", "Ōrākei Advisory", "Zoë Łukasiewicz said “yes” [U+1F525]", "Decomposed: Māori", "    name: Hēmi [U+1F525]"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("PDF text is missing %q", want)
+		}
+	}
+	for _, r := range runs {
+		if strings.ContainsRune(r.text, '\t') {
+			t.Errorf("tab drawn as a glyph in %q", r.text)
+		}
+	}
+}
+
+func TestPDFKeepsTextOfRowsTallerThanAPage(t *testing.T) {
+	m := fixtureModel()
+	m.Recommendations = []Recommendation{
+		{"WEB-001", "Tall row", "high", strings.Repeat("Rotate the affected credentials and rebuild the image. ", 160) + "LASTWORD"},
+		{"WEB-002", "Row after", "low", "Short."},
+	}
+	m.Sections = []ModelSection{{Definition: sec("recs", "recommendations", "Recommendations")}}
+	runs := pdfRuns(t, mustRender(t, m, "pdf"))
+	words, last := 0, false
+	for _, r := range runs {
+		words += strings.Count(r.text, "Rotate")
+		last = last || strings.Contains(r.text, "LASTWORD")
+		if r.size == 8.5 && r.y < 90 {
+			t.Fatalf("table text %q runs into the footer (y=%.1f)", r.text, r.y)
+		}
+	}
+	if words != 160 || !last {
+		t.Fatalf("remediation text lost: %d of 160 sentences, last word present: %v", words, last)
+	}
+}
+
+func TestPDFKeepsHeadingsWithTheirContent(t *testing.T) {
+	// Push the headings down the page a little at a time so that every
+	// position near the bottom edge is covered.
+	for filler := range 45 {
+		m := fixtureModel()
+		img := sec("shot", "image", "Proof screenshot")
+		img.Options = map[string]any{"imageDataUri": makePNGDataURI(t, 40, 160)}
+		m.Sections = []ModelSection{
+			{Definition: sec("intro", "prose", "Introduction"), Content: ptr(strings.Repeat("line\n", filler) + "end")},
+			{Definition: sec("scope", "scope", "Project scope")},
+			{Definition: sec("intro2", "prose", "Filler"), Content: ptr(strings.Repeat("line\n", filler) + "end")},
+			{Definition: img, Content: ptr("Caption under the screenshot")},
+		}
+		page := map[string]int{}
+		for _, r := range pdfLines(pdfRuns(t, mustRender(t, m, "pdf"))) {
+			for _, key := range []string{"Project scope", "NameValueStatus", "Customer portal", "Proof screenshot", "Caption under"} {
+				if strings.HasPrefix(r.text, key) {
+					page[key] = r.page
+				}
+			}
+		}
+		if page["Project scope"] == 0 || page["Project scope"] != page["NameValueStatus"] || page["NameValueStatus"] != page["Customer portal"] {
+			t.Fatalf("filler %d: scope heading, table header and first row are on different pages: %v", filler, page)
+		}
+		if page["Proof screenshot"] == 0 || page["Proof screenshot"] != page["Caption under"] {
+			t.Fatalf("filler %d: screenshot heading and caption are on different pages: %v", filler, page)
+		}
+	}
+}
+
+func TestContentsListPageNumbersAndSignatures(t *testing.T) {
+	m := fixtureModel()
+	for i := range 40 {
+		m.Scope = append(m.Scope, ScopeRow{fmt.Sprintf("Host %02d", i), "host.example.test", "in_scope"})
+	}
+	m.Sections = append([]ModelSection{m.Sections[0], {Definition: sec("toc", "table_of_contents", "Table of contents")}}, m.Sections[1:]...)
+	entry := regexp.MustCompile(`^\d+\. (.*?)$`)
+	runs := pdfRuns(t, mustRender(t, m, "pdf"))
+	headings, listed := map[string]int{}, map[string]int{}
+	for _, r := range runs {
+		if r.size == 19 {
+			headings[r.text] = r.page
+		}
+	}
+	for _, r := range runs {
+		match := entry.FindStringSubmatch(r.text)
+		if r.size != pdfContentsSize || match == nil {
+			continue
+		}
+		for _, number := range runs {
+			if number.page == r.page && number.x > 400 && math.Abs(number.y-r.y) < 0.01 {
+				listed[match[1]], _ = strconv.Atoi(number.text)
+			}
+		}
+	}
+	delete(headings, "Table of contents")
+	if len(headings) != 7 || len(listed) != len(headings) {
+		t.Fatalf("contents entries %v do not cover headings %v", listed, headings)
+	}
+	for title, page := range headings {
+		if listed[title] != page {
+			t.Errorf("contents says %q is on page %d, it is on page %d", title, listed[title], page)
+		}
+	}
+	for _, format := range []string{"html", "markdown"} {
+		if out := string(mustRender(t, m, format)); !strings.Contains(out, "7. Approvals and signatures") {
+			t.Errorf("%s contents omit the signatures section", format)
+		}
+	}
+	if !strings.Contains(RenderHTML(m), ".toc{list-style:none") {
+		t.Error("HTML contents number each entry twice")
+	}
+}
+
+func TestDocumentsOmitUnrecordedFindingFields(t *testing.T) {
+	m := fixtureModel()
+	m.Findings[0].CVSSScore, m.Findings[0].CVSSVector = nil, ptr("")
+	m.Findings[0].TechnicalImpact = ptr("  \n")
+	documents := map[string]string{
+		"pdf":  pdfText(pdfRuns(t, mustRender(t, m, "pdf"))),
+		"docx": assertValidZipXML(t, mustRender(t, m, "docx"))["word/document.xml"],
+		"html": RenderHTML(m),
+	}
+	for format, text := range documents {
+		for _, label := range []string{"Reproduction steps", "Proof of concept", "Technical impact", "EPSS score", "Compliance tags", "CVSS"} {
+			if strings.Contains(text, label) {
+				t.Errorf("%s shows the empty field %q", format, label)
+			}
+		}
+		for _, label := range []string{"Technical detail", "Business impact", "Remediation"} {
+			if !strings.Contains(text, label) {
+				t.Errorf("%s lost the recorded field %q", format, label)
+			}
+		}
+	}
+}
+
+func TestFencedCodeKeepsItsFormatting(t *testing.T) {
+	m := fixtureModel()
+	m.Findings[0].ProofOfConcept = ptr("Run this:\n\n```bash\nfor id in 1 2; do\n    curl <host>\ndone\n```\n\nThen compare.")
+	pdf := pdfRuns(t, mustRender(t, m, "pdf"))
+	found := false
+	for _, r := range pdf {
+		if r.text == "    curl <host>" {
+			found = strings.Contains(strings.ToLower(r.font), "code")
+		}
+	}
+	if !found {
+		t.Error("PDF does not set fenced code, with its indent, in the code font")
+	}
+	docx := assertValidZipXML(t, mustRender(t, m, "docx"))["word/document.xml"]
+	if !regexp.MustCompile(`Courier New[^>]*/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">    curl &lt;host&gt;<`).MatchString(docx) {
+		t.Error("DOCX does not set fenced code in the code font")
+	}
+	html := RenderHTML(m)
+	if !regexp.MustCompile(`<pre [^>]*><code>for id in 1 2; do\n    curl &lt;host&gt;\ndone</code></pre><p>Then compare\.</p>`).MatchString(html) {
+		t.Error("HTML does not set fenced code in a pre block")
+	}
+	for format, text := range map[string]string{"pdf": pdfText(pdf), "docx": docx, "html": html} {
+		if strings.Contains(text, "```") {
+			t.Errorf("%s prints the code fence", format)
+		}
+	}
+}
+
+func TestPaleBrandColoursStayReadableAsText(t *testing.T) {
+	for _, pale := range []string{"#f2c14e", "#d59b2d", "#ffffff", "#7fffd4"} {
+		r, g, b := hexRGB(readableOnWhite(pale))
+		linear := func(v int) float64 {
+			c := float64(v) / 255
+			if c <= 0.04045 {
+				return c / 12.92
+			}
+			return math.Pow((c+0.055)/1.055, 2.4)
+		}
+		if ratio := 1.05 / (0.2126*linear(r) + 0.7152*linear(g) + 0.0722*linear(b) + 0.05); ratio < 4.5 {
+			t.Errorf("%s gives contrast %.2f:1 on white", pale, ratio)
+		}
+	}
+	if got := readableOnWhite("#174b6b"); got != "#174b6b" {
+		t.Errorf("a readable brand colour changed to %s", got)
+	}
+	m := fixtureModel()
+	m.Theme.AccentColour = "#f2c14e"
+	docx := assertValidZipXML(t, mustRender(t, m, "docx"))["word/document.xml"]
+	if strings.Contains(docx, "F2C14E") {
+		t.Error("DOCX sets text in the pale accent colour")
+	}
+	html := RenderHTML(m)
+	if !strings.Contains(html, ".kicker{color:"+readableOnWhite("#f2c14e")) || !strings.Contains(html, "border-left:5px solid var(--accent)") {
+		t.Error("HTML should darken accent text and keep the accent for borders")
+	}
+}
+
+func TestPDFChartCountsClearTheHeading(t *testing.T) {
+	m := fixtureModel()
+	m.Sections = []ModelSection{{Definition: sec("chart", "chart", "Severity overview")}}
+	heading, highest := 0.0, 0.0
+	for _, r := range pdfRuns(t, mustRender(t, m, "pdf")) {
+		if r.size == 19 && r.text == "Severity overview" {
+			heading = r.y
+		}
+		if r.size == 9 {
+			highest = max(highest, r.y)
+		}
+	}
+	if gap := heading - highest; heading == 0 || highest == 0 || gap < 20 {
+		t.Fatalf("tallest bar's count sits %.1fpt under the heading baseline", gap)
+	}
+}
+
+func TestHTMLLogoChartAndLongStringsFit(t *testing.T) {
+	html := RenderHTML(fixtureModel())
+	if !regexp.MustCompile(`\.logo\{[^}]*align-self:flex-start`).MatchString(html) {
+		t.Error("cover logo stretches to the page width")
+	}
+	if !regexp.MustCompile(`\.report\{[^}]*overflow-wrap:break-word`).MatchString(html) || !regexp.MustCompile(`td\{[^}]*overflow-wrap:anywhere`).MatchString(html) {
+		t.Error("long unbroken strings run out of the page")
+	}
+	view := regexp.MustCompile(`viewBox="0 0 (\d+) `).FindStringSubmatch(html)
+	bars := regexp.MustCompile(`<rect x="(\d+)" y="[^"]*" width="(\d+)"`).FindAllStringSubmatch(html, -1)
+	if view == nil || len(bars) != 5 {
+		t.Fatalf("chart not found: %v %d", view, len(bars))
+	}
+	width, _ := strconv.Atoi(view[1])
+	x, _ := strconv.Atoi(bars[4][1])
+	w, _ := strconv.Atoi(bars[4][2])
+	// "informational" is about 70 units wide, centred under the last bar.
+	if right := x + w/2 + 36; right > width {
+		t.Fatalf("last chart label ends at %d, outside the %d wide chart", right, width)
+	}
+}
+
+func TestDOCXTablesFitThePageAndKeepRowsWhole(t *testing.T) {
+	for size, textWidth := range map[string]int{"A4": 11906 - 2880, "LETTER": 12240 - 2880} {
+		m := fixtureModel()
+		m.Theme.PageSize = ptr(size)
+		m.RiskMatrix = &RiskMatrix{Likelihood: []RiskAxis{{"low", "Low", 1}}, Impact: []RiskAxis{{"low", "Low", 1}}}
+		m.Sections = append(m.Sections, ModelSection{Definition: sec("matrix", "risk_matrix", "Risk matrix")})
+		m.Scope = append(m.Scope, ScopeRow{"Tall", strings.Repeat("word ", 2000), "in_scope"})
+		files := assertValidZipXML(t, mustRender(t, m, "docx"))
+		doc := files["word/document.xml"]
+		for _, grid := range regexp.MustCompile(`<w:tblGrid>.*?</w:tblGrid>`).FindAllString(doc, -1) {
+			total := 0
+			for _, col := range regexp.MustCompile(`w:w="(\d+)"`).FindAllStringSubmatch(grid, -1) {
+				n, _ := strconv.Atoi(col[1])
+				total += n
+			}
+			if total != textWidth {
+				t.Errorf("%s table is %d twips wide, text area is %d", size, total, textWidth)
+			}
+		}
+		if strings.Contains(doc, "</w:tbl><w:tbl>") {
+			t.Error("adjacent tables merge into one in Word")
+		}
+		for _, row := range regexp.MustCompile(`(?s)<w:tr>.*?</w:tr>`).FindAllString(doc, -1) {
+			// Only a row taller than a page may split.
+			if whole := strings.Contains(row, "<w:cantSplit/>"); whole == strings.Contains(row, "word word") {
+				t.Errorf("row split setting is wrong (cantSplit=%v): %.200s", whole, row)
+			}
+		}
+		if !strings.Contains(doc, `<w:pPr><w:keepNext/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Remediation</w:t>`) {
+			t.Error("finding labels can be stranded at the foot of a page")
+		}
+		tab := fmt.Sprintf(`<w:tab w:val="right" w:pos="%d"/>`, textWidth)
+		if !strings.Contains(files["word/header1.xml"], tab) || !strings.Contains(files["word/footer1.xml"], tab) || !strings.Contains(files["word/footer1.xml"], "NUMPAGES") {
+			t.Error("header and footer do not match the PDF: right-aligned label and Page N of M")
+		}
+	}
+}
+
+func TestDOCXColumnsKeepIdentifiersOnOneLine(t *testing.T) {
+	for _, size := range []float64{11, 14} {
+		m := fixtureModel()
+		m.Theme.BodySize = size
+		m.Recommendations = []Recommendation{{"WEB-001", "Tall row", "high", strings.Repeat("Rotate the affected credentials. ", 60)}}
+		m.Sections = []ModelSection{{Definition: sec("recs", "recommendations", "Recommendations")}}
+		doc := assertValidZipXML(t, mustRender(t, m, "docx"))["word/document.xml"]
+		first, _ := strconv.Atoi(regexp.MustCompile(`<w:gridCol w:w="(\d+)"/>`).FindStringSubmatch(doc)[1])
+		// "WEB-001" is 4.28 em wide in Arial; cells pad 120 twips a side.
+		if need := int(4.28*20*size) + 240; first < need {
+			t.Errorf("body size %v: ID column is %d twips, WEB-001 needs %d", size, first, need)
+		}
+	}
+}
+
+func TestPPTXTextStaysOnTheSlide(t *testing.T) {
+	m := fixtureModel()
+	m.Title = strings.TrimSpace(strings.Repeat("Customer portal and payments gateway ", 5))
+	m.Findings = nil
+	for i := range 40 {
+		m.Findings = append(m.Findings, FindingModel{Identifier: fmt.Sprintf("WEB-%03d", i+1), Title: "Missing object-level authorisation on the invoice export endpoint", Severity: "high"})
+	}
+	m.SeverityCounts = severityCountsFor(m.Findings)
+	files := assertValidZipXML(t, mustRender(t, m, "pptx"))
+	box := regexp.MustCompile(`<a:off x="\d+" y="(\d+)"/><a:ext cx="\d+" cy="(\d+)"/>`)
+	listed := 0
+	for name, slide := range files {
+		if !strings.HasPrefix(name, "ppt/slides/slide") {
+			continue
+		}
+		boxes := box.FindAllStringSubmatch(slide, -1)
+		titleTop, _ := strconv.Atoi(boxes[0][1])
+		titleHeight, _ := strconv.Atoi(boxes[0][2])
+		bodyTop, _ := strconv.Atoi(boxes[1][1])
+		bodyHeight, _ := strconv.Atoi(boxes[1][2])
+		if titleTop+titleHeight > bodyTop || bodyTop+bodyHeight > 6858000 {
+			t.Errorf("%s boxes overlap or leave the slide: %v", name, boxes)
+		}
+		n := strings.Count(slide, "<a:t>WEB-")
+		if n > 8 { // each title wraps to two lines
+			t.Errorf("%s lists %d findings, more than fit", name, n)
+		}
+		listed += n
+	}
+	if listed != 40 || !strings.Contains(files["ppt/slides/slide4.xml"], "high findings (continued)") {
+		t.Fatalf("slides list %d of 40 findings", listed)
+	}
+	if title := files["ppt/slides/slide1.xml"]; strings.Contains(title, `sz="3200"`) {
+		t.Error("a five-line title is not scaled down")
+	}
+}
+
+func TestXLSXColumnsAreReadable(t *testing.T) {
+	m := fixtureModel()
+	files := assertValidZipXML(t, mustRender(t, m, "xlsx"))
+	sheet := files["xl/worksheets/sheet1.xml"]
+	cols := regexp.MustCompile(`<col min="\d+" max="\d+" width="(\d+)" customWidth="1"/>`).FindAllStringSubmatch(sheet, -1)
+	if len(cols) != 23 {
+		t.Fatalf("expected a width for all 23 columns, got %d", len(cols))
+	}
+	if width, _ := strconv.Atoi(cols[1][1]); width < len(m.Findings[0].Title) {
+		t.Errorf("title column is %d characters wide, title needs %d", width, len(m.Findings[0].Title))
+	}
+	if !strings.Contains(sheet, `<c r="A1" s="2"`) || !strings.Contains(sheet, `<c r="A2" s="1"`) || !strings.Contains(files["xl/styles.xml"], `wrapText="1"`) {
+		t.Error("cells are not wrapped")
 	}
 }

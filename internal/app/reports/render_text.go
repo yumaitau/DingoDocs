@@ -88,6 +88,31 @@ func safeColour(v, fallback string) string {
 	return fallback
 }
 
+// readableOnWhite darkens a brand colour until it reaches WCAG AA contrast
+// (4.5:1) as text on white, keeping its hue. Colours that already pass are
+// returned unchanged.
+func readableOnWhite(hex string) string {
+	r, g, b := hexRGB(hex)
+	channel := func(v float64) float64 {
+		v /= 255
+		if v <= 0.04045 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	for scale := 1.0; scale > 0; scale -= 0.02 {
+		dr, dg, db := math.Floor(float64(r)*scale), math.Floor(float64(g)*scale), math.Floor(float64(b)*scale)
+		luminance := 0.2126*channel(dr) + 0.7152*channel(dg) + 0.0722*channel(db)
+		if 1.05/(luminance+0.05) >= 4.5 {
+			if scale == 1 {
+				return hex
+			}
+			return fmt.Sprintf("#%02x%02x%02x", int(dr), int(dg), int(db))
+		}
+	}
+	return "#000000"
+}
+
 func safeHex(v, fallback string) string {
 	return strings.ToUpper(safeColour(v, "#"+fallback)[1:])
 }
@@ -168,11 +193,19 @@ func RenderHTML(m *DocumentModel) string {
 	sections := strings.Join(parts, "\n")
 	customCSS := sanitiseCSS(deref(m.Theme.CustomCSS))
 	heading := safeFont(m.Theme.HeadingFont)
+	kicker := "var(--accent)"
+	if readable := readableOnWhite(accent); readable != accent {
+		kicker = readable
+	}
+	title := "var(--primary)"
+	if readable := readableOnWhite(primary); readable != primary {
+		title = readable
+	}
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n")
 	b.WriteString(`<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` + "\n")
 	b.WriteString("<title>" + escapeHTML(m.Title) + "</title><style>\n")
-	b.WriteString(":root{--primary:" + primary + ";--accent:" + accent + "}*{box-sizing:border-box}body{margin:0;color:#17202a;background:#eef2f5;font-family:" + safeFont(m.Theme.BodyFont) + ",Arial,sans-serif;font-size:" + jsNumber(safeBodySize(m.Theme.BodySize)) + "px;line-height:1.55}.report{width:min(900px,100%);margin:0 auto;background:white;min-height:100vh;padding:64px 72px}.cover{min-height:780px;display:flex;flex-direction:column;justify-content:center;border-top:8px solid var(--primary)}.kicker{color:var(--accent);font-weight:700;text-transform:uppercase;letter-spacing:.12em}.cover h1{font:700 44px/1.12 " + heading + ",Arial,sans-serif;color:var(--primary);margin:16px 0}.meta{color:#53616d}.classification{margin-top:auto;border:1px solid #cbd5dc;padding:10px;text-align:center;font-weight:700}.logo{max-height:56px;margin-bottom:18px}.toc{padding-left:20px}.section{padding:32px 0;border-top:1px solid #dce3e8}.section.page-break{break-before:page}.section h2{font:700 26px/1.2 " + heading + ",Arial,sans-serif;color:var(--primary)}.finding{margin:24px 0;padding:20px;border-left:5px solid var(--accent);background:#f7f9fa}.severity{display:inline-block;border-radius:999px;padding:3px 9px;background:#e8eef2;font-size:12px;font-weight:700;text-transform:uppercase}table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #cbd5dc;padding:10px;text-align:left;vertical-align:top}th{background:#eef3f6;color:var(--primary)}.chart{margin:16px 0}.chart svg{max-width:100%;height:auto}.watermark{position:fixed;inset:45% 0 auto;transform:rotate(-28deg);text-align:center;font-size:70px;font-weight:700;color:rgba(80,90,100,.08);pointer-events:none}.signatures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px;margin-top:50px}.signature{border-top:1px solid #475569;padding-top:8px}" + customCSS + "\n")
+	b.WriteString(":root{--primary:" + primary + ";--accent:" + accent + "}*{box-sizing:border-box}body{margin:0;color:#17202a;background:#eef2f5;font-family:" + safeFont(m.Theme.BodyFont) + ",Arial,sans-serif;font-size:" + jsNumber(safeBodySize(m.Theme.BodySize)) + "px;line-height:1.55}.report{width:min(900px,100%);margin:0 auto;background:white;min-height:100vh;padding:64px 72px;overflow-wrap:break-word}.cover{min-height:780px;display:flex;flex-direction:column;justify-content:center;border-top:8px solid var(--primary)}.kicker{color:" + kicker + ";font-weight:700;text-transform:uppercase;letter-spacing:.12em}.cover h1{font:700 44px/1.12 " + heading + ",Arial,sans-serif;color:" + title + ";margin:16px 0}.meta{color:#53616d}.classification{margin-top:auto;border:1px solid #cbd5dc;padding:10px;text-align:center;font-weight:700}.logo{align-self:flex-start;max-width:100%;max-height:56px;object-fit:contain;margin-bottom:18px}.toc{list-style:none;padding-left:0}.section{padding:32px 0;border-top:1px solid #dce3e8}.section.page-break{break-before:page}.section h2{font:700 26px/1.2 " + heading + ",Arial,sans-serif;color:" + title + "}.finding{margin:24px 0;padding:20px;border-left:5px solid var(--accent);background:#f7f9fa}.severity{display:inline-block;border-radius:999px;padding:3px 9px;background:#e8eef2;font-size:12px;font-weight:700;text-transform:uppercase}table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #cbd5dc;padding:10px;text-align:left;vertical-align:top}td{min-width:9em;overflow-wrap:anywhere}th{background:#eef3f6;color:" + title + "}.chart{margin:16px 0}.chart svg{max-width:100%;height:auto}.watermark{position:fixed;inset:45% 0 auto;transform:rotate(-28deg);text-align:center;font-size:70px;font-weight:700;color:rgba(80,90,100,.08);pointer-events:none}.signatures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px;margin-top:50px}.signature{border-top:1px solid #475569;padding-top:8px}@media print{body{background:white}.report{width:100%;padding:0}.cover,h2,h3,h4{break-inside:avoid}.cover{break-after:page}h2,h3,h4{break-after:avoid}tr,figure,.chart,.signature{break-inside:avoid}}" + customCSS + "\n")
 	b.WriteString("</style></head><body>")
 	if deref(m.Theme.Watermark) != "" {
 		b.WriteString(`<div class="watermark">` + escapeHTML(*m.Theme.Watermark) + "</div>")
@@ -224,7 +257,7 @@ func renderHTMLSection(m *DocumentModel, d SectionDefinition, content *string) s
 		body = "<p>" + strings.ReplaceAll(escapeHTML(*content), "\n", "<br>") + "</p>"
 	}
 	if d.Type == "code" {
-		body = `<pre style="white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;background:#f1f5f9;font:12px/1.5 monospace"><code>` + escapeHTML(deref(content)) + "</code></pre>"
+		body = htmlCode(deref(content))
 	}
 	if d.Type == "image" {
 		uri := SafeReportImage(d.Options["imageDataUri"])
@@ -238,14 +271,14 @@ func renderHTMLSection(m *DocumentModel, d SectionDefinition, content *string) s
 	if d.Type == "findings" {
 		for _, f := range m.Findings {
 			var fields strings.Builder
-			for _, fb := range FindingFieldBlocks(f) {
-				fields.WriteString("<h4>" + escapeHTML(fb.Label) + "</h4><p>" + strings.ReplaceAll(escapeHTML(fb.Text), "\n", "<br>") + "</p>")
+			for _, fb := range recordedFieldBlocks(f) {
+				fields.WriteString("<h4>" + escapeHTML(fb.Label) + "</h4>" + htmlRichText(fb.Text))
 			}
 			cvss := ""
 			if deref(f.CVSSScore) != "" || deref(f.CVSSVector) != "" {
 				cvss = "<p><strong>CVSS:</strong> " + escapeHTML(deref(f.CVSSScore)) + " " + escapeHTML(deref(f.CVSSVector)) + "</p>"
 			}
-			body += `<article class="finding"><span class="severity">` + escapeHTML(f.Severity) + "</span><h3>" + escapeHTML(f.Identifier) + ": " + escapeHTML(f.Title) + "</h3><p>" + escapeHTML(deref(f.ExecutiveSummary)) + "</p>" + fields.String() + cvss + "</article>"
+			body += `<article class="finding"><span class="severity">` + escapeHTML(f.Severity) + "</span><h3>" + escapeHTML(f.Identifier) + ": " + escapeHTML(f.Title) + "</h3>" + htmlRichText(deref(f.ExecutiveSummary)) + fields.String() + cvss + "</article>"
 		}
 	}
 	switch d.Type {
@@ -315,6 +348,23 @@ func evidenceRows(m *DocumentModel, sha bool) [][]string {
 	return rows
 }
 
+func htmlCode(code string) string {
+	return `<pre style="white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;background:#f1f5f9;font:12px/1.5 monospace"><code>` + escapeHTML(code) + "</code></pre>"
+}
+
+// htmlRichText renders a finding field: line breaks kept, fenced code as code.
+func htmlRichText(text string) string {
+	var b strings.Builder
+	for _, block := range splitFences(text) {
+		if block.code {
+			b.WriteString(htmlCode(block.text))
+		} else {
+			b.WriteString("<p>" + strings.ReplaceAll(escapeHTML(block.text), "\n", "<br>") + "</p>")
+		}
+	}
+	return b.String()
+}
+
 func htmlTable(headers []string, rows [][]string) string {
 	var b strings.Builder
 	b.WriteString("<table><thead><tr>")
@@ -338,20 +388,16 @@ func htmlTable(headers []string, rows [][]string) string {
 }
 
 func htmlSeverityChart(c Counts, primary string) string {
-	max := 1
+	highest := 1
 	for _, e := range c {
-		if e.Value > max {
-			max = e.Value
-		}
+		highest = max(highest, e.Value)
 	}
-	width := 320
-	if len(c)*72 > width {
-		width = len(c) * 72
-	}
+	// 40 units either side of the bars, so the last bar and label are not cut.
+	width := max(320, len(c)*72+52)
 	const chartHeight = 130.0
 	var bars strings.Builder
 	for i, e := range c {
-		barHeight := math.Max(4, float64(e.Value)/float64(max)*chartHeight)
+		barHeight := math.Max(4, float64(e.Value)/float64(highest)*chartHeight)
 		x := 40 + i*72
 		y := 20 + chartHeight - barHeight
 		fmt.Fprintf(&bars, `<rect x="%d" y="%s" width="44" height="%s" fill="%s"/><text x="%d" y="%s" text-anchor="middle" font-size="12" fill="#17202a">%d</text><text x="%d" y="%s" text-anchor="middle" font-size="11" fill="#53616d">%s</text>`,

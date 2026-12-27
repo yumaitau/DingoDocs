@@ -14,7 +14,7 @@ import (
 )
 
 // RenderPDF ports renderReportPdf (PDFKit) to go-pdf/fpdf with the same page
-// geometry (LETTER/A4, 72pt margins, 90pt bottom), the same section flow
+// geometry (LETTER/A4, 72pt margins, 104pt bottom), the same section flow
 // (cover page, headings, body, data tables, severity chart, findings,
 // signatures page) and the same running header/footer, watermark and
 // "Page N of M" numbering. Code blocks use the embedded Noto Sans Mono so
@@ -26,8 +26,8 @@ var notoSansMono []byte
 const (
 	pdfMarginTop    = 72.0
 	pdfMarginSide   = 72.0
-	pdfMarginBottom = 90.0
-	pdfLineFactor   = 1.16 // PDFKit line height ≈ font size * 1.16 for Helvetica
+	pdfMarginBottom = 104.0 // keeps body text clear of the footer
+	pdfLineFactor   = 1.16  // PDFKit line height ≈ font size * 1.16 for Helvetica
 )
 
 var pdfPageSizes = map[string][2]float64{
@@ -37,17 +37,34 @@ var pdfPageSizes = map[string][2]float64{
 
 var monoFontPattern = regexp.MustCompile(`(?i)^noto\s*sans\s*mono$`)
 
+type pdfWidthKey struct {
+	face pdfFace
+	r    rune
+}
+
+// pdfContentsLine is a drawn contents entry still waiting for its page number.
+type pdfContentsLine struct {
+	page, heading int
+	x, y, height  float64
+}
+
 type pdfDoc struct {
 	f        *fpdf.Fpdf
 	width    float64
 	height   float64
-	tr       func(string) string
-	font     string
-	style    string
+	face     pdfFace
 	size     float64
-	bodyFont string
 	bodyMono bool
 	headMono bool
+	loaded   map[pdfFace]bool
+	widths   map[pdfWidthKey]float64
+	contents []pdfContentsLine
+	headings []pdfHeading // in contents order
+}
+
+type pdfHeading struct {
+	page int
+	y    float64
 }
 
 func hexRGB(hex string) (int, int, int) {
@@ -66,22 +83,14 @@ func (d *pdfDoc) stroke(hex string) { r, g, b := hexRGB(hex); d.f.SetDrawColor(r
 func (d *pdfDoc) setFont(kind string, size float64) {
 	switch {
 	case kind == "code" || (kind == "body" && d.bodyMono) || (kind == "heading" && d.headMono):
-		d.font, d.style = "ReportCode", ""
+		d.face = pdfFace{pdfCodeFamily, ""}
 	case kind == "heading":
-		d.font, d.style = "Helvetica", "B"
+		d.face = pdfFace{pdfCoreFamily, "B"}
 	default:
-		d.font, d.style = "Helvetica", ""
+		d.face = pdfFace{pdfCoreFamily, ""}
 	}
 	d.size = size
-	d.f.SetFont(d.font, d.style, size)
-}
-
-func (d *pdfDoc) txt(s string) string {
-	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\x00", "")
-	if d.font == "ReportCode" {
-		return s
-	}
-	return d.tr(s)
+	d.use(d.face)
 }
 
 func (d *pdfDoc) lineHeight() float64 { return d.size * pdfLineFactor }
@@ -93,13 +102,11 @@ func (d *pdfDoc) addPage() {
 	d.fill("#ffffff")
 	d.f.Rect(0, 0, d.width, d.height, "F")
 	d.f.SetXY(pdfMarginSide, pdfMarginTop)
-	if d.font != "" {
-		d.f.SetFont(d.font, d.style, d.size)
-	}
+	d.use(d.face)
 }
 
 func (d *pdfDoc) ensureSpace(h float64) {
-	if d.f.GetY() > pdfMarginTop && d.f.GetY()+h > d.height-112 {
+	if d.f.GetY() > pdfMarginTop && d.f.GetY()+h > d.bottom() {
 		d.addPage()
 	}
 }
@@ -108,12 +115,61 @@ func (d *pdfDoc) contentWidth() float64 { return d.width - 2*pdfMarginSide }
 
 // text writes wrapped text at the left margin (PDFKit document.text).
 func (d *pdfDoc) text(s string, gap float64, align string) {
-	d.f.SetX(pdfMarginSide)
-	d.f.MultiCell(d.contentWidth(), d.lineHeight(), d.txt(s), "", align, false)
+	d.flow(d.wrap(s, d.contentWidth()), d.lineHeight(), align)
 	if gap > 0 {
 		d.f.SetY(d.f.GetY() + gap)
 	}
-	d.f.SetX(pdfMarginSide)
+}
+
+const pdfCodeSize = 9.0
+
+// code writes a literal monospaced block and restores the previous font.
+func (d *pdfDoc) code(s string) {
+	face, size := d.face, d.size
+	d.setFont("code", pdfCodeSize)
+	d.flow(d.wrap(s, d.contentWidth()), d.lineHeight()+2, "L")
+	d.face, d.size = face, size
+	d.use(d.face)
+}
+
+// field writes a finding field: a bold label kept with the text under it, with
+// fenced code blocks set in the code face.
+func (d *pdfDoc) field(label, text string) {
+	d.moveDown(0.3)
+	d.setFont("body", 10)
+	lead := min(2, len(d.wrap(text, d.contentWidth())))
+	d.ensureSpace(float64(1+lead) * (d.lineHeight() + 1))
+	d.setFont("heading", 10)
+	d.text(label, 0, "L")
+	d.setFont("body", 10)
+	d.rich(text)
+}
+
+func (d *pdfDoc) rich(text string) {
+	for i, block := range splitFences(text) {
+		if i > 0 {
+			d.moveDown(0.4)
+		}
+		if block.code {
+			d.code(block.text)
+		} else {
+			d.text(block.text, 0, "L")
+		}
+	}
+}
+
+// heading starts a section, keeping its title with the first lead points of
+// whatever follows.
+func (d *pdfDoc) heading(title, colour string, lead float64) {
+	d.setFont("heading", 19)
+	d.ensureSpace(d.lineHeight()*float64(1+len(d.wrap(title, d.contentWidth()))) + 10 + lead)
+	d.moveDown(1)
+	d.color(colour)
+	d.text(title, 0, "L")
+}
+
+func (d *pdfDoc) markHeading() {
+	d.headings = append(d.headings, pdfHeading{d.f.PageNo(), max(0, d.f.GetY()-30)})
 }
 
 // RenderPDF renders the model to PDF bytes.
@@ -125,7 +181,7 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 	size := pdfPageSizes[sizeKey]
 	f := fpdf.NewCustom(&fpdf.InitType{OrientationStr: "P", UnitStr: "pt", Size: fpdf.SizeType{Wd: size[0], Ht: size[1]}})
 	f.SetMargins(pdfMarginSide, pdfMarginTop, pdfMarginSide)
-	f.SetAutoPageBreak(true, pdfMarginBottom)
+	f.SetAutoPageBreak(false, 0) // pdfDoc.flow and ensureSpace own page breaks
 	f.SetCellMargin(0)
 	f.SetTitle(m.Title, true)
 	f.SetAuthor(m.OrganisationName, true)
@@ -137,15 +193,16 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 	f.SetCreator(creator, true)
 	f.SetProducer(creator, true)
 	f.SetCreationDate(time.Now().UTC())
-	f.AddUTF8FontFromBytes("ReportCode", "", notoSansMono)
 	d := &pdfDoc{
 		f: f, width: size[0], height: size[1],
-		tr:       f.UnicodeTranslatorFromDescriptor(""),
+		loaded: map[pdfFace]bool{}, widths: map[pdfWidthKey]float64{},
 		bodyMono: monoFontPattern.MatchString(strings.TrimSpace(m.Theme.BodyFont)) || m.Theme.BodyFont == "ReportCode",
 		headMono: monoFontPattern.MatchString(strings.TrimSpace(m.Theme.HeadingFont)) || m.Theme.HeadingFont == "ReportCode",
 	}
 	primary := safeColour(m.Theme.PrimaryColour, "#174b6b")
-	accent := safeColour(m.Theme.AccentColour, "#d59b2d")
+	// Pale brand colours stay as they are in charts but darken for text.
+	primaryText := readableOnWhite(primary)
+	accentText := readableOnWhite(safeColour(m.Theme.AccentColour, "#d59b2d"))
 	bodySize := safeBodySize(m.Theme.BodySize)
 	d.setFont("body", bodySize)
 	d.addPage()
@@ -184,9 +241,9 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 			} else {
 				d.moveDown(7)
 			}
-			d.color(accent)
+			d.color(accentText)
 			d.setFont("heading", 11)
-			d.text(spaced(strings.ToUpper(m.OrganisationName)), 0, "L")
+			d.text(strings.ToUpper(m.OrganisationName), 0, "L")
 			if deref(m.Tagline) != "" {
 				d.moveDown(0.4)
 				d.color("#52606d")
@@ -194,7 +251,7 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 				d.text(*m.Tagline, 0, "L")
 			}
 			d.moveDown(1)
-			d.color(primary)
+			d.color(primaryText)
 			d.setFont("heading", 30)
 			d.text(m.Title, 0, "L")
 			d.moveDown(1)
@@ -218,7 +275,7 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 				d.text("Testing window: "+or(m.StartDate, "not recorded")+" – "+or(m.EndDate, "not recorded"), 0, "L")
 			}
 			// PDFKit's moveDown(12) at 11pt; clamp so the rule stays on the cover page.
-			y := math.Min(f.GetY()+12*d.lineHeight(), d.height-pdfMarginBottom-40)
+			y := math.Min(f.GetY()+12*d.lineHeight(), d.height-130)
 			d.stroke("#cbd5dc")
 			f.SetLineWidth(1)
 			f.Line(72, y, 72+d.contentWidth(), y)
@@ -232,36 +289,34 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 		if def.Type == "page_break" {
 			continue
 		}
-		d.ensureSpace(90)
-		d.setFont("heading", 19)
-		d.moveDown(1)
-		d.color(primary)
-		d.text(sectionTitle(def), 0, "L")
+		lead, err := d.lead(m, s, bodySize)
+		if err != nil {
+			return nil, err
+		}
+		d.heading(sectionTitle(def), primaryText, lead)
+		if inContents(def.Type) {
+			d.markHeading()
+		}
 		d.setFont("body", bodySize)
 		d.moveDown(0.5)
 		d.color("#263746")
 		switch def.Type {
 		case "code":
-			d.setFont("code", 9)
-			saved := d.size
-			d.f.SetX(pdfMarginSide)
-			f.MultiCell(d.contentWidth(), saved*pdfLineFactor+2, d.txt(content), "", "L", false)
-			d.setFont("body", bodySize)
+			d.code(content)
 		case "image":
 			img, err := loadReportImage(def.Options["imageDataUri"])
 			if err != nil {
 				return nil, err
 			}
 			if img != nil && img.width > 0 && img.height > 0 {
-				scale := math.Min(math.Min(d.contentWidth()/float64(img.width), 430/float64(img.height)), 1)
-				h := float64(img.height) * scale
-				d.ensureSpace(h + 40)
+				w, h := d.imageSize(img)
+				d.ensureSpace(h + d.captionLead(content, bodySize))
 				y := f.GetY()
 				imageSeq++
 				name := fmt.Sprintf("img-%d", imageSeq)
 				opts := fpdf.ImageOptions{ImageType: img.kind}
 				if info := f.RegisterImageOptionsReader(name, opts, bytes.NewReader(img.bytes)); info != nil && !f.Err() {
-					f.ImageOptions(name, 72, y, float64(img.width)*scale, h, false, opts, 0, "")
+					f.ImageOptions(name, 72, y, w, h, false, opts, 0, "")
 					f.SetY(y + h + 10)
 				} else if f.Err() {
 					return nil, f.Error()
@@ -275,13 +330,14 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 				d.text(content, 8, "L")
 			}
 		}
-		pdfDataSection(d, m, def.Type, primary, accent)
+		pdfDataSection(d, m, def.Type, primary, primaryText, accentText)
 	}
 	if len(m.Signatures) > 0 {
 		d.addPage()
-		d.color(primary)
+		d.color(primaryText)
 		d.setFont("heading", 19)
-		d.text("Approvals and signatures", 0, "L")
+		d.text(signaturesTitle, 0, "L")
+		d.markHeading()
 		for _, s := range m.Signatures {
 			d.setFont("body", 10)
 			d.moveDown(4)
@@ -296,7 +352,6 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 		}
 	}
 	// Running furniture on every page (PDFKit bufferPages loop).
-	f.SetAutoPageBreak(false, 0)
 	total := f.PageCount()
 	contentW := d.contentWidth()
 	footerY := d.height - 82
@@ -308,24 +363,23 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 			f.SetAlpha(0.08, "Normal")
 			d.color("#93a1ad")
 			d.setFont("heading", 54)
-			f.SetXY(80, d.height/2-30)
-			f.MultiCell(d.width-160, 54*pdfLineFactor, d.txt(wm), "", "C", false)
+			for i, line := range d.wrap(wm, d.width-160) {
+				d.drawLine(line, 80, d.height/2-30+float64(i)*d.lineHeight(), d.width-160, d.lineHeight(), "C")
+			}
 			f.SetAlpha(1, "Normal")
 			f.TransformEnd()
 		}
 		d.color("#64748b")
 		d.setFont("body", 8)
-		f.SetXY(72, 34)
-		f.CellFormat(contentW/2, 10, d.txt(clip(d, or(m.Theme.HeaderLeft, m.OrganisationName), contentW/2)), "", 0, "L", false, 0, "")
-		f.SetXY(72+contentW/2, 34)
-		f.CellFormat(contentW/2, 10, d.txt(clip(d, or(m.Theme.HeaderRight, m.Classification), contentW/2)), "", 0, "R", false, 0, "")
-		f.SetXY(72, footerY)
-		f.CellFormat(contentW/2, 10, d.txt(clip(d, or(m.Theme.FooterLeft, m.EngagementReference), contentW/2)), "", 0, "L", false, 0, "")
+		d.label(or(m.Theme.HeaderLeft, m.OrganisationName), 72, 34, contentW/2, 10, "L")
+		d.label(or(m.Theme.HeaderRight, m.Classification), 72+contentW/2, 34, contentW/2, 10, "R")
+		d.label(or(m.Theme.FooterLeft, m.EngagementReference), 72, footerY, contentW/2, 10, "L")
 		if m.Theme.ShowPageNumbers {
-			f.SetXY(72+contentW/2, footerY)
-			f.CellFormat(contentW/2, 10, fmt.Sprintf("Page %d of %d", page, total), "", 0, "R", false, 0, "")
+			d.label(fmt.Sprintf("Page %d of %d", page, total), 72+contentW/2, footerY, contentW/2, 10, "R")
 		}
 	}
+	d.numberContents(m.Theme.ShowPageNumbers)
+	f.SetPage(total)
 	if err := f.Error(); err != nil {
 		return nil, err
 	}
@@ -336,177 +390,305 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// lineCount mirrors the wrapped line count MultiCell will produce.
-func (d *pdfDoc) lineCount(s string, w float64) int {
-	if d.font == "ReportCode" {
-		return max(1, len(d.f.SplitText(s, w)))
-	}
-	n := 0
-	for _, para := range strings.Split(d.txt(s), "\n") {
-		n += max(1, len(d.f.SplitLines([]byte(para), w)))
-	}
-	return n
-}
-
-// spaced approximates PDFKit characterSpacing: 1.5 on the cover kicker.
-func spaced(s string) string { return s }
-
-// clip shortens a single-line label to width (PDFKit lineBreak:false clips).
-func clip(d *pdfDoc, s string, width float64) string {
-	if width <= 0 {
-		return ""
-	}
-	s = strings.ReplaceAll(s, "\n", " ")
-	if s == "" || d.f.GetStringWidth(d.txt(s)) <= width {
-		return s
-	}
-	r := []rune(s)
-	lo, hi := 0, len(r)
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if d.f.GetStringWidth(d.txt(string(r[:mid]))) <= width {
-			lo = mid
-		} else {
-			hi = mid - 1
+// numberContents links each contents entry to its section and, when the
+// document shows page numbers, prints the page the section starts on.
+func (d *pdfDoc) numberContents(showNumbers bool) {
+	for _, entry := range d.contents {
+		if entry.heading >= len(d.headings) {
+			continue
+		}
+		target := d.headings[entry.heading]
+		d.f.SetPage(entry.page)
+		link := d.f.AddLink()
+		d.f.SetLink(link, target.y, target.page)
+		d.f.Link(pdfMarginSide, entry.y, d.contentWidth(), entry.height, link)
+		if !showNumbers {
+			continue
+		}
+		d.setFont("body", pdfContentsSize)
+		d.color("#263746")
+		right := pdfMarginSide + d.contentWidth()
+		d.label(strconv.Itoa(target.page), right-30, entry.y, 30, entry.height, "R")
+		if from, to, y := entry.x+6, right-26, entry.y+entry.height*0.72; to > from {
+			d.stroke("#cbd5dc")
+			d.f.SetLineWidth(0.5)
+			d.f.SetDashPattern([]float64{0.5, 3}, 0)
+			d.f.Line(from, y, to, y)
+			d.f.SetDashPattern([]float64{}, 0)
 		}
 	}
-	return string(r[:lo])
 }
 
-func pdfDataSection(d *pdfDoc, m *DocumentModel, t, primary, accent string) {
+// lead is the height of the first part of a section that must share a page
+// with its heading.
+func (d *pdfDoc) lead(m *DocumentModel, s ModelSection, bodySize float64) (float64, error) {
+	def, content := s.Definition, deref(s.Content)
+	if def.Type == "image" {
+		img, err := loadReportImage(def.Options["imageDataUri"])
+		if err != nil {
+			return 0, err
+		}
+		if img != nil {
+			_, h := d.imageSize(img)
+			return h + d.captionLead(content, bodySize), nil
+		}
+	}
+	if content != "" {
+		d.setFont("body", bodySize)
+		return float64(min(3, len(d.wrap(content, d.contentWidth())))) * d.lineHeight(), nil
+	}
+	switch def.Type {
+	case "findings":
+		if len(m.Findings) > 0 {
+			return pdfFindingLead, nil
+		}
+	case "chart", "risk_matrix":
+		return pdfChartHeight + 60, nil
+	case "scope":
+		return pdfTableLead(d, []string{"Name", "Value", "Status"}, scopeRows(m)), nil
+	case "assets":
+		return pdfTableLead(d, []string{"Asset", "Type", "Identifier"}, assetRows(m, false)), nil
+	case "evidence":
+		return pdfTableLead(d, []string{"File", "Type", "Classification"}, evidenceRows(m, false)), nil
+	}
+	if extra := structuredSection(m, def.Type); extra != nil && extra.kind == "table" {
+		return pdfTableLead(d, extra.headers, extra.rows), nil
+	}
+	return 40, nil
+}
+
+func (d *pdfDoc) imageSize(img *reportImage) (w, h float64) {
+	scale := math.Min(math.Min(d.contentWidth()/float64(img.width), 430/float64(img.height)), 1)
+	return float64(img.width) * scale, float64(img.height) * scale
+}
+
+func (d *pdfDoc) captionLead(caption string, bodySize float64) float64 {
+	if caption == "" {
+		return 10
+	}
+	d.setFont("body", bodySize)
+	return 10 + float64(min(3, len(d.wrap(caption, d.contentWidth()))))*d.lineHeight()
+}
+
+const (
+	pdfContentsSize = 10.5
+	pdfChartHeight  = 120.0
+	pdfFindingLead  = 170.0
+)
+
+func pdfDataSection(d *pdfDoc, m *DocumentModel, t, primary, primaryText, accentText string) {
 	switch t {
 	case "findings":
 		for _, fd := range m.Findings {
-			d.ensureSpace(170)
+			d.ensureSpace(pdfFindingLead)
 			d.setFont("heading", 9)
 			d.moveDown(1)
-			d.color(accent)
+			d.color(accentText)
 			d.text(strings.ToUpper(fd.Severity), 0, "L")
-			d.color(primary)
+			d.color(primaryText)
 			d.setFont("heading", 13)
 			d.text(fd.Identifier+": "+fd.Title, 0, "L")
 			d.color("#263746")
 			d.setFont("body", 10)
-			d.text(deref(fd.ExecutiveSummary), 5, "L")
-			if deref(fd.CVSSScore) != "" || deref(fd.CVSSVector) != "" {
-				d.setFont("heading", 10)
-				d.text("CVSS", 0, "L")
-				d.setFont("body", 10)
-				var parts []string
-				for _, p := range []string{deref(fd.CVSSScore), deref(fd.CVSSVector)} {
-					if p != "" {
-						parts = append(parts, p)
-					}
-				}
-				d.text(strings.Join(parts, " "), 0, "L")
+			if summary := deref(fd.ExecutiveSummary); strings.TrimSpace(summary) != "" {
+				d.moveDown(0.2)
+				d.rich(summary)
 			}
-			for _, fb := range FindingFieldBlocks(fd) {
-				d.moveDown(0.3)
-				d.setFont("heading", 10)
-				d.text(fb.Label, 0, "L")
-				d.setFont("body", 10)
-				d.text(fb.Text, 0, "L")
+			var parts []string
+			for _, p := range []string{deref(fd.CVSSScore), deref(fd.CVSSVector)} {
+				if p != "" {
+					parts = append(parts, p)
+				}
+			}
+			if len(parts) > 0 {
+				d.field("CVSS", strings.Join(parts, " "))
+			}
+			for _, fb := range recordedFieldBlocks(fd) {
+				d.field(fb.Label, fb.Text)
 			}
 		}
 	case "scope":
-		pdfRows(d, []string{"Name", "Value", "Status"}, scopeRows(m))
+		pdfRows(d, []string{"Name", "Value", "Status"}, scopeRows(m), primaryText)
 	case "assets":
-		pdfRows(d, []string{"Asset", "Type", "Identifier"}, assetRows(m, false))
+		pdfRows(d, []string{"Asset", "Type", "Identifier"}, assetRows(m, false), primaryText)
 	case "evidence":
-		pdfRows(d, []string{"File", "Type", "Classification"}, evidenceRows(m, false))
+		pdfRows(d, []string{"File", "Type", "Classification"}, evidenceRows(m, false), primaryText)
 	case "chart", "risk_matrix":
 		pdfSeverityChart(d, m.SeverityCounts, primary)
-		pdfRows(d, []string{"Severity", "Findings"}, SeverityChartRows(m.SeverityCounts))
+		pdfRows(d, []string{"Severity", "Findings"}, SeverityChartRows(m.SeverityCounts), primaryText)
 		if t == "risk_matrix" && m.RiskMatrix != nil {
 			h, r := RiskMatrixTable(m.RiskMatrix)
-			pdfRows(d, h, r)
+			pdfRows(d, h, r, primaryText)
 		}
 	}
-	if extra := structuredSection(m, t); extra != nil {
-		if extra.kind == "table" {
-			pdfRows(d, extra.headers, extra.rows)
-		} else {
-			for _, item := range extra.items {
-				d.setFont("body", 10.5)
-				d.moveDown(0.2)
-				d.text(item, 0, "L")
-			}
+	extra := structuredSection(m, t)
+	if extra == nil {
+		return
+	}
+	if extra.kind == "table" {
+		pdfRows(d, extra.headers, extra.rows, primaryText)
+		return
+	}
+	for i, item := range extra.items {
+		d.setFont("body", pdfContentsSize)
+		d.moveDown(0.2)
+		lines := d.wrap(item, d.contentWidth()-40) // leave room for the page number
+		d.flow(lines, d.lineHeight(), "L")
+		if t == "table_of_contents" {
+			last := lines[len(lines)-1]
+			d.contents = append(d.contents, pdfContentsLine{
+				page: d.f.PageNo(), heading: i,
+				x: pdfMarginSide + last.width, y: d.f.GetY() - d.lineHeight(), height: d.lineHeight(),
+			})
 		}
 	}
 }
 
-func pdfRows(d *pdfDoc, headers []string, rows [][]string) {
+const (
+	pdfCellLine  = 10.0 // line height inside table cells
+	pdfCellInset = 14.0 // vertical padding of a row
+	pdfTableGap  = 8.0
+	pdfSplitMin  = 4 // fewest lines of a split row worth starting on a page
+)
+
+type pdfRow struct {
+	cells  [][]pdfLine
+	lines  int
+	header bool
+}
+
+func (r pdfRow) height() float64 { return math.Max(28, pdfCellInset+float64(r.lines)*pdfCellLine) }
+
+func (d *pdfDoc) cellFont(header bool) {
+	if header {
+		d.setFont("heading", 8.5)
+	} else {
+		d.setFont("body", 8.5)
+	}
+}
+
+func cellPadding(width float64) float64 { return math.Min(6, width/4) }
+
+func (d *pdfDoc) columnWidths(headers []string, rows [][]string) []float64 {
+	words, lines := make([]float64, len(headers)), make([]float64, len(headers))
+	add := func(cells []string, header bool) {
+		d.cellFont(header)
+		for i := range min(len(headers), len(cells)) {
+			line, word := d.measure(cells[i])
+			lines[i] = max(lines[i], line+12.5)
+			words[i] = max(words[i], word+12.5)
+		}
+	}
+	add(headers, true)
+	for _, r := range rows {
+		add(r, false)
+	}
+	return fitColumns(words, lines, d.contentWidth())
+}
+
+func (d *pdfDoc) layoutRow(cells []string, widths []float64, header bool) pdfRow {
+	d.cellFont(header)
+	row := pdfRow{cells: make([][]pdfLine, len(widths)), lines: 1, header: header}
+	for i, w := range widths {
+		if i < len(cells) {
+			row.cells[i] = d.wrap(cells[i], math.Max(1, w-2*cellPadding(w)))
+			row.lines = max(row.lines, len(row.cells[i]))
+		}
+	}
+	return row
+}
+
+// pdfTableLead is the height of a table's header plus the start of its first row.
+func pdfTableLead(d *pdfDoc, headers []string, rows [][]string) float64 {
+	if len(headers) == 0 {
+		return 0
+	}
+	widths := d.columnWidths(headers, rows)
+	h := pdfTableGap + d.layoutRow(headers, widths, true).height()
+	if len(rows) > 0 {
+		h += d.layoutRow(rows[0], widths, false).height()
+	}
+	return math.Min(h, (d.bottom()-pdfMarginTop)/2)
+}
+
+// pdfRows draws a table. Rows move to the next page whole, under a repeated
+// header; only a row taller than a page is split, so no text is ever lost.
+func pdfRows(d *pdfDoc, headers []string, rows [][]string, headerColour string) {
 	if len(headers) == 0 {
 		return
 	}
-	f := d.f
-	x := pdfMarginSide
-	colW := d.contentWidth() / float64(len(headers))
-	padX := math.Min(6, colW/4)
-	innerW := math.Max(1, colW-2*padX)
-	y := f.GetY() + 8
-	var draw func(row []string, header bool)
-	draw = func(row []string, header bool) {
-		if header {
-			d.setFont("heading", 8.5)
-		} else {
-			d.setFont("body", 8.5)
-		}
-		lines := 1
-		for i := range headers {
-			cell := ""
-			if i < len(row) {
-				cell = row[i]
-			}
-			n := d.lineCount(cell, innerW)
-			if n > lines {
-				lines = n
-			}
-		}
-		h := math.Max(28, 14+float64(lines)*10)
-		if f.GetY() < y {
-			f.SetY(y)
-		}
-		before := f.PageNo()
-		d.ensureSpace(h + 8)
-		if f.PageNo() != before {
-			y = f.GetY() + 8
-			if !header {
-				draw(headers, true)
-				d.setFont("body", 8.5)
-			}
-		}
-		for i := range headers {
-			cell := ""
-			if i < len(row) {
-				cell = row[i]
-			}
-			if header {
+	d.ensureSpace(pdfTableLead(d, headers, rows))
+	widths := d.columnWidths(headers, rows)
+	headerRow := d.layoutRow(headers, widths, true)
+	y := d.f.GetY() + pdfTableGap
+	draw := func(r pdfRow, from, count int) {
+		h := pdfRow{lines: count}.height()
+		d.cellFont(r.header)
+		x := pdfMarginSide
+		for i, w := range widths {
+			if r.header {
 				d.fill("#eef3f6")
 			} else {
 				d.fill("#ffffff")
 			}
 			d.stroke("#cbd5dc")
-			f.SetLineWidth(0.5)
-			f.Rect(x+float64(i)*colW, y, colW, h, "FD")
-			if header {
-				d.color("#174b6b")
+			d.f.SetLineWidth(0.5)
+			d.f.Rect(x, y, w, h, "FD")
+			if r.header {
+				d.color(headerColour)
 			} else {
 				d.color("#263746")
 			}
-			f.SetAutoPageBreak(false, 0)
-			f.SetXY(x+float64(i)*colW+padX, y+7)
-			f.MultiCell(innerW, 10, d.txt(cell), "", "L", false)
-			f.SetAutoPageBreak(true, pdfMarginBottom)
+			pad := cellPadding(w)
+			for n := from; n < min(from+count, len(r.cells[i])); n++ {
+				d.drawLine(r.cells[i][n], x+pad, y+7+float64(n-from)*pdfCellLine, w-2*pad, pdfCellLine, "L")
+			}
+			x += w
 		}
 		y += h
-		f.SetY(y)
 	}
-	draw(headers, true)
-	for _, r := range rows {
-		draw(r, false)
+	pageHeight := d.bottom() - pdfMarginTop - pdfTableGap
+	repeatHeader := headerRow.height() <= pageHeight/3
+	nextPage := func() {
+		d.addPage()
+		y = pdfMarginTop + pdfTableGap
+		if repeatHeader {
+			draw(headerRow, 0, headerRow.lines)
+		}
 	}
-	f.SetXY(pdfMarginSide, y+8)
+	place := func(r pdfRow) {
+		available := pageHeight
+		if repeatHeader && !r.header {
+			available -= headerRow.height()
+		}
+		if y+r.height() <= d.bottom()+0.01 {
+			draw(r, 0, r.lines)
+			return
+		}
+		if r.height() <= available+0.01 {
+			nextPage()
+			draw(r, 0, r.lines)
+			return
+		}
+		for from := 0; from < r.lines; {
+			fit := int((d.bottom() - y - pdfCellInset) / pdfCellLine)
+			if fit < min(pdfSplitMin, r.lines-from) && y > pdfMarginTop+pdfTableGap+headerRow.height()+1 {
+				nextPage()
+				fit = int((d.bottom() - y - pdfCellInset) / pdfCellLine)
+			}
+			count := min(max(fit, 1), r.lines-from)
+			draw(r, from, count)
+			from += count
+			if from < r.lines {
+				nextPage()
+			}
+		}
+	}
+	place(headerRow)
+	for _, cells := range rows {
+		place(d.layoutRow(cells, widths, false))
+	}
+	d.f.SetXY(pdfMarginSide, y+pdfTableGap)
 }
 
 func pdfSeverityChart(d *pdfDoc, c Counts, primary string) {
@@ -520,25 +702,22 @@ func pdfSeverityChart(d *pdfDoc, c Counts, primary string) {
 			maxVal = e.Value
 		}
 	}
-	const chartHeight = 120.0
-	d.ensureSpace(chartHeight + 50)
-	baseY := f.GetY() + chartHeight + 10
+	d.ensureSpace(pdfChartHeight + 60)
+	baseY := f.GetY() + pdfChartHeight + 22 // clears the count above the tallest bar
 	slotW := d.contentWidth() / float64(len(c))
 	barW := math.Min(44, math.Max(16, slotW-16))
 	d.setFont("body", 9)
 	for i, e := range c {
-		barH := math.Max(4, float64(e.Value)/float64(maxVal)*chartHeight)
+		barH := math.Max(4, float64(e.Value)/float64(maxVal)*pdfChartHeight)
 		slotX := pdfMarginSide + float64(i)*slotW
 		barX := slotX + (slotW-barW)/2
 		y := baseY - barH
 		d.fill(primary)
 		f.Rect(barX, y, barW, barH, "F")
 		d.color("#263746")
-		f.SetXY(slotX, y-14)
-		f.CellFormat(slotW, 10, strconv.Itoa(e.Value), "", 0, "C", false, 0, "")
+		d.label(strconv.Itoa(e.Value), slotX, y-14, slotW, 10, "C")
 		d.color("#53616d")
-		f.SetXY(slotX, baseY+6)
-		f.CellFormat(slotW, 10, d.txt(clip(d, e.Key, slotW-4)), "", 0, "C", false, 0, "")
+		d.label(e.Key, slotX+2, baseY+6, slotW-4, 10, "C")
 	}
 	f.SetXY(pdfMarginSide, baseY+28)
 }

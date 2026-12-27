@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ---- stored zip (src/lib/reports/office-zip.ts) --------------------------
@@ -150,29 +152,52 @@ func renderXLSX(m *DocumentModel) []byte {
 	}
 	var sheetRows strings.Builder
 	for r, row := range rows {
+		style := 1 // wrapped, top aligned
+		if r == 0 {
+			style = 2 // header
+		}
 		fmt.Fprintf(&sheetRows, `<row r="%d">`, r+1)
 		for c, cell := range row {
-			fmt.Fprintf(&sheetRows, `<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, xlsxColumn(c), r+1, escapeXML(guardSpreadsheetFormula(cell)))
+			fmt.Fprintf(&sheetRows, `<c r="%s%d" s="%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, xlsxColumn(c), r+1, style, escapeXML(guardSpreadsheetFormula(cell)))
 		}
 		sheetRows.WriteString("</row>")
 	}
-	sheet := xmlHeader + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` + sheetRows.String() + `</sheetData></worksheet>`
+	var cols strings.Builder
+	for c, header := range headers {
+		longest := 0
+		for _, row := range rows[1:] {
+			for _, line := range normaliseLines(row[c]) {
+				longest = max(longest, utf8.RuneCountInString(line))
+			}
+		}
+		fmt.Fprintf(&cols, `<col min="%d" max="%d" width="%d" customWidth="1"/>`, c+1, c+1, min(60, max(longest, len(header))+3))
+	}
+	sheet := xmlHeader + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>` + cols.String() + `</cols><sheetData>` + sheetRows.String() + `</sheetData></worksheet>`
 	return createStoredZip([]zipEntry{
 		{"[Content_Types].xml", []byte(xmlHeader + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
 <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
 <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
 </Types>`)},
 		{"_rels/.rels", []byte(xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>`)},
 		{"xl/workbook.xml", []byte(xmlHeader + `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets><sheet name="Findings" sheetId="1" r:id="rId1"/></sheets>
+<bookViews><workbookView/></bookViews><sheets><sheet name="Findings" sheetId="1" r:id="rId1"/></sheets>
 </workbook>`)},
 		{"xl/_rels/workbook.xml.rels", []byte(xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`)},
+		{"xl/styles.xml", []byte(xmlHeader + `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
+<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEF3F6"/></patternFill></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>
+</styleSheet>`)},
 		{"xl/worksheets/sheet1.xml", []byte(sheet)},
 	})
 }
@@ -185,7 +210,45 @@ func normaliseLines(s string) []string {
 	return strings.Split(s, "\n")
 }
 
+const (
+	pptxSlideHeight = 6858000
+	pptxPoint       = 12700 // EMU
+	pptxBodyLines   = 15    // 18pt lines that fit under a one-line title
+)
+
+// pptxLines estimates how many lines text wraps to on a slide at size points.
+func pptxLines(text string, size float64) int {
+	perLine := int(633 / (size * 0.55)) // text box width over an average glyph
+	total := 0
+	for _, line := range normaliseLines(text) {
+		used, lines := 0, 1
+		for _, word := range strings.Fields(line) {
+			n := utf8.RuneCountInString(word)
+			if used > 0 && used+1+n > perLine {
+				lines, used = lines+1, 0
+			}
+			if used > 0 {
+				used++
+			}
+			used += n
+			lines += (used - 1) / perLine
+			used = (used-1)%perLine + 1
+		}
+		total += lines
+	}
+	return total
+}
+
 func pptxSlide(index int, title, body string) string {
+	// PowerPoint does not shrink or move boxes when it opens a file, so size
+	// long titles here and start the body underneath them.
+	size := 32
+	for size > 18 && pptxLines(title, float64(size)) > 4 {
+		size -= 2
+	}
+	titleHeight := max(914400, (pptxLines(title, float64(size))*size*12/10+16)*pptxPoint)
+	bodyTop := max(1371600, 274320+titleHeight+91440)
+	bodyHeight := max(914400, pptxSlideHeight-bodyTop-457200)
 	var paras strings.Builder
 	for _, line := range normaliseLines(body) {
 		if line == "" {
@@ -197,28 +260,41 @@ func pptxSlide(index int, title, body string) string {
 <p:cSld><p:spTree>
 <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
 <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title ` + fmt.Sprint(index) + `"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-<p:spPr><a:xfrm><a:off x="457200" y="274320"/><a:ext cx="8229600" cy="914400"/></a:xfrm></p:spPr>
-<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="3200" b="1"/><a:t>` + escapeXML(title) + `</a:t></a:r></a:p></p:txBody></p:sp>
+<p:spPr><a:xfrm><a:off x="457200" y="274320"/><a:ext cx="8229600" cy="` + fmt.Sprint(titleHeight) + `"/></a:xfrm></p:spPr>
+<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="` + fmt.Sprint(size*100) + `" b="1"/><a:t>` + escapeXML(title) + `</a:t></a:r></a:p></p:txBody></p:sp>
 <p:sp><p:nvSpPr><p:cNvPr id="3" name="Body ` + fmt.Sprint(index) + `"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-<p:spPr><a:xfrm><a:off x="457200" y="1371600"/><a:ext cx="8229600" cy="4572000"/></a:xfrm></p:spPr>
+<p:spPr><a:xfrm><a:off x="457200" y="` + fmt.Sprint(bodyTop) + `"/><a:ext cx="8229600" cy="` + fmt.Sprint(bodyHeight) + `"/></a:xfrm></p:spPr>
 <p:txBody><a:bodyPr/><a:lstStyle/>` + paras.String() + `</p:txBody></p:sp>
 </p:spTree></p:cSld></p:sld>`
 }
 
 func renderPPTX(m *DocumentModel) []byte {
 	slides := []string{pptxSlide(1, m.Title, m.ClientName+" · "+m.EngagementReference+"\n"+m.Classification)}
-	for i, c := range m.SeverityCounts {
-		var lines []string
+	for _, c := range m.SeverityCounts {
+		title := c.Key + " findings"
+		body, used := fmt.Sprintf("%d finding(s)\n", c.Value), 2
+		listed := false
 		for _, f := range m.Findings {
-			if f.Severity == c.Key {
-				lines = append(lines, f.Identifier+": "+f.Title)
+			if f.Severity != c.Key {
+				continue
 			}
+			line := strings.Join(normaliseLines(f.Identifier+": "+f.Title), " ")
+			n := pptxLines(line, 18)
+			if listed && used+n > pptxBodyLines { // carry on instead of running off the slide
+				slides = append(slides, pptxSlide(len(slides)+1, title, body))
+				title, body, used, listed = c.Key+" findings (continued)", "", 0, false
+			}
+			if body != "" {
+				body += "\n"
+			}
+			body += line
+			used += n
+			listed = true
 		}
-		list := strings.Join(lines, "\n")
-		if list == "" {
-			list = "None"
+		if !listed {
+			body += "\nNone"
 		}
-		slides = append(slides, pptxSlide(i+2, c.Key+" findings", fmt.Sprintf("%d finding(s)\n\n%s", c.Value, list)))
+		slides = append(slides, pptxSlide(len(slides)+1, title, body))
 	}
 	var ids, rels, overrides strings.Builder
 	for i := range slides {
@@ -291,6 +367,8 @@ var docxPageSizes = map[string][2]int{"LETTER": {12240, 15840}, "A4": {11906, 16
 
 type docxWriter struct {
 	body    strings.Builder
+	width   int     // text width in twips; zero means Letter
+	size    float64 // body text size in points; zero means 11
 	media   []zipEntry
 	rels    []string
 	nextRel int
@@ -352,42 +430,132 @@ func (w *docxWriter) heading(level int, text string, pageBreak bool) {
 
 func (w *docxWriter) pageBreak() { w.para("", `<w:r><w:br w:type="page"/></w:r>`) }
 
-func columnWidths(count int) []int {
-	base := 9360 / count
-	out := make([]int, count)
-	for i := range out {
-		out[i] = base
+const docxMargin = 1440
+
+func (w *docxWriter) textWidth() int {
+	if w.width > 0 {
+		return w.width
 	}
-	out[count-1] = 9360 - base*(count-1)
+	return docxPageSizes["LETTER"][0] - 2*docxMargin
+}
+
+// codeLines writes literal text one monospaced paragraph per line.
+func (w *docxWriter) codeLines(text string) {
+	lines := normaliseLines(text)
+	for i, line := range lines {
+		if line == "" {
+			line = " "
+		}
+		after := 0
+		if i == len(lines)-1 {
+			after = 120
+		}
+		w.para(fmt.Sprintf(`<w:spacing w:after="%d" w:line="240"/>`, after), run(expandTabs(line), fontProps("Courier New")+`<w:sz w:val="18"/>`))
+	}
+}
+
+// richText writes a finding field, setting fenced code in the code font.
+func (w *docxWriter) richText(text string) {
+	for _, block := range splitFences(text) {
+		if block.code {
+			w.codeLines(block.text)
+		} else {
+			w.textPara("", block.text)
+		}
+	}
+}
+
+// textWidths estimates, in twips, the widest line and the widest word of a
+// cell. Word measures the real font; this errs wide so short words such as
+// identifiers are not broken.
+func (w *docxWriter) textWidths(cell string) (line, word float64) {
+	twips := 20 * w.size
+	if w.size == 0 {
+		twips = 220
+	}
+	for _, l := range normaliseLines(cell) {
+		x, run := 0.0, 0.0
+		for _, r := range l {
+			em := 0.57
+			switch {
+			case strings.ContainsRune("MWmw@%", r):
+				em = 0.92
+			case unicode.IsUpper(r):
+				em = 0.75
+			}
+			x += em * twips
+			run += em * twips
+			if r == ' ' {
+				run = 0
+			}
+			word = max(word, run)
+		}
+		line = max(line, x)
+	}
+	return line, word
+}
+
+func (w *docxWriter) columnWidths(headers []string, rows [][]string) []int {
+	const padding = 260
+	words, lines := make([]float64, len(headers)), make([]float64, len(headers))
+	for _, row := range append([][]string{headers}, rows...) {
+		for i := range min(len(headers), len(row)) {
+			line, word := w.textWidths(row[i])
+			lines[i], words[i] = max(lines[i], line+padding), max(words[i], word+padding)
+		}
+	}
+	out := make([]int, len(headers))
+	left := w.textWidth()
+	for i, width := range fitColumns(words, lines, float64(left)) {
+		out[i] = int(width)
+		left -= out[i]
+	}
+	out[len(out)-1] += left
 	return out
+}
+
+const (
+	docxCellMargins = `<w:tcMar><w:top w:w="100" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar>`
+	docxCellSpacing = `<w:spacing w:after="0"/>`
+	docxBorders     = `<w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders>`
+)
+
+// separateTables keeps Word from joining two adjacent tables into one.
+func (w *docxWriter) separateTables() {
+	if strings.HasSuffix(w.body.String(), "</w:tbl>") {
+		w.para(`<w:spacing w:after="0" w:line="200" w:lineRule="exact"/>`)
+	}
 }
 
 func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
 	if len(headers) == 0 {
 		return
 	}
-	widths := columnWidths(len(headers))
+	w.separateTables()
+	widths := w.columnWidths(headers, rows)
 	var b strings.Builder
-	b.WriteString(`<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblInd w:w="120" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>`)
+	fmt.Fprintf(&b, `<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa"/><w:tblInd w:w="120" w:type="dxa"/>%s<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>`, w.textWidth(), docxBorders)
 	for _, wd := range widths {
 		fmt.Fprintf(&b, `<w:gridCol w:w="%d"/>`, wd)
 	}
 	b.WriteString(`</w:tblGrid>`)
-	margins := `<w:tcMar><w:top w:w="100" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar>`
-	b.WriteString(`<w:tr><w:trPr><w:tblHeader/></w:trPr>`)
+	b.WriteString(`<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>`)
 	for i, h := range headers {
-		fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/>%s</w:tcPr><w:p>%s</w:p></w:tc>`,
-			widths[i], margins, runsWithLineBreaks(h, `<w:b/><w:color w:val="`+primary+`"/>`))
+		fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/>%s</w:tcPr><w:p><w:pPr><w:keepNext/>%s</w:pPr>%s</w:p></w:tc>`,
+			widths[i], docxCellMargins, docxCellSpacing, runsWithLineBreaks(h, `<w:b/><w:color w:val="`+primary+`"/>`))
 	}
 	b.WriteString(`</w:tr>`)
 	for _, row := range rows {
 		b.WriteString(`<w:tr>`)
+		if w.rowLines(row, widths) <= 30 { // taller rows must be free to split
+			b.WriteString(`<w:trPr><w:cantSplit/></w:trPr>`)
+		}
 		for i := range headers {
 			cell := ""
 			if i < len(row) {
 				cell = row[i]
 			}
-			fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>%s</w:tcPr><w:p>%s</w:p></w:tc>`, widths[i], margins, runsWithLineBreaks(cell, ""))
+			fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>%s</w:tcPr><w:p><w:pPr>%s</w:pPr>%s</w:p></w:tc>`, widths[i], docxCellMargins, docxCellSpacing, runsWithLineBreaks(cell, ""))
 		}
 		b.WriteString(`</w:tr>`)
 	}
@@ -395,23 +563,38 @@ func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
 	w.body.WriteString(b.String())
 }
 
-func (w *docxWriter) severityBars(c Counts, primary string) {
+// rowLines estimates the tallest cell of a row in text lines.
+func (w *docxWriter) rowLines(row []string, widths []int) int {
+	tallest := 1
+	for i := range min(len(row), len(widths)) {
+		lines := 0
+		for _, l := range normaliseLines(row[i]) {
+			width, _ := w.textWidths(l)
+			lines += 1 + int(width/max(1, float64(widths[i]-240)))
+		}
+		tallest = max(tallest, lines)
+	}
+	return tallest
+}
+
+func (w *docxWriter) severityBars(c Counts, primary, primaryText string) {
 	if len(c) == 0 {
 		return
 	}
-	max := 1
+	w.separateTables()
+	highest := 1
 	for _, e := range c {
-		if e.Value > max {
-			max = e.Value
-		}
+		highest = max(highest, e.Value)
 	}
+	labelWidth := w.textWidth() / 4
+	barWidth := w.textWidth() - labelWidth
 	var b strings.Builder
-	b.WriteString(`<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="2340"/><w:gridCol w:w="7020"/></w:tblGrid>`)
+	fmt.Fprintf(&b, `<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa"/><w:tblInd w:w="120" w:type="dxa"/>%s</w:tblPr><w:tblGrid><w:gridCol w:w="%d"/><w:gridCol w:w="%d"/></w:tblGrid>`, w.textWidth(), docxBorders, labelWidth, barWidth)
 	for _, e := range c {
-		bars := int(math.Max(1, math.Round(float64(e.Value)/float64(max)*20)))
-		fmt.Fprintf(&b, `<w:tr><w:tc><w:tcPr><w:tcW w:w="2340" w:type="dxa"/></w:tcPr><w:p>%s</w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="7020" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/></w:tcPr><w:p>%s</w:p></w:tc></w:tr>`,
-			run(fmt.Sprintf("%s: %d", e.Key, e.Value), `<w:b/><w:color w:val="`+primary+`"/>`),
-			run(strings.Repeat("█", bars), `<w:color w:val="`+primary+`"/>`))
+		bars := int(math.Max(1, math.Round(float64(e.Value)/float64(highest)*20)))
+		fmt.Fprintf(&b, `<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>%s</w:tcPr><w:p><w:pPr><w:keepNext/>%s</w:pPr>%s</w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/>%s</w:tcPr><w:p><w:pPr><w:keepNext/>%s</w:pPr>%s</w:p></w:tc></w:tr>`,
+			labelWidth, docxCellMargins, docxCellSpacing, run(fmt.Sprintf("%s: %d", e.Key, e.Value), `<w:b/><w:color w:val="`+primaryText+`"/>`),
+			barWidth, docxCellMargins, docxCellSpacing, run(strings.Repeat("█", bars), `<w:color w:val="`+primary+`"/>`))
 	}
 	b.WriteString(`</w:tbl>`)
 	w.body.WriteString(b.String())
@@ -444,9 +627,16 @@ func (w *docxWriter) image(img *reportImage, title, description, name string) {
 // Heading1/Heading2 styles, fixed-width shaded tables, severity bars, inline
 // screenshots, header/footer with PAGE field, signatures page).
 func RenderDOCX(m *DocumentModel) ([]byte, error) {
-	primary := safeHex(m.Theme.PrimaryColour, "174B6B")
+	// Pale brand colours stay as they are in charts but darken for text.
+	bars := safeHex(m.Theme.PrimaryColour, "174B6B")
+	primary := safeHex(readableOnWhite("#"+bars), "174B6B")
+	accent := safeHex(readableOnWhite("#"+safeHex(m.Theme.AccentColour, "D59B2D")), "D59B2D")
 	const muted = "53616D"
-	w := &docxWriter{}
+	size := docxPageSizes["LETTER"]
+	if deref(m.Theme.PageSize) == "A4" {
+		size = docxPageSizes["A4"]
+	}
+	w := &docxWriter{width: size[0] - 2*docxMargin, size: safeBodySize(m.Theme.BodySize)}
 	for _, s := range m.Sections {
 		d, content := s.Definition, s.Content
 		if d.Type == "page_break" {
@@ -462,7 +652,7 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 				}
 			}
 			w.para(`<w:spacing`+coverTop+` w:after="360"/>`, run(strings.ToUpper(m.OrganisationName),
-				`<w:b/><w:color w:val="`+safeHex(m.Theme.AccentColour, "D59B2D")+`"/><w:sz w:val="22"/>`+fontProps(m.Theme.HeadingFont)))
+				`<w:b/><w:color w:val="`+accent+`"/><w:sz w:val="22"/>`+fontProps(m.Theme.HeadingFont)))
 			if deref(m.Tagline) != "" {
 				w.para(`<w:spacing w:after="200"/>`, run(*m.Tagline, `<w:color w:val="`+muted+`"/><w:sz w:val="22"/>`+fontProps(m.Theme.BodyFont)))
 			}
@@ -488,12 +678,7 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 		w.heading(1, sectionTitle(d), pageBreakBefore(d))
 		switch d.Type {
 		case "code":
-			for _, line := range normaliseLines(deref(content)) {
-				if line == "" {
-					line = " "
-				}
-				w.para(`<w:spacing w:after="0" w:line="240"/>`, run(line, fontProps("Courier New")+`<w:sz w:val="18"/>`))
-			}
+			w.codeLines(deref(content))
 		case "image":
 			img, err := loadReportImage(d.Options["imageDataUri"])
 			if err != nil {
@@ -510,36 +695,38 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 				w.textPara("", *content)
 			}
 		}
-		docxDataSection(w, m, d.Type, primary)
+		docxDataSection(w, m, d.Type, bars, primary)
 	}
 	if len(m.Signatures) > 0 {
-		w.heading(1, "Approvals and signatures", true)
+		w.heading(1, signaturesTitle, true)
 		for _, s := range m.Signatures {
 			w.para(`<w:pBdr><w:top w:val="single" w:sz="4" w:space="1" w:color="475569"/></w:pBdr><w:spacing w:before="800" w:after="80"/>`,
 				run(s.Label+" - "+s.Role, `<w:sz w:val="20"/>`))
 			w.para(`<w:spacing w:after="240"/>`)
 		}
 	}
-	size := docxPageSizes["LETTER"]
-	if deref(m.Theme.PageSize) == "A4" {
-		size = docxPageSizes["A4"]
-	}
 	sect := fmt.Sprintf(`<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader1"/><w:footerReference w:type="default" r:id="rIdFooter1"/><w:pgSz w:w="%d" w:h="%d" w:orient="portrait"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/><w:pgNumType/><w:docGrid w:linePitch="360"/></w:sectPr>`, size[0], size[1])
 	document := xmlHeader + `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>` + w.body.String() + sect + `</w:body></w:document>`
 
-	headerText := or(m.Theme.HeaderLeft, m.OrganisationName) + "    " + or(m.Theme.HeaderRight, m.Classification)
-	header := xmlHeader + `<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="D7DBE2"/></w:pBdr></w:pPr>` + run(headerText, `<w:color w:val="`+muted+`"/><w:sz w:val="16"/>`) + `</w:p>`
+	// A right tab puts the second label at the right margin, as in the PDF.
+	rightTab := fmt.Sprintf(`<w:tabs><w:tab w:val="right" w:pos="%d"/></w:tabs>`, w.textWidth())
+	furniture := `<w:color w:val="` + muted + `"/><w:sz w:val="16"/>`
+	tab := `<w:r><w:tab/></w:r>`
+	header := xmlHeader + `<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="D7DBE2"/></w:pBdr>` + rightTab + `</w:pPr>` +
+		run(or(m.Theme.HeaderLeft, m.OrganisationName), furniture) + tab + run(or(m.Theme.HeaderRight, m.Classification), furniture) + `</w:p>`
 	if deref(m.Theme.Watermark) != "" {
 		header += `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>` + run(*m.Theme.Watermark, `<w:b/><w:color w:val="D9E0E5"/><w:sz w:val="36"/>`) + `</w:p>`
 	}
 	header += `</w:hdr>`
-	footerRuns := run(or(m.Theme.FooterLeft, m.EngagementReference), `<w:color w:val="`+muted+`"/><w:sz w:val="16"/>`)
+	footerRuns := run(or(m.Theme.FooterLeft, m.EngagementReference), furniture)
 	if m.Theme.ShowPageNumbers {
-		mp := `<w:rPr><w:color w:val="` + muted + `"/><w:sz w:val="16"/></w:rPr>`
-		footerRuns += run("    Page ", `<w:color w:val="`+muted+`"/><w:sz w:val="16"/>`) +
-			`<w:r>` + mp + `<w:fldChar w:fldCharType="begin"/></w:r><w:r>` + mp + `<w:instrText xml:space="preserve">PAGE</w:instrText></w:r><w:r>` + mp + `<w:fldChar w:fldCharType="separate"/></w:r><w:r>` + mp + `<w:t>1</w:t></w:r><w:r>` + mp + `<w:fldChar w:fldCharType="end"/></w:r>`
+		mp := rPr(furniture)
+		field := func(code string) string {
+			return `<w:r>` + mp + `<w:fldChar w:fldCharType="begin"/></w:r><w:r>` + mp + `<w:instrText xml:space="preserve">` + code + `</w:instrText></w:r><w:r>` + mp + `<w:fldChar w:fldCharType="separate"/></w:r><w:r>` + mp + `<w:t>1</w:t></w:r><w:r>` + mp + `<w:fldChar w:fldCharType="end"/></w:r>`
+		}
+		footerRuns += tab + run("Page ", furniture) + field("PAGE") + run(" of ", furniture) + field("NUMPAGES")
 	}
-	footer := xmlHeader + `<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:pPr><w:jc w:val="right"/></w:pPr>` + footerRuns + `</w:p></w:ftr>`
+	footer := xmlHeader + `<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:pPr>` + rightTab + `</w:pPr>` + footerRuns + `</w:p></w:ftr>`
 
 	headingStyle := func(id string, level, size, before, after int) string {
 		return fmt.Sprintf(`<w:style w:type="paragraph" w:styleId="%s"><w:name w:val="heading %d"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="%d" w:after="%d"/><w:outlineLvl w:val="%d"/></w:pPr><w:rPr>%s<w:b/><w:color w:val="%s"/><w:sz w:val="%d"/></w:rPr></w:style>`,
@@ -571,7 +758,7 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 	return createStoredZip(entries), nil
 }
 
-func docxDataSection(w *docxWriter, m *DocumentModel, t, primary string) {
+func docxDataSection(w *docxWriter, m *DocumentModel, t, bars, primary string) {
 	switch t {
 	case "findings":
 		for _, f := range m.Findings {
@@ -584,11 +771,13 @@ func docxDataSection(w *docxWriter, m *DocumentModel, t, primary string) {
 			if deref(f.CVSSVector) != "" {
 				vector = " " + *f.CVSSVector
 			}
-			w.para("", run(strings.ToUpper(f.Severity), `<w:b/><w:color w:val="`+primary+`"/>`), run(cvss, ""), run(vector, ""))
-			w.textPara("", deref(f.ExecutiveSummary))
-			for _, fb := range FindingFieldBlocks(f) {
-				w.para("", run(fb.Label, `<w:b/>`))
-				w.textPara("", fb.Text)
+			w.para(`<w:keepNext/>`, run(strings.ToUpper(f.Severity), `<w:b/><w:color w:val="`+primary+`"/>`), run(cvss, ""), run(vector, ""))
+			if summary := deref(f.ExecutiveSummary); strings.TrimSpace(summary) != "" {
+				w.richText(summary)
+			}
+			for _, fb := range recordedFieldBlocks(f) {
+				w.para(`<w:keepNext/>`, run(fb.Label, `<w:b/>`))
+				w.richText(fb.Text)
 			}
 		}
 		return
@@ -602,7 +791,7 @@ func docxDataSection(w *docxWriter, m *DocumentModel, t, primary string) {
 		w.table([]string{"File", "Type", "Classification", "SHA-256"}, evidenceRows(m, true), primary)
 		return
 	case "chart", "risk_matrix":
-		w.severityBars(m.SeverityCounts, primary)
+		w.severityBars(m.SeverityCounts, bars, primary)
 		w.table([]string{"Severity", "Findings"}, SeverityChartRows(m.SeverityCounts), primary)
 		if t == "risk_matrix" && m.RiskMatrix != nil {
 			h, r := RiskMatrixTable(m.RiskMatrix)
