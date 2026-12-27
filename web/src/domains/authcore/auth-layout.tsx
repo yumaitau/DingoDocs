@@ -1,10 +1,17 @@
 // OWNED BY auth-core. Port of src/app/(auth)/layout.tsx: artwork panel +
 // form column. The artwork is a copy of docs/assets/dingodocs-banner.png
 // (the Next layout imported it the same way, so Vite bundles it).
+import { QueryClientContext } from "@tanstack/react-query";
+import { useContext, useEffect } from "react";
 import { Link, Outlet } from "react-router";
+import { markSigningOut } from "@/lib/session";
 import dingoArtwork from "./assets/dingodocs-banner.png";
 
 export function AuthLayout() {
+  const queryClient = useContext(QueryClientContext);
+  useEffect(() => {
+    if (queryClient) markSigningOut(queryClient, false);
+  }, [queryClient]);
   return (
     <main className="grid min-h-[100dvh] bg-paper lg:grid-cols-[minmax(0,1.1fr)_minmax(420px,0.9fr)]">
       <section className="relative isolate hidden overflow-hidden border-r bg-[var(--slate-950)] px-12 py-10 text-white lg:flex lg:flex-col">

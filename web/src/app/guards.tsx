@@ -14,12 +14,15 @@
  *          internal role -> /dashboard; MFA blocked -> /account/security
  *  bare:   no session -> /sign-in?next=<path>
  */
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 import { Loading } from "@/components/ui/loading";
 import { AppShell, ClientPortalShell } from "@/domains/platform/shells";
 import {
   fetchSession,
+  isSigningOut,
+  markSigningOut,
   SessionProvider,
   sessionQueryKey,
   type AppSession,
@@ -64,11 +67,14 @@ export function GroupGuard({
   group: Exclude<RouteGroup, "public" | "auth">;
 }) {
   const location = useLocation();
+  const client = useQueryClient();
+  useEffect(() => () => markSigningOut(client, false), [client]);
   const query = useQuery({
     queryKey: sessionQueryKey,
     queryFn: fetchSession,
     staleTime: 30_000,
   });
+  if (isSigningOut(client)) return <Loading />;
   if (query.isPending) return <Loading />;
   if (query.isError) throw query.error;
   const session = query.data ?? null;

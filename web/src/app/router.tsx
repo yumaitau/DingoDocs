@@ -1,6 +1,7 @@
 // OWNED BY FOUNDATION. Builds the browser router from the domain route
 // table. Domains add pages in web/src/routes/<domain>.tsx only.
-import { useEffect } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useContext, useEffect } from "react";
 import {
   createBrowserRouter,
   isRouteErrorResponse,
@@ -14,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
 import { AuthLayout } from "@/domains/authcore/auth-layout";
 import { ApiError, authRedirectForError } from "@/lib/api";
+import { isSigningOut } from "@/lib/session";
 import { allRoutes } from "@/routes";
 import type { DomainRoute, RouteGroup } from "@/routes/types";
 import { GroupGuard } from "./guards";
@@ -72,6 +74,8 @@ export function NotFound() {
 export function RouteError() {
   const error = useRouteError();
   const location = useLocation();
+  const queryClient = useContext(QueryClientContext);
+  if (isSigningOut(queryClient)) return <Loading />;
   const authRedirect = authRedirectForError(error, location);
   if (authRedirect) return <Navigate to={authRedirect} replace />;
   if (

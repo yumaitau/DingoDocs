@@ -6,9 +6,29 @@
  * auth-core owns the endpoint (internal/app/authcore) and may add fields;
  * it must not remove or rename these.
  */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { createContext, useContext, type ReactNode } from "react";
 import { api, ApiError } from "./api";
+
+const signingOutClients = new WeakSet<QueryClient>();
+
+/**
+ * Tracks an intentional sign-out for a QueryClient so route guards and error
+ * boundaries do not overwrite /sign-in with /sign-in?next=<current path> while
+ * React 19 commits the deferred route transition away from a guarded shell.
+ */
+export function markSigningOut(client: QueryClient, active: boolean) {
+  if (active) signingOutClients.add(client);
+  else signingOutClients.delete(client);
+}
+
+export function isSigningOut(client: QueryClient | undefined) {
+  return client ? signingOutClients.has(client) : false;
+}
 
 export type SessionUser = {
   id: string;

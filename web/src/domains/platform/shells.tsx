@@ -46,7 +46,7 @@ import {
 import { safeInternalPath } from "@/lib/internal-path";
 import { revealInScroller } from "@/lib/scroll";
 import { signOut as authSignOut } from "@/domains/authcore/auth-client";
-import { sessionQueryKey } from "@/lib/session";
+import { markSigningOut, sessionQueryKey } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { getDictionary } from "./i18n";
 import { LocaleSwitch, useStoredLocale } from "./locale-switch";
@@ -102,6 +102,7 @@ function useSignOut() {
     if (inFlight.current || signingOut) return;
     inFlight.current = true;
     setSigningOut(true);
+    markSigningOut(client, true);
     // A page still loading would be refused once the session ends, and its
     // error would redirect to /sign-in?next=<current path>.
     await client.cancelQueries();
@@ -113,14 +114,16 @@ function useSignOut() {
     } catch {
       /* signOut() swallowed failures too; navigation still happens */
     } finally {
-      // Leave the guarded route first: clearing the session while the
-      // shell's guard is still mounted would redirect to
-      // /sign-in?next=<current path> instead of /sign-in (the lazy
-      // /sign-in route commits asynchronously).
+      // Leave the guarded route first and clear the session without firing an
+      // active /api/app/session refetch (which would 401 while the guard is
+      // still unmounting during React's deferred transition to /sign-in).
       await navigate("/sign-in");
       client.setQueryData(sessionQueryKey, null);
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== "app" });
-      void client.invalidateQueries({ queryKey: sessionQueryKey });
+      void client.invalidateQueries({
+        queryKey: sessionQueryKey,
+        refetchType: "none",
+      });
       inFlight.current = false;
       setSigningOut(false);
     }

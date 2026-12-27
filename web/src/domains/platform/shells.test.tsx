@@ -14,7 +14,9 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter, RouterProvider } from "react-router";
+import { GroupGuard } from "@/app/guards";
 import { RouteError } from "@/app/router";
+import { AuthLayout } from "@/domains/authcore/auth-layout";
 import { api, browserNavigation } from "@/lib/api";
 import { getDictionary, LOCALE_STORAGE_KEY, locales } from "./i18n";
 import { AppShell, ClientPortalShell, isActivePath } from "./shells";
@@ -641,5 +643,115 @@ describe("signing out while a page is loading", () => {
     });
     await screen.findByRole("heading", { name: "Welcome back" });
     expect(new Set(visited)).toEqual(new Set(["/sign-in"]));
+  });
+
+  it("lands on plain /sign-in under GroupGuard without spurious 401 session refetch, then guards /portal again", async () => {
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    let signedIn = true;
+    const sessionCalls: number[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/api/app/session")) {
+        const status = signedIn ? 200 : 401;
+        sessionCalls.push(status);
+        if (!signedIn) {
+          return json(401, { error: { code: "authentication_required" } });
+        }
+        return json(200, {
+          user: {
+            id: "u1",
+            name: "Portal Person",
+            email: "portal@example.invalid",
+            emailVerified: true,
+            image: null,
+            timeZone: "Australia/Sydney",
+            twoFactorEnabled: false,
+            role: null,
+          },
+          session: { id: "s1", expiresAt: "", createdAt: "" },
+          organisation: {
+            organisationId: "o1",
+            slug: "acme",
+            name: "Acme Security",
+            role: "client_user",
+            timeZone: "Australia/Sydney",
+          },
+          isClient: true,
+          mfa: { inScope: false, satisfied: true, blocked: false },
+        });
+      }
+      if (String(url).includes("/sign-out")) {
+        signedIn = false;
+        return json(200, { success: true });
+      }
+      return json(200, {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const visited: string[] = [];
+    const router = createMemoryRouter(
+      [
+        {
+          element: <GroupGuard group="portal" />,
+          children: [
+            {
+              errorElement: <RouteError />,
+              children: [
+                { path: "/portal", element: <h1>Your engagements</h1> },
+              ],
+            },
+          ],
+        },
+        {
+          element: <AuthLayout />,
+          children: [
+            {
+              path: "/sign-in",
+              lazy: async () => ({
+                Component: function LazySignIn() {
+                  return <h1>Welcome back</h1>;
+                },
+              }),
+            },
+          ],
+        },
+      ],
+      { initialEntries: ["/portal"] },
+    );
+    router.subscribe(({ location }) =>
+      visited.push(location.pathname + location.search),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("heading", { name: "Your engagements" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign out Portal Person" }),
+    );
+    await screen.findByRole("heading", { name: "Welcome back" });
+    expect(visited.filter((path) => path !== "/portal")).toEqual(["/sign-in"]);
+    expect(router.state.location.pathname + router.state.location.search).toBe(
+      "/sign-in",
+    );
+    expect(sessionCalls).toEqual([200]);
+
+    // Visiting /portal again after sign-out must still guard and preserve next=.
+    await act(async () => {
+      await router.navigate("/portal");
+    });
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe("/sign-in?next=%2Fportal"),
+    );
   });
 });
