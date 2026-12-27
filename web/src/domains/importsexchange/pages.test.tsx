@@ -328,10 +328,16 @@ describe("import preview page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
     expect(screen.getByLabelText("Import Keep")).not.toBeChecked();
     expect(screen.getByLabelText("Import Drop")).not.toBeChecked();
+    expect(
+      screen.getByRole("button", { name: "Import selected" }),
+    ).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Select all new" }));
     expect(screen.getByLabelText("Import Keep")).toBeChecked();
     expect(screen.getByLabelText("Import Drop")).toBeChecked();
     expect(screen.getByLabelText("Import Dupe")).not.toBeChecked();
+    expect(
+      screen.getByRole("button", { name: "Import selected" }),
+    ).not.toBeDisabled();
     fireEvent.click(screen.getByLabelText("Import Drop"));
     fireEvent.click(screen.getByRole("button", { name: "Import selected" }));
     await waitFor(() => expect(applied).toEqual([{ itemIds: ["i1"] }]));
@@ -347,6 +353,98 @@ describe("import preview page", () => {
     expect(
       screen.getByRole("link", { name: "Open engagement findings" }),
     ).toHaveAttribute("href", `/engagements/${engagementId}?view=findings`);
+  });
+
+  it("filters preview items by search, severity, and status while preserving hidden selections", async () => {
+    const applied: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/apply")) {
+          applied.push(JSON.parse(String(init?.body)));
+          return json({ ok: true });
+        }
+        return json({
+          run: {
+            id: runId,
+            adapter: "nuclei",
+            sourceFilename: "nuclei.jsonl",
+            sourceSha256: "cafebabe",
+            status: "previewed",
+            engagementId,
+            summary: { total: 3, new: 2, duplicate: 1, selected: 2 },
+          },
+          items: [
+            {
+              id: "i1",
+              title: "Reflected XSS",
+              severity: "high",
+              assetIdentifier: "app.example.test",
+              action: "create",
+              selected: true,
+            },
+            {
+              id: "i2",
+              title: "Verbose Server Header",
+              severity: "low",
+              assetIdentifier: "api.example.test",
+              action: "create",
+              selected: true,
+            },
+            {
+              id: "i3",
+              title: "Existing TLS Warning",
+              severity: "medium",
+              assetIdentifier: "app.example.test",
+              action: "duplicate",
+              selected: false,
+            },
+          ],
+        });
+      }),
+    );
+
+    renderAt(`/imports/${runId}`);
+    expect(await screen.findByText("Reflected XSS")).toBeInTheDocument();
+
+    // Clear all, filter to high severity, and select only matching items.
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    fireEvent.change(screen.getByLabelText("Filter severity"), {
+      target: { value: "high" },
+    });
+    expect(screen.getByText("Showing 1 of 3 records")).toBeInTheDocument();
+    expect(screen.queryByText("Verbose Server Header")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Select matching" }));
+    expect(screen.getByLabelText("Import Reflected XSS")).toBeChecked();
+
+    // Narrow to duplicates only; hidden selection stays active and is submitted.
+    fireEvent.change(screen.getByLabelText("Filter severity"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByLabelText("Filter status"), {
+      target: { value: "duplicate" },
+    });
+    expect(screen.getByText("Existing TLS Warning")).toBeInTheDocument();
+    expect(screen.getByText(/1 selected outside filter/)).toBeInTheDocument();
+
+    // Search with no matches shows the empty filter state and Reset restores all rows.
+    fireEvent.change(screen.getByLabelText("Filter findings"), {
+      target: { value: "nonexistent-host" },
+    });
+    expect(
+      screen.getByText("No import records match the active filter."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("Reflected XSS")).toBeInTheDocument();
+    expect(screen.getByText("Verbose Server Header")).toBeInTheDocument();
+
+    // Filter down to api.example.test so Reflected XSS is hidden, then submit.
+    fireEvent.change(screen.getByLabelText("Filter findings"), {
+      target: { value: "api.example.test" },
+    });
+    expect(screen.queryByText("Reflected XSS")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Import selected" }));
+    await waitFor(() => expect(applied).toEqual([{ itemIds: ["i1"] }]));
   });
 
   it("shows the not-found page for an unknown run", async () => {

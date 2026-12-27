@@ -13,10 +13,11 @@ import {
   endpoints,
   importPreviewKey,
   importsKey,
-  selectedItemIds,
   type ImportPreviewData,
 } from "./api";
 import { PageHeader } from "./page-header";
+
+const SEVERITY_OPTIONS = ["critical", "high", "medium", "low", "info"] as const;
 
 export default function ImportPreviewPage() {
   usePageTitle(null);
@@ -29,6 +30,11 @@ export default function ImportPreviewPage() {
       !(error instanceof ApiError && error.status === 404) && count < 2,
   });
   const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
+  const [searchText, setSearchText] = useState("");
+  const [severityFilter, setSeverityFilter] = useState("");
+  const [recordFilter, setRecordFilter] = useState<"" | "new" | "duplicate">(
+    "",
+  );
   const syncedKey = useRef("");
   const previewData = query.data;
   useEffect(() => {
@@ -71,12 +77,42 @@ export default function ImportPreviewPage() {
   const selectableIds = preview.items
     .filter((item) => item.action !== "duplicate")
     .map((item) => item.id);
+  const normalizedSearch = searchText.trim().toLowerCase();
+  const hasFilter = Boolean(normalizedSearch || severityFilter || recordFilter);
+  const visibleItems = hasFilter
+    ? preview.items.filter((item) => {
+        if (severityFilter && item.severity.toLowerCase() !== severityFilter) {
+          return false;
+        }
+        if (recordFilter === "new" && item.action === "duplicate") {
+          return false;
+        }
+        if (recordFilter === "duplicate" && item.action !== "duplicate") {
+          return false;
+        }
+        if (normalizedSearch) {
+          const haystack =
+            `${item.title} ${item.assetIdentifier ?? ""}`.toLowerCase();
+          if (!haystack.includes(normalizedSearch)) return false;
+        }
+        return true;
+      })
+    : preview.items;
+  const visibleSelectableIds = visibleItems
+    .filter((item) => item.action !== "duplicate")
+    .map((item) => item.id);
+  const visibleCheckedCount = visibleSelectableIds.filter((itemId) =>
+    checkedIds.has(itemId),
+  ).length;
+  const hiddenCheckedCount = checkedIds.size - visibleCheckedCount;
   const findingsHref = `/engagements/${encodeURIComponent(preview.run.engagementId)}?view=findings`;
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (inFlight.current || apply.isPending) return;
+    const selected = selectableIds.filter((itemId) => checkedIds.has(itemId));
+    if (selected.length === 0) return;
     inFlight.current = true;
-    apply.mutate(selectedItemIds(event.currentTarget));
+    apply.mutate(selected);
   };
   return (
     <>
@@ -141,6 +177,25 @@ export default function ImportPreviewPage() {
               <div className="flex flex-wrap items-center gap-2">
                 {selectableIds.length > 0 ? (
                   <>
+                    {hasFilter && visibleSelectableIds.length > 0 ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={
+                          apply.isPending ||
+                          visibleCheckedCount === visibleSelectableIds.length
+                        }
+                        onClick={() =>
+                          setCheckedIds(
+                            (prev) =>
+                              new Set([...prev, ...visibleSelectableIds]),
+                          )
+                        }
+                      >
+                        Select matching
+                      </Button>
+                    ) : null}
                     <Button
                       type="button"
                       size="sm"
@@ -164,12 +219,87 @@ export default function ImportPreviewPage() {
                     </Button>
                   </>
                 ) : null}
-                <Button type="submit" disabled={apply.isPending}>
+                <Button
+                  type="submit"
+                  disabled={apply.isPending || checkedIds.size === 0}
+                >
                   Import selected
                 </Button>
               </div>
             )}
           </div>
+          {isPreviewed &&
+          selectableIds.length === 0 &&
+          preview.items.length > 0 ? (
+            <p className="border-b bg-slate-50/70 px-5 py-3 text-xs text-slate-600">
+              All parsed records already exist as findings in this engagement.
+            </p>
+          ) : null}
+          {preview.items.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 border-b bg-slate-50/60 px-5 py-3">
+              <input
+                type="search"
+                value={searchText}
+                onChange={(event) => setSearchText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.preventDefault();
+                }}
+                aria-label="Filter findings"
+                placeholder="Search title or asset"
+                className="h-9 min-w-[200px] flex-1 rounded-md border bg-white px-3 text-sm"
+              />
+              <select
+                value={severityFilter}
+                onChange={(event) => setSeverityFilter(event.target.value)}
+                aria-label="Filter severity"
+                className="h-9 rounded-md border bg-white px-2.5 text-sm"
+              >
+                <option value="">All severities</option>
+                {SEVERITY_OPTIONS.map((sev) => (
+                  <option key={sev} value={sev}>
+                    {sev.charAt(0).toUpperCase() + sev.slice(1)}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={recordFilter}
+                onChange={(event) =>
+                  setRecordFilter(
+                    event.target.value as "" | "new" | "duplicate",
+                  )
+                }
+                aria-label="Filter status"
+                className="h-9 rounded-md border bg-white px-2.5 text-sm"
+              >
+                <option value="">All records</option>
+                <option value="new">New only</option>
+                <option value="duplicate">Duplicates only</option>
+              </select>
+              {hasFilter ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSearchText("");
+                    setSeverityFilter("");
+                    setRecordFilter("");
+                  }}
+                >
+                  Reset
+                </Button>
+              ) : null}
+              {hasFilter ? (
+                <p className="w-full text-xs text-slate-500">
+                  Showing {visibleItems.length} of {preview.items.length}{" "}
+                  records
+                  {isPreviewed && hiddenCheckedCount > 0
+                    ? ` (${hiddenCheckedCount} selected outside filter)`
+                    : ""}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {apply.isError ? (
             <p
               role="alert"
@@ -180,43 +310,51 @@ export default function ImportPreviewPage() {
                 : "Scanner import could not be applied"}
             </p>
           ) : null}
-          <ul className="divide-y">
-            {preview.items.map((item) => {
-              const disabled = item.action === "duplicate" || !isPreviewed;
-              const checked = isPreviewed
-                ? checkedIds.has(item.id)
-                : item.selected;
-              return (
-                <li
-                  key={`${item.id}-${preview.run.status}`}
-                  className="flex items-start gap-3 p-4"
-                >
-                  <input
-                    type="checkbox"
-                    name="itemIds"
-                    value={item.id}
-                    checked={checked}
-                    disabled={disabled}
-                    onChange={(event) => {
-                      const next = new Set(checkedIds);
-                      if (event.target.checked) next.add(item.id);
-                      else next.delete(item.id);
-                      setCheckedIds(next);
-                    }}
-                    aria-label={`Import ${item.title}`}
-                    className="mt-0.5 size-5 shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-medium">{item.title}</p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {item.assetIdentifier || "No asset"} · {item.severity} ·{" "}
-                      {item.action}
-                    </p>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+          {visibleItems.length > 0 ? (
+            <ul className="divide-y">
+              {visibleItems.map((item) => {
+                const disabled = item.action === "duplicate" || !isPreviewed;
+                const checked = isPreviewed
+                  ? checkedIds.has(item.id)
+                  : item.selected;
+                return (
+                  <li
+                    key={`${item.id}-${preview.run.status}`}
+                    className="flex items-start gap-3 p-4"
+                  >
+                    <input
+                      type="checkbox"
+                      name="itemIds"
+                      value={item.id}
+                      checked={checked}
+                      disabled={disabled}
+                      onChange={(event) => {
+                        const next = new Set(checkedIds);
+                        if (event.target.checked) next.add(item.id);
+                        else next.delete(item.id);
+                        setCheckedIds(next);
+                      }}
+                      aria-label={`Import ${item.title}`}
+                      className="mt-0.5 size-5 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium">{item.title}</p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {item.assetIdentifier || "No asset"} · {item.severity} ·{" "}
+                        {item.action}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="p-6 text-center text-sm text-slate-500">
+              {hasFilter
+                ? "No import records match the active filter."
+                : "No records were parsed from this scanner file."}
+            </p>
+          )}
         </form>
       </div>
     </>
