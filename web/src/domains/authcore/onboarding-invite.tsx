@@ -13,6 +13,7 @@ import {
 import { usePageTitle } from "@/lib/head";
 import { isSafeInternalPath, safeInternalPath } from "@/lib/internal-path";
 import { sessionQueryKey } from "@/lib/session";
+import { signOut } from "./auth-client";
 
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
@@ -125,13 +126,9 @@ export function InvitationPage() {
       ),
     retry: false,
   });
+  const signInPath = `/sign-in?next=${encodeURIComponent(`/invite/${encodeURIComponent(token)}`)}`;
   if (invitation.error instanceof ApiError && invitation.error.status === 401)
-    return (
-      <Navigate
-        to={`/sign-in?next=${encodeURIComponent(`/invite/${encodeURIComponent(token)}`)}`}
-        replace
-      />
-    );
+    return <Navigate to={signInPath} replace />;
 
   const loadError = invitation.error
     ? errorMessage(
@@ -160,6 +157,25 @@ export function InvitationPage() {
     }
   }
 
+  // An invitation belongs to one email address, so somebody signed in with
+  // another account needs a way out that leads back here.
+  async function switchAccount() {
+    if (inFlight.current || pending) return;
+    inFlight.current = true;
+    setPending(true);
+    setError("");
+    const result = await signOut();
+    if (result.error) {
+      setError("Could not sign you out. Try again.");
+      inFlight.current = false;
+      setPending(false);
+      return;
+    }
+    await navigate(signInPath);
+    queryClient.setQueryData(sessionQueryKey, null);
+    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "app" });
+  }
+
   return (
     <main className="mx-auto grid min-h-screen max-w-lg place-items-center p-6">
       <section className="w-full rounded-xl border bg-paper p-8 text-center shadow-sm">
@@ -181,6 +197,17 @@ export function InvitationPage() {
             Accept invitation
           </Button>
         </form>
+        <p className="mt-6 text-sm text-slate-600">
+          Not your account?{" "}
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void switchAccount()}
+            className="font-medium text-[var(--harbour-700)] underline-offset-4 hover:underline disabled:opacity-50"
+          >
+            Use a different account
+          </button>
+        </p>
       </section>
     </main>
   );

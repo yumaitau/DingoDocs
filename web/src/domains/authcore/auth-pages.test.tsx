@@ -79,6 +79,7 @@ describe("SignInPage", () => {
     expect(link.getAttribute("href")).toBe(
       "/sign-up?next=%2Finvite%2Ftoken1234567890123456",
     );
+    expect(screen.getByText(/to accept your invitation/)).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Continue with GitHub" }),
     ).toBeTruthy();

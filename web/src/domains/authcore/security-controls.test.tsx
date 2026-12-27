@@ -10,7 +10,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserNavigation } from "@/lib/api";
 import { SessionProvider, type AppSession } from "@/lib/session";
@@ -142,6 +142,65 @@ describe("SecurityControls", () => {
       expect(
         screen.getByRole("button", { name: "Accept invitation" }),
       ).toBeDisabled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lets somebody signed in as the wrong person switch accounts and come back", async () => {
+    let signOutFails = true;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(url);
+        const signOut = url.endsWith("/sign-out");
+        return new Response(
+          JSON.stringify(
+            signOut
+              ? signOutFails
+                ? { message: "Unavailable" }
+                : { success: true }
+              : { email: "wrong@example.test" },
+          ),
+          {
+            status: signOut && signOutFails ? 503 : 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }),
+    );
+    function Location() {
+      const { pathname, search } = useLocation();
+      return <p>{pathname + search}</p>;
+    }
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter initialEntries={["/invite/abcdefghijklmnop1234"]}>
+            <Routes>
+              <Route path="/invite/:token" element={<InvitationPage />} />
+              <Route path="/sign-in" element={<Location />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await screen.findByText(/wrong@example\.test/);
+      const change = screen.getByRole("button", {
+        name: "Use a different account",
+      });
+      fireEvent.click(change);
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Could not sign you out. Try again.",
+      );
+      signOutFails = false;
+      fireEvent.click(change);
+      expect(
+        await screen.findByText(
+          "/sign-in?next=%2Finvite%2Fabcdefghijklmnop1234",
+        ),
+      ).toBeInTheDocument();
+      expect(calls.filter((url) => url.endsWith("/sign-out"))).toHaveLength(2);
     } finally {
       vi.unstubAllGlobals();
     }

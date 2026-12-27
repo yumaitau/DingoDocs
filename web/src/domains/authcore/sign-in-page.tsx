@@ -13,6 +13,7 @@ import {
   isSafeAuthRedirect,
 } from "./auth-client";
 import {
+  invitationTokenFromPath,
   ORGANISATION_SLUG_PATTERN,
   SAML_PATH_PREFIX,
   SECOND_FACTOR_REQUIRED_ERROR,
@@ -59,20 +60,13 @@ export default function SignInPage() {
     : "/sign-up";
   return (
     <div className="w-full max-w-sm">
-      <div className="mb-8 lg:hidden">
-        <img
-          src="/brand/dingodocs-logo-mark.png"
-          alt=""
-          width={36}
-          height={36}
-          className="size-9 object-contain"
-        />
-      </div>
       <h2 className="text-2xl font-semibold tracking-[-0.02em]">
         Welcome back
       </h2>
       <p className="mt-2 text-sm text-slate-600">
-        Sign in to continue to your organisation.
+        {invitationTokenFromPath(nextPath)
+          ? "Sign in or create an account to accept your invitation. Use the email address it was sent to."
+          : "Sign in to continue to your organisation."}
       </p>
       <SignInForm providers={config.data?.providers ?? []} />
       {mode === undefined || mode === "closed" ? null : (

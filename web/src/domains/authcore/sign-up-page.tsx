@@ -55,7 +55,7 @@ export default function SignUpPage() {
         Create your account
       </h2>
       <p className="mt-2 text-sm text-slate-600">
-        {mode === "invite"
+        {mode === "invite" || invitationToken
           ? "Use the email address your invitation was sent to."
           : "Start a new DingoDocs organisation."}
       </p>

@@ -49,7 +49,22 @@ export function AuthLayout() {
         </p>
       </section>
       <section className="flex min-h-[100dvh] items-center justify-center bg-[var(--paper)] px-5 py-10 sm:px-10">
-        <Outlet />
+        <div className="w-full max-w-sm">
+          <Link
+            to="/"
+            className="mb-8 inline-flex items-center gap-2 text-sm font-semibold lg:hidden"
+          >
+            <img
+              src="/brand/dingodocs-logo-mark.png"
+              alt=""
+              width={36}
+              height={36}
+              className="size-9 object-contain"
+            />
+            DingoDocs
+          </Link>
+          <Outlet />
+        </div>
       </section>
     </main>
   );
