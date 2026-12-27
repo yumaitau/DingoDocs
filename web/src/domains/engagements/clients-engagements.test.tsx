@@ -1,0 +1,323 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ClientPage, ClientsPage, NewClientPage } from "./clients";
+import { EngagementsPage, NewEngagementPage } from "./engagements";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function renderRoutes(
+  routes: Array<{ path: string; element: React.ReactNode }>,
+  initialEntry: string,
+) {
+  const router = createMemoryRouter(routes, { initialEntries: [initialEntry] });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+describe("ClientsPage, NewClientPage, and ClientPage", () => {
+  it("lists clients with filtered counts, encoded links, and Clear reset", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          rows: [
+            {
+              id: "client/1?x=2",
+              name: "Northstar Bank",
+              legalName: "Northstar Bank Pty Ltd",
+              industry: "Financial Services",
+              securityClassification: "CONFIDENTIAL",
+              address: null,
+              reportPreferences: null,
+              retentionPolicy: null,
+              updatedAt: "2026-12-20T00:00:00Z",
+            },
+          ],
+          total: 4,
+        }),
+      ),
+    );
+
+    const router = renderRoutes(
+      [{ path: "/clients", element: <ClientsPage /> }],
+      "/clients?q=Northstar",
+    );
+
+    const clientLink = await screen.findByRole("link", {
+      name: /Northstar Bank/,
+    });
+    expect(clientLink).toHaveAttribute("href", "/clients/client%2F1%3Fx%3D2");
+    expect(screen.getByText("1 of 4 clients")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "Clear" }));
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe("/clients"),
+    );
+  });
+
+  it("renders NewClientPage and submits create-client", async () => {
+    const calls: Array<{ url: string; method: string; body: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        calls.push({ url, method, body: String(init?.body ?? "") });
+        if (method === "POST" && url.endsWith("/create-client")) {
+          return jsonResponse({ ok: true, redirect: "/clients/c-new" });
+        }
+        return jsonResponse({ ok: true });
+      }),
+    );
+
+    const router = renderRoutes(
+      [
+        { path: "/clients/new", element: <NewClientPage /> },
+        { path: "/clients/:id", element: <h1>Created client page</h1> },
+      ],
+      "/clients/new",
+    );
+
+    fireEvent.change(await screen.findByLabelText("Client name"), {
+      target: { value: "Southern Cross Health" },
+    });
+    fireEvent.change(screen.getByLabelText("Legal name"), {
+      target: { value: "Southern Cross Health Pty Ltd" },
+    });
+    fireEvent.change(screen.getByLabelText("Industry"), {
+      target: { value: "Healthcare" },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Create client" }).closest("form")!,
+    );
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/clients/c-new"),
+    );
+    const post = calls.find((c) => c.method === "POST");
+    expect(post?.url).toBe("/api/app/engagements/create-client");
+    expect(JSON.parse(post?.body ?? "{}")).toEqual({
+      name: "Southern Cross Health",
+      legalName: "Southern Cross Health Pty Ltd",
+      industry: "Healthcare",
+    });
+  });
+
+  it("renders ClientPage profile, contacts, defaults submission, and 404 NotFound", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST" && url.endsWith("/save-client-defaults")) {
+          posts.push({
+            url,
+            body: JSON.parse(String(init.body ?? "{}")) as Record<
+              string,
+              unknown
+            >,
+          });
+          return jsonResponse({ ok: true });
+        }
+        if (url.endsWith("/clients/missing")) {
+          return jsonResponse(
+            { error: { code: "not_found", message: "Client not found" } },
+            404,
+          );
+        }
+        return jsonResponse({
+          client: {
+            id: "c-1",
+            name: "Harbour Logistics",
+            legalName: "Harbour Logistics Ltd",
+            industry: "Logistics",
+            securityClassification: "RESTRICTED",
+            address: "10 Circular Quay, Sydney",
+            reportPreferences: {
+              pageSize: "A4",
+              redactionTerms: "HarbourInternal",
+            },
+            retentionPolicy: {
+              evidenceDays: 90,
+              findingDays: 365,
+              reportDays: 730,
+              engagementDays: 365,
+            },
+            updatedAt: "2026-12-20T00:00:00Z",
+          },
+          contacts: [
+            {
+              id: "k-1",
+              name: "Alex Morgan",
+              email: "alex@example.test",
+              contactType: "primary",
+            },
+          ],
+          engagementCount: 3,
+        });
+      }),
+    );
+
+    renderRoutes(
+      [{ path: "/clients/:id", element: <ClientPage /> }],
+      "/clients/c-1",
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Harbour Logistics" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Alex Morgan")).toBeInTheDocument();
+    expect(screen.getByText("10 Circular Quay, Sydney")).toBeInTheDocument();
+    expect(screen.getByLabelText("Default page size")).toHaveValue("A4");
+    expect(screen.getByLabelText("Evidence days")).toHaveValue(90);
+
+    fireEvent.change(screen.getByLabelText("Default page size"), {
+      target: { value: "LETTER" },
+    });
+    fireEvent.change(screen.getByLabelText("Engagement days"), {
+      target: { value: "180" },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Save defaults" }).closest("form")!,
+    );
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: "/api/app/engagements/save-client-defaults",
+      body: expect.objectContaining({
+        clientId: "c-1",
+        pageSize: "LETTER",
+        engagementDays: "180",
+      }),
+    });
+
+    cleanup();
+    renderRoutes(
+      [{ path: "/clients/:id", element: <ClientPage /> }],
+      "/clients/missing",
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Page not found" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("EngagementsPage and NewEngagementPage", () => {
+  it("toggles filter pills, resets filters, and clamps progress width", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          rows: [
+            {
+              id: "eng-1",
+              name: "API Security Review",
+              reference: "ENG-2026-001",
+              type: "API Assessment",
+              status: "in_progress",
+              health: "at_risk",
+              progress: 140,
+              startDate: "2026-07-01",
+              endDate: "2026-07-15",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const router = renderRoutes(
+      [{ path: "/engagements", element: <EngagementsPage /> }],
+      "/engagements?q=API&filter=at_risk",
+    );
+
+    expect(
+      await screen.findByRole("link", { name: "API Security Review" }),
+    ).toHaveAttribute("href", "/engagements/eng-1");
+    expect(screen.getByRole("link", { name: "At risk" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(screen.getByText("140%")).toBeInTheDocument();
+
+    const progressBar = screen
+      .getByText("140%")
+      .closest("td")!
+      .querySelector('[style*="width"]') as HTMLElement;
+    expect(progressBar.style.width).toBe("100%");
+
+    // Clicking the active filter toggles it off while keeping the search query.
+    fireEvent.click(screen.getByRole("link", { name: "At risk" }));
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe("/engagements?q=API"),
+    );
+
+    // Reset clears both search and filter.
+    fireEvent.click(await screen.findByRole("link", { name: "Reset" }));
+    await waitFor(() =>
+      expect(
+        router.state.location.pathname + router.state.location.search,
+      ).toBe("/engagements"),
+    );
+  });
+
+  it("disables Create engagement when no clients exist and enables it when clients are present", async () => {
+    let clients: Array<{ id: string; name: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ clients })),
+    );
+
+    renderRoutes(
+      [{ path: "/engagements/new", element: <NewEngagementPage /> }],
+      "/engagements/new",
+    );
+    expect(
+      await screen.findByText("Create a client before creating an engagement."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Create engagement" }),
+    ).toBeDisabled();
+
+    cleanup();
+    clients = [{ id: "c-1", name: "Northstar Bank" }];
+    renderRoutes(
+      [{ path: "/engagements/new", element: <NewEngagementPage /> }],
+      "/engagements/new",
+    );
+    expect(
+      await screen.findByRole("option", { name: "Northstar Bank" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Create engagement" }),
+    ).toBeEnabled();
+  });
+});

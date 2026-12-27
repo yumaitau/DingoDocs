@@ -35,7 +35,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
-import { api, ApiError } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  browserNavigation,
+  redirectOnAuthError,
+  type ApiErrorBody,
+} from "@/lib/api";
 import { safeInternalPath } from "@/lib/internal-path";
 import { signOut as authSignOut } from "@/domains/authcore/auth-client";
 import { sessionQueryKey } from "@/lib/session";
@@ -394,6 +400,7 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
       })
       .catch((caught) => {
         if (!cancelled && open) {
+          if (redirectOnAuthError(caught)) return;
           setError(
             caught instanceof ApiError
               ? caught.message
@@ -437,6 +444,7 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
       );
       setError(null);
     } catch (caught) {
+      if (redirectOnAuthError(caught)) return;
       setError(
         caught instanceof ApiError
           ? caught.message
@@ -599,7 +607,7 @@ function CommandPalette({
     // Search results can point at API previews (evidence, portal reports).
     const safe = safeInternalPath(href, "");
     if (!safe) return;
-    if (safe.startsWith("/api/")) window.location.assign(safe);
+    if (safe.startsWith("/api/")) browserNavigation.assign(safe);
     else navigate(safe);
   }
 
@@ -639,16 +647,26 @@ function CommandPalette({
           if (response.ok) {
             return (await response.json()) as { results?: SearchHit[] };
           }
-          let message = "Search is temporarily unavailable. Try again.";
+          let payload: ApiErrorBody | null = null;
           try {
-            const payload = (await response.json()) as {
-              error?: { message?: string };
-            };
-            if (payload.error?.message) message = payload.error.message;
+            payload = (await response.json()) as ApiErrorBody;
           } catch {
             // Fall back to generic search error message.
           }
-          throw new Error(message);
+          const hasMessage = Boolean(
+            payload?.error?.message || payload?.message,
+          );
+          throw new ApiError(
+            response.status,
+            hasMessage
+              ? payload
+              : {
+                  error: {
+                    code: payload?.error?.code ?? payload?.code,
+                    message: "Search is temporarily unavailable. Try again.",
+                  },
+                },
+          );
         })
         .then((value) => {
           if (!controller.signal.aborted) {
@@ -659,6 +677,7 @@ function CommandPalette({
         })
         .catch((caught: unknown) => {
           if (!controller.signal.aborted) {
+            if (redirectOnAuthError(caught)) return;
             setResults([]);
             setSearchError(
               caught instanceof Error && caught.message

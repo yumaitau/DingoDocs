@@ -11,7 +11,7 @@ import {
 import { useRef, useState, useTransition, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
-import { api } from "@/lib/api";
+import { api, ApiError, redirectOnAuthError } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import {
   ActionError,
@@ -274,7 +274,9 @@ type UploadResult = {
 
 type UploadResponse = {
   results?: UploadResult[];
-  error?: string | { message?: string };
+  error?: string | { code?: string; message?: string };
+  code?: string;
+  message?: string;
 };
 
 async function readUploadResponse(response: Response): Promise<UploadResponse> {
@@ -335,6 +337,21 @@ export function EvidenceUploadZone({
               { method: "POST", body, credentials: "same-origin" },
             );
             payload = await readUploadResponse(response);
+            if (!response.ok) {
+              const bodyForError =
+                typeof payload.error === "string"
+                  ? { message: payload.error, code: payload.code }
+                  : {
+                      error: payload.error,
+                      code: payload.code,
+                      message: payload.message,
+                    };
+              if (
+                redirectOnAuthError(new ApiError(response.status, bodyForError))
+              ) {
+                return;
+              }
+            }
           } catch {
             payload = {
               error:

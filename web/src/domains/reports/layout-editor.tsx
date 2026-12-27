@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { formObject, redirectOnAuthError } from "@/lib/api";
+import { browserNavigation, formObject, redirectOnAuthError } from "@/lib/api";
 import { safeInternalPath } from "@/lib/internal-path";
 import {
   MAX_IMAGE_LENGTH,
@@ -104,7 +104,7 @@ export function ReportLayoutEditor({
             setMessage("Saved successfully.");
             // A saved template version must mount a fresh editor.
             const redirect = safeInternalPath(result?.redirect, "");
-            if (redirect) window.location.assign(redirect);
+            if (redirect) browserNavigation.assign(redirect);
           } catch (error) {
             if (redirectOnAuthError(error)) return;
             const raw =

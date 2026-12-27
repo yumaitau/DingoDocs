@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { ApiError } from "@/lib/api";
+import { ApiError, browserNavigation } from "@/lib/api";
 import { SessionProvider, type AppSession } from "@/lib/session";
 import PreferencesPage, {
   preferencesRedirect,
@@ -179,6 +179,58 @@ describe("PreferencesPage", () => {
     resolveSave(respond(200, { ok: true, data: { message: "Saved" } }));
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
     expect(saveCalls).toBe(1);
+  });
+
+  it("redirects TimeZoneForm on 401 and 403 mfa_required responses", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    let nextResponse = respond(401, {
+      error: {
+        code: "authentication_required",
+        message: "Authentication required",
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => nextResponse),
+    );
+    try {
+      renderAt(
+        "/account/preferences",
+        <TimeZoneForm
+          timeZone="UTC"
+          timeZones={["UTC", "Australia/Sydney"]}
+          currentDisplay="1 Jan 2026"
+        />,
+      );
+      const form = screen
+        .getByRole("button", { name: "Save time zone" })
+        .closest("form")!;
+
+      fireEvent.submit(form);
+      await waitFor(() =>
+        expect(assignSpy).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/sign-in\?next=/),
+        ),
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
+
+      assignSpy.mockClear();
+      nextResponse = respond(403, {
+        error: {
+          code: "mfa_required",
+          message: "Multi-factor authentication is required",
+        },
+      });
+      fireEvent.submit(form);
+      await waitFor(() =>
+        expect(assignSpy).toHaveBeenCalledWith("/account/security"),
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      assignSpy.mockRestore();
+    }
   });
 });
 

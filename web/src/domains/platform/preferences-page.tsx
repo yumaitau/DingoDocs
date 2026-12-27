@@ -9,7 +9,13 @@ import { Clock3 } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { Navigate } from "react-router";
 import { Button } from "@/components/ui/button";
-import { action, api, ApiError, formObject } from "@/lib/api";
+import {
+  action,
+  api,
+  ApiError,
+  formObject,
+  redirectOnAuthError,
+} from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { sessionQueryKey, useSession } from "@/lib/session";
 import { PageHeader } from "./page-header";
@@ -124,6 +130,7 @@ export function TimeZoneForm({
         client.invalidateQueries({ queryKey: sessionQueryKey }),
       ]);
     } catch (error) {
+      if (redirectOnAuthError(error)) return;
       setState({
         error:
           error instanceof ApiError

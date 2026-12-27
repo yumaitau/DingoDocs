@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter, RouterProvider } from "react-router";
+import { browserNavigation } from "@/lib/api";
 import { getDictionary, LOCALE_STORAGE_KEY, locales } from "./i18n";
 import { AppShell, ClientPortalShell, isActivePath } from "./shells";
 
@@ -335,6 +336,132 @@ describe("AppShell (app-shell.tsx parity)", () => {
       (c) => !c.init?.method || c.init.method === "GET",
     ).length;
     expect(getCountAfterClose).toBe(getCountAfterOpen);
+  });
+
+  it("redirects on 401 when marking notifications read and routes API search hits via browserNavigation", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/search")) {
+          return new Response(
+            JSON.stringify({
+              results: [
+                {
+                  type: "report",
+                  id: "r1",
+                  title: "Q4 Report PDF",
+                  subtitle: "PDF preview",
+                  href: "/api/reports/r1/preview",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (init?.method === "POST") {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "authentication_required",
+                message: "Authentication required",
+              },
+            }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            notifications: [
+              {
+                id: "n1",
+                title: "Session alert",
+                eventType: "x",
+                actionUrl: "/clients",
+                readAt: null,
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            unreadCount: 1,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    try {
+      renderShell("/dashboard");
+      const bells = await screen.findAllByRole("button", {
+        name: "Notifications, 1 unread",
+      });
+      fireEvent.click(bells[0]);
+      await screen.findByRole("button", { name: "Session alert" });
+      fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+      await waitFor(() =>
+        expect(assignSpy).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/sign-in\?next=/),
+        ),
+      );
+
+      assignSpy.mockClear();
+      act(() => {
+        fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      });
+      const input = await screen.findByPlaceholderText(
+        "Search pages, clients, engagements, or actions",
+      );
+      fireEvent.change(input, { target: { value: "Q4 Report" } });
+      fireEvent.click(
+        await screen.findByRole("option", { name: /Q4 Report PDF/ }),
+      );
+      expect(assignSpy).toHaveBeenCalledWith("/api/reports/r1/preview");
+    } finally {
+      assignSpy.mockRestore();
+    }
+  });
+
+  it("redirects when command palette search receives 401", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/search")) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "authentication_required",
+                message: "Authentication required",
+              },
+            }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ notifications: [], unreadCount: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    try {
+      renderShell("/dashboard");
+      act(() => {
+        fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      });
+      const input = await screen.findByPlaceholderText(
+        "Search pages, clients, engagements, or actions",
+      );
+      fireEvent.change(input, { target: { value: "expired" } });
+      await waitFor(() =>
+        expect(assignSpy).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/sign-in\?next=/),
+        ),
+      );
+    } finally {
+      assignSpy.mockRestore();
+    }
   });
 });
 

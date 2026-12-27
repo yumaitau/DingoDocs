@@ -2,7 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { action, api, ApiError } from "@/lib/api";
+import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { sessionQueryKey, useSession } from "@/lib/session";
 import { formatDateTime } from "./format";
@@ -45,6 +45,7 @@ export default function PortalSecurityPage() {
       if (sessionId === query.data?.currentSessionId)
         await client.invalidateQueries({ queryKey: sessionQueryKey });
     } catch (caught) {
+      if (redirectOnAuthError(caught)) return;
       setError(
         caught instanceof ApiError
           ? caught.message

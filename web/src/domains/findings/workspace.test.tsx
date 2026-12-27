@@ -11,6 +11,7 @@ import {
 import { Component, type ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserNavigation } from "@/lib/api";
 import { FindingAssistPanel } from "./assist-panel";
 import { EvidenceUploadZone } from "./evidence-section";
 import FindingsLibraryPage from "./findings-library";
@@ -176,6 +177,48 @@ describe("findings workspace sections", () => {
     expect(await screen.findByText("ok.txt uploaded")).toBeInTheDocument();
     expect(screen.getByText("bad.bin: Unsupported file")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Upload 1 file" })).toBeEnabled();
+  });
+
+  it("aborts batch evidence uploads and redirects on 401", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "authentication_required",
+              message: "Authentication required",
+            },
+          }),
+          { status: 401, headers: { "content-type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <EvidenceUploadZone engagementId={props.engagementId} assets={[]} />
+      </QueryClientProvider>,
+    );
+    const input = container.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    const first = new File(["one"], "one.txt", { type: "text/plain" });
+    const second = new File(["two"], "two.txt", { type: "text/plain" });
+    fireEvent.change(input, { target: { files: [first, second] } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload 2 files" }));
+
+    await waitFor(() =>
+      expect(assignSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/sign-in\?next=/),
+      ),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("surfaces ApiError messages from intel enrichment", async () => {

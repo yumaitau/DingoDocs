@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserNavigation } from "@/lib/api";
 import { SessionProvider, type AppSession } from "@/lib/session";
 import PortalEngagementPage from "./engagement-page";
 import { formatDate } from "@/lib/utils";
@@ -434,6 +435,56 @@ describe("portal security page", () => {
     expect(
       await screen.findByRole("dialog", { name: "Sign out this device?" }),
     ).toBeVisible();
+  });
+
+  it("redirects to sign-in when revoking a session returns 401", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    mockFetch((url) => {
+      if (url.pathname.endsWith("/revoke-session")) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "authentication_required",
+              message: "Session expired",
+            },
+          }),
+          { status: 401, headers: { "content-type": "application/json" } },
+        );
+      }
+      return {
+        devices: [
+          {
+            id: "d1",
+            userAgent: "Firefox",
+            ipAddress: "198.51.100.10",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            expiresAt: "2026-01-01T08:00:00.000Z",
+          },
+        ],
+        currentSessionId: "d1",
+      };
+    });
+    try {
+      renderAt("/portal/security", "/portal/security", <PortalSecurityPage />);
+      fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Sign out this device?",
+      });
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Sign out device" }),
+      );
+      await waitFor(() =>
+        expect(assignSpy).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/sign-in\?next=/),
+        ),
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      assignSpy.mockRestore();
+    }
   });
 
   it("shows an empty state when there are no active sessions", async () => {
