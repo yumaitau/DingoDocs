@@ -1,17 +1,32 @@
 package platform
 
 import (
+	"bytes"
 	_ "embed"
+	"encoding/json"
 	"net/http"
 )
 
-// openAPIDocument is the byte-exact output of src/app/api/openapi/route.ts
-// GET() (generated with `npx tsx` from the TS route; key order preserved).
-// Regenerate it whenever the TS document or apiScopes/importAdapterNames
-// change; TestOpenAPIDocument checks its invariants.
+// openAPISource is the public API contract, maintained by hand and kept
+// indented so changes can be reviewed. Update it with the handlers whenever
+// an /api/v1 route, scope, request field or response changes.
+// internal/server's TestOpenAPIMatchesRegisteredV1Routes and
+// TestOpenAPIDocumentsRealScopes compare it with the router and
+// integrationsops.APIScopes.
 //
 //go:embed openapi/openapi.json
-var openAPIDocument []byte
+var openAPISource []byte
+
+// openAPIDocument is openAPISource without its whitespace, as served.
+var openAPIDocument = compactJSON(openAPISource)
+
+func compactJSON(source []byte) []byte {
+	var out bytes.Buffer
+	if err := json.Compact(&out, source); err != nil {
+		panic("openapi.json is not valid JSON: " + err.Error())
+	}
+	return out.Bytes()
+}
 
 // serveOpenAPI mirrors GET /api/openapi (public, NextResponse.json).
 func serveOpenAPI(w http.ResponseWriter, _ *http.Request) {

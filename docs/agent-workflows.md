@@ -11,7 +11,7 @@ DingoDocs treats automated scanners and CLI agents as first-class authors of **d
 
 ## Service-account keys cannot approve, publish, or administer
 
-Service-account (`dd_svc_`) keys are restricted to an explicit two-permission allow-list (`finding:create` and `evidence:upload`), whatever API scopes they hold. They are refused `finding:approve`, `report:publish`, `data:export`, `scope:manage`, `template:manage`, `engagement:create`, and `integration:configure` with `403 service_account_forbidden`. That covers moving a finding to `changes_requested`, `peer_reviewed`, `qa_approved`, `published`, `retested`, `resolved`, `risk_accepted`, or `closed`, as well as report approval/publication/export and administrative writes. Agents can move drafts across `draft`, `in_progress`, `ready_for_review`, `remediation_in_progress`, and `ready_for_retest`.
+Service-account (`dd_svc_`) keys are restricted to an explicit two-permission allow-list (`finding:create` and `evidence:upload`), whatever API scopes they hold. They are refused `finding:approve`, `report:publish`, `data:export`, `scope:manage`, `template:manage`, `engagement:create`, `engagement:edit`, and `integration:configure` with `403 service_account_forbidden`. That covers moving a finding to `changes_requested`, `peer_reviewed`, `qa_approved`, `published`, `retested`, `resolved`, `risk_accepted`, or `closed`, as well as report approval/publication/export, asset creation, runbook steps, time entries, and administrative writes. Agents can move drafts across `draft`, `in_progress`, `ready_for_review`, `remediation_in_progress`, and `ready_for_retest`.
 
 ## MCP tools
 
