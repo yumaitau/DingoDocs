@@ -243,10 +243,12 @@ export default function DashboardPage() {
                           <span className="block truncate text-sm font-medium">
                             {task.title}
                           </span>
-                          <span className="mt-1 block truncate text-xs text-slate-500">
-                            {task.engagementName
-                              ? `${task.engagementName} · `
-                              : ""}
+                          {task.engagementName ? (
+                            <span className="mt-0.5 block truncate text-xs text-slate-600">
+                              {task.engagementName}
+                            </span>
+                          ) : null}
+                          <span className="mt-0.5 block text-xs text-slate-500">
                             {task.dueLabel}
                           </span>
                         </span>
