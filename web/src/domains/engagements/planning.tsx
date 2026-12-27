@@ -9,6 +9,7 @@ import {
   List,
   Plus,
   Search,
+  X,
 } from "lucide-react";
 import {
   useEffect,
@@ -239,13 +240,31 @@ export function TasksPage() {
               {views.map((saved) => {
                 const query = toQuery(saved.filters);
                 return (
-                  <li key={saved.id}>
+                  <li
+                    key={saved.id}
+                    className="inline-flex items-stretch overflow-hidden rounded-md border"
+                  >
                     <Link
-                      className="inline-flex rounded-md border px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--harbour-50)]"
+                      className="inline-flex items-center px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--harbour-50)]"
                       to={query ? `/tasks?${query}` : "/tasks"}
                     >
                       {saved.name}
                     </Link>
+                    <ActionForm
+                      path={`${P}/delete-view`}
+                      reset={false}
+                      className="inline-flex"
+                    >
+                      <input type="hidden" name="viewId" value={saved.id} />
+                      <button
+                        type="submit"
+                        aria-label={`Remove view ${saved.name}`}
+                        title={`Remove view ${saved.name}`}
+                        className="inline-flex items-center border-l px-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <X className="size-3.5" aria-hidden="true" />
+                      </button>
+                    </ActionForm>
                   </li>
                 );
               })}

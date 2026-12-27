@@ -76,7 +76,9 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/create-opportunity", detached(h.createOpportunity))
 	g.Post(p+"/update-opportunity-stage", detached(h.updateOpportunityStage))
 	g.Post(p+"/save-view", detached(h.saveView))
+	g.Post(p+"/delete-view", detached(h.deleteView))
 	g.Post(p+"/upsert-sla-policy", detached(h.upsertSLAPolicy))
+	g.Post(p+"/delete-sla-policy", detached(h.deleteSLAPolicy))
 }
 
 func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
@@ -1706,6 +1708,41 @@ values ($1, $2, $3, $4, $5)`, actor.OrganisationID, actor.UserID, *name, *resour
 	ok(w, "")
 }
 
+func (h *handlers) deleteView(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	viewID := val.str(in, "viewId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		tag, err := h.d.DB.Q(ctx).Exec(ctx, `delete from saved_views where id = $1 and organisation_id = $2 and user_id = $3`,
+			*viewID, actor.OrganisationID, actor.UserID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return apperr.NotFound("Saved view was not found")
+		}
+		return nil
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
 var severities = []string{"informational", "low", "medium", "high", "critical"}
 
 func (h *handlers) upsertSLAPolicy(w http.ResponseWriter, r *http.Request) {
@@ -1775,6 +1812,50 @@ func (h *handlers) upsertSLAPolicy(w http.ResponseWriter, r *http.Request) {
 					actor.OrganisationID, cid, *severity, days)
 			}
 			return err
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func (h *handlers) deleteSLAPolicy(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	policyID := val.str(in, "policyId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			var severity string
+			var days int
+			var clientID *string
+			err := h.d.DB.Q(ctx).QueryRow(ctx, `delete from sla_policies where id = $1 and organisation_id = $2 returning severity::text, days, client_id::text`,
+				*policyID, actor.OrganisationID).Scan(&severity, &days, &clientID)
+			if db.IsNoRows(err) {
+				return apperr.NotFound("SLA policy was not found")
+			}
+			if err != nil {
+				return err
+			}
+			meta := map[string]any{"severity": severity, "days": days}
+			if clientID != nil {
+				meta["clientId"] = *clientID
+			}
+			return h.s.record(ctx, auditEvent(actor, "sla_policy.deleted", "sla_policy", *policyID, meta))
 		})
 	})
 	if err != nil {

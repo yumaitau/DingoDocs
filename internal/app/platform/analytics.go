@@ -699,8 +699,9 @@ type slaPolicy struct {
 
 type analyticsPage struct {
 	RiskAnalytics
-	Views       []savedView `json:"views"`
-	SLAPolicies []slaPolicy `json:"slaPolicies"`
+	Views        []savedView `json:"views"`
+	SLAPolicies  []slaPolicy `json:"slaPolicies"`
+	CanManageSLA bool        `json:"canManageSla"`
 }
 
 // viewQuery mirrors toQuery(filters): skip undefined/null/"" values,
@@ -767,7 +768,11 @@ func (h *handler) analytics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filters := ParseRiskAnalyticsFilters(r.URL.Query())
-	page := analyticsPage{Views: []savedView{}, SLAPolicies: []slaPolicy{}}
+	page := analyticsPage{
+		Views:        []savedView{},
+		SLAPolicies:  []slaPolicy{},
+		CanManageSLA: authz.HasPermission(authz.Role(actor.Role), authz.ClientManage),
+	}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
 		page.RiskAnalytics, err = GetRiskAnalytics(ctx, q, actor, filters, time.Now())

@@ -261,4 +261,82 @@ describe("platform core pages", () => {
       expect(assign).toHaveBeenCalledWith("/account/security"),
     );
   });
+
+  it("removes saved analytics views and confirmed SLA policies when permitted", async () => {
+    const posts: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({
+            url: String(url),
+            body: JSON.parse(String(init.body)),
+          });
+          return Response.json({ ok: true });
+        }
+        return Response.json({
+          filters: { period: "90", severity: "all", status: "open" },
+          clientOptions: [{ id: "c1", name: "Harbour Bank" }],
+          summary: { total: 0, highRisk: 0, pastDue: 0, remediated: 0 },
+          severityCounts: [],
+          statusCounts: [],
+          workflowCounts: [],
+          ageBands: [],
+          monthlyCounts: [],
+          metrics: {
+            meanRemediationDays: null,
+            retestPassRate: null,
+            retestTotal: 0,
+            slaOverdue: 0,
+            topCwes: [],
+          },
+          timeByUser: [],
+          timeByEngagement: [],
+          clients: [],
+          findings: [],
+          views: [
+            { id: "v-1", name: "High Open", href: "/analytics?severity=high" },
+          ],
+          slaPolicies: [
+            { id: "sla-1", severity: "critical", days: 7, clientName: null },
+            {
+              id: "sla-2",
+              severity: "high",
+              days: 14,
+              clientName: "Harbour Bank",
+            },
+          ],
+          canManageSla: true,
+        });
+      }),
+    );
+
+    mountRoute("/analytics", <AnalyticsPage />);
+    const removeViewBtn = await screen.findByRole("button", {
+      name: "Remove view High Open",
+    });
+    fireEvent.submit(removeViewBtn.closest("form")!);
+    await waitFor(() =>
+      expect(posts).toContainEqual({
+        url: "/api/app/engagements/delete-view",
+        body: { viewId: "v-1" },
+      }),
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove High SLA for Harbour Bank",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove SLA policy?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove SLA" }));
+    await waitFor(() =>
+      expect(posts).toContainEqual({
+        url: "/api/app/engagements/delete-sla-policy",
+        body: { policyId: "sla-2" },
+      }),
+    );
+  });
 });

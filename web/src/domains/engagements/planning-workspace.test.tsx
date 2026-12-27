@@ -106,6 +106,46 @@ describe("Planning pages", () => {
     );
   });
 
+  it("removes a saved task view via delete-view", async () => {
+    const posts: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({
+            url: String(input),
+            body: JSON.parse(String(init.body)),
+          });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          board: false,
+          rows: [],
+          views: [
+            { id: "v-1", name: "Urgent board", filters: { view: "board" } },
+          ],
+          newTaskHref: "/engagements",
+          statuses: ["todo", "done"],
+          timeZone: "UTC",
+        });
+      }),
+    );
+
+    renderRoutes([{ path: "/tasks", element: <TasksPage /> }], "/tasks");
+    const removeBtn = await screen.findByRole("button", {
+      name: "Remove view Urgent board",
+    });
+    fireEvent.submit(removeBtn.closest("form")!);
+    await waitFor(() =>
+      expect(posts).toEqual([
+        {
+          url: "/api/app/engagements/delete-view",
+          body: { viewId: "v-1" },
+        },
+      ]),
+    );
+  });
+
   it("renders TasksPage empty state when no tasks exist", async () => {
     vi.stubGlobal(
       "fetch",

@@ -210,6 +210,47 @@ func TestPlanningSLAAndViewsEndpoints(t *testing.T) {
 	if n := e.scalar(`select count(*)::int from saved_views where organisation_id = $1 and name in ('Not object', 'Broken')`, org); n != int32(0) {
 		t.Error("invalid views were saved", n)
 	}
+
+	// delete-view: requires auth, refuses another user's view, deletes caller's own view.
+	ownerViewID := row["id"].(string)
+	if r := e.do("POST", "/api/app/engagements/delete-view", map[string]any{"viewId": ownerViewID}, nil, ""); r.Status != 401 {
+		t.Errorf("anon delete-view: %d", r.Status)
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-view", map[string]any{"viewId": ownerViewID}, consultantCookies, ""); r.Status != 404 {
+		t.Errorf("other user delete-view: %d %s", r.Status, r.Raw)
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-view", map[string]any{"viewId": ownerViewID}, cookies, ""); r.Status != 200 {
+		t.Errorf("owner delete-view: %d %s", r.Status, r.Raw)
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-view", map[string]any{"viewId": ownerViewID}, cookies, ""); r.Status != 404 {
+		t.Errorf("repeat delete-view: %d %s", r.Status, r.Raw)
+	}
+	if after := e.do("GET", "/api/app/engagements/views?resource=tasks", nil, cookies, ""); after.Status != 200 || len(after.Body["rows"].([]any)) != 0 {
+		t.Errorf("views after delete: %d %s", after.Status, after.Raw)
+	}
+
+	// delete-sla-policy: requires ClientManage, removes policy, and records audit event.
+	slaList := e.do("GET", "/api/app/engagements/sla-policies", nil, cookies, "")
+	slaRows := slaList.Body["rows"].([]any)
+	policyID := slaRows[0].(map[string]any)["id"].(string)
+	if r := e.do("POST", "/api/app/engagements/delete-sla-policy", map[string]any{"policyId": policyID}, nil, ""); r.Status != 401 {
+		t.Errorf("anon delete-sla-policy: %d", r.Status)
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-sla-policy", map[string]any{"policyId": policyID}, consultantCookies, ""); r.Status != 403 {
+		t.Errorf("consultant delete-sla-policy: %d %s", r.Status, r.Raw)
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-sla-policy", map[string]any{"policyId": policyID}, otherCookies, ""); r.Status != 404 {
+		t.Errorf("foreign org delete-sla-policy: %d %s", r.Status, r.Raw)
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-sla-policy", map[string]any{"policyId": policyID}, cookies, ""); r.Status != 200 {
+		t.Errorf("owner delete-sla-policy: %d %s", r.Status, r.Raw)
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-sla-policy", map[string]any{"policyId": policyID}, cookies, ""); r.Status != 404 {
+		t.Errorf("repeat delete-sla-policy: %d %s", r.Status, r.Raw)
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'sla_policy.deleted' and target_id = $2`, org, policyID); n != int32(1) {
+		t.Errorf("sla_policy.deleted audit count = %v, want 1", n)
+	}
 }
 
 func TestNewClientAndNewEngagementPages(t *testing.T) {

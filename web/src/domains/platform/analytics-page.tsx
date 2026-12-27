@@ -5,10 +5,12 @@ import {
   CheckCircle2,
   ShieldAlert,
   Target,
+  X,
 } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { isSafeInternalPath } from "@/lib/internal-path";
@@ -95,12 +97,15 @@ type AnalyticsData = {
     days: number;
     clientName: string | null;
   }>;
+  canManageSla?: boolean;
 };
 
 // saveViewAction / upsertSlaPolicyAction (planning.ts) are engagements'
 // endpoints (internal/app/engagements/actions.go).
 const SAVE_VIEW_ACTION = "/api/app/engagements/save-view";
+const DELETE_VIEW_ACTION = "/api/app/engagements/delete-view";
 const UPSERT_SLA_ACTION = "/api/app/engagements/upsert-sla-policy";
+const DELETE_SLA_ACTION = "/api/app/engagements/delete-sla-policy";
 
 export default function AnalyticsPage() {
   usePageTitle(null);
@@ -112,7 +117,17 @@ export default function AnalyticsPage() {
     `/api/app/platform/analytics${search}`,
   );
   const saveView = useFormAction(SAVE_VIEW_ACTION, ["platform", "analytics"]);
+  const deleteView = useFormAction(
+    DELETE_VIEW_ACTION,
+    ["platform", "analytics"],
+    { reset: false },
+  );
   const saveSla = useFormAction(UPSERT_SLA_ACTION, ["platform", "analytics"]);
+  const deleteSla = useFormAction(
+    DELETE_SLA_ACTION,
+    ["platform", "analytics"],
+    { reset: false },
+  );
   if (!data) return <PageLoading />;
   const filters = data.filters;
   const metrics = [
@@ -275,19 +290,34 @@ export default function AnalyticsPage() {
               </Button>
             </form>
           </div>
-          <InlineError message={saveView.error} />
+          <InlineError message={saveView.error ?? deleteView.error} />
           {data.views.length ? (
             <ul className="mt-3 flex flex-wrap gap-2">
               {data.views.map((view) => (
-                <li key={view.id}>
+                <li
+                  key={view.id}
+                  className="inline-flex items-stretch overflow-hidden rounded-md border"
+                >
                   <Link
-                    className="inline-flex rounded-md border px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--harbour-50)]"
+                    className="inline-flex items-center px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--harbour-50)]"
                     to={
                       isSafeInternalPath(view.href) ? view.href : "/analytics"
                     }
                   >
                     {view.name}
                   </Link>
+                  <form onSubmit={deleteView.onSubmit} className="inline-flex">
+                    <input type="hidden" name="viewId" value={view.id} />
+                    <button
+                      type="submit"
+                      disabled={deleteView.pending}
+                      aria-label={`Remove view ${view.name}`}
+                      title={`Remove view ${view.name}`}
+                      className="inline-flex items-center border-l px-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </form>
                 </li>
               ))}
             </ul>
@@ -348,18 +378,43 @@ export default function AnalyticsPage() {
               Save SLA
             </Button>
           </form>
-          <InlineError message={saveSla.error} />
+          <InlineError message={saveSla.error ?? deleteSla.error} />
           {data.slaPolicies.length ? (
             <ul className="mt-3 divide-y text-sm">
-              {data.slaPolicies.map((policy) => (
-                <li key={policy.id} className="flex justify-between py-2">
-                  <span>
-                    {titleCase(policy.severity)} ·{" "}
-                    {policy.clientName ?? "Organisation"}
-                  </span>
-                  <span className="tabular-nums">{policy.days} days</span>
-                </li>
-              ))}
+              {data.slaPolicies.map((policy) => {
+                const scopeLabel = policy.clientName ?? "Organisation";
+                return (
+                  <li
+                    key={policy.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-2"
+                  >
+                    <span>
+                      {titleCase(policy.severity)} · {scopeLabel}
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <span className="tabular-nums">{policy.days} days</span>
+                      {data.canManageSla ? (
+                        <form onSubmit={deleteSla.onSubmit}>
+                          <input
+                            type="hidden"
+                            name="policyId"
+                            value={policy.id}
+                          />
+                          <ConfirmButton
+                            disabled={deleteSla.pending}
+                            title="Remove SLA policy?"
+                            description={`Removing the ${policy.severity} SLA policy for ${scopeLabel} (${policy.days} days) stops new findings from using this target window.`}
+                            confirmLabel="Remove SLA"
+                            aria-label={`Remove ${titleCase(policy.severity)} SLA for ${scopeLabel}`}
+                          >
+                            Remove
+                          </ConfirmButton>
+                        </form>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <p className="mt-3 text-xs text-slate-500">No SLA policies yet.</p>
