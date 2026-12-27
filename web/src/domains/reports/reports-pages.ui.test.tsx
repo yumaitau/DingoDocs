@@ -94,6 +94,104 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
       "/reports/rep-1",
     );
 
+    // Verify filter & pagination support when pagination metadata and client/engagement context are returned.
+    cleanup();
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        requested.push(input);
+        const url = new URL(input, "http://localhost");
+        const page = Number(url.searchParams.get("page") || "1");
+        return new Response(
+          JSON.stringify({
+            timeZone: "Australia/Sydney",
+            reports: [
+              {
+                id: `rep-p${page}`,
+                title: `Report Page ${page}`,
+                status: "published",
+                currentVersion: 1,
+                updatedAt: "2026-12-20T00:00:00Z",
+                engagementId: "eng-1",
+                engagementName: "API Assessment",
+                engagementReference: "ENG-2026-001",
+                clientName: "Northstar Systems",
+                clientVisible: true,
+              },
+            ],
+            engagements: [{ id: "eng-1", name: "API Assessment" }],
+            templates: [{ id: "tpl-1", name: "Standard Pentest", version: 3 }],
+            statuses: ["draft", "published"],
+            pagination: { page, pageSize: 25, total: 55 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    renderRoutes("/reports?status=published", <ReportsPage />, "/reports");
+    expect(await screen.findByText("Report Page 1")).toBeInTheDocument();
+    expect(screen.getByText("Shared in portal")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "API Assessment" }),
+    ).toHaveAttribute("href", "/engagements/eng-1?view=reports");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "1 to 25 of 55 reports",
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Next" }));
+    expect(await screen.findByText("Report Page 2")).toBeInTheDocument();
+    expect(
+      requested.some(
+        (url) => url.includes("status=published") && url.includes("page=2"),
+      ),
+    ).toBe(true);
+    cleanup();
+
+    // Re-render original create-report flow
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST" && url.endsWith("/create-report")) {
+          if (postStatus === 401) {
+            return new Response(
+              JSON.stringify({
+                error: {
+                  code: "authentication_required",
+                  message: "Authentication required",
+                },
+              }),
+              { status: 401, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({ ok: true, redirect: "/reports/rep-new" }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            timeZone: "Australia/Sydney",
+            reports: [
+              {
+                id: "rep-1",
+                title: "Q4 API Penetration Test",
+                status: "published",
+                currentVersion: 2,
+                updatedAt: "2026-12-20T00:00:00Z",
+              },
+            ],
+            engagements: [{ id: "eng-1", name: "API Assessment" }],
+            templates: [{ id: "tpl-1", name: "Standard Pentest", version: 3 }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    renderRoutes("/reports", <ReportsPage />, "/reports");
+    expect(
+      await screen.findByText("Q4 API Penetration Test"),
+    ).toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText("Engagement"), {
       target: { value: "eng-1" },
     });

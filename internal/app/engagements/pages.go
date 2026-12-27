@@ -82,10 +82,13 @@ func (h *handlers) writePage(w http.ResponseWriter, v any) {
 
 // ---- clients -------------------------------------------------------------
 
+const clientsPageSize = 25
+
 type clientsPage struct {
-	Rows  []Client `json:"rows"`
-	Total int      `json:"total"`
-	Query string   `json:"query"`
+	Rows       []Client `json:"rows"`
+	Total      int      `json:"total"`
+	Query      string   `json:"query"`
+	Pagination pageMeta `json:"pagination"`
 }
 
 func (h *handlers) pageClients(w http.ResponseWriter, r *http.Request) {
@@ -95,33 +98,52 @@ func (h *handlers) pageClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	var all []Client
+	reqPage := parsePageParam(r.URL.Query().Get("page"))
+	var out []Client
+	var totalAll, filteredTotal, pageNum int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		var baseArgs db.Args
+		baseWhere := db.And("c.organisation_id = "+baseArgs.Add(actor.OrganisationID), "c.deleted_at is null",
+			authz.ClientVisibility(actor, "c.id", &baseArgs))
+		if err := q.QueryRow(ctx, `select count(*) from clients c where `+baseWhere, baseArgs.Values()...).Scan(&totalAll); err != nil {
+			return err
+		}
 		var args db.Args
-		where := db.And("c.organisation_id = "+args.Add(actor.OrganisationID), "c.deleted_at is null",
-			authz.ClientVisibility(actor, "c.id", &args))
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+clientColumns+` from clients c where `+where+` order by c.name asc, c.id asc`, args.Values()...)
-		all, err = collect(rows, err, scanClient)
+		parts := []string{
+			"c.organisation_id = " + args.Add(actor.OrganisationID),
+			"c.deleted_at is null",
+			authz.ClientVisibility(actor, "c.id", &args),
+		}
+		if query != "" {
+			pat := args.Add(ilikePattern(query))
+			parts = append(parts, "(c.name ilike "+pat+` escape '\' or coalesce(c.legal_name, '') ilike `+pat+` escape '\' or coalesce(c.industry, '') ilike `+pat+` escape '\')`)
+		}
+		where := db.And(parts...)
+		if query == "" {
+			filteredTotal = totalAll
+		} else if err := q.QueryRow(ctx, `select count(*) from clients c where `+where, args.Values()...).Scan(&filteredTotal); err != nil {
+			return err
+		}
+		pageNum = clampPage(reqPage, filteredTotal, clientsPageSize)
+		offset := (pageNum - 1) * clientsPageSize
+		limitArg := args.Add(clientsPageSize)
+		offsetArg := args.Add(offset)
+		rows, err := q.Query(ctx, `select `+clientColumns+` from clients c where `+where+
+			` order by c.name asc, c.id asc limit `+limitArg+` offset `+offsetArg, args.Values()...)
+		out, err = collect(rows, err, scanClient)
 		return err
 	})
 	if err != nil {
 		h.pageError(w, r, err)
 		return
 	}
-	needle := strings.ToLower(query)
-	out := all
-	if needle != "" {
-		out = []Client{}
-		for _, c := range all {
-			for _, f := range []*string{&c.Name, c.LegalName, c.Industry} {
-				if f != nil && *f != "" && strings.Contains(strings.ToLower(*f), needle) {
-					out = append(out, c)
-					break
-				}
-			}
-		}
-	}
-	h.writePage(w, clientsPage{Rows: out, Total: len(all), Query: query})
+	h.writePage(w, clientsPage{
+		Rows:       out,
+		Total:      totalAll,
+		Query:      query,
+		Pagination: pageMeta{Page: pageNum, PageSize: clientsPageSize, Total: filteredTotal},
+	})
 }
 
 type contactRow struct {
@@ -134,6 +156,7 @@ type contactRow struct {
 type clientPage struct {
 	Client          Client       `json:"client"`
 	Contacts        []contactRow `json:"contacts"`
+	ContactCount    int          `json:"contactCount"`
 	EngagementCount int          `json:"engagementCount"`
 }
 
@@ -162,8 +185,12 @@ func (h *handlers) pageClient(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		p := clientPage{Client: c}
+		if err := q.QueryRow(ctx, `select count(*)::int from client_contacts
+where organisation_id = $1 and client_id = $2 and deleted_at is null`, actor.OrganisationID, id).Scan(&p.ContactCount); err != nil {
+			return err
+		}
 		rows, err := q.Query(ctx, `select id, name, email, contact_type from client_contacts
-where organisation_id = $1 and client_id = $2 and deleted_at is null order by name asc, id asc limit 20`, actor.OrganisationID, id)
+where organisation_id = $1 and client_id = $2 and deleted_at is null order by name asc, id asc limit 50`, actor.OrganisationID, id)
 		if p.Contacts, err = collect(rows, err, func(row pgx.Row) (contactRow, error) {
 			var c contactRow
 			return c, row.Scan(&c.ID, &c.Name, &c.Email, &c.ContactType)

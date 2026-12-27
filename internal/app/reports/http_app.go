@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -431,6 +433,36 @@ func (h *handlers) saveDraftAction(w http.ResponseWriter, r *http.Request) {
 
 // ---- page data -------------------------------------------------------------
 
+const reportsPageSize = 25
+
+type reportPageMeta struct {
+	Page     int `json:"page"`
+	PageSize int `json:"pageSize"`
+	Total    int `json:"total"`
+}
+
+func parseReportPageParam(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
+}
+
+func clampReportPage(page, total, pageSize int) int {
+	last := max(1, (total+pageSize-1)/pageSize)
+	if page > last {
+		return last
+	}
+	return page
+}
+
+var reportLikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func reportIlikePattern(q string) string {
+	return "%" + reportLikeEscaper.Replace(q) + "%"
+}
+
 type optionRow struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -447,14 +479,23 @@ type listPage struct {
 	Reports     []listReport     `json:"reports"`
 	Engagements []optionRow      `json:"engagements"`
 	Templates   []templateOption `json:"templates"`
+	Query       string           `json:"query"`
+	Status      string           `json:"status"`
+	Statuses    []string         `json:"statuses"`
+	Pagination  reportPageMeta   `json:"pagination"`
 }
 
 type listReport struct {
-	ID             string  `json:"id"`
-	Title          string  `json:"title"`
-	Status         string  `json:"status"`
-	CurrentVersion int     `json:"currentVersion"`
-	UpdatedAt      db.Time `json:"updatedAt"`
+	ID                  string  `json:"id"`
+	Title               string  `json:"title"`
+	Status              string  `json:"status"`
+	CurrentVersion      int     `json:"currentVersion"`
+	UpdatedAt           db.Time `json:"updatedAt"`
+	EngagementID        string  `json:"engagementId"`
+	EngagementName      string  `json:"engagementName"`
+	EngagementReference string  `json:"engagementReference"`
+	ClientName          string  `json:"clientName"`
+	ClientVisible       bool    `json:"clientVisible"`
 }
 
 // GET /api/app/reports/reports (ReportsPage)
@@ -464,24 +505,67 @@ func (h *handlers) listPageData(w http.ResponseWriter, r *http.Request) {
 		writeV1Error(w, r, err)
 		return
 	}
-	out := listPage{TimeZone: actor.TimeZone, Reports: []listReport{}, Engagements: []optionRow{}, Templates: []templateOption{}}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
+	if !IsStatus(statusFilter) {
+		statusFilter = ""
+	}
+	reqPage := parseReportPageParam(r.URL.Query().Get("page"))
+	out := listPage{
+		TimeZone:    actor.TimeZone,
+		Reports:     []listReport{},
+		Engagements: []optionRow{},
+		Templates:   []templateOption{},
+		Query:       query,
+		Status:      statusFilter,
+		Statuses:    Statuses,
+	}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
 		var a db.Args
-		where := db.And("r.organisation_id = "+a.Add(actor.OrganisationID), "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "r.engagement_id", &a))
-		rows, err := q.Query(ctx, `select r.id::text, r.title, r.status::text, r.current_version, r.updated_at from reports r
+		parts := []string{
+			"r.organisation_id = " + a.Add(actor.OrganisationID),
+			"e.deleted_at is null",
+			"c.deleted_at is null",
+			authz.EngagementVisibility(actor, "r.engagement_id", &a),
+		}
+		if statusFilter != "" {
+			parts = append(parts, "r.status::text = "+a.Add(statusFilter))
+		}
+		if query != "" {
+			pat := a.Add(reportIlikePattern(query))
+			parts = append(parts, "(r.title ilike "+pat+` escape '\' or e.name ilike `+pat+` escape '\' or e.reference ilike `+pat+` escape '\' or c.name ilike `+pat+` escape '\')`)
+		}
+		where := db.And(parts...)
+		from := ` from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where `+where+` order by r.updated_at desc, r.id desc`, a.Values()...)
+where ` + where
+		var total int
+		if err := q.QueryRow(ctx, `select count(*)`+from, a.Values()...).Scan(&total); err != nil {
+			return err
+		}
+		pageNum := clampReportPage(reqPage, total, reportsPageSize)
+		offset := (pageNum - 1) * reportsPageSize
+		limitArg := a.Add(reportsPageSize)
+		offsetArg := a.Add(offset)
+		rows, err := q.Query(ctx, `select r.id::text, r.title, r.status::text, r.current_version, r.updated_at,
+  r.engagement_id::text, e.name, e.reference, c.name,
+  exists (
+    select 1 from report_versions rv
+    where rv.organisation_id = r.organisation_id and rv.report_id = r.id and rv.client_visible = true
+  ) as client_visible`+from+` order by r.updated_at desc, r.id desc limit `+limitArg+` offset `+offsetArg, a.Values()...)
 		if err != nil {
 			return err
 		}
 		if out.Reports, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (listReport, error) {
 			var x listReport
-			return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CurrentVersion, &x.UpdatedAt)
+			return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CurrentVersion, &x.UpdatedAt,
+				&x.EngagementID, &x.EngagementName, &x.EngagementReference, &x.ClientName, &x.ClientVisible)
 		}); err != nil {
 			return err
 		}
+		out.Pagination = reportPageMeta{Page: pageNum, PageSize: reportsPageSize, Total: total}
 		var b db.Args
 		where = db.And("e.organisation_id = "+b.Add(actor.OrganisationID), "e.deleted_at is null",
 			"e.archived_at is null", "e.status not in ('archived', 'cancelled')",

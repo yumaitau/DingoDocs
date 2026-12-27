@@ -1,37 +1,75 @@
 // Ports of src/app/(app)/clients/{page,new/page,[id]/page}.tsx.
 import { Building2, Plus, Search } from "lucide-react";
-import type { FormEvent } from "react";
+import { useEffect, useRef, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
-import { countLabel } from "@/lib/utils";
-import type { Client } from "./types";
-import { ActionForm, Loading, LoadError, PageHeader, usePageData } from "./ui";
+import { cn, countLabel } from "@/lib/utils";
+import type { Client, Pagination } from "./types";
+import {
+  ActionForm,
+  ListPagination,
+  Loading,
+  LoadError,
+  PageHeader,
+  pageRange,
+  usePageData,
+} from "./ui";
 
 const P = "/api/app/engagements";
+
+function clientsHref(query: string, page?: number) {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (page && page > 1) params.set("page", String(page));
+  const suffix = params.toString();
+  return suffix ? `/clients?${suffix}` : "/clients";
+}
 
 export function ClientsPage() {
   usePageTitle(null);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const query = (params.get("q") ?? "").trim();
-  const data = usePageData<{ rows: Client[]; total: number }>(`${P}/clients`, {
-    q: query,
+  const page = (params.get("page") ?? "").trim();
+  const data = usePageData<{
+    rows: Client[];
+    total: number;
+    pagination?: Pagination;
+  }>(`${P}/clients`, page ? { q: query, page } : { q: query }, {
+    keepPreviousData: true,
   });
+  const listRef = useRef<HTMLDivElement>(null);
+  const shownPage = useRef(page);
+  useEffect(() => {
+    if (shownPage.current === page) return;
+    shownPage.current = page;
+    listRef.current?.scrollIntoView?.({ block: "start" });
+  }, [page]);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { rows, total } = data.data;
+  const pagination = data.data.pagination ?? {
+    page: 1,
+    pageSize: Math.max(rows.length, 25),
+    total: rows.length,
+  };
 
   function onSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextQuery = String(
       new FormData(event.currentTarget).get("q") ?? "",
     ).trim();
-    navigate(
-      nextQuery ? `/clients?q=${encodeURIComponent(nextQuery)}` : "/clients",
-    );
+    navigate(clientsHref(nextQuery));
   }
+  const summaryLabel = query
+    ? pagination.total > pagination.pageSize
+      ? `${pageRange(pagination, "client")} (of ${total} total)`
+      : `${pagination.total} of ${total} clients`
+    : pagination.total > pagination.pageSize
+      ? pageRange(pagination, "client")
+      : countLabel(pagination.total, "client");
   return (
     <>
       <PageHeader
@@ -46,7 +84,7 @@ export function ClientsPage() {
           </Button>
         }
       />
-      <div className="px-4 py-6 sm:px-6 lg:px-8">
+      <div ref={listRef} className="px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <form
             action="/clients"
@@ -79,13 +117,17 @@ export function ClientsPage() {
               </Link>
             ) : null}
           </form>
-          <span className="text-xs text-slate-600">
-            {query
-              ? `${rows.length} of ${total} clients`
-              : countLabel(rows.length, "client")}
+          <span className="text-xs text-slate-600" role="status">
+            {summaryLabel}
           </span>
         </div>
-        <div className="overflow-hidden rounded-xl border bg-paper">
+        <div
+          aria-busy={data.isPlaceholderData}
+          className={cn(
+            "overflow-hidden rounded-xl border bg-paper",
+            data.isPlaceholderData && "opacity-60",
+          )}
+        >
           {rows.length ? (
             <div className="divide-y">
               {rows.map((client) => (
@@ -130,6 +172,11 @@ export function ClientsPage() {
             </div>
           )}
         </div>
+        <ListPagination
+          pagination={pagination}
+          label="Client pages"
+          pageHref={(target) => clientsHref(query, target)}
+        />
       </div>
     </>
   );
@@ -196,6 +243,7 @@ type ClientPageData = {
     email: string;
     contactType: string;
   }>;
+  contactCount?: number;
   engagementCount: number;
 };
 
@@ -207,7 +255,7 @@ export function ClientPage() {
   usePageTitle(null);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
-  const { client, contacts, engagementCount } = data.data;
+  const { client, contacts, contactCount, engagementCount } = data.data;
   const preferences = client.reportPreferences ?? {};
   const retention = client.retentionPolicy ?? {};
   return (
@@ -236,10 +284,22 @@ export function ClientPage() {
               value={client.securityClassification}
             />
             <ProfileItem label="Address" value={client.address ?? "Not set"} />
-            <ProfileItem
-              label="Active and historical engagements"
-              value={String(engagementCount)}
-            />
+            <div>
+              <dt className="text-xs font-medium text-slate-500">
+                Active and historical engagements
+              </dt>
+              <dd className="mt-1 flex flex-wrap items-center gap-3 text-sm">
+                <span>{engagementCount}</span>
+                {engagementCount > 0 ? (
+                  <Link
+                    to={`/engagements?q=${encodeURIComponent(client.name)}`}
+                    className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
+                  >
+                    View engagements
+                  </Link>
+                ) : null}
+              </dd>
+            </div>
           </dl>
         </section>
         <section className="rounded-xl border bg-paper">
@@ -247,6 +307,9 @@ export function ClientPage() {
             <h2 className="text-base font-semibold">Contacts</h2>
             <p className="mt-1 text-xs text-slate-500">
               Portal access is granted per engagement.
+              {contactCount && contactCount > contacts.length
+                ? ` Showing ${contacts.length} of ${contactCount} contacts.`
+                : ""}
             </p>
           </div>
           {contacts.length ? (

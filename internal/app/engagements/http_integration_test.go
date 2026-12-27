@@ -899,9 +899,28 @@ values ($1, $2, $3, 'Undated urgent blocker', 'Awaiting VPN firewall rule', 'blo
 	if tList2.Status != 200 || len(tList2.Body["rows"].([]any)) != 5 {
 		t.Fatalf("tasks list page 2 => %d rows=%d", tList2.Status, len(tList2.Body["rows"].([]any)))
 	}
+	// /tasks list filtered
 	tFiltered := e.do("GET", "/api/app/engagements/tasks?status=blocked&priority=urgent&q=VPN", nil, ownerCookies, "")
 	if tFiltered.Status != 200 || len(tFiltered.Body["rows"].([]any)) != 1 || tFiltered.Body["rows"].([]any)[0].(map[string]any)["id"] != undatedBlockedID {
 		t.Fatalf("tasks list filtered => %d %s", tFiltered.Status, string(tFiltered.Raw))
+	}
+
+	// Seed 28 additional clients (30 total) and verify /clients pagination & search.
+	for i := 1; i <= 28; i++ {
+		e.client(org, fmt.Sprintf("Paged Client %02d", i))
+	}
+	cPage1 := e.do("GET", "/api/app/engagements/clients", nil, ownerCookies, "")
+	cMeta1 := cPage1.Body["pagination"].(map[string]any)
+	if cPage1.Status != 200 || len(cPage1.Body["rows"].([]any)) != 25 || int(cMeta1["total"].(float64)) != 30 || int(cPage1.Body["total"].(float64)) != 30 {
+		t.Fatalf("clients page 1 => %d len=%d meta=%v", cPage1.Status, len(cPage1.Body["rows"].([]any)), cMeta1)
+	}
+	cPage2 := e.do("GET", "/api/app/engagements/clients?page=2", nil, ownerCookies, "")
+	if cPage2.Status != 200 || len(cPage2.Body["rows"].([]any)) != 5 {
+		t.Fatalf("clients page 2 => %d len=%d", cPage2.Status, len(cPage2.Body["rows"].([]any)))
+	}
+	cSearch := e.do("GET", "/api/app/engagements/clients?q=LiteralClient_100%25", nil, ownerCookies, "")
+	if cSearch.Status != 200 || len(cSearch.Body["rows"].([]any)) != 1 || int(cSearch.Body["total"].(float64)) != 30 {
+		t.Fatalf("clients escaped search => %d %s", cSearch.Status, string(cSearch.Raw))
 	}
 }
 

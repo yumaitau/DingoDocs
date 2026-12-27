@@ -84,6 +84,50 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
     );
   });
 
+  it("paginates ClientsPage across pages", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = new URL(input, "http://localhost");
+        const page = Number(url.searchParams.get("page") || "1");
+        return jsonResponse({
+          rows: [
+            {
+              id: `client-${page}`,
+              name: `Client Page ${page}`,
+              legalName: null,
+              industry: "Tech",
+              securityClassification: "CONFIDENTIAL",
+              address: null,
+              reportPreferences: null,
+              retentionPolicy: null,
+              updatedAt: "2026-12-20T00:00:00Z",
+            },
+          ],
+          total: 52,
+          pagination: { page, pageSize: 25, total: 52 },
+        });
+      }),
+    );
+    const router = renderRoutes(
+      [{ path: "/clients", element: <ClientsPage /> }],
+      "/clients",
+    );
+    expect(
+      await screen.findByRole("link", { name: /Client Page 1/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "1 to 25 of 52 clients",
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Next" }));
+    expect(
+      await screen.findByRole("link", { name: /Client Page 2/ }),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname + router.state.location.search).toBe(
+      "/clients?page=2",
+    );
+  });
+
   it("renders NewClientPage and submits create-client", async () => {
     const calls: Array<{ url: string; method: string; body: string }> = [];
     vi.stubGlobal(
@@ -195,6 +239,9 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Alex Morgan")).toBeInTheDocument();
     expect(screen.getByText("10 Circular Quay, Sydney")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "View engagements" }),
+    ).toHaveAttribute("href", "/engagements?q=Harbour%20Logistics");
     expect(screen.getByLabelText("Default page size")).toHaveValue("A4");
     expect(screen.getByLabelText("Evidence days")).toHaveValue(90);
 

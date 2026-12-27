@@ -1,5 +1,9 @@
 // OWNED BY reports. Ports of src/app/(app)/reports/{page,[id]/page,[id]/edit/page}.tsx.
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   Download,
   Eye,
@@ -7,9 +11,10 @@ import {
   FileText,
   GitBranch,
   Plus,
+  Search,
 } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import {
@@ -24,6 +29,7 @@ import {
 } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
+import { cn, countLabel } from "@/lib/utils";
 import { ReportLayoutEditor } from "./layout-editor";
 import {
   field,
@@ -103,6 +109,20 @@ function ActionError({ error }: { error: unknown }) {
   );
 }
 
+const DEFAULT_REPORT_STATUSES = [
+  "draft",
+  "internal_review",
+  "changes_requested",
+  "qa_approved",
+  "client_review",
+  "approved",
+  "published",
+  "superseded",
+  "archived",
+] as const;
+
+type ReportPagination = { page: number; pageSize: number; total: number };
+
 type ListData = {
   timeZone: string;
   reports: Array<{
@@ -111,19 +131,77 @@ type ListData = {
     status: string;
     currentVersion: number;
     updatedAt: string;
+    engagementId?: string;
+    engagementName?: string;
+    engagementReference?: string;
+    clientName?: string;
+    clientVisible?: boolean;
   }>;
   engagements: Array<{ id: string; name: string }>;
   templates: Array<{ id: string; name: string; version: number }>;
+  statuses?: string[];
+  pagination?: ReportPagination;
 };
+
+function reportsHref(q: string, status: string, page?: number) {
+  const params = new URLSearchParams();
+  if (q) params.set("q", q);
+  if (status) params.set("status", status);
+  if (page && page > 1) params.set("page", String(page));
+  const suffix = params.toString();
+  return suffix ? `/reports?${suffix}` : "/reports";
+}
+
+function reportPageRange({ page, pageSize, total }: ReportPagination) {
+  if (total <= pageSize) return countLabel(total, "report");
+  const first = (page - 1) * pageSize + 1;
+  return `${first} to ${Math.min(first + pageSize - 1, total)} of ${total} reports`;
+}
 
 export function ReportsPage() {
   usePageTitle("Reports");
-  const { data, error } = useQuery({
-    queryKey: ["reports", "list"],
-    queryFn: () => api<ListData>("/api/app/reports/reports"),
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const q = (params.get("q") ?? "").trim();
+  const status = (params.get("status") ?? "").trim();
+  const page = (params.get("page") ?? "").trim();
+  const queryParams: Record<string, string> = {};
+  if (q) queryParams.q = q;
+  if (status) queryParams.status = status;
+  if (page) queryParams.page = page;
+
+  const { data, error, isPlaceholderData } = useQuery({
+    queryKey: ["reports", "list", q, status, page],
+    queryFn: () =>
+      api<ListData>("/api/app/reports/reports", { query: queryParams }),
+    placeholderData: keepPreviousData,
   });
+  const listRef = useRef<HTMLDivElement>(null);
+  const shownPage = useRef(page);
+  useEffect(() => {
+    if (shownPage.current === page) return;
+    shownPage.current = page;
+    listRef.current?.scrollIntoView?.({ block: "start" });
+  }, [page]);
   throwIfNotFound(error);
   const create = useFormAction([["reports"]]);
+  const statuses = data?.statuses ?? [...DEFAULT_REPORT_STATUSES];
+  const pagination: ReportPagination = data?.pagination ?? {
+    page: 1,
+    pageSize: Math.max(data?.reports.length ?? 0, 25),
+    total: data?.reports.length ?? 0,
+  };
+  const lastPage = Math.ceil(pagination.total / pagination.pageSize);
+  const hasFilters = Boolean(q || status);
+
+  function onFilterSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const nextQ = String(formData.get("q") ?? "").trim();
+    const nextStatus = String(formData.get("status") ?? "").trim();
+    navigate(reportsHref(nextQ, nextStatus));
+  }
+
   return (
     <>
       <PageHeader
@@ -205,53 +283,182 @@ export function ReportsPage() {
             </div>
           </form>
         </section>
-        <div className="overflow-hidden rounded-xl border bg-paper">
-          {!data ? (
-            <PageLoading />
-          ) : data.reports.length ? (
-            <div className="divide-y">
-              {data.reports.map((report) => (
-                <div
-                  key={report.id}
-                  className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_160px_110px] sm:items-center"
-                >
-                  <div className="flex gap-3">
-                    <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted">
-                      <FileText className="size-4 text-slate-500" />
-                    </span>
-                    <div>
-                      <p className="text-sm font-medium">{report.title}</p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Version {report.currentVersion} · Updated{" "}
-                        {formatDateTime(report.updatedAt, data.timeZone)}
-                      </p>
-                    </div>
-                  </div>
-                  <StatusPill
-                    tone={
-                      report.status === "published"
-                        ? "success"
-                        : report.status === "changes_requested"
-                          ? "warning"
-                          : "info"
-                    }
+
+        <div ref={listRef} className="space-y-3">
+          <form
+            action="/reports"
+            method="get"
+            onSubmit={onFilterSubmit}
+            key={`${q}:${status}`}
+            className="flex flex-wrap items-center gap-2"
+          >
+            <label className="relative block w-full max-w-sm flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+              <span className="sr-only">Search reports</span>
+              <input
+                name="q"
+                type="search"
+                maxLength={200}
+                defaultValue={q}
+                placeholder="Search reports, engagements, or clients"
+                className="h-9 w-full rounded-md border bg-paper pl-9 pr-3 text-sm"
+              />
+            </label>
+            <label className="block">
+              <span className="sr-only">Report status</span>
+              <select
+                name="status"
+                defaultValue={status}
+                className="h-9 rounded-md border bg-paper px-2.5 text-sm outline-none focus:border-[var(--harbour-500)]"
+              >
+                <option value="">All statuses</option>
+                {statuses.map((option) => (
+                  <option key={option} value={option}>
+                    {option.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button type="submit" size="sm" variant="secondary">
+              Filter
+            </Button>
+            {hasFilters ? (
+              <Link
+                to="/reports"
+                className="px-2 text-xs font-medium text-[var(--harbour-700)] hover:underline"
+              >
+                Reset
+              </Link>
+            ) : null}
+          </form>
+
+          {data?.reports.length ? (
+            <p className="text-sm text-slate-600" role="status">
+              {reportPageRange(pagination)}
+            </p>
+          ) : null}
+
+          <div
+            aria-busy={isPlaceholderData}
+            className={cn(
+              "overflow-hidden rounded-xl border bg-paper",
+              isPlaceholderData && "opacity-60",
+            )}
+          >
+            {!data ? (
+              <PageLoading />
+            ) : data.reports.length ? (
+              <div className="divide-y">
+                {data.reports.map((report) => (
+                  <div
+                    key={report.id}
+                    className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_160px_110px] sm:items-center"
                   >
-                    {report.status.replaceAll("_", " ")}
-                  </StatusPill>
-                  <Button asChild variant="secondary" size="sm">
-                    <Link to={`/reports/${encodeURIComponent(report.id)}`}>
-                      Open
-                    </Link>
-                  </Button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="p-14 text-center text-sm text-slate-500">
-              No reports yet. Create one from an engagement and a versioned
-              template.
-            </div>
-          )}
+                    <div className="flex min-w-0 gap-3">
+                      <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted">
+                        <FileText className="size-4 text-slate-500" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-sm font-medium">
+                            {report.title}
+                          </p>
+                          {report.clientVisible ? (
+                            <StatusPill tone="success">
+                              Shared in portal
+                            </StatusPill>
+                          ) : null}
+                        </div>
+                        {report.clientName || report.engagementName ? (
+                          <p className="mt-0.5 truncate text-xs text-slate-600">
+                            {report.clientName ? `${report.clientName} · ` : ""}
+                            {report.engagementReference
+                              ? `${report.engagementReference} · `
+                              : ""}
+                            {report.engagementId && report.engagementName ? (
+                              <Link
+                                to={`/engagements/${encodeURIComponent(report.engagementId)}?view=reports`}
+                                className="font-medium text-[var(--harbour-700)] hover:underline"
+                              >
+                                {report.engagementName}
+                              </Link>
+                            ) : (
+                              report.engagementName
+                            )}
+                          </p>
+                        ) : null}
+                        <p className="mt-1 text-xs text-slate-500">
+                          Version {report.currentVersion} · Updated{" "}
+                          {formatDateTime(report.updatedAt, data.timeZone)}
+                        </p>
+                      </div>
+                    </div>
+                    <StatusPill
+                      tone={
+                        report.status === "published"
+                          ? "success"
+                          : report.status === "changes_requested"
+                            ? "warning"
+                            : "info"
+                      }
+                    >
+                      {report.status.replaceAll("_", " ")}
+                    </StatusPill>
+                    <Button asChild variant="secondary" size="sm">
+                      <Link to={`/reports/${encodeURIComponent(report.id)}`}>
+                        Open
+                      </Link>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="p-14 text-center text-sm text-slate-500">
+                {hasFilters
+                  ? "No reports match the active filter."
+                  : "No reports yet. Create one from an engagement and a versioned template."}
+              </div>
+            )}
+          </div>
+
+          {lastPage > 1 ? (
+            <nav
+              aria-label="Report pages"
+              className="flex items-center justify-between gap-3 text-sm"
+            >
+              {pagination.page > 1 ? (
+                <Button asChild variant="secondary">
+                  <Link
+                    to={reportsHref(q, status, pagination.page - 1)}
+                    preventScrollReset
+                  >
+                    Previous
+                  </Link>
+                </Button>
+              ) : (
+                <Button variant="secondary" disabled>
+                  Previous
+                </Button>
+              )}
+              <span className="text-slate-600">
+                Page {pagination.page} of {lastPage}
+              </span>
+              {pagination.page < lastPage ? (
+                <Button asChild variant="secondary">
+                  <Link
+                    to={reportsHref(q, status, pagination.page + 1)}
+                    preventScrollReset
+                  >
+                    Next
+                  </Link>
+                </Button>
+              ) : (
+                <Button variant="secondary" disabled>
+                  Next
+                </Button>
+              )}
+            </nav>
+          ) : null}
         </div>
       </div>
     </>

@@ -399,15 +399,28 @@ values ($1, $2, $3, $4, 'draft', 1, $5, $6, $6)`,
 		t.Fatalf("list page %d %s", w.Code, w.Body.String())
 	}
 	list := decode[listPage](t, w)
-	if len(list.Reports) != total {
-		t.Fatalf("got %d reports, want %d (oldest report truncated)", len(list.Reports), total)
+	if len(list.Reports) != reportsPageSize || list.Pagination.Total != total || list.Pagination.Page != 1 {
+		t.Fatalf("page 1: got len=%d meta=%+v, want pageSize=%d total=%d", len(list.Reports), list.Pagination, reportsPageSize, total)
 	}
-	last := list.Reports[len(list.Reports)-1]
+	w5 := h.do("GET", "/api/app/reports/reports?page=5", nil, false)
+	if w5.Code != 200 {
+		t.Fatalf("list page 5 %d %s", w5.Code, w5.Body.String())
+	}
+	list5 := decode[listPage](t, w5)
+	if len(list5.Reports) != total-4*reportsPageSize || list5.Pagination.Page != 5 {
+		t.Fatalf("page 5: got len=%d meta=%+v", len(list5.Reports), list5.Pagination)
+	}
+	last := list5.Reports[len(list5.Reports)-1]
 	if last.ID != oldestID || last.Title != "Northstar Customer Portal Assessment" {
-		t.Fatalf("oldest report missing from tail: got %+v", last)
+		t.Fatalf("oldest report missing from tail of page 5: got %+v", last)
 	}
 	if !list.Reports[0].UpdatedAt.Time.After(last.UpdatedAt.Time) {
 		t.Fatalf("expected newest-first order: first=%v last=%v", list.Reports[0].UpdatedAt, last.UpdatedAt)
+	}
+	wSearch := h.do("GET", "/api/app/reports/reports?q=Northstar+Customer+Portal", nil, false)
+	listSearch := decode[listPage](t, wSearch)
+	if len(listSearch.Reports) != 1 || listSearch.Reports[0].ID != oldestID {
+		t.Fatalf("search for oldest report: got %+v", listSearch.Reports)
 	}
 }
 
@@ -708,5 +721,35 @@ func TestReportTemplateClientVisibilityChunkedActionsAndArchivedEdit(t *testing.
 	}
 	if rp.Current.ClientApprovedAt == nil {
 		t.Fatalf("expected Current.ClientApprovedAt to be populated on reportPage")
+	}
+
+	// /api/app/reports/reports supports pagination, status/search filters, client/engagement context, and clientVisible.
+	for i := 1; i <= 29; i++ {
+		rid := uuid.NewString()
+		status := "draft"
+		if i == 29 {
+			status = "published"
+		}
+		h.exec(`insert into reports (id, organisation_id, client_id, engagement_id, template_id, template_version, title, kind, status, current_version, created_by)
+select $1, organisation_id, client_id, engagement_id, template_id, template_version, $2, kind, $3::report_status, 1, created_by
+from reports where id = $4`, rid, "Scale Report "+uuid.NewString()[:6], status, reportID)
+		h.exec(`insert into report_versions (organisation_id, report_id, version, status, content, client_visible)
+select organisation_id, $1, 1, $2::report_status, content, ($2 = 'published')
+from report_versions where report_id = $3 and version = 1`, rid, status, reportID)
+	}
+	list1 := decode[listPage](t, h.do("GET", "/api/app/reports/reports", nil, false))
+	if len(list1.Reports) != 25 || list1.Pagination.Total != 30 || list1.Pagination.Page != 1 {
+		t.Fatalf("reports page 1 => len=%d meta=%+v", len(list1.Reports), list1.Pagination)
+	}
+	if list1.Reports[0].EngagementName == "" || list1.Reports[0].ClientName == "" {
+		t.Fatalf("expected engagementName & clientName on listReport, got %+v", list1.Reports[0])
+	}
+	list2 := decode[listPage](t, h.do("GET", "/api/app/reports/reports?page=2", nil, false))
+	if len(list2.Reports) != 5 || list2.Pagination.Page != 2 {
+		t.Fatalf("reports page 2 => len=%d meta=%+v", len(list2.Reports), list2.Pagination)
+	}
+	pubList := decode[listPage](t, h.do("GET", "/api/app/reports/reports?status=published", nil, false))
+	if len(pubList.Reports) != 1 || !pubList.Reports[0].ClientVisible {
+		t.Fatalf("reports status=published => %+v", pubList.Reports)
 	}
 }
