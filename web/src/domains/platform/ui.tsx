@@ -78,18 +78,25 @@ export function useFormAction(
 }
 
 /** useActionState replacement: the endpoint returns the state as `data`. */
-export function useStateAction(path: string, invalidate?: QueryKey) {
+export function useStateAction(
+  path: string,
+  invalidate?: QueryKey,
+  options?: { reset?: boolean },
+) {
   const client = useQueryClient();
   const inFlight = useRef(false);
   const [state, setState] = useState<ActionState>({});
   const [pending, setPending] = useState(false);
-  async function run(body: Record<string, unknown>) {
+  async function run(body: Record<string, unknown>, form?: HTMLFormElement) {
     if (inFlight.current) return;
     inFlight.current = true;
     setPending(true);
+    setState({});
     try {
       const result = await action<ActionState>(path, body);
-      setState(result.data ?? {});
+      const next = result.data ?? {};
+      setState(next);
+      if (options?.reset && form && !next.error) form.reset();
       if (invalidate) await client.invalidateQueries({ queryKey: invalidate });
     } catch (err) {
       if (redirectOnAuthError(err)) return;
@@ -101,7 +108,8 @@ export function useStateAction(path: string, invalidate?: QueryKey) {
   }
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void run(formObject(event.currentTarget));
+    const form = event.currentTarget;
+    void run(formObject(form), form);
   }
   return { state, pending, onSubmit, run };
 }

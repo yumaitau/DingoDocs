@@ -339,7 +339,8 @@ function Navigation({
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-muted"
         >
           <span className="grid size-7 place-items-center rounded-full bg-[var(--harbour-100)] text-xs font-semibold text-[var(--harbour-700)]">
-            {userName.slice(0, 2).toUpperCase()}
+            {Array.from(userName.trim()).slice(0, 2).join("").toUpperCase() ||
+              "?"}
           </span>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
             {userName}

@@ -119,16 +119,16 @@ export default function AuditPage() {
                 <tr key={row.id}>
                   <td className="px-4 py-3 font-medium">{row.action}</td>
                   <td className="px-4 py-3 text-xs text-slate-500">
-                    {row.targetType} · {row.targetId?.slice(0, 8) ?? "system"}
+                    {row.targetType} · {row.targetId?.slice(0, 8) || "system"}
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-slate-500">
-                    {row.actorId?.slice(0, 8) ?? "system"}
+                    {row.actorId?.slice(0, 8) || "system"}
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-500">
                     {row.createdAtLabel}
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-slate-500">
-                    {row.requestId?.slice(0, 12) ?? "n/a"}
+                    {row.requestId?.slice(0, 12) || "n/a"}
                   </td>
                 </tr>
               ))}

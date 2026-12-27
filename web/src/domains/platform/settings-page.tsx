@@ -100,6 +100,8 @@ export default function SettingsPage() {
   });
   if (!data) return <PageLoading />;
   const roles = data.grantableRoles;
+  const firstRole = roles[0] ?? "";
+  const defaultRole = roles.includes("consultant") ? "consultant" : firstRole;
 
   return (
     <>
@@ -133,7 +135,8 @@ export default function SettingsPage() {
               <select
                 className={`${field} w-full`}
                 name="role"
-                defaultValue="consultant"
+                defaultValue={defaultRole}
+                disabled={!roles.length}
               >
                 {roles.map((role) => (
                   <option key={role} value={role}>
@@ -142,7 +145,9 @@ export default function SettingsPage() {
                 ))}
               </select>
             </label>
-            <Button disabled={invite.pending}>Send invite</Button>
+            <Button disabled={!roles.length || invite.pending}>
+              Send invite
+            </Button>
           </form>
           <InlineError message={invite.error} />
           <ul className="mt-5 divide-y border-t">
@@ -277,7 +282,8 @@ export default function SettingsPage() {
             ))}
           </ul>
           <div className="px-4 pb-3">
-            <InlineError message={updateRole.error ?? forceLogout.error} />
+            <InlineError message={updateRole.error} />
+            <InlineError message={forceLogout.error} />
           </div>
         </section>
 
@@ -301,6 +307,7 @@ export default function SettingsPage() {
               <input
                 className={`${field} w-full`}
                 name="reason"
+                maxLength={500}
                 required
                 placeholder="Legal or regulatory reason"
               />
@@ -386,6 +393,7 @@ export default function SettingsPage() {
               <input
                 className={`${field} w-full`}
                 name="dataRegion"
+                maxLength={64}
                 defaultValue={data.dataRegion}
                 required
               />
@@ -450,7 +458,6 @@ export default function SettingsPage() {
           </div>
           <div className="mt-4">
             <SsoPolicyForm
-              key={JSON.stringify(data.sso)}
               protocol={data.sso.protocol ?? undefined}
               issuer={data.sso.issuer ?? undefined}
               clientId={data.sso.clientId ?? undefined}
@@ -490,9 +497,17 @@ export function JiraConnectionForm({
 }) {
   const save = useStateAction(A("save-jira-connection"), queryKey);
   const test = useStateAction(A("test-jira-connection"));
+  const formKey = JSON.stringify({
+    configured,
+    defaultBaseUrl,
+    defaultEmail,
+    defaultProjectKey,
+    defaultIssueType,
+    defaultEnabled,
+  });
   return (
     <div className="space-y-3">
-      <form onSubmit={save.onSubmit} className="space-y-3">
+      <form key={formKey} onSubmit={save.onSubmit} className="space-y-3">
         <label className="block text-sm font-medium">
           Base URL
           <input
@@ -520,6 +535,7 @@ export function JiraConnectionForm({
             className={`${formField} mt-1`}
             name="apiToken"
             type="password"
+            maxLength={4096}
             required
             autoComplete="off"
             placeholder={
@@ -532,6 +548,7 @@ export function JiraConnectionForm({
           <input
             className={`${formField} mt-1`}
             name="projectKey"
+            maxLength={32}
             defaultValue={defaultProjectKey}
             placeholder="SEC"
           />
@@ -541,6 +558,7 @@ export function JiraConnectionForm({
           <input
             className={`${formField} mt-1`}
             name="issueType"
+            maxLength={64}
             defaultValue={defaultIssueType}
             placeholder="Task"
           />
@@ -556,8 +574,8 @@ export function JiraConnectionForm({
         <Button disabled={save.pending}>
           {save.pending ? "Saving…" : "Save Jira"}
         </Button>
-        <Result state={save.state} />
       </form>
+      <Result state={save.state} />
       <form
         onSubmit={(event: FormEvent<HTMLFormElement>) => {
           event.preventDefault();
@@ -641,7 +659,7 @@ function ScimDomainRow({ entry }: { entry: ScimDomainView }) {
 }
 
 export function ScimDomainsForm({ domains }: { domains: ScimDomainView[] }) {
-  const add = useStateAction(A("add-scim-domain"), queryKey);
+  const add = useStateAction(A("add-scim-domain"), queryKey, { reset: true });
   return (
     <div className="space-y-3">
       {domains.length ? (
@@ -660,6 +678,7 @@ export function ScimDomainsForm({ domains }: { domains: ScimDomainView[] }) {
         <input
           className={`${formField} min-w-0 flex-1`}
           name="domain"
+          maxLength={253}
           required
           placeholder="example.com"
           aria-label="Email domain"
@@ -689,40 +708,47 @@ export function MfaPolicyForm({
 }) {
   const save = useStateAction(A("save-mfa-policy"), queryKey);
   const current = MFA_MODES.find((mode) => mode === mfaMode) ?? "optional";
+  const graceDays = mfaGracePeriodDays ?? 0;
   return (
-    <form onSubmit={save.onSubmit} className="space-y-3">
-      <label className="block text-sm font-medium">
-        Requirement
-        <select
-          className={`${formField} mt-1`}
-          name="mfaMode"
-          defaultValue={current}
-        >
-          {MFA_MODES.map((mode) => (
-            <option key={mode} value={mode}>
-              {mfaModeLabels[mode]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="block text-sm font-medium">
-        Grace period (days)
-        <input
-          className={`${formField} mt-1`}
-          name="mfaGracePeriodDays"
-          type="number"
-          min={0}
-          max={30}
-          step={1}
-          required
-          defaultValue={mfaGracePeriodDays ?? 0}
-        />
-      </label>
-      <Button disabled={save.pending}>
-        {save.pending ? "Saving…" : "Save MFA requirement"}
-      </Button>
+    <div>
+      <form
+        key={`${current}:${graceDays}`}
+        onSubmit={save.onSubmit}
+        className="space-y-3"
+      >
+        <label className="block text-sm font-medium">
+          Requirement
+          <select
+            className={`${formField} mt-1`}
+            name="mfaMode"
+            defaultValue={current}
+          >
+            {MFA_MODES.map((mode) => (
+              <option key={mode} value={mode}>
+                {mfaModeLabels[mode]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-sm font-medium">
+          Grace period (days)
+          <input
+            className={`${formField} mt-1`}
+            name="mfaGracePeriodDays"
+            type="number"
+            min={0}
+            max={30}
+            step={1}
+            required
+            defaultValue={graceDays}
+          />
+        </label>
+        <Button disabled={save.pending}>
+          {save.pending ? "Saving…" : "Save MFA requirement"}
+        </Button>
+      </form>
       <Result state={save.state} />
-    </form>
+    </div>
   );
 }
 
@@ -824,122 +850,142 @@ export function SsoPolicyForm({
   idpEnforcesMfa?: boolean;
 }) {
   const save = useStateAction(A("save-sso-policy"), queryKey);
+  const formKey = JSON.stringify({
+    protocol,
+    issuer,
+    clientId,
+    entryPoint,
+    hasCertificate,
+    scimGroupRolesJson,
+    groupRolesJson,
+    emailAttribute,
+    groupsAttribute,
+    jitProvisioning,
+    allowIdpInitiated,
+    idpEnforcesMfa,
+  });
   return (
-    <form onSubmit={save.onSubmit} className="space-y-3">
-      <label className="block text-sm font-medium">
-        Protocol
-        <select
-          className={`${formField} mt-1`}
-          name="protocol"
-          defaultValue={protocol ?? "oidc"}
-        >
-          <option value="oidc">OIDC</option>
-          <option value="saml">SAML</option>
-        </select>
-      </label>
-      <label className="block text-sm font-medium">
-        Issuer (SAML: IdP entity ID)
-        <input
-          className={`${formField} mt-1`}
-          name="issuer"
-          required
-          defaultValue={issuer}
+    <div>
+      <form key={formKey} onSubmit={save.onSubmit} className="space-y-3">
+        <label className="block text-sm font-medium">
+          Protocol
+          <select
+            className={`${formField} mt-1`}
+            name="protocol"
+            defaultValue={protocol ?? "oidc"}
+          >
+            <option value="oidc">OIDC</option>
+            <option value="saml">SAML</option>
+          </select>
+        </label>
+        <label className="block text-sm font-medium">
+          Issuer (SAML: IdP entity ID)
+          <input
+            className={`${formField} mt-1`}
+            name="issuer"
+            maxLength={500}
+            required
+            defaultValue={issuer}
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          Client ID
+          <input
+            className={`${formField} mt-1`}
+            name="clientId"
+            maxLength={200}
+            required
+            defaultValue={clientId}
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          Client secret (OIDC)
+          <input
+            className={`${formField} mt-1`}
+            name="clientSecret"
+            type="password"
+            autoComplete="off"
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          SAML entry point (IdP SSO URL)
+          <input
+            className={`${formField} mt-1`}
+            name="entryPoint"
+            type="url"
+            defaultValue={entryPoint}
+            placeholder="https://idp.example.com/saml/sso"
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          SAML IdP certificate {hasCertificate ? "(configured)" : ""}
+          <textarea
+            className="mt-1 min-h-24 w-full rounded-md border bg-paper p-2 font-mono text-xs"
+            name="certificate"
+            placeholder="-----BEGIN CERTIFICATE-----"
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          SAML email attribute
+          <input
+            className={`${formField} mt-1`}
+            name="emailAttribute"
+            maxLength={256}
+            defaultValue={emailAttribute}
+            placeholder="email"
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          SAML groups attribute
+          <input
+            className={`${formField} mt-1`}
+            name="groupsAttribute"
+            maxLength={256}
+            defaultValue={groupsAttribute}
+            placeholder="groups"
+          />
+        </label>
+        <Toggle
+          name="jitProvisioning"
+          defaultChecked={jitProvisioning}
+          label="Just-in-time provisioning"
+          hint="Add people on verified domains at their first SAML sign-in, with the role from the group mapping (read only by default)."
         />
-      </label>
-      <label className="block text-sm font-medium">
-        Client ID
-        <input
-          className={`${formField} mt-1`}
-          name="clientId"
-          required
-          defaultValue={clientId}
+        <Toggle
+          name="allowIdpInitiated"
+          defaultChecked={allowIdpInitiated}
+          label="Allow IdP-initiated sign-in"
+          hint="Accept unsolicited responses started from the IdP dashboard. Off is safer: only sign-ins started in DingoDocs are accepted."
         />
-      </label>
-      <label className="block text-sm font-medium">
-        Client secret (OIDC)
-        <input
-          className={`${formField} mt-1`}
-          name="clientSecret"
-          type="password"
-          autoComplete="off"
+        <Toggle
+          name="idpEnforcesMfa"
+          defaultChecked={idpEnforcesMfa}
+          label="IdP enforces MFA"
+          hint="Let people with an authenticator app sign in through SAML without their DingoDocs code. Turn on only if your IdP requires MFA for this app."
         />
-      </label>
-      <label className="block text-sm font-medium">
-        SAML entry point (IdP SSO URL)
-        <input
-          className={`${formField} mt-1`}
-          name="entryPoint"
-          type="url"
-          defaultValue={entryPoint}
-          placeholder="https://idp.example.com/saml/sso"
-        />
-      </label>
-      <label className="block text-sm font-medium">
-        SAML IdP certificate {hasCertificate ? "(configured)" : ""}
-        <textarea
-          className="mt-1 min-h-24 w-full rounded-md border bg-paper p-2 font-mono text-xs"
-          name="certificate"
-          placeholder="-----BEGIN CERTIFICATE-----"
-        />
-      </label>
-      <label className="block text-sm font-medium">
-        SAML email attribute
-        <input
-          className={`${formField} mt-1`}
-          name="emailAttribute"
-          defaultValue={emailAttribute}
-          placeholder="email"
-        />
-      </label>
-      <label className="block text-sm font-medium">
-        SAML groups attribute
-        <input
-          className={`${formField} mt-1`}
-          name="groupsAttribute"
-          defaultValue={groupsAttribute}
-          placeholder="groups"
-        />
-      </label>
-      <Toggle
-        name="jitProvisioning"
-        defaultChecked={jitProvisioning}
-        label="Just-in-time provisioning"
-        hint="Add people on verified domains at their first SAML sign-in, with the role from the group mapping (read only by default)."
-      />
-      <Toggle
-        name="allowIdpInitiated"
-        defaultChecked={allowIdpInitiated}
-        label="Allow IdP-initiated sign-in"
-        hint="Accept unsolicited responses started from the IdP dashboard. Off is safer: only sign-ins started in DingoDocs are accepted."
-      />
-      <Toggle
-        name="idpEnforcesMfa"
-        defaultChecked={idpEnforcesMfa}
-        label="IdP enforces MFA"
-        hint="Let people with an authenticator app sign in through SAML without their DingoDocs code. Turn on only if your IdP requires MFA for this app."
-      />
-      <label className="block text-sm font-medium">
-        SCIM group → role JSON
-        <textarea
-          className="mt-1 min-h-20 w-full rounded-md border bg-paper p-2 font-mono text-xs"
-          name="scimGroupRoles"
-          defaultValue={scimGroupRolesJson}
-          placeholder='{"Engineers":"consultant"}'
-        />
-      </label>
-      <label className="block text-sm font-medium">
-        SSO group → role JSON
-        <textarea
-          className="mt-1 min-h-20 w-full rounded-md border bg-paper p-2 font-mono text-xs"
-          name="groupRoles"
-          defaultValue={groupRolesJson}
-          placeholder='{"admins":"organisation_administrator"}'
-        />
-      </label>
-      <Button disabled={save.pending}>
-        {save.pending ? "Saving…" : "Save SSO policy"}
-      </Button>
+        <label className="block text-sm font-medium">
+          SCIM group → role JSON
+          <textarea
+            className="mt-1 min-h-20 w-full rounded-md border bg-paper p-2 font-mono text-xs"
+            name="scimGroupRoles"
+            defaultValue={scimGroupRolesJson}
+            placeholder='{"Engineers":"consultant"}'
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          SSO group → role JSON
+          <textarea
+            className="mt-1 min-h-20 w-full rounded-md border bg-paper p-2 font-mono text-xs"
+            name="groupRoles"
+            defaultValue={groupRolesJson}
+            placeholder='{"admins":"organisation_administrator"}'
+          />
+        </label>
+        <Button disabled={save.pending}>
+          {save.pending ? "Saving…" : "Save SSO policy"}
+        </Button>
+      </form>
       <Result state={save.state} />
-    </form>
+    </div>
   );
 }

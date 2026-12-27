@@ -185,13 +185,13 @@ export default function DashboardPage() {
                       <div>
                         <div className="mb-1 flex justify-between text-[11px] text-slate-500">
                           <span>Progress</span>
-                          <span>{engagement.progress}%</span>
+                          <span>{clampProgress(engagement.progress)}%</span>
                         </div>
                         <div className="h-1.5 overflow-hidden rounded-full bg-[var(--mist-strong)]">
                           <div
                             className="h-full rounded-full bg-[var(--harbour-500)]"
                             style={{
-                              width: `${Math.min(100, Math.max(0, engagement.progress))}%`,
+                              width: `${clampProgress(engagement.progress)}%`,
                             }}
                           />
                         </div>
@@ -326,6 +326,11 @@ export default function DashboardPage() {
       </div>
     </>
   );
+}
+
+function clampProgress(value: number) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.min(100, Math.max(0, numeric)) : 0;
 }
 
 function SeverityPill({ value }: { value: Severity }) {

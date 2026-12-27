@@ -154,7 +154,8 @@ export default function AnalyticsPage() {
     const params = new URLSearchParams();
     for (const [key, value] of new FormData(event.currentTarget).entries())
       params.append(key, String(value));
-    navigate(`/analytics?${params.toString()}`);
+    const suffix = params.toString();
+    navigate(suffix ? `/analytics?${suffix}` : "/analytics");
   }
 
   return (
@@ -328,6 +329,8 @@ export default function AnalyticsPage() {
               <input
                 className={`${field} mt-1`}
                 min={1}
+                max={3650}
+                step={1}
                 name="days"
                 required
                 type="number"
