@@ -254,13 +254,13 @@ values ($1,$2,$3,$4,'finding-proof.png','local',$5,'image/png',68,$6,$7,'interna
 			t.Fatal(approved)
 		}
 		matches := must(tenant(f, orgA, func(ctx context.Context) ([]Template, error) {
-			return f.svc.SearchTemplates(ctx, orgA, "CWE-639", true)
+			return f.svc.SearchTemplates(ctx, orgA, "CWE-639", true, 1)
 		}))
 		if len(matches) == 0 || matches[0].ID != templateID {
 			t.Fatal(matches)
 		}
 		other := must(tenant(f, orgB, func(ctx context.Context) ([]Template, error) {
-			return f.svc.SearchTemplates(ctx, orgB, "access control", false)
+			return f.svc.SearchTemplates(ctx, orgB, "access control", false, 1)
 		}))
 		if len(other) != 0 {
 			t.Fatal(other)
@@ -503,7 +503,7 @@ values ($1,'scanner','dd_svc_',$2,$3,$4,'service',$5)`, orgA, authz.TokenHash(sv
 			t.Fatal("publishedAt")
 		}
 		templates := must(tenant(f, orgA, func(ctx context.Context) ([]Template, error) {
-			return f.svc.SearchTemplates(ctx, orgA, "broken-access-control", true)
+			return f.svc.SearchTemplates(ctx, orgA, "broken-access-control", true, 1)
 		}))
 		override := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
 			return f.svc.CreateFromTemplate(ctx, author, engagement, templates[0].ID, "F-002", nil)
@@ -821,13 +821,16 @@ func TestFindingsAPI(t *testing.T) {
 	t.Run("create, list, get, patch, transition findings", func(t *testing.T) {
 		rec := f.do("POST", "/api/v1/findings", cookie, map[string]any{"engagementId": engagement, "identifier": "API-1", "title": "API finding",
 			"severity": "high", "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "dueAt": "2030-01-02",
-			"references": []string{"https://example.com/advisory"}}, map[string]string{"X-Dingodocs-Source": "mcp"})
+			"references": []string{"https://example.com/advisory"}, "cwe": "CWE-639", "owasp": "A01:2021", "cve": "CVE-2026-0001"}, map[string]string{"X-Dingodocs-Source": "mcp"})
 		if rec.Code != 201 {
 			t.Fatal(rec.Code, rec.Body.String())
 		}
 		var created struct{ Data Finding }
 		_ = json.Unmarshal(rec.Body.Bytes(), &created)
 		findingID = created.Data.ID
+		if deref(created.Data.Cwe) != "CWE-639" || deref(created.Data.Owasp) != "A01:2021" || deref(created.Data.Cve) != "CVE-2026-0001" {
+			t.Fatalf("classification not stored: %s", rec.Body.String())
+		}
 		if deref(created.Data.CvssScore) != "9.8" || created.Data.DueAt == nil || db.JSTime(created.Data.DueAt.Time) != "2030-01-02T23:59:59.999Z" ||
 			canonicalJSON(created.Data.SourceProvenance) != `{"channel":"mcp"}` {
 			t.Fatal(rec.Body.String())
@@ -1473,19 +1476,19 @@ values ($1,$2,$3,'INF-1','Quarantine link check','high',$4)`, linkFinding, orgA,
 			})
 		}))
 		pctMatches := must(tenant(f, orgA, func(ctx context.Context) ([]Template, error) {
-			return f.svc.SearchTemplates(ctx, orgA, "100%", false)
+			return f.svc.SearchTemplates(ctx, orgA, "100%", false, 1)
 		}))
 		if len(pctMatches) != 1 || pctMatches[0].StableKey != litKey {
 			t.Fatalf("SearchTemplates('100%%') = %v, want only %s", pctMatches, litKey)
 		}
 		underMatches := must(tenant(f, orgA, func(ctx context.Context) ([]Template, error) {
-			return f.svc.SearchTemplates(ctx, orgA, "literal_match", false)
+			return f.svc.SearchTemplates(ctx, orgA, "literal_match", false, 1)
 		}))
 		if len(underMatches) != 1 || underMatches[0].StableKey != litKey {
 			t.Fatalf("SearchTemplates('literal_match') = %v, want only %s", underMatches, litKey)
 		}
 		noWild := must(tenant(f, orgA, func(ctx context.Context) ([]Template, error) {
-			return f.svc.SearchTemplates(ctx, orgA, "%%%", false)
+			return f.svc.SearchTemplates(ctx, orgA, "%%%", false, 1)
 		}))
 		if len(noWild) != 0 {
 			t.Fatalf("SearchTemplates('%%%%%%') matched %d rows, want 0", len(noWild))

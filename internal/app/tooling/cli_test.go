@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -226,5 +227,39 @@ func TestWriteFileUsesOwnerOnlyPermissions(t *testing.T) {
 	}
 	if _, err := env.readFile(dir); err == nil || !strings.Contains(err.Error(), "EISDIR") {
 		t.Fatalf("readFile(dir) = %v, want EISDIR", err)
+	}
+}
+
+func TestExportTemplatesReadsEveryPage(t *testing.T) {
+	const total = 230
+	run := func(t *testing.T, paged bool) (int, string, string) {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			first := 0
+			if paged && r.URL.Query().Get("page") == "2" {
+				first = 200
+			}
+			rows := []map[string]any{}
+			for i := first; i < min(first+200, total); i++ {
+				rows = append(rows, map[string]any{"id": fmt.Sprintf("template-%03d", i), "title": "Template"})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": rows})
+		}))
+		defer srv.Close()
+		dir := t.TempDir()
+		var stdout, stderr strings.Builder
+		env := &cliEnv{Stdout: &stdout, Stderr: &stderr, Cwd: dir, HTTP: srv.Client(), Getenv: func(name string) string {
+			return map[string]string{"DINGODOCS_API_URL": srv.URL, "DINGODOCS_API_KEY": "test-key"}[name]
+		}}
+		code := cliMain(context.Background(), env, []string{"export-templates", "--out", "templates.yaml"})
+		written, _ := os.ReadFile(filepath.Join(dir, "templates.yaml"))
+		return code, string(written), stderr.String()
+	}
+	code, written, stderr := run(t, true)
+	if code != 0 || strings.Count(written, "id: template-") != total {
+		t.Fatalf("code %d, %d templates, stderr %q", code, strings.Count(written, "id: template-"), stderr)
+	}
+	if code, _, stderr := run(t, false); code == 0 || !strings.Contains(stderr, "only the first 200 templates") {
+		t.Fatalf("a server without paging must not look complete: code %d, stderr %q", code, stderr)
 	}
 }

@@ -68,7 +68,7 @@ from finding_templates where organisation_id = $1`, org); got != "0" {
 	}
 	// Approved library templates are searchable for engagement creation.
 	matches := must(tenant(f, org, func(ctx context.Context) ([]Template, error) {
-		return f.svc.SearchTemplates(ctx, org, "exported-android-activity", true)
+		return f.svc.SearchTemplates(ctx, org, "exported-android-activity", true, 1)
 	}))
 	if len(matches) != 1 || matches[0].ReviewStatus != "approved" {
 		t.Fatal(matches)

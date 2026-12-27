@@ -206,8 +206,11 @@ func (h *handlers) createFor(w http.ResponseWriter, r *http.Request) error {
 	issues = append(issues, bad...)
 	templateID, bad := zodUUIDField(raw, "templateId")
 	issues = append(issues, bad...)
-	kind, _, bad := zodString(raw, "kind", 1, 80, true)
+	kind, hasKind, bad := zodString(raw, "kind", 1, 80, true)
 	issues = append(issues, bad...)
+	if hasKind && len(bad) == 0 && !contains(Kinds, kind) {
+		issues = append(issues, apperr.Issue{Code: "invalid_value", Path: []any{"kind"}, Message: "Invalid option: expected one of " + strings.Join(quoteAll(Kinds), "|")})
+	}
 	if len(issues) > 0 {
 		return apperr.Validation(issues...)
 	}
@@ -223,20 +226,8 @@ func (h *handlers) createFor(w http.ResponseWriter, r *http.Request) error {
 		if err := h.d.Checker.AssertActorEngagementAccess(ctx, principal, engagementID); err != nil {
 			return err
 		}
-		created, err = h.svc.CreateReport(ctx, audit.MetaFrom(r), actorOf(principal), engagementID, templateID, title, "")
-		if err != nil {
-			return err
-		}
-		if kind != "" {
-			updated, err := scanReport(h.d.DB.Q(ctx).QueryRow(ctx, `update reports set kind = $1, updated_at = $2 where id = $3 and organisation_id = $4 returning `+reportCols,
-				kind, time.Now(), created.Report.ID, principal.OrganisationID))
-			if err == nil {
-				created.Report = updated
-			} else if !db.IsNoRows(err) {
-				return err
-			}
-		}
-		return nil
+		created, err = h.svc.CreateReport(ctx, audit.MetaFrom(r), actorOf(principal), engagementID, templateID, title, kind)
+		return err
 	})
 	if err != nil {
 		return err
@@ -293,10 +284,14 @@ func (h *handlers) transitionFor(w http.ResponseWriter, r *http.Request) error {
 		return apperr.NotFound("Report was not found")
 	}
 	var body struct {
-		Status *string `json:"status"`
+		Status  *string `json:"status"`
+		Comment *string `json:"comment"`
 	}
 	if err := httpx.DecodeJSON(r, httpx.DefaultJSONBodyLimit, &body); err != nil {
 		return err
+	}
+	if zodLen(jsTrim(deref(body.Comment))) > maxTransitionComment {
+		return errTransitionComment()
 	}
 	if body.Status == nil || !IsStatus(*body.Status) {
 		return apperr.Validation(apperr.Issue{Code: "invalid_value", Path: []any{"status"}, Message: "Invalid option: expected one of " + strings.Join(quoteAll(Statuses), "|")})
@@ -311,7 +306,7 @@ func (h *handlers) transitionFor(w http.ResponseWriter, r *http.Request) error {
 	var updated *ReportRow
 	var emit func(context.Context)
 	err = h.d.Auth.RunInOrganisation(r.Context(), writer, func(ctx context.Context) error {
-		updated, emit, err = h.svc.Transition(ctx, audit.MetaFrom(r), actorOf(writer), id, *body.Status, nil)
+		updated, emit, err = h.svc.Transition(ctx, audit.MetaFrom(r), actorOf(writer), id, *body.Status, body.Comment)
 		return err
 	})
 	if err != nil {

@@ -519,8 +519,11 @@ where id = $2 and organisation_id = $3 and review_status = $4 and superseded_at 
 
 var templateLikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// SearchTemplates mirrors searchFindingTemplates.
-func (s *Service) SearchTemplates(ctx context.Context, org, query string, approvedOnly bool) ([]Template, error) {
+// TemplatePageSize is the number of templates SearchTemplates returns per page.
+const TemplatePageSize = 200
+
+// SearchTemplates mirrors searchFindingTemplates. Pages start at 1.
+func (s *Service) SearchTemplates(ctx context.Context, org, query string, approvedOnly bool, page int) ([]Template, error) {
 	var args db.Args
 	where := []string{"organisation_id = " + args.Add(org)}
 	if approvedOnly {
@@ -531,7 +534,7 @@ func (s *Service) SearchTemplates(ctx context.Context, org, query string, approv
 		where = append(where, fmt.Sprintf(`title ilike %[1]s escape '\' or summary ilike %[1]s escape '\' or stable_key ilike %[1]s escape '\' or tags::text ilike %[1]s escape '\' or mappings::text ilike %[1]s escape '\'`, p))
 	}
 	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+templateColumns("")+` from finding_templates where `+db.And(where...)+`
-order by title asc, version desc, id desc limit 200`, args.Values()...)
+order by title asc, version desc, id desc limit `+args.Add(TemplatePageSize)+` offset `+args.Add(int64(page-1)*TemplatePageSize), args.Values()...)
 	if err != nil {
 		return nil, err
 	}

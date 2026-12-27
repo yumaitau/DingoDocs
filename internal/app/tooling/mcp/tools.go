@@ -92,7 +92,8 @@ func classification() *Schema {
 }
 func optionalText() *Schema { return Str().Trim().Min(1).Max(20_000).Opt() }
 func adapter() *Schema {
-	return Enum("nmap", "nessus", "openvas", "zap", "burp", "nuclei", "csv", "json")
+	return Enum("nmap", "nessus", "openvas", "zap", "burp", "nuclei", "sarif", "trivy", "grype", "nikto",
+		"wpscan", "testssl", "prowler", "scoutsuite", "bloodhound", "plextrac", "dradis", "ghostwriter", "sysreptor", "csv", "json")
 }
 func uuid() *Schema { return Str().UUID() }
 func mappings() *Schema {
@@ -123,6 +124,9 @@ func findingWriteUp() *Schema {
 		F("verificationGuidance", optionalText()),
 		F("references", Arr(Str().Trim().URL().Max(2_000)).Max(100).Opt()),
 		F("mappings", mappings()),
+		F("cwe", Str().Trim().Min(1).Max(120).Opt()),
+		F("owasp", Str().Trim().Min(1).Max(120).Opt()),
+		F("cve", Str().Trim().Min(1).Max(40).Opt()),
 		F("clientOwner", Str().Trim().Min(1).Max(240).Opt()),
 		F("dueAt", Str().Date().Opt()),
 		F("assetIds", Arr(uuid()).Max(100).Opt()),
@@ -300,7 +304,7 @@ var Tools = []*Tool{
 	},
 	{
 		Name: "ingest_scanner_results", Title: "Ingest scanner results",
-		Description:    "Parse Nuclei, Nmap, Nessus, OpenVAS, ZAP, Burp, CSV, or JSON output, create draft findings and assets for new records, and write a testing-journal note plus timeline entry. Findings stay draft and are never auto-published. Provide exactly one of content or filePath.",
+		Description:    "Parse output from any supported scanner or platform (the adapter field lists them, including Nmap, Nessus, Burp, Nuclei, SARIF and Trivy), create draft findings and assets for new records, and write a testing-journal note plus timeline entry. Findings stay draft and are never auto-published. Provide exactly one of content or filePath.",
 		RequiredScopes: []string{"imports:write"}, Annotations: writes,
 		InputSchema: scannerInput(),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
@@ -327,7 +331,7 @@ var Tools = []*Tool{
 			F("filePath", Str().Min(1).Max(4_096).Opt()),
 			F("filename", Str().Trim().Min(1).Max(240).Opt()),
 			F("mediaType", Str().Trim().Min(1).Max(160).Opt()),
-			F("restrictionReason", Str().Trim().Min(1).Max(2_000).Opt()),
+			F("restrictionReason", Str().Trim().Min(1).Max(500).Opt()),
 		),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
 			return api.CaptureEvidence(ctx, in)
@@ -393,7 +397,7 @@ var Tools = []*Tool{
 			F("engagementId", uuid()),
 			F("title", Str().Trim().Min(2).Max(240)),
 			F("templateId", uuid()),
-			F("kind", Str().Trim().Min(1).Max(80).Opt()),
+			F("kind", Enum("assessment", "attestation", "remediation_letter", "retest", "zero_finding").Opt()),
 		),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
 			return api.CreateReport(ctx, in)

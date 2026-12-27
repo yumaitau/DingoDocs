@@ -108,7 +108,7 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 	clients := []libraryClient{}
 	err = x.run(r, a, func(ctx context.Context) error {
 		var err error
-		if templates, err = x.svc.SearchTemplates(ctx, a.OrganisationID, q.Get("q"), false); err != nil {
+		if templates, err = x.svc.SearchTemplates(ctx, a.OrganisationID, q.Get("q"), false, 1); err != nil {
 			return err
 		}
 		var cargs db.Args
@@ -489,7 +489,7 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		templates, err := x.svc.SearchTemplates(ctx, a.OrganisationID, "", true)
+		templates, err := x.svc.SearchTemplates(ctx, a.OrganisationID, "", true, 1)
 		if err != nil {
 			return err
 		}

@@ -314,6 +314,21 @@ func TestReportsHTTP(t *testing.T) {
 	if w := h.do("POST", "/api/v1/reports/"+reportID+"/transition", map[string]any{"status": "published"}, false); w.Code != 422 || !strings.Contains(w.Body.String(), "Report cannot transition from") {
 		t.Fatalf("invalid transition %d", w.Code)
 	}
+	// Requesting changes needs a comment, which the API accepts and stores.
+	if w := h.do("POST", "/api/v1/reports/"+reportID+"/transition", map[string]any{"status": "changes_requested", "comment": strings.Repeat("a", 4001)}, false); w.Code != 400 {
+		t.Fatalf("long comment %d %s", w.Code, w.Body.String())
+	}
+	if w := h.do("POST", "/api/v1/reports/"+reportID+"/transition", map[string]any{"status": "changes_requested"}, false); w.Code != 422 || !strings.Contains(w.Body.String(), "Changes requested requires a comment") {
+		t.Fatalf("missing comment %d %s", w.Code, w.Body.String())
+	}
+	if w := h.do("POST", "/api/v1/reports/"+reportID+"/transition", map[string]any{"status": "changes_requested", "comment": "Expand the summary"}, false); w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"changes_requested"`) {
+		t.Fatalf("changes requested %d %s", w.Code, w.Body.String())
+	}
+	for _, next := range []string{"draft", "internal_review"} {
+		if w := h.do("POST", "/api/v1/reports/"+reportID+"/transition", map[string]any{"status": next}, false); w.Code != 200 {
+			t.Fatalf("back to %s: %d %s", next, w.Code, w.Body.String())
+		}
+	}
 	// ...and a 422 with the message in the server-action replacement.
 	w = h.do("POST", "/api/app/reports/reports/"+reportID+"/transition", map[string]any{"toStatus": "changes_requested", "comment": ""}, true)
 	if w.Code != 422 || !strings.Contains(w.Body.String(), "Changes requested requires a comment") {
@@ -325,6 +340,9 @@ func TestReportsHTTP(t *testing.T) {
 
 	// /api/v1 create (201, report + version + model; redactionTerms hidden).
 	w = h.do("POST", "/api/v1/reports", map[string]any{"engagementId": h.engagement, "templateId": revisedID, "title": "API report", "kind": "retest"}, false)
+	if w := h.do("POST", "/api/v1/reports", map[string]any{"engagementId": h.engagement, "templateId": revisedID, "title": "Bad kind", "kind": "memo"}, false); w.Code != 400 {
+		t.Fatalf("unknown kind %d %s", w.Code, w.Body.String())
+	}
 	if w.Code != 201 || !strings.Contains(w.Body.String(), `"kind":"retest"`) || strings.Contains(w.Body.String(), "redactionTerms") {
 		t.Fatalf("v1 create %d %s", w.Code, w.Body.String())
 	}
@@ -335,6 +353,9 @@ func TestReportsHTTP(t *testing.T) {
 	}](t, h.do("GET", "/api/app/reports/engagements/"+h.engagement+"/reports", nil, false))
 	if len(es.Reports) != 2 {
 		t.Fatalf("engagement reports %d", len(es.Reports))
+	} // kind chooses the sections, not only the label.
+	if w := h.do("POST", "/api/v1/reports", map[string]any{"engagementId": h.engagement, "templateId": revisedID, "title": "Attestation", "kind": "attestation"}, false); w.Code != 201 || !strings.Contains(w.Body.String(), "Letter of attestation") {
+		t.Fatalf("attestation sections %d %s", w.Code, w.Body.String())
 	}
 
 	// Client roles must be refused at the internal-app boundary (never leak templates).

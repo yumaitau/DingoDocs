@@ -349,6 +349,12 @@ func (h *handlers) refreshFindingsAction(w http.ResponseWriter, r *http.Request)
 		})
 }
 
+const maxTransitionComment = 4000
+
+func errTransitionComment() error {
+	return issue("comment", "Too big: expected string to have <=4000 characters")
+}
+
 // POST /api/app/reports/reports/{id}/transition
 func (h *handlers) transitionAction(w http.ResponseWriter, r *http.Request) {
 	var toStatus string
@@ -360,8 +366,8 @@ func (h *handlers) transitionAction(w http.ResponseWriter, r *http.Request) {
 		}
 		if c, ok := f.str("comment"); ok {
 			c = jsTrim(c)
-			if zodLen(c) > 4000 {
-				return "", issue("comment", "Too big: expected string to have <=4000 characters")
+			if zodLen(c) > maxTransitionComment {
+				return "", errTransitionComment()
 			}
 			comment = &c
 		}

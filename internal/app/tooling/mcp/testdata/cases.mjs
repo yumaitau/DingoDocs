@@ -422,7 +422,7 @@ const raw = [
     "ingest bad adapter",
     call("ingest_scanner_results", {
       engagementId: E,
-      adapter: "sarif",
+      adapter: "unsupported",
       content: "x",
     }),
     all,

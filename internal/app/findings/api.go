@@ -259,6 +259,9 @@ func parseNarrativeFields(v *validator, m map[string]any, in *NarrativeInput, pa
 	if mp := v.mappingArray(m, "mappings"); mp != nil {
 		in.Mappings, mappingsSet = mp, true
 	}
+	in.Cwe = v.optStr(m, "cwe", strRule{trim: true, min: 1, max: 120})
+	in.Owasp = v.optStr(m, "owasp", strRule{trim: true, min: 1, max: 120})
+	in.Cve = v.optStr(m, "cve", strRule{trim: true, min: 1, max: 40})
 	in.ClientOwner = v.optStr(m, "clientOwner", strRule{trim: true, min: 1, max: 240})
 	dueAt = v.optStr(m, "dueAt", strRule{format: "date"})
 	if dueAt != nil {
@@ -396,6 +399,7 @@ func parsePatchFinding(raw any) (NarrativePatch, string, error) {
 		CvssScore: in.CvssScore, ExecutiveSummary: in.ExecutiveSummary, TechnicalDetail: in.TechnicalDetail,
 		ReproductionSteps: in.ReproductionSteps, ProofOfConcept: in.ProofOfConcept, BusinessImpact: in.BusinessImpact,
 		TechnicalImpact: in.TechnicalImpact, Remediation: in.Remediation, VerificationGuidance: in.VerificationGuidance,
+		Cwe: in.Cwe, Owasp: in.Owasp, Cve: in.Cve,
 		ClientOwner: in.ClientOwner, Mappings: in.Mappings, DueAt: in.DueAt,
 	}
 	if refsSet {
@@ -740,6 +744,7 @@ func (h *handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
 		params[k] = vals[len(vals)-1]
 	}
 	v := &validator{}
+	page := parseListIntParam(v, r.URL.Query(), "page", 1, 1, 1<<31-1)
 	q := v.optStr(params, "q", strRule{trim: true, max: 200})
 	approved, _ := v.enum(params, "approvedOnly", []string{"true", "false"}, true)
 	if err := v.err(); err != nil {
@@ -749,7 +754,7 @@ func (h *handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
 	var data []Template
 	err = h.auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 		var err error
-		data, err = h.svc.SearchTemplates(ctx, a.OrganisationID, deref(q), approved == "true")
+		data, err = h.svc.SearchTemplates(ctx, a.OrganisationID, deref(q), approved == "true", page)
 		return err
 	})
 	if err != nil {

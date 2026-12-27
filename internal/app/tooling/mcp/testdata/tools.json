@@ -199,6 +199,21 @@
             "additionalProperties": false
           }
         },
+        "cwe": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "owasp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "cve": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
         "clientOwner": {
           "type": "string",
           "minLength": 1,
@@ -338,6 +353,21 @@
             "required": ["framework", "reference"],
             "additionalProperties": false
           }
+        },
+        "cwe": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "owasp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "cve": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
         },
         "clientOwner": {
           "type": "string",
@@ -614,7 +644,7 @@
   {
     "name": "ingest_scanner_results",
     "title": "Ingest scanner results",
-    "description": "Parse Nuclei, Nmap, Nessus, OpenVAS, ZAP, Burp, CSV, or JSON output, create draft findings and assets for new records, and write a testing-journal note plus timeline entry. Findings stay draft and are never auto-published. Provide exactly one of content or filePath.",
+    "description": "Parse output from any supported scanner or platform (the adapter field lists them, including Nmap, Nessus, Burp, Nuclei, SARIF and Trivy), create draft findings and assets for new records, and write a testing-journal note plus timeline entry. Findings stay draft and are never auto-published. Provide exactly one of content or filePath.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -632,6 +662,19 @@
             "zap",
             "burp",
             "nuclei",
+            "sarif",
+            "trivy",
+            "grype",
+            "nikto",
+            "wpscan",
+            "testssl",
+            "prowler",
+            "scoutsuite",
+            "bloodhound",
+            "plextrac",
+            "dradis",
+            "ghostwriter",
+            "sysreptor",
             "csv",
             "json"
           ]
@@ -689,6 +732,19 @@
             "zap",
             "burp",
             "nuclei",
+            "sarif",
+            "trivy",
+            "grype",
+            "nikto",
+            "wpscan",
+            "testssl",
+            "prowler",
+            "scoutsuite",
+            "bloodhound",
+            "plextrac",
+            "dradis",
+            "ghostwriter",
+            "sysreptor",
             "csv",
             "json"
           ]
@@ -765,7 +821,7 @@
         "restrictionReason": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 2000
+          "maxLength": 500
         }
       },
       "required": ["engagementId", "classification"],
@@ -922,8 +978,13 @@
         },
         "kind": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "enum": [
+            "assessment",
+            "attestation",
+            "remediation_letter",
+            "retest",
+            "zero_finding"
+          ]
         }
       },
       "required": ["engagementId", "title", "templateId"],
@@ -1080,7 +1141,14 @@
         },
         "status": {
           "type": "string",
-          "enum": ["backlog", "todo", "in_progress", "blocked", "done", "cancelled"]
+          "enum": [
+            "backlog",
+            "todo",
+            "in_progress",
+            "blocked",
+            "done",
+            "cancelled"
+          ]
         },
         "priority": {
           "type": "string",

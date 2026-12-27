@@ -1335,7 +1335,7 @@
     },
     "/templates": {
       "get": {
-        "summary": "List up to 200 finding template versions, ordered by title",
+        "summary": "List finding template versions, ordered by title, 200 per page",
         "security": [
           {
             "bearerAuth": [
@@ -1347,6 +1347,16 @@
           }
         ],
         "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "A page with fewer than 200 templates is the last one",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
           {
             "name": "q",
             "in": "query",
@@ -4479,6 +4489,21 @@
               "$ref": "#/components/schemas/Mapping"
             }
           },
+          "cwe": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "owasp": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "cve": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
           "clientOwner": {
             "type": "string",
             "minLength": 1,
@@ -4593,6 +4618,21 @@
             "items": {
               "$ref": "#/components/schemas/Mapping"
             }
+          },
+          "cwe": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "owasp": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "cve": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
           },
           "clientOwner": {
             "type": "string",
@@ -4913,11 +4953,15 @@
             "description": "A report template of the organisation"
           },
           "kind": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 80,
+            "enum": [
+              "assessment",
+              "attestation",
+              "remediation_letter",
+              "retest",
+              "zero_finding"
+            ],
             "default": "assessment",
-            "description": "Stored on the report as given. The first version always uses the sections of the template."
+            "description": "Chooses the sections of the first version. An assessment uses the sections of the template."
           }
         }
       },
@@ -4939,6 +4983,11 @@
               "superseded",
               "archived"
             ]
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "Required when status is changes_requested"
           }
         }
       },

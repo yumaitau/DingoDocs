@@ -748,12 +748,37 @@ func exportTemplates(ctx context.Context, c *cliEnv, args cliArgs) error {
 	}
 	var docs []*yamlDoc
 	if t.kind == "http" {
-		body, err := c.httpRequest(ctx, t, "templates", "GET", "")
-		if err != nil {
-			return err
-		}
-		for _, row := range dataRows(body) {
-			docs = append(docs, pick(row, templateFields))
+		const (
+			pageSize       = 200 // fixed by GET /api/v1/templates
+			maxExportPages = 1_000
+		)
+		for page := 1; ; page++ {
+			if page > maxExportPages {
+				return c.die("template export exceeded the maximum number of pages")
+			}
+			path := "templates"
+			if page > 1 {
+				path += fmt.Sprintf("?page=%d", page)
+			}
+			body, err := c.httpRequest(ctx, t, path, "GET", "")
+			if err != nil {
+				return err
+			}
+			rows := dataRows(body)
+			first := len(docs)
+			for _, row := range rows {
+				docs = append(docs, pick(row, templateFields))
+			}
+			if first > 0 && len(rows) > 0 {
+				// An older server ignores page and repeats the first one.
+				previous, _ := docs[0].get("id")
+				if current, _ := docs[first].get("id"); current == previous {
+					return c.die("this server returns only the first 200 templates; upgrade it, or export with DATABASE_URL")
+				}
+			}
+			if len(rows) < pageSize {
+				break
+			}
 		}
 	} else {
 		conn, err := openSQL(ctx, t.databaseURL)
