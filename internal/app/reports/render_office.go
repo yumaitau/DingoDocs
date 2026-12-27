@@ -143,7 +143,7 @@ func renderXLSX(m *DocumentModel) []byte {
 			kev = map[bool]string{true: "Yes", false: "No"}[*f.KEV]
 		}
 		rows = append(rows, []string{
-			f.Identifier, f.Title, f.Severity, f.Status, deref(f.ExecutiveSummary), deref(f.TechnicalDetail),
+			f.Identifier, f.Title, displayLabel(f.Severity), displayLabel(f.Status), deref(f.ExecutiveSummary), deref(f.TechnicalDetail),
 			deref(f.ReproductionSteps), deref(f.ProofOfConcept), deref(f.BusinessImpact), deref(f.TechnicalImpact),
 			deref(f.Remediation), strings.Join(f.References, "; "), strings.Join(mapping, "; "),
 			strings.Join(f.AffectedAssets, "; "), deref(f.CWE), deref(f.OWASP), strings.Join(f.AttackTechniques, "; "),
@@ -271,7 +271,7 @@ func pptxSlide(index int, title, body string) string {
 func renderPPTX(m *DocumentModel) []byte {
 	slides := []string{pptxSlide(1, m.Title, m.ClientName+" · "+m.EngagementReference+"\n"+m.Classification)}
 	for _, c := range m.SeverityCounts {
-		title := c.Key + " findings"
+		title := displayLabel(c.Key) + " findings"
 		body, used := fmt.Sprintf("%d finding(s)\n", c.Value), 2
 		listed := false
 		for _, f := range m.Findings {
@@ -282,7 +282,7 @@ func renderPPTX(m *DocumentModel) []byte {
 			n := pptxLines(line, 18)
 			if listed && used+n > pptxBodyLines { // carry on instead of running off the slide
 				slides = append(slides, pptxSlide(len(slides)+1, title, body))
-				title, body, used, listed = c.Key+" findings (continued)", "", 0, false
+				title, body, used, listed = displayLabel(c.Key)+" findings (continued)", "", 0, false
 			}
 			if body != "" {
 				body += "\n"
@@ -670,7 +670,7 @@ func (w *docxWriter) severityBars(c Counts, primary, primaryText string) {
 	for _, e := range c {
 		bars := int(math.Max(1, math.Round(float64(e.Value)/float64(highest)*20)))
 		fmt.Fprintf(&b, `<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>%s</w:tcPr><w:p><w:pPr><w:keepNext/>%s</w:pPr>%s</w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/>%s</w:tcPr><w:p><w:pPr><w:keepNext/>%s</w:pPr>%s</w:p></w:tc></w:tr>`,
-			labelWidth, docxCellMargins, docxCellSpacing, run(fmt.Sprintf("%s: %d", e.Key, e.Value), `<w:b/><w:color w:val="`+primaryText+`"/>`),
+			labelWidth, docxCellMargins, docxCellSpacing, run(fmt.Sprintf("%s: %d", displayLabel(e.Key), e.Value), `<w:b/><w:color w:val="`+primaryText+`"/>`),
 			barWidth, docxCellMargins, docxCellSpacing, run(strings.Repeat("█", bars), `<w:color w:val="`+primary+`"/>`))
 	}
 	b.WriteString(`</w:tbl>`)
@@ -848,7 +848,7 @@ func docxDataSection(w *docxWriter, m *DocumentModel, t, bars, primary string) {
 			if deref(f.CVSSVector) != "" {
 				vector = " " + *f.CVSSVector
 			}
-			w.para(`<w:keepNext/>`, run(strings.ToUpper(f.Severity), `<w:b/><w:color w:val="`+primary+`"/>`), run(cvss, ""), run(vector, ""))
+			w.para(`<w:keepNext/>`, run(strings.ToUpper(displayLabel(f.Severity)), `<w:b/><w:color w:val="`+primary+`"/>`), run(cvss, ""), run(vector, ""))
 			if summary := deref(f.ExecutiveSummary); strings.TrimSpace(summary) != "" {
 				w.blocks(parseMarkdown(summary), primary)
 			}

@@ -111,7 +111,7 @@ func TestOneModelForAllFormats(t *testing.T) {
 		t.Fatal("xlsx")
 	}
 	pptx, _ := Render(m, "pptx")
-	if string(pptx[:2]) != "PK" || !bytes.Contains(pptx, []byte("high findings")) || !bytes.Contains(pptx, []byte("ppt/presentation.xml")) {
+	if string(pptx[:2]) != "PK" || !bytes.Contains(pptx, []byte("High findings")) || !bytes.Contains(pptx, []byte("ppt/presentation.xml")) {
 		t.Fatal("pptx")
 	}
 }
@@ -444,7 +444,7 @@ func TestRenderEdgeCasesWhitespaceLogoWideTableAndMultilineMarkdown(t *testing.T
 	}
 
 	md := RenderMarkdown(m)
-	if !strings.Contains(md, `| WEB-001 | Title \| with pipe | high | Line 1<br>Line 2<br>Line 3 |`) {
+	if !strings.Contains(md, `| WEB-001 | Title \| with pipe | High | Line 1<br>Line 2<br>Line 3 |`) {
 		t.Fatalf("markdown table did not neutralise newlines/pipes:\n%s", md)
 	}
 
@@ -979,7 +979,7 @@ func TestPPTXTextStaysOnTheSlide(t *testing.T) {
 		}
 		listed += n
 	}
-	if listed != 40 || !strings.Contains(files["ppt/slides/slide4.xml"], "high findings (continued)") {
+	if listed != 40 || !strings.Contains(files["ppt/slides/slide4.xml"], "High findings (continued)") {
 		t.Fatalf("slides list %d of 40 findings", listed)
 	}
 	if title := files["ppt/slides/slide1.xml"]; strings.Contains(title, `sz="3200"`) {
@@ -1240,4 +1240,71 @@ func TestMarkdownNeverBecomesRawHTML(t *testing.T) {
 		t.Fatalf("user text became the tag %q", found)
 	}
 	assertValidZipXML(t, mustRender(t, m, "docx"))
+}
+
+func TestStoredValuesAreShownAsLabels(t *testing.T) {
+	for value, want := range map[string]string{
+		"in_scope": "In scope", "out_of_scope": "Out of scope", "excluded": "Excluded", "client_visible": "Client visible", "informational": "Informational",
+		"ready_for_retest": "Ready for retest", "qa_approved": "QA approved", "web_application": "Web application", "api": "API", "ip_range": "IP range",
+		"iPhone 15": "iPhone 15", "Active Directory": "Active Directory", "image/png": "image/png", "10.0.0.0/8": "10.0.0.0/8", "TLP:AMBER": "TLP:AMBER", "": "",
+	} {
+		if got := displayLabel(value); got != want {
+			t.Errorf("displayLabel(%q) = %q, want %q", value, got, want)
+		}
+	}
+
+	m := fixtureModel()
+	m.Scope = append(m.Scope, ScopeRow{"Billing", "in_scope.example.test", "out_of_scope"})
+	m.Assets[0].Criticality = ptr("critical")
+	m.Evidence[0].Classification = "client_visible"
+	m.Recommendations = []Recommendation{{"WEB-001", "Title", "medium", "Fix."}}
+	m.RiskMatrix = &RiskMatrix{Likelihood: []RiskAxis{{"rare", "Rare", 1}, {"likely", "Likely", 2}}, Impact: []RiskAxis{{"major", "Major", 1}},
+		Ratings: []RiskRating{{"rare", "major", "low", "Low", ""}, {"likely", "major", "high", "Severe", ""}}}
+	m.Findings[0].Status = "ready_for_retest"
+	m.Sections = append(m.Sections, ModelSection{Definition: sec("recs", "recommendations", "Recommendations")}, ModelSection{Definition: sec("matrix", "risk_matrix", "Risk matrix")})
+	stored, _ := json.Marshal(m)
+
+	raw := regexp.MustCompile(`\bout_of_scope\b|\bin_scope\b[^.]|client_visible|ready_for_retest|\b(?:critical|high|medium|low|informational)\b[ |:]`)
+	tags := regexp.MustCompile(`<[^>]+>`)
+	office := func(format, prefix string) string {
+		out := ""
+		for name, body := range assertValidZipXML(t, mustRender(t, m, format)) {
+			if strings.HasPrefix(name, prefix) {
+				out += tags.ReplaceAllString(body, " ") + "\n"
+			}
+		}
+		return out
+	}
+	html := RenderHTML(m)
+	documents := map[string]string{
+		"pdf": pdfText(pdfRuns(t, mustRender(t, m, "pdf"))), "docx": office("docx", "word/document"), "html": tags.ReplaceAllString(html[strings.Index(html, "<body>"):], " "),
+		"markdown": RenderMarkdown(m), "xlsx": office("xlsx", "xl/worksheets/"), "pptx": office("pptx", "ppt/slides/slide"),
+	}
+	for format, text := range documents {
+		text = strings.ReplaceAll(text, "high-severity", "")
+		if found := raw.FindString(text); found != "" {
+			t.Errorf("%s shows the stored value %q", format, found)
+		}
+		wants := []string{"In scope", "Out of scope", "Client visible", "Critical", "Medium", "Severe (High)", "Informational", "in_scope.example.test"}
+		switch format {
+		case "xlsx":
+			wants = []string{"High", "Ready for retest"}
+		case "pptx":
+			wants = []string{"Critical findings", "High findings"}
+		}
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s is missing the label %q", format, want)
+			}
+		}
+		if strings.Contains(text, "Low (Low)") {
+			t.Errorf("%s repeats the rating", format)
+		}
+	}
+	if after, _ := json.Marshal(m); !bytes.Equal(stored, after) {
+		t.Error("rendering changed the stored model")
+	}
+	if j := string(mustRender(t, m, "json")); !strings.Contains(j, `"status": "out_of_scope"`) || !strings.Contains(j, `"classification": "client_visible"`) {
+		t.Error("the JSON export no longer holds the stored values")
+	}
 }

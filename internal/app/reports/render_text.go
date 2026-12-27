@@ -278,7 +278,7 @@ func renderHTMLSection(m *DocumentModel, d SectionDefinition, content *string) s
 			if deref(f.CVSSScore) != "" || deref(f.CVSSVector) != "" {
 				cvss = "<p><strong>CVSS:</strong> " + escapeHTML(deref(f.CVSSScore)) + " " + escapeHTML(deref(f.CVSSVector)) + "</p>"
 			}
-			body += `<article class="finding"><span class="severity">` + escapeHTML(f.Severity) + "</span><h3>" + escapeHTML(f.Identifier) + ": " + escapeHTML(f.Title) + "</h3>" + htmlBlocks(parseMarkdown(deref(f.ExecutiveSummary))) + fields.String() + cvss + "</article>"
+			body += `<article class="finding"><span class="severity">` + escapeHTML(displayLabel(f.Severity)) + "</span><h3>" + escapeHTML(f.Identifier) + ": " + escapeHTML(f.Title) + "</h3>" + htmlBlocks(parseMarkdown(deref(f.ExecutiveSummary))) + fields.String() + cvss + "</article>"
 		}
 	}
 	switch d.Type {
@@ -319,7 +319,7 @@ func renderHTMLSection(m *DocumentModel, d SectionDefinition, content *string) s
 func scopeRows(m *DocumentModel) [][]string {
 	rows := [][]string{}
 	for _, s := range m.Scope {
-		rows = append(rows, []string{s.Name, s.Value, s.Status})
+		rows = append(rows, []string{s.Name, s.Value, displayLabel(s.Status)})
 	}
 	return rows
 }
@@ -327,9 +327,9 @@ func scopeRows(m *DocumentModel) [][]string {
 func assetRows(m *DocumentModel, criticality bool) [][]string {
 	rows := [][]string{}
 	for _, a := range m.Assets {
-		row := []string{a.Name, a.Type, a.Identifier}
+		row := []string{a.Name, displayLabel(a.Type), a.Identifier}
 		if criticality {
-			row = append(row, deref(a.Criticality))
+			row = append(row, displayLabel(deref(a.Criticality)))
 		}
 		rows = append(rows, row)
 	}
@@ -339,7 +339,7 @@ func assetRows(m *DocumentModel, criticality bool) [][]string {
 func evidenceRows(m *DocumentModel, sha bool) [][]string {
 	rows := [][]string{}
 	for _, e := range m.Evidence {
-		row := []string{e.Filename, e.MediaType, e.Classification}
+		row := []string{e.Filename, e.MediaType, displayLabel(e.Classification)}
 		if sha {
 			row = append(row, e.SHA256)
 		}
@@ -506,7 +506,7 @@ func htmlSeverityChart(c Counts, primary string) string {
 		x := 40 + i*72
 		y := 20 + chartHeight - barHeight
 		fmt.Fprintf(&bars, `<rect x="%d" y="%s" width="44" height="%s" fill="%s"/><text x="%d" y="%s" text-anchor="middle" font-size="12" fill="#17202a">%d</text><text x="%d" y="%s" text-anchor="middle" font-size="11" fill="#53616d">%s</text>`,
-			x, jsNumber(y), jsNumber(barHeight), escapeHTML(primary), x+22, jsNumber(y-6), e.Value, x+22, jsNumber(20+chartHeight+18), escapeHTML(e.Key))
+			x, jsNumber(y), jsNumber(barHeight), escapeHTML(primary), x+22, jsNumber(y-6), e.Value, x+22, jsNumber(20+chartHeight+18), escapeHTML(displayLabel(e.Key)))
 	}
 	return fmt.Sprintf(`<div class="chart"><svg viewBox="0 0 %d 180" role="img" aria-label="Severity chart">%s</svg></div>`, width, bars.String())
 }
@@ -551,7 +551,7 @@ func RenderMarkdown(m *DocumentModel) string {
 		}
 		if d.Type == "findings" {
 			for _, f := range m.Findings {
-				sev := "**Severity:** " + f.Severity
+				sev := "**Severity:** " + displayLabel(f.Severity)
 				if deref(f.CVSSScore) != "" {
 					sev += " | **CVSS:** " + *f.CVSSScore
 				}

@@ -518,7 +518,7 @@ func pdfDataSection(d *pdfDoc, m *DocumentModel, t, primary, primaryText, accent
 			d.setFont("heading", 9)
 			d.moveDown(1)
 			d.color(accentText)
-			d.text(strings.ToUpper(fd.Severity), 0, "L")
+			d.text(strings.ToUpper(displayLabel(fd.Severity)), 0, "L")
 			d.color(primaryText)
 			d.setFont("heading", 13)
 			d.text(fd.Identifier+": "+fd.Title, 0, "L")
@@ -756,7 +756,7 @@ func pdfSeverityChart(d *pdfDoc, c Counts, primary string) {
 		d.color("#263746")
 		d.label(strconv.Itoa(e.Value), slotX, y-14, slotW, 10, "C")
 		d.color("#53616d")
-		d.label(e.Key, slotX+2, baseY+6, slotW-4, 10, "C")
+		d.label(displayLabel(e.Key), slotX+2, baseY+6, slotW-4, 10, "C")
 	}
 	f.SetXY(pdfMarginSide, baseY+28)
 }

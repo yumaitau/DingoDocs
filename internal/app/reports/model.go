@@ -3,6 +3,7 @@ package reports
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -366,11 +367,35 @@ func recordedFieldBlocks(f FindingModel) []fieldBlock {
 	return out
 }
 
+var storedValuePattern = regexp.MustCompile(`^[a-z]+(?:_[a-z]+)*$`)
+
+var labelAcronyms = map[string]string{
+	"api": "API", "aws": "AWS", "cidr": "CIDR", "dns": "DNS", "gcp": "GCP", "iot": "IoT",
+	"ip": "IP", "qa": "QA", "saas": "SaaS", "url": "URL", "vpn": "VPN",
+}
+
+// displayLabel words a stored value such as in_scope for a reader. Text with
+// capitals, spaces or punctuation was typed by a person and stays as it is.
+func displayLabel(value string) string {
+	if !storedValuePattern.MatchString(value) {
+		return value
+	}
+	words := strings.Split(value, "_")
+	for i, w := range words {
+		if acronym, ok := labelAcronyms[w]; ok {
+			words[i] = acronym
+		} else if i == 0 {
+			words[i] = strings.ToUpper(w[:1]) + w[1:]
+		}
+	}
+	return strings.Join(words, " ")
+}
+
 // SeverityChartRows mirrors severityChartRows.
 func SeverityChartRows(c Counts) [][]string {
 	rows := [][]string{}
 	for _, e := range c {
-		rows = append(rows, []string{e.Key, fmt.Sprint(e.Value)})
+		rows = append(rows, []string{displayLabel(e.Key), fmt.Sprint(e.Value)})
 	}
 	return rows
 }
@@ -392,7 +417,10 @@ func RiskMatrixTable(m *RiskMatrix) ([]string, [][]string) {
 			cell := ""
 			for _, r := range m.Ratings {
 				if r.Likelihood == l.Key && r.Impact == i.Key {
-					cell = fmt.Sprintf("%s (%s)", r.Label, r.Severity)
+					cell = r.Label
+					if severity := displayLabel(r.Severity); !strings.EqualFold(severity, r.Label) {
+						cell = fmt.Sprintf("%s (%s)", r.Label, severity)
+					}
 					break
 				}
 			}
@@ -471,7 +499,7 @@ func structuredSection(m *DocumentModel, t string) *structured {
 	case "recommendations":
 		rows := [][]string{}
 		for _, r := range m.Recommendations {
-			rows = append(rows, []string{r.Identifier, r.Title, r.Severity, r.Remediation})
+			rows = append(rows, []string{r.Identifier, r.Title, displayLabel(r.Severity), r.Remediation})
 		}
 		return &structured{kind: "table", headers: []string{"ID", "Finding", "Severity", "Recommendation"}, rows: rows, prose: 4}
 	case "glossary":
