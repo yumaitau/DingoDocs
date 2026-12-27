@@ -3,6 +3,7 @@ package authz
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"dingodocs/internal/apperr"
@@ -38,6 +39,9 @@ func SessionRevokedForMembership(sessionCreatedAt time.Time, sessionsRevokedAt *
 // user has no membership, apperr.SessionRevoked() when revoked.
 // organisation_members/organisations/users: no RLS (system path).
 func ResolveActiveOrganisation(ctx context.Context, d *db.DB, userID string, sessionCreatedAt time.Time, hintedID string) (*Organisation, error) {
+	if !db.IsUUID(userID) {
+		return nil, nil
+	}
 	rows, err := d.System().Query(ctx, `select o.id, o.slug, o.name, m.role, u.time_zone, m.sessions_revoked_at
 from organisation_members m
 join organisations o on o.id = m.organisation_id
@@ -98,22 +102,38 @@ type Resolver struct {
 type sessionKey struct{}
 
 // Session returns the (cached per request) session, or nil. It may write
-// refresh cookies to w (pass nil to suppress).
+// refresh cookies to w (pass nil to suppress). Transient lookup errors are
+// not cached so retries within the same request are not poisoned.
 func (res *Resolver) Session(w http.ResponseWriter, r *http.Request) (*session.Result, error) {
-	if cached, ok := r.Context().Value(sessionKey{}).(*sessionCache); ok && cached.done {
-		return cached.result, cached.err
+	cached, _ := r.Context().Value(sessionKey{}).(*sessionCache)
+	if cached != nil {
+		cached.mu.Lock()
+		if cached.done {
+			result := cached.result
+			cached.mu.Unlock()
+			return result, nil
+		}
+		cached.mu.Unlock()
 	}
 	result, err := res.Sessions.Get(r.Context(), w, r, session.Options{})
-	if cached, ok := r.Context().Value(sessionKey{}).(*sessionCache); ok {
-		cached.done, cached.result, cached.err = true, result, err
+	if err != nil {
+		return nil, err
 	}
-	return result, err
+	if cached != nil {
+		cached.mu.Lock()
+		if !cached.done {
+			cached.done = true
+			cached.result = result
+		}
+		cached.mu.Unlock()
+	}
+	return result, nil
 }
 
 type sessionCache struct {
+	mu     sync.Mutex
 	done   bool
 	result *session.Result
-	err    error
 }
 
 // CacheMiddleware enables per-request session memoisation (React cache()).
@@ -163,8 +183,16 @@ func (res *Resolver) OrganisationContext(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return Actor{}, err
 	}
-	if decision.Blocked && MFAAccessDecision(true, r.URL.Path, r.Method) != MFAAllow {
-		return Actor{}, apperr.MFARequired()
+	if decision.Blocked {
+		reqPath := ""
+		rawPath := ""
+		if r.URL != nil {
+			reqPath = r.URL.Path
+			rawPath = r.URL.RawPath
+		}
+		if MFAAccessDecision(true, reqPath, r.Method) != MFAAllow || (rawPath != "" && MFAAccessDecision(true, rawPath, r.Method) != MFAAllow) {
+			return Actor{}, apperr.MFARequired()
+		}
 	}
 	return Actor{
 		OrganisationID: org.OrganisationID, UserID: s.User.ID, Role: org.Role,

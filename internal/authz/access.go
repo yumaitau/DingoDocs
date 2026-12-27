@@ -45,6 +45,12 @@ type Checker struct{ DB *db.DB }
 // Q(ctx) — inside a tenant scope it is filtered, outside it is the owner
 // pool (the TS code ran before runInOrganisation, i.e. on the owner pool).
 func (c *Checker) RolesForOperation(ctx context.Context, userID, organisationID, engagementID string) ([]Role, error) {
+	if !db.IsUUID(userID) || !db.IsUUID(organisationID) {
+		return nil, nil
+	}
+	if scopeOrg := db.CurrentOrganisationID(ctx); scopeOrg != "" && scopeOrg != organisationID {
+		return nil, nil
+	}
 	q := c.DB.Q(ctx)
 	var orgRole string
 	err := q.QueryRow(ctx, `select m.role from organisation_members m
@@ -56,7 +62,7 @@ where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null and o.d
 		return nil, err
 	}
 	var engagementRole string
-	if engagementID != "" && orgRole != "" && !IsClientRole(orgRole) {
+	if engagementID != "" && db.IsUUID(engagementID) && orgRole != "" && !IsClientRole(orgRole) {
 		err := q.QueryRow(ctx, `select em.role from engagement_members em
 join engagements e on e.id = em.engagement_id and e.organisation_id = em.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -144,6 +150,9 @@ func (c *Checker) AssertActorEngagementAccess(ctx context.Context, a Actor, enga
 // AuthorisePrincipal mirrors authorisePrincipal() for API-key actors (the
 // session path calls RequireActorPermission directly).
 func (c *Checker) AuthorisePrincipal(ctx context.Context, a Actor, p Permission, engagementID string) error {
+	if a.IsClient() {
+		return apperr.APIAuth("Client accounts must use the restricted client portal", 403, "client_portal_required")
+	}
 	if a.ServiceAccountID != "" {
 		if !ServiceAccountHasPermission(p) {
 			msg := "Service account API keys cannot use " + string(p) + "; a human must complete this step"
@@ -170,10 +179,13 @@ func (c *Checker) AuthorisePrincipal(ctx context.Context, a Actor, p Permission,
 
 // EngagementVisibility mirrors engagementVisibility(actor, column).
 func EngagementVisibility(a Actor, engagementIDColumn string, args *db.Args) string {
+	if a.IsClient() {
+		return "false"
+	}
 	if CanSeeAllEngagements(a) {
 		return ""
 	}
-	if a.UserID == "" {
+	if a.UserID == "" || a.OrganisationID == "" {
 		return "false"
 	}
 	return "exists (select 1 from engagement_members em join engagements ve on ve.id = em.engagement_id and ve.organisation_id = em.organisation_id join clients vc on vc.id = ve.client_id and vc.organisation_id = ve.organisation_id where em.engagement_id = " + engagementIDColumn +
@@ -183,6 +195,9 @@ func EngagementVisibility(a Actor, engagementIDColumn string, args *db.Args) str
 
 // CanListAllClients mirrors canListAllClients.
 func CanListAllClients(a Actor) bool {
+	if a.IsClient() {
+		return false
+	}
 	if CanSeeAllEngagements(a) {
 		return true
 	}
@@ -197,16 +212,19 @@ func ClientVisibility(a Actor, clientIDColumn string, args *db.Args) string {
 	if a.UserID == "" && a.Role == "" && a.ServiceAccountID == "" {
 		return ""
 	}
+	if a.IsClient() {
+		return "false"
+	}
 	if CanListAllClients(a) {
 		return ""
 	}
-	if a.UserID == "" {
+	if a.UserID == "" || a.OrganisationID == "" {
 		return "false"
 	}
 	org := args.Add(a.OrganisationID)
 	return "exists (select 1 from engagement_members em join engagements e on e.id = em.engagement_id and e.organisation_id = em.organisation_id and e.client_id = " +
-		clientIDColumn + " where em.organisation_id = " + org + " and em.user_id = " + args.Add(a.UserID) +
-		" and em.deleted_at is null and e.deleted_at is null)"
+		clientIDColumn + " join clients vc on vc.id = e.client_id and vc.organisation_id = e.organisation_id where em.organisation_id = " + org + " and em.user_id = " + args.Add(a.UserID) +
+		" and em.deleted_at is null and e.deleted_at is null and vc.deleted_at is null)"
 }
 
 // VisibleToAuthor mirrors visibleToAuthor(visibility, authorId, userId).

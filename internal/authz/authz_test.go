@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"net/http/httptest"
 	"slices"
@@ -249,5 +250,180 @@ func TestClientVisibilityAndVisibleToAuthor(t *testing.T) {
 	}
 	if frag := VisibleToAuthor("n.visibility", "n.author_id", "user-1", &b); frag != "(n.visibility <> 'private' or n.author_id = $1)" || len(b.Values()) != 1 {
 		t.Fatalf("author visibility: %q %v", frag, b.Values())
+	}
+}
+
+func TestMFAPathCanonicalisationAndTraversal(t *testing.T) {
+	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	started := now.Add(-48 * time.Hour)
+	for _, g := range []any{3, int64(3), float32(3), json.Number("3")} {
+		if DecideMFAEnforcement(MFAInput{MFAMode: "all_users_required", Role: "consultant", GraceDays: g, MFAEnforcedAt: &started, Now: now}).Blocked {
+			t.Fatalf("numeric grace %T(%v) within window must allow", g, g)
+		}
+	}
+	for _, g := range []any{0, -1, int64(36501), json.Number("0"), json.Number("bad")} {
+		if !DecideMFAEnforcement(MFAInput{MFAMode: "all_users_required", Role: "consultant", GraceDays: g, MFAEnforcedAt: &started, Now: now}).Blocked {
+			t.Fatalf("invalid numeric grace %T(%v) must block", g, g)
+		}
+	}
+
+	cases := []struct {
+		path, method string
+		want         MFAEffect
+	}{
+		{"/api/auth", "POST", MFAAllow},
+		{"/api/auth/", "GET", MFAAllow},
+		{"/account/security/", "GET", MFAAllow},
+		{"/account/security/totp?step=2", "GET", MFAAllow},
+		{"/api/auth/../v1/findings", "GET", MFADeny},
+		{"/api/auth/../v1/findings", "POST", MFADeny},
+		{"/api/auth/./../v1/findings", "GET", MFADeny},
+		{"/api/auth/%2e%2e/v1/findings", "GET", MFADeny},
+		{"/api/auth/%2E%2E/v1/findings", "POST", MFADeny},
+		{"/api/auth/..%2fv1/findings", "GET", MFADeny},
+		{"/api/auth\\..\\v1\\findings", "GET", MFADeny},
+		{"/api/auth/\x00test", "GET", MFADeny},
+		{"//api/auth/session", "GET", MFADeny},
+		{"//api/v1/findings", "GET", MFADeny},
+		{"/api", "GET", MFADeny},
+		{"/api?foo=1", "GET", MFADeny},
+		{"/api/auth-other", "GET", MFADeny},
+		{"/account/security/../dashboard", "GET", MFARedirect},
+		{"/account/security/sub/../../dashboard", "GET", MFARedirect},
+		{"/account/security/../../api/v1/findings", "GET", MFADeny},
+		{"/account/security/../api/v1/findings", "GET", MFARedirect}, // resolves to /account/api
+		{"/account/security/%2e%2e/dashboard", "GET", MFADeny},
+		{"api/v1/findings", "GET", MFADeny},
+	}
+	for _, c := range cases {
+		if got := MFAAccessDecision(true, c.path, c.method); got != c.want {
+			t.Fatalf("%s %q => %s, want %s", c.method, c.path, got, c.want)
+		}
+	}
+}
+
+func TestStrictBearerParsingAndLegacyBearerToken(t *testing.T) {
+	if BearerToken(nil) != "" {
+		t.Fatal("nil request must return empty")
+	}
+	if h, ok := authorizationHeader(nil); h != "" || !ok {
+		t.Fatalf("nil request: header=%q ok=%v", h, ok)
+	}
+
+	// Duplicate Authorization headers are ambiguous: the strict reader used by
+	// AuthenticateAPIKey refuses them (including an empty first value).
+	dup := httptest.NewRequest("GET", "/api/v1/findings", nil)
+	dup.Header.Add("Authorization", "Bearer dd_pat_0123456789abcdefghij")
+	dup.Header.Add("Authorization", "Bearer dd_pat_other_0123456789abcdef")
+	if _, ok := authorizationHeader(dup); ok {
+		t.Fatal("duplicate Authorization headers must be refused by the strict reader")
+	}
+	emptyFirst := httptest.NewRequest("GET", "/api/v1/findings", nil)
+	emptyFirst.Header.Add("Authorization", "")
+	emptyFirst.Header.Add("Authorization", "Bearer dd_pat_0123456789abcdefghij")
+	if _, ok := authorizationHeader(emptyFirst); ok {
+		t.Fatal("empty + Bearer Authorization headers must be refused by the strict reader")
+	}
+	single := httptest.NewRequest("GET", "/api/v1/findings", nil)
+	single.Header.Set("Authorization", "Bearer dd_pat_0123456789abcdefghij")
+	if h, ok := authorizationHeader(single); !ok || h != "Bearer dd_pat_0123456789abcdefghij" {
+		t.Fatalf("single header: header=%q ok=%v", h, ok)
+	}
+
+	// Strict parser: 256-character tokens are accepted, 257 are refused.
+	maxTok := strings.Repeat("a", 256)
+	if got := parseBearerToken("Bearer " + maxTok); got != maxTok {
+		t.Fatalf("256-char token should be accepted, got len=%d", len(got))
+	}
+	if got := parseBearerToken("Bearer " + maxTok + "b"); got != "" {
+		t.Fatalf("257-char token must be refused, got len=%d", len(got))
+	}
+	if got := parseBearerToken("Bearer short"); got != "" {
+		t.Fatalf("short token must be refused, got %q", got)
+	}
+
+	// BearerToken keeps its legacy contract so no caller gains a new "" (and a
+	// possible session fallback): first header wins and there is no upper bound.
+	if got := BearerToken(dup); got != "dd_pat_0123456789abcdefghij" {
+		t.Fatalf("legacy BearerToken with duplicates = %q, want first header token", got)
+	}
+	if got := BearerToken(emptyFirst); got != "" {
+		t.Fatalf("legacy BearerToken with empty first header = %q, want empty", got)
+	}
+	long := httptest.NewRequest("GET", "/api/v1/findings", nil)
+	long.Header.Set("Authorization", "Bearer "+maxTok+"b")
+	if got := BearerToken(long); got != maxTok+"b" {
+		t.Fatalf("legacy BearerToken must keep accepting long tokens, got len=%d", len(got))
+	}
+}
+
+func TestValidAPIKeyPrincipal(t *testing.T) {
+	user, svc := "user-1", "svc-1"
+	disabled := time.Now()
+	cases := []struct {
+		name                string
+		kind                string
+		userID, saID, saRec *string
+		saDisabledAt        *time.Time
+		want                bool
+	}{
+		{"personal key", "personal", &user, nil, nil, nil, true},
+		{"service key", "service", nil, &svc, &svc, nil, true},
+		{"hybrid personal", "personal", &user, &svc, &svc, nil, false},
+		{"hybrid service", "service", &user, &svc, &svc, nil, false},
+		{"personal without user", "personal", nil, nil, nil, nil, false},
+		{"personal with service only", "personal", nil, &svc, &svc, nil, false},
+		{"service with user only", "service", &user, nil, nil, nil, false},
+		{"service account missing in organisation", "service", nil, &svc, nil, nil, false},
+		{"service account disabled", "service", nil, &svc, &svc, &disabled, false},
+		{"unknown kind with user", "legacy", &user, nil, nil, nil, false},
+		{"empty kind with user", "", &user, nil, nil, nil, false},
+	}
+	for _, c := range cases {
+		if got := validAPIKeyPrincipal(c.kind, c.userID, c.saID, c.saRec, c.saDisabledAt); got != c.want {
+			t.Fatalf("%s: validAPIKeyPrincipal = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestVisibilityAndPrincipalIsolation(t *testing.T) {
+	for _, role := range []string{string(ClientUser), string(ClientAdministrator)} {
+		var a db.Args
+		actor := Actor{OrganisationID: "o", UserID: "u", Role: role}
+		if frag := EngagementVisibility(actor, "e.id", &a); frag != "false" {
+			t.Fatalf("EngagementVisibility(%s) = %q, want false", role, frag)
+		}
+		if frag := ClientVisibility(actor, "c.id", &a); frag != "false" {
+			t.Fatalf("ClientVisibility(%s) = %q, want false", role, frag)
+		}
+		hybrid := Actor{OrganisationID: "o", UserID: "u", Role: role, ServiceAccountID: "svc-1"}
+		if CanSeeAllEngagements(hybrid) || CanListAllClients(hybrid) {
+			t.Fatalf("hybrid client+service actor (%s) must never see all engagements or clients", role)
+		}
+		if frag := EngagementVisibility(hybrid, "e.id", &a); frag != "false" {
+			t.Fatalf("hybrid EngagementVisibility(%s) = %q, want false", role, frag)
+		}
+		if frag := ClientVisibility(hybrid, "c.id", &a); frag != "false" {
+			t.Fatalf("hybrid ClientVisibility(%s) = %q, want false", role, frag)
+		}
+		c := &Checker{}
+		err := c.AuthorisePrincipal(context.Background(), hybrid, FindingCreate, "eng-1")
+		if e, ok := apperr.As(err); !ok || e.Status != 403 || e.Code != "client_portal_required" {
+			t.Fatalf("AuthorisePrincipal(hybrid %s) = %v, want 403 client_portal_required", role, err)
+		}
+	}
+
+	// Missing organisation ID fails closed instead of binding empty string to uuid column.
+	var a db.Args
+	if frag := EngagementVisibility(Actor{UserID: "u", Role: "consultant"}, "e.id", &a); frag != "false" {
+		t.Fatalf("missing org EngagementVisibility = %q, want false", frag)
+	}
+	if frag := ClientVisibility(Actor{UserID: "u", Role: "consultant"}, "c.id", &a); frag != "false" {
+		t.Fatalf("missing org ClientVisibility = %q, want false", frag)
+	}
+	// Consultant ClientVisibility excludes soft-deleted clients.
+	frag := ClientVisibility(Actor{OrganisationID: "o", UserID: "u", Role: "consultant"}, "c.id", &a)
+	if !strings.Contains(frag, "vc.deleted_at is null") {
+		t.Fatalf("ClientVisibility must filter soft-deleted clients: %q", frag)
 	}
 }

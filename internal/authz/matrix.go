@@ -141,6 +141,9 @@ func ServiceAccountDeniedPermissions() []Permission {
 
 // CanSeeAllEngagements mirrors canSeeAllEngagements.
 func CanSeeAllEngagements(a Actor) bool {
+	if a.IsClient() {
+		return false
+	}
 	if a.ServiceAccountID != "" {
 		return true
 	}

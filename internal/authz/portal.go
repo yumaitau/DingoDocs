@@ -63,7 +63,20 @@ func CanWritePortal(accessLevel string) bool {
 
 // RequirePortalEngagement mirrors requirePortalEngagement.
 func RequirePortalEngagement(ctx context.Context, d *db.DB, organisationID, userID, engagementID string, write bool) (PortalGrant, error) {
-	g, err := ScanPortalGrant(d.Q(ctx).QueryRow(ctx, PortalEngagementSQL+" and e.id = $3 limit 1", organisationID, userID, engagementID))
+	if !db.IsUUID(organisationID) || !db.IsUUID(userID) || !db.IsUUID(engagementID) {
+		return PortalGrant{}, PortalNotFound()
+	}
+	if scopeOrg := db.CurrentOrganisationID(ctx); scopeOrg != "" && scopeOrg != organisationID {
+		return PortalGrant{}, PortalNotFound()
+	}
+	// A user can hold several client_contacts rows linked to one engagement.
+	// Resolve them deterministically by choosing the highest access level
+	// (administrator, then standard, then read_only) and then the lowest contact
+	// id. This is intended: the old unordered `limit 1` returned whichever row
+	// the heap produced, so the same user could flip between read and write.
+	g, err := ScanPortalGrant(d.Q(ctx).QueryRow(ctx, PortalEngagementSQL+
+		" and e.id = $3 order by case ec.access_level when 'administrator' then 0 when 'standard' then 1 else 2 end asc, cc.id asc limit 1",
+		organisationID, userID, engagementID))
 	if db.IsNoRows(err) {
 		return PortalGrant{}, PortalNotFound()
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"path"
 	"strings"
 	"time"
 
@@ -40,6 +41,24 @@ type MFAInput struct {
 	Now              time.Time
 }
 
+func graceDaysFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
 // DecideMFAEnforcement mirrors decideMfaEnforcement.
 func DecideMFAEnforcement(in MFAInput) MFADecision {
 	inScope := in.MFAMode == "all_users_required" || (in.MFAMode == "admin_required" && mfaAdminRoles[in.Role])
@@ -51,7 +70,7 @@ func DecideMFAEnforcement(in MFAInput) MFADecision {
 		return MFADecision{InScope: true, Satisfied: true, RecordEnforcedAt: record}
 	}
 	const maxGraceDays = 36500 // ~100 years; prevents time.Duration int64 overflow
-	grace, ok := in.GraceDays.(float64)
+	grace, ok := graceDaysFloat(in.GraceDays)
 	if in.Now.IsZero() || !ok || math.IsNaN(grace) || math.IsInf(grace, 0) || grace <= 0 || grace > maxGraceDays {
 		return MFADecision{InScope: true, Blocked: true, RecordEnforcedAt: record}
 	}
@@ -70,16 +89,66 @@ func pathnameOnly(p string) string {
 	return p
 }
 
+func hasUnsafePathSyntax(p string) bool {
+	if strings.Contains(p, "\\") {
+		return true
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 || p[i] == 0x7f {
+			return true
+		}
+	}
+	lower := strings.ToLower(p)
+	return strings.Contains(lower, "%2e") ||
+		strings.Contains(lower, "%2f") ||
+		strings.Contains(lower, "%5c") ||
+		strings.Contains(lower, "%00")
+}
+
+func hasDotSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanAllowlistPath(p string) (string, bool) {
+	raw := pathnameOnly(p)
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.Contains(raw, "//") {
+		return "", false
+	}
+	if hasUnsafePathSyntax(raw) || hasDotSegment(raw) {
+		return "", false
+	}
+	return path.Clean(raw), true
+}
+
+func isAPIPath(raw string) bool {
+	if !strings.HasPrefix(raw, "/") {
+		return false
+	}
+	clean := path.Clean(raw)
+	return clean == "/api" || strings.HasPrefix(clean, "/api/")
+}
+
 // IsAccountSecurityPath mirrors isAccountSecurityPath.
 func IsAccountSecurityPath(p string) bool {
-	p = pathnameOnly(p)
-	return p == MFAEnrolmentPath || strings.HasPrefix(p, MFAEnrolmentPath+"/")
+	clean, ok := cleanAllowlistPath(p)
+	if !ok {
+		return false
+	}
+	return clean == MFAEnrolmentPath || strings.HasPrefix(clean, MFAEnrolmentPath+"/")
 }
 
 // IsAuthAPIPath mirrors isAuthApiPath.
 func IsAuthAPIPath(p string) bool {
-	p = pathnameOnly(p)
-	return p == "/api/auth" || strings.HasPrefix(p, "/api/auth/")
+	clean, ok := cleanAllowlistPath(p)
+	if !ok {
+		return false
+	}
+	return clean == "/api/auth" || strings.HasPrefix(clean, "/api/auth/")
 }
 
 // MFAEffect is allow | redirect | deny.
@@ -101,7 +170,8 @@ func MFAAccessDecision(blocked bool, pathname, method string) MFAEffect {
 	if !action && IsAccountSecurityPath(pathname) {
 		return MFAAllow
 	}
-	if action || pathname == "" || strings.HasPrefix(pathname, "/api/") {
+	raw := pathnameOnly(pathname)
+	if action || raw == "" || !strings.HasPrefix(raw, "/") || hasUnsafePathSyntax(raw) || isAPIPath(raw) {
 		return MFADeny
 	}
 	return MFARedirect
@@ -110,6 +180,11 @@ func MFAAccessDecision(blocked bool, pathname, method string) MFAEffect {
 // LoadMFAEnforcement mirrors loadMfaEnforcement (records mfa_enforced_at the
 // first time a user is in scope). users/organisations: no RLS (system path).
 func LoadMFAEnforcement(ctx context.Context, d *db.DB, userID, organisationID, role string) (MFADecision, error) {
+	// Malformed identifiers fail closed (blocked) rather than reaching a uuid
+	// cast (SQLSTATE 22P02) or silently skipping the MFA guard.
+	if !db.IsUUID(userID) || !db.IsUUID(organisationID) {
+		return MFADecision{InScope: true, Blocked: true}, nil
+	}
 	now := time.Now()
 	var twoFactor bool
 	var enforcedAt *time.Time
