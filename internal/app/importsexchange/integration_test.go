@@ -766,9 +766,20 @@ func TestImportsEnforceEngagementAccessAndActiveClient(t *testing.T) {
 
 	p := f.preview(admin, engagementID, csvBytes("acc-1,Scoped finding,high,app.test,Detail"), "")
 
-	// An unassigned consultant must not be able to apply an import run directly.
+	// An unassigned consultant must not be able to apply an import run directly,
+	// whether the run is still previewed or already applied.
 	if _, err := f.svc.ApplyScannerImport(f.ctx, unassigned, p.Run.ID, []string{p.Items[0].ID}); err == nil {
 		t.Fatal("unassigned consultant applied scanner import")
+	}
+	_, appliedEngID := f.engagement(org)
+	appliedRun := f.preview(admin, appliedEngID, csvBytes("acc-applied,Already applied,low,app.test,Detail"), "")
+	if _, err := f.svc.ApplyScannerImport(f.ctx, admin, appliedRun.Run.ID, []string{appliedRun.Items[0].ID}); err != nil {
+		t.Fatalf("admin apply: %v", err)
+	}
+	if _, err := f.svc.ApplyScannerImport(f.ctx, unassigned, appliedRun.Run.ID, []string{appliedRun.Items[0].ID}); err == nil {
+		t.Fatal("unassigned consultant applied already-applied run")
+	} else if e, ok := apperr.As(err); !ok || e.Name != "EngagementAccessError" {
+		t.Fatalf("unassigned consultant on applied run = %v, want EngagementAccessError", err)
 	}
 
 	// Soft-deleting the client must block preview lookup, apply, new previews, and ingest.

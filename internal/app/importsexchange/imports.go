@@ -415,17 +415,14 @@ func (s *service) applyInScope(ctx context.Context, actor authz.Actor, importRun
 		q := s.d.DB.Q(ctx)
 		// Acquire parent-before-child lock order (engagements FOR SHARE -> import_runs FOR UPDATE)
 		// so concurrent applies cannot deadlock against engagement archival.
-		var runEngagementID, runStatus string
-		err := q.QueryRow(ctx, `select engagement_id, status from import_runs
-where id = $1 and organisation_id = $2 limit 1`, importRunID, actor.OrganisationID).Scan(&runEngagementID, &runStatus)
+		var runEngagementID string
+		err := q.QueryRow(ctx, `select engagement_id from import_runs
+where id = $1 and organisation_id = $2 limit 1`, importRunID, actor.OrganisationID).Scan(&runEngagementID)
 		if isNoRows(err) {
 			return errExchangeScope()
 		}
 		if err != nil {
 			return err
-		}
-		if runStatus != "previewed" {
-			return errExchangeScope()
 		}
 		var clientID, status string
 		var archivedAt *time.Time
@@ -441,11 +438,8 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 		if err := s.d.Checker.AssertActorEngagementAccess(ctx, actor, runEngagementID); err != nil {
 			return err
 		}
-		// The engagement may have been archived between preview and apply.
-		if err := assertWritable(status, archivedAt); err != nil {
-			return err
-		}
-		// Lock the run so concurrent applies serialise; re-check status under lock.
+		// Lock the run so concurrent applies serialise; verify status under lock before
+		// checking archival so already-applied runs consistently report scope errors.
 		run, err := scanRun(q.QueryRow(ctx, `select `+runColumns+` from import_runs
 where id = $1 and organisation_id = $2 limit 1 for update`, importRunID, actor.OrganisationID))
 		if isNoRows(err) {
@@ -456,6 +450,10 @@ where id = $1 and organisation_id = $2 limit 1 for update`, importRunID, actor.O
 		}
 		if run.Status != "previewed" || run.EngagementID != runEngagementID {
 			return errExchangeScope()
+		}
+		// The engagement may have been archived between preview and apply.
+		if err := assertWritable(status, archivedAt); err != nil {
+			return err
 		}
 		selectedIDs := dedupe(selectedItemIDs)
 		rowsByID := []Item{}
@@ -888,6 +886,9 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 			if isNoRows(err) {
 				return errExchangeScope()
 			}
+			return err
+		}
+		if err := s.d.Checker.AssertActorEngagementAccess(ctx, actor, preview.Run.EngagementID); err != nil {
 			return err
 		}
 		if err := assertWritable(engStatus, archivedAt); err != nil {

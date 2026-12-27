@@ -1691,13 +1691,36 @@ values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], id
 			if err := f.svc.SetFindingVisibility(ctx, ta, ids["engagementA"], ids["findingVisible"], false); err == nil || !strings.Contains(err.Error(), "read-only") {
 				t.Fatalf("archived SetFindingVisibility = %v, want EngagementReadOnly", err)
 			}
+			if err := f.svc.SetFindingVisibility(ctx, ta, ids["engagementA"], ids["findingDraft"], true); !isPortalNotFound(err) {
+				t.Fatalf("archived unpublished SetFindingVisibility = %v, want PortalNotFound", err)
+			}
 			if err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], false); err == nil || !strings.Contains(err.Error(), "read-only") {
 				t.Fatalf("archived SetReportVisibility = %v, want EngagementReadOnly", err)
+			}
+			if err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], newID(), true); !isPortalNotFound(err) {
+				t.Fatalf("archived missing version SetReportVisibility = %v, want PortalNotFound", err)
 			}
 			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
+
+		// Cancelled engagement refuses portal comments with EngagementReadOnly.
+		f.exec(`update engagements set archived_at = null, status = 'cancelled' where id = $1`, ids["engagementA"])
+		defer f.exec(`update engagements set status = 'proposed' where id = $1`, ids["engagementA"])
+		if err := f.in(f.client, func(ctx context.Context) error {
+			ca := actorOf(f.client)
+			if _, _, err := f.svc.AddComment(ctx, ca, CommentInput{TargetType: "finding", TargetID: ids["findingVisible"], Body: "cancelled comment", ExpectedEngagementID: ids["engagementA"]}); err == nil || !strings.Contains(err.Error(), "read-only") {
+				t.Fatalf("cancelled finding AddComment = %v, want EngagementReadOnly", err)
+			}
+			if _, _, err := f.svc.AddComment(ctx, ca, CommentInput{TargetType: "report", TargetID: ids["reportReview"], Body: "cancelled report comment", ExpectedEngagementID: ids["engagementA"]}); err == nil || !strings.Contains(err.Error(), "read-only") {
+				t.Fatalf("cancelled report AddComment = %v, want EngagementReadOnly", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.exec(`update engagements set status = 'proposed' where id = $1`, ids["engagementA"])
 
 		// Sharing an archived report version is refused even on an active engagement.
 		f.exec(`update engagements set archived_at = null where id = $1`, ids["engagementA"])

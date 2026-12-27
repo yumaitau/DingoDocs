@@ -384,53 +384,110 @@ type CommentInput struct {
 // AddComment mirrors addPortalComment. Returned events are emitted by the
 // caller after commit.
 func (s *Service) AddComment(ctx context.Context, a Actor, in CommentInput) (CommentRecord, []events.Event, error) {
-	title := "Comment added"
-	actionURL := ""
-	if in.TargetType == "finding" {
-		f, err := s.requireVisibleFinding(ctx, a, in.TargetID, in.ExpectedEngagementID)
-		if err != nil {
-			return CommentRecord{}, nil, err
-		}
-		title = "Comment on " + f.Identifier
-		actionURL = "/engagements/" + f.EngagementID + "?view=findings"
-	} else {
-		var engagementID string
-		err := s.q(ctx).QueryRow(ctx, `select r.engagement_id from reports r
-join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version and r.status <> 'archived' and rv.client_visible = true
-where r.id = $1 and r.organisation_id = $2 and rv.status::text in ('client_review', 'approved', 'published') limit 1`,
-			in.TargetID, a.OrganisationID).Scan(&engagementID)
-		if db.IsNoRows(err) {
-			return CommentRecord{}, nil, authz.PortalNotFound()
-		}
-		if err != nil {
-			return CommentRecord{}, nil, err
-		}
-		if in.ExpectedEngagementID != "" && engagementID != in.ExpectedEngagementID {
-			return CommentRecord{}, nil, authz.PortalNotFound()
-		}
-		if _, err := s.requireWritablePortalEngagement(ctx, a, engagementID); err != nil {
-			return CommentRecord{}, nil, err
-		}
-		title = "Comment on report"
-		actionURL = "/reports/" + in.TargetID
-	}
-	c := &Comments{D: s.D}
 	var (
 		rec CommentRecord
 		evs []events.Event
-		err error
 	)
-	if in.ParentID != "" {
-		rec, evs, err = c.ReplyComment(ctx, a, ReplyInput{ParentID: in.ParentID, Body: in.Body, TargetType: in.TargetType,
-			TargetID: in.TargetID, Visibility: "client", Title: title, ActionURL: actionURL})
-	} else {
-		rec, evs, err = c.CreateComment(ctx, a, CreateInput{TargetType: in.TargetType, TargetID: in.TargetID, Body: in.Body,
-			Visibility: "client", Title: title, ActionURL: actionURL})
-	}
-	if err != nil {
-		if _, ok := err.(*CommentError); ok {
-			return CommentRecord{}, nil, authz.PortalNotFound()
+	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.q(ctx)
+		title := "Comment added"
+		actionURL := ""
+		var engagementID string
+		if in.TargetType == "finding" {
+			err := q.QueryRow(ctx, `select f.engagement_id from findings f
+where f.id = $1 and f.organisation_id = $2 and f.client_visible = true and f.published_at is not null
+  and f.status::text = any($3) and f.deleted_at is null limit 1`,
+				in.TargetID, a.OrganisationID, visibleFindingStatuses).Scan(&engagementID)
+			if db.IsNoRows(err) {
+				return authz.PortalNotFound()
+			}
+			if err != nil {
+				return err
+			}
+			if in.ExpectedEngagementID != "" && engagementID != in.ExpectedEngagementID {
+				return authz.PortalNotFound()
+			}
+			g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 limit 1 for share", a.OrganisationID, a.UserID, engagementID))
+			if db.IsNoRows(err) || (err == nil && !authz.CanWritePortal(g.AccessLevel)) {
+				return authz.PortalNotFound()
+			}
+			if err != nil {
+				return err
+			}
+			if err := assertEngagementWritable(g.Status, nil); err != nil {
+				return err
+			}
+			var identifier string
+			err = q.QueryRow(ctx, `select f.identifier from findings f
+where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.client_visible = true and f.published_at is not null
+  and f.status::text = any($4) and f.deleted_at is null limit 1 for share`,
+				in.TargetID, a.OrganisationID, engagementID, visibleFindingStatuses).Scan(&identifier)
+			if db.IsNoRows(err) {
+				return authz.PortalNotFound()
+			}
+			if err != nil {
+				return err
+			}
+			title = "Comment on " + identifier
+			actionURL = "/engagements/" + engagementID + "?view=findings"
+		} else {
+			err := q.QueryRow(ctx, `select r.engagement_id from reports r
+join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version and r.status <> 'archived' and rv.client_visible = true
+where r.id = $1 and r.organisation_id = $2 and rv.status::text in ('client_review', 'approved', 'published') limit 1`,
+				in.TargetID, a.OrganisationID).Scan(&engagementID)
+			if db.IsNoRows(err) {
+				return authz.PortalNotFound()
+			}
+			if err != nil {
+				return err
+			}
+			if in.ExpectedEngagementID != "" && engagementID != in.ExpectedEngagementID {
+				return authz.PortalNotFound()
+			}
+			g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 limit 1 for share", a.OrganisationID, a.UserID, engagementID))
+			if db.IsNoRows(err) || (err == nil && !authz.CanWritePortal(g.AccessLevel)) {
+				return authz.PortalNotFound()
+			}
+			if err != nil {
+				return err
+			}
+			if err := assertEngagementWritable(g.Status, nil); err != nil {
+				return err
+			}
+			var lockedReport string
+			err = q.QueryRow(ctx, `select r.id from reports r
+join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version
+where r.id = $1 and r.organisation_id = $2 and r.engagement_id = $3 and r.client_id = $4
+  and r.status <> 'archived' and rv.client_visible = true and rv.status::text in ('client_review', 'approved', 'published')
+limit 1 for share of r, rv`,
+				in.TargetID, a.OrganisationID, engagementID, g.ClientID).Scan(&lockedReport)
+			if db.IsNoRows(err) {
+				return authz.PortalNotFound()
+			}
+			if err != nil {
+				return err
+			}
+			title = "Comment on report"
+			actionURL = "/reports/" + in.TargetID
 		}
+		c := &Comments{D: s.D}
+		var err error
+		if in.ParentID != "" {
+			rec, evs, err = c.ReplyComment(ctx, a, ReplyInput{ParentID: in.ParentID, Body: in.Body, TargetType: in.TargetType,
+				TargetID: in.TargetID, Visibility: "client", Title: title, ActionURL: actionURL})
+		} else {
+			rec, evs, err = c.CreateComment(ctx, a, CreateInput{TargetType: in.TargetType, TargetID: in.TargetID, Body: in.Body,
+				Visibility: "client", Title: title, ActionURL: actionURL})
+		}
+		if err != nil {
+			if _, ok := err.(*CommentError); ok {
+				return authz.PortalNotFound()
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		return CommentRecord{}, nil, err
 	}
 	return rec, evs, nil

@@ -30,6 +30,7 @@ import (
 	"dingodocs/internal/email"
 	"dingodocs/internal/events"
 	"dingodocs/internal/httpx"
+	"dingodocs/internal/storage"
 )
 
 // Ports src/server/services/{findings,evidence,review-guards}.integration.test.ts
@@ -1490,3 +1491,89 @@ values ($1,$2,$3,'INF-1','Quarantine link check','high',$4)`, linkFinding, orgA,
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type putHookStorage struct {
+	storage.Provider
+	onPut func(key string)
+}
+
+func (s putHookStorage) Put(ctx context.Context, in storage.PutInput) (storage.StoredObject, error) {
+	stored, err := s.Provider.Put(ctx, in)
+	if err == nil && s.onPut != nil {
+		s.onPut(stored.Key)
+	}
+	return stored, err
+}
+
+func TestPortalUploadRechecksGrantAndValidatesUUID(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Portal Upload Guard")
+	clientID := f.client(org)
+	engID := f.engagement(org, clientID)
+	clientUser := f.user("Portal Uploader")
+	f.member(org, clientUser, "client_user")
+	contactID := f.id()
+	f.exec(`insert into client_contacts (id, organisation_id, client_id, user_id, name, email)
+values ($1, $2, $3, $4, 'Portal Uploader', $5)`, contactID, org, clientID, clientUser, clientUser+"@test.invalid")
+	grantID := f.id()
+	f.exec(`insert into engagement_contacts (id, organisation_id, engagement_id, contact_id, access_level)
+values ($1, $2, $3, $4, 'standard')`, grantID, org, engID, contactID)
+
+	portalActor := EvidenceActor{
+		OrganisationID: org,
+		UserID:         clientUser,
+		ClientIDs:      []string{clientID},
+		EngagementIDs:  []string{engID},
+	}
+
+	// Non-UUID engagement ID must return EvidenceScopeError rather than SQLSTATE 22P02.
+	_, err := f.ev.UploadBytes(context.Background(), portalActor, UploadInput{
+		EngagementID:   "not-a-uuid",
+		Filename:       "proof.txt",
+		MediaType:      "text/plain",
+		Bytes:          []byte("portal evidence"),
+		Classification: "client_visible",
+	}, nil)
+	if !IsEvidenceScopeError(err) || httpx.IsDatabaseError(err) {
+		t.Fatalf("non-UUID portal upload = %v, want EvidenceScopeError without SQLSTATE", err)
+	}
+
+	// Downgrading the portal grant to read_only while bytes are being uploaded must
+	// abort the DB commit and clean up the stored object.
+	baseStore := LocalStorage{Root: f.env["LOCAL_STORAGE_ROOT"]}
+	var storedKey string
+	f.ev.Storage = putHookStorage{
+		Provider: baseStore,
+		onPut: func(key string) {
+			storedKey = key
+			f.exec(`update engagement_contacts set access_level = 'read_only' where id = $1`, grantID)
+		},
+	}
+	_, err = f.ev.UploadBytes(context.Background(), portalActor, UploadInput{
+		EngagementID:   engID,
+		Filename:       "mid-upload.txt",
+		MediaType:      "text/plain",
+		Bytes:          []byte("downgraded mid upload"),
+		Classification: "client_visible",
+	}, nil)
+	if err == nil || !strings.Contains(err.Error(), "portal resource was not found") {
+		t.Fatalf("mid-upload downgraded portal upload = %v, want PortalNotFoundError", err)
+	}
+	if storedKey == "" {
+		t.Fatal("expected storage.Put hook to run")
+	}
+	exists, err := baseStore.Exists(context.Background(), storedKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatalf("stored object %s was not cleaned up after aborted portal upload", storedKey)
+	}
+	var count int
+	if err := f.pool.QueryRow(context.Background(), `select count(*) from evidence where organisation_id = $1`, org).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("evidence row committed after portal grant downgrade: count=%d", count)
+	}
+}

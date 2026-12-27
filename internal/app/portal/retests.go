@@ -880,13 +880,22 @@ returning `+grantColumns, grantID, engagementID, a.OrganisationID))
 func (s *Service) SetFindingVisibility(ctx context.Context, a Actor, engagementID, findingID string, visible bool) error {
 	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
-		var publishedAt, archivedAt *time.Time
 		var engStatus string
-		err := q.QueryRow(ctx, `select f.published_at, e.status::text, e.archived_at from findings f
-join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
+		var archivedAt *time.Time
+		err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1 for update of f`,
-			findingID, a.OrganisationID, engagementID).Scan(&publishedAt, &engStatus, &archivedAt)
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`,
+			engagementID, a.OrganisationID).Scan(&engStatus, &archivedAt)
+		if db.IsNoRows(err) {
+			return authz.PortalNotFound()
+		}
+		if err != nil {
+			return err
+		}
+		var publishedAt *time.Time
+		err = q.QueryRow(ctx, `select published_at from findings
+where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null limit 1 for update`,
+			findingID, a.OrganisationID, engagementID).Scan(&publishedAt)
 		if db.IsNoRows(err) || (err == nil && visible && publishedAt == nil) {
 			return authz.PortalNotFound()
 		}
@@ -915,14 +924,43 @@ where id = $2 and organisation_id = $3 and engagement_id = $4 and deleted_at is 
 func (s *Service) SetReportVisibility(ctx context.Context, a Actor, engagementID, versionID string, visible bool) error {
 	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
-		var status, reportStatus, engStatus string
+		var engStatus string
 		var archivedAt *time.Time
-		err := q.QueryRow(ctx, `select rv.status::text, r.status::text, e.status::text, e.archived_at from report_versions rv
-join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
-join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+		err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where rv.id = $1 and rv.organisation_id = $2 and r.engagement_id = $3 and e.deleted_at is null and c.deleted_at is null limit 1 for update of rv`,
-			versionID, a.OrganisationID, engagementID).Scan(&status, &reportStatus, &engStatus, &archivedAt)
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`,
+			engagementID, a.OrganisationID).Scan(&engStatus, &archivedAt)
+		if db.IsNoRows(err) {
+			return authz.PortalNotFound()
+		}
+		if err != nil {
+			return err
+		}
+		var reportID string
+		err = q.QueryRow(ctx, `select rv.report_id from report_versions rv
+join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
+where rv.id = $1 and rv.organisation_id = $2 and r.engagement_id = $3 limit 1`,
+			versionID, a.OrganisationID, engagementID).Scan(&reportID)
+		if db.IsNoRows(err) {
+			return authz.PortalNotFound()
+		}
+		if err != nil {
+			return err
+		}
+		var reportStatus string
+		err = q.QueryRow(ctx, `select status::text from reports
+where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for share`,
+			reportID, a.OrganisationID, engagementID).Scan(&reportStatus)
+		if db.IsNoRows(err) {
+			return authz.PortalNotFound()
+		}
+		if err != nil {
+			return err
+		}
+		var status string
+		err = q.QueryRow(ctx, `select status::text from report_versions
+where id = $1 and organisation_id = $2 and report_id = $3 limit 1 for update`,
+			versionID, a.OrganisationID, reportID).Scan(&status)
 		if db.IsNoRows(err) || (err == nil && visible && (reportStatus == "archived" || !slices.Contains(portalReportStatuses, status))) {
 			return authz.PortalNotFound()
 		}

@@ -120,13 +120,8 @@ func (s *EvidenceService) UploadBytes(ctx context.Context, a EvidenceActor, in U
 	if in.Classification == "client_visible" && a.ServiceAccountID != "" {
 		return Evidence{}, apperr.PermissionDenied(string(authz.EvidenceViewRestricted), "service accounts cannot upload client-visible evidence")
 	}
-	if a.ClientIDs != nil {
-		if in.Classification != "client_visible" {
-			return Evidence{}, EvidenceScopeError("Client portal uploads must use client-visible classification")
-		}
-		if _, err := authz.RequirePortalEngagement(ctx, s.d.DB, a.OrganisationID, a.UserID, in.EngagementID, true); err != nil {
-			return Evidence{}, err
-		}
+	if a.ClientIDs != nil && in.Classification != "client_visible" {
+		return Evidence{}, EvidenceScopeError("Client portal uploads must use client-visible classification")
 	}
 	upload, err := ValidateUpload(s.getenv, int64(len(in.Bytes)), in.MediaType, in.Filename)
 	if err != nil {
@@ -144,6 +139,11 @@ func (s *EvidenceService) UploadBytes(ctx context.Context, a EvidenceActor, in U
 	var prep uploadPrep
 	err = s.d.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
+		if a.ClientIDs != nil {
+			if _, err := authz.RequirePortalEngagement(ctx, s.d.DB, a.OrganisationID, a.UserID, in.EngagementID, true); err != nil {
+				return err
+			}
+		}
 		var status string
 		var archived *time.Time
 		err := q.QueryRow(ctx, `select e.client_id, e.status::text, e.archived_at from engagements e
@@ -231,6 +231,18 @@ join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, in.EngagementID, a.OrganisationID).Scan(&engStatus, &engArchived); db.IsNoRows(err) {
 			return EvidenceScopeError("")
 		} else if err != nil {
+			return err
+		}
+		if a.ClientIDs != nil {
+			g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 limit 1 for share of cc, ec", a.OrganisationID, a.UserID, in.EngagementID))
+			if db.IsNoRows(err) || (err == nil && !authz.CanWritePortal(g.AccessLevel)) {
+				return authz.PortalNotFound()
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if err := s.assertActorScope(a, prep.clientID, in.EngagementID); err != nil {
 			return err
 		}
 		if engArchived != nil || engStatus == "archived" || engStatus == "cancelled" {
