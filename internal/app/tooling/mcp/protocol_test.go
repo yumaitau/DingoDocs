@@ -91,8 +91,8 @@ func TestListsLiveTestingToolCatalog(t *testing.T) {
 	if !contains(limited, "list_engagements") || contains(limited, "ingest_scanner_results") {
 		t.Errorf("limited catalog wrong: %v", limited)
 	}
-	if len(Tools) != 29 {
-		t.Fatalf("catalog has %d tools, want 29", len(Tools))
+	if len(Tools) != 30 {
+		t.Fatalf("catalog has %d tools, want 30", len(Tools))
 	}
 }
 

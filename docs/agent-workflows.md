@@ -5,7 +5,7 @@ DingoDocs treats automated scanners and CLI agents as first-class authors of **d
 ## Scanner → draft → review → publish
 
 1. **Ingest.** An agent or scanner calls `ingest_scanner_results` (or `preview_scanner_import` first). MCP supports Nuclei, Nmap, Nessus, OpenVAS, ZAP, Burp, CSV, and JSON (the REST API and UI support 21 scanner and platform formats). Ingest creates draft findings, a testing-journal note, and a timeline entry.
-2. **Draft write-up.** The agent enriches or creates findings with `create_finding_write_up` / `update_finding_write_up` (or `create_finding_from_template`), attaches evidence (`capture_evidence`, `attach_evidence_to_finding`), tracks work (`create_task`, `complete_runbook_step`, `log_time`), and records activity (`add_testing_note`, `add_timeline_entry`).
+2. **Draft write-up.** The agent enriches or creates findings with `create_finding_write_up` / `update_finding_write_up` (or `create_finding_from_template`), attaches evidence (`capture_evidence`, `attach_evidence_to_finding`), tracks work (`create_task`, `update_task`, `complete_runbook_step`, `log_time`), and records activity (`add_testing_note`, `add_timeline_entry`).
 3. **Human review.** Reviewers move findings through the status machine in the UI (or via REST `POST /api/v1/findings/{id}/transition` with a personal `dd_pat_` key). MCP `transition_finding` intentionally refuses review, approval, and publish states for every key type. Peer review, QA approval, and publication stay separate from the author.
 4. **Publish.** Only after approval do findings become client-visible and land in reports (`create_report`, `transition_report`, `export_report`). Retest (`request_retest`) and remediation continue in the client portal.
 
@@ -15,9 +15,9 @@ Service-account (`dd_svc_`) keys are restricted to an explicit two-permission al
 
 ## MCP tools
 
-All 29 tools are live over stdio (`pnpm mcp` + `DINGODOCS_URL` or `DINGODOCS_API_URL`, and `DINGODOCS_API_KEY`) and HTTP JSON-RPC (`POST /api/mcp`):
+All 30 tools are live over stdio (`pnpm mcp` + `DINGODOCS_URL` or `DINGODOCS_API_URL`, and `DINGODOCS_API_KEY`) and HTTP JSON-RPC (`POST /api/mcp`):
 
-- **Engagements, scope & delivery:** `list_engagements`, `get_engagement`, `list_scope`, `list_assets`, `create_asset`, `list_tasks`, `create_task`, `complete_runbook_step`, `log_time`
+- **Engagements, scope & delivery:** `list_engagements`, `get_engagement`, `list_scope`, `list_assets`, `create_asset`, `list_tasks`, `create_task`, `update_task`, `complete_runbook_step`, `log_time`
 - **Findings & templates:** `list_findings`, `get_finding`, `create_finding_write_up`, `update_finding_write_up`, `transition_finding`, `request_retest`, `list_templates`, `get_template`, `create_finding_from_template`
 - **Evidence & scanner imports:** `ingest_scanner_results`, `preview_scanner_import`, `capture_evidence`, `attach_evidence_to_finding`
 - **Notes & timeline:** `add_testing_note`, `list_notes`, `add_timeline_entry`, `list_timeline`

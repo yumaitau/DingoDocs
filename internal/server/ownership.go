@@ -53,6 +53,7 @@ var ownershipRules = []rule{
 	{"/api/v1/engagements/{id}/timeline", "engagements"},
 	{"/api/v1/engagements/{id}/runbook-steps/{stepId}", "engagements"},
 	{"/api/v1/tasks", "engagements"},
+	{"/api/v1/tasks/{id}", "engagements"},
 	{"/api/app/engagements/", "engagements"},
 
 	// findings: findings, finding templates, evidence, retests via API.

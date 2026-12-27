@@ -3,6 +3,7 @@ package engagements
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
@@ -981,71 +982,11 @@ func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = h.tenant(r, actor, func(ctx context.Context) error {
-		var engagementID *string
-		if err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
-			q := h.d.DB.Q(ctx)
-			// Acquire locks in parent-before-child order (engagements FOR NO KEY UPDATE,
-			// clients FOR SHARE -> tasks FOR UPDATE) so concurrent task status updates
-			// cannot deadlock on refreshHealth's engagement update or against archival.
-			var initialEngID *string
-			err := q.QueryRow(ctx, `select engagement_id from tasks where id = $1 and organisation_id = $2 limit 1`,
-				*taskID, actor.OrganisationID).Scan(&initialEngID)
-			if db.IsNoRows(err) {
-				return errPlain("Task not found")
-			}
-			if err != nil {
-				return err
-			}
-			var engStatus string
-			var archivedAt *time.Time
-			if initialEngID != nil && *initialEngID != "" {
-				err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
-join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for no key update of e for share of c`, *initialEngID, actor.OrganisationID).Scan(&engStatus, &archivedAt)
-				if db.IsNoRows(err) {
-					return errPlain("Task not found")
-				}
-				if err != nil {
-					return err
-				}
-			}
-			var assigneeID *string
-			err = q.QueryRow(ctx, `select engagement_id, assignee_id from tasks where id = $1 and organisation_id = $2 limit 1 for update`,
-				*taskID, actor.OrganisationID).Scan(&engagementID, &assigneeID)
-			if db.IsNoRows(err) {
-				return errPlain("Task not found")
-			}
-			if err != nil {
-				return err
-			}
-			if deref(engagementID) != deref(initialEngID) {
-				return errTransition("Task changed; reload and try again")
-			}
-			if engagementID != nil && *engagementID != "" {
-				if assigneeID == nil || *assigneeID != actor.UserID {
-					if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, *engagementID); err != nil {
-						return err
-					}
-				}
-				if !IsEngagementWritable(engStatus, archivedAt) {
-					return apperr.EngagementReadOnly()
-				}
-			} else if assigneeID == nil || *assigneeID != actor.UserID {
-				if _, err := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ScopeManage, ""); err != nil {
-					return err
-				}
-			}
-			_, err = q.Exec(ctx, `update tasks set status = $1, updated_at = $2 where id = $3 and organisation_id = $4`,
-				*status, time.Now(), *taskID, actor.OrganisationID)
-			return err
-		}); err != nil {
-			return err
+		_, _, err := h.s.updateTask(ctx, actorOf(actor), *taskID, TaskPatch{Status: status})
+		if errors.Is(err, errTaskNotFound) {
+			return errPlain("Task not found")
 		}
-		if engagementID != nil && *engagementID != "" {
-			_, err = h.s.refreshHealth(ctx, actor.OrganisationID, *engagementID)
-			return err
-		}
-		return nil
+		return err
 	})
 	if err != nil {
 		h.fail(w, r, err)

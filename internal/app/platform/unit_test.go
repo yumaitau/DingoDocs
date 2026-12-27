@@ -219,6 +219,9 @@ func TestOpenAPIDocument(t *testing.T) {
 	if !hasScope("/notification-channels", "get", "notifications:manage") || !hasScope("/notification-channels", "post", "notifications:manage") {
 		t.Fatal("/notification-channels must document notifications:manage scope")
 	}
+	if !hasScope("/tasks/{id}", "patch", "tasks:write") {
+		t.Fatal("/tasks/{id} PATCH must document tasks:write scope")
+	}
 	var formats []string
 	for _, p := range doc.Paths["/reports/{id}/exports/{format}"]["post"].Parameters {
 		if p.Name == "format" {

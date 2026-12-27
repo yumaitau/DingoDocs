@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dingodocs/internal/app/tooling/seed"
 	"dingodocs/internal/app/tooling/testdb"
@@ -18,6 +21,68 @@ import (
 	"dingodocs/internal/db"
 	"dingodocs/internal/server"
 )
+
+// seedOwnerKey creates a personal API key for the seeded organisation owner.
+func seedOwnerKey(t *testing.T, pool *pgxpool.Pool, scopes ...string) (token, id string) {
+	t.Helper()
+	raw := make([]byte, 24)
+	_, _ = rand.Read(raw)
+	token = "dd_pat_" + hex.EncodeToString(raw)
+	if err := pool.QueryRow(context.Background(), `insert into api_keys (organisation_id, name, kind, user_id, key_prefix, key_hash, scopes, created_by)
+values ($1, 'tooling e2e', 'personal', $2, $3, $4, $5, $2) returning id`,
+		seed.OrganisationID, seed.UserID, token[:12], authz.TokenHash(token), scopes).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from api_keys where id = $1`, id) })
+	return token, id
+}
+
+// serveMCP runs the real server on a loopback port and returns its origin.
+// observe sees every request, including the ones MCP forwards to /api/v1.
+func serveMCP(t *testing.T, database *db.DB, url string, observe func(*http.Request)) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	env := map[string]string{"DATABASE_URL": url, "PORT": port}
+	cfg, err := config.FromEnv(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := server.NewDeps(context.Background(), cfg, database)
+	if err := server.Provide(deps); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := server.New(deps, server.Domains)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		observe(r)
+		handler.ServeHTTP(w, r)
+	})}
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return "http://" + listener.Addr().String()
+}
+
+func postMCP(t *testing.T, base, auth, body string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest("POST", base+"/api/mcp", strings.NewReader(body))
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b)
+}
 
 // End-to-end /api/mcp through the real server assembly (all domains
 // registered, real API-key authentication against TEST_DATABASE_URL, real
@@ -30,67 +95,21 @@ func TestMCPEndToEndAgainstDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	raw := make([]byte, 24)
-	_, _ = rand.Read(raw)
-	token := "dd_pat_" + hex.EncodeToString(raw)
-	var keyID string
-	if err := pool.QueryRow(ctx, `insert into api_keys (organisation_id, name, kind, user_id, key_prefix, key_hash, scopes, created_by)
-values ($1, 'tooling e2e', 'personal', $2, $3, $4, $5, $2) returning id`,
-		seed.OrganisationID, seed.UserID, token[:12], authz.TokenHash(token), []string{"engagements:read"}).Scan(&keyID); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from api_keys where id = $1`, keyID) })
-
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, port, _ := net.SplitHostPort(listener.Addr().String())
-	env := map[string]string{"DATABASE_URL": url, "PORT": port}
-	cfg, err := config.FromEnv(func(k string) string { return env[k] })
-	if err != nil {
-		t.Fatal(err)
-	}
-	deps := server.NewDeps(ctx, cfg, database)
-	if err := server.Provide(deps); err != nil {
-		t.Fatal(err)
-	}
-	handler, err := server.New(deps, server.Domains)
-	if err != nil {
-		t.Fatal(err)
-	}
+	token, keyID := seedOwnerKey(t, pool, "engagements:read")
 	// Observe what the MCP route forwards to /api/v1 on this listener
 	// (rewrite/findings reads X-DingoDocs-Source for sourceProvenance).
 	type forwarded struct{ method, path, auth, source string }
 	var mu sync.Mutex
 	var seen []forwarded
-	observed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	base := serveMCP(t, database, url, func(r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			mu.Lock()
 			seen = append(seen, forwarded{r.Method, r.URL.RequestURI(), r.Header.Get("Authorization"), r.Header.Get("X-DingoDocs-Source")})
 			mu.Unlock()
 		}
-		handler.ServeHTTP(w, r)
 	})
-	srv := &http.Server{Handler: observed}
-	go func() { _ = srv.Serve(listener) }()
-	defer srv.Close()
-	base := "http://" + listener.Addr().String()
 
-	call := func(auth, body string) (int, string) {
-		req, _ := http.NewRequest("POST", base+"/api/mcp", strings.NewReader(body))
-		if auth != "" {
-			req.Header.Set("Authorization", auth)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		b, _ := io.ReadAll(res.Body)
-		return res.StatusCode, string(b)
-	}
+	call := func(auth, body string) (int, string) { return postMCP(t, base, auth, body) }
 
 	if code, body := call("", `{}`); code != 401 || !strings.Contains(body, `"invalid_api_key"`) {
 		t.Fatalf("no key: %d %s", code, body)
@@ -129,5 +148,69 @@ values ($1, 'tooling e2e', 'personal', $2, $3, $4, $5, $2) returning id`,
 	}
 	if code, _ := call("Bearer "+token, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); code != 202 {
 		t.Fatalf("notification: %d", code)
+	}
+}
+
+// An agent creates a task, progresses it and clears a field over HTTP MCP,
+// against the real /api/v1 handlers.
+func TestMCPUpdatesTasksAgainstDatabase(t *testing.T) {
+	pool, url := testdb.Open(t)
+	ctx := context.Background()
+	database := db.New(pool)
+	if err := seed.Run(ctx, database, seed.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	base := serveMCP(t, database, url, func(*http.Request) {})
+	token, _ := seedOwnerKey(t, pool, "tasks:write")
+	// call returns the tool's text content and whether it was an error.
+	call := func(token, tool string, arguments map[string]any) (string, bool) {
+		t.Helper()
+		request, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": arguments}})
+		code, body := postMCP(t, base, "Bearer "+token, string(request))
+		var out struct {
+			Result struct {
+				Content []struct{ Text string }
+				IsError bool
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &out); err != nil || code != 200 || len(out.Result.Content) != 1 {
+			t.Fatalf("%s: %d %s", tool, code, body)
+		}
+		return out.Result.Content[0].Text, out.Result.IsError
+	}
+	type task struct {
+		ID, Title, Status string
+		Description       *string
+	}
+	parse := func(text string, isError bool) (out task) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(text), &out); err != nil || isError {
+			t.Fatalf("tool failed: %s", text)
+		}
+		return out
+	}
+
+	created := parse(call(token, "create_task", map[string]any{"engagementId": seed.EngagementID, "title": "MCP task", "description": "Draft"}))
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from tasks where id = $1`, created.ID) })
+	if created.Status != "todo" || created.Description == nil {
+		t.Fatalf("created %+v", created)
+	}
+	updated := parse(call(token, "update_task", map[string]any{"taskId": created.ID, "status": "done", "description": nil}))
+	if updated != (task{ID: created.ID, Title: "MCP task", Status: "done"}) {
+		t.Fatalf("updated %+v", updated)
+	}
+	if text, isError := call(token, "update_task", map[string]any{"taskId": created.ID}); !isError || text != "Request validation failed" {
+		t.Fatalf("empty patch: %v %s", isError, text)
+	}
+	if text, isError := call(token, "update_task", map[string]any{"taskId": seed.UserID, "status": "done"}); !isError || text != "Task was not found" {
+		t.Fatalf("unknown task: %v %s", isError, text)
+	}
+	readOnly, _ := seedOwnerKey(t, pool, "tasks:read")
+	if text, isError := call(readOnly, "update_task", map[string]any{"taskId": created.ID, "status": "todo"}); !isError || text != "API key does not grant tasks:write" {
+		t.Fatalf("missing scope: %v %s", isError, text)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `select status::text from tasks where id = $1`, created.ID).Scan(&status); err != nil || status != "done" {
+		t.Fatalf("stored status %q: %v", status, err)
 	}
 }

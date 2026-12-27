@@ -34,7 +34,8 @@ type httpCase struct {
 
 // Replays testdata/http-cases.json (recorded from src/mcp/protocol.ts with
 // the real DingoDocsApiClient) through the Go handler and client. Every
-// response must match byte for byte.
+// response must match byte for byte. update_task postdates the port; its
+// entries here, in stdio-cases.json and in tools.json are written by hand.
 func TestHTTPProtocolMatchesTypeScript(t *testing.T) {
 	raw, err := os.ReadFile("testdata/http-cases.json")
 	if err != nil {

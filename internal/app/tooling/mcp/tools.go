@@ -7,7 +7,8 @@ import (
 	"dingodocs/internal/app/tooling/jsonv"
 )
 
-// Port of src/mcp/tools.ts: the 29-tool catalog shared by HTTP and stdio MCP.
+// Port of src/mcp/tools.ts, plus update_task: the 30-tool catalog shared by
+// HTTP and stdio MCP.
 
 // maxScannerImportBytes mirrors src/lib/imports/adapters.ts.
 const maxScannerImportBytes = 2_000_000
@@ -450,6 +451,23 @@ var Tools = []*Tool{
 		),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
 			return api.CreateTask(ctx, in)
+		},
+	},
+	{
+		Name: "update_task", Title: "Update a task",
+		Description:    "Apply a partial update to an engagement task: status, priority, title, description, due date or assignee. Omitted fields are unchanged; null clears the description, due date or assignee. Does not delete tasks or move them between engagements.",
+		RequiredScopes: []string{"tasks:write"}, Annotations: writes,
+		InputSchema: Obj(
+			F("taskId", uuid()),
+			F("status", Enum("backlog", "todo", "in_progress", "blocked", "done", "cancelled").Opt()),
+			F("priority", Enum("low", "normal", "high", "urgent").Opt()),
+			F("title", Str().Trim().Min(2).Max(200).Opt()),
+			F("description", Str().Trim().Max(10_000).Nullable().Opt()),
+			F("dueAt", Str().DateTime().Nullable().Opt()),
+			F("assigneeId", uuid().Nullable().Opt()),
+		),
+		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
+			return api.UpdateTask(ctx, argString(in, "taskId"), withoutKey(in, "taskId"))
 		},
 	},
 	{

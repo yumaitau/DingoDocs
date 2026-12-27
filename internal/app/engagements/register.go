@@ -47,6 +47,7 @@ func Register(r app.Router, d *app.Deps) error {
 	r.Root.Post("/api/v1/engagements/{id}/timeline", detached(h.createTimelineV1))
 	r.Root.Get("/api/v1/tasks", h.listTasksV1)
 	r.Root.Post("/api/v1/tasks", detached(h.createTaskV1))
+	r.Root.Patch("/api/v1/tasks/{id}", detached(h.updateTaskV1))
 
 	// /api/app/engagements: page data (server components) and server actions.
 	h.registerPages(r)

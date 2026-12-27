@@ -300,6 +300,19 @@ func (val *v) nullableUUIDOpt(in input, key string) *string {
 	return val.check([]any{key}, s, strSpec{uuid: true})
 }
 
+// nullableStr validates key against spec for a partial update, where an
+// explicit null is a value (clear the column) and absence is not.
+func (val *v) nullableStr(in input, key string, spec strSpec) patchValue[string] {
+	raw, ok := in.get(key)
+	if !ok {
+		return patchValue[string]{}
+	}
+	if raw == nil {
+		return patchValue[string]{set: true}
+	}
+	return patchValue[string]{set: true, value: val.str(in, key, spec)}
+}
+
 // uuidArrayOpt validates z.array(z.string().uuid()).max(n).optional().
 func (val *v) uuidArrayOpt(in input, key string, max int) []string {
 	raw, ok := in.m[key]

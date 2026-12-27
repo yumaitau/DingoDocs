@@ -6,6 +6,7 @@ const R = "00000000-0000-4000-8000-000000000003";
 const T = "00000000-0000-4000-8000-000000000004";
 const S = "00000000-0000-4000-8000-000000000005";
 const EV = "00000000-0000-4000-8000-000000000006";
+const K = "00000000-0000-4000-8000-000000000007";
 const all = [
   "engagements:read",
   "engagements:write",
@@ -573,6 +574,39 @@ const raw = [
   [
     "log time invalid",
     call("log_time", { engagementId: E, category: "a", hours: "x" }),
+    all,
+  ],
+  [
+    "update task",
+    call("update_task", {
+      taskId: K,
+      status: "in_progress",
+      priority: "urgent",
+      title: "Do it",
+      description: "",
+      dueAt: "2026-07-16T07:00:00Z",
+      assigneeId: S,
+    }),
+    all,
+  ],
+  [
+    "update task clear",
+    call("update_task", {
+      taskId: K,
+      description: null,
+      dueAt: null,
+      assigneeId: null,
+    }),
+    all,
+  ],
+  [
+    "update task invalid",
+    call("update_task", {
+      taskId: K,
+      status: "published",
+      title: null,
+      dueAt: "nope",
+    }),
     all,
   ],
 ];

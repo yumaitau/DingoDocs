@@ -11,6 +11,15 @@ curl -H "Authorization: Bearer $DINGODOCS_API_KEY" \
   'https://dingodocs.example/api/v1/findings?page=1&pageSize=25&severity=high'
 ```
 
+Tasks can be created and progressed with `tasks:write`. `PATCH /api/v1/tasks/{id}` (MCP `update_task`) accepts any of `status`, `priority`, `title`, `description`, `dueAt`, and `assigneeId`. Omitted fields are unchanged, `null` clears `description`, `dueAt`, or `assigneeId`, and an empty patch is a validation error. A task's assignee can change its status; every other change needs `scope:manage` on the engagement. Service-account keys follow the same rules as task creation. Tasks you cannot see return `404`, and tasks on archived or cancelled engagements return `409`.
+
+```bash
+curl -X PATCH -H "Authorization: Bearer $DINGODOCS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"status":"done"}' \
+  https://dingodocs.example/api/v1/tasks/<uuid>
+```
+
 MCP is a first-class facade over the same REST API. Stdio (`pnpm mcp`) and HTTP JSON-RPC (`POST /api/mcp`) expose the same tool catalogue. HTTP MCP requires a Bearer API key; `filePath` arguments are rejected there so scanners cannot read the application host's filesystem. Use `ingest_scanner_results` with Nuclei JSON/JSONL, Nmap, Nessus, OpenVAS, ZAP, Burp, CSV, or generic JSON. The call stores the original output as internal evidence, creates draft findings and assets for new fingerprints, and writes a team-only testing-journal note plus a testing timeline event.
 
 Webhook deliveries have a unique `X-DingoDocs-Event-Id`, Unix `X-DingoDocs-Timestamp`, and `X-DingoDocs-Signature: v1=<hex HMAC-SHA256>`. Verify the signature over `<timestamp>.<raw body>` with constant-time comparison, reject timestamps more than five minutes old, and persist event IDs to reject replay. During the 24-hour rotation window the previous secret signature is also sent as `X-DingoDocs-Signature-Previous`. Non-2xx deliveries retry with exponential backoff and appear in the Integrations failure count.

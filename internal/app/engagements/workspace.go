@@ -848,6 +848,26 @@ type TaskInput struct {
 	AssetIDs            []string
 }
 
+// requireTaskAssignee checks that a task's assignee is an active internal
+// member of the organisation who is on the engagement.
+func (s *Service) requireTaskAssignee(ctx context.Context, organisationID, engagementID, assigneeID string) error {
+	if !db.IsUUID(engagementID) || !db.IsUUID(assigneeID) {
+		return errScope("Assignee is not on the engagement")
+	}
+	var id string
+	err := s.d.DB.Q(ctx).QueryRow(ctx, `select em.id from engagement_members em
+join organisation_members m on m.organisation_id = em.organisation_id and m.user_id = em.user_id
+join users u on u.id = em.user_id
+where em.organisation_id = $1 and em.engagement_id = $2 and em.user_id = $3
+  and em.deleted_at is null and m.deleted_at is null
+  and m.role not in ('client_user', 'client_administrator')
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1 for share of em, m, u`, organisationID, engagementID, assigneeID).Scan(&id)
+	if db.IsNoRows(err) {
+		return errScope("Assignee is not on the engagement")
+	}
+	return err
+}
+
 // CreateWorkspaceTask mirrors createWorkspaceTask.
 func (s *Service) CreateWorkspaceTask(ctx context.Context, a Actor, in TaskInput) (Task, error) {
 	if in.Priority == "" {
@@ -864,21 +884,7 @@ func (s *Service) CreateWorkspaceTask(ctx context.Context, a Actor, in TaskInput
 		q := s.d.DB.Q(ctx)
 		var assignee *string
 		if in.AssigneeID != "" {
-			if !db.IsUUID(in.AssigneeID) {
-				return errScope("Assignee is not on the engagement")
-			}
-			var id string
-			err := q.QueryRow(ctx, `select em.id from engagement_members em
-join organisation_members m on m.organisation_id = em.organisation_id and m.user_id = em.user_id
-join users u on u.id = em.user_id
-where em.organisation_id = $1 and em.engagement_id = $2 and em.user_id = $3
-  and em.deleted_at is null and m.deleted_at is null
-  and m.role not in ('client_user', 'client_administrator')
-  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1 for share of em, m, u`, a.OrganisationID, in.EngagementID, in.AssigneeID).Scan(&id)
-			if db.IsNoRows(err) {
-				return errScope("Assignee is not on the engagement")
-			}
-			if err != nil {
+			if err := s.requireTaskAssignee(ctx, a.OrganisationID, in.EngagementID, in.AssigneeID); err != nil {
 				return err
 			}
 			assignee = &in.AssigneeID
@@ -913,6 +919,218 @@ values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+taskColumns,
 		return Task{}, err
 	}
 	return out, nil
+}
+
+// patchValue is one nullable column in a partial update: an unset value
+// leaves the column alone, a set nil clears it.
+type patchValue[T any] struct {
+	set   bool
+	value *T
+}
+
+// TaskPatch is a partial task update. Nil and unset fields are unchanged.
+type TaskPatch struct {
+	Status, Priority, Title *string
+	Description, AssigneeID patchValue[string]
+	DueAt                   patchValue[time.Time]
+}
+
+// fields lists the patched fields by their API names.
+func (p TaskPatch) fields() []string {
+	out := []string{}
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"status", p.Status != nil}, {"priority", p.Priority != nil}, {"title", p.Title != nil},
+		{"description", p.Description.set}, {"dueAt", p.DueAt.set}, {"assigneeId", p.AssigneeID.set},
+	} {
+		if f.set {
+			out = append(out, f.name)
+		}
+	}
+	return out
+}
+
+// errTaskNotFound is the /api/v1 404 for a task that is missing, belongs to
+// another tenant or sits on an engagement the caller cannot see. The browser
+// action keeps its own message (see updateTaskStatus).
+var errTaskNotFound = errScope("Task was not found")
+
+// UpdateWorkspaceTask applies a partial update for an /api/v1 caller. Tasks
+// the caller cannot see are errTaskNotFound, and the change is audited in the
+// same transaction. Free text (title, description) is audited by field name
+// only.
+func (s *Service) UpdateWorkspaceTask(ctx context.Context, caller authz.Actor, taskID string, patch TaskPatch) (Task, error) {
+	var out Task
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		var args db.Args
+		where := db.And("t.id = "+args.Add(taskID), "t.organisation_id = "+args.Add(caller.OrganisationID),
+			"t.engagement_id is null or (e.deleted_at is null and c.deleted_at is null and c.id is not null)",
+			authz.EngagementVisibility(caller, "t.engagement_id", &args))
+		var visible string
+		err := s.d.DB.Q(ctx).QueryRow(ctx, `select t.id from tasks t
+left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
+left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where `+where+` limit 1`, args.Values()...).Scan(&visible)
+		if db.IsNoRows(err) {
+			return errTaskNotFound
+		}
+		if err != nil {
+			return err
+		}
+		before, after, err := s.updateTask(ctx, actorOf(caller), taskID, patch)
+		if err != nil {
+			return err
+		}
+		fields := patch.fields()
+		previous, next := map[string]any{}, map[string]any{}
+		for _, f := range fields {
+			switch f {
+			case "status":
+				previous[f], next[f] = before.Status, after.Status
+			case "priority":
+				previous[f], next[f] = before.Priority, after.Priority
+			case "dueAt":
+				previous[f], next[f] = before.DueAt, after.DueAt
+			case "assigneeId":
+				previous[f], next[f] = before.AssigneeID, after.AssigneeID
+			}
+		}
+		out = after
+		return s.record(ctx, audit.Event{
+			OrganisationID: caller.OrganisationID, ActorID: caller.UserID, Action: "task.updated",
+			TargetType: "task", TargetID: after.ID, PreviousValues: previous, NewValues: next,
+			Metadata: map[string]any{"engagementId": after.EngagementID, "fields": fields},
+		})
+	})
+	if err != nil {
+		return Task{}, err
+	}
+	return out, nil
+}
+
+// updateTask is the locked task write behind both the browser's task status
+// action and UpdateWorkspaceTask. It returns the task before and after the
+// change, and refreshes the engagement's health. Run it in a tenant scope.
+func (s *Service) updateTask(ctx context.Context, a Actor, taskID string, patch TaskPatch) (before, after Task, err error) {
+	err = s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		// Acquire locks in parent-before-child order (engagements FOR NO KEY UPDATE,
+		// clients FOR SHARE -> tasks FOR UPDATE) so concurrent task updates
+		// cannot deadlock on refreshHealth's engagement update or against archival.
+		var initialEngID *string
+		err := q.QueryRow(ctx, `select engagement_id from tasks where id = $1 and organisation_id = $2 limit 1`,
+			taskID, a.OrganisationID).Scan(&initialEngID)
+		if db.IsNoRows(err) {
+			return errTaskNotFound
+		}
+		if err != nil {
+			return err
+		}
+		engagementID := deref(initialEngID)
+		var engStatus string
+		var archivedAt *time.Time
+		if engagementID != "" {
+			err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for no key update of e for share of c`, engagementID, a.OrganisationID).Scan(&engStatus, &archivedAt)
+			if db.IsNoRows(err) {
+				return errTaskNotFound
+			}
+			if err != nil {
+				return err
+			}
+		}
+		before, err = scanTask(q.QueryRow(ctx, `select `+taskColumns+` from tasks where id = $1 and organisation_id = $2 limit 1 for update`,
+			taskID, a.OrganisationID))
+		if db.IsNoRows(err) {
+			return errTaskNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if deref(before.EngagementID) != engagementID {
+			return errTransition("Task changed; reload and try again")
+		}
+		if err := s.authoriseTaskUpdate(ctx, a, before, patch); err != nil {
+			return err
+		}
+		if engagementID != "" {
+			if err := AssertEngagementWritableRow(engStatus, archivedAt); err != nil {
+				return err
+			}
+		}
+		if patch.AssigneeID.value != nil {
+			if err := s.requireTaskAssignee(ctx, a.OrganisationID, engagementID, *patch.AssigneeID.value); err != nil {
+				return err
+			}
+		}
+		var args db.Args
+		sets := []string{}
+		if patch.Status != nil {
+			sets = append(sets, "status = "+args.Add(*patch.Status))
+		}
+		if patch.Priority != nil {
+			sets = append(sets, "priority = "+args.Add(*patch.Priority))
+		}
+		if patch.Title != nil {
+			sets = append(sets, "title = "+args.Add(*patch.Title))
+		}
+		if patch.Description.set {
+			sets = append(sets, "description = "+args.Add(patch.Description.value))
+		}
+		if patch.DueAt.set {
+			sets = append(sets, "due_at = "+args.Add(patch.DueAt.value))
+		}
+		if patch.AssigneeID.set {
+			sets = append(sets, "assignee_id = "+args.Add(patch.AssigneeID.value))
+		}
+		sets = append(sets, "updated_at = "+args.Add(time.Now()))
+		where := db.And("id = "+args.Add(taskID), "organisation_id = "+args.Add(a.OrganisationID))
+		after, err = scanTask(q.QueryRow(ctx, `update tasks set `+strings.Join(sets, ", ")+` where `+where+` returning `+taskColumns, args.Values()...))
+		return err
+	})
+	if err != nil {
+		return Task{}, Task{}, err
+	}
+	if after.EngagementID != nil {
+		if _, err := s.refreshHealth(ctx, a.OrganisationID, *after.EngagementID); err != nil {
+			return Task{}, Task{}, err
+		}
+	}
+	return before, after, nil
+}
+
+// authoriseTaskUpdate decides who may change a task. Its assignee may move
+// its status; anything else needs scope:manage on the engagement. Service
+// accounts never hold scope:manage, so they follow the task creation rule:
+// finding:create, and a creator who can access the engagement.
+func (s *Service) authoriseTaskUpdate(ctx context.Context, a Actor, task Task, patch TaskPatch) error {
+	engagementID := deref(task.EngagementID)
+	if a.ServiceAccountID != "" {
+		principal := authz.Actor{OrganisationID: a.OrganisationID, UserID: a.UserID, ServiceAccountID: a.ServiceAccountID}
+		if err := s.d.Checker.AuthorisePrincipal(ctx, principal, authz.FindingCreate, engagementID); err != nil {
+			return err
+		}
+		if engagementID == "" {
+			// No engagement to be a member of: the creator needs an
+			// organisation-wide role, as for any engagement-bound permission.
+			_, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingCreate, "")
+			return err
+		}
+		_, err := s.d.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID)
+		if e, ok := apperr.As(err); ok && e.Status == 404 {
+			return errTaskNotFound
+		}
+		return err
+	}
+	statusOnly := slices.Equal(patch.fields(), []string{"status"})
+	if statusOnly && task.AssigneeID != nil && *task.AssigneeID == a.UserID {
+		return nil
+	}
+	_, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.ScopeManage, engagementID)
+	return err
 }
 
 // ---- time ----------------------------------------------------------------

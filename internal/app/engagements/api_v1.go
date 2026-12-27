@@ -788,6 +788,14 @@ func (h *handlers) createTimelineV1(w http.ResponseWriter, r *http.Request) {
 var taskStatuses = []string{"backlog", "todo", "in_progress", "blocked", "done", "cancelled"}
 var taskPriorities = []string{"low", "normal", "high", "urgent"}
 
+// Field rules shared by task creation and updates.
+var (
+	taskTitleSpec       = strSpec{trim: true, min: 2, max: 200}
+	taskDescriptionSpec = strSpec{trim: true, max: 10_000, optional: true}
+	taskAssigneeSpec    = strSpec{uuid: true, optional: true}
+	taskDueAtSpec       = strSpec{datetime: true, optional: true}
+)
+
 func (h *handlers) listTasksV1(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.d.Auth.APIRead(w, r, "tasks:read")
 	if err != nil {
@@ -855,11 +863,11 @@ func (h *handlers) createTaskV1(w http.ResponseWriter, r *http.Request) {
 	}
 	var val v
 	engagementID := val.str(in, "engagementId", strSpec{uuid: true})
-	title := val.str(in, "title", strSpec{trim: true, min: 2, max: 200})
-	description := val.str(in, "description", strSpec{trim: true, max: 10_000, optional: true})
+	title := val.str(in, "title", taskTitleSpec)
+	description := val.str(in, "description", taskDescriptionSpec)
 	priority := val.enumDefault(in, "priority", taskPriorities, "normal")
-	assigneeID := val.str(in, "assigneeId", strSpec{uuid: true, optional: true})
-	dueAt := val.str(in, "dueAt", strSpec{datetime: true, optional: true})
+	assigneeID := val.str(in, "assigneeId", taskAssigneeSpec)
+	dueAt := val.str(in, "dueAt", taskDueAtSpec)
 	assetIDs := val.uuidArrayOpt(in, "assetIds", 100)
 	if err := val.err(); err != nil {
 		h.v1Error(w, r, err)
@@ -874,14 +882,10 @@ func (h *handlers) createTaskV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, errNoOwner())
 		return
 	}
-	var due *time.Time
-	if dueAt != nil {
-		t, perr := time.Parse(time.RFC3339Nano, *dueAt)
-		if perr != nil {
-			h.v1Error(w, r, errPlain("dueAt is not a valid timestamp"))
-			return
-		}
-		due = &t
+	due, err := parseTaskDueAt(dueAt)
+	if err != nil {
+		h.v1Error(w, r, err)
+		return
 	}
 	var task Task
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
@@ -896,6 +900,75 @@ func (h *handlers) createTaskV1(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.v1Write(w, 201, dataResponse{Data: task, RequestID: httpx.RequestIDOrNil(r)})
+}
+
+func parseTaskDueAt(dueAt *string) (*time.Time, error) {
+	if dueAt == nil {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, *dueAt)
+	if err != nil {
+		return nil, errPlain("dueAt is not a valid timestamp")
+	}
+	return &t, nil
+}
+
+// updateTaskV1 is PATCH /api/v1/tasks/{id}. Absent fields are unchanged and an
+// explicit null clears a nullable one. The permission check needs the task's
+// engagement and assignee, so it runs in the service under the row locks.
+func (h *handlers) updateTaskV1(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.d.Auth.APIRead(w, r, "tasks:write")
+	if err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if !isZodUUID(id) {
+		h.v1Error(w, r, errTaskNotFound)
+		return
+	}
+	in, err := decodeInput(r, false)
+	if err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
+	var val v
+	titleSpec := taskTitleSpec
+	titleSpec.optional = true
+	patch := TaskPatch{
+		Status:      val.str(in, "status", strSpec{enum: taskStatuses, optional: true}),
+		Priority:    val.str(in, "priority", strSpec{enum: taskPriorities, optional: true}),
+		Title:       val.str(in, "title", titleSpec),
+		Description: val.nullableStr(in, "description", taskDescriptionSpec),
+		AssigneeID:  val.nullableStr(in, "assigneeId", taskAssigneeSpec),
+	}
+	dueAt := val.nullableStr(in, "dueAt", taskDueAtSpec)
+	patch.DueAt.set = dueAt.set
+	if len(val.issues) == 0 && len(patch.fields()) == 0 {
+		val.add([]any{}, "custom", "Provide at least one field to update")
+	}
+	if err := val.err(); err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
+	if patch.DueAt.value, err = parseTaskDueAt(dueAt.value); err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
+	if actor.UserID == "" {
+		h.v1Error(w, r, errNoOwner())
+		return
+	}
+	var task Task
+	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		task, err = h.s.UpdateWorkspaceTask(ctx, actor, id, patch)
+		return err
+	})
+	if err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
+	h.v1Write(w, 200, dataResponse{Data: task, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 // prefixColumns qualifies a comma-separated column list with alias.

@@ -41,13 +41,13 @@ export-findings | import-findings | export-templates | gate`.
 
 1. Scanners and CLI agents author **draft** findings only — never auto-publish.
 2. Flow: ingest scanner results → draft write-up → human review → publish.
-3. MCP exposes 29 tools across engagements, findings (`create_finding_write_up`,
+3. MCP exposes 30 tools across engagements, findings (`create_finding_write_up`,
    `update_finding_write_up`, `transition_finding`, `request_retest`), templates
    (`list_templates`, `get_template`, `create_finding_from_template`), evidence
    (`capture_evidence`, `attach_evidence_to_finding`), scanner imports
    (`ingest_scanner_results`, `preview_scanner_import`), notes & timeline
    (`add_testing_note`, `list_notes`, `add_timeline_entry`, `list_timeline`),
-   tasks (`list_tasks`, `create_task`), runbooks (`complete_runbook_step`),
+   tasks (`list_tasks`, `create_task`, `update_task`), runbooks (`complete_runbook_step`),
    time (`log_time`), and reports (`create_report`, `transition_report`, `export_report`).
    Stdio: `dingodocs mcp` (`pnpm mcp`); HTTP JSON-RPC: `POST /api/mcp`.
 4. Humans own peer review, QA, and client visibility; MCP transition tools refuse

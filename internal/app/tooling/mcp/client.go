@@ -50,6 +50,7 @@ type API interface {
 	ExportReport(ctx context.Context, reportID, format string) (any, error)
 	ListTasks(ctx context.Context, engagementID string) (any, error)
 	CreateTask(ctx context.Context, input *jsonv.Object) (any, error)
+	UpdateTask(ctx context.Context, taskID string, patch *jsonv.Object) (any, error)
 	TransitionFinding(ctx context.Context, findingID, status string, reason any) (any, error)
 	RequestRetest(ctx context.Context, findingID, notes string) (any, error)
 	CompleteRunbookStep(ctx context.Context, input *jsonv.Object) (any, error)
@@ -429,6 +430,10 @@ func (c *Client) ListTasks(ctx context.Context, engagementID string) (any, error
 
 func (c *Client) CreateTask(ctx context.Context, input *jsonv.Object) (any, error) {
 	return c.jsonRequest(ctx, "tasks", "POST", input)
+}
+
+func (c *Client) UpdateTask(ctx context.Context, id string, patch *jsonv.Object) (any, error) {
+	return c.jsonRequest(ctx, "tasks/"+url.PathEscape(id), "PATCH", patch)
 }
 
 // TransitionFinding sends {status, reason}; reason may be jsonv.Undefined
