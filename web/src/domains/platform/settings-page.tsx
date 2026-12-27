@@ -1,5 +1,5 @@
 // Port of src/app/(app)/settings/page.tsx + settings-forms.tsx.
-import { useEffect, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
@@ -10,6 +10,7 @@ import {
   InlineError,
   PageLoading,
   Result,
+  titleCase,
   useFormAction,
   usePageData,
   useStateAction,
@@ -76,6 +77,8 @@ type SettingsData = {
 export default function SettingsPage() {
   usePageTitle(null);
   const { hash } = useLocation();
+  const [memberQuery, setMemberQuery] = useState("");
+  const [memberRoleFilter, setMemberRoleFilter] = useState("");
   const { data } = usePageData<SettingsData>(queryKey, A("settings"));
   useEffect(() => {
     if (!data || !hash) return;
@@ -103,6 +106,20 @@ export default function SettingsPage() {
   const roles = data.grantableRoles;
   const firstRole = roles[0] ?? "";
   const defaultRole = roles.includes("consultant") ? "consultant" : firstRole;
+  const memberRoles = Array.from(
+    new Set(data.members.map((member) => member.role)),
+  ).sort();
+  const memberNeedle = memberQuery.trim().toLowerCase();
+  const hasMemberFilter = memberNeedle !== "" || memberRoleFilter !== "";
+  const filteredMembers = hasMemberFilter
+    ? data.members.filter((member) => {
+        if (memberRoleFilter && member.role !== memberRoleFilter) return false;
+        if (!memberNeedle) return true;
+        return `${member.name} ${member.email}`
+          .toLowerCase()
+          .includes(memberNeedle);
+      })
+    : data.members;
 
   return (
     <>
@@ -216,79 +233,145 @@ export default function SettingsPage() {
 
         <section className="rounded-xl border bg-paper xl:col-span-2">
           <div className="border-b p-5">
-            <h2 className="font-semibold">Members, roles, and sessions</h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Role changes cannot exceed your privilege. Force logout ends a
-              member&apos;s current sessions for this organisation; they must
-              sign in again.
-            </p>
-          </div>
-          <ul className="divide-y">
-            {data.members.map((member) => (
-              <li
-                key={member.userId}
-                className="flex flex-wrap items-center gap-4 p-4"
-              >
-                <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
-                  <p className="wrap-anywhere text-sm font-medium">
-                    {member.name} · {member.email}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {member.role.replaceAll("_", " ")} ·{" "}
-                    {countLabel(member.activeSessions, "active session")}
-                  </p>
-                </div>
-                <form
-                  key={`${member.userId}:${member.role}`}
-                  onSubmit={updateRole.onSubmit}
-                  className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap"
-                >
-                  <input type="hidden" name="userId" value={member.userId} />
-                  <label className="block w-full sm:w-auto">
-                    <span className="sr-only">Role for {member.email}</span>
-                    <select
-                      className={`${field} w-full`}
-                      name="role"
-                      defaultValue={member.role}
-                      disabled={member.userId === data.userId}
-                    >
-                      {!roles.includes(member.role) ? (
-                        <option value={member.role} disabled>
-                          {member.role.replaceAll("_", " ")}
-                        </option>
-                      ) : null}
-                      {roles.map((role) => (
-                        <option key={role} value={role}>
-                          {role.replaceAll("_", " ")}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-semibold">Members, roles, and sessions</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Role changes cannot exceed your privilege. Force logout ends a
+                  member&apos;s current sessions for this organisation; they
+                  must sign in again.
+                </p>
+              </div>
+              {data.members.length ? (
+                <p role="status" className="text-xs text-slate-500">
+                  {hasMemberFilter
+                    ? `Showing ${filteredMembers.length} of ${data.members.length} ${data.members.length === 1 ? "member" : "members"}`
+                    : countLabel(data.members.length, "member")}
+                </p>
+              ) : null}
+            </div>
+            {data.members.length ? (
+              <div className="mt-4 flex flex-wrap items-end gap-3">
+                <label className="block min-w-52 flex-1">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">
+                    Filter members
+                  </span>
+                  <input
+                    type="search"
+                    value={memberQuery}
+                    onChange={(event) => setMemberQuery(event.target.value)}
+                    placeholder="Name or email"
+                    className={formField}
+                  />
+                </label>
+                <label className="block w-full sm:w-52">
+                  <span className="mb-1 block text-xs font-medium text-slate-600">
+                    Filter member role
+                  </span>
+                  <select
+                    value={memberRoleFilter}
+                    onChange={(event) =>
+                      setMemberRoleFilter(event.target.value)
+                    }
+                    className={formField}
+                  >
+                    <option value="">All roles</option>
+                    {memberRoles.map((role) => (
+                      <option key={role} value={role}>
+                        {titleCase(role)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {hasMemberFilter ? (
                   <Button
+                    type="button"
                     variant="secondary"
                     size="sm"
-                    className="shrink-0"
-                    disabled={
-                      member.userId === data.userId || updateRole.pending
-                    }
+                    className="h-10"
+                    onClick={() => {
+                      setMemberQuery("");
+                      setMemberRoleFilter("");
+                    }}
                   >
-                    Update role
+                    Reset
                   </Button>
-                </form>
-                <form onSubmit={forceLogout.onSubmit}>
-                  <input type="hidden" name="userId" value={member.userId} />
-                  <ConfirmButton
-                    disabled={!member.activeSessions || forceLogout.pending}
-                    title="Force logout?"
-                    description={`Every active session for ${member.email} ends immediately. They will need to sign in again.`}
-                    confirmLabel="Force logout"
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          {filteredMembers.length ? (
+            <ul className="divide-y">
+              {filteredMembers.map((member) => (
+                <li
+                  key={member.userId}
+                  className="flex flex-wrap items-center gap-4 p-4"
+                >
+                  <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+                    <p className="wrap-anywhere text-sm font-medium">
+                      {member.name} · {member.email}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {member.role.replaceAll("_", " ")} ·{" "}
+                      {countLabel(member.activeSessions, "active session")}
+                    </p>
+                  </div>
+                  <form
+                    key={`${member.userId}:${member.role}`}
+                    onSubmit={updateRole.onSubmit}
+                    className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap"
                   >
-                    Force logout
-                  </ConfirmButton>
-                </form>
-              </li>
-            ))}
-          </ul>
+                    <input type="hidden" name="userId" value={member.userId} />
+                    <label className="block w-full sm:w-auto">
+                      <span className="sr-only">Role for {member.email}</span>
+                      <select
+                        className={`${field} w-full`}
+                        name="role"
+                        defaultValue={member.role}
+                        disabled={member.userId === data.userId}
+                      >
+                        {!roles.includes(member.role) ? (
+                          <option value={member.role} disabled>
+                            {member.role.replaceAll("_", " ")}
+                          </option>
+                        ) : null}
+                        {roles.map((role) => (
+                          <option key={role} value={role}>
+                            {role.replaceAll("_", " ")}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="shrink-0"
+                      disabled={
+                        member.userId === data.userId || updateRole.pending
+                      }
+                    >
+                      Update role
+                    </Button>
+                  </form>
+                  <form onSubmit={forceLogout.onSubmit}>
+                    <input type="hidden" name="userId" value={member.userId} />
+                    <ConfirmButton
+                      disabled={!member.activeSessions || forceLogout.pending}
+                      title="Force logout?"
+                      description={`Every active session for ${member.email} ends immediately. They will need to sign in again.`}
+                      confirmLabel="Force logout"
+                    >
+                      Force logout
+                    </ConfirmButton>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          ) : data.members.length ? (
+            <p className="p-8 text-center text-sm text-slate-500">
+              No members match the active filter.
+            </p>
+          ) : null}
           <div className="px-4 pb-3">
             <InlineError message={updateRole.error} />
             <InlineError message={forceLogout.error} />

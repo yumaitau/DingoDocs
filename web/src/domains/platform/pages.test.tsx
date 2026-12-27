@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 describe("platform core pages", () => {
-  it("renders active team members and empty state on TeamPage", async () => {
+  it("renders active team members, filters by search and role, and shows empty state on TeamPage", async () => {
     vi.stubGlobal(
       "fetch",
       vi
@@ -50,6 +50,12 @@ describe("platform core pages", () => {
                 email: "alex@example.test",
                 role: "lead_consultant",
               },
+              {
+                id: "u2",
+                name: "Sam Client",
+                email: "sam@client.test",
+                role: "client_user",
+              },
             ],
           }),
         )
@@ -60,6 +66,26 @@ describe("platform core pages", () => {
     expect(await screen.findByText("Alex Rivera")).toBeInTheDocument();
     expect(screen.getByText("alex@example.test")).toBeInTheDocument();
     expect(screen.getByText("lead consultant")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("2 members");
+
+    fireEvent.change(screen.getByLabelText("Filter role"), {
+      target: { value: "client_user" },
+    });
+    expect(screen.queryByText("Alex Rivera")).toBeNull();
+    expect(screen.getByText("Sam Client")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Showing 1 of 2 members",
+    );
+
+    fireEvent.change(screen.getByLabelText("Search team"), {
+      target: { value: "nobody" },
+    });
+    expect(
+      screen.getByText("No team members match the active filter."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("Alex Rivera")).toBeInTheDocument();
 
     cleanup();
     mountRoute("/team", <TeamPage />);

@@ -231,4 +231,99 @@ describe("settings page member roles", () => {
       ).toBe("ap-southeast-4"),
     );
   });
+
+  it("filters Members, roles, and sessions by search and role and resets cleanly", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/app/platform/settings") {
+          return json({
+            organisationName: "Dingo Security",
+            userId: "u-owner",
+            grantableRoles: ["consultant", "client_user"],
+            members: [
+              {
+                userId: "u-owner",
+                name: "Alex Owner",
+                email: "owner@example.test",
+                role: "organisation_owner",
+                activeSessions: 1,
+              },
+              {
+                userId: "u-client",
+                name: "Priya Portal",
+                email: "priya@client.test",
+                role: "client_user",
+                activeSessions: 2,
+              },
+            ],
+            pendingInvitations: [],
+            retentionPreview: [],
+            retentionBytesLabel: "0 B",
+            activeHolds: [],
+            dataRegion: "ap-southeast-2",
+            mfaMode: "off",
+            mfaGracePeriodDays: 7,
+            jira: { configured: false },
+            scimDomains: [],
+            saml: {
+              metadataUrl: "https://example.test/metadata",
+              acsUrl: "https://example.test/acs",
+              loginUrl: "https://example.test/login",
+              verifiedDomains: [],
+            },
+            sso: {
+              protocol: null,
+              issuer: null,
+              clientId: null,
+              entryPoint: null,
+              hasCertificate: false,
+              scimGroupRolesJson: null,
+              groupRolesJson: null,
+              emailAttribute: null,
+              groupsAttribute: null,
+              jitProvisioning: false,
+              allowIdpInitiated: false,
+              idpEnforcesMfa: false,
+            },
+          });
+        }
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/settings"]}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText("Priya Portal · priya@client.test"),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Filter member role"), {
+      target: { value: "client_user" },
+    });
+    expect(screen.queryByText("Alex Owner · owner@example.test")).toBeNull();
+    expect(
+      screen.getByText("Priya Portal · priya@client.test"),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter members"), {
+      target: { value: "missing" },
+    });
+    expect(
+      screen.getByText("No members match the active filter."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(
+      screen.getByText("Alex Owner · owner@example.test"),
+    ).toBeInTheDocument();
+  });
 });
