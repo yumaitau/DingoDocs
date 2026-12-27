@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { action, api, ApiError } from "@/lib/api";
+import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { sessionQueryKey, useSession } from "@/lib/session";
 import { authClient } from "./auth-client";
@@ -133,6 +133,9 @@ function DeviceRow({ device, timeZone }: { device: Device; timeZone: string }) {
   const revoke = useMutation({
     mutationFn: () =>
       action("/api/app/authcore/revoke-own-session", { sessionId: device.id }),
+    onError: (caught) => {
+      redirectOnAuthError(caught);
+    },
     onSettled: async () => {
       inFlight.current = false;
       await queryClient.invalidateQueries({ queryKey: accountSecurityKey });

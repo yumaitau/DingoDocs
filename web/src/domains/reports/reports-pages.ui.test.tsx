@@ -1,0 +1,280 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserNavigation } from "@/lib/api";
+import { ReportPage, ReportsPage } from "./reports-pages";
+import { TemplatesPage } from "./templates-pages";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function renderRoutes(
+  initialEntry: string,
+  element: React.ReactNode,
+  path = "*",
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Routes>
+          <Route path={path} element={element} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("ReportsPage, ReportPage, and TemplatesPage", () => {
+  it("renders reports, submits create-report, and redirects on 401 action errors", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    let postStatus = 200;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST" && url.endsWith("/create-report")) {
+          if (postStatus === 401) {
+            return new Response(
+              JSON.stringify({
+                error: {
+                  code: "authentication_required",
+                  message: "Authentication required",
+                },
+              }),
+              { status: 401, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({ ok: true, redirect: "/reports/rep-new" }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            timeZone: "Australia/Sydney",
+            reports: [
+              {
+                id: "rep-1",
+                title: "Q4 API Penetration Test",
+                status: "published",
+                currentVersion: 2,
+                updatedAt: "2026-12-20T00:00:00Z",
+              },
+            ],
+            engagements: [{ id: "eng-1", name: "API Assessment" }],
+            templates: [{ id: "tpl-1", name: "Standard Pentest", version: 3 }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+
+    renderRoutes("/reports", <ReportsPage />, "/reports");
+    expect(
+      await screen.findByText("Q4 API Penetration Test"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      "/reports/rep-1",
+    );
+
+    fireEvent.change(screen.getByLabelText("Engagement"), {
+      target: { value: "eng-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Template"), {
+      target: { value: "tpl-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Report title"), {
+      target: { value: "New Web Report" },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Create report" }).closest("form")!,
+    );
+    await waitFor(() =>
+      expect(assignSpy).toHaveBeenCalledWith("/reports/rep-new"),
+    );
+
+    postStatus = 401;
+    fireEvent.change(screen.getByLabelText("Engagement"), {
+      target: { value: "eng-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Template"), {
+      target: { value: "tpl-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Report title"), {
+      target: { value: "Expired Session Report" },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Create report" }).closest("form")!,
+    );
+    await waitFor(() =>
+      expect(assignSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/sign-in\?next=/),
+      ),
+    );
+  });
+
+  it("renders ReportPage version diff, OSAI readiness, and immutable revision controls", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              timeZone: "Australia/Sydney",
+              report: {
+                id: "rep-2",
+                title: "OSAI Exam Report",
+                status: "published",
+                engagementId: "eng-1",
+              },
+              current: {
+                id: "ver-2",
+                version: 2,
+                status: "published",
+                immutable: true,
+                renderStatus: "completed",
+                renderError: null,
+                renderedAt: "2026-12-20T01:00:00Z",
+                checksum: "abc123def456",
+                approvedAt: "2026-12-20T00:30:00Z",
+                createdAt: "2026-12-20T00:00:00Z",
+                exportFormats: { pdf: "reports/rep-2/v2.pdf" },
+              },
+              versions: [
+                {
+                  id: "ver-2",
+                  version: 2,
+                  status: "published",
+                  immutable: true,
+                  renderStatus: "completed",
+                  renderError: null,
+                  renderedAt: "2026-12-20T01:00:00Z",
+                  checksum: "abc123def456",
+                  approvedAt: "2026-12-20T00:30:00Z",
+                  createdAt: "2026-12-20T00:00:00Z",
+                  exportFormats: { pdf: "reports/rep-2/v2.pdf" },
+                },
+              ],
+              transitions: [
+                {
+                  id: "tr-1",
+                  fromStatus: "qa_approved",
+                  toStatus: "published",
+                  comment: "Signed off",
+                  createdAt: "2026-12-20T00:30:00Z",
+                },
+              ],
+              diff: {
+                added: ["FIND-003"],
+                removed: [],
+                changed: ["FIND-001"],
+                changedSections: ["Executive summary"],
+              },
+              exam: {
+                type: "osai",
+                osid: "OS-123456",
+                candidateName: "Alex Tester",
+                candidateEmail: "alex@example.test",
+              },
+              examIssues: ["1 screenshot blocks need evidence images."],
+              examStem: "OSAI-OS-123456-Exam-Report",
+              guideUrl: "https://help.offsec.com/hc/en-us/articles/example",
+              formats: ["pdf", "docx"],
+              statuses: ["draft", "published"],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+
+    renderRoutes("/reports/rep-2", <ReportPage />, "/reports/:id");
+    expect(
+      await screen.findByRole("heading", { name: "OSAI Exam Report" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("1 screenshot blocks need evidence images."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Check the current OffSec guide" }),
+    ).toHaveAttribute(
+      "href",
+      "https://help.offsec.com/hc/en-us/articles/example",
+    );
+    expect(screen.getByText(/Added findings: FIND-003/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Queue generation" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Apply transition" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Create new revision" }),
+    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "PDF" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "DOCX" })).toBeNull();
+  });
+
+  it("renders TemplatesPage latest vs superseded templates with proper links", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              templates: [
+                {
+                  id: "tpl-latest",
+                  name: "Consultancy Standard",
+                  version: 2,
+                  clientId: null,
+                  supersededAt: null,
+                  sections: [
+                    { id: "s1", type: "cover" },
+                    { id: "s2", type: "executive_summary" },
+                  ],
+                },
+                {
+                  id: "tpl-old",
+                  name: "Legacy Template",
+                  version: 1,
+                  clientId: "cli-1",
+                  supersededAt: "2026-11-01T00:00:00Z",
+                  sections: [{ id: "s1", type: "findings" }],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+
+    renderRoutes("/templates", <TemplatesPage />, "/templates");
+    expect(await screen.findByText("Consultancy Standard")).toBeInTheDocument();
+    expect(screen.getByText("Legacy Template")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Edit layout" })).toHaveAttribute(
+      "href",
+      "/templates/tpl-latest",
+    );
+    const copyLinks = screen.getAllByRole("link", {
+      name: "Use as starting point",
+    });
+    expect(copyLinks).toHaveLength(2);
+    expect(copyLinks[1]).toHaveAttribute("href", "/templates/new?copy=tpl-old");
+  });
+});

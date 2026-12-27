@@ -3,7 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
-import { action, api, ApiError, formObject } from "@/lib/api";
+import {
+  action,
+  api,
+  ApiError,
+  formObject,
+  redirectOnAuthError,
+} from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { isSafeInternalPath, safeInternalPath } from "@/lib/internal-path";
 import { sessionQueryKey } from "@/lib/session";
@@ -44,6 +50,7 @@ export function OnboardingPage() {
       await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
       navigate(safeInternalPath(result.redirect, "/dashboard"));
     } catch (caught) {
+      if (redirectOnAuthError(caught)) return;
       setError(errorMessage(caught, "Could not create the organisation"));
       inFlight.current = false;
       setPending(false);
@@ -146,6 +153,7 @@ export function InvitationPage() {
       await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
       navigate(safeInternalPath(result.redirect, "/dashboard"));
     } catch (caught) {
+      if (redirectOnAuthError(caught)) return;
       setError(errorMessage(caught, "Could not accept the invitation"));
       inFlight.current = false;
       setPending(false);

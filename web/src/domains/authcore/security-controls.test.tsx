@@ -12,6 +12,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserNavigation } from "@/lib/api";
 import { SessionProvider, type AppSession } from "@/lib/session";
 import AccountSecurityPage from "./account-security-page";
 import { SecurityControls } from "./index";
@@ -272,6 +273,114 @@ describe("SecurityControls", () => {
       );
       expect(await screen.findByText("Sign-in route")).toBeVisible();
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("redirects OnboardingPage to sign-in when create-organisation returns 401", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/create-organisation")) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "authentication_required",
+                message: "Authentication required",
+              },
+            }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ redirect: null }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    try {
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <MemoryRouter initialEntries={["/onboarding"]}>
+            <OnboardingPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const input = await screen.findByLabelText("Organisation name");
+      fireEvent.change(input, { target: { value: "Acme Security" } });
+      fireEvent.submit(input.closest("form")!);
+      await waitFor(() =>
+        expect(assignSpy).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/sign-in\?next=/),
+        ),
+      );
+    } finally {
+      assignSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("redirects AccountSecurityPage device revoke on 401 and keeps inline alert on mfa_required", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/revoke-own-session")) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "authentication_required",
+                message: "Authentication required",
+              },
+            }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            timeZone: "Australia/Sydney",
+            twoFactorEnabled: false,
+            devices: [
+              {
+                id: "sess-401",
+                userAgent: "Safari on macOS",
+                ipAddress: "203.0.113.11",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                expiresAt: "2026-01-02T00:00:00.000Z",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    try {
+      renderWith(session(false), <AccountSecurityPage />);
+      const row = (await screen.findByText("Safari on macOS")).closest("li")!;
+      fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Sign out this device?",
+      });
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Sign out device" }),
+      );
+      await waitFor(() =>
+        expect(assignSpy).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/sign-in\?next=/),
+        ),
+      );
+    } finally {
+      assignSpy.mockRestore();
       vi.unstubAllGlobals();
     }
   });

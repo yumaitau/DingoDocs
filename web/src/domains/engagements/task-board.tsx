@@ -20,7 +20,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { StatusPill } from "@/components/ui/status-pill";
-import { action } from "@/lib/api";
+import { action, redirectOnAuthError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const columns = ["backlog", "todo", "in_progress", "blocked", "done"] as const;
@@ -87,7 +87,8 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
       try {
         await updateTaskStatus(taskId, nextStatus);
         await client.invalidateQueries({ queryKey: ["engagements"] });
-      } catch {
+      } catch (caught) {
+        if (redirectOnAuthError(caught)) return;
         setError(
           "Could not update task status. You may lack permission for this task.",
         );
@@ -265,7 +266,8 @@ export function TaskStatusSelect({
               try {
                 await updateTaskStatus(taskId, nextStatus);
                 await client.invalidateQueries({ queryKey: ["engagements"] });
-              } catch {
+              } catch (caught) {
+                if (redirectOnAuthError(caught)) return;
                 setError("Could not update status.");
               } finally {
                 inFlight.current = false;

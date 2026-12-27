@@ -184,9 +184,11 @@ export function authRedirectForError(
 ): string | null {
   if (!(error instanceof ApiError)) return null;
   if (error.status === 401) {
+    if (location.pathname === "/sign-in") return null;
     return `/sign-in?next=${encodeURIComponent(location.pathname + location.search)}`;
   }
   if (error.code === "mfa_required") {
+    if (location.pathname === "/account/security") return null;
     return "/account/security";
   }
   return null;

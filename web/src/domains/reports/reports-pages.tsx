@@ -15,8 +15,10 @@ import { StatusPill } from "@/components/ui/status-pill";
 import {
   action,
   api,
+  browserNavigation,
   fitsKeepalive,
   formObject,
+  redirectOnAuthError,
   type ActionResult,
 } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
@@ -72,8 +74,9 @@ function useFormAction(invalidate: readonly unknown[][]) {
         invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
       );
       const redirect = safeInternalPath(result.redirect, "");
-      if (redirect) window.location.assign(redirect);
+      if (redirect) browserNavigation.assign(redirect);
     } catch (caught) {
+      if (redirectOnAuthError(caught)) return;
       setError(caught ?? new Error("The action could not be completed"));
     } finally {
       inFlight.current = false;

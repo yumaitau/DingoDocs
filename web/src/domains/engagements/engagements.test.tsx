@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserNavigation } from "@/lib/api";
 import { AttackChain, groupByTechnique } from "./attack-chain";
 import { ClientsPage } from "./clients";
 import { EngagementsPage } from "./engagements";
@@ -27,7 +28,7 @@ import {
   toQuery,
 } from "./planning-utils";
 import { slug, tabs } from "./engagement-page";
-import { titleCase } from "./task-board";
+import { TaskStatusSelect, titleCase } from "./task-board";
 import { ActionForm, formatDateTime } from "./ui";
 
 afterEach(() => {
@@ -303,5 +304,63 @@ describe("engagement workspace", () => {
         router.state.location.pathname + router.state.location.search,
       ).toBe("/engagements?q=portal&filter=active"),
     );
+  });
+
+  it("redirects TaskStatusSelect to sign-in on 401 and surfaces an inline alert on 403", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    let nextStatusCode = 403;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code:
+                  nextStatusCode === 401
+                    ? "authentication_required"
+                    : "permission_denied",
+                message: "Denied",
+              },
+            }),
+            {
+              status: nextStatusCode,
+              headers: { "content-type": "application/json" },
+            },
+          ),
+      ),
+    );
+    try {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={client}>
+          <TaskStatusSelect
+            taskId="task-1"
+            status="todo"
+            statuses={["todo", "in_progress", "done"]}
+          />
+        </QueryClientProvider>,
+      );
+      const select = screen.getByLabelText("Status") as HTMLSelectElement;
+      fireEvent.change(select, { target: { value: "in_progress" } });
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Could not update status.",
+      );
+      expect(assignSpy).not.toHaveBeenCalled();
+
+      nextStatusCode = 401;
+      fireEvent.change(select, { target: { value: "done" } });
+      await waitFor(() =>
+        expect(assignSpy).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/sign-in\?next=/),
+        ),
+      );
+    } finally {
+      assignSpy.mockRestore();
+    }
   });
 });

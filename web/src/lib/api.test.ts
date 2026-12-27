@@ -138,6 +138,19 @@ describe("api client", () => {
       ),
     ).toBeNull();
     expect(authRedirectForError(new Error("boom"), loc)).toBeNull();
+    // Avoid self-redirect loops when already on sign-in or account security.
+    expect(
+      authRedirectForError(
+        new ApiError(401, { error: { code: "authentication_required" } }),
+        { pathname: "/sign-in", search: "" },
+      ),
+    ).toBeNull();
+    expect(
+      authRedirectForError(
+        new ApiError(403, { error: { code: "mfa_required" } }),
+        { pathname: "/account/security", search: "" },
+      ),
+    ).toBeNull();
 
     const assignSpy = vi
       .spyOn(browserNavigation, "assign")
