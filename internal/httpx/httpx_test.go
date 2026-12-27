@@ -40,6 +40,10 @@ func TestWriteErrorEnvelope(t *testing.T) {
 		{apperr.PermissionDenied("data:export", "nope"), 403, "permission_denied"},
 		{apperr.EngagementAccess(), 404, "not_found"},
 		{apperr.Conflict("busy"), 409, "conflict"},
+		{apperr.Domain("Choose another status"), 422, "action_failed"},
+		{fmt.Errorf("wrapped: %w", &apperr.Error{Status: 500, Code: "internal_error", Message: "Not on this engagement", Name: "FindingScopeError"}), 422, "action_failed"},
+		{apperr.ServerFault("secret storage detail"), 500, "internal_error"},
+		{apperr.Domain("secret wrapped detail").WithCause(&pgconn.PgError{Code: "23505"}), 500, "internal_error"},
 		{errors.New("secret sql detail"), 500, "internal_error"},
 	}
 	for _, c := range cases {

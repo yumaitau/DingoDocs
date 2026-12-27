@@ -350,9 +350,9 @@ func (s *service) storage() (storage.Provider, error) {
 	case "local":
 		return &localStorage{root: s.d.Config.GetDefault("LOCAL_STORAGE_ROOT", "./storage/data")}, nil
 	case "s3", "minio", "r2", "azure", "azure-blob":
-		return nil, apperr.Domain("Storage provider " + name + " is not available")
+		return nil, apperr.ServerFault("Storage provider " + name + " is not available")
 	default:
-		return nil, apperr.Domain("Unknown storage provider " + name)
+		return nil, apperr.ServerFault("Unknown storage provider " + name)
 	}
 }
 

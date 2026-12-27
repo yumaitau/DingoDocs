@@ -519,7 +519,7 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 	evidence := h.d.Services.Evidence()
 	if evidence == nil {
 		// Defensive: findings installs the Evidence port at startup.
-		writeActionErr(w, r, apperr.Domain("Evidence service is not available"))
+		writeActionErr(w, r, apperr.ServerFault("Evidence service is not available"))
 		return
 	}
 	actor, err := evidence.ScopedActor(r.Context(), a.OrganisationID, a.UserID, []authz.Role{authz.Role(a.Role)})
@@ -956,7 +956,7 @@ func (h *handlers) render(r *http.Request, a authz.Actor, report ReportVersion, 
 	reports := h.d.Services.Reports()
 	if reports == nil {
 		// Defensive: reports installs the Reports port at startup.
-		return nil, apperr.Domain("Report rendering is not available")
+		return nil, apperr.ServerFault("Report rendering is not available")
 	}
 	body, _, err := reports.RenderClientVersion(r.Context(), a.OrganisationID, report.Content, format)
 	return body, err

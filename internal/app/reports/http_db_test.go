@@ -310,8 +310,8 @@ func TestReportsHTTP(t *testing.T) {
 	if len(h.rec.Events) != 1 || h.rec.Events[0].EventType != "report.transitioned" || h.rec.Events[0].ActionURL != "/reports/"+reportID {
 		t.Fatalf("events %+v", h.rec.Events)
 	}
-	// Invalid workflow move: plain Error → 500 envelope on /api/v1.
-	if w := h.do("POST", "/api/v1/reports/"+reportID+"/transition", map[string]any{"status": "published"}, false); w.Code != 500 {
+	// Invalid workflow move: 422 with the reason on /api/v1.
+	if w := h.do("POST", "/api/v1/reports/"+reportID+"/transition", map[string]any{"status": "published"}, false); w.Code != 422 || !strings.Contains(w.Body.String(), "Report cannot transition from") {
 		t.Fatalf("invalid transition %d", w.Code)
 	}
 	// ...and a 422 with the message in the server-action replacement.

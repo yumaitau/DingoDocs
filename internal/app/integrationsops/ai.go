@@ -657,7 +657,7 @@ type captionRow struct {
 func (s *Service) captionImages(ctx context.Context, a authz.Actor, viewer app.EvidenceViewer, engagementID, findingID, evidenceID string, enforceVisibility bool) ([]captionRow, error) {
 	ev := s.D.Services.Evidence()
 	if ev == nil {
-		return nil, apperr.Domain("Evidence service is not available")
+		return nil, apperr.ServerFault("Evidence service is not available")
 	}
 	var args db.Args
 	where := []string{

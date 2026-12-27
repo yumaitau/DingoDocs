@@ -14,6 +14,7 @@
 //	PermissionDenied 403 permission_denied
 //	NotFound         404 not_found  (ExchangeScope/WorkspaceScope/ReportScope/EngagementAccess)
 //	Conflict         409 conflict   (WorkspaceTransitionError, EngagementReadOnlyError)
+//	Domain           422 action_failed  (the message explains what to change)
 //	anything else    500 internal_error "An unexpected error occurred" (logged as api.error)
 //
 // Domains must never write ad-hoc error JSON for /api/v1 routes; return one of
@@ -155,12 +156,27 @@ func EngagementReadOnly() *Error {
 	return e
 }
 
-// Domain is a user-facing domain error that is NOT one of the mapped classes.
-// In /api/v1 routes it becomes a 500 (exactly like a plain `throw new Error`
-// in TS); in /api/app (server-action replacement) endpoints its Message is
-// returned to the UI, mirroring userFacingError().
+const serverFaultName = "ServerFaultError"
+
+// Domain is a user-facing domain error that is NOT one of the mapped classes:
+// a request the caller can correct. Both /api/v1 and /api/app answer 422
+// action_failed with its Message. Status stays 500 so that code which only
+// inspects the error still treats it as unmapped; httpx decides the response.
 func Domain(message string) *Error {
 	return &Error{Status: 500, Code: "internal_error", Message: message, Name: "Error"}
+}
+
+// IsDomain reports whether e is a Domain error or one of its named variants
+// (FindingScopeError, RunbookTransitionError, ...).
+func (e *Error) IsDomain() bool {
+	return e.Status == 500 && e.Name != serverFaultName && e.Message != ""
+}
+
+// ServerFault is a failure the caller cannot correct, such as a storage
+// provider that is not configured. /api/v1 answers a generic 500; /api/app
+// still shows Message to the signed-in user.
+func ServerFault(message string) *Error {
+	return &Error{Status: 500, Code: "internal_error", Message: message, Name: serverFaultName}
 }
 
 // As extracts an *Error from err.

@@ -454,7 +454,7 @@ where `+where+` limit 1`, args.Values()...).Scan(&status, &provenance, &engStatu
 	}
 	findings := s.D.Services.Findings()
 	if findings == nil {
-		return JiraPullResult{}, apperr.Domain("Findings service is not available")
+		return JiraPullResult{}, apperr.ServerFault("Findings service is not available")
 	}
 	if err := findings.Transition(ctx, a, findingID, mapped, fmt.Sprintf(`Synced from Jira %s status "%s"`, jiraKey, remote)); err != nil {
 		return JiraPullResult{}, err

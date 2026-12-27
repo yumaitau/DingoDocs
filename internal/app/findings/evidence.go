@@ -92,7 +92,7 @@ func (s *EvidenceService) provider() (storage.Provider, error) {
 	if s.d.Config.GetDefault("STORAGE_PROVIDER", "local") == "local" {
 		return LocalStorage{Root: s.d.Config.GetDefault("LOCAL_STORAGE_ROOT", "./storage/data")}, nil
 	}
-	return nil, apperr.Domain("Evidence storage is not available")
+	return nil, apperr.ServerFault("Evidence storage is not available")
 }
 
 func (s *EvidenceService) getenv(name string) string { return s.d.Config.Get(name) }

@@ -154,8 +154,8 @@ func TestV1WebhooksRoutes(t *testing.T) {
 	if !strings.HasPrefix(created["secret"].(string), "whsec_") || r.json(t)["requestId"] != "req-1" {
 		t.Fatalf("create body %s", r.body)
 	}
-	// Private destination refused: generic 500 envelope (TS threw an Error).
-	if r := do(h, "POST", "/api/v1/webhooks", map[string]any{"name": "Hook", "url": "https://10.0.0.1/h", "events": []string{"a"}}, bearer(token)); r.status != 500 || !strings.Contains(r.body, "internal_error") {
+	// Private destination refused, with the reason.
+	if r := do(h, "POST", "/api/v1/webhooks", map[string]any{"name": "Hook", "url": "https://10.0.0.1/h", "events": []string{"a"}}, bearer(token)); r.status != 422 || !strings.Contains(r.body, "action_failed") {
 		t.Fatalf("private %d %s", r.status, r.body)
 	}
 	// List: key order mirrors the drizzle select.

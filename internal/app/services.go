@@ -19,7 +19,7 @@ import (
 // and installs it in Register via d.Services.Set<Name>(impl); consumers call
 // d.Services.<Name>() at request time (after all Register calls ran). A nil
 // port means the owner has not implemented it yet: consumers must return an
-// error (apperr.Domain("... not available")), never panic.
+// error (apperr.ServerFault("... not available")), never panic.
 //
 // Port shapes mirror the TS functions that crossed domain boundaries (see
 // docs/rewrite/ARCHITECTURE.md §Cross-domain ports). An owner MAY extend its

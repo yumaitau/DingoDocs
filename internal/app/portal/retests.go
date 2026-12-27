@@ -425,7 +425,7 @@ order by r.updated_at desc, r.id desc limit 1`, pa.OrganisationID, engagementID)
 		case permErr == nil:
 			reports := s.D.Services.Reports()
 			if reports == nil {
-				return InternalRetest{}, apperr.Domain("Report service is not available")
+				return InternalRetest{}, apperr.ServerFault("Report service is not available")
 			}
 			revisionID, err := reports.CreateRevision(ctx, a, publishedID)
 			if err != nil {

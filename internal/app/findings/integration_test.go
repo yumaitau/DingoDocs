@@ -811,9 +811,9 @@ func TestFindingsAPI(t *testing.T) {
 		if rec.Code != 400 {
 			t.Fatal(rec.Code)
 		}
-		// from-template refuses an unapproved template (plain Error -> 500).
+		// from-template refuses an unapproved template, with the reason.
 		rec = f.do("POST", "/api/v1/findings/from-template", cookie, map[string]any{"engagementId": engagement, "templateId": templateID, "identifier": "T-1"}, nil)
-		if rec.Code != 500 {
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), "action_failed") {
 			t.Fatal(rec.Code, rec.Body.String())
 		}
 	})
@@ -875,8 +875,13 @@ func TestFindingsAPI(t *testing.T) {
 			t.Fatal(rec.Code, rec.Body.String())
 		}
 		rec = f.do("POST", "/api/v1/findings/"+findingID+"/transition", cookie, map[string]any{"status": "published"}, nil)
-		if rec.Code != 500 {
-			t.Fatal("invalid transition is a plain Error (500)", rec.Code)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), "Finding cannot transition from in_progress to published") {
+			t.Fatal("invalid transition must explain itself", rec.Code, rec.Body.String())
+		}
+		rec = f.do("POST", "/api/v1/findings", cookie, map[string]any{"engagementId": engagement, "identifier": "API-1", "title": "Duplicate identifier",
+			"severity": "low", "executiveSummary": "Duplicate"}, nil)
+		if rec.Code != 409 || !strings.Contains(rec.Body.String(), "A finding with this identifier already exists on the engagement") {
+			t.Fatal("duplicate identifier", rec.Code, rec.Body.String())
 		}
 		rec = f.do("POST", "/api/v1/findings/"+findingID+"/retest", cookie, "", nil)
 		if rec.Code != 409 || !strings.Contains(rec.Body.String(), "in_progress finding") {

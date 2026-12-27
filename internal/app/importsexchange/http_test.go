@@ -218,7 +218,7 @@ func TestImportsAPI(t *testing.T) {
 		{"POST", "/api/v1/engagements/" + engagementID + "/imports", `{"adapter":"csv","content":"a"}`, map[string]string{"Authorization": "Bearer " + readOnlyKey}, 403, "insufficient_scope"},
 		{"POST", "/api/v1/engagements/" + engagementID + "/imports", `{"adapter":"csv","content":"a"}`, nil, 401, "authentication_required"},
 		{"POST", "/api/v1/engagements/" + newUUID() + "/imports", `{"adapter":"csv","content":"title\nx","mode":"preview"}`, auth, 404, "not_found"},
-		{"POST", "/api/v1/engagements/" + engagementID + "/imports", `{"adapter":"csv","content":"nope\nx","mode":"preview"}`, auth, 500, "internal_error"},
+		{"POST", "/api/v1/engagements/" + engagementID + "/imports", `{"adapter":"csv","content":"nope\nx","mode":"preview"}`, auth, 422, "action_failed"},
 		{"GET", "/api/v1/imports/" + newUUID(), "", auth, 404, "not_found"},
 		{"GET", "/api/v1/imports/x", "", auth, 400, "validation_error"},
 	}

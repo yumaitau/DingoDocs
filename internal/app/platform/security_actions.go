@@ -668,7 +668,7 @@ func (h *handler) scimAdmin() (app.ScimAdmin, error) {
 	if p := h.d.Services.ScimAdmin(); p != nil {
 		return p, nil
 	}
-	return nil, apperr.Domain("SCIM service is not available")
+	return nil, apperr.ServerFault("SCIM service is not available")
 }
 
 func (h *handler) createSCIMToken(w http.ResponseWriter, r *http.Request) {

@@ -126,7 +126,9 @@ foundation**. Use them; don't re-port them.
   in response structs (§6). Column names come from `src/db/schema/*.ts`
   and the migrations.
 - Errors: return `*apperr.Error` (or wrap one with `%w`) for every mapped
-  case. Plain errors become 500 `internal_error`.
+  case. `apperr.Domain` messages become 422 `action_failed` on both
+  `/api/v1` and `/api/app`. Plain errors and `apperr.ServerFault` become 500
+  `internal_error`.
 - Logging: `logx.Info|Warn|Error(event, attrs)`, which matches the
   `structuredLog` format and redaction exactly. Keep the TS event names
   (`api.error`, `job.process`, ...).
@@ -201,7 +203,7 @@ domain boundaries in TS is expressed as interfaces in
 
 Owners call `d.Services.SetX(impl)` inside `Register`. Consumers call
 `d.Services.X()` **at request time**; it may be nil while the owner is
-unfinished, so return a 500 `apperr.Domain("... not available")`. An owner
+unfinished, so return a 500 `apperr.ServerFault("... not available")`. An owner
 may add methods to its port interface, but only in its own file:
 create `internal/app/<domain>/port.go` with an extended interface and
 type-assert to it. Changing a method already listed in `services.go` is a
@@ -313,7 +315,8 @@ gap, so it is **not ported**.
   authentication_required / invalid_api_key + `WWW-Authenticate: Bearer
 realm="DingoDocs API"`, 403 permission_denied / mfa_required /
   insufficient_scope / service_account_forbidden / client_portal_required,
-  404 not_found, 409 conflict, 413 payload_too_large, 500 internal_error).
+  404 not_found, 409 conflict, 413 payload_too_large, 422 action_failed,
+  500 internal_error).
   The `requestId` is the incoming `x-request-id`, or a generated one.
   Routes that hand-built other shapes in TS (e.g. portal export 404
   `{"error":"Report was not found"}`, SCIM `application/scim+json` errors,

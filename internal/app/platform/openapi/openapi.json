@@ -497,14 +497,17 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictError",
-            "description": "The engagement is archived or cancelled and is read-only"
+            "description": "The engagement is archived or cancelled and is read-only, or the identifier is already used on the engagement"
           },
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "For an unknown engagement or asset, or an invalid CVSS vector or score."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned for an unknown engagement or asset, an invalid CVSS vector or score, or an identifier already used on the engagement."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -776,9 +779,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When the workflow does not allow the transition, the same person would approve twice, or exports have not been generated before publication."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when the workflow does not allow the transition, the same person would approve twice, or exports have not been generated before publication."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -864,9 +870,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When generation is already in progress, or when a missing export is requested for a published, superseded or archived version."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when generation is already in progress, or when a missing export is requested for a published, superseded or archived version."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -1460,9 +1469,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When the stable key is already in use."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when the stable key is already in use."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -1606,9 +1618,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When the template does not exist or is not the latest version."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when the template does not exist or is not the latest version."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -1695,9 +1710,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When the workflow does not allow the transition, a required reason is missing, or the author tries to review or approve their own finding."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when the workflow does not allow the transition, a required reason is missing, or the author tries to review or approve their own finding."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -1846,14 +1864,17 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictError",
-            "description": "The engagement is archived or cancelled and is read-only"
+            "description": "The engagement is archived or cancelled and is read-only, or the identifier is already used on the engagement"
           },
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "For an unknown engagement, template or asset, or a template that is not approved."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned for an unknown engagement, template or asset, a template that is not approved, or an identifier already used on the engagement."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -2029,9 +2050,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When the step or a linked finding, evidence or task is not available on the engagement."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when the step or a linked finding, evidence or task is not available on the engagement."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -2899,9 +2923,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When the scanner output cannot be parsed or has no supported records, or when attemptId was used for a different source."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when the scanner output cannot be parsed or has no supported records, or when attemptId was used for a different source."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -3053,9 +3080,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When the finding is not in an editable status, or for an invalid CVSS vector or score."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when the finding is not in an editable status, or for an invalid CVSS vector or score."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -3153,9 +3183,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When an evidence record is not available on the same engagement."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when an evidence record is not available on the same engagement."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -3473,9 +3506,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When the URL is not permitted."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when the URL is not permitted."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -3671,9 +3707,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When the URL is not permitted or userId is not an active organisation member."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when the URL is not permitted or userId is not an active organisation member."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -3811,9 +3850,12 @@
           "413": {
             "$ref": "#/components/responses/PayloadTooLargeError"
           },
+          "422": {
+            "$ref": "#/components/responses/ActionFailedError",
+            "description": "When one file exceeds MAX_UPLOAD_BYTES or the body is not a valid form."
+          },
           "500": {
-            "$ref": "#/components/responses/InternalError",
-            "description": "Unexpected error. Also returned when one file exceeds MAX_UPLOAD_BYTES or the body is not a valid form."
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -7216,8 +7258,18 @@
           }
         }
       },
+      "ActionFailedError": {
+        "description": "The request is well formed but a business rule refused it (action_failed). The message says why.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "InternalError": {
-        "description": "Unexpected error (internal_error). Some business-rule failures also return this status, with a generic message.",
+        "description": "Unexpected error (internal_error)",
         "content": {
           "application/json": {
             "schema": {

@@ -156,8 +156,8 @@ func TestFindingActionsHTTP(t *testing.T) {
 		if f.count(`select count(*) from finding_assets where finding_id = $1 and asset_id = $2`, findingID, asset) != 1 {
 			t.Fatal("asset link")
 		}
-		// duplicate identifier: a DB unique violation collapses to the fallback
-		wantAction(t, f.act(path, owner, map[string]any{"templateId": templateID, "identifier": "XSS-1"}), 422, "action_failed", "Finding could not be created")
+		// duplicate identifier: the unique violation explains itself
+		wantAction(t, f.act(path, owner, map[string]any{"templateId": templateID, "identifier": "XSS-1"}), 409, "conflict", "A finding with this identifier already exists on the engagement")
 		// unknown asset: FindingScopeError message reaches the user
 		rec = f.act(path, owner, map[string]any{"templateId": templateID, "identifier": "XSS-2", "assetIds": []string{f.id()}})
 		wantAction(t, rec, 422, "action_failed", "")

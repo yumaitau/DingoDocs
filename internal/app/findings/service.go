@@ -45,8 +45,8 @@ func NewService(d *app.Deps) *Service { return &Service{d: d} }
 // Actor mirrors FindingActor (+ optional ServiceAccountID for API keys).
 type Actor struct{ OrganisationID, UserID, ServiceAccountID string }
 
-// ScopeError mirrors FindingScopeError. It is not mapped by apiError, so
-// /api/v1 returns 500 for it exactly like TS; actions show its message.
+// ScopeError mirrors FindingScopeError: a record named in the request is not
+// available to the caller. It is a Domain error (422 with its message).
 func ScopeError(message string) *apperr.Error {
 	if message == "" {
 		message = "Finding record is not available in the active organisation"
@@ -54,6 +54,10 @@ func ScopeError(message string) *apperr.Error {
 	e := apperr.Domain(message)
 	e.Name = "FindingScopeError"
 	return e
+}
+
+func errDuplicateIdentifier() error {
+	return apperr.Conflict("A finding with this identifier already exists on the engagement")
 }
 
 // IsScopeError reports a FindingScopeError.
@@ -577,6 +581,9 @@ returning `+findingColumns(""),
 			a.OrganisationID, engagementID, t.ID, t.Version, templateSnapshot(t), identifier, t.Title, t.Severity, dueAt,
 			retainUntil, t.Likelihood, executive, t.TechnicalDescription, t.BusinessImpact, t.TechnicalImpact, t.Remediation,
 			t.VerificationSteps, t.References, rawOrEmptyArray(t.Mappings), a.UserID))
+		if db.IsUniqueViolation(err) {
+			return errDuplicateIdentifier()
+		}
 		if err != nil {
 			return err
 		}
@@ -789,6 +796,9 @@ returning `+findingColumns(""),
 			trimPtr(in.BusinessImpact), trimPtr(in.TechnicalImpact), trimPtr(in.Remediation), trimPtr(in.VerificationGuidance),
 			nonNil(in.References), in.mappingsJSON(), trimPtr(in.Cwe), trimPtr(in.Owasp), nonNil(in.AttackTechniques),
 			trimPtr(in.Cve), nonNil(in.ComplianceTags), trimPtr(in.ClientOwner), dueAt, retainUntil, a.UserID, provenanceJSON))
+		if db.IsUniqueViolation(err) {
+			return errDuplicateIdentifier()
+		}
 		if err != nil {
 			return err
 		}

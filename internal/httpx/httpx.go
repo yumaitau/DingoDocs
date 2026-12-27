@@ -141,6 +141,10 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		w.WriteHeader(499)
 		return
 	}
+	if ok && e.IsDomain() && !IsDatabaseError(err) {
+		WriteActionError(w, r, err, "")
+		return
+	}
 	if !ok || e.Status >= 500 {
 		if w.Header().Get("Cache-Control") == "" {
 			NoStore(w)

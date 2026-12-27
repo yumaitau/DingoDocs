@@ -145,7 +145,7 @@ func (h *handler) PurgeExpiredEvidence(ctx context.Context, organisationID strin
 		// TS always had storage(); here it is nil until integrations-ops
 		// provides it. Refuse before claiming, or the evidence would be left
 		// deletion_pending with nothing able to finish it.
-		return PurgeResult{}, apperr.Domain("Storage is not available")
+		return PurgeResult{}, apperr.ServerFault("Storage is not available")
 	}
 	destroyed := 0
 	for _, c := range candidates {

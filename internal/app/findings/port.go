@@ -19,7 +19,7 @@ import (
 //			onStored func(ctx context.Context, row app.EvidenceRecord) error) (app.EvidenceRecord, error)
 //	}
 //	up, ok := d.Services.Evidence().(evidenceUploader)
-//	if !ok { return apperr.Domain("Evidence service is not available") }
+//	if !ok { return apperr.ServerFault("Evidence service is not available") }
 //
 // The concrete *EvidenceService satisfies it.
 type EvidencePort interface {
