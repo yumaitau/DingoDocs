@@ -103,12 +103,18 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	v := &validator{}
+	page := parseListIntParam(v, q, "page", 1, 1, 1<<31-1)
+	if err := v.err(); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
 	var templates []Template
 	var matrices []RiskMatrix
 	clients := []libraryClient{}
 	err = x.run(r, a, func(ctx context.Context) error {
 		var err error
-		if templates, err = x.svc.SearchTemplates(ctx, a.OrganisationID, q.Get("q"), false, 1); err != nil {
+		if templates, err = x.svc.allTemplates(ctx, a.OrganisationID, q.Get("q")); err != nil {
 			return err
 		}
 		var cargs db.Args
@@ -137,19 +143,35 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 		x.writeErr(w, r, err)
 		return
 	}
+	// The filters read JSON and arrays, so they run here over every match.
+	matches := FilterLibrary(templates, q.Get("severity"), q.Get("tag"), q.Get("framework"), q.Get("assessmentType"))
+	page = min(page, max(1, (len(matches)+libraryPageSize-1)/libraryPageSize))
+	first := (page - 1) * libraryPageSize
 	httpx.NoStore(w)
 	httpx.WriteJSON(w, 200, LibraryData{
-		Templates: FilterLibrary(templates, q.Get("severity"), q.Get("tag"), q.Get("framework"), q.Get("assessmentType")),
+		Templates: matches[first:min(first+libraryPageSize, len(matches))],
 		Clients:   clients, Matrices: matrices, TimeZone: a.TimeZone,
+		Pagination: LibraryPagination{Page: page, PageSize: libraryPageSize, Total: len(matches)},
 	})
+}
+
+const libraryPageSize = 25
+
+// LibraryPagination describes the page of templates in LibraryData. A page
+// past the end is answered with the last one.
+type LibraryPagination struct {
+	Page     int `json:"page"`
+	PageSize int `json:"pageSize"`
+	Total    int `json:"total"`
 }
 
 // LibraryData is what the findings-library page rendered from.
 type LibraryData struct {
-	Templates []Template      `json:"templates"`
-	Clients   []libraryClient `json:"clients"`
-	Matrices  []RiskMatrix    `json:"matrices"`
-	TimeZone  string          `json:"timeZone"`
+	Templates  []Template        `json:"templates"`
+	Clients    []libraryClient   `json:"clients"`
+	Matrices   []RiskMatrix      `json:"matrices"`
+	TimeZone   string            `json:"timeZone"`
+	Pagination LibraryPagination `json:"pagination"`
 }
 
 // FilterLibrary mirrors the findings-library page's in-memory filters.
@@ -489,12 +511,8 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		templates, err := x.svc.SearchTemplates(ctx, a.OrganisationID, "", true, 1)
-		if err != nil {
+		if data.Templates, err = x.svc.approvedTemplateOptions(ctx, a.OrganisationID); err != nil {
 			return err
-		}
-		for _, t := range templates {
-			data.Templates = append(data.Templates, TemplateOption{t.ID, t.Title, t.Version})
 		}
 		evidence, err := x.evidence.ListEngagement(ctx, actor, engagementID)
 		if err != nil {

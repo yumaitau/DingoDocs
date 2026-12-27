@@ -550,6 +550,41 @@ order by title asc, version desc, id desc limit `+args.Add(TemplatePageSize)+` o
 	return out, rows.Err()
 }
 
+// allTemplates returns every page of SearchTemplates.
+func (s *Service) allTemplates(ctx context.Context, org, query string) ([]Template, error) {
+	out := []Template{}
+	for page := 1; ; page++ {
+		rows, err := s.SearchTemplates(ctx, org, query, false, page)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+		if len(rows) < TemplatePageSize {
+			return out, nil
+		}
+	}
+}
+
+// approvedTemplateOptions lists every approved template a finding can be
+// created from, in library order.
+func (s *Service) approvedTemplateOptions(ctx context.Context, org string) ([]TemplateOption, error) {
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select id::text, title, version from finding_templates
+where organisation_id = $1 and review_status = 'approved' order by title asc, version desc, id desc`, org)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TemplateOption{}
+	for rows.Next() {
+		var t TemplateOption
+		if err := rows.Scan(&t.ID, &t.Title, &t.Version); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // ---- findings ------------------------------------------------------------
 
 // CreateFromTemplate mirrors createFindingFromTemplate.

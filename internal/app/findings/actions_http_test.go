@@ -415,6 +415,49 @@ values ($1,$2,$3,$4,'restricted.png','local',$5,'image/png',68,repeat('e',64),$6
 		}
 	})
 
+	t.Run("library pages reach every template", func(t *testing.T) {
+		libOrg, libOwner := f.id(), f.id()
+		f.exec(`insert into organisations (id, name, slug) values ($1::uuid, 'Large Library', 'library-' || $1::text)`, libOrg)
+		f.exec(`insert into users (id, name, email, email_verified) values ($1::uuid, 'Library Owner', $1::text || '@example.invalid', true)`, libOwner)
+		f.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'organisation_owner')`, libOrg, libOwner)
+		f.exec(`insert into finding_templates (organisation_id, stable_key, version, title, summary, technical_description, remediation, severity, tags, review_status, author_id)
+select $1, 'bulk-' || n, 1, 'Template ' || lpad(n::text, 3, '0'), 'Summary', 'Detail', 'Fix', 'low', case when n > 225 then array['last'] else array['early'] end, 'approved', $2
+from generate_series(1, 230) n`, libOrg, libOwner)
+		cookie := f.session(libOwner)
+		type library struct {
+			Templates  []struct{ Title string }
+			Pagination LibraryPagination
+		}
+		get := func(query string) library {
+			t.Helper()
+			rec := f.get(P+"/library"+query, cookie)
+			var out library
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != 200 || err != nil {
+				t.Fatal(query, rec.Code, err, rec.Body.String())
+			}
+			return out
+		}
+		if got := get(""); len(got.Templates) != 25 || got.Templates[0].Title != "Template 001" || got.Pagination != (LibraryPagination{1, 25, 230}) {
+			t.Fatalf("first page: %d %+v", len(got.Templates), got.Pagination)
+		}
+		for _, page := range []string{"10", "99"} {
+			if got := get("?page=" + page); len(got.Templates) != 5 || got.Templates[4].Title != "Template 230" || got.Pagination.Page != 10 {
+				t.Fatalf("page %s: %d %+v", page, len(got.Templates), got.Pagination)
+			}
+		}
+		// Filters look past the first 200 rows.
+		if got := get("?tag=last"); len(got.Templates) != 5 || got.Pagination.Total != 5 {
+			t.Fatalf("filter: %d %+v", len(got.Templates), got.Pagination)
+		}
+		if rec := f.get(P+"/library?page=0", cookie); rec.Code != 400 {
+			t.Fatal(rec.Code)
+		}
+		options, err := f.svc.approvedTemplateOptions(context.Background(), libOrg)
+		if err != nil || len(options) != 230 || options[229].Title != "Template 230" {
+			t.Fatalf("picker: %d options, err %v", len(options), err)
+		}
+	})
+
 	t.Run("template and risk matrix actions", func(t *testing.T) {
 		create := map[string]any{"stableKey": "sqli", "title": "SQL injection", "summary": "Queries are concatenated.", "technicalDescription": "Input reaches SQL.",
 			"remediation": "Use bind parameters.", "severity": "critical", "tags": "web, injection", "assessmentTypes": "Web Application Assessment",

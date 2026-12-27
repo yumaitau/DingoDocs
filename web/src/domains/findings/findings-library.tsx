@@ -1,12 +1,13 @@
 // Port of src/app/(app)/findings-library/page.tsx.
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Plus, Search, SlidersHorizontal } from "lucide-react";
-import type { FormEvent } from "react";
-import { useSearchParams } from "react-router";
+import { useEffect, useRef, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
+import { cn, countLabel } from "@/lib/utils";
 import {
   ActionError,
   area,
@@ -56,6 +57,7 @@ type LibraryData = {
     isDefault: boolean;
   }>;
   timeZone: string;
+  pagination: { page: number; pageSize: number; total: number };
 };
 
 export default function FindingsLibraryPage() {
@@ -68,7 +70,8 @@ export default function FindingsLibraryPage() {
   const tag = params.get("tag") ?? "";
   const framework = params.get("framework") ?? "";
   const assessmentType = params.get("assessmentType") ?? "";
-  const { data, isPending, isError, error } = useQuery({
+  const page = params.get("page") ?? "";
+  const { data, isPending, isPlaceholderData, isError, error } = useQuery({
     queryKey: [
       "findings",
       "library",
@@ -77,12 +80,21 @@ export default function FindingsLibraryPage() {
       tag,
       framework,
       assessmentType,
+      page,
     ],
     queryFn: () =>
       api<LibraryData>("/api/app/findings/library", {
-        query: { q, severity, tag, framework, assessmentType },
+        query: { q, severity, tag, framework, assessmentType, page },
       }),
+    placeholderData: keepPreviousData,
   });
+  const listRef = useRef<HTMLElement>(null);
+  const shownPage = useRef(page);
+  useEffect(() => {
+    if (shownPage.current === page) return;
+    shownPage.current = page;
+    listRef.current?.scrollIntoView?.({ block: "start" });
+  }, [page]);
   const matrixAction = useFormAction("/api/app/findings/risk-matrices");
   const createAction = useFormAction("/api/app/findings/templates");
   if (isError) throw error;
@@ -105,11 +117,11 @@ export default function FindingsLibraryPage() {
       />
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.65fr)]">
-          <section className="rounded-xl border bg-paper p-5">
-            <div className="flex items-center gap-2">
-              <Plus className="size-4" />
-              <h2 className="font-semibold">New finding template</h2>
-            </div>
+          <details className="self-start rounded-xl border bg-paper p-5">
+            <summary className="cursor-pointer">
+              <Plus className="mr-2 inline size-4" aria-hidden="true" />
+              <h2 className="inline font-semibold">New finding template</h2>
+            </summary>
             <TemplateForm
               onSubmit={createAction.onSubmit}
               error={createAction.error}
@@ -117,12 +129,17 @@ export default function FindingsLibraryPage() {
               submit="Create draft template"
               includeStableKey
             />
-          </section>
-          <section className="rounded-xl border bg-paper p-5">
-            <div className="flex items-center gap-2">
-              <SlidersHorizontal className="size-4" />
-              <h2 className="font-semibold">Risk matrix configuration</h2>
-            </div>
+          </details>
+          <details className="self-start rounded-xl border bg-paper p-5">
+            <summary className="cursor-pointer">
+              <SlidersHorizontal
+                className="mr-2 inline size-4"
+                aria-hidden="true"
+              />
+              <h2 className="inline font-semibold">
+                Risk matrix configuration
+              </h2>
+            </summary>
             <p className="mt-1 text-sm text-slate-500">
               Store organisation-wide or client-specific likelihood/impact
               ratings. Every colour must have a text label.
@@ -182,10 +199,10 @@ export default function FindingsLibraryPage() {
                 ))}
               </ul>
             ) : null}
-          </section>
+          </details>
         </div>
 
-        <section>
+        <section ref={listRef} className="scroll-mt-4">
           <form
             className="mb-4 grid max-w-4xl gap-2 sm:grid-cols-2 lg:grid-cols-3"
             method="get"
@@ -250,7 +267,15 @@ export default function FindingsLibraryPage() {
               </Button>
             </div>
           </form>
-          <div className="space-y-3">
+          {data?.templates.length ? (
+            <p className="mb-3 text-sm text-slate-600" role="status">
+              {pageRange(data.pagination)}
+            </p>
+          ) : null}
+          <div
+            aria-busy={isPlaceholderData}
+            className={cn("space-y-3", isPlaceholderData && "opacity-60")}
+          >
             {isPending ? (
               <div
                 role="status"
@@ -269,9 +294,67 @@ export default function FindingsLibraryPage() {
               </div>
             ) : null}
           </div>
+          {data ? (
+            <LibraryPages pagination={data.pagination} params={params} />
+          ) : null}
         </section>
       </div>
     </>
+  );
+}
+
+function pageRange({ page, pageSize, total }: LibraryData["pagination"]) {
+  if (total <= pageSize) return countLabel(total, "template");
+  const first = (page - 1) * pageSize + 1;
+  return `${first} to ${Math.min(first + pageSize - 1, total)} of ${total} templates`;
+}
+
+function LibraryPages({
+  pagination: { page, pageSize, total },
+  params,
+}: {
+  pagination: LibraryData["pagination"];
+  params: URLSearchParams;
+}) {
+  const last = Math.ceil(total / pageSize);
+  if (last <= 1) return null;
+  const to = (target: number) => {
+    const next = new URLSearchParams(params);
+    if (target > 1) next.set("page", String(target));
+    else next.delete("page");
+    return `/findings-library?${next.toString()}`;
+  };
+  return (
+    <nav
+      aria-label="Template pages"
+      className="mt-4 flex items-center justify-between gap-3 text-sm"
+    >
+      {page > 1 ? (
+        <Button asChild variant="secondary">
+          <Link to={to(page - 1)} preventScrollReset>
+            Previous
+          </Link>
+        </Button>
+      ) : (
+        <Button variant="secondary" disabled>
+          Previous
+        </Button>
+      )}
+      <span className="text-slate-600">
+        Page {page} of {last}
+      </span>
+      {page < last ? (
+        <Button asChild variant="secondary">
+          <Link to={to(page + 1)} preventScrollReset>
+            Next
+          </Link>
+        </Button>
+      ) : (
+        <Button variant="secondary" disabled>
+          Next
+        </Button>
+      )}
+    </nav>
   );
 }
 
@@ -289,8 +372,8 @@ function TemplateRecord({
   );
   return (
     <article className="rounded-xl border bg-paper">
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b p-5">
-        <div>
+      <header className="flex flex-wrap items-start justify-between gap-3 p-5">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-semibold">{row.title}</h2>
             <span className="font-mono text-xs text-slate-500">
@@ -316,59 +399,64 @@ function TemplateRecord({
           </StatusPill>
         </div>
       </header>
-      <div className="grid grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.5fr)]">
-        <div>
-          <dl className="grid gap-3 text-sm sm:grid-cols-2">
-            <Item
-              label="Technical description"
-              value={row.technicalDescription}
-            />
-            <Item label="Remediation" value={row.remediation} />
-            <Item label="Tags" value={row.tags.join(", ") || "None"} />
-            <Item
-              label="Assessment types"
-              value={row.assessmentTypes.join(", ") || "Any"}
-            />
-            <Item
-              label="Mappings"
-              value={
-                row.mappings
-                  .map(
-                    (mapping) => `${mapping.framework}: ${mapping.reference}`,
-                  )
-                  .join(", ") || "None"
-              }
-            />
-            <Item
-              label="Review history"
-              value={
-                row.supersededAt
-                  ? `Superseded ${formatDateTime(row.supersededAt, timeZone)}`
-                  : "Latest version"
-              }
-            />
-          </dl>
-          {!row.supersededAt ? (
-            <details className="mt-4 rounded-lg border p-4">
-              <summary className="cursor-pointer font-medium">
-                Create revised version
-              </summary>
-              <TemplateForm
-                onSubmit={revise.onSubmit}
-                error={revise.error}
-                pending={revise.pending}
-                submit={`Create v${row.version + 1}`}
-                template={row}
+      <details className="border-t">
+        <summary className="cursor-pointer px-5 py-3 text-sm font-medium">
+          Details and review
+        </summary>
+        <div className="grid grid-cols-1 gap-5 p-5 pt-2 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.5fr)]">
+          <div>
+            <dl className="grid gap-3 text-sm sm:grid-cols-2">
+              <Item
+                label="Technical description"
+                value={row.technicalDescription}
               />
-            </details>
-          ) : null}
+              <Item label="Remediation" value={row.remediation} />
+              <Item label="Tags" value={row.tags.join(", ") || "None"} />
+              <Item
+                label="Assessment types"
+                value={row.assessmentTypes.join(", ") || "Any"}
+              />
+              <Item
+                label="Mappings"
+                value={
+                  row.mappings
+                    .map(
+                      (mapping) => `${mapping.framework}: ${mapping.reference}`,
+                    )
+                    .join(", ") || "None"
+                }
+              />
+              <Item
+                label="Review history"
+                value={
+                  row.supersededAt
+                    ? `Superseded ${formatDateTime(row.supersededAt, timeZone)}`
+                    : "Latest version"
+                }
+              />
+            </dl>
+            {!row.supersededAt ? (
+              <details className="mt-4 rounded-lg border p-4">
+                <summary className="cursor-pointer font-medium">
+                  Create revised version
+                </summary>
+                <TemplateForm
+                  onSubmit={revise.onSubmit}
+                  error={revise.error}
+                  pending={revise.pending}
+                  submit={`Create v${row.version + 1}`}
+                  template={row}
+                />
+              </details>
+            ) : null}
+          </div>
+          <ReviewControls
+            id={row.id}
+            status={row.reviewStatus}
+            superseded={Boolean(row.supersededAt)}
+          />
         </div>
-        <ReviewControls
-          id={row.id}
-          status={row.reviewStatus}
-          superseded={Boolean(row.supersededAt)}
-        />
-      </div>
+      </details>
     </article>
   );
 }

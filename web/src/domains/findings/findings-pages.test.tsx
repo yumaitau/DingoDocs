@@ -921,6 +921,7 @@ describe("FindingsLibraryPage", () => {
             },
           ],
           timeZone: "Australia/Sydney",
+          pagination: { page: 1, pageSize: 25, total: 0 },
         });
       }),
     );
@@ -1057,6 +1058,7 @@ describe("FindingsLibraryPage", () => {
           clients: [],
           matrices: [],
           timeZone: "Australia/Sydney",
+          pagination: { page: 1, pageSize: 25, total: 0 },
         });
       }),
     );
@@ -1244,5 +1246,65 @@ describe("FindingsLibraryPage", () => {
       toStatus: "changes_requested",
       reason: "Add concrete API verification steps.",
     });
+  });
+
+  it("moves between pages without losing the filters", async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        requestedUrls.push(String(input));
+        const page = Number(
+          new URL(String(input), "http://localhost").searchParams.get("page") ??
+            1,
+        );
+        return jsonResponse({
+          templates: [
+            sampleTemplate({
+              id: `tpl-${page}`,
+              title: `Page ${page} finding`,
+            }),
+          ],
+          clients: [],
+          matrices: [],
+          timeZone: "Australia/Sydney",
+          pagination: { page, pageSize: 25, total: 60 },
+        });
+      }),
+    );
+    const { router } = renderRoutes(
+      [{ path: "/findings-library", element: <FindingsLibraryPage /> }],
+      "/findings-library?severity=high",
+    );
+    expect(await screen.findByText("1 to 25 of 60 templates")).toBeVisible();
+    const pages = screen.getByRole("navigation", { name: "Template pages" });
+    expect(
+      within(pages).getByRole("button", { name: "Previous" }),
+    ).toBeDisabled();
+
+    fireEvent.click(within(pages).getByRole("link", { name: "Next" }));
+    expect(
+      await screen.findByRole("heading", { name: "Page 2 finding" }),
+    ).toBeVisible();
+    expect(router.state.location.search).toBe("?severity=high&page=2");
+    expect(requestedUrls).toContain(
+      "/api/app/findings/library?severity=high&page=2",
+    );
+
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Template pages" }),
+      ).getByRole("link", { name: "Next" }),
+    );
+    expect(await screen.findByText("51 to 60 of 60 templates")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+
+    // A new search starts again at the first page.
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Search" }).closest("form")!,
+    );
+    await waitFor(() =>
+      expect(router.state.location.search).toBe("?severity=high"),
+    );
   });
 });

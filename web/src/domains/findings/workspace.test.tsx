@@ -454,6 +454,7 @@ describe("findings workspace sections", () => {
                     clients: [],
                     matrices: [],
                     timeZone: "UTC",
+                    pagination: { page: 1, pageSize: 25, total: 0 },
                   }),
                   {
                     status: 200,
@@ -495,6 +496,7 @@ describe("findings workspace sections", () => {
             clients: [],
             matrices: [],
             timeZone: "UTC",
+            pagination: { page: 1, pageSize: 25, total: 0 },
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
