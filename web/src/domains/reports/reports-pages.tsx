@@ -165,6 +165,7 @@ export function ReportsPage() {
   const q = (params.get("q") ?? "").trim();
   const status = (params.get("status") ?? "").trim();
   const page = (params.get("page") ?? "").trim();
+  const requestedEngagementId = (params.get("engagementId") ?? "").trim();
   const queryParams: Record<string, string> = {};
   if (q) queryParams.q = q;
   if (status) queryParams.status = status;
@@ -176,6 +177,11 @@ export function ReportsPage() {
       api<ListData>("/api/app/reports/reports", { query: queryParams }),
     placeholderData: keepPreviousData,
   });
+  const defaultEngagementId =
+    requestedEngagementId &&
+    data?.engagements.some((eng) => eng.id === requestedEngagementId)
+      ? requestedEngagementId
+      : "";
   const listRef = useRef<HTMLDivElement>(null);
   const shownPage = useRef(page);
   useEffect(() => {
@@ -223,10 +229,11 @@ export function ReportsPage() {
             <label className="text-sm font-medium">
               Engagement
               <select
+                key={defaultEngagementId}
                 className={field}
                 name="engagementId"
                 required
-                defaultValue=""
+                defaultValue={defaultEngagementId}
               >
                 <option value="" disabled>
                   Select engagement

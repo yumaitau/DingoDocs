@@ -129,8 +129,13 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
         );
       }),
     );
-    renderRoutes("/reports?status=published", <ReportsPage />, "/reports");
+    renderRoutes(
+      "/reports?status=published&engagementId=eng-1",
+      <ReportsPage />,
+      "/reports",
+    );
     expect(await screen.findByText("Report Page 1")).toBeInTheDocument();
+    expect(screen.getByLabelText("Engagement")).toHaveValue("eng-1");
     expect(screen.getByText("Shared in portal")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "API Assessment" }),

@@ -78,19 +78,26 @@ describe("engagement Reports / QA / Audit History tabs", () => {
     },
   );
 
-  it("lists report rows with links and status", async () => {
+  it("lists report rows with links, version, portal visibility, and create link", async () => {
     renderTab("Reports", [
       {
         id: "r1",
         title: "Final report",
         status: "changes_requested",
+        currentVersion: 2,
+        clientVisible: true,
         updatedAt: "2026-10-01T00:00:00.000Z",
       },
     ]);
     const link = await screen.findByRole("link", { name: "Final report" });
     expect(link.getAttribute("href")).toBe("/reports/r1");
     expect(screen.getByText("changes requested")).toBeTruthy();
+    expect(screen.getByText("Shared in portal")).toBeTruthy();
+    expect(screen.getByText(/Version 2 · Updated/)).toBeTruthy();
     expect(screen.getByText("1 report")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "New report" }).getAttribute("href"),
+    ).toBe(`/reports?engagementId=${engagementId}`);
   });
 
   it("lists QA findings linking to the findings tab", async () => {

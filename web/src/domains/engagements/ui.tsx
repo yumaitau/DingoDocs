@@ -171,10 +171,12 @@ export function SectionHeader({
   title,
   description,
   state,
+  actions,
 }: {
   title: string;
   description: string;
   state: string;
+  actions?: ReactNode;
 }) {
   return (
     <header className="flex flex-wrap items-start justify-between gap-3 rounded-xl border bg-paper p-5">
@@ -182,7 +184,10 @@ export function SectionHeader({
         <h2 className="text-base font-semibold">{title}</h2>
         <p className="mt-1 text-sm text-slate-500">{description}</p>
       </div>
-      <StatusPill tone="info">{state}</StatusPill>
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusPill tone="info">{state}</StatusPill>
+        {actions}
+      </div>
     </header>
   );
 }

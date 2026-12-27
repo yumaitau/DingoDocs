@@ -809,11 +809,13 @@ func (h *handlers) pageMethodology(w http.ResponseWriter, r *http.Request) {
 // platform); the data services are owned here.
 
 type reportRow struct {
-	ID        string  `json:"id"`
-	Title     string  `json:"title"`
-	Status    string  `json:"status"`
-	CreatedAt db.Time `json:"createdAt"`
-	UpdatedAt db.Time `json:"updatedAt"`
+	ID             string  `json:"id"`
+	Title          string  `json:"title"`
+	Status         string  `json:"status"`
+	CurrentVersion int     `json:"currentVersion"`
+	ClientVisible  bool    `json:"clientVisible,omitempty"`
+	CreatedAt      db.Time `json:"createdAt"`
+	UpdatedAt      db.Time `json:"updatedAt"`
 }
 
 // ListEngagementReports mirrors listEngagementReports.
@@ -821,13 +823,18 @@ func (s *Service) ListEngagementReports(ctx context.Context, organisationID, eng
 	if !db.IsUUID(organisationID) || !db.IsUUID(engagementID) {
 		return []reportRow{}, nil
 	}
-	rows, err := s.d.DB.Q(ctx).Query(ctx, `select r.id, r.title, r.status::text, r.created_at, r.updated_at from reports r
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select r.id, r.title, r.status::text, r.current_version,
+  exists (
+    select 1 from report_versions rv
+    where rv.organisation_id = r.organisation_id and rv.report_id = r.id and rv.client_visible = true
+  ) as client_visible,
+  r.created_at, r.updated_at from reports r
 inner join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null and c.deleted_at is null order by r.updated_at desc, r.id desc`, organisationID, engagementID)
 	return collect(rows, err, func(row pgx.Row) (reportRow, error) {
 		var x reportRow
-		return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CreatedAt, &x.UpdatedAt)
+		return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CurrentVersion, &x.ClientVisible, &x.CreatedAt, &x.UpdatedAt)
 	})
 }
 

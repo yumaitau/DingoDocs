@@ -5,6 +5,7 @@
 // same-named sections, which the integrator can drop or re-point here.
 import { CircleAlert } from "lucide-react";
 import { Link } from "react-router";
+import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { countLabel } from "@/lib/utils";
@@ -24,6 +25,8 @@ type ReportRow = {
   id: string;
   title: string;
   status: string;
+  currentVersion?: number;
+  clientVisible?: boolean;
   updatedAt: string;
 };
 type QaRow = {
@@ -57,12 +60,20 @@ export function EngagementReportsSection({
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const rows = data.data.rows;
+  const newReportHref = `/reports?engagementId=${encodeURIComponent(engagementId)}`;
   return (
     <Stack>
       <SectionHeader
         title="Reports"
         description="Reports produced for this engagement."
         state={countLabel(rows.length, "report")}
+        actions={
+          rows.length ? (
+            <Button asChild size="sm" variant="secondary">
+              <Link to={newReportHref}>New report</Link>
+            </Button>
+          ) : undefined
+        }
       />
       {rows.length ? (
         <RecordList empty="No reports for this engagement yet">
@@ -81,20 +92,28 @@ export function EngagementReportsSection({
                   </Link>
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
+                  {report.currentVersion
+                    ? `Version ${report.currentVersion} · `
+                    : ""}
                   Updated {formatDateTime(report.updatedAt, timeZone)}
                 </p>
               </div>
-              <StatusPill
-                tone={
-                  report.status === "published"
-                    ? "success"
-                    : report.status === "changes_requested"
-                      ? "warning"
-                      : "info"
-                }
-              >
-                {report.status.replaceAll("_", " ")}
-              </StatusPill>
+              <div className="flex flex-wrap items-center gap-2">
+                {report.clientVisible ? (
+                  <StatusPill tone="success">Shared in portal</StatusPill>
+                ) : null}
+                <StatusPill
+                  tone={
+                    report.status === "published"
+                      ? "success"
+                      : report.status === "changes_requested"
+                        ? "warning"
+                        : "info"
+                  }
+                >
+                  {report.status.replaceAll("_", " ")}
+                </StatusPill>
+              </div>
             </article>
           ))}
         </RecordList>
@@ -106,7 +125,7 @@ export function EngagementReportsSection({
               No reports for this engagement yet
             </p>
             <Link
-              to="/reports"
+              to={newReportHref}
               className="mt-3 inline-block text-sm font-medium text-[var(--harbour-700)] hover:underline"
             >
               Create a report

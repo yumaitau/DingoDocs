@@ -997,4 +997,41 @@ values ($1, $2, $3, 'Undated urgent blocker', 'Awaiting VPN firewall rule', 'blo
 	}
 }
 
+func TestEngagementReportsPanelMetadata(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner := e.user("Reports Panel Owner")
+	e.member(org, owner, "organisation_owner")
+	ownerCookies := e.sessionCookie(owner, org)
+	clientID := e.client(org, "Harbour Reports Co")
+	engID := e.engagement(org, clientID, "testing", "")
+
+	draftRepID, sharedRepID := httpx.NewUUID(), httpx.NewUUID()
+	e.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, status, current_version, updated_at)
+values ($1, $2, $3, $4, 'Draft Technical Report', 'draft', 1, '2026-10-01T00:00:00Z'),
+       ($5, $2, $3, $4, 'Published Client Report', 'published', 3, '2026-10-02T00:00:00Z')`,
+		draftRepID, org, clientID, engID, sharedRepID)
+	e.exec(`insert into report_versions (id, organisation_id, report_id, version, content, status, client_visible)
+values ($1, $2, $3, 1, '{}'::jsonb, 'draft', false),
+       ($4, $2, $5, 3, '{}'::jsonb, 'published', true)`,
+		httpx.NewUUID(), org, draftRepID, httpx.NewUUID(), sharedRepID)
+
+	resp := e.do("GET", "/api/app/engagements/engagements/"+engID+"/reports", nil, ownerCookies, "")
+	if resp.Status != 200 {
+		t.Fatalf("engagement reports panel => %d %s", resp.Status, string(resp.Raw))
+	}
+	rows := resp.Body["rows"].([]any)
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 reports, got %d (%s)", len(rows), string(resp.Raw))
+	}
+	shared := rows[0].(map[string]any)
+	draft := rows[1].(map[string]any)
+	if shared["id"] != sharedRepID || int(shared["currentVersion"].(float64)) != 3 || shared["clientVisible"] != true {
+		t.Fatalf("shared report row = %v, want id=%s currentVersion=3 clientVisible=true", shared, sharedRepID)
+	}
+	if draft["id"] != draftRepID || int(draft["currentVersion"].(float64)) != 1 || draft["clientVisible"] == true {
+		t.Fatalf("draft report row = %v, want id=%s currentVersion=1 clientVisible!=true", draft, draftRepID)
+	}
+}
+
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }
