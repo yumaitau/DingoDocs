@@ -608,7 +608,7 @@ describe("Managed engagement workspace sections", () => {
       await screen.findByText("No team members assigned."),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("No unassigned organisation members are available."),
+      screen.getByText("No active organisation members are available."),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Assign member" }),
@@ -628,6 +628,12 @@ describe("Managed engagement workspace sections", () => {
         ],
         availableMembers: [
           {
+            userId: "user-1",
+            role: "organisation_owner",
+            name: "Alex Morgan",
+            email: "alex@example.test",
+          },
+          {
             userId: "user-2",
             role: "consultant",
             name: "Sam Taylor",
@@ -640,6 +646,11 @@ describe("Managed engagement workspace sections", () => {
 
     expect(await screen.findByText("Alex Morgan")).toBeInTheDocument();
     expect(screen.getByText("lead consultant")).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", {
+        name: "Alex Morgan (alex@example.test) · assigned",
+      }),
+    ).toBeInTheDocument();
     const assignBtn = screen.getByRole("button", { name: "Assign member" });
     expect(assignBtn).toBeEnabled();
     const form = assignBtn.closest("form")!;
@@ -1154,13 +1165,17 @@ describe("Managed engagement workspace sections", () => {
       ],
     });
 
-    // Assets metadata + filtering
+    // Assets metadata + filtering (without colliding with form field labels)
     stubWorkspaceApi(workspace);
     mount(<EngagementWorkspaceSection {...baseProps} title="Assets" />);
     expect(
       await screen.findByText("Production · Owner: Platform Team"),
     ).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Filter criticality"), {
+    expect(screen.getByLabelText(/Criticality/i)).toHaveAttribute(
+      "name",
+      "criticality",
+    );
+    fireEvent.change(screen.getByLabelText("Risk level"), {
       target: { value: "critical" },
     });
     expect(screen.getByText("Showing 1 of 2 assets")).toBeInTheDocument();
@@ -1168,12 +1183,17 @@ describe("Managed engagement workspace sections", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(screen.getByText("Marketing Blog")).toBeInTheDocument();
 
-    // Notes filtering
+    // Notes filtering (without colliding with Type/Visibility form labels)
     cleanup();
     stubWorkspaceApi(workspace);
     mount(<EngagementWorkspaceSection {...baseProps} title="Notes" />);
     expect(await screen.findByText("OAuth token replay")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Filter visibility"), {
+    expect(screen.getByLabelText(/Type/i)).toHaveAttribute("name", "kind");
+    expect(screen.getByLabelText(/Visibility/i)).toHaveAttribute(
+      "name",
+      "visibility",
+    );
+    fireEvent.change(screen.getByLabelText("Audience"), {
       target: { value: "private" },
     });
     expect(screen.getByText("Showing 1 of 2 entries")).toBeInTheDocument();
@@ -1182,18 +1202,22 @@ describe("Managed engagement workspace sections", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(screen.getByText("OAuth token replay")).toBeInTheDocument();
 
-    // Timeline client-visible badge + ATT&CK/visibility filtering
+    // Timeline client-visible badge + ATT&CK/audience filtering
     cleanup();
     stubWorkspaceApi(workspace);
     mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
     expect(await screen.findByText("client visible")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Filter visibility"), {
+    expect(screen.getByLabelText(/Client visible/i)).toHaveAttribute(
+      "name",
+      "clientVisible",
+    );
+    fireEvent.change(screen.getByLabelText("Audience"), {
       target: { value: "internal" },
     });
     expect(screen.getByText("Showing 1 of 2 events")).toBeInTheDocument();
     expect(screen.queryByText("Verified SSO redirect handling.")).toBeNull();
     expect(screen.getByText("Internal port sweep.")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Filter timeline"), {
+    fireEvent.change(screen.getByLabelText("Search timeline"), {
       target: { value: "T1190" },
     });
     expect(

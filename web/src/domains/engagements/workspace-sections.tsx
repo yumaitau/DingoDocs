@@ -683,30 +683,42 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
           aria-label="Asset filters"
           className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
         >
-          <label className="block min-w-52 flex-1 text-xs font-medium text-slate-600">
-            <span className="mb-1 block">Filter assets</span>
+          <div className="min-w-52 flex-1">
+            <label
+              htmlFor="asset-search-filter"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Search assets
+            </label>
             <input
+              id="asset-search-filter"
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Name, identifier, type, or owner"
               className={field}
             />
-          </label>
-          <label className="block w-full text-xs font-medium text-slate-600 sm:w-44">
-            <span className="mb-1 block">Filter criticality</span>
+          </div>
+          <div className="w-full sm:w-44">
+            <label
+              htmlFor="asset-risk-filter"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Risk level
+            </label>
             <select
+              id="asset-risk-filter"
               value={criticalityFilter}
               onChange={(event) => setCriticalityFilter(event.target.value)}
               className={field}
             >
-              <option value="">All criticalities</option>
+              <option value="">All levels</option>
               <option value="critical">Critical</option>
               <option value="high">High</option>
               <option value="medium">Medium</option>
               <option value="low">Low</option>
             </select>
-          </label>
+          </div>
           {hasFilter ? (
             <>
               <Button
@@ -919,9 +931,6 @@ function TeamSection({ workspace, engagementId }: SectionProps) {
   const assignedUserIds = new Set(
     workspace.members.map((member) => member.userId),
   );
-  const unassignedMembers = workspace.availableMembers.filter(
-    (member) => !assignedUserIds.has(member.userId),
-  );
   return (
     <Stack>
       <SectionHeader
@@ -938,9 +947,10 @@ function TeamSection({ workspace, engagementId }: SectionProps) {
             <Field label="Organisation member">
               <select className={field} name="userId" required>
                 <option value="">Select a member</option>
-                {unassignedMembers.map((member) => (
+                {workspace.availableMembers.map((member) => (
                   <option key={member.userId} value={member.userId}>
                     {member.name} ({member.email})
+                    {assignedUserIds.has(member.userId) ? " · assigned" : ""}
                   </option>
                 ))}
               </select>
@@ -954,12 +964,12 @@ function TeamSection({ workspace, engagementId }: SectionProps) {
                 <option value="read_only">Read only</option>
               </select>
             </Field>
-            <Button type="submit" disabled={!unassignedMembers.length}>
+            <Button type="submit" disabled={!workspace.availableMembers.length}>
               Assign member
             </Button>
-            {!unassignedMembers.length ? (
+            {!workspace.availableMembers.length ? (
               <p className="text-sm text-slate-500 sm:col-span-2">
-                No unassigned organisation members are available.
+                No active organisation members are available.
               </p>
             ) : null}
           </ActionForm>
@@ -1111,41 +1121,59 @@ function NotesSection({ workspace, engagementId }: SectionProps) {
           aria-label="Note filters"
           className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
         >
-          <label className="block min-w-52 flex-1 text-xs font-medium text-slate-600">
-            <span className="mb-1 block">Filter notes</span>
+          <div className="min-w-52 flex-1">
+            <label
+              htmlFor="note-search-filter"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Search notes
+            </label>
             <input
+              id="note-search-filter"
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Title or content"
               className={field}
             />
-          </label>
-          <label className="block w-full text-xs font-medium text-slate-600 sm:w-44">
-            <span className="mb-1 block">Filter type</span>
+          </div>
+          <div className="w-full sm:w-44">
+            <label
+              htmlFor="note-kind-filter"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Entry kind
+            </label>
             <select
+              id="note-kind-filter"
               value={kindFilter}
               onChange={(event) => setKindFilter(event.target.value)}
               className={field}
             >
-              <option value="">All types</option>
+              <option value="">All kinds</option>
               <option value="note">Note</option>
               <option value="testing_journal">Testing journal</option>
             </select>
-          </label>
-          <label className="block w-full text-xs font-medium text-slate-600 sm:w-44">
-            <span className="mb-1 block">Filter visibility</span>
+          </div>
+          <div className="w-full sm:w-44">
+            <label
+              htmlFor="note-audience-filter"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Audience
+            </label>
             <select
+              id="note-audience-filter"
               value={visibilityFilter}
               onChange={(event) => setVisibilityFilter(event.target.value)}
               className={field}
             >
-              <option value="">All visibility</option>
+              <option value="">All audiences</option>
               <option value="private">Private</option>
               <option value="team">Team</option>
               <option value="client">Client visible</option>
             </select>
-          </label>
+          </div>
           {hasFilter ? (
             <>
               <Button
@@ -1286,19 +1314,31 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
           aria-label="Timeline filters"
           className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
         >
-          <label className="block min-w-52 flex-1 text-xs font-medium text-slate-600">
-            <span className="mb-1 block">Filter timeline</span>
+          <div className="min-w-52 flex-1">
+            <label
+              htmlFor="timeline-search-filter"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Search timeline
+            </label>
             <input
+              id="timeline-search-filter"
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Phase, description, command, or ATT&CK ID"
               className={field}
             />
-          </label>
-          <label className="block w-full text-xs font-medium text-slate-600 sm:w-44">
-            <span className="mb-1 block">Filter visibility</span>
+          </div>
+          <div className="w-full sm:w-44">
+            <label
+              htmlFor="timeline-audience-filter"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Audience
+            </label>
             <select
+              id="timeline-audience-filter"
               value={visibilityFilter}
               onChange={(event) =>
                 setVisibilityFilter(
@@ -1311,7 +1351,7 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
               <option value="client">Client visible</option>
               <option value="internal">Internal only</option>
             </select>
-          </label>
+          </div>
           {hasFilter ? (
             <>
               <Button
