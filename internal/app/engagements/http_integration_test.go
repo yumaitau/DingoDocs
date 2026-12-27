@@ -224,6 +224,45 @@ var uuidPath = regexp.MustCompile(`^/(clients|engagements)/[0-9a-f-]{36}$`)
 
 // The e2e workflows (tests/testerarmy/workflows.e2e.ts,
 // planning-methodology.e2e.ts) drive these endpoints through the SPA.
+// Health depends on today's date, so lists must not show the value stored when
+// somebody last opened the engagement.
+func TestEngagementListsScoreHealthNow(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner := e.user("Health Owner")
+	e.member(org, owner, "organisation_owner")
+	engagement := e.engagement(org, e.client(org, "Health Client"), "testing", "")
+	e.exec(`update engagements set health = 'on_track', progress = 46 where id = $1`, engagement)
+	e.exec(`insert into tasks (organisation_id, engagement_id, title, status, due_at) values
+($1, $2, 'Late', 'todo', now() - interval '2 days'), ($1, $2, 'Finished', 'done', null)`, org, engagement)
+	key := e.apiKey(org, owner, []string{"engagements:read"}, false)
+
+	check := func(name string, row map[string]any) {
+		t.Helper()
+		if row["health"] != "at_risk" || row["progress"] != float64(50) {
+			t.Errorf("%s: health %v, progress %v, want at_risk and 50", name, row["health"], row["progress"])
+		}
+	}
+	r := e.do("GET", "/api/v1/engagements", nil, nil, key)
+	if r.Status != 200 || len(r.Body["data"].([]any)) != 1 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	check("API list", r.Body["data"].([]any)[0].(map[string]any))
+	r = e.do("GET", "/api/v1/engagements/"+engagement, nil, nil, key)
+	if r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	check("API engagement", r.Body["data"].(map[string]any))
+
+	health, progress, err := Port{S: e.svc}.CurrentHealth(t.Context(), org, []string{engagement, httpx.NewUUID()})
+	if err != nil || len(health) != 1 || health[engagement] != "at_risk" || progress[engagement] != 50 {
+		t.Fatalf("port: %v %v %v", health, progress, err)
+	}
+	if stored := e.scalar(`select health || ' ' || progress from engagements where id = $1`, engagement); stored != "on_track 46" {
+		t.Fatalf("reading a list must not write: %v", stored)
+	}
+}
+
 func TestActionEndpointsWorkflows(t *testing.T) {
 	e := newEnv(t)
 	org := e.org()

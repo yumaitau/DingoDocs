@@ -215,7 +215,11 @@ func (h *handlers) listEngagements(ctx context.Context, actor authz.Actor) ([]En
 	rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+engagementColumns+` from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where+` order by e.start_date asc, e.id asc`, args.Values()...)
-	return collect(rows, err, scanEngagement)
+	out, err := collect(rows, err, scanEngagement)
+	if err != nil {
+		return nil, err
+	}
+	return out, h.s.applyCurrentHealth(ctx, actor.OrganisationID, out)
 }
 
 func (h *handlers) pageEngagements(w http.ResponseWriter, r *http.Request) {

@@ -162,6 +162,9 @@ where `+where+` order by e.start_date asc, e.id asc limit 5`, a.Values()...)
 		if err := rows.Err(); err != nil {
 			return out, err
 		}
+		if err := h.applyCurrentHealth(ctx, org, out.Upcoming); err != nil {
+			return out, err
+		}
 	}
 
 	{
@@ -254,4 +257,32 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	privateNoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, data)
+}
+
+// currentHealth is engagements' CurrentHealthPort.
+type currentHealth interface {
+	CurrentHealth(ctx context.Context, organisationID string, ids []string) (health map[string]string, progress map[string]int, err error)
+}
+
+// applyCurrentHealth replaces stored health, which goes stale as due dates
+// pass, with the value the engagement page would show.
+func (h *handler) applyCurrentHealth(ctx context.Context, organisationID string, rows []dashboardUpcoming) error {
+	port, ok := h.d.Services.EngagementWorkspace().(currentHealth)
+	if !ok || len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	health, progress, err := port.CurrentHealth(ctx, organisationID, ids)
+	if err != nil {
+		return err
+	}
+	for i, r := range rows {
+		if value, found := health[r.ID]; found {
+			rows[i].Health, rows[i].Progress = value, progress[r.ID]
+		}
+	}
+	return nil
 }

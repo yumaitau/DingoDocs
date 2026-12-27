@@ -51,3 +51,35 @@ func (Port) RetentionUntilFromPolicy(policy map[string]any, from time.Time) *tim
 func (Port) ApplyClientReportPreferences(definition json.RawMessage, preferences map[string]any) (json.RawMessage, bool) {
 	return ApplyClientReportPreferences(definition, preferences)
 }
+
+// CurrentHealthPort extends app.EngagementWorkspace with health scored now
+// rather than when somebody last opened the engagement. Consumers (platform's
+// dashboard) declare the same interface locally and type-assert.
+type CurrentHealthPort interface {
+	app.EngagementWorkspace
+	CurrentHealth(ctx context.Context, organisationID string, ids []string) (health map[string]string, progress map[string]int, err error)
+}
+
+var _ CurrentHealthPort = Port{}
+
+// CurrentHealth implements CurrentHealthPort. It writes nothing and must run
+// inside the caller's tenant scope; unknown ids are absent from the result.
+func (p Port) CurrentHealth(ctx context.Context, organisationID string, ids []string) (map[string]string, map[string]int, error) {
+	health, progress := map[string]string{}, map[string]int{}
+	if len(ids) == 0 {
+		return health, progress, nil
+	}
+	rows, err := p.S.d.DB.Q(ctx).Query(ctx, `select `+engagementColumns+` from engagements e
+where e.organisation_id = $1 and e.id = any($2::uuid[]) and e.deleted_at is null`, organisationID, ids)
+	engagements, err := collect(rows, err, scanEngagement)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := p.S.applyCurrentHealth(ctx, organisationID, engagements); err != nil {
+		return nil, nil, err
+	}
+	for _, e := range engagements {
+		health[e.ID], progress[e.ID] = e.Health, e.Progress
+	}
+	return health, progress, nil
+}

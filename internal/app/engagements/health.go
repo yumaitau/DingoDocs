@@ -5,6 +5,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"dingodocs/internal/db"
 )
 
@@ -162,59 +164,14 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 	if err != nil {
 		return nil, err
 	}
-	in := HealthInput{Status: status, Now: time.Now()}
+	records, err := s.healthRecords(ctx, organisationID, []string{engagementID})
+	if err != nil {
+		return nil, err
+	}
+	in := records[engagementID]
+	in.Status, in.Now = status, time.Now()
 	if endDate != nil {
 		in.EndDate = endDate.String()
-	}
-	rows, err := q.Query(ctx, `select status::text, due_at from tasks where organisation_id = $1 and engagement_id = $2`, organisationID, engagementID)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var t HealthTask
-		if err := rows.Scan(&t.Status, &t.DueAt); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		in.Tasks = append(in.Tasks, t)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows, err = q.Query(ctx, `select s.status from engagement_runbook_steps s
-join engagement_runbooks r on r.id = s.engagement_runbook_id
-where s.organisation_id = $1 and r.organisation_id = $1 and r.engagement_id = $2`, organisationID, engagementID)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var st HealthStep
-		if err := rows.Scan(&st.Status); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		in.Steps = append(in.Steps, st)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows, err = q.Query(ctx, `select status::text, severity::text, deleted_at from findings where organisation_id = $1 and engagement_id = $2`, organisationID, engagementID)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var f HealthFinding
-		if err := rows.Scan(&f.Status, &f.Severity, &f.DeletedAt); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		in.Findings = append(in.Findings, f)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	scored := ScoreEngagementHealth(in)
 	if scored.Health == health && scored.Progress == progress {
@@ -226,4 +183,85 @@ where id = $4 and organisation_id = $5 and deleted_at is null`, scored.Health, s
 		return nil, err
 	}
 	return &HealthResult{Health: scored.Health, Progress: scored.Progress, UpdatedAt: now}, nil
+}
+
+// healthRecords loads the tasks, runbook steps and findings that health is
+// scored from, by engagement id.
+func (s *Service) healthRecords(ctx context.Context, organisationID string, ids []string) (map[string]HealthInput, error) {
+	q := s.d.DB.Q(ctx)
+	out := make(map[string]HealthInput, len(ids))
+	load := func(sql string, scan func(rows pgx.Rows, id *string, in *HealthInput) error) error {
+		rows, err := q.Query(ctx, sql, organisationID, ids)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var one HealthInput
+			if err := scan(rows, &id, &one); err != nil {
+				return err
+			}
+			in := out[id]
+			in.Tasks = append(in.Tasks, one.Tasks...)
+			in.Steps = append(in.Steps, one.Steps...)
+			in.Findings = append(in.Findings, one.Findings...)
+			out[id] = in
+		}
+		return rows.Err()
+	}
+	if err := load(`select engagement_id::text, status::text, due_at from tasks where organisation_id = $1 and engagement_id = any($2::uuid[])`,
+		func(rows pgx.Rows, id *string, in *HealthInput) error {
+			in.Tasks = make([]HealthTask, 1)
+			return rows.Scan(id, &in.Tasks[0].Status, &in.Tasks[0].DueAt)
+		}); err != nil {
+		return nil, err
+	}
+	if err := load(`select r.engagement_id::text, s.status from engagement_runbook_steps s
+join engagement_runbooks r on r.id = s.engagement_runbook_id
+where s.organisation_id = $1 and r.organisation_id = $1 and r.engagement_id = any($2::uuid[])`,
+		func(rows pgx.Rows, id *string, in *HealthInput) error {
+			in.Steps = make([]HealthStep, 1)
+			return rows.Scan(id, &in.Steps[0].Status)
+		}); err != nil {
+		return nil, err
+	}
+	if err := load(`select engagement_id::text, status::text, severity::text, deleted_at from findings where organisation_id = $1 and engagement_id = any($2::uuid[])`,
+		func(rows pgx.Rows, id *string, in *HealthInput) error {
+			in.Findings = make([]HealthFinding, 1)
+			f := &in.Findings[0]
+			return rows.Scan(id, &f.Status, &f.Severity, &f.DeletedAt)
+		}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// applyCurrentHealth replaces the stored health and progress of rows with
+// current values. Health depends on today's date, so a stored value goes stale
+// when a task or the end date passes without anybody opening the engagement.
+// Nothing is written: refreshHealth stores the score when the page is opened.
+func (s *Service) applyCurrentHealth(ctx context.Context, organisationID string, rows []Engagement) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, len(rows))
+	for i, e := range rows {
+		ids[i] = e.ID
+	}
+	records, err := s.healthRecords(ctx, organisationID, ids)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for i := range rows {
+		in := records[rows[i].ID]
+		in.Status, in.Now = rows[i].Status, now
+		if rows[i].EndDate != nil {
+			in.EndDate = rows[i].EndDate.String()
+		}
+		scored := ScoreEngagementHealth(in)
+		rows[i].Health, rows[i].Progress = scored.Health, scored.Progress
+	}
+	return nil
 }

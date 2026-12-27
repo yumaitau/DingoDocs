@@ -214,6 +214,9 @@ where `+where+
 		if data, err = collect(rows, err, scanEngagement); err != nil {
 			return err
 		}
+		if err := h.s.applyCurrentHealth(ctx, actor.OrganisationID, data); err != nil {
+			return err
+		}
 		return qr.QueryRow(ctx, `select count(*)::int from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where `+where, args.Values()...).Scan(&total)
@@ -331,8 +334,15 @@ where `+where+` limit 1`, args.Values()...))
 		if db.IsNoRows(err) {
 			return nil
 		}
-		found = &e
-		return err
+		if err != nil {
+			return err
+		}
+		current := []Engagement{e}
+		if err := h.s.applyCurrentHealth(ctx, actor.OrganisationID, current); err != nil {
+			return err
+		}
+		found = &current[0]
+		return nil
 	})
 	if err != nil {
 		h.v1Error(w, r, err)
