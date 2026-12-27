@@ -336,8 +336,9 @@ func LatestRemediation(updates []PortalRemediationUpdate) map[string]string {
 }
 
 // requireVisibleFinding mirrors requireVisibleFinding (write grant + writable
-// engagement).
-func (s *Service) requireVisibleFinding(ctx context.Context, a Actor, findingID string) (findingRow, error) {
+// engagement). When expectedEngagementID is non-empty, the finding must belong
+// to that engagement.
+func (s *Service) requireVisibleFinding(ctx context.Context, a Actor, findingID, expectedEngagementID string) (findingRow, error) {
 	f, err := scanFindingRow(s.q(ctx).QueryRow(ctx, `select `+findingRowColumns+` from findings f
 where f.id = $1 and f.organisation_id = $2 and f.client_visible = true and f.published_at is not null
   and f.status::text = any($3) and f.deleted_at is null limit 1`, findingID, a.OrganisationID, visibleFindingStatuses))
@@ -346,6 +347,9 @@ where f.id = $1 and f.organisation_id = $2 and f.client_visible = true and f.pub
 	}
 	if err != nil {
 		return f, err
+	}
+	if expectedEngagementID != "" && f.EngagementID != expectedEngagementID {
+		return f, authz.PortalNotFound()
 	}
 	if _, err := s.requireWritablePortalEngagement(ctx, a, f.EngagementID); err != nil {
 		return f, err
@@ -370,10 +374,11 @@ func (s *Service) requireWritablePortalEngagement(ctx context.Context, a Actor, 
 
 // CommentInput is addPortalComment's input.
 type CommentInput struct {
-	TargetType string // finding | report
-	TargetID   string
-	Body       string
-	ParentID   string
+	TargetType           string // finding | report
+	TargetID             string
+	Body                 string
+	ParentID             string
+	ExpectedEngagementID string
 }
 
 // AddComment mirrors addPortalComment. Returned events are emitted by the
@@ -382,7 +387,7 @@ func (s *Service) AddComment(ctx context.Context, a Actor, in CommentInput) (Com
 	title := "Comment added"
 	actionURL := ""
 	if in.TargetType == "finding" {
-		f, err := s.requireVisibleFinding(ctx, a, in.TargetID)
+		f, err := s.requireVisibleFinding(ctx, a, in.TargetID, in.ExpectedEngagementID)
 		if err != nil {
 			return CommentRecord{}, nil, err
 		}
@@ -399,6 +404,9 @@ where r.id = $1 and r.organisation_id = $2 and rv.status::text in ('client_revie
 		}
 		if err != nil {
 			return CommentRecord{}, nil, err
+		}
+		if in.ExpectedEngagementID != "" && engagementID != in.ExpectedEngagementID {
+			return CommentRecord{}, nil, authz.PortalNotFound()
 		}
 		if _, err := s.requireWritablePortalEngagement(ctx, a, engagementID); err != nil {
 			return CommentRecord{}, nil, err
@@ -430,15 +438,16 @@ where r.id = $1 and r.organisation_id = $2 and rv.status::text in ('client_revie
 
 // RemediationInput is submitRemediationUpdate's input.
 type RemediationInput struct {
-	FindingID string
-	Status    string
-	Owner     string
-	Note      string
+	FindingID            string
+	Status               string
+	Owner                string
+	Note                 string
+	ExpectedEngagementID string
 }
 
 // SubmitRemediation mirrors submitRemediationUpdate.
 func (s *Service) SubmitRemediation(ctx context.Context, a Actor, in RemediationInput) (RemediationUpdate, []events.Event, error) {
-	f, err := s.requireVisibleFinding(ctx, a, in.FindingID)
+	f, err := s.requireVisibleFinding(ctx, a, in.FindingID, in.ExpectedEngagementID)
 	if err != nil {
 		return RemediationUpdate{}, nil, err
 	}
@@ -533,7 +542,11 @@ values ($1, $2, $3, $4, $5, $6, $7, 'Client remediation update')`,
 
 // RequestRetest mirrors requestRetest.
 func (s *Service) RequestRetest(ctx context.Context, a Actor, findingID, note string) (RetestAttempt, []events.Event, error) {
-	f, err := s.requireVisibleFinding(ctx, a, findingID)
+	return s.requestRetest(ctx, a, "", findingID, note)
+}
+
+func (s *Service) requestRetest(ctx context.Context, a Actor, expectedEngagementID, findingID, note string) (RetestAttempt, []events.Event, error) {
+	f, err := s.requireVisibleFinding(ctx, a, findingID, expectedEngagementID)
 	if err != nil {
 		return RetestAttempt{}, nil, err
 	}
@@ -679,19 +692,24 @@ type ReportVersion struct {
 // GetReportVersion mirrors getPortalReportVersion.
 func (s *Service) GetReportVersion(ctx context.Context, a Actor, versionID string) (ReportVersion, error) {
 	var r ReportVersion
-	err := s.q(ctx).QueryRow(ctx, `select r.id, r.engagement_id, r.title, rv.id, rv.version, rv.status::text, rv.content, rv.export_keys
+	var reportClientID string
+	err := s.q(ctx).QueryRow(ctx, `select r.id, r.engagement_id, r.client_id, r.title, rv.id, rv.version, rv.status::text, rv.content, rv.export_keys
 from report_versions rv join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
 where rv.id = $1 and rv.organisation_id = $2 and r.status <> 'archived' and rv.client_visible = true and rv.status::text = any($3)
 limit 1`, versionID, a.OrganisationID, portalReportStatuses).
-		Scan(&r.ReportID, &r.EngagementID, &r.Title, &r.VersionID, &r.Version, &r.Status, &r.Content, &r.ExportKeys)
+		Scan(&r.ReportID, &r.EngagementID, &reportClientID, &r.Title, &r.VersionID, &r.Version, &r.Status, &r.Content, &r.ExportKeys)
 	if db.IsNoRows(err) {
 		return r, authz.PortalNotFound()
 	}
 	if err != nil {
 		return r, err
 	}
-	if _, err := s.requirePortalEngagement(ctx, a, r.EngagementID, false); err != nil {
+	g, err := s.requirePortalEngagement(ctx, a, r.EngagementID, false)
+	if err != nil {
 		return r, err
+	}
+	if reportClientID != g.ClientID {
+		return r, authz.PortalNotFound()
 	}
 	return r, nil
 }

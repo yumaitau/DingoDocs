@@ -322,6 +322,25 @@ where ev.original_filename = 'proof.txt' and ev.engagement_id = $1`, eng); s != 
 			t.Fatalf("impersonated session was revoked: %d %s", rec.Code, rec.Body.String())
 		}
 	})
+
+	t.Run("rejects cross-engagement portal client actions and pre-body read-only evidence uploads", func(t *testing.T) {
+		otherEngBase := "/api/app/portal/engagements/" + ids["engagementB"]
+		if rec := hf.do("client", "POST", otherEngBase+"/add-comment", `{"targetType":"finding","targetId":"`+ids["findingVisible"]+`","body":"Cross-engagement"}`, true); rec.Code != 404 {
+			t.Fatalf("cross-engagement comment => %d %s, want 404", rec.Code, rec.Body.String())
+		}
+		if rec := hf.do("client", "POST", otherEngBase+"/submit-remediation", `{"findingId":"`+ids["findingVisible"]+`","status":"in_progress"}`, true); rec.Code != 404 {
+			t.Fatalf("cross-engagement remediation => %d %s, want 404", rec.Code, rec.Body.String())
+		}
+		if rec := hf.do("client", "POST", otherEngBase+"/request-retest", `{"findingId":"`+ids["findingVisible"]+`","note":"cross"}`, true); rec.Code != 404 {
+			t.Fatalf("cross-engagement request-retest => %d %s, want 404", rec.Code, rec.Body.String())
+		}
+		// Read-only grant fails with 404 before multipart body parsing even when the body has no valid findingId.
+		hf.fx.Exec(t, `update engagement_contacts set access_level = 'read_only' where contact_id = $1`, ids["contactA"])
+		defer hf.fx.Exec(t, `update engagement_contacts set access_level = 'standard' where contact_id = $1`, ids["contactA"])
+		if rec := hf.do("client", "POST", base+"/upload-remediation-evidence", `not-multipart`, true); rec.Code != 404 {
+			t.Fatalf("read-only non-multipart upload => %d %s, want 404", rec.Code, rec.Body.String())
+		}
+	})
 }
 
 type jiraServer struct {

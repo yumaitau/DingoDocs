@@ -1617,4 +1617,99 @@ values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], id
 			t.Fatal(err)
 		}
 	})
+
+	t.Run("blocks archived admin mutations, filters disabled contacts, and honours expired bans", func(t *testing.T) {
+		ta := actorOf(f.tester)
+
+		// Disabled contact is excluded from GetAdministration Contacts and cannot be granted portal access.
+		disabledContactUser := NewID()
+		disabledContactID := NewID()
+		f.exec(`insert into users (id, email, name, disabled_at) values ($1, $2, 'Disabled Contact', now())`,
+			disabledContactUser, "disabled-contact-"+disabledContactUser[:8]+"@test.invalid")
+		f.exec(`insert into client_contacts (id, organisation_id, client_id, user_id, name, email) values ($1, $2, $3, $4, 'Disabled Contact', $5)`,
+			disabledContactID, ids["orgA"], ids["clientA"], disabledContactUser, "disabled-contact-"+disabledContactUser[:8]+"@test.invalid")
+
+		// Expired-ban internal member remains assignable and mentionable.
+		expiredBanUser := NewID()
+		expiredBanEmail := "expired-ban-" + expiredBanUser[:8] + "@test.invalid"
+		f.exec(`insert into users (id, email, name, banned, ban_expires) values ($1, $2, 'Expired Ban Member', true, now() - interval '1 hour')`,
+			expiredBanUser, expiredBanEmail)
+		f.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'consultant')`, ids["orgA"], expiredBanUser)
+		f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`,
+			ids["orgA"], ids["engagementA"], expiredBanUser)
+
+		var admin *Administration
+		var retests *EngagementRetests
+		if err := f.in(f.tester, func(ctx context.Context) error {
+			var err error
+			if admin, err = f.svc.GetAdministration(ctx, ids["orgA"], ids["engagementA"]); err != nil {
+				return err
+			}
+			if _, err := f.svc.GrantAccess(ctx, ta, ids["engagementA"], disabledContactID, "standard"); !isPortalNotFound(err) {
+				t.Fatalf("GrantAccess for disabled contact = %v, want PortalNotFound", err)
+			}
+			if retests, err = f.svc.GetEngagementRetests(ctx, ids["orgA"], ids["engagementA"]); err != nil {
+				return err
+			}
+			comments := &Comments{D: f.d}
+			rec, _, err := comments.CreateComment(ctx, ta, CreateInput{
+				TargetType: "finding", TargetID: ids["findingVisible"], Visibility: "internal",
+				Body: "Re-enabled @" + expiredBanEmail,
+			})
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(rec.Mentions, expiredBanEmail) {
+				t.Fatalf("expected expired-ban member to be resolved in mentions, got %+v", rec.Mentions)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range admin.Contacts {
+			if c.ID == disabledContactID {
+				t.Fatalf("disabled contact leaked into GetAdministration Contacts: %+v", c)
+			}
+		}
+		foundExpired := false
+		for _, m := range retests.Members {
+			if m.UserID == expiredBanUser {
+				foundExpired = true
+			}
+		}
+		if !foundExpired {
+			t.Fatalf("expired-ban member missing from retest assignees: %+v", retests.Members)
+		}
+
+		// Archived engagement rejects GrantAccess, SetFindingVisibility, and SetReportVisibility.
+		f.exec(`update engagements set archived_at = now() where id = $1`, ids["engagementA"])
+		defer f.exec(`update engagements set archived_at = null where id = $1`, ids["engagementA"])
+		if err := f.in(f.tester, func(ctx context.Context) error {
+			if _, err := f.svc.GrantAccess(ctx, ta, ids["engagementA"], ids["contactA"], "standard"); err == nil || !strings.Contains(err.Error(), "read-only") {
+				t.Fatalf("archived GrantAccess = %v, want EngagementReadOnly", err)
+			}
+			if err := f.svc.SetFindingVisibility(ctx, ta, ids["engagementA"], ids["findingVisible"], false); err == nil || !strings.Contains(err.Error(), "read-only") {
+				t.Fatalf("archived SetFindingVisibility = %v, want EngagementReadOnly", err)
+			}
+			if err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], false); err == nil || !strings.Contains(err.Error(), "read-only") {
+				t.Fatalf("archived SetReportVisibility = %v, want EngagementReadOnly", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Sharing an archived report version is refused even on an active engagement.
+		f.exec(`update engagements set archived_at = null where id = $1`, ids["engagementA"])
+		f.exec(`update reports set status = 'archived' where id = $1`, ids["reportPublished"])
+		defer f.exec(`update reports set status = 'published' where id = $1`, ids["reportPublished"])
+		if err := f.in(f.tester, func(ctx context.Context) error {
+			if err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], true); !isPortalNotFound(err) {
+				t.Fatalf("SetReportVisibility on archived report = %v, want PortalNotFound", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

@@ -184,7 +184,8 @@ func (s *Service) requireInternalAssignee(ctx context.Context, a Actor, userID s
 	// organisation_members/users: no RLS.
 	err := s.q(ctx).QueryRow(ctx, `select m.user_id from organisation_members m join users u on u.id = m.user_id
 where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
-  and m.role not in ('client_user', 'client_administrator') and u.disabled_at is null and u.banned = false limit 1`,
+  and m.role not in ('client_user', 'client_administrator')
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`,
 		a.OrganisationID, userID).Scan(&id)
 	if db.IsNoRows(err) {
 		return apperr.Conflict("Retests can only be assigned to active internal members")
@@ -627,7 +628,7 @@ join organisation_members m on m.organisation_id = em.organisation_id and m.user
 join users u on u.id = em.user_id
 where em.organisation_id = $1 and em.engagement_id = $2 and em.deleted_at is null
   and m.deleted_at is null and m.role not in ('client_user', 'client_administrator')
-  and u.disabled_at is null and u.banned = false
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
 order by u.name asc, em.user_id asc`, organisationID, engagementID)
 	if err != nil {
 		return nil, err
@@ -704,8 +705,11 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `select id, name, email, role from client_contacts
-where organisation_id = $1 and client_id = $2 and user_id is not null and deleted_at is null order by name asc, id asc`, organisationID, out.ClientID)
+	rows, err := q.Query(ctx, `select cc.id, cc.name, cc.email, cc.role from client_contacts cc
+join users u on u.id = cc.user_id
+where cc.organisation_id = $1 and cc.client_id = $2 and cc.user_id is not null and cc.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
+order by cc.name asc, cc.id asc`, organisationID, out.ClientID)
 	if err != nil {
 		return nil, err
 	}
@@ -775,8 +779,10 @@ where r.organisation_id = $1 and r.engagement_id = $2 order by r.title asc, rv.i
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// organisation_members: no RLS.
-	err = q.QueryRow(ctx, `select count(*) from organisation_members where organisation_id = $1 and deleted_at is null`, organisationID).Scan(&out.AvailableMemberCount)
+	// organisation_members/users: no RLS.
+	err = q.QueryRow(ctx, `select count(*) from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))`, organisationID).Scan(&out.AvailableMemberCount)
 	return out, err
 }
 
@@ -802,21 +808,27 @@ func (s *Service) GrantAccess(ctx context.Context, a Actor, engagementID, contac
 	var g Grant
 	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
-		var clientID string
-		err := q.QueryRow(ctx, `select e.client_id from engagements e
+		var clientID, engStatus string
+		var archivedAt *time.Time
+		err := q.QueryRow(ctx, `select e.client_id, e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null
-limit 1 for share of e, c`, engagementID, a.OrganisationID).Scan(&clientID)
+limit 1 for share of e, c`, engagementID, a.OrganisationID).Scan(&clientID, &engStatus, &archivedAt)
 		if db.IsNoRows(err) {
 			return authz.PortalNotFound()
 		}
 		if err != nil {
 			return err
 		}
+		if err := assertEngagementWritable(engStatus, archivedAt); err != nil {
+			return err
+		}
 		var verifiedContact string
-		err = q.QueryRow(ctx, `select id from client_contacts
-where id = $1 and organisation_id = $2 and client_id = $3 and user_id is not null and deleted_at is null
-limit 1 for share`, contactID, a.OrganisationID, clientID).Scan(&verifiedContact)
+		err = q.QueryRow(ctx, `select cc.id from client_contacts cc
+join users u on u.id = cc.user_id
+where cc.id = $1 and cc.organisation_id = $2 and cc.client_id = $3 and cc.user_id is not null and cc.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
+limit 1 for share of cc`, contactID, a.OrganisationID, clientID).Scan(&verifiedContact)
 		if db.IsNoRows(err) {
 			return authz.PortalNotFound()
 		}
@@ -868,16 +880,20 @@ returning `+grantColumns, grantID, engagementID, a.OrganisationID))
 func (s *Service) SetFindingVisibility(ctx context.Context, a Actor, engagementID, findingID string, visible bool) error {
 	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
-		var publishedAt *time.Time
-		err := q.QueryRow(ctx, `select f.published_at from findings f
+		var publishedAt, archivedAt *time.Time
+		var engStatus string
+		err := q.QueryRow(ctx, `select f.published_at, e.status::text, e.archived_at from findings f
 join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.deleted_at is null and e.deleted_at is null and c.deleted_at is null limit 1 for update of f`,
-			findingID, a.OrganisationID, engagementID).Scan(&publishedAt)
+			findingID, a.OrganisationID, engagementID).Scan(&publishedAt, &engStatus, &archivedAt)
 		if db.IsNoRows(err) || (err == nil && visible && publishedAt == nil) {
 			return authz.PortalNotFound()
 		}
 		if err != nil {
+			return err
+		}
+		if err := assertEngagementWritable(engStatus, archivedAt); err != nil {
 			return err
 		}
 		if _, err := q.Exec(ctx, `update findings set client_visible = $1, updated_at = now()
@@ -899,17 +915,21 @@ where id = $2 and organisation_id = $3 and engagement_id = $4 and deleted_at is 
 func (s *Service) SetReportVisibility(ctx context.Context, a Actor, engagementID, versionID string, visible bool) error {
 	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
-		var status string
-		err := q.QueryRow(ctx, `select rv.status::text from report_versions rv
+		var status, reportStatus, engStatus string
+		var archivedAt *time.Time
+		err := q.QueryRow(ctx, `select rv.status::text, r.status::text, e.status::text, e.archived_at from report_versions rv
 join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where rv.id = $1 and rv.organisation_id = $2 and r.engagement_id = $3 and e.deleted_at is null and c.deleted_at is null limit 1 for update of rv`,
-			versionID, a.OrganisationID, engagementID).Scan(&status)
-		if db.IsNoRows(err) || (err == nil && visible && !slices.Contains(portalReportStatuses, status)) {
+			versionID, a.OrganisationID, engagementID).Scan(&status, &reportStatus, &engStatus, &archivedAt)
+		if db.IsNoRows(err) || (err == nil && visible && (reportStatus == "archived" || !slices.Contains(portalReportStatuses, status))) {
 			return authz.PortalNotFound()
 		}
 		if err != nil {
+			return err
+		}
+		if err := assertEngagementWritable(engStatus, archivedAt); err != nil {
 			return err
 		}
 		if _, err := q.Exec(ctx, `update report_versions set client_visible = $1 where id = $2 and organisation_id = $3`, visible, versionID, a.OrganisationID); err != nil {

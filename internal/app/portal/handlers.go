@@ -273,7 +273,7 @@ func (h *handlers) clientAction(w http.ResponseWriter, r *http.Request, fn func(
 
 // addComment: addPortalCommentAction(engagementId, targetType, targetId, formData).
 func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
-	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, _ string, f form) ([]events.Event, error) {
+	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, engagementID string, f form) ([]events.Event, error) {
 		targetType, err := f.enum("targetType", []string{"finding", "report"})
 		if err != nil {
 			return nil, err
@@ -292,14 +292,14 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		_, evs, err := h.svc.AddComment(ctx, actorOf(a), CommentInput{TargetType: targetType, TargetID: targetID, Body: body, ParentID: parentID})
+		_, evs, err := h.svc.AddComment(ctx, actorOf(a), CommentInput{TargetType: targetType, TargetID: targetID, Body: body, ParentID: parentID, ExpectedEngagementID: engagementID})
 		return evs, err
 	})
 }
 
 // submitRemediation: submitRemediationAction(engagementId, findingId, formData).
 func (h *handlers) submitRemediation(w http.ResponseWriter, r *http.Request) {
-	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, _ string, f form) ([]events.Event, error) {
+	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, engagementID string, f form) ([]events.Event, error) {
 		findingID, err := f.uuid("findingId")
 		if err != nil {
 			return nil, err
@@ -316,14 +316,14 @@ func (h *handlers) submitRemediation(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		_, evs, err := h.svc.SubmitRemediation(ctx, actorOf(a), RemediationInput{FindingID: findingID, Status: status, Owner: owner, Note: note})
+		_, evs, err := h.svc.SubmitRemediation(ctx, actorOf(a), RemediationInput{FindingID: findingID, Status: status, Owner: owner, Note: note, ExpectedEngagementID: engagementID})
 		return evs, err
 	})
 }
 
 // requestRetest: requestRetestAction(engagementId, findingId, formData).
 func (h *handlers) requestRetest(w http.ResponseWriter, r *http.Request) {
-	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, _ string, f form) ([]events.Event, error) {
+	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, engagementID string, f form) ([]events.Event, error) {
 		findingID, err := f.uuid("findingId")
 		if err != nil {
 			return nil, err
@@ -332,7 +332,7 @@ func (h *handlers) requestRetest(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		_, evs, err := h.svc.RequestRetest(ctx, actorOf(a), findingID, note)
+		_, evs, err := h.svc.requestRetest(ctx, actorOf(a), engagementID, findingID, note)
 		return evs, err
 	})
 }
@@ -453,6 +453,16 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	engagementID, err := pathUUID(r, "id")
+	if err != nil {
+		writeActionErr(w, r, err)
+		return
+	}
+	// Verify a writable portal grant on engagementID before buffering up to
+	// 16 MiB of multipart upload data.
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		_, err := h.svc.requireWritablePortalEngagement(ctx, actorOf(a), engagementID)
+		return err
+	})
 	if err != nil {
 		writeActionErr(w, r, err)
 		return

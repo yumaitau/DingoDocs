@@ -80,7 +80,9 @@ func (c *Comments) resolveMentions(ctx context.Context, organisationID, body str
 	}
 	// organisation_members/users: no RLS.
 	rows, err := c.q(ctx).Query(ctx, `select u.email from organisation_members m join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.deleted_at is null and u.disabled_at is null and u.banned = false and lower(u.email) = any($2)`, organisationID, emails)
+where m.organisation_id = $1 and m.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
+  and lower(u.email) = any($2)`, organisationID, emails)
 	if err != nil {
 		return nil, err
 	}
