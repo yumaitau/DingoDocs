@@ -315,6 +315,12 @@ func TestDiffReportVersions(t *testing.T) {
 	if !reflect.DeepEqual(d.ChangedSections, []string{"Summary"}) {
 		t.Fatal(d.ChangedSections)
 	}
+	// A section with an empty title pointer falls back to its humanised type instead of emitting "".
+	left2 := &DocumentModel{Sections: []ModelSection{{Definition: SectionDefinition{ID: "cover", Type: "cover", Title: ptr("")}, Content: ptr("a")}}}
+	right2 := &DocumentModel{Sections: []ModelSection{{Definition: SectionDefinition{ID: "cover", Type: "cover", Title: ptr("")}, Content: ptr("b")}}}
+	if d2 := DiffReportVersions(left2, right2); !reflect.DeepEqual(d2.ChangedSections, []string{"cover"}) {
+		t.Fatalf("empty title diff sections = %v, want [cover]", d2.ChangedSections)
+	}
 }
 
 func TestTransitionPermission(t *testing.T) {
@@ -520,5 +526,50 @@ func TestPermittedNextStatuses(t *testing.T) {
 	}
 	if got := permittedNextStatuses("draft", nil); got == nil || len(got) != 0 {
 		t.Errorf("no roles: %#v, want an empty list", got)
+	}
+}
+
+func TestPermittedNextStatusesForActor(t *testing.T) {
+	author := "user-author"
+	qa := "user-qa"
+	owner := []authz.Role{authz.OrganisationOwner}
+
+	// Author cannot QA-approve their own version.
+	moves, notes := permittedNextStatusesForActor("internal_review", owner, author, &VersionRow{CreatedBy: &author})
+	if !slices.Equal(moves, []string{"changes_requested"}) {
+		t.Fatalf("author internal_review moves = %v, want [changes_requested]", moves)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "QA approval") {
+		t.Fatalf("author internal_review notes = %v", notes)
+	}
+
+	// Different reviewer can QA-approve.
+	moves, notes = permittedNextStatusesForActor("internal_review", owner, qa, &VersionRow{CreatedBy: &author})
+	if !slices.Equal(moves, []string{"changes_requested", "qa_approved"}) || len(notes) != 0 {
+		t.Fatalf("reviewer internal_review = %v / %v", moves, notes)
+	}
+
+	// QA approver cannot give final approval.
+	moves, notes = permittedNextStatusesForActor("qa_approved", owner, qa, &VersionRow{ApprovedBy: &qa})
+	if !slices.Equal(moves, []string{"client_review", "changes_requested"}) {
+		t.Fatalf("qa approver qa_approved moves = %v, want [client_review changes_requested]", moves)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "final approval") {
+		t.Fatalf("qa approver qa_approved notes = %v", notes)
+	}
+
+	// Approved version without rendered exports keeps publish selectable and explains prerequisite.
+	moves, notes = permittedNextStatusesForActor("approved", owner, author, &VersionRow{RenderStatus: "not_requested"})
+	if !slices.Equal(moves, []string{"published", "changes_requested"}) {
+		t.Fatalf("approved unrendered moves = %v", moves)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "Generate exports") {
+		t.Fatalf("approved unrendered notes = %v", notes)
+	}
+
+	// Rendered version has no prerequisite note.
+	moves, notes = permittedNextStatusesForActor("approved", owner, author, &VersionRow{RenderStatus: "completed"})
+	if !slices.Equal(moves, []string{"published", "changes_requested"}) || len(notes) != 0 {
+		t.Fatalf("approved rendered = %v / %v", moves, notes)
 	}
 }

@@ -684,6 +684,9 @@ function ReportItem({
             {report.publishedAt
               ? ` · published ${formatDateTime(report.publishedAt, timeZone)}`
               : ""}
+            {report.clientApprovedAt
+              ? ` · approved ${formatDateTime(report.clientApprovedAt, timeZone)}`
+              : ""}
           </p>
         </div>
         {canWrite &&

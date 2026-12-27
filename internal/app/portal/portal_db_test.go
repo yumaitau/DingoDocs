@@ -1738,13 +1738,77 @@ values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], id
 		}
 		f.exec(`update engagements set status = 'proposed' where id = $1`, ids["engagementA"])
 
-		// Sharing an archived report version is refused even on an active engagement.
+		// Sharing an archived report version is refused even on an active engagement,
+		// while GetAdministration still returns the reportStatus and keeps shared/shareable superseded versions visible alongside newer drafts.
 		f.exec(`update engagements set archived_at = null where id = $1`, ids["engagementA"])
 		f.exec(`update reports set status = 'archived' where id = $1`, ids["reportPublished"])
 		defer f.exec(`update reports set status = 'published' where id = $1`, ids["reportPublished"])
 		if err := f.in(f.tester, func(ctx context.Context) error {
 			if err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], true); !isPortalNotFound(err) {
 				t.Fatalf("SetReportVisibility on archived report = %v, want PortalNotFound", err)
+			}
+			admin, err := f.svc.GetAdministration(ctx, ids["orgA"], ids["engagementA"])
+			if err != nil {
+				return err
+			}
+			foundArchived := false
+			for _, rep := range admin.Reports {
+				if rep.VersionID == ids["reportPublishedVersion"] && rep.ReportStatus == "archived" {
+					foundArchived = true
+				}
+			}
+			if !foundArchived {
+				t.Fatalf("archived report missing reportStatus in GetAdministration: %+v", admin.Reports)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// When a shared published report gets a new draft v2 (superseding v1), GetAdministration must keep v1 visible so staff can still hide it.
+		f.exec(`update reports set status = 'draft', current_version = 2 where id = $1`, ids["reportPublished"])
+		f.exec(`update report_versions set status = 'superseded', client_visible = true where id = $1`, ids["reportPublishedVersion"])
+		v2ID := NewID()
+		f.exec(`insert into report_versions (id, organisation_id, report_id, version, status, content, client_visible)
+select $1, organisation_id, report_id, 2, 'draft', content, false from report_versions where id = $2`, v2ID, ids["reportPublishedVersion"])
+		defer func() {
+			f.exec(`delete from report_versions where id = $1`, v2ID)
+			f.exec(`update report_versions set status = 'published', client_visible = true where id = $1`, ids["reportPublishedVersion"])
+			f.exec(`update reports set status = 'published', current_version = 1 where id = $1`, ids["reportPublished"])
+		}()
+		if err := f.in(f.tester, func(ctx context.Context) error {
+			admin, err := f.svc.GetAdministration(ctx, ids["orgA"], ids["engagementA"])
+			if err != nil {
+				return err
+			}
+			var sawV1, sawV2 bool
+			for _, rep := range admin.Reports {
+				if rep.VersionID == ids["reportPublishedVersion"] && rep.Version == 1 && rep.VersionStatus == "superseded" && rep.ClientVisible {
+					sawV1 = true
+				}
+				if rep.VersionID == v2ID && rep.Version == 2 && rep.VersionStatus == "draft" && !rep.ClientVisible {
+					sawV2 = true
+				}
+			}
+			if !sawV1 || !sawV2 {
+				t.Fatalf("expected both superseded shared v1 and draft v2 in GetAdministration, got %+v", admin.Reports)
+			}
+			// Staff can hide v1, and v1 remains listed as shareable superseded while v2 is draft.
+			if err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], false); err != nil {
+				return err
+			}
+			admin, err = f.svc.GetAdministration(ctx, ids["orgA"], ids["engagementA"])
+			if err != nil {
+				return err
+			}
+			sawV1Hidden := false
+			for _, rep := range admin.Reports {
+				if rep.VersionID == ids["reportPublishedVersion"] && !rep.ClientVisible {
+					sawV1Hidden = true
+				}
+			}
+			if !sawV1Hidden {
+				t.Fatalf("expected hidden superseded v1 to remain manageable in GetAdministration, got %+v", admin.Reports)
 			}
 			return nil
 		}); err != nil {

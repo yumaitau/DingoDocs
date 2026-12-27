@@ -192,6 +192,7 @@ export type PortalAdministration = {
   reports: Array<{
     reportId: string;
     title: string;
+    reportStatus?: string;
     version: number;
     versionId: string;
     versionStatus: string;

@@ -522,17 +522,19 @@ where `+tWhere+` order by t.version desc, t.id desc`, targs.Values()...)
 }
 
 type versionSummary struct {
-	ID           string            `json:"id"`
-	Version      int               `json:"version"`
-	Status       string            `json:"status"`
-	Immutable    bool              `json:"immutable"`
-	RenderStatus string            `json:"renderStatus"`
-	RenderError  *string           `json:"renderError"`
-	RenderedAt   *db.Time          `json:"renderedAt"`
-	Checksum     *string           `json:"checksum"`
-	ApprovedAt   *db.Time          `json:"approvedAt"`
-	CreatedAt    db.Time           `json:"createdAt"`
-	ExportKeys   map[string]string `json:"exportFormats"`
+	ID               string            `json:"id"`
+	Version          int               `json:"version"`
+	Status           string            `json:"status"`
+	Immutable        bool              `json:"immutable"`
+	ClientVisible    bool              `json:"clientVisible"`
+	RenderStatus     string            `json:"renderStatus"`
+	RenderError      *string           `json:"renderError"`
+	RenderedAt       *db.Time          `json:"renderedAt"`
+	Checksum         *string           `json:"checksum"`
+	ApprovedAt       *db.Time          `json:"approvedAt"`
+	ClientApprovedAt *db.Time          `json:"clientApprovedAt,omitempty"`
+	CreatedAt        db.Time           `json:"createdAt"`
+	ExportKeys       map[string]string `json:"exportFormats"`
 }
 
 func summarise(v *VersionRow) versionSummary {
@@ -540,8 +542,9 @@ func summarise(v *VersionRow) versionSummary {
 	for k := range v.ExportKeys {
 		formats[k] = "available" // never hand storage keys to the browser
 	}
-	return versionSummary{ID: v.ID, Version: v.Version, Status: v.Status, Immutable: v.Immutable, RenderStatus: v.RenderStatus,
-		RenderError: v.RenderError, RenderedAt: v.RenderedAt, Checksum: v.Checksum, ApprovedAt: v.ApprovedAt, CreatedAt: v.CreatedAt, ExportKeys: formats}
+	return versionSummary{ID: v.ID, Version: v.Version, Status: v.Status, Immutable: v.Immutable, ClientVisible: v.ClientVisible,
+		RenderStatus: v.RenderStatus, RenderError: v.RenderError, RenderedAt: v.RenderedAt, Checksum: v.Checksum,
+		ApprovedAt: v.ApprovedAt, ClientApprovedAt: v.ClientApprovedAt, CreatedAt: v.CreatedAt, ExportKeys: formats}
 }
 
 type reportPage struct {
@@ -557,7 +560,8 @@ type reportPage struct {
 	GuideURL    string           `json:"guideUrl"`
 	Formats     []string         `json:"formats"`
 	// NextStatuses are the workflow moves this person may make now.
-	NextStatuses []string `json:"nextStatuses"`
+	NextStatuses  []string `json:"nextStatuses"`
+	WorkflowNotes []string `json:"workflowNotes,omitempty"`
 }
 
 // GET /api/app/reports/reports/{id} (ReportPage)
@@ -594,9 +598,10 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 		writeV1Error(w, r, err)
 		return
 	}
+	next, notes := permittedNextStatusesForActor(ws.Report.Status, roles, actor.UserID, ws.Current)
 	out := reportPage{TimeZone: actor.TimeZone, Report: ws.Report, Current: summarise(ws.Current), Versions: []versionSummary{},
 		Transitions: ws.Transitions, Exam: model.Exam, ExamIssues: []string{}, ExamStem: "OSAI-OS-XXXXX-Exam-Report",
-		GuideURL: OSAIGuideURL, Formats: Formats, NextStatuses: permittedNextStatuses(ws.Report.Status, roles)}
+		GuideURL: OSAIGuideURL, Formats: Formats, NextStatuses: next, WorkflowNotes: notes}
 	for _, v := range ws.Versions {
 		out.Versions = append(out.Versions, summarise(v))
 		if v.Version == ws.Current.Version-1 {

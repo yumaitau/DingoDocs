@@ -691,4 +691,22 @@ func TestReportTemplateClientVisibilityChunkedActionsAndArchivedEdit(t *testing.
 	if rp.Current.Version != 2 {
 		t.Fatalf("expected revision v2 after chunked create-revision, got %d", rp.Current.Version)
 	}
+
+	// Author in internal_review should not be offered qa_approved (SoD) and should receive a workflow note,
+	// while clientVisible and clientApprovedAt are surfaced on version summaries.
+	h.exec(`update reports set status = 'internal_review' where id = $1`, reportID)
+	h.exec(`update report_versions set status = 'internal_review', created_by = $2, client_visible = true, client_approved_at = now() where report_id = $1 and version = 2`, reportID, h.author)
+	rp = decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if slices.Contains(rp.NextStatuses, "qa_approved") {
+		t.Fatalf("author offered SoD-blocked qa_approved in nextStatuses: %v", rp.NextStatuses)
+	}
+	if len(rp.WorkflowNotes) == 0 {
+		t.Fatalf("expected SoD workflowNote for author in internal_review")
+	}
+	if !rp.Current.ClientVisible {
+		t.Fatalf("expected Current.ClientVisible=true on reportPage")
+	}
+	if rp.Current.ClientApprovedAt == nil {
+		t.Fatalf("expected Current.ClientApprovedAt to be populated on reportPage")
+	}
 }

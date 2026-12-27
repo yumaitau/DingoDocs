@@ -236,6 +236,120 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     ).toBeEnabled();
     expect(screen.getByRole("button", { name: "PDF" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "DOCX" })).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Manage portal sharing" }),
+    ).toHaveAttribute("href", "/engagements/eng-1?view=client-portal");
+  });
+
+  it("shows inline action errors, workflow notes, portal sharing state, and client approval without crashing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST" && url.endsWith("/transition")) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "domain_error",
+                message: "Generate final exports before publication",
+              },
+            }),
+            { status: 422, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            timeZone: "Australia/Sydney",
+            report: {
+              id: "rep-3",
+              title: "Portal Review Report",
+              status: "approved",
+              engagementId: "eng-9",
+            },
+            current: {
+              id: "ver-2",
+              version: 2,
+              status: "approved",
+              immutable: false,
+              clientVisible: false,
+              renderStatus: "not_requested",
+              renderError: null,
+              renderedAt: null,
+              checksum: null,
+              approvedAt: "2026-12-20T00:30:00Z",
+              clientApprovedAt: "2026-12-20T02:00:00Z",
+              createdAt: "2026-12-20T00:00:00Z",
+              exportFormats: {},
+            },
+            versions: [
+              {
+                id: "ver-2",
+                version: 2,
+                status: "approved",
+                immutable: false,
+                clientVisible: false,
+                renderStatus: "not_requested",
+                renderError: null,
+                renderedAt: null,
+                checksum: null,
+                approvedAt: "2026-12-20T00:30:00Z",
+                clientApprovedAt: "2026-12-20T02:00:00Z",
+                createdAt: "2026-12-20T00:00:00Z",
+                exportFormats: {},
+              },
+              {
+                id: "ver-1",
+                version: 1,
+                status: "superseded",
+                immutable: true,
+                clientVisible: true,
+                renderStatus: "completed",
+                renderError: null,
+                renderedAt: "2026-12-19T00:00:00Z",
+                checksum: "oldsum",
+                approvedAt: "2026-12-19T00:00:00Z",
+                createdAt: "2026-12-19T00:00:00Z",
+                exportFormats: { pdf: "available" },
+              },
+            ],
+            transitions: [],
+            diff: null,
+            exam: null,
+            examIssues: [],
+            examStem: "OSAI-OS-XXXXX-Exam-Report",
+            guideUrl: "https://help.offsec.com/hc/en-us/articles/example",
+            formats: ["pdf"],
+            nextStatuses: ["published", "changes_requested"],
+            workflowNotes: ["Generate exports before publishing this version."],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+
+    renderRoutes("/reports/rep-3", <ReportPage />, "/reports/:id");
+    expect(
+      await screen.findByRole("heading", { name: "Portal Review Report" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Generate exports before publishing this version."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Shared in portal")).toBeInTheDocument();
+    expect(screen.getByText("v1 shared")).toBeInTheDocument();
+    expect(screen.getByText("Client approval")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Manage portal sharing" }),
+    ).toHaveAttribute("href", "/engagements/eng-9?view=client-portal");
+
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Apply transition" }).closest("form")!,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Generate final exports before publication",
+    );
+    // Page remains usable instead of crashing to the route error boundary.
+    expect(
+      screen.getByRole("heading", { name: "Portal Review Report" }),
+    ).toBeInTheDocument();
   });
 
   it("explains a locked report and links back to it instead of the editor", async () => {

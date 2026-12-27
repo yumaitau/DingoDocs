@@ -431,12 +431,15 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
           </div>
           <ul className="divide-y">
             {portal.reports.map((report) => {
-              const shareable = [
-                "client_review",
-                "approved",
-                "published",
-                "superseded",
-              ].includes(report.versionStatus);
+              const archived = report.reportStatus === "archived";
+              const shareable =
+                !archived &&
+                [
+                  "client_review",
+                  "approved",
+                  "published",
+                  "superseded",
+                ].includes(report.versionStatus);
               return (
                 <li
                   key={report.versionId}
@@ -448,6 +451,7 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                     </p>
                     <p className="text-xs capitalize text-slate-500">
                       {humanise(report.versionStatus)}
+                      {archived ? " · report archived" : ""}
                     </p>
                   </div>
                   <form

@@ -13,6 +13,7 @@ import { Link, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import {
+  ApiError,
   action,
   api,
   browserNavigation,
@@ -86,15 +87,20 @@ function useFormAction(invalidate: readonly unknown[][]) {
   return { run, error, pending };
 }
 
-/**
- * The Next report pages posted native `<form action={serverAction}>`; a
- * thrown action error rendered the (app)/error.tsx boundary ("Something
- * went wrong", never the message). Rethrowing during render sends it to
- * the route errorElement, which renders the same fallback.
- */
 function ActionError({ error }: { error: unknown }) {
-  if (error) throw error;
-  return null;
+  if (!error) return null;
+  const message =
+    error instanceof ApiError || error instanceof Error
+      ? error.message
+      : "The action could not be completed";
+  return (
+    <p
+      role="alert"
+      className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+    >
+      {message}
+    </p>
+  );
 }
 
 type ListData = {
@@ -257,11 +263,13 @@ type VersionSummary = {
   version: number;
   status: string;
   immutable: boolean;
+  clientVisible?: boolean;
   renderStatus: string;
   renderError: string | null;
   renderedAt: string | null;
   checksum: string | null;
   approvedAt: string | null;
+  clientApprovedAt?: string | null;
   createdAt: string;
   exportFormats: Record<string, string>;
 };
@@ -290,6 +298,7 @@ type ReportData = {
   guideUrl: string;
   formats: string[];
   nextStatuses: string[];
+  workflowNotes?: string[];
 };
 
 export function reportPollInterval(
@@ -373,6 +382,12 @@ export function ReportPage() {
   const encodedReportId = encodeURIComponent(report.id);
   const base = `/api/app/reports/reports/${encodedReportId}`;
   const guideHref = safeExternalHttpUrl(data.guideUrl);
+  const portalHref = `/engagements/${encodeURIComponent(report.engagementId)}?view=client-portal`;
+  const sharedVersions = versions.filter((version) => version.clientVisible);
+  const sharedEarlier = sharedVersions.filter(
+    (version) => version.id !== current.id,
+  );
+  const workflowNotes = data.workflowNotes ?? [];
   return (
     <>
       <PageHeader
@@ -555,9 +570,14 @@ export function ReportPage() {
                   key={version.id}
                   className="flex items-center justify-between gap-3 py-3 text-sm"
                 >
-                  <span>
-                    Version {version.version} ·{" "}
-                    {version.status.replaceAll("_", " ")}
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>
+                      Version {version.version} ·{" "}
+                      {version.status.replaceAll("_", " ")}
+                    </span>
+                    {version.clientVisible ? (
+                      <StatusPill tone="success">Shared in portal</StatusPill>
+                    ) : null}
                   </span>
                   <span className="text-xs text-slate-500">
                     {version.immutable
@@ -639,9 +659,16 @@ export function ReportPage() {
               Now: {report.status.replaceAll("_", " ")}. Every move is recorded
               in the audit trail.
             </p>
+            {workflowNotes.length ? (
+              <ul className="mt-3 space-y-1 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                {workflowNotes.map((note) => (
+                  <li key={note}>{note}</li>
+                ))}
+              </ul>
+            ) : null}
             {data.nextStatuses.length ? (
               <TransitionForm
-                key={report.status}
+                key={`${report.status}:${data.nextStatuses.join(",")}`}
                 statuses={data.nextStatuses}
                 pending={transition.pending}
                 error={transition.error}
@@ -676,7 +703,47 @@ export function ReportPage() {
                     : "Pending"}
                 </dd>
               </div>
+              {current.clientApprovedAt ? (
+                <div>
+                  <dt className="text-xs text-slate-500">Client approval</dt>
+                  <dd>
+                    {formatDateTime(current.clientApprovedAt, data.timeZone)}
+                  </dd>
+                </div>
+              ) : null}
             </dl>
+          </section>
+          <section className="rounded-xl border bg-paper p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-semibold">Client portal</h2>
+              <StatusPill
+                tone={
+                  current.clientVisible || sharedEarlier.length
+                    ? "success"
+                    : "neutral"
+                }
+              >
+                {current.clientVisible
+                  ? "Shared"
+                  : sharedEarlier.length === 1
+                    ? `v${sharedEarlier[0].version} shared`
+                    : sharedEarlier.length > 1
+                      ? `${sharedEarlier.length} versions shared`
+                      : "Not shared"}
+              </StatusPill>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">
+              {current.clientVisible
+                ? `Version ${current.version} is visible to authorised contacts in the client portal.`
+                : sharedEarlier.length === 1
+                  ? `Version ${sharedEarlier[0].version} is visible in the client portal; version ${current.version} is not shared.`
+                  : sharedEarlier.length > 1
+                    ? `Versions ${sharedEarlier.map((v) => v.version).join(", ")} are visible in the client portal; version ${current.version} is not shared.`
+                    : "No version of this report is currently shared in the client portal."}
+            </p>
+            <Button asChild variant="secondary" size="sm" className="mt-3">
+              <Link to={portalHref}>Manage portal sharing</Link>
+            </Button>
           </section>
         </aside>
       </div>

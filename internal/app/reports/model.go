@@ -235,6 +235,12 @@ func DiffReportVersions(left, right *DocumentModel) VersionDiff {
 	sort.Strings(d.Added)
 	sort.Strings(d.Removed)
 	sort.Strings(d.Changed)
+	sectionTitle := func(d SectionDefinition) string {
+		if title := strings.TrimSpace(deref(d.Title)); title != "" {
+			return title
+		}
+		return strings.ReplaceAll(d.Type, "_", " ")
+	}
 	type prev struct{ title, content, typ string }
 	leftSections := map[string]prev{}
 	var leftOrder []string
@@ -242,11 +248,11 @@ func DiffReportVersions(left, right *DocumentModel) VersionDiff {
 		if _, seen := leftSections[s.Definition.ID]; !seen {
 			leftOrder = append(leftOrder, s.Definition.ID)
 		}
-		leftSections[s.Definition.ID] = prev{or(s.Definition.Title, s.Definition.Type), deref(s.Content), s.Definition.Type}
+		leftSections[s.Definition.ID] = prev{sectionTitle(s.Definition), deref(s.Content), s.Definition.Type}
 	}
 	var changed []string
 	for _, s := range right.Sections {
-		title := or(s.Definition.Title, s.Definition.Type)
+		title := sectionTitle(s.Definition)
 		p, ok := leftSections[s.Definition.ID]
 		if !ok || p.content != deref(s.Content) || p.title != title || p.typ != s.Definition.Type {
 			changed = append(changed, title)

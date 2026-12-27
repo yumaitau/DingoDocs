@@ -762,8 +762,10 @@ where organisation_id = $1 and engagement_id = $2 and deleted_at is null order b
 		return nil, err
 	}
 	rows, err = q.Query(ctx, `select r.id, r.title, r.status::text, rv.id, rv.version, rv.status::text, rv.client_visible
-from reports r join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version
-where r.organisation_id = $1 and r.engagement_id = $2 order by r.title asc, rv.id asc`, organisationID, engagementID)
+from reports r join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id
+where r.organisation_id = $1 and r.engagement_id = $2
+  and (rv.version = r.current_version or rv.client_visible = true or (r.status <> 'archived' and rv.status::text = any($3)))
+order by r.title asc, rv.version desc, rv.id desc`, organisationID, engagementID, portalReportStatuses)
 	if err != nil {
 		return nil, err
 	}

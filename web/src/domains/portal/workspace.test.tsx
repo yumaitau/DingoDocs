@@ -432,4 +432,70 @@ describe("ClientPortalSection", () => {
       "The requested portal resource was not found",
     );
   });
+
+  it("disables Share for archived reports while keeping Hide enabled for shared versions", async () => {
+    mockFetch({
+      ...administration,
+      reports: [
+        {
+          reportId: "r-arch-hidden",
+          title: "Archived report",
+          reportStatus: "archived",
+          version: 1,
+          versionId: "rv-arch-1",
+          versionStatus: "published",
+          clientVisible: false,
+        },
+        {
+          reportId: "r-arch-shared",
+          title: "Archived shared report",
+          reportStatus: "archived",
+          version: 1,
+          versionId: "rv-arch-2",
+          versionStatus: "published",
+          clientVisible: true,
+        },
+        {
+          reportId: "r-sup",
+          title: "Revised report",
+          reportStatus: "draft",
+          version: 2,
+          versionId: "rv-sup-2",
+          versionStatus: "draft",
+          clientVisible: false,
+        },
+        {
+          reportId: "r-sup",
+          title: "Revised report",
+          reportStatus: "draft",
+          version: 1,
+          versionId: "rv-sup-1",
+          versionStatus: "superseded",
+          clientVisible: true,
+        },
+      ],
+    });
+    renderSection(<ClientPortalSection {...props} />);
+    const archivedHidden = (
+      await screen.findByText("Archived report · v1")
+    ).closest("li")!;
+    expect(archivedHidden).toHaveTextContent("published · report archived");
+    expect(
+      within(archivedHidden).getByRole("button", { name: "Share" }),
+    ).toBeDisabled();
+
+    const archivedShared = screen
+      .getByText("Archived shared report · v1")
+      .closest("li")!;
+    expect(
+      within(archivedShared).getByRole("button", { name: "Hide" }),
+    ).toBeEnabled();
+
+    const supersededShared = screen
+      .getByText("Revised report · v1")
+      .closest("li")!;
+    expect(
+      within(supersededShared).getByRole("button", { name: "Hide" }),
+    ).toBeEnabled();
+  });
 });

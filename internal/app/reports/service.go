@@ -109,6 +109,29 @@ func permittedNextStatuses(from string, roles []authz.Role) []string {
 	return out
 }
 
+// permittedNextStatusesForActor filters permittedNextStatuses by the
+// separation-of-duties rules enforced by Transition, and returns short user
+// notes explaining any withheld move or prerequisite on the current version.
+func permittedNextStatusesForActor(from string, roles []authz.Role, userID string, current *VersionRow) ([]string, []string) {
+	moves := []string{}
+	notes := []string{}
+	for _, status := range permittedNextStatuses(from, roles) {
+		if status == "qa_approved" && current != nil && current.CreatedBy != nil && *current.CreatedBy == userID {
+			notes = append(notes, "Another reviewer must complete QA approval because you created this version.")
+			continue
+		}
+		if status == "approved" && current != nil && current.ApprovedBy != nil && *current.ApprovedBy == userID {
+			notes = append(notes, "Another approver must complete final approval because you completed QA approval.")
+			continue
+		}
+		if status == "published" && current != nil && current.RenderStatus != "completed" {
+			notes = append(notes, "Generate exports before publishing this version.")
+		}
+		moves = append(moves, status)
+	}
+	return moves, notes
+}
+
 // Kinds mirrors ReportKind.
 var Kinds = []string{"assessment", "attestation", "remediation_letter", "retest", "zero_finding"}
 

@@ -249,6 +249,25 @@ describe("portal engagement page", () => {
     );
   });
 
+  it("displays the client approval timestamp on approved reports", async () => {
+    const data = engagementData();
+    data.reports = [
+      {
+        ...data.reports[0],
+        reportStatus: "approved",
+        versionStatus: "approved",
+        clientApprovedAt: "2026-12-27T11:00:00.000Z",
+      },
+    ];
+    mockFetch(() => data);
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    expect(await screen.findByText(/approved 27 Dec 2026/)).toBeVisible();
+  });
+
   it("hides every write control for read-only grants", async () => {
     mockFetch(() => engagementData("read_only"));
     renderAt(
