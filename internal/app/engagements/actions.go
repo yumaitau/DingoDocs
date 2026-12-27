@@ -42,6 +42,8 @@ func (h *handlers) registerActions(r app.Router) {
 	// clients.ts
 	g.Post(p+"/create-client", detached(h.createClient))
 	g.Post(p+"/create-client-contact", detached(h.createClientContact))
+	g.Post(p+"/update-client-contact", detached(h.updateClientContact))
+	g.Post(p+"/delete-client-contact", detached(h.deleteClientContact))
 	g.Post(p+"/save-client-defaults", detached(h.saveClientDefaults))
 	// engagements.ts
 	g.Post(p+"/create-engagement", detached(h.createEngagement))
@@ -160,6 +162,19 @@ func parseContactEmail(raw string) (string, bool) {
 	return trimmed, true
 }
 
+func verifyActiveClientPortalUser(ctx context.Context, q db.Querier, orgID, userID string) error {
+	var verifiedUser string
+	err := q.QueryRow(ctx, `select u.id from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
+  and m.role in ('client_user', 'client_administrator')
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
+limit 1`, orgID, userID).Scan(&verifiedUser)
+	if db.IsNoRows(err) {
+		return errPlain("Portal user is not an active client member of this organisation")
+	}
+	return err
+}
+
 func (h *handlers) createClientContact(w http.ResponseWriter, r *http.Request) {
 	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
 	if err != nil {
@@ -227,32 +242,173 @@ func (h *handlers) createClientContact(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			if userID != nil {
-				var verifiedUser string
-				err := q.QueryRow(ctx, `select u.id from organisation_members m join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
-  and m.role in ('client_user', 'client_administrator')
-  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
-limit 1`, actor.OrganisationID, *userID).Scan(&verifiedUser)
-				if db.IsNoRows(err) {
-					return errPlain("Portal user is not an active client member of this organisation")
-				}
-				if err != nil {
+				if err := verifyActiveClientPortalUser(ctx, q, actor.OrganisationID, *userID); err != nil {
 					return err
 				}
 			}
-			if _, err := q.Exec(ctx, `insert into client_contacts (id, organisation_id, client_id, user_id, name, email, phone, role, contact_type)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-				id, actor.OrganisationID, *clientID, userID, *name, emailVal, emptyToNil(phone), emptyToNil(role), ct); err != nil {
-				if db.IsUniqueViolation(err) {
+			var existingID string
+			var deletedAt *time.Time
+			err := q.QueryRow(ctx, `select id, deleted_at from client_contacts
+where organisation_id = $1 and client_id = $2 and email = $3 limit 1 for update`,
+				actor.OrganisationID, *clientID, emailVal).Scan(&existingID, &deletedAt)
+			if err == nil {
+				if deletedAt == nil {
 					return errTransition("A contact with this email already exists for this client")
 				}
+				id = existingID
+				if _, err := q.Exec(ctx, `update client_contacts
+set deleted_at = null, name = $1, user_id = $2, phone = $3, role = $4, contact_type = $5
+where id = $6 and organisation_id = $7`,
+					*name, userID, emptyToNil(phone), emptyToNil(role), ct, id, actor.OrganisationID); err != nil {
+					return err
+				}
+			} else if !db.IsNoRows(err) {
 				return err
+			} else {
+				if _, err := q.Exec(ctx, `insert into client_contacts (id, organisation_id, client_id, user_id, name, email, phone, role, contact_type)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+					id, actor.OrganisationID, *clientID, userID, *name, emailVal, emptyToNil(phone), emptyToNil(role), ct); err != nil {
+					if db.IsUniqueViolation(err) {
+						return errTransition("A contact with this email already exists for this client")
+					}
+					return err
+				}
 			}
 			return h.s.record(ctx, auditEvent(actor, "client_contact.created", "client", *clientID, map[string]any{
 				"contactId":        id,
 				"email":            emailVal,
 				"contactType":      ct,
 				"portalUserLinked": userID != nil,
+			}))
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func (h *handlers) updateClientContact(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	clientID := val.str(in, "clientId", strSpec{uuid: true})
+	contactID := val.str(in, "contactId", strSpec{uuid: true})
+	rawUserID := val.str(in, "userId", strSpec{trim: true, optional: true})
+	var userID *string
+	if rawUserID != nil && *rawUserID != "" {
+		if !db.IsUUID(*rawUserID) {
+			val.add([]any{"userId"}, "invalid_format", "Invalid portal user")
+		} else {
+			u := *rawUserID
+			userID = &u
+		}
+	}
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var existingClient string
+			if err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+				*clientID, actor.OrganisationID).Scan(&existingClient); db.IsNoRows(err) {
+				return errPlain("Client not found")
+			} else if err != nil {
+				return err
+			}
+			var existingEmail string
+			if err := q.QueryRow(ctx, `select email from client_contacts where id = $1 and client_id = $2 and organisation_id = $3 and deleted_at is null limit 1 for update`,
+				*contactID, *clientID, actor.OrganisationID).Scan(&existingEmail); db.IsNoRows(err) {
+				return errPlain("Contact not found")
+			} else if err != nil {
+				return err
+			}
+			if userID != nil {
+				if err := verifyActiveClientPortalUser(ctx, q, actor.OrganisationID, *userID); err != nil {
+					return err
+				}
+			}
+			if _, err := q.Exec(ctx, `update client_contacts set user_id = $1 where id = $2 and organisation_id = $3 and deleted_at is null`,
+				userID, *contactID, actor.OrganisationID); err != nil {
+				return err
+			}
+			if userID == nil {
+				if _, err := q.Exec(ctx, `delete from engagement_contacts where organisation_id = $1 and contact_id = $2`,
+					actor.OrganisationID, *contactID); err != nil {
+					return err
+				}
+			}
+			return h.s.record(ctx, auditEvent(actor, "client_contact.updated", "client", *clientID, map[string]any{
+				"contactId":        *contactID,
+				"email":            existingEmail,
+				"portalUserLinked": userID != nil,
+			}))
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func (h *handlers) deleteClientContact(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	clientID := val.str(in, "clientId", strSpec{uuid: true})
+	contactID := val.str(in, "contactId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var existingClient string
+			if err := q.QueryRow(ctx, `select id from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
+				*clientID, actor.OrganisationID).Scan(&existingClient); db.IsNoRows(err) {
+				return errPlain("Client not found")
+			} else if err != nil {
+				return err
+			}
+			var existingEmail string
+			if err := q.QueryRow(ctx, `select email from client_contacts where id = $1 and client_id = $2 and organisation_id = $3 and deleted_at is null limit 1 for update`,
+				*contactID, *clientID, actor.OrganisationID).Scan(&existingEmail); db.IsNoRows(err) {
+				return errPlain("Contact not found")
+			} else if err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `delete from engagement_contacts where organisation_id = $1 and contact_id = $2`,
+				actor.OrganisationID, *contactID); err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `update client_contacts set deleted_at = now(), user_id = null where id = $1 and organisation_id = $2 and deleted_at is null`,
+				*contactID, actor.OrganisationID); err != nil {
+				return err
+			}
+			return h.s.record(ctx, auditEvent(actor, "client_contact.deleted", "client", *clientID, map[string]any{
+				"contactId": *contactID,
+				"email":     existingEmail,
 			}))
 		})
 	})

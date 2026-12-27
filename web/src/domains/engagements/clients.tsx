@@ -3,6 +3,7 @@ import { Building2, Plus, Search } from "lucide-react";
 import { useEffect, useRef, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { cn, countLabel } from "@/lib/utils";
@@ -243,6 +244,7 @@ type ClientPageData = {
     contactType: string;
     role?: string | null;
     phone?: string | null;
+    userId?: string | null;
     portalUserLinked?: boolean;
   }>;
   contactCount?: number;
@@ -340,21 +342,82 @@ export function ClientPage() {
           {contacts.length ? (
             <ul className="divide-y">
               {contacts.map((contact) => (
-                <li key={contact.id} className="px-5 py-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium">{contact.name}</p>
-                    {contact.portalUserLinked ? (
-                      <StatusPill tone="info">portal account</StatusPill>
+                <li key={contact.id} className="space-y-2.5 px-5 py-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-medium">{contact.name}</p>
+                        {contact.portalUserLinked ? (
+                          <StatusPill tone="info">portal account</StatusPill>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {contact.email} · {contact.contactType}
+                        {contact.role ? ` · ${contact.role}` : ""}
+                      </p>
+                      {contact.phone ? (
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {contact.phone}
+                        </p>
+                      ) : null}
+                    </div>
+                    {canManageContacts ? (
+                      <ActionForm
+                        path={`${P}/delete-client-contact`}
+                        reset={false}
+                      >
+                        <input
+                          type="hidden"
+                          name="clientId"
+                          value={client.id}
+                        />
+                        <input
+                          type="hidden"
+                          name="contactId"
+                          value={contact.id}
+                        />
+                        <ConfirmButton
+                          title="Remove client contact?"
+                          description={`Removing ${contact.name} (${contact.email}) also revokes any portal access granted to this contact on engagements.`}
+                          confirmLabel="Remove contact"
+                          aria-label={`Remove ${contact.name}`}
+                        >
+                          Remove
+                        </ConfirmButton>
+                      </ActionForm>
                     ) : null}
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {contact.email} · {contact.contactType}
-                    {contact.role ? ` · ${contact.role}` : ""}
-                  </p>
-                  {contact.phone ? (
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {contact.phone}
-                    </p>
+                  {canManageContacts &&
+                  (portalUsers.length > 0 || contact.portalUserLinked) ? (
+                    <ActionForm
+                      key={`${contact.id}:${contact.userId ?? ""}`}
+                      path={`${P}/update-client-contact`}
+                      reset={false}
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      <input type="hidden" name="clientId" value={client.id} />
+                      <input
+                        type="hidden"
+                        name="contactId"
+                        value={contact.id}
+                      />
+                      <select
+                        name="userId"
+                        aria-label={`Portal account for ${contact.name}`}
+                        defaultValue={contact.userId ?? ""}
+                        className="h-8 min-w-0 flex-1 rounded-md border bg-paper px-2 text-xs"
+                      >
+                        <option value="">No portal account</option>
+                        {portalUsers.map((user) => (
+                          <option key={user.id} value={user.id}>
+                            {user.name} ({user.email})
+                          </option>
+                        ))}
+                      </select>
+                      <Button type="submit" size="sm" variant="secondary">
+                        Save
+                      </Button>
+                    </ActionForm>
                   ) : null}
                 </li>
               ))}

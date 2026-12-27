@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -288,6 +289,37 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
       }),
     });
 
+    const contactLinkSelect = screen.getByLabelText(
+      "Portal account for Alex Morgan",
+    );
+    fireEvent.change(contactLinkSelect, { target: { value: "u-portal-1" } });
+    fireEvent.submit(contactLinkSelect.closest("form")!);
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({
+      url: "/api/app/engagements/update-client-contact",
+      body: {
+        clientId: "c-1",
+        contactId: "k-1",
+        userId: "u-portal-1",
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Alex Morgan" }));
+    const removeDialog = await screen.findByRole("dialog", {
+      name: "Remove client contact?",
+    });
+    fireEvent.click(
+      within(removeDialog).getByRole("button", { name: "Remove contact" }),
+    );
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts[2]).toEqual({
+      url: "/api/app/engagements/delete-client-contact",
+      body: {
+        clientId: "c-1",
+        contactId: "k-1",
+      },
+    });
+
     fireEvent.change(screen.getByLabelText("Default page size"), {
       target: { value: "LETTER" },
     });
@@ -298,8 +330,8 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
       screen.getByRole("button", { name: "Save defaults" }).closest("form")!,
     );
 
-    await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1]).toEqual({
+    await waitFor(() => expect(posts).toHaveLength(4));
+    expect(posts[3]).toEqual({
       url: "/api/app/engagements/save-client-defaults",
       body: expect.objectContaining({
         clientId: "c-1",

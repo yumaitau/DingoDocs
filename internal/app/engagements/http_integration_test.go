@@ -326,9 +326,11 @@ func TestActionEndpointsWorkflows(t *testing.T) {
 	pageAfterContact := get("/clients/" + clientID)
 	contacts := pageAfterContact.Body["contacts"].([]any)
 	if len(contacts) != 1 || contacts[0].(map[string]any)["email"] != "jane.ciso@army.example" ||
-		contacts[0].(map[string]any)["portalUserLinked"] != true || pageAfterContact.Body["canManageContacts"] != true {
+		contacts[0].(map[string]any)["portalUserLinked"] != true || contacts[0].(map[string]any)["userId"] != portalUser ||
+		pageAfterContact.Body["canManageContacts"] != true {
 		t.Fatalf("unexpected client page contacts: %s", string(pageAfterContact.Raw))
 	}
+	contactID := contacts[0].(map[string]any)["id"].(string)
 	if n := e.scalar(`select count(*)::int from audit_events where action = 'client_contact.created' and target_id = $1`, clientID); n != int32(1) {
 		t.Fatalf("expected 1 client_contact.created audit event, got %v", n)
 	}
@@ -339,6 +341,41 @@ func TestActionEndpointsWorkflows(t *testing.T) {
 		t.Fatal(r.Status, string(r.Raw))
 	}
 	engID := strings.TrimPrefix(r.Body["redirect"].(string), "/engagements/")
+
+	// updating contact portal link, unlinking (revokes engagement grants), removing, and restoring same email
+	e.exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level) values ($1, $2, $3, 'standard')`, org, engID, contactID)
+	if r := post("/update-client-contact", map[string]any{"clientId": clientID, "contactId": contactID, "userId": alex}); r.Status != 422 {
+		t.Fatalf("update-client-contact non-client user status = %d, want 422 (%s)", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", "/api/app/engagements/update-client-contact", map[string]any{"clientId": clientID, "contactId": contactID, "userId": ""}, e.sessionCookie(alex, org), ""); r.Status != 403 {
+		t.Fatalf("consultant update-client-contact status = %d, want 403", r.Status)
+	}
+	if r := post("/update-client-contact", map[string]any{"clientId": clientID, "contactId": contactID, "userId": ""}); r.Status != 200 {
+		t.Fatalf("unlink client contact status = %d %s", r.Status, string(r.Raw))
+	}
+	if grants := e.scalar(`select count(*)::int from engagement_contacts where contact_id = $1`, contactID); grants != int32(0) {
+		t.Fatalf("expected engagement_contacts revoked on unlink, got %v", grants)
+	}
+	if r := post("/update-client-contact", map[string]any{"clientId": clientID, "contactId": contactID, "userId": portalUser}); r.Status != 200 {
+		t.Fatalf("relink client contact status = %d %s", r.Status, string(r.Raw))
+	}
+	e.exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level) values ($1, $2, $3, 'standard')`, org, engID, contactID)
+	if r := post("/delete-client-contact", map[string]any{"clientId": clientID, "contactId": contactID}); r.Status != 200 {
+		t.Fatalf("delete-client-contact status = %d %s", r.Status, string(r.Raw))
+	}
+	if grants := e.scalar(`select count(*)::int from engagement_contacts where contact_id = $1`, contactID); grants != int32(0) {
+		t.Fatalf("expected engagement_contacts revoked on contact delete, got %v", grants)
+	}
+	if len(get("/clients/" + clientID).Body["contacts"].([]any)) != 0 {
+		t.Fatalf("expected deleted contact hidden from client page")
+	}
+	// Re-adding a contact with the same email restores the soft-deleted row cleanly.
+	if r := post("/create-client-contact", map[string]any{"clientId": clientID, "name": "Jane Restored", "email": "jane.ciso@army.example", "userId": portalUser}); r.Status != 200 {
+		t.Fatalf("restore deleted contact status = %d %s", r.Status, string(r.Raw))
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where action in ('client_contact.updated', 'client_contact.deleted') and target_id = $1`, clientID); n != int32(3) {
+		t.Fatalf("expected 3 contact update/delete audit events, got %v", n)
+	}
 	if v := e.scalar(`select (retain_until is not null and status = 'scoping' and reference like 'ENG-%')::text from engagements where id = $1`, engID); v != "true" {
 		t.Fatal(v)
 	}
