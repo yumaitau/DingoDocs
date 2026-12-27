@@ -282,7 +282,7 @@ export function TasksPage() {
           className="flex flex-wrap items-center gap-2"
         >
           {board ? <input type="hidden" name="view" value="board" /> : null}
-          <label className="relative block w-full max-w-sm flex-1">
+          <label className="relative block basis-full sm:max-w-sm sm:basis-auto sm:flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
             <span className="sr-only">Search tasks</span>
             <input

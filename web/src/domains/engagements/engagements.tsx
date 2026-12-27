@@ -191,7 +191,7 @@ export function EngagementsPage() {
                         {engagement.status.replaceAll("_", " ")}
                       </StatusPill>
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
+                    <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
                       <CalendarDays className="mr-1.5 inline size-3.5" />
                       {formatDate(engagement.startDate)} –{" "}
                       {formatDate(engagement.endDate)}

@@ -21,12 +21,12 @@ export function StatusPill({
   return (
     <span
       className={cn(
-        "inline-flex w-fit items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
+        "inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium",
         tones[tone],
         className,
       )}
     >
-      <Circle aria-hidden="true" className="size-1.5 fill-current" />
+      <Circle aria-hidden="true" className="size-1.5 shrink-0 fill-current" />
       {children}
     </span>
   );
