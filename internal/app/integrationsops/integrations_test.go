@@ -256,6 +256,12 @@ func TestNotificationContentMinimalAndQueued(t *testing.T) {
 		err.Error() != "in-app notifications require an organisation member" {
 		t.Fatalf("banned member in-app accepted: %v", err)
 	}
+	expiredBan := f.user()
+	f.member(f.org, expiredBan, "consultant")
+	f.exec(`update users set banned = true, ban_expires = now() - interval '1 hour' where id = $1`, expiredBan)
+	if _, err := f.svc.CreateNotificationChannel(ctx, f.actor(), ChannelInput{Name: "expired-ban in-app", Provider: "in_app", Configuration: ChannelConfiguration{UserID: expiredBan}}); err != nil {
+		t.Fatalf("expired-ban member in-app rejected: %v", err)
+	}
 	if _, err := f.svc.CreateNotificationChannel(ctx, f.actor(), ChannelInput{Name: "private", Provider: "slack", Configuration: ChannelConfiguration{URL: "https://10.0.0.1/hook"}}); err == nil {
 		t.Fatal("private URL accepted")
 	}

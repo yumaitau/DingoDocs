@@ -141,7 +141,7 @@ func (s *Service) insertInbox(ctx context.Context, organisationID, actorUserID, 
 	if len(audience) == 0 {
 		return nil
 	}
-	where := "m.organisation_id = " + org + " and m.deleted_at is null and u.disabled_at is null and u.banned = false and (" + strings.Join(audience, " or ") + ")"
+	where := "m.organisation_id = " + org + " and m.deleted_at is null and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) and (" + strings.Join(audience, " or ") + ")"
 	if actorUserID != "" {
 		where += " and m.user_id <> " + args.Add(actorUserID)
 	}

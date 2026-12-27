@@ -366,7 +366,7 @@ func (d *Delivery) providerSend(ctx context.Context, provider string, configurat
 			where exists (
 			  select 1 from organisation_members m join users u on u.id = m.user_id
 			  where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
-			    and u.disabled_at is null and u.banned = false)`,
+			    and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())))`,
 			message.organisationID, configuration.UserID, message.eventType, message.title, message.actionURL)
 		if err != nil {
 			return err

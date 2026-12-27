@@ -454,6 +454,21 @@ func TestDeliverNotificationProviders(t *testing.T) {
 	if disabledCount != 0 {
 		t.Fatalf("expected 0 notifications for disabled member, got %d", disabledCount)
 	}
+
+	// Members whose temporary ban has expired remain eligible for in-app delivery.
+	expiredBanUser := uuid(t, f.pool)
+	mustExec(t, f.pool, `insert into users (id, name, email, email_verified, banned, ban_expires) values ($1::uuid, 'Expired Ban Member', $1::text || '@test.invalid', true, true, now() - interval '1 hour')`, expiredBanUser)
+	mustExec(t, f.pool, `insert into organisation_members (organisation_id, user_id, role, joined_at) values ($1, $2, 'consultant', now())`, f.organisation, expiredBanUser)
+	t.Cleanup(func() { f.pool.Exec(ctx, "delete from users where id = $1", expiredBanUser) })
+	expiredDelivery := queue("in_app", map[string]string{"userId": expiredBanUser})
+	if err := d.DeliverNotification(ctx, expiredDelivery); err != nil {
+		t.Fatalf("expired-ban member in-app delivery failed: %v", err)
+	}
+	var expiredCount int
+	f.pool.QueryRow(ctx, `select count(*) from notifications where organisation_id = $1 and user_id = $2`, f.organisation, expiredBanUser).Scan(&expiredCount)
+	if expiredCount != 1 {
+		t.Fatalf("expected 1 notification for expired-ban member, got %d", expiredCount)
+	}
 }
 
 func TestEnqueueScheduledRetentionIsIdempotent(t *testing.T) {

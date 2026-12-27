@@ -620,7 +620,7 @@ func (s *Service) AssignEngagementMember(ctx context.Context, a Actor, engagemen
 		err := s.d.DB.Q(ctx).QueryRow(ctx, `select m.role::text from organisation_members m
 join users u on u.id = m.user_id
 where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
-  and u.disabled_at is null and u.banned = false limit 1`, a.OrganisationID, userID).Scan(&memberRole)
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`, a.OrganisationID, userID).Scan(&memberRole)
 		if db.IsNoRows(err) {
 			return errScope("User is not an active member")
 		}
@@ -814,7 +814,7 @@ join organisation_members m on m.organisation_id = em.organisation_id and m.user
 join users u on u.id = em.user_id
 where em.organisation_id = $1 and em.engagement_id = $2 and em.user_id = $3
   and em.deleted_at is null and m.deleted_at is null
-  and u.disabled_at is null and u.banned = false limit 1`, a.OrganisationID, in.EngagementID, in.AssigneeID).Scan(&id)
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1`, a.OrganisationID, in.EngagementID, in.AssigneeID).Scan(&id)
 			if db.IsNoRows(err) {
 				return errScope("Assignee is not on the engagement")
 			}

@@ -597,6 +597,56 @@ func TestEngagementsAndAuthzEnforceActiveClient(t *testing.T) {
 		}
 	}
 
+	// Client roles are excluded from availableMembers; members with expired temporary bans remain assignable.
+	clientAccount := e.user("Portal Client Role")
+	e.member(org, clientAccount, "client_user")
+	expiredBanUser := e.user("Expired Ban Consultant")
+	e.member(org, expiredBanUser, "consultant")
+	e.exec(`update users set banned = true, ban_expires = now() - interval '1 hour' where id = $1`, expiredBanUser)
+	if r := e.do("POST", "/api/app/engagements/engagements/"+activeEng+"/assign-engagement-member", map[string]any{"userId": expiredBanUser, "role": "consultant"}, ownerCookies, ""); r.Status != 200 {
+		t.Fatalf("assign expired-ban member => %d %s, want 200", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", "/api/app/engagements/engagements/"+activeEng+"/create-workspace-task", map[string]any{"title": "Expired Ban Task", "priority": "normal", "assigneeId": expiredBanUser}, ownerCookies, ""); r.Status != 200 {
+		t.Fatalf("assign task to expired-ban member => %d %s, want 200", r.Status, string(r.Raw))
+	}
+	wsResp = e.do("GET", "/api/app/engagements/engagements/"+activeEng+"/workspace", nil, ownerCookies, "")
+	foundExpired := false
+	for _, raw := range wsResp.Body["availableMembers"].([]any) {
+		uid := raw.(map[string]any)["userId"]
+		if uid == clientAccount {
+			t.Fatalf("client_user leaked into availableMembers: %v", raw)
+		}
+		if uid == expiredBanUser {
+			foundExpired = true
+		}
+	}
+	if !foundExpired {
+		t.Fatalf("expired-ban member missing from availableMembers: %v", wsResp.Body["availableMembers"])
+	}
+
+	// /opportunities excludes opportunities belonging to soft-deleted clients.
+	retiredClient := e.client(org, "Retired Opp Client")
+	retiredOppID := httpx.NewUUID()
+	e.exec(`insert into opportunities (id, organisation_id, client_id, name, stage) values ($1, $2, $3, 'Retired Opp', 'lead')`, retiredOppID, org, retiredClient)
+	e.exec(`update clients set deleted_at = now() where id = $1`, retiredClient)
+	oppsResp := e.do("GET", "/api/app/engagements/opportunities", nil, ownerCookies, "")
+	if oppsResp.Status != 200 {
+		t.Fatalf("opportunities => %d %s", oppsResp.Status, string(oppsResp.Raw))
+	}
+	for _, raw := range oppsResp.Body["rows"].([]any) {
+		if raw.(map[string]any)["id"] == retiredOppID {
+			t.Fatalf("opportunity for soft-deleted client leaked into /opportunities: %v", raw)
+		}
+	}
+
+	// /tasks NewTaskHref skips archived/cancelled engagements even when they have earlier start dates.
+	e.exec(`update engagements set start_date = '2020-01-01' where id = $1`, archEng)
+	e.exec(`update engagements set start_date = '2026-06-01' where id = $1`, activeEng)
+	tasksResp := e.do("GET", "/api/app/engagements/tasks", nil, ownerCookies, "")
+	if tasksResp.Status != 200 || tasksResp.Body["newTaskHref"] != "/engagements/"+activeEng+"?view=tasks" {
+		t.Fatalf("tasks newTaskHref => %d %v, want active engagement %s", tasksResp.Status, tasksResp.Body["newTaskHref"], activeEng)
+	}
+
 	// /api/v1/clients?q= escapes LIKE wildcards literally.
 	percentClient := e.client(org, "100%_Literal Corp")
 	_ = percentClient

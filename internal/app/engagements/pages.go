@@ -501,7 +501,9 @@ order by u.name asc, m.id asc`, org, engagementID)
 	}
 	rows, err = q.Query(ctx, `select m.user_id, m.role::text, u.name, u.email from organisation_members m
 join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.deleted_at is null and u.disabled_at is null and u.banned = false
+where m.organisation_id = $1 and m.deleted_at is null
+  and m.role not in ('client_user', 'client_administrator')
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
 order by u.name asc, m.user_id asc`, org)
 	if ws.AvailableMembers, err = collect(rows, err, func(row pgx.Row) (availableMember, error) {
 		var m availableMember
@@ -915,7 +917,7 @@ func (h *handlers) pageOpportunities(w http.ResponseWriter, r *http.Request) {
 		q := h.d.DB.Q(ctx)
 		var oargs db.Args
 		oOrg := oargs.Add(actor.OrganisationID)
-		oConds := []string{"o.organisation_id = " + oOrg, "o.deleted_at is null"}
+		oConds := []string{"o.organisation_id = " + oOrg, "o.deleted_at is null", "(o.client_id is null or c.id is not null)"}
 		if vis := authz.ClientVisibility(actor, "o.client_id", &oargs); vis != "" {
 			oConds = append(oConds, "(o.client_id is null or "+vis+")")
 		}
@@ -1021,6 +1023,7 @@ where `+where+` order by t.due_at asc, t.id asc limit 100`, args.Values()...)
 		}
 		var eargs db.Args
 		ewhere := db.And("e.organisation_id = "+eargs.Add(actor.OrganisationID), "e.deleted_at is null", "c.deleted_at is null",
+			"e.archived_at is null", "e.status not in ('archived', 'cancelled')",
 			authz.EngagementVisibility(actor, "e.id", &eargs))
 		var first string
 		err = q.QueryRow(ctx, `select e.id from engagements e
