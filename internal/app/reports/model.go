@@ -484,6 +484,24 @@ func structuredSection(m *DocumentModel, t string) *structured {
 			items = append(items, fmt.Sprintf("%d. %s", n+1, signaturesTitle))
 		}
 		return &structured{kind: "list", items: items}
+	case "scope":
+		rows := [][]string{}
+		for _, r := range m.Scope {
+			rows = append(rows, []string{r.Name, r.Value, displayLabel(r.Status)})
+		}
+		return &structured{kind: "table", headers: []string{"Name", "Value", "Status"}, rows: rows}
+	case "assets":
+		rows := [][]string{}
+		for _, r := range m.Assets {
+			rows = append(rows, []string{r.Name, displayLabel(r.Type), r.Identifier, displayLabel(deref(r.Criticality))})
+		}
+		return &structured{kind: "table", headers: []string{"Asset", "Type", "Identifier", "Criticality"}, rows: rows}
+	case "evidence":
+		rows := [][]string{}
+		for _, r := range m.Evidence {
+			rows = append(rows, []string{r.Filename, r.MediaType, displayLabel(r.Classification), r.SHA256})
+		}
+		return &structured{kind: "table", headers: []string{"File", "Type", "Classification", "SHA-256"}, rows: rows}
 	case "document_control":
 		rows := [][]string{}
 		for _, r := range m.DocumentControl {

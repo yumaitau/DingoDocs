@@ -826,15 +826,6 @@ func docxDataSection(w *docxWriter, m *DocumentModel, t, bars, primary string) {
 			}
 		}
 		return
-	case "scope":
-		w.table([]string{"Name", "Value", "Status"}, scopeRows(m), primary)
-		return
-	case "assets":
-		w.table([]string{"Asset", "Type", "Identifier", "Criticality"}, assetRows(m, true), primary)
-		return
-	case "evidence":
-		w.table([]string{"File", "Type", "Classification", "SHA-256"}, evidenceRows(m, true), primary)
-		return
 	case "chart", "risk_matrix":
 		w.severityBars(m.SeverityCounts, bars, primary)
 		w.table([]string{"Severity", "Findings"}, SeverityChartRows(m.SeverityCounts), primary)

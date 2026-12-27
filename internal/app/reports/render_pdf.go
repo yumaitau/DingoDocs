@@ -478,12 +478,6 @@ func (d *pdfDoc) lead(m *DocumentModel, s ModelSection, bodySize float64) (float
 		}
 	case "chart", "risk_matrix":
 		return pdfChartHeight + 60, nil
-	case "scope":
-		return pdfTableLead(d, plainRow([]string{"Name", "Value", "Status"}), plainRows(scopeRows(m))), nil
-	case "assets":
-		return pdfTableLead(d, plainRow([]string{"Asset", "Type", "Identifier"}), plainRows(assetRows(m, false))), nil
-	case "evidence":
-		return pdfTableLead(d, plainRow([]string{"File", "Type", "Classification"}), plainRows(evidenceRows(m, false))), nil
 	}
 	if extra := structuredSection(m, def.Type); extra != nil && extra.kind == "table" {
 		return pdfTableLead(d, plainRow(extra.headers), extra.cells()), nil
@@ -541,12 +535,6 @@ func pdfDataSection(d *pdfDoc, m *DocumentModel, t, primary, primaryText, accent
 				d.field(fb)
 			}
 		}
-	case "scope":
-		pdfRows(d, []string{"Name", "Value", "Status"}, scopeRows(m), primaryText)
-	case "assets":
-		pdfRows(d, []string{"Asset", "Type", "Identifier"}, assetRows(m, false), primaryText)
-	case "evidence":
-		pdfRows(d, []string{"File", "Type", "Classification"}, evidenceRows(m, false), primaryText)
 	case "chart", "risk_matrix":
 		pdfSeverityChart(d, m.SeverityCounts, primary)
 		pdfRows(d, []string{"Severity", "Findings"}, SeverityChartRows(m.SeverityCounts), primaryText)

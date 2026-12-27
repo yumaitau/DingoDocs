@@ -1422,3 +1422,41 @@ func TestPPTXHasMasterLayoutAndTheme(t *testing.T) {
 		}
 	}
 }
+
+func TestPDFTablesIncludeCriticalityAndHashes(t *testing.T) {
+	hash := strings.Repeat("0123456789abcdef", 4)
+	for _, size := range []string{"A4", "LETTER"} {
+		m := fixtureModel()
+		m.Theme.PageSize = ptr(size)
+		m.Assets = []AssetRow{{"Payments gateway", "api", "arn:aws:apigateway:ap-southeast-2::/restapis/" + strings.Repeat("a1b2c3", 8), ptr("critical")}, {"Kiosk", "device", "10.20.30.40", nil}}
+		m.Evidence = []EvidenceRow{{"2026-06-18_tenant-b_invoice_export_response_body_redacted_final.png", "application/vnd.ms-powerpoint", "client_visible", hash}}
+		m.Sections = []ModelSection{{Definition: sec("assets", "assets", "Assets")}, {Definition: sec("evidence", "evidence", "Evidence")}}
+		runs := pdfRuns(t, mustRender(t, m, "pdf"))
+		right := pdfPageSizes[size][0] - pdfMarginSide
+		text, hashColumn := pdfText(runs), 0.0
+		for _, r := range runs {
+			if r.text == "SHA-256" {
+				hashColumn = r.x
+			}
+			if r.x > right {
+				t.Errorf("%s: %q starts outside the margin", size, r.text)
+			}
+		}
+		for _, want := range []string{"AssetTypeIdentifierCriticality", "FileTypeClassificationSHA-256", "Critical", "Client visible"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s is missing %q", size, want)
+			}
+		}
+		// The whole digest has to be there, in lines long enough to compare.
+		printed, lines := "", 0
+		for _, r := range runs {
+			if hashColumn > 0 && r.x == hashColumn && r.text != "SHA-256" {
+				printed += r.text
+				lines++
+			}
+		}
+		if printed != hash || lines > 4 {
+			t.Errorf("%s prints the hash as %q over %d lines", size, printed, lines)
+		}
+	}
+}

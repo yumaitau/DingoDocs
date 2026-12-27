@@ -282,12 +282,6 @@ func renderHTMLSection(m *DocumentModel, d SectionDefinition, content *string) s
 		}
 	}
 	switch d.Type {
-	case "scope":
-		body += htmlTable([]string{"Name", "Value", "Status"}, scopeRows(m))
-	case "assets":
-		body += htmlTable([]string{"Asset", "Type", "Identifier", "Criticality"}, assetRows(m, true))
-	case "evidence":
-		body += htmlTable([]string{"File", "Type", "Classification", "SHA-256"}, evidenceRows(m, true))
 	case "chart":
 		body += htmlSeverityChart(m.SeverityCounts, primary)
 	case "risk_matrix":
@@ -314,38 +308,6 @@ func renderHTMLSection(m *DocumentModel, d SectionDefinition, content *string) s
 		class += " page-break"
 	}
 	return `<section class="` + class + `"><h2>` + escapeHTML(sectionTitle(d)) + "</h2>" + body + "</section>"
-}
-
-func scopeRows(m *DocumentModel) [][]string {
-	rows := [][]string{}
-	for _, s := range m.Scope {
-		rows = append(rows, []string{s.Name, s.Value, displayLabel(s.Status)})
-	}
-	return rows
-}
-
-func assetRows(m *DocumentModel, criticality bool) [][]string {
-	rows := [][]string{}
-	for _, a := range m.Assets {
-		row := []string{a.Name, displayLabel(a.Type), a.Identifier}
-		if criticality {
-			row = append(row, displayLabel(deref(a.Criticality)))
-		}
-		rows = append(rows, row)
-	}
-	return rows
-}
-
-func evidenceRows(m *DocumentModel, sha bool) [][]string {
-	rows := [][]string{}
-	for _, e := range m.Evidence {
-		row := []string{e.Filename, e.MediaType, displayLabel(e.Classification)}
-		if sha {
-			row = append(row, e.SHA256)
-		}
-		rows = append(rows, row)
-	}
-	return rows
 }
 
 func htmlCode(code string) string {
@@ -565,12 +527,6 @@ func RenderMarkdown(m *DocumentModel) string {
 			}
 		}
 		switch d.Type {
-		case "scope":
-			out = append(out, markdownTable([]string{"Name", "Value", "Status"}, scopeRows(m))...)
-		case "assets":
-			out = append(out, markdownTable([]string{"Asset", "Type", "Identifier", "Criticality"}, assetRows(m, true))...)
-		case "evidence":
-			out = append(out, markdownTable([]string{"File", "Type", "Classification", "SHA-256"}, evidenceRows(m, true))...)
 		case "chart", "risk_matrix":
 			out = append(out, markdownTable([]string{"Severity", "Findings"}, SeverityChartRows(m.SeverityCounts))...)
 			if d.Type == "risk_matrix" && m.RiskMatrix != nil {

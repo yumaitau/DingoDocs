@@ -390,6 +390,7 @@ func (d *pdfDoc) flow(lines []pdfLine, height float64, align string) {
 // fitColumns shares total between columns. Columns stay equal unless that
 // would wrap a cell; then short columns keep to one line, the others keep room
 // for their longest word, and the rest follows how much text a column holds.
+// When even that is too wide, only the widest columns give way.
 func fitColumns(words, lines []float64, total float64) []float64 {
 	n := len(words)
 	out := make([]float64, n)
@@ -415,10 +416,25 @@ func fitColumns(words, lines []float64, total float64) []float64 {
 		sumWords += low[i]
 		sumLines += high[i]
 	}
+	limit := total // widest column that fits when the longest words do not
+	for left, wide := total, n; sumWords > total && wide > 0; {
+		limit = left / float64(wide)
+		was := wide
+		left, wide = total, n
+		for _, w := range low {
+			if w <= limit {
+				left -= w
+				wide--
+			}
+		}
+		if wide == was {
+			break
+		}
+	}
 	for i := range out {
 		switch {
 		case sumWords >= total:
-			out[i] = low[i] * total / sumWords
+			out[i] = min(low[i], limit)
 		case sumLines <= total:
 			out[i] = high[i] + (total-sumLines)/float64(n)
 		default:
