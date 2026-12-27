@@ -60,6 +60,13 @@ type LibraryData = {
   pagination: { page: number; pageSize: number; total: number };
 };
 
+const reviewStatuses = [
+  "draft",
+  "in_review",
+  "changes_requested",
+  "approved",
+] as const;
+
 export default function FindingsLibraryPage() {
   // The Next page exported no metadata, so the title was the root default
   // "DingoDocs" (usePageTitle() with no title).
@@ -67,16 +74,21 @@ export default function FindingsLibraryPage() {
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const severity = params.get("severity") ?? "";
+  const reviewStatus = params.get("reviewStatus") ?? "";
   const tag = params.get("tag") ?? "";
   const framework = params.get("framework") ?? "";
   const assessmentType = params.get("assessmentType") ?? "";
   const page = params.get("page") ?? "";
+  const hasFilters = Boolean(
+    q || severity || reviewStatus || tag || framework || assessmentType,
+  );
   const { data, isPending, isPlaceholderData, isError, error } = useQuery({
     queryKey: [
       "findings",
       "library",
       q,
       severity,
+      reviewStatus,
       tag,
       framework,
       assessmentType,
@@ -84,10 +96,21 @@ export default function FindingsLibraryPage() {
     ],
     queryFn: () =>
       api<LibraryData>("/api/app/findings/library", {
-        query: { q, severity, tag, framework, assessmentType, page },
+        query: {
+          q,
+          severity,
+          reviewStatus,
+          tag,
+          framework,
+          assessmentType,
+          page,
+        },
       }),
     placeholderData: keepPreviousData,
   });
+  const clientNames = new Map(
+    (data?.clients ?? []).map((client) => [client.id, client.name]),
+  );
   const listRef = useRef<HTMLElement>(null);
   const shownPage = useRef(page);
   useEffect(() => {
@@ -192,7 +215,11 @@ export default function FindingsLibraryPage() {
                       {matrix.name} · v{matrix.version}
                     </span>
                     <span className="text-xs text-slate-500">
-                      {matrix.clientId ? "Client" : "Organisation"}
+                      {matrix.clientId
+                        ? clientNames.get(matrix.clientId)
+                          ? `Client: ${clientNames.get(matrix.clientId)}`
+                          : "Client"
+                        : "Organisation"}
                       {matrix.isDefault ? " · default" : ""}
                     </span>
                   </li>
@@ -232,6 +259,21 @@ export default function FindingsLibraryPage() {
               </select>
             </label>
             <label className="text-sm font-medium">
+              Review status
+              <select
+                name="reviewStatus"
+                defaultValue={reviewStatus}
+                className={field}
+              >
+                <option value="">Any</option>
+                {reviewStatuses.map((status) => (
+                  <option key={status} value={status}>
+                    {status.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm font-medium">
               Tag
               <input
                 name="tag"
@@ -251,7 +293,7 @@ export default function FindingsLibraryPage() {
                 className={field}
               />
             </label>
-            <label className="text-sm font-medium sm:col-span-2">
+            <label className="text-sm font-medium">
               Assessment type
               <input
                 name="assessmentType"
@@ -261,10 +303,15 @@ export default function FindingsLibraryPage() {
                 className={field}
               />
             </label>
-            <div className="flex items-end">
+            <div className="flex items-end gap-2">
               <Button type="submit" variant="secondary">
                 Search
               </Button>
+              {hasFilters ? (
+                <Button asChild variant="secondary">
+                  <Link to="/findings-library">Reset</Link>
+                </Button>
+              ) : null}
             </div>
           </form>
           {data?.templates.length ? (
@@ -322,7 +369,8 @@ function LibraryPages({
     const next = new URLSearchParams(params);
     if (target > 1) next.set("page", String(target));
     else next.delete("page");
-    return `/findings-library?${next.toString()}`;
+    const query = next.toString();
+    return query ? `/findings-library?${query}` : "/findings-library";
   };
   return (
     <nav

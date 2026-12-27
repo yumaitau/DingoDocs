@@ -145,6 +145,7 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 	}
 	// The filters read JSON and arrays, so they run here over every match.
 	matches := FilterLibrary(templates, q.Get("severity"), q.Get("tag"), q.Get("framework"), q.Get("assessmentType"))
+	matches = filterLibraryByReviewStatus(matches, q.Get("reviewStatus"))
 	page = min(page, max(1, (len(matches)+libraryPageSize-1)/libraryPageSize))
 	first := (page - 1) * libraryPageSize
 	httpx.NoStore(w)
@@ -209,6 +210,20 @@ func FilterLibrary(rows []Template, severity, tag, framework, assessmentType str
 			continue
 		}
 		out = append(out, row)
+	}
+	return out
+}
+
+func filterLibraryByReviewStatus(rows []Template, reviewStatus string) []Template {
+	st := strings.ToLower(strings.TrimSpace(reviewStatus))
+	if st == "" {
+		return rows
+	}
+	out := []Template{}
+	for _, row := range rows {
+		if row.ReviewStatus == st {
+			out = append(out, row)
+		}
 	}
 	return out
 }

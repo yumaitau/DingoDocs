@@ -1014,6 +1014,11 @@ describe("FindingsLibraryPage", () => {
     expect(await screen.findByText("Standard Matrix · v2")).toBeInTheDocument();
     expect(screen.getByText("Organisation · default")).toBeInTheDocument();
     expect(screen.getByText("Harbour Matrix · v1")).toBeInTheDocument();
+    expect(screen.getByText("Client: Harbour Bank")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Reset" })).toHaveAttribute(
+      "href",
+      "/findings-library",
+    );
     expect(requestedUrls[0]).toBe(
       "/api/app/findings/library?q=auth&severity=high&tag=api&framework=OWASP&assessmentType=Web",
     );
@@ -1379,12 +1384,37 @@ describe("FindingsLibraryPage", () => {
     expect(await screen.findByText("51 to 60 of 60 templates")).toBeVisible();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
 
-    // A new search starts again at the first page.
+    // A new search starts again at the first page, and reviewStatus filters cleanly.
+    fireEvent.change(screen.getByLabelText("Review status"), {
+      target: { value: "draft" },
+    });
     fireEvent.submit(
       screen.getByRole("button", { name: "Search" }).closest("form")!,
     );
     await waitFor(() =>
-      expect(router.state.location.search).toBe("?severity=high"),
+      expect(router.state.location.search).toBe(
+        "?severity=high&reviewStatus=draft",
+      ),
     );
+    expect(requestedUrls).toContain(
+      "/api/app/findings/library?severity=high&reviewStatus=draft",
+    );
+
+    // Clearing filters removes trailing query marks on page 1 navigation.
+    fireEvent.click(screen.getByRole("link", { name: "Reset" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Template pages" }),
+      ).getByRole("link", { name: "Next" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Page 2 finding" }),
+    ).toBeVisible();
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "Template pages" }),
+      ).getByRole("link", { name: "Previous" }),
+    ).toHaveAttribute("href", "/findings-library");
   });
 });

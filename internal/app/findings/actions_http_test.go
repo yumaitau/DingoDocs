@@ -449,6 +449,14 @@ from generate_series(1, 230) n`, libOrg, libOwner)
 		if got := get("?tag=last"); len(got.Templates) != 5 || got.Pagination.Total != 5 {
 			t.Fatalf("filter: %d %+v", len(got.Templates), got.Pagination)
 		}
+		f.exec(`update finding_templates set review_status = 'draft' where organisation_id = $1 and stable_key in ('bulk-229', 'bulk-230')`, libOrg)
+		if got := get("?reviewStatus=draft"); len(got.Templates) != 2 || got.Pagination.Total != 2 {
+			t.Fatalf("reviewStatus=draft: %d %+v", len(got.Templates), got.Pagination)
+		}
+		if got := get("?reviewStatus=approved"); got.Pagination.Total != 228 {
+			t.Fatalf("reviewStatus=approved: %+v", got.Pagination)
+		}
+		f.exec(`update finding_templates set review_status = 'approved' where organisation_id = $1 and stable_key in ('bulk-229', 'bulk-230')`, libOrg)
 		if rec := f.get(P+"/library?page=0", cookie); rec.Code != 400 {
 			t.Fatal(rec.Code)
 		}
