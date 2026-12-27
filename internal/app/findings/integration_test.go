@@ -1577,3 +1577,135 @@ values ($1, $2, $3, $4, 'standard')`, grantID, org, engID, contactID)
 		t.Fatalf("evidence row committed after portal grant downgrade: count=%d", count)
 	}
 }
+
+func TestSupersededTemplateReviewGuard(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Template Review Guard Tenant")
+	authorID, reviewerID := f.user("Template Author"), f.user("Template Reviewer")
+	author := Actor{OrganisationID: org, UserID: authorID}
+	reviewer := Actor{OrganisationID: org, UserID: reviewerID}
+
+	v1 := must(tenant(f, org, func(ctx context.Context) (Template, error) {
+		return f.svc.CreateTemplate(ctx, author, TemplateInput{
+			StableKey:            strp("superseded-review-guard"),
+			Title:                strp("Superseded review guard"),
+			Summary:              strp("Initial draft summary."),
+			TechnicalDescription: strp("Initial technical description."),
+			Severity:             strp("medium"),
+			Remediation:          strp("Initial remediation advice."),
+		})
+	}))
+	if v1.Version != 1 || v1.ReviewStatus != "draft" || v1.SupersededAt != nil {
+		t.Fatalf("unexpected v1 template: %+v", v1)
+	}
+
+	v2 := must(tenant(f, org, func(ctx context.Context) (Template, error) {
+		return f.svc.ReviseTemplate(ctx, author, v1.ID, TemplateInput{
+			Summary: strp("Revised summary for review."),
+		})
+	}))
+	if v2.Version != 2 || v2.ReviewStatus != "draft" || v2.SupersededAt != nil {
+		t.Fatalf("unexpected v2 template: %+v", v2)
+	}
+
+	var v1Superseded *time.Time
+	if err := f.pool.QueryRow(context.Background(), `select superseded_at from finding_templates where id = $1`, v1.ID).Scan(&v1Superseded); err != nil || v1Superseded == nil {
+		t.Fatalf("v1 should be marked superseded after revise: superseded_at=%v err=%v", v1Superseded, err)
+	}
+
+	_, err := tenant(f, org, func(ctx context.Context) (*Template, error) {
+		return f.svc.TransitionTemplateReview(ctx, reviewer, v1.ID, "in_review", nil)
+	})
+	wantErr(t, err, "Superseded template versions cannot be reviewed")
+
+	var v1Status string
+	var v1Audits int
+	if err := f.pool.QueryRow(context.Background(), `select review_status from finding_templates where id = $1`, v1.ID).Scan(&v1Status); err != nil || v1Status != "draft" {
+		t.Fatalf("v1 review_status = %q (err=%v), want draft", v1Status, err)
+	}
+	if err := f.pool.QueryRow(context.Background(), `select count(*) from audit_events where action = 'finding_template.review_transition' and target_id = $1`, v1.ID).Scan(&v1Audits); err != nil || v1Audits != 0 {
+		t.Fatalf("v1 review_transition audits = %d (err=%v), want 0", v1Audits, err)
+	}
+
+	inReview := must(tenant(f, org, func(ctx context.Context) (*Template, error) {
+		return f.svc.TransitionTemplateReview(ctx, reviewer, v2.ID, "in_review", nil)
+	}))
+	if inReview == nil || inReview.ReviewStatus != "in_review" || inReview.Version != 2 {
+		t.Fatalf("v2 in_review transition = %+v", inReview)
+	}
+
+	approved := must(tenant(f, org, func(ctx context.Context) (*Template, error) {
+		return f.svc.TransitionTemplateReview(ctx, reviewer, v2.ID, "approved", nil)
+	}))
+	if approved == nil || approved.ReviewStatus != "approved" || approved.Version != 2 {
+		t.Fatalf("v2 approved transition = %+v", approved)
+	}
+
+	// Concurrent revise/review race: when another transaction supersedes a template
+	// before TransitionTemplateReview updates it, the WHERE superseded_at is null
+	// predicate prevents mutating review_status and returns nil without auditing.
+	raceV1 := must(tenant(f, org, func(ctx context.Context) (Template, error) {
+		return f.svc.CreateTemplate(ctx, author, TemplateInput{
+			StableKey:            strp("superseded-review-race"),
+			Title:                strp("Superseded review race"),
+			Summary:              strp("Draft racing with revise."),
+			TechnicalDescription: strp("Technical detail."),
+			Severity:             strp("low"),
+			Remediation:          strp("Remediation detail."),
+		})
+	}))
+
+	ctx := context.Background()
+	lock, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Rollback(ctx) }()
+	if _, err := lock.Exec(ctx, `update finding_templates set superseded_at = now() where id = $1`, raceV1.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	type reviewRes struct {
+		tpl *Template
+		err error
+	}
+	done := make(chan reviewRes, 1)
+	go func() {
+		tpl, err := tenant(f, org, func(ctx context.Context) (*Template, error) {
+			return f.svc.TransitionTemplateReview(ctx, reviewer, raceV1.ID, "in_review", nil)
+		})
+		done <- reviewRes{tpl: tpl, err: err}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	locked := false
+	for time.Now().Before(deadline) {
+		var n int
+		_ = f.pool.QueryRow(ctx, `select count(*) from pg_stat_activity where datname = current_database()
+and wait_event_type = 'Lock' and query ilike '%update finding_templates%'`).Scan(&n)
+		if n > 0 {
+			locked = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !locked {
+		t.Fatal("TransitionTemplateReview did not block on the superseded template row lock")
+	}
+	if err := lock.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	res := <-done
+	if res.err != nil || res.tpl != nil {
+		t.Fatalf("concurrent review after supersede = (%+v, %v), want (nil, nil)", res.tpl, res.err)
+	}
+	var raceStatus string
+	var raceAudits int
+	if err := f.pool.QueryRow(ctx, `select review_status from finding_templates where id = $1`, raceV1.ID).Scan(&raceStatus); err != nil || raceStatus != "draft" {
+		t.Fatalf("raceV1 review_status = %q (err=%v), want draft", raceStatus, err)
+	}
+	if err := f.pool.QueryRow(ctx, `select count(*) from audit_events where action = 'finding_template.review_transition' and target_id = $1`, raceV1.ID).Scan(&raceAudits); err != nil || raceAudits != 0 {
+		t.Fatalf("raceV1 review_transition audits = %d (err=%v), want 0", raceAudits, err)
+	}
+}

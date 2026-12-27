@@ -434,7 +434,9 @@ values ($1,$2,$3,$4,'restricted.png','local',$5,'image/png',68,repeat('e',64),$6
 		}
 		revise["summary"] = "Queries are concatenated with user input."
 		wantOK(t, f.act(P+"/templates/"+tplID+"/revise", owner, revise))
-		review := P + "/templates/" + tplID + "/review"
+		wantAction(t, f.act(P+"/templates/"+tplID+"/review", owner, map[string]any{"toStatus": "in_review"}), 422, "action_failed", "Superseded template versions cannot be reviewed")
+		revID := f.scalar(`select id::text from finding_templates where organisation_id = $1 and stable_key = 'sqli' and version = 2`, org)
+		review := P + "/templates/" + revID + "/review"
 		wantAction(t, f.act(review, owner, map[string]any{"toStatus": "published"}), 400, "validation_error", "")
 		wantAction(t, f.act(review, owner, map[string]any{"toStatus": "changes_requested"}), 422, "action_failed", "")
 		wantOK(t, f.act(review, owner, map[string]any{"toStatus": "in_review"}))

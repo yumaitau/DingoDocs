@@ -484,6 +484,9 @@ func (s *Service) TransitionTemplateReview(ctx context.Context, a Actor, templat
 		if err != nil {
 			return err
 		}
+		if t.SupersededAt != nil {
+			return fail("Superseded template versions cannot be reviewed")
+		}
 		if !slices.Contains(templateReviewTransitions[t.ReviewStatus], toStatus) {
 			return fail(fmt.Sprintf("Template cannot transition from %s to %s", t.ReviewStatus, toStatus))
 		}
@@ -491,7 +494,7 @@ func (s *Service) TransitionTemplateReview(ctx context.Context, a Actor, templat
 			return fail("Requested changes require a reason")
 		}
 		updated, err := scanTemplate(s.d.DB.Q(ctx).QueryRow(ctx, `update finding_templates set review_status = $1
-where id = $2 and organisation_id = $3 and review_status = $4 returning `+templateColumns(""), toStatus, t.ID, a.OrganisationID, t.ReviewStatus))
+where id = $2 and organisation_id = $3 and review_status = $4 and superseded_at is null returning `+templateColumns(""), toStatus, t.ID, a.OrganisationID, t.ReviewStatus))
 		if db.IsNoRows(err) {
 			return nil
 		}
