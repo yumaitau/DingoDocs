@@ -402,14 +402,78 @@ func (w *docxWriter) para(pPr string, runs ...string) {
 	w.body.WriteString("</w:p>")
 }
 
-func runsWithLineBreaks(text, props string) string {
-	lines := normaliseLines(text)
+// docxStyle is the look a paragraph gives its spans.
+type docxStyle struct {
+	bold  bool
+	props string // colour and size, after the font, bold and italic
+}
+
+func (st docxStyle) runs(spans []mdSpan) string {
+	if len(spans) == 0 {
+		return run("", "")
+	}
 	var b strings.Builder
-	for i, line := range lines {
-		if i > 0 {
-			b.WriteString(`<w:r><w:br/></w:r>`)
+	for _, s := range spans {
+		props := ""
+		if s.code {
+			props = fontProps("Courier New")
 		}
-		b.WriteString(run(line, props))
+		if s.bold || st.bold {
+			props += `<w:b/>`
+		}
+		if s.italic {
+			props += `<w:i/>`
+		}
+		b.WriteString(run(s.text, props+st.props))
+	}
+	return b.String()
+}
+
+// docxFlow returns paragraphs for lines of text: plain lines share one, and
+// each list item gets its own with a hanging indent. Markers are typed text,
+// so the numbers an author gave always survive.
+func docxFlow(lines []mdLine, st docxStyle, spacing string) string {
+	var b strings.Builder
+	for i := 0; i < len(lines); {
+		n := i + 1
+		for n < len(lines) && lines[n].list == lines[i].list && lines[n].marker == "" {
+			n++
+		}
+		part, pPr, start := lines[i:n], spacing, ""
+		if part[0].list {
+			if spacing == "" {
+				after := 40
+				if n == len(lines) || !lines[n].list {
+					after = 120
+				}
+				pPr = fmt.Sprintf(`<w:spacing w:after="%d"/>`, after)
+			}
+			pPr += fmt.Sprintf(`<w:ind w:left="%d" w:hanging="360"/>`, 360*(part[0].level+1))
+			start = run(part[0].listMarker(), "") + `<w:r><w:tab/></w:r>`
+		} else if i > 0 || n < len(lines) { // lists bring their own spacing
+			for len(part) > 1 && len(part[0].spans) == 0 {
+				part = part[1:]
+			}
+			for len(part) > 1 && len(part[len(part)-1].spans) == 0 {
+				part = part[:len(part)-1]
+			}
+		}
+		b.WriteString("<w:p>")
+		if pPr != "" {
+			b.WriteString("<w:pPr>" + pPr + "</w:pPr>")
+		}
+		b.WriteString(start)
+		for j, l := range part {
+			if j > 0 {
+				b.WriteString(`<w:r><w:br/></w:r>`)
+			}
+			b.WriteString(st.runs(l.spans))
+		}
+		b.WriteString("</w:p>")
+		i = n
+	}
+	if b.Len() == 0 { // a table cell needs a paragraph
+		return "<w:p><w:pPr>" + spacing + "</w:pPr></w:p>"
 	}
 	return b.String()
 }
@@ -417,7 +481,7 @@ func runsWithLineBreaks(text, props string) string {
 // textPara mirrors new Paragraph({ text }): docx splits on nothing, Word
 // renders "\n" as a space, so map newlines to <w:br/> for readability.
 func (w *docxWriter) textPara(pPr, text string) {
-	w.para(pPr, runsWithLineBreaks(text, ""))
+	w.body.WriteString(docxFlow(plainCell(text), docxStyle{}, pPr))
 }
 
 func (w *docxWriter) heading(level int, text string, pageBreak bool) {
@@ -454,13 +518,18 @@ func (w *docxWriter) codeLines(text string) {
 	}
 }
 
-// richText writes a finding field, setting fenced code in the code font.
-func (w *docxWriter) richText(text string) {
-	for _, block := range splitFences(text) {
-		if block.code {
-			w.codeLines(block.text)
-		} else {
-			w.textPara("", block.text)
+// blocks writes parsed Markdown.
+func (w *docxWriter) blocks(blocks []mdBlock, primary string) {
+	for _, block := range blocks {
+		switch block.kind {
+		case mdCode:
+			w.codeLines(block.code)
+		case mdTable:
+			header, body := block.tableRows()
+			w.cellTable(header, body, primary)
+			w.para(`<w:spacing w:after="0" w:line="160" w:lineRule="exact"/>`)
+		default:
+			w.body.WriteString(docxFlow(block.lines, docxStyle{}, ""))
 		}
 	}
 }
@@ -468,14 +537,18 @@ func (w *docxWriter) richText(text string) {
 // textWidths estimates, in twips, the widest line and the widest word of a
 // cell. Word measures the real font; this errs wide so short words such as
 // identifiers are not broken.
-func (w *docxWriter) textWidths(cell string) (line, word float64) {
+func (w *docxWriter) textWidths(cell tableCell) (line, word float64) {
 	twips := 20 * w.size
 	if w.size == 0 {
 		twips = 220
 	}
-	for _, l := range normaliseLines(cell) {
-		x, run := 0.0, 0.0
-		for _, r := range l {
+	for _, l := range cell {
+		indent := 0.0
+		if l.list {
+			indent = 360 * float64(l.level+1)
+		}
+		x, run := indent, indent
+		for _, r := range spansText(l.spans) {
 			em := 0.57
 			switch {
 			case strings.ContainsRune("MWmw@%", r):
@@ -486,7 +559,7 @@ func (w *docxWriter) textWidths(cell string) (line, word float64) {
 			x += em * twips
 			run += em * twips
 			if r == ' ' {
-				run = 0
+				run = indent
 			}
 			word = max(word, run)
 		}
@@ -495,10 +568,10 @@ func (w *docxWriter) textWidths(cell string) (line, word float64) {
 	return line, word
 }
 
-func (w *docxWriter) columnWidths(headers []string, rows [][]string) []int {
+func (w *docxWriter) columnWidths(headers []tableCell, rows [][]tableCell) []int {
 	const padding = 260
 	words, lines := make([]float64, len(headers)), make([]float64, len(headers))
-	for _, row := range append([][]string{headers}, rows...) {
+	for _, row := range append([][]tableCell{headers}, rows...) {
 		for i := range min(len(headers), len(row)) {
 			line, word := w.textWidths(row[i])
 			lines[i], words[i] = max(lines[i], line+padding), max(words[i], word+padding)
@@ -528,6 +601,10 @@ func (w *docxWriter) separateTables() {
 }
 
 func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
+	w.cellTable(plainRow(headers), plainRows(rows), primary)
+}
+
+func (w *docxWriter) cellTable(headers []tableCell, rows [][]tableCell, primary string) {
 	if len(headers) == 0 {
 		return
 	}
@@ -541,8 +618,8 @@ func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
 	b.WriteString(`</w:tblGrid>`)
 	b.WriteString(`<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>`)
 	for i, h := range headers {
-		fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/>%s</w:tcPr><w:p><w:pPr><w:keepNext/>%s</w:pPr>%s</w:p></w:tc>`,
-			widths[i], docxCellMargins, docxCellSpacing, runsWithLineBreaks(h, `<w:b/><w:color w:val="`+primary+`"/>`))
+		fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/>%s</w:tcPr>%s</w:tc>`,
+			widths[i], docxCellMargins, docxFlow(h, docxStyle{true, `<w:color w:val="` + primary + `"/>`}, `<w:keepNext/>`+docxCellSpacing))
 	}
 	b.WriteString(`</w:tr>`)
 	for _, row := range rows {
@@ -551,11 +628,11 @@ func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
 			b.WriteString(`<w:trPr><w:cantSplit/></w:trPr>`)
 		}
 		for i := range headers {
-			cell := ""
+			var cell tableCell
 			if i < len(row) {
 				cell = row[i]
 			}
-			fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>%s</w:tcPr><w:p><w:pPr>%s</w:pPr>%s</w:p></w:tc>`, widths[i], docxCellMargins, docxCellSpacing, runsWithLineBreaks(cell, ""))
+			fmt.Fprintf(&b, `<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>%s</w:tcPr>%s</w:tc>`, widths[i], docxCellMargins, docxFlow(cell, docxStyle{}, docxCellSpacing))
 		}
 		b.WriteString(`</w:tr>`)
 	}
@@ -564,12 +641,12 @@ func (w *docxWriter) table(headers []string, rows [][]string, primary string) {
 }
 
 // rowLines estimates the tallest cell of a row in text lines.
-func (w *docxWriter) rowLines(row []string, widths []int) int {
+func (w *docxWriter) rowLines(row []tableCell, widths []int) int {
 	tallest := 1
 	for i := range min(len(row), len(widths)) {
 		lines := 0
-		for _, l := range normaliseLines(row[i]) {
-			width, _ := w.textWidths(l)
+		for _, l := range row[i] {
+			width, _ := w.textWidths(tableCell{l})
 			lines += 1 + int(width/max(1, float64(widths[i]-240)))
 		}
 		tallest = max(tallest, lines)
@@ -685,15 +762,15 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 				return nil, err
 			}
 			if img != nil {
-				w.image(img, or(d.Title, "Screenshot"), or(content, "Report evidence"), d.ID)
+				description := "Report evidence"
+				if content != nil {
+					description = markdownPlain(*content)
+				}
+				w.image(img, or(d.Title, "Screenshot"), description, d.ID)
 			}
-			if deref(content) != "" {
-				w.textPara("", *content)
-			}
+			w.blocks(parseMarkdown(deref(content)), primary)
 		default:
-			if deref(content) != "" {
-				w.textPara("", *content)
-			}
+			w.blocks(parseMarkdown(deref(content)), primary)
 		}
 		docxDataSection(w, m, d.Type, bars, primary)
 	}
@@ -773,11 +850,11 @@ func docxDataSection(w *docxWriter, m *DocumentModel, t, bars, primary string) {
 			}
 			w.para(`<w:keepNext/>`, run(strings.ToUpper(f.Severity), `<w:b/><w:color w:val="`+primary+`"/>`), run(cvss, ""), run(vector, ""))
 			if summary := deref(f.ExecutiveSummary); strings.TrimSpace(summary) != "" {
-				w.richText(summary)
+				w.blocks(parseMarkdown(summary), primary)
 			}
 			for _, fb := range recordedFieldBlocks(f) {
 				w.para(`<w:keepNext/>`, run(fb.Label, `<w:b/>`))
-				w.richText(fb.Text)
+				w.blocks(fb.blocks(), primary)
 			}
 		}
 		return
@@ -801,7 +878,7 @@ func docxDataSection(w *docxWriter, m *DocumentModel, t, bars, primary string) {
 	}
 	if extra := structuredSection(m, t); extra != nil {
 		if extra.kind == "table" {
-			w.table(extra.headers, extra.rows, primary)
+			w.cellTable(plainRow(extra.headers), extra.cells(), primary)
 		} else {
 			for _, item := range extra.items {
 				w.textPara("", item)

@@ -275,7 +275,18 @@ func DiffReportVersions(left, right *DocumentModel) VersionDiff {
 
 // ---- document blocks -----------------------------------------------------
 
-type fieldBlock struct{ Label, Text string }
+type fieldBlock struct {
+	Label, Text string
+	markdown    bool // written by an author, rather than a stored value or list
+}
+
+// blocks parses a field for the document renderers.
+func (fb fieldBlock) blocks() []mdBlock {
+	if fb.markdown {
+		return parseMarkdown(fb.Text)
+	}
+	return []mdBlock{{kind: mdFlow, lines: plainCell(fb.Text)}}
+}
 
 // FindingFieldBlocks mirrors findingFieldBlocks.
 func FindingFieldBlocks(f FindingModel) []fieldBlock {
@@ -324,22 +335,22 @@ func FindingFieldBlocks(f FindingModel) []fieldBlock {
 		}
 	}
 	return []fieldBlock{
-		{"Technical detail", deref(f.TechnicalDetail)},
-		{"Reproduction steps", deref(f.ReproductionSteps)},
-		{"Proof of concept", deref(f.ProofOfConcept)},
-		{"Business impact", deref(f.BusinessImpact)},
-		{"Technical impact", deref(f.TechnicalImpact)},
-		{"Remediation", deref(f.Remediation)},
-		{"References", list(f.References)},
-		{"Mappings", mappings(f.Mappings)},
-		{"Affected assets", list(f.AffectedAssets)},
-		{"CWE", deref(f.CWE)},
-		{"OWASP", deref(f.OWASP)},
-		{"Attack techniques", list(f.AttackTechniques)},
-		{"CVE", deref(f.CVE)},
-		{"EPSS score", deref(f.EPSSScore)},
-		{"KEV", kev},
-		{"Compliance tags", list(f.ComplianceTags)},
+		{"Technical detail", deref(f.TechnicalDetail), true},
+		{"Reproduction steps", deref(f.ReproductionSteps), true},
+		{"Proof of concept", deref(f.ProofOfConcept), true},
+		{"Business impact", deref(f.BusinessImpact), true},
+		{"Technical impact", deref(f.TechnicalImpact), true},
+		{"Remediation", deref(f.Remediation), true},
+		{"References", list(f.References), false},
+		{"Mappings", mappings(f.Mappings), false},
+		{"Affected assets", list(f.AffectedAssets), false},
+		{"CWE", deref(f.CWE), false},
+		{"OWASP", deref(f.OWASP), false},
+		{"Attack techniques", list(f.AttackTechniques), false},
+		{"CVE", deref(f.CVE), false},
+		{"EPSS score", deref(f.EPSSScore), false},
+		{"KEV", kev, false},
+		{"Compliance tags", list(f.ComplianceTags), false},
 	}
 }
 
@@ -352,39 +363,6 @@ func recordedFieldBlocks(f FindingModel) []fieldBlock {
 			out = append(out, fb)
 		}
 	}
-	return out
-}
-
-type textBlock struct {
-	code bool
-	text string
-}
-
-// splitFences separates ``` fenced code from prose, matching the finding
-// editor: a line starting with ``` opens or closes a block, and an unclosed
-// block runs to the end. Text without fences comes back unchanged.
-func splitFences(text string) []textBlock {
-	if !strings.Contains(text, "```") {
-		return []textBlock{{text: text}}
-	}
-	var out []textBlock
-	var lines []string
-	code := false
-	flush := func() {
-		if joined := strings.Join(lines, "\n"); strings.TrimSpace(joined) != "" {
-			out = append(out, textBlock{code, strings.Trim(joined, "\n")})
-		}
-		lines = nil
-	}
-	for _, line := range normaliseLines(text) {
-		if strings.HasPrefix(line, "```") {
-			flush()
-			code = !code
-			continue
-		}
-		lines = append(lines, line)
-	}
-	flush()
 	return out
 }
 
@@ -430,6 +408,17 @@ type structured struct {
 	headers []string
 	rows    [][]string
 	items   []string
+	prose   int // number of the column holding finding text, 0 for none
+}
+
+func (s *structured) cells() [][]tableCell {
+	out := plainRows(s.rows)
+	for i, row := range s.rows {
+		if s.prose > 0 && s.prose <= len(row) {
+			out[i][s.prose-1] = markdownCell(row[s.prose-1])
+		}
+	}
+	return out
 }
 
 func titleFor(t string) string {
@@ -484,7 +473,7 @@ func structuredSection(m *DocumentModel, t string) *structured {
 		for _, r := range m.Recommendations {
 			rows = append(rows, []string{r.Identifier, r.Title, r.Severity, r.Remediation})
 		}
-		return &structured{kind: "table", headers: []string{"ID", "Finding", "Severity", "Recommendation"}, rows: rows}
+		return &structured{kind: "table", headers: []string{"ID", "Finding", "Severity", "Recommendation"}, rows: rows, prose: 4}
 	case "glossary":
 		rows := [][]string{}
 		for _, r := range m.Glossary {

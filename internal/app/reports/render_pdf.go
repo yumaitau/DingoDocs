@@ -60,6 +60,7 @@ type pdfDoc struct {
 	widths   map[pdfWidthKey]float64
 	contents []pdfContentsLine
 	headings []pdfHeading // in contents order
+	head     string       // table header text colour
 }
 
 type pdfHeading struct {
@@ -132,29 +133,60 @@ func (d *pdfDoc) code(s string) {
 	d.use(d.face)
 }
 
-// field writes a finding field: a bold label kept with the text under it, with
-// fenced code blocks set in the code face.
-func (d *pdfDoc) field(label, text string) {
+// field writes a finding field: a bold label kept with the text under it.
+func (d *pdfDoc) field(fb fieldBlock) {
 	d.moveDown(0.3)
 	d.setFont("body", 10)
-	lead := min(2, len(d.wrap(text, d.contentWidth())))
-	d.ensureSpace(float64(1+lead) * (d.lineHeight() + 1))
+	blocks := fb.blocks()
+	d.ensureSpace(d.lineHeight() + 3 + d.blocksLead(blocks, 2))
 	d.setFont("heading", 10)
-	d.text(label, 0, "L")
+	d.text(fb.Label, 0, "L")
 	d.setFont("body", 10)
-	d.rich(text)
+	d.blocks(blocks)
 }
 
-func (d *pdfDoc) rich(text string) {
-	for i, block := range splitFences(text) {
-		if i > 0 {
+// blocks writes parsed Markdown in the current font.
+func (d *pdfDoc) blocks(blocks []mdBlock) {
+	face, size := d.face, d.size
+	for i, block := range blocks {
+		if i > 0 && block.kind != mdTable && blocks[i-1].kind != mdTable {
 			d.moveDown(0.4)
 		}
-		if block.code {
-			d.code(block.text)
-		} else {
-			d.text(block.text, 0, "L")
+		switch block.kind {
+		case mdCode:
+			d.code(block.code)
+		case mdTable:
+			header, body := block.tableRows()
+			pdfTable(d, header, body, d.head)
+			d.color("#263746")
+			d.face, d.size = face, size
+			d.use(face)
+		default:
+			d.flow(d.layout(block.lines, d.contentWidth()), d.lineHeight(), "L")
 		}
+	}
+}
+
+// blocksLead is the height of the first lines of text, or the start of the
+// table, that blocks open with.
+func (d *pdfDoc) blocksLead(blocks []mdBlock, lines int) float64 {
+	if len(blocks) == 0 {
+		return 0
+	}
+	face, size := d.face, d.size
+	defer func() {
+		d.face, d.size = face, size
+		d.use(face)
+	}()
+	switch first := blocks[0]; first.kind {
+	case mdCode:
+		d.setFont("code", pdfCodeSize)
+		return float64(min(lines, len(d.wrap(first.code, d.contentWidth())))) * (d.lineHeight() + 2)
+	case mdTable:
+		header, body := first.tableRows()
+		return pdfTableLead(d, header, body)
+	default:
+		return float64(min(lines, len(d.layout(first.lines, d.contentWidth())))) * d.lineHeight()
 	}
 }
 
@@ -203,6 +235,7 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 	// Pale brand colours stay as they are in charts but darken for text.
 	primaryText := readableOnWhite(primary)
 	accentText := readableOnWhite(safeColour(m.Theme.AccentColour, "#d59b2d"))
+	d.head = primaryText
 	bodySize := safeBodySize(m.Theme.BodySize)
 	d.setFont("body", bodySize)
 	d.addPage()
@@ -322,12 +355,11 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 					return nil, f.Error()
 				}
 			}
-			if content != "" {
-				d.text(content, 8, "L")
-			}
+			d.blocks(parseMarkdown(content))
 		default:
-			if content != "" {
-				d.text(content, 8, "L")
+			if blocks := parseMarkdown(content); len(blocks) > 0 {
+				d.blocks(blocks)
+				f.SetY(f.GetY() + 8)
 			}
 		}
 		pdfDataSection(d, m, def.Type, primary, primaryText, accentText)
@@ -433,9 +465,11 @@ func (d *pdfDoc) lead(m *DocumentModel, s ModelSection, bodySize float64) (float
 			return h + d.captionLead(content, bodySize), nil
 		}
 	}
-	if content != "" {
+	if blocks := parseMarkdown(content); len(blocks) > 0 && def.Type != "code" {
 		d.setFont("body", bodySize)
-		return float64(min(3, len(d.wrap(content, d.contentWidth())))) * d.lineHeight(), nil
+		return d.blocksLead(blocks, 3), nil
+	} else if content != "" {
+		return d.blocksLead([]mdBlock{{kind: mdCode, code: content}}, 3), nil
 	}
 	switch def.Type {
 	case "findings":
@@ -445,14 +479,14 @@ func (d *pdfDoc) lead(m *DocumentModel, s ModelSection, bodySize float64) (float
 	case "chart", "risk_matrix":
 		return pdfChartHeight + 60, nil
 	case "scope":
-		return pdfTableLead(d, []string{"Name", "Value", "Status"}, scopeRows(m)), nil
+		return pdfTableLead(d, plainRow([]string{"Name", "Value", "Status"}), plainRows(scopeRows(m))), nil
 	case "assets":
-		return pdfTableLead(d, []string{"Asset", "Type", "Identifier"}, assetRows(m, false)), nil
+		return pdfTableLead(d, plainRow([]string{"Asset", "Type", "Identifier"}), plainRows(assetRows(m, false))), nil
 	case "evidence":
-		return pdfTableLead(d, []string{"File", "Type", "Classification"}, evidenceRows(m, false)), nil
+		return pdfTableLead(d, plainRow([]string{"File", "Type", "Classification"}), plainRows(evidenceRows(m, false))), nil
 	}
 	if extra := structuredSection(m, def.Type); extra != nil && extra.kind == "table" {
-		return pdfTableLead(d, extra.headers, extra.rows), nil
+		return pdfTableLead(d, plainRow(extra.headers), extra.cells()), nil
 	}
 	return 40, nil
 }
@@ -467,7 +501,7 @@ func (d *pdfDoc) captionLead(caption string, bodySize float64) float64 {
 		return 10
 	}
 	d.setFont("body", bodySize)
-	return 10 + float64(min(3, len(d.wrap(caption, d.contentWidth()))))*d.lineHeight()
+	return 10 + d.blocksLead(parseMarkdown(caption), 3)
 }
 
 const (
@@ -492,7 +526,7 @@ func pdfDataSection(d *pdfDoc, m *DocumentModel, t, primary, primaryText, accent
 			d.setFont("body", 10)
 			if summary := deref(fd.ExecutiveSummary); strings.TrimSpace(summary) != "" {
 				d.moveDown(0.2)
-				d.rich(summary)
+				d.blocks(parseMarkdown(summary))
 			}
 			var parts []string
 			for _, p := range []string{deref(fd.CVSSScore), deref(fd.CVSSVector)} {
@@ -501,10 +535,10 @@ func pdfDataSection(d *pdfDoc, m *DocumentModel, t, primary, primaryText, accent
 				}
 			}
 			if len(parts) > 0 {
-				d.field("CVSS", strings.Join(parts, " "))
+				d.field(fieldBlock{Label: "CVSS", Text: strings.Join(parts, " ")})
 			}
 			for _, fb := range recordedFieldBlocks(fd) {
-				d.field(fb.Label, fb.Text)
+				d.field(fb)
 			}
 		}
 	case "scope":
@@ -526,7 +560,7 @@ func pdfDataSection(d *pdfDoc, m *DocumentModel, t, primary, primaryText, accent
 		return
 	}
 	if extra.kind == "table" {
-		pdfRows(d, extra.headers, extra.rows, primaryText)
+		pdfTable(d, plainRow(extra.headers), extra.cells(), primaryText)
 		return
 	}
 	for i, item := range extra.items {
@@ -569,9 +603,9 @@ func (d *pdfDoc) cellFont(header bool) {
 
 func cellPadding(width float64) float64 { return math.Min(6, width/4) }
 
-func (d *pdfDoc) columnWidths(headers []string, rows [][]string) []float64 {
+func (d *pdfDoc) columnWidths(headers []tableCell, rows [][]tableCell) []float64 {
 	words, lines := make([]float64, len(headers)), make([]float64, len(headers))
-	add := func(cells []string, header bool) {
+	add := func(cells []tableCell, header bool) {
 		d.cellFont(header)
 		for i := range min(len(headers), len(cells)) {
 			line, word := d.measure(cells[i])
@@ -586,12 +620,12 @@ func (d *pdfDoc) columnWidths(headers []string, rows [][]string) []float64 {
 	return fitColumns(words, lines, d.contentWidth())
 }
 
-func (d *pdfDoc) layoutRow(cells []string, widths []float64, header bool) pdfRow {
+func (d *pdfDoc) layoutRow(cells []tableCell, widths []float64, header bool) pdfRow {
 	d.cellFont(header)
 	row := pdfRow{cells: make([][]pdfLine, len(widths)), lines: 1, header: header}
 	for i, w := range widths {
 		if i < len(cells) {
-			row.cells[i] = d.wrap(cells[i], math.Max(1, w-2*cellPadding(w)))
+			row.cells[i] = d.layout(cells[i], math.Max(1, w-2*cellPadding(w)))
 			row.lines = max(row.lines, len(row.cells[i]))
 		}
 	}
@@ -599,7 +633,7 @@ func (d *pdfDoc) layoutRow(cells []string, widths []float64, header bool) pdfRow
 }
 
 // pdfTableLead is the height of a table's header plus the start of its first row.
-func pdfTableLead(d *pdfDoc, headers []string, rows [][]string) float64 {
+func pdfTableLead(d *pdfDoc, headers []tableCell, rows [][]tableCell) float64 {
 	if len(headers) == 0 {
 		return 0
 	}
@@ -611,9 +645,14 @@ func pdfTableLead(d *pdfDoc, headers []string, rows [][]string) float64 {
 	return math.Min(h, (d.bottom()-pdfMarginTop)/2)
 }
 
-// pdfRows draws a table. Rows move to the next page whole, under a repeated
-// header; only a row taller than a page is split, so no text is ever lost.
+// pdfRows draws a table of stored values.
 func pdfRows(d *pdfDoc, headers []string, rows [][]string, headerColour string) {
+	pdfTable(d, plainRow(headers), plainRows(rows), headerColour)
+}
+
+// pdfTable draws a table. Rows move to the next page whole, under a repeated
+// header; only a row taller than a page is split, so no text is ever lost.
+func pdfTable(d *pdfDoc, headers []tableCell, rows [][]tableCell, headerColour string) {
 	if len(headers) == 0 {
 		return
 	}

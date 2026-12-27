@@ -18,7 +18,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
 )
@@ -999,4 +1001,243 @@ func TestXLSXColumnsAreReadable(t *testing.T) {
 	if !strings.Contains(sheet, `<c r="A1" s="2"`) || !strings.Contains(sheet, `<c r="A2" s="1"`) || !strings.Contains(files["xl/styles.xml"], `wrapText="1"`) {
 		t.Error("cells are not wrapped")
 	}
+}
+
+// ---- Markdown in finding and section text ---------------------------------
+
+// mdNotation writes a parse in a compact form: [b:…] [i:…] [c:…] spans, one
+// line per line, items as "level marker text", fences and tables labelled.
+func mdNotation(blocks []mdBlock) string {
+	spans := func(spans []mdSpan) string {
+		out := ""
+		for _, s := range spans {
+			text := s.text
+			for _, style := range []struct {
+				on   bool
+				name string
+			}{{s.code, "c"}, {s.italic, "i"}, {s.bold, "b"}} {
+				if style.on {
+					text = "[" + style.name + ":" + text + "]"
+				}
+			}
+			out += text
+		}
+		return out
+	}
+	var out []string
+	for _, b := range blocks {
+		switch b.kind {
+		case mdCode:
+			out = append(out, "CODE "+b.code)
+		case mdTable:
+			for _, row := range b.rows {
+				var cells []string
+				for _, c := range row {
+					cells = append(cells, spans(c))
+				}
+				out = append(out, "ROW "+strings.Join(cells, " ¦ "))
+			}
+		default:
+			for _, l := range b.lines {
+				switch {
+				case l.marker != "":
+					out = append(out, fmt.Sprintf("%d %s %s", l.level, l.marker, spans(l.spans)))
+				case l.list:
+					out = append(out, "  … "+spans(l.spans))
+				default:
+					out = append(out, spans(l.spans))
+				}
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestMarkdownLeavesOtherTextAlone(t *testing.T) {
+	for _, text := range []string{
+		"snake_case and __init__ and _private_", "2 * 3 * 4", "2*3*4", "2 ** 3 ** 4", "a * b*", `C:\*.*`, `C:\temp\*foo*\x`,
+		"*.log and *.bak", "/var/log/*.log", "src/**/*.go", "**/node_modules/**", "*/*", "*.*", "*foo[0-9]*", "*config.*", "*-prod-*",
+		"*.example.com, *.example.net", "find / -name *secret*", `find / -name "*secret*" -o -name '*key*'`, "$ ls *foo* `date`",
+		`C:\Windows> dir *foo* *bar*`, "f(*args, **kwargs)", "**kwargs", "f(**a, **b)", "char *argv, char *envp", "int *a, *b;",
+		"SELECT *, count(*) FROM t WHERE a*b", "default-src *; script-src *", `{"Action": "*", "Resource": "s3:*"}`,
+		"X-Frame-Options: DENY\nAccept: */*\nX-Debug: *\nCache-Control: no-store", "Accept: text/html,*/*;q=0.8",
+		"* * * * * /usr/bin/job", "* 2 * * * /usr/bin/job", "* * *", "- - -", "---", "Password: ****", "pa**ss**word", "P*ssw*rd",
+		"a | b", "|", "| a | b |", "id | name\n----+-----\n1 | bob", "true || false", "price* and cost*", "*Required",
+		"/*\n * one\n * two\n */", "    ls **foo** *bar*", "\tls **foo**", "-v verbose", "-1", "2026.Q1",
+		"was fixed in\n2026. The team", "array[0](x)", "[x](javascript:alert(1))", "[x](/relative)", "[](https://a.test)", "![shot](https://a.test/x.png)",
+		"[a](https://a.test/x y)", "unclosed `code", "``", "**bold", "** spaced **", `\*escaped\*`, "https://a.test/*foo*?q=*bar*", "<b>not bold</b>",
+	} {
+		for _, b := range parseMarkdown(text) {
+			if b.kind != mdFlow {
+				t.Errorf("%q parsed as a block of kind %d", text, b.kind)
+			}
+		}
+		if got := mdNotation(parseMarkdown(text)); got != text {
+			t.Errorf("%q changed to %q", text, got)
+		}
+	}
+}
+
+func TestMarkdownParse(t *testing.T) {
+	for _, tc := range []struct{ name, text, want string }{
+		{"emphasis", "**Bold:** and *it* and ***both***, (**x**) *two words.*", "[b:Bold:] and [i:it] and [b:[i:both]], ([b:x]) [i:two words.]"},
+		{"nested emphasis", "**bold *it*** *it **bold*** ***it* bold**", "[b:bold ][b:[i:it]] [i:it ][b:[i:bold]] [b:[i:it]][b: bold]"},
+		{"glob in bold", "**Delete *.log files** in **/etc/passwd**", "[b:Delete *.log files] in [b:/etc/passwd]"},
+		{"code is literal", "Run `a **b** * [x](https://a.test)` or ``x`y``", "Run [c:a **b** * [x](https://a.test)] or [c:x`y]"},
+		{"links", "See [the **docs**](https://a.test/a_(b)?x=*1*). [https://a.test](https://a.test) [Mail](mailto:a@b.test)", "See the [b:docs] (https://a.test/a_(b)?x=*1*). https://a.test Mail (a@b.test)"},
+		{"bold link keeps a plain address", "**[x](https://a.test)**", "[b:x] (https://a.test)"},
+		{"redacted link text", "[[REDACTED]](https://a.test)", "[REDACTED] (https://a.test)"},
+		{"lists", "Do:\n- one\n- two\n  - deep\n    more\n- three\nEnd", "Do:\n0 • one\n0 • two\n1 • deep\n  … more\n0 • three\nEnd"},
+		{"editor puts blank lines between items", "1. a\n\n2. b\n\n   - c\n\nEnd", "0 1. a\n0 2. b\n1 • c\n\nEnd"},
+		{"lazy numbering counts up", "1. a\n1. b\n   1. x\n   1. y\n1. c", "0 1. a\n0 2. b\n1 1. x\n1 2. y\n0 3. c"},
+		{"typed numbers survive", "3. c\n4. d\n7. g", "0 3. c\n0 4. d\n0 7. g"},
+		{"numbers continue after code", "1. a\n```sh\nls *x*\n```\n2. b", "0 1. a\nCODE ls *x*\n0 2. b"},
+		{"fence under an item", "- a\n  ```\n  ls **x**\n    in\n  ```\n- b", "0 • a\nCODE ls **x**\n  in\n0 • b"},
+		{"unclosed fence", "a\n```\n**b**", "a\nCODE **b**"},
+		{"table", "Intro\n| A | B |\n|:--|--:|\n| **x** | `a|b` |\n| c \\| d |\nAfter", "Intro\nROW A ¦ B\nROW [b:x] ¦ [c:a|b]\nROW c | d ¦ \nAfter"},
+		{"table never drops cells", "a | b\n--- | ---\n1 | 2 | 3", "ROW a ¦ b\nROW 1 ¦ 2 | 3"},
+		{"CRLF", "- a\r\n- b\r\n", "0 • a\n0 • b"},
+	} {
+		if got := mdNotation(parseMarkdown(tc.text)); got != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+var (
+	mdOwnTags = regexp.MustCompile(`</?(?:p|ul|ol|li|strong|em|code|pre|table|thead|tbody|tr|th|td)>|<br>|<li value="\d+">|<pre style="[^"<>]*">`)
+	mdLetters = regexp.MustCompile(`[^\p{L}]+`)
+)
+
+func FuzzMarkdown(f *testing.F) {
+	for _, seed := range []string{
+		"**a** *b* `c` [d](https://e.test)\n\n- f\n  1. g\n\n| h | i |\n|---|---|\n| j | k |\n", "```\n**x**\n", "***a* b** *c **d***",
+		"<script>alert(1)</script> **<img src=x onerror=alert(1)>** `</code><b>` [<i>](https://a.test/\"onclick=x)", "| <b> |\n| --- |\n| </td><script> |",
+		"- a\n\t- b\n      - c\n  d\n1. e", "[[[a](https://b)](https://c)](https://d)", "\xff*\xfe*", "* **", "a\r\rb\r\n- c",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		blocks := parseMarkdown(text)
+		html := htmlBlocks(blocks) + htmlCell(markdownCell(text))
+		if rest := mdOwnTags.ReplaceAllString(html, ""); strings.ContainsAny(rest, `<>"'`) {
+			t.Fatalf("%q put markup in the HTML: %q", text, rest)
+		}
+		if strings.Contains(text, "```") || strings.Contains(text, "](") || !utf8.ValidString(text) {
+			return // the language of a fence and repeated addresses are left out
+		}
+		got := ""
+		for _, l := range markdownCell(text) {
+			got += spansText(l.spans)
+		}
+		if want := mdLetters.ReplaceAllString(text, ""); mdLetters.ReplaceAllString(got, "") != want {
+			t.Fatalf("%q lost text: %q", text, got)
+		}
+	})
+}
+
+// A long line of unmatched markers must not take quadratic time.
+func TestMarkdownHandlesHostileInput(t *testing.T) {
+	for _, unit := range []string{"*a ", "**a ", "*a **b ", "x** ", "`", "[", "[a](https://b", "](https://a)[", "[[a](https://b)", "1. a\n", "|a", "- a\n  1. b\n", "`a``"} {
+		t.Run(unit, func(t *testing.T) {
+			t.Parallel()
+			text := strings.Repeat(unit, 200_000/len(unit)) // the longest section allowed
+			start := time.Now()
+			htmlBlocks(parseMarkdown(text))
+			if took := time.Since(start); took > 20*time.Second {
+				t.Errorf("%q repeated took %v", unit, took)
+			}
+		})
+	}
+}
+
+func markdownModel() *DocumentModel {
+	m := fixtureModel()
+	text := "Set **require owner** and *never* `trust_id`:\n\n1. First\n2. Second\n   - Nested point\n\n| Role | Result |\n| --- | --- |\n| Viewer | **Fail** |\n\nRead [the guide](https://docs.example.test/a?b=1&c=2). Keep snake_case and 2 * 3 * 4.\n\n```\nls **literal**\n```"
+	m.Findings[0].TechnicalDetail = ptr(text)
+	m.Findings[0].AffectedAssets = []string{"*wildcard* **asset**"}
+	m.Recommendations = []Recommendation{{"WEB-001", "Title *kept*", "high", "Do **this**:\n- step one"}}
+	m.Sections = []ModelSection{
+		{Definition: sec("intro", "prose", "Introduction"), Content: ptr(text)},
+		{Definition: sec("findings", "findings", "Findings")},
+		{Definition: sec("recs", "recommendations", "Recommendations")},
+	}
+	m.Signatures = nil
+	return m
+}
+
+func TestMarkdownRendersTheSameInEveryDocument(t *testing.T) {
+	m := markdownModel()
+	pdfRunsAll := pdfRuns(t, mustRender(t, m, "pdf"))
+	pdf := pdfText(pdfRunsAll)
+	docx := assertValidZipXML(t, mustRender(t, m, "docx"))["word/document.xml"]
+	html := RenderHTML(m)
+	stripped := regexp.MustCompile(`<[^>]+>`).ReplaceAllString(docx, "")
+
+	for format, text := range map[string]string{"pdf": pdf, "docx": stripped, "html": regexp.MustCompile(`<[^>]+>`).ReplaceAllString(html, "")} {
+		for _, want := range []string{"Set require owner and never trust_id:", "snake_case and 2 * 3 * 4", "ls **literal**", "*wildcard* **asset**", "Title *kept*", "Do this:"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s is missing %q", format, want)
+			}
+		}
+		if n := strings.Count(text, "the guide (https://docs.example.test/a?b=1"); n != 2 {
+			t.Errorf("%s prints the link and its address %d times, want 2", format, n)
+		}
+		for _, raw := range []string{"**require", "*never*", "`trust_id`", "| --- |", "](https", "**this**", "- step one"} {
+			if strings.Contains(text, raw) {
+				t.Errorf("%s prints the Markdown %q", format, raw)
+			}
+		}
+	}
+
+	fonts := map[string]string{}
+	left := map[string]float64{}
+	for _, r := range pdfRunsAll {
+		fonts[strings.TrimSpace(r.text)] = r.font
+		left[strings.TrimSpace(r.text)] = r.x
+	}
+	if fonts["require owner"] != "Helvetica-Bold" || fonts["never"] != "Helvetica-Oblique" || !strings.Contains(strings.ToLower(fonts["trust_id"]), "code") {
+		t.Errorf("PDF styles: %q %q %q", fonts["require owner"], fonts["never"], fonts["trust_id"])
+	}
+	if !(left["First"] > left["1."] && left["Second"] == left["First"] && left["Nested point"] > left["First"]) {
+		t.Errorf("PDF list indents: %v %v %v", left["1."], left["First"], left["Nested point"])
+	}
+	for _, want := range []string{
+		`<w:rPr><w:b/></w:rPr><w:t xml:space="preserve">require owner</w:t>`,
+		`<w:rPr><w:i/></w:rPr><w:t xml:space="preserve">never</w:t>`,
+		`w:cs="Courier New"/></w:rPr><w:t xml:space="preserve">trust_id</w:t>`,
+		`<w:ind w:left="720" w:hanging="360"/></w:pPr><w:r><w:t xml:space="preserve">–</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t xml:space="preserve">Nested point</w:t>`,
+		`<w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Fail</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`,
+	} {
+		if !strings.Contains(docx, want) {
+			t.Errorf("DOCX is missing %s", want)
+		}
+	}
+	for _, want := range []string{
+		"<strong>require owner</strong> and <em>never</em> <code>trust_id</code>:</p>",
+		`<ol><li value="1">First</li><li value="2">Second<ul><li>Nested point</li></ul></li></ol>`,
+		"<th>Role</th><th>Result</th></tr></thead><tbody><tr><td>Viewer</td><td><strong>Fail</strong></td>",
+		"the guide (https://docs.example.test/a?b=1&amp;c=2)",
+		"<td><p>Do <strong>this</strong>:</p><ul><li>step one</li></ul></td>",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("HTML is missing %s", want)
+		}
+	}
+	if md := RenderMarkdown(m); strings.Count(md, *m.Findings[0].TechnicalDetail) != 2 {
+		t.Error("the Markdown export does not keep the source text")
+	}
+}
+
+func TestMarkdownNeverBecomesRawHTML(t *testing.T) {
+	m := markdownModel()
+	hostile := "**<script>alert(1)</script>** `<img src=x onerror=alert(1)>` [<b>x</b>](https://a.test/\"><script>)\n\n- <svg/onload=alert(1)>\n\n| <iframe> |\n| --- |\n| </td><script> |\n\n[y](javascript:alert(1))"
+	m.Sections[0].Content = ptr(hostile)
+	m.Findings[0].TechnicalDetail, m.Findings[0].ExecutiveSummary = ptr(hostile), ptr(hostile)
+	m.Recommendations[0].Remediation = hostile
+	html := RenderHTML(m)
+	if found := regexp.MustCompile(`(?i)<(?:script|img|svg|iframe|b|a)[\s/>]`).FindString(html); found != "" {
+		t.Fatalf("user text became the tag %q", found)
+	}
+	assertValidZipXML(t, mustRender(t, m, "docx"))
 }

@@ -6,6 +6,11 @@ import (
 	"sync"
 
 	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/gobolditalic"
+	"golang.org/x/image/font/gofont/goitalic"
+	"golang.org/x/image/font/gofont/gomonobold"
+	"golang.org/x/image/font/gofont/gomonobolditalic"
+	"golang.org/x/image/font/gofont/gomonoitalic"
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/text/encoding/charmap"
@@ -22,27 +27,41 @@ type pdfFace struct{ family, style string }
 
 const (
 	pdfCoreFamily = "Helvetica"
-	pdfSansFamily = "ReportSans" // Go Regular/Bold: macrons, Greek, Cyrillic
-	pdfCodeFamily = "ReportCode" // Noto Sans Mono
+	pdfSansFamily = "ReportSans" // Go fonts: macrons, Greek, Cyrillic
+	pdfCodeFamily = "ReportCode" // Noto Sans Mono; Go Mono for bold and italic
 )
 
-// pdfFontData returns the embedded font file for a face, nil for core fonts.
-func pdfFontData(face pdfFace) []byte {
-	switch {
-	case face.family == pdfCodeFamily:
-		return notoSansMono
-	case face.family == pdfSansFamily && face.style == "B":
-		return gobold.TTF
-	case face.family == pdfSansFamily:
-		return goregular.TTF
+// pdfFonts holds the embedded font files; core fonts are not listed.
+var pdfFonts = map[pdfFace][]byte{
+	{pdfSansFamily, ""}:   goregular.TTF,
+	{pdfSansFamily, "B"}:  gobold.TTF,
+	{pdfSansFamily, "I"}:  goitalic.TTF,
+	{pdfSansFamily, "BI"}: gobolditalic.TTF,
+	{pdfCodeFamily, ""}:   notoSansMono,
+	{pdfCodeFamily, "B"}:  gomonobold.TTF,
+	{pdfCodeFamily, "I"}:  gomonoitalic.TTF,
+	{pdfCodeFamily, "BI"}: gomonobolditalic.TTF,
+}
+
+// styled returns the face for a span of text set in this face.
+func (face pdfFace) styled(s mdSpan) pdfFace {
+	if s.code {
+		return pdfFace{pdfCodeFamily, ""}
 	}
-	return nil
+	style := ""
+	if s.bold || strings.Contains(face.style, "B") {
+		style = "B"
+	}
+	if s.italic {
+		style += "I"
+	}
+	return pdfFace{face.family, style}
 }
 
 var pdfFontCoverage = sync.OnceValue(func() map[pdfFace]*sfnt.Font {
 	out := map[pdfFace]*sfnt.Font{}
-	for _, face := range []pdfFace{{pdfCodeFamily, ""}, {pdfSansFamily, ""}, {pdfSansFamily, "B"}} {
-		if parsed, err := sfnt.Parse(pdfFontData(face)); err == nil {
+	for face, data := range pdfFonts {
+		if parsed, err := sfnt.Parse(data); err == nil {
 			out[face] = parsed
 		}
 	}
@@ -75,14 +94,16 @@ type pdfSpan struct {
 }
 
 type pdfLine struct {
-	spans []pdfSpan
-	width float64
+	spans  []pdfSpan
+	width  float64
+	indent float64
+	marker *pdfLine // list marker, at its own indent
 }
 
 // use selects a face, registering embedded fonts on first use so documents
 // only carry the fonts they need.
 func (d *pdfDoc) use(face pdfFace) {
-	if data := pdfFontData(face); data != nil && !d.loaded[face] {
+	if data := pdfFonts[face]; data != nil && !d.loaded[face] {
 		d.f.AddUTF8FontFromBytes(face.family, face.style, data)
 		d.loaded[face] = true
 	}
@@ -127,9 +148,11 @@ func (d *pdfDoc) glyphs(s string) []pdfGlyph {
 			return
 		}
 		if mono {
-			if r < 0x7F || pdfFaceCovers(d.face, r) {
-				out = append(out, d.glyph(d.face, r, string(r)))
-				return
+			for _, face := range []pdfFace{d.face, {pdfCodeFamily, ""}} {
+				if r < 0x7F || pdfFaceCovers(face, r) {
+					out = append(out, d.glyph(face, r, string(r)))
+					return
+				}
 			}
 		} else {
 			if b, ok := charmap.Windows1252.EncodeRune(r); ok {
@@ -233,14 +256,74 @@ func (d *pdfDoc) wrap(s string, width float64) []pdfLine {
 	return out
 }
 
-// measure returns the widest line and the widest unbroken word of s.
-func (d *pdfDoc) measure(s string) (line, word float64) {
-	for _, para := range normaliseLines(s) {
-		x, w := 0.0, 0.0
-		for _, g := range d.glyphs(para) {
+// spanGlyphs resolves styled text to glyphs, based on the current font.
+func (d *pdfDoc) spanGlyphs(spans []mdSpan) []pdfGlyph {
+	base := d.face
+	var out []pdfGlyph
+	for _, s := range spans {
+		d.face = base.styled(s)
+		out = append(out, d.glyphs(s.text)...)
+	}
+	d.face = base
+	d.use(base)
+	return out
+}
+
+// listIndent is the width one list level takes, enough for its widest marker.
+func (d *pdfDoc) listIndent(lines []mdLine) float64 {
+	indent := 0.0
+	for _, l := range lines {
+		if l.marker != "" {
+			indent = max(indent, 1.5*d.size, newPDFLine(d.glyphs(l.listMarker())).width+0.6*d.size)
+		}
+	}
+	return indent
+}
+
+// layout wraps styled lines and list items within width.
+func (d *pdfDoc) layout(lines []mdLine, width float64) []pdfLine {
+	step := d.listIndent(lines)
+	var out []pdfLine
+	for _, l := range lines {
+		var first pdfLine
+		if l.list {
+			first.indent = min(float64(l.level+1)*step, width/2)
+			if l.marker != "" {
+				marker := newPDFLine(d.glyphs(l.listMarker()))
+				marker.indent = max(0, first.indent-step+0.3*d.size)
+				first.marker = &marker
+			}
+		}
+		glyphs := d.spanGlyphs(l.spans)
+		if len(glyphs) == 0 {
+			out = append(out, first)
+			continue
+		}
+		for len(glyphs) > 0 {
+			n, skip := breakLine(glyphs, width-first.indent, true)
+			line := newPDFLine(glyphs[:n])
+			line.indent, line.marker = first.indent, first.marker
+			first.marker = nil
+			out = append(out, line)
+			glyphs = glyphs[min(n+skip, len(glyphs)):]
+		}
+	}
+	return out
+}
+
+// measure returns the widest line and the widest unbroken word of a cell.
+func (d *pdfDoc) measure(cell tableCell) (line, word float64) {
+	step := d.listIndent(cell)
+	for _, l := range cell {
+		indent := 0.0
+		if l.list {
+			indent = float64(l.level+1) * step
+		}
+		x, w := indent, indent
+		for _, g := range d.spanGlyphs(l.spans) {
 			x += g.width
 			if g.r == ' ' {
-				w = 0
+				w = indent
 				continue
 			}
 			w += g.width
@@ -258,6 +341,10 @@ func (d *pdfDoc) drawLine(line pdfLine, x, y, width, height float64, align strin
 	case "R":
 		x += width - line.width
 	}
+	if line.marker != nil {
+		d.drawLine(*line.marker, x, y, width, height, "L")
+	}
+	x += line.indent
 	for _, span := range line.spans {
 		d.use(span.face)
 		d.f.SetXY(x, y)
