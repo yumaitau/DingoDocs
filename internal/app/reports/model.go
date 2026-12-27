@@ -536,6 +536,70 @@ func structuredSection(m *DocumentModel, t string) *structured {
 	return nil
 }
 
+// blankOnPurposePattern finds titles of text sections that are printed empty so
+// that somebody can sign or complete them.
+var blankOnPurposePattern = regexp.MustCompile(`(?i)\b(?:signatures?|signed|sign[- ]?off|approvals?|acceptance|acknowledge?ments?|to be completed)\b`)
+
+// hasContent reports whether a section prints anything under its heading.
+func hasContent(m *DocumentModel, s ModelSection) bool {
+	t, content := s.Definition.Type, deref(s.Content)
+	switch t {
+	case "cover", "page_break":
+		return true
+	case "code":
+		return strings.TrimSpace(content) != ""
+	}
+	if len(parseMarkdown(content)) > 0 {
+		return true
+	}
+	switch t {
+	case "findings":
+		return len(m.Findings) > 0
+	case "chart":
+		return len(m.SeverityCounts) > 0
+	case "risk_matrix":
+		return len(m.SeverityCounts) > 0 || m.RiskMatrix != nil
+	case "image":
+		return SafeReportImage(s.Definition.Options["imageDataUri"]) != ""
+	}
+	if extra := structuredSection(m, t); extra != nil {
+		return len(extra.rows)+len(extra.items) > 0
+	}
+	return blankOnPurposePattern.MatchString(sectionTitle(s.Definition))
+}
+
+// printableModel leaves out sections with nothing under their heading, so
+// documents and their contents lists do not announce empty pages. The stored
+// model is not touched.
+func printableModel(m *DocumentModel) *DocumentModel {
+	out := *m
+	filter := func(keep func(ModelSection) bool) {
+		var sections []ModelSection
+		omitted := false // since the last section that stayed
+		// A page break that only led to an omitted section would leave a blank page.
+		dropBreak := func() {
+			if n := len(sections); omitted && n > 0 && sections[n-1].Definition.Type == "page_break" {
+				sections = sections[:n-1]
+			}
+		}
+		for _, s := range out.Sections {
+			if !keep(s) {
+				omitted = true
+				continue
+			}
+			if t := s.Definition.Type; t == "page_break" || t == "cover" || pageBreakBefore(s.Definition) {
+				dropBreak()
+			}
+			sections, omitted = append(sections, s), false
+		}
+		dropBreak()
+		out.Sections = sections
+	}
+	filter(func(s ModelSection) bool { return s.Definition.Type == "table_of_contents" || hasContent(m, s) })
+	filter(func(s ModelSection) bool { return hasContent(&out, s) }) // a contents list needs entries
+	return &out
+}
+
 // LayoutFromReport mirrors layoutFromReport (model -> editor definition).
 func LayoutFromReport(m *DocumentModel) TemplateDefinition {
 	sections := []SectionDefinition{}

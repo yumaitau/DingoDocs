@@ -206,6 +206,7 @@ func (d *pdfDoc) markHeading() {
 
 // RenderPDF renders the model to PDF bytes.
 func RenderPDF(m *DocumentModel) ([]byte, error) {
+	m = printableModel(m)
 	sizeKey := "LETTER"
 	if deref(m.Theme.PageSize) == "A4" {
 		sizeKey = "A4"

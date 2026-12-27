@@ -1460,3 +1460,77 @@ func TestPDFTablesIncludeCriticalityAndHashes(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentsOmitEmptySections(t *testing.T) {
+	m := fixtureModel()
+	m.Scope, m.Evidence, m.Recommendations = nil, nil, nil
+	pageBreak := ModelSection{Definition: sec("break", "page_break", "")}
+	broken := withBreak(sec("e6", "appendix", "Empty appendix"))
+	m.Sections = []ModelSection{
+		m.Sections[0],
+		{Definition: sec("toc", "table_of_contents", "Table of contents")},
+		{Definition: sec("e1", "prose", "Empty prose"), Content: ptr(" \n\t")},
+		{Definition: sec("intro", "prose", "Introduction"), Content: ptr("Text.")},
+		pageBreak,
+		{Definition: sec("e2", "scope", "Empty scope")},
+		pageBreak,
+		{Definition: sec("chart", "chart", "Severity overview")},
+		{Definition: sec("e3", "evidence", "Empty evidence")},
+		{Definition: sec("e4", "code", "Empty code"), Content: ptr("\n")},
+		{Definition: sec("e5", "image", "Empty screenshot")},
+		{Definition: broken, Content: ptr("")},
+		{Definition: sec("findings", "findings", "Findings")},
+		{Definition: sec("e7", "recommendations", "Empty recommendations")},
+		{Definition: sec("accept", "prose", "Client sign-off")},
+		pageBreak,
+		{Definition: sec("e8", "glossary", "Empty glossary")},
+	}
+	stored, _ := json.Marshal(m)
+	runs := pdfRuns(t, mustRender(t, m, "pdf"))
+	documents := map[string]string{
+		"pdf": pdfText(runs), "html": RenderHTML(m), "markdown": RenderMarkdown(m),
+		"docx": assertValidZipXML(t, mustRender(t, m, "docx"))["word/document.xml"],
+	}
+	for format, text := range documents {
+		if found := regexp.MustCompile(`Empty \w+`).FindString(text); found != "" {
+			t.Errorf("%s still announces %q", format, found)
+		}
+		for i, title := range []string{"Introduction", "Severity overview", "Findings", "Client sign-off", "Approvals and signatures"} {
+			if entry := fmt.Sprintf("%d. %s", i+1, title); !strings.Contains(text, entry) {
+				t.Errorf("%s contents are missing %q", format, entry)
+			}
+			if strings.Count(text, title) < 2 {
+				t.Errorf("%s has no heading for %q", format, title)
+			}
+		}
+	}
+	if n := strings.Count(documents["docx"], `<w:br w:type="page"/>`); n != 2 { // after the cover and before the chart
+		t.Errorf("DOCX has %d page breaks, want 2", n)
+	}
+	if n := strings.Count(documents["html"], `class="section page-break"`); n != 1 {
+		t.Errorf("HTML has %d page breaks, want 1", n)
+	}
+	body := map[int]bool{} // pages with more than the header, footer and watermark
+	for _, r := range runs {
+		if r.y < 720 && r.y > 100 && r.size != 54 {
+			body[r.page] = true
+		}
+	}
+	if last := runs[len(runs)-1].page; last != len(body) {
+		t.Errorf("PDF has %d pages but only %d with content", last, len(body))
+	}
+	if after, _ := json.Marshal(m); !bytes.Equal(stored, after) {
+		t.Error("rendering changed the stored model")
+	}
+	if !strings.Contains(string(mustRender(t, m, "json")), "Empty glossary") {
+		t.Error("the JSON export lost a section")
+	}
+
+	m.Sections, m.Signatures = []ModelSection{{Definition: sec("toc", "table_of_contents", "Table of contents")}, {Definition: sec("e1", "prose", "Empty prose")}}, nil
+	if html := RenderHTML(m); strings.Contains(html, "<h2>") {
+		t.Error("a contents list with no entries is still printed")
+	}
+	for _, format := range Formats {
+		mustRender(t, m, format)
+	}
+}

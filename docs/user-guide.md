@@ -18,6 +18,10 @@ Saving an existing template creates a new template version. **Use as starting po
 
 The Craft.js canvas edits ordered report blocks. HTML preview, PDF, Word (DOCX), Markdown, Excel (XLSX), PowerPoint (PPTX) and JSON exports render from the report engine. It is not an arbitrary HTML importer or a pixel-identical PDF page designer. Advanced print CSS affects HTML only.
 
+Finding and section text can use Markdown: `**bold**`, `*italic*`, `` `code` ``, bullet and numbered lists (indent nested items by two or more spaces), `[text](https://example.com)` links, pipe tables and fenced code blocks. PDF, Word and HTML exports format it and print each link's address after its text. Anything that is not clearly Markdown, such as `snake_case`, `2 * 3 * 4` or `/var/log/*.log`, prints as typed. Put commands and wildcards in backticks or a code block to be certain. Markdown and Excel exports keep the source text.
+
+Exports leave out a section that has no content, along with its contents entry. Signature lines always print. An empty text section also prints when its title mentions a signature, sign-off, approval, acceptance or acknowledgement, or says "to be completed".
+
 ## OSAI exam reports
 
 Select **OSAI exam report**, enter your OSID, candidate name and email, then save a reusable template. Create a report and replace starter instructions with your actual work. The starter covers the two three-host chains, shared Domain Controller, standalone AI host, summary, attack path, exploit sources/modifications, commands, proof, screenshots and AI interaction history. Add screenshot/code blocks for every relevant stage. Keep commands, queries, prompts and scripts as text, with screenshots supporting the narrative.

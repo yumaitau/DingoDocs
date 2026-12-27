@@ -672,6 +672,7 @@ func (w *docxWriter) image(img *reportImage, title, description, name string) {
 // Heading1/Heading2 styles, fixed-width shaded tables, severity bars, inline
 // screenshots, header/footer with PAGE field, signatures page).
 func RenderDOCX(m *DocumentModel) ([]byte, error) {
+	m = printableModel(m)
 	// Pale brand colours stay as they are in charts but darken for text.
 	bars := safeHex(m.Theme.PrimaryColour, "174B6B")
 	primary := safeHex(readableOnWhite("#"+bars), "174B6B")

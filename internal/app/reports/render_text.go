@@ -184,6 +184,7 @@ func jsNumber(f float64) string {
 
 // RenderHTML mirrors renderReportHtml.
 func RenderHTML(m *DocumentModel) string {
+	m = printableModel(m)
 	primary := safeColour(m.Theme.PrimaryColour, "#174b6b")
 	accent := safeColour(m.Theme.AccentColour, "#d59b2d")
 	var parts []string
@@ -475,6 +476,7 @@ func htmlSeverityChart(c Counts, primary string) string {
 
 // RenderMarkdown mirrors renderReportMarkdown.
 func RenderMarkdown(m *DocumentModel) string {
+	m = printableModel(m)
 	out := []string{
 		"# " + m.Title, "",
 		"**Client:** " + m.ClientName,
