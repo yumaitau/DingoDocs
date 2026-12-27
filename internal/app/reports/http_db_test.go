@@ -545,3 +545,125 @@ func orExt(format string) string {
 	}
 	return format
 }
+
+func TestReportTemplateClientVisibilityChunkedActionsAndArchivedEdit(t *testing.T) {
+	h := newHTTPFixture(t)
+
+	hiddenClient := uuid.NewString()
+	deletedClient := uuid.NewString()
+	h.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Hidden Template Client'), ($3, $2, 'Deleted Template Client')`, hiddenClient, h.orgA, deletedClient)
+
+	createTpl := func(name, clientID string) string {
+		w := h.do("POST", "/api/app/reports/create-report-template", map[string]any{
+			"name": name, "clientId": clientID, "definition": string(mustJSON(BlankTemplate())),
+		}, true)
+		if w.Code != 200 {
+			t.Fatalf("create template %q => %d %s", name, w.Code, w.Body.String())
+		}
+		return strings.TrimPrefix(decode[actionOK](t, w).Redirect, "/templates/")
+	}
+	orgTplID := createTpl("Org Wide Template", "")
+	visibleTplID := createTpl("Visible Client Template", h.client)
+	hiddenTplID := createTpl("Hidden Client Template", hiddenClient)
+	deletedTplID := createTpl("Deleted Client Template", deletedClient)
+	h.exec(`update clients set deleted_at = now() where id = $1`, deletedClient)
+
+	consultantCookie := h.cookieFor(t, h.qa, "consultant")
+	h.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`, h.orgA, h.engagement, h.qa)
+
+	hasTemplateOption := func(rows []templateOption, id string) bool {
+		for _, r := range rows {
+			if r.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	hasTemplateCard := func(rows []templateCard, id string) bool {
+		for _, r := range rows {
+			if r.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Owner sees active org/client templates, never templates for soft-deleted clients.
+	ownerReports := decode[listPage](t, h.do("GET", "/api/app/reports/reports", nil, false))
+	if !hasTemplateOption(ownerReports.Templates, orgTplID) || !hasTemplateOption(ownerReports.Templates, visibleTplID) || !hasTemplateOption(ownerReports.Templates, hiddenTplID) {
+		t.Fatalf("owner dropdown missing active templates: %+v", ownerReports.Templates)
+	}
+	if hasTemplateOption(ownerReports.Templates, deletedTplID) {
+		t.Fatalf("owner dropdown leaked deleted-client template: %+v", ownerReports.Templates)
+	}
+	ownerTpls := decode[struct {
+		Templates []templateCard `json:"templates"`
+	}](t, h.do("GET", "/api/app/reports/templates", nil, false))
+	if hasTemplateCard(ownerTpls.Templates, deletedTplID) {
+		t.Fatalf("owner templates page leaked deleted-client template: %+v", ownerTpls.Templates)
+	}
+	if w := h.do("GET", "/api/app/reports/templates/"+deletedTplID, nil, false); w.Code != 404 {
+		t.Fatalf("owner GET deleted-client template => %d %s, want 404", w.Code, w.Body.String())
+	}
+	if w := h.do("GET", "/api/app/reports/templates/new?copy="+deletedTplID, nil, false); w.Code != 404 {
+		t.Fatalf("owner copy deleted-client template => %d %s, want 404", w.Code, w.Body.String())
+	}
+
+	// Consultant sees only org-wide and assigned-client templates, never hidden or deleted-client templates.
+	consReports := decode[listPage](t, h.doAs(consultantCookie, "GET", "/api/app/reports/reports", nil, false))
+	if !hasTemplateOption(consReports.Templates, orgTplID) || !hasTemplateOption(consReports.Templates, visibleTplID) {
+		t.Fatalf("consultant dropdown missing visible templates: %+v", consReports.Templates)
+	}
+	if hasTemplateOption(consReports.Templates, hiddenTplID) || hasTemplateOption(consReports.Templates, deletedTplID) {
+		t.Fatalf("consultant dropdown leaked hidden or deleted-client template: %+v", consReports.Templates)
+	}
+	consTpls := decode[struct {
+		Templates []templateCard `json:"templates"`
+	}](t, h.doAs(consultantCookie, "GET", "/api/app/reports/templates", nil, false))
+	if !hasTemplateCard(consTpls.Templates, orgTplID) || !hasTemplateCard(consTpls.Templates, visibleTplID) {
+		t.Fatalf("consultant templates page missing visible templates: %+v", consTpls.Templates)
+	}
+	if hasTemplateCard(consTpls.Templates, hiddenTplID) || hasTemplateCard(consTpls.Templates, deletedTplID) {
+		t.Fatalf("consultant templates page leaked hidden or deleted-client template: %+v", consTpls.Templates)
+	}
+
+	// Edit page reflects archived engagement read-only state.
+	reportID := h.createReport(t, "Chunked And Archive Report")
+	activeEdit := decode[editPage](t, h.do("GET", "/api/app/reports/reports/"+reportID+"/edit", nil, false))
+	if !activeEdit.Editable {
+		t.Fatal("expected Editable=true on active draft engagement")
+	}
+	h.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, h.engagement)
+	archivedEdit := decode[editPage](t, h.do("GET", "/api/app/reports/reports/"+reportID+"/edit", nil, false))
+	if archivedEdit.Editable {
+		t.Fatal("expected Editable=false on archived engagement")
+	}
+	h.exec(`update engagements set status = 'reporting', archived_at = null where id = $1`, h.engagement)
+
+	// Empty chunked POST (ContentLength == -1) must succeed on bodyless actions, while malformed JSON still returns 400.
+	postChunked := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, io.NopCloser(strings.NewReader(body)))
+		req.ContentLength = -1
+		req.Header.Set("Cookie", h.cookie)
+		req.Header.Set("Origin", "http://localhost:3000")
+		req.Header.Set(httpx.ActionHeader, "1")
+		w := httptest.NewRecorder()
+		h.handler.ServeHTTP(w, req)
+		return w
+	}
+	if w := postChunked("/api/app/reports/reports/"+reportID+"/refresh-findings", ""); w.Code != 200 {
+		t.Fatalf("empty chunked refresh-findings => %d %s, want 200", w.Code, w.Body.String())
+	}
+	if w := postChunked("/api/app/reports/reports/"+reportID+"/refresh-findings", "{bad"); w.Code != 400 {
+		t.Fatalf("malformed chunked refresh-findings => %d %s, want 400", w.Code, w.Body.String())
+	}
+	h.exec(`update reports set status = 'published' where id = $1`, reportID)
+	h.exec(`update report_versions set status = 'published', immutable = true where report_id = $1`, reportID)
+	if w := postChunked("/api/app/reports/reports/"+reportID+"/create-revision", ""); w.Code != 200 {
+		t.Fatalf("empty chunked create-revision => %d %s, want 200", w.Code, w.Body.String())
+	}
+	rp := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if rp.Current.Version != 2 {
+		t.Fatalf("expected revision v2 after chunked create-revision, got %d", rp.Current.Version)
+	}
+}

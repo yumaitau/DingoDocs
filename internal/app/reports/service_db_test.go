@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,6 +19,7 @@ import (
 	"dingodocs/internal/audit"
 	"dingodocs/internal/db"
 	"dingodocs/internal/events"
+	"dingodocs/internal/httpx"
 	"dingodocs/internal/storage"
 )
 
@@ -1025,3 +1027,296 @@ func (s *putHookStore) Exists(ctx context.Context, key string) (bool, error) {
 	return s.base.Exists(ctx, key)
 }
 func (s *putHookStore) HealthCheck(ctx context.Context) error { return s.base.HealthCheck(ctx) }
+
+func TestReportsLifecycleAndConcurrencyHardening(t *testing.T) {
+	f := newFixture(t)
+	meta := audit.RequestMeta{}
+	author := f.actor(f.author)
+
+	t.Run("validates UUIDs before Postgres casts and trims report title consistently", func(t *testing.T) {
+		var tpl *TemplateRow
+		err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			_, err = f.svc.CreateTemplate(ctx, meta, author, "Bad Client UUID", "not-a-uuid", mustJSON(testDefinition()), nil)
+			return err
+		})
+		if !IsScopeError(err) || httpx.IsDatabaseError(err) {
+			t.Fatalf("CreateTemplate non-UUID clientID = %v, want ScopeError without SQLSTATE", err)
+		}
+
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			tpl, err = f.svc.CreateTemplate(ctx, meta, author, "Trimmed Title Template", "", mustJSON(testDefinition()), nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		err = f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.CreateReport(ctx, meta, author, "not-a-uuid", tpl.ID, "Invalid Eng", "")
+			return err
+		})
+		if !IsScopeError(err) || httpx.IsDatabaseError(err) {
+			t.Fatalf("CreateReport non-UUID engagementID = %v, want ScopeError without SQLSTATE", err)
+		}
+
+		var created *Created
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			created, err = f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "  Trimmed Report Title  ", "")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if created.Report.Title != "Trimmed Report Title" || created.Model.Title != "Trimmed Report Title" {
+			t.Fatalf("untrimmed titles: report=%q model=%q", created.Report.Title, created.Model.Title)
+		}
+		if len(created.Model.DocumentControl) == 0 || created.Model.DocumentControl[0].Value != "Trimmed Report Title" {
+			t.Fatalf("untrimmed document control title: %+v", created.Model.DocumentControl)
+		}
+
+		// PresentClientReport handles non-UUID ReportID cleanly without SQLSTATE 22P02.
+		nonUUIDModel := created.Model.clone()
+		nonUUIDModel.ReportID = "not-a-uuid"
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			filtered, err := f.svc.PresentClientReport(ctx, f.orgA, nonUUIDModel)
+			if err != nil {
+				return err
+			}
+			if len(filtered.Findings) != 0 || len(filtered.Evidence) != 0 {
+				t.Fatalf("expected empty client view for non-UUID report id, got findings=%d evidence=%d", len(filtered.Findings), len(filtered.Evidence))
+			}
+			if _, err := f.svc.PresentClientReport(ctx, f.orgA, nil); err == nil {
+				t.Fatal("expected error for nil model")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("rejects revising a template whose scoped client was soft-deleted", func(t *testing.T) {
+		delClient := uuid.NewString()
+		f.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Retired Template Client')`, delClient, f.orgA)
+		var tplID string
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Client Scoped Template", delClient, mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			tplID = tpl.ID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.exec(`update clients set deleted_at = now() where id = $1`, delClient)
+		err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.ReviseTemplate(ctx, meta, author, tplID, mustJSON(testDefinition()), nil)
+			return err
+		})
+		if !IsScopeError(err) || !strings.Contains(err.Error(), "Client is unavailable") {
+			t.Fatalf("ReviseTemplate on deleted client = %v, want ScopeError('Client is unavailable')", err)
+		}
+	})
+
+	t.Run("refuses to revise an archived terminal report", func(t *testing.T) {
+		var reportID string
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Archive Guard Template", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			c, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Archived Report", "")
+			if err != nil {
+				return err
+			}
+			reportID = c.Report.ID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.exec(`update reports set status = 'archived' where id = $1`, reportID)
+		f.exec(`update report_versions set status = 'archived', immutable = true where report_id = $1`, reportID)
+
+		err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.CreateRevision(ctx, meta, author, reportID)
+			return err
+		})
+		wantErr(t, err, "Archived reports cannot be revised")
+
+		var repStatus, verStatus string
+		var curVer int
+		if err := f.pool.QueryRow(f.ctx, `select r.status::text, r.current_version, v.status::text from reports r join report_versions v on v.report_id = r.id where r.id = $1`, reportID).Scan(&repStatus, &curVer, &verStatus); err != nil {
+			t.Fatal(err)
+		}
+		if repStatus != "archived" || curVer != 1 || verStatus != "archived" {
+			t.Fatalf("archived report mutated: status=%s curVer=%d verStatus=%s", repStatus, curVer, verStatus)
+		}
+	})
+
+	t.Run("GenerateJobForOrg skips archived engagements, cleans up mid-render archival, and avoids stale content races", func(t *testing.T) {
+		engID := uuid.NewString()
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status) values ($1::uuid, $2, $3, 'Job Guard Eng', 'JG-'||left($1::text, 8), 'Web', 'reporting')`, engID, f.orgA, f.client)
+		var created *Created
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Job Atomic Template", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			created, err = f.svc.CreateReport(ctx, meta, author, engID, tpl.ID, "Job Atomic Report", "")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Archived engagement must be skipped without writing storage or changing render_status.
+		f.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, engID)
+		putCalled := false
+		guardSvc := *f.svc
+		guardSvc.Storage = func() storage.Provider {
+			return &putHookStore{base: f.store, onPut: func() { putCalled = true }}
+		}
+		if err := guardSvc.GenerateJobForOrg(f.ctx, f.orgA, created.Version.ID, []string{"html"}); err != nil {
+			t.Fatalf("archived engagement GenerateJobForOrg err = %v", err)
+		}
+		if putCalled {
+			t.Fatal("archived engagement should not write export objects")
+		}
+		var status string
+		_ = f.pool.QueryRow(f.ctx, `select render_status from report_versions where id = $1`, created.Version.ID).Scan(&status)
+		if status != "not_requested" {
+			t.Fatalf("archived engagement mutated render_status to %q", status)
+		}
+
+		// 2. Superseded version must be skipped even if immutable is false.
+		f.exec(`update engagements set status = 'reporting', archived_at = null where id = $1`, engID)
+		f.exec(`update report_versions set status = 'superseded', immutable = false where id = $1`, created.Version.ID)
+		if err := guardSvc.GenerateJobForOrg(f.ctx, f.orgA, created.Version.ID, []string{"html"}); err != nil {
+			t.Fatalf("superseded version GenerateJobForOrg err = %v", err)
+		}
+		if putCalled {
+			t.Fatal("superseded version should not write export objects")
+		}
+		f.exec(`update report_versions set status = 'draft' where id = $1`, created.Version.ID)
+
+		// 3. Archiving the engagement mid-render must clean up uploaded objects and not mark completed.
+		var orphanedKey string
+		midArchiveSvc := *f.svc
+		midArchiveSvc.Storage = func() storage.Provider {
+			return &putHookStore{
+				base: f.store,
+				onPutKey: func(key string) {
+					orphanedKey = key
+					f.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, engID)
+				},
+			}
+		}
+		if err := midArchiveSvc.GenerateJobForOrg(f.ctx, f.orgA, created.Version.ID, []string{"html"}); err != nil {
+			t.Fatalf("mid-render archival GenerateJobForOrg err = %v", err)
+		}
+		if orphanedKey == "" {
+			t.Fatal("expected Put hook to observe uploaded key")
+		}
+		if exists, _ := f.store.Exists(f.ctx, orphanedKey); exists {
+			t.Fatalf("mid-render archived export %q was not cleaned up", orphanedKey)
+		}
+		var keys map[string]string
+		_ = f.pool.QueryRow(f.ctx, `select render_status, export_keys from report_versions where id = $1`, created.Version.ID).Scan(&status, &keys)
+		if status == "completed" || len(keys) != 0 {
+			t.Fatalf("mid-render archival still completed version: status=%q keys=%+v", status, keys)
+		}
+
+		// 4. Atomic claim + read prevents rendering stale content when a draft edit commits concurrently.
+		f.exec(`update engagements set status = 'reporting', archived_at = null where id = $1`, engID)
+		f.exec(`update report_versions set render_status = 'not_requested', export_keys = '{}'::jsonb where id = $1`, created.Version.ID)
+
+		initial := created.Model.clone()
+		initial.Sections[1].Content = ptr("INITIAL-MARKER")
+		f.exec(`update report_versions set content = $1 where id = $2`, mustJSON(initial), created.Version.ID)
+
+		fresh := created.Model.clone()
+		fresh.Sections[1].Content = ptr("FRESH-EDIT-MARKER")
+
+		tx, err := f.pool.Begin(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(f.ctx) }()
+		if _, err := tx.Exec(f.ctx, `update report_versions set content = $1, export_keys = '{}'::jsonb where id = $2`, mustJSON(fresh), created.Version.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			done <- f.svc.GenerateJobForOrg(f.ctx, f.orgA, created.Version.ID, []string{"html"})
+		}()
+
+		deadline := time.Now().Add(5 * time.Second)
+		locked := false
+		for time.Now().Before(deadline) {
+			var n int
+			_ = f.pool.QueryRow(f.ctx, `select count(*) from pg_stat_activity where datname = current_database()
+and wait_event_type = 'Lock' and query ilike '%update report_versions%'`).Scan(&n)
+			if n > 0 {
+				locked = true
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !locked {
+			t.Fatal("GenerateJobForOrg did not wait for concurrent draft edit lock")
+		}
+		if err := tx.Commit(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("GenerateJobForOrg after concurrent edit failed: %v", err)
+		}
+		var exportKeys map[string]string
+		if err := f.pool.QueryRow(f.ctx, `select export_keys from report_versions where id = $1`, created.Version.ID).Scan(&exportKeys); err != nil {
+			t.Fatal(err)
+		}
+		rc, err := f.store.Get(f.ctx, exportKeys["html"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered, _ := io.ReadAll(rc)
+		rc.Close()
+		if !strings.Contains(string(rendered), "FRESH-EDIT-MARKER") || strings.Contains(string(rendered), "INITIAL-MARKER") {
+			t.Fatalf("GenerateJobForOrg rendered stale content: %s", string(rendered))
+		}
+	})
+
+	t.Run("RefreshFindings redacts client address when new redaction terms are added", func(t *testing.T) {
+		cID, eID := uuid.NewString(), uuid.NewString()
+		f.exec(`insert into clients (id, organisation_id, name, address) values ($1, $2, 'Address Client', '42 SECRET-STREET Sydney')`, cID, f.orgA)
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1::uuid, $2, $3, 'Address Eng', 'ADR-'||left($1::text, 8), 'Web')`, eID, f.orgA, cID)
+		var reportID string
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Address Refresh Template", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			c, err := f.svc.CreateReport(ctx, meta, author, eID, tpl.ID, "Address Report", "")
+			if err != nil {
+				return err
+			}
+			reportID = c.Report.ID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.exec(`update clients set report_preferences = '{"redactionTerms":"SECRET-STREET"}' where id = $1`, cID)
+		var refreshed *DocumentModel
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			refreshed, err = f.svc.RefreshFindings(ctx, meta, author, reportID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if refreshed.Address == nil || *refreshed.Address != "42 [REDACTED] Sydney" {
+			t.Fatalf("RefreshFindings did not redact Address: %v", refreshed.Address)
+		}
+	})
+}

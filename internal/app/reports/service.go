@@ -144,6 +144,8 @@ type TemplateRow struct {
 
 const templateCols = `id::text, organisation_id::text, client_id::text, name, version, definition, custom_css, created_by::text, created_at, superseded_at`
 
+const templateColsT = `t.id::text, t.organisation_id::text, t.client_id::text, t.name, t.version, t.definition, t.custom_css, t.created_by::text, t.created_at, t.superseded_at`
+
 func scanTemplate(row pgx.Row) (*TemplateRow, error) {
 	var t TemplateRow
 	var def []byte
@@ -229,6 +231,23 @@ func scanVersion(row pgx.Row) (*VersionRow, error) {
 	_ = json.Unmarshal(keys, &v.ExportKeys)
 	_ = json.Unmarshal(sums, &v.ExportChecksums)
 	return &v, nil
+}
+
+func scanVersionWithClient(row pgx.Row) (*VersionRow, string, error) {
+	var v VersionRow
+	var content, keys, sums []byte
+	var clientID string
+	err := row.Scan(&v.ID, &v.OrganisationID, &v.ReportID, &v.Version, &v.Status, &content, &v.RedactionTerms, &v.Immutable, &v.ClientVisible,
+		&v.StorageKeyPDF, &v.StorageKeyDOCX, &keys, &sums, &v.RenderStatus, &v.RenderError, &v.RenderedAt, &v.Checksum,
+		&v.CreatedBy, &v.ApprovedBy, &v.ApprovedAt, &v.ClientApprovedBy, &v.ClientApprovedAt, &v.PublishedAt, &v.CreatedAt, &clientID)
+	if err != nil {
+		return nil, "", err
+	}
+	v.Content = content
+	v.ExportKeys, v.ExportChecksums = map[string]string{}, map[string]string{}
+	_ = json.Unmarshal(keys, &v.ExportKeys)
+	_ = json.Unmarshal(sums, &v.ExportChecksums)
+	return &v, clientID, nil
 }
 
 // MarshalJSON keeps exportKeys/exportChecksums in reportFormats order is not
@@ -336,6 +355,9 @@ func (s *Service) requireCurrentVersion(ctx context.Context, organisationID stri
 }
 
 func (s *Service) requireEngagement(ctx context.Context, organisationID, id string) (*engagementRow, error) {
+	if !db.IsUUID(id) {
+		return nil, ScopeError("")
+	}
 	var e engagementRow
 	err := s.q(ctx).QueryRow(ctx, `select e.id::text, e.organisation_id::text, e.client_id::text, e.name, e.reference, e.type, e.status::text,
 e.objectives, e.constraints, e.start_date::text, e.end_date::text, e.archived_at
@@ -358,6 +380,9 @@ func assertWritable(status string, archivedAt *time.Time) error {
 
 // lockWritableEngagement mirrors lockWritableEngagement (FOR SHARE).
 func (s *Service) lockWritableEngagement(ctx context.Context, organisationID, engagementID string) error {
+	if !db.IsUUID(engagementID) {
+		return ScopeError("")
+	}
 	var status string
 	var archivedAt *time.Time
 	err := s.q(ctx).QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
@@ -431,6 +456,9 @@ func (s *Service) CreateTemplate(ctx context.Context, meta audit.RequestMeta, a 
 	err = s.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
 		if clientID != "" {
+			if !db.IsUUID(clientID) {
+				return ScopeError("Client is unavailable")
+			}
 			var id string
 			err := q.QueryRow(ctx, `select id::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, clientID, a.OrganisationID).Scan(&id)
 			if db.IsNoRows(err) {
@@ -476,11 +504,25 @@ func (s *Service) ReviseTemplate(ctx context.Context, meta audit.RequestMeta, a 
 		if err != nil {
 			return err
 		}
+		if t.ClientID != nil {
+			var id string
+			err := s.q(ctx).QueryRow(ctx, `select id::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`, *t.ClientID, a.OrganisationID).Scan(&id)
+			if db.IsNoRows(err) {
+				return ScopeError("Client is unavailable")
+			}
+			if err != nil {
+				return err
+			}
+		}
 		if _, err := s.q(ctx).Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, "report_template:"+a.OrganisationID+":"+t.Name); err != nil {
 			return err
 		}
 		var latestID string
-		if err := s.q(ctx).QueryRow(ctx, `select id::text from report_templates where organisation_id = $1 and name = $2 order by version desc limit 1 for update`, a.OrganisationID, t.Name).Scan(&latestID); err != nil || latestID != t.ID {
+		err = s.q(ctx).QueryRow(ctx, `select id::text from report_templates where organisation_id = $1 and name = $2 order by version desc limit 1 for update`, a.OrganisationID, t.Name).Scan(&latestID)
+		if err != nil && !db.IsNoRows(err) {
+			return err
+		}
+		if latestID != t.ID || t.SupersededAt != nil {
 			return domainErr("Only the latest report template can be revised")
 		}
 		stored, _ := json.Marshal(def)
@@ -1199,6 +1241,7 @@ func (s *Service) CreateReport(ctx context.Context, meta audit.RequestMeta, a Ac
 		return nil, err
 	}
 	kind = orDefault(kind, "assessment")
+	title = strings.TrimSpace(title)
 	reportID, versionID := uuid.NewString(), uuid.NewString()
 	model, terms, err := s.buildModel(ctx, buildInput{
 		OrganisationID: a.OrganisationID, ReportID: reportID, ReportVersionID: versionID, Version: 1,
@@ -1219,7 +1262,7 @@ func (s *Service) CreateReport(ctx context.Context, meta audit.RequestMeta, a Ac
 		}
 		r, err := scanReport(s.q(ctx).QueryRow(ctx, `insert into reports (id, organisation_id, client_id, engagement_id, template_id, template_version, title, kind, retain_until, created_by)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning `+reportCols,
-			reportID, a.OrganisationID, e.ClientID, e.ID, t.ID, t.Version, strings.TrimSpace(title), kind, retainUntil, a.UserID))
+			reportID, a.OrganisationID, e.ClientID, e.ID, t.ID, t.Version, title, kind, retainUntil, a.UserID))
 		if err != nil {
 			return err
 		}
@@ -1401,6 +1444,9 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 		if err != nil {
 			return err
 		}
+		if r.Status == "archived" || current.Status == "archived" {
+			return domainErr("Archived reports cannot be revised")
+		}
 		if !current.Immutable && r.Status != "published" {
 			return domainErr("Create a revision only after a report has been published")
 		}
@@ -1578,7 +1624,7 @@ func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a
 			return err
 		}
 		v, err := scanVersion(s.q(ctx).QueryRow(ctx, `select `+versionCols+` from report_versions where report_id = $1 and version = $2 and organisation_id = $3 for update`, r.ID, r.CurrentVersion, a.OrganisationID))
-		if db.IsNoRows(err) || (err == nil && v.Immutable) {
+		if db.IsNoRows(err) || (err == nil && (v.Immutable || v.Status == "superseded" || v.Status == "archived" || r.Status == "superseded" || r.Status == "archived")) {
 			return domainErr("Published report versions are immutable")
 		}
 		if err != nil {
@@ -1630,42 +1676,37 @@ func (s *Service) GenerateJobForOrg(ctx context.Context, organisationID, reportV
 	if !db.IsUUID(reportVersionID) || (organisationID != "" && !db.IsUUID(organisationID)) {
 		return nil
 	}
-	var v *VersionRow
-	var err error
+	var claimArgs db.Args
+	claimWhere := []string{
+		"v.id = " + claimArgs.Add(reportVersionID),
+		"r.id = v.report_id",
+		"r.organisation_id = v.organisation_id",
+		"not v.immutable",
+		"v.status not in ('superseded', 'archived')",
+		"e.deleted_at is null",
+		"e.archived_at is null",
+		"e.status not in ('archived', 'cancelled')",
+		"c.deleted_at is null",
+	}
 	if organisationID != "" {
-		v, err = scanVersion(s.DB.System().QueryRow(ctx, `select `+versionCols+` from report_versions where id = $1 and organisation_id = $2 limit 1`, reportVersionID, organisationID))
-	} else {
-		v, err = scanVersion(s.DB.System().QueryRow(ctx, `select `+versionCols+` from report_versions where id = $1 limit 1`, reportVersionID))
+		claimWhere = append(claimWhere, "v.organisation_id = "+claimArgs.Add(organisationID))
 	}
-	if db.IsNoRows(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if v.Immutable {
-		return nil
-	}
-	var clientID, reportID string
-	err = s.DB.System().QueryRow(ctx, `select r.client_id::text, r.id::text from reports r
+	// Atomically claim the version and read its fresh content/export maps so
+	// concurrent draft edits cannot produce a stale render or clobber keys.
+	v, clientID, err := scanVersionWithClient(s.DB.System().QueryRow(ctx, `update report_versions v
+set render_status = 'running', render_error = null
+from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, v.ReportID, v.OrganisationID).Scan(&clientID, &reportID)
+where `+db.And(claimWhere...)+`
+returning `+versionColsV+`, r.client_id::text`, claimArgs.Values()...))
 	if db.IsNoRows(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var claimedID string
-	err = s.DB.System().QueryRow(ctx, `update report_versions set render_status = 'running', render_error = null
-where id = $1 and organisation_id = $2 and not immutable returning id::text`, v.ID, v.OrganisationID).Scan(&claimedID)
-	if db.IsNoRows(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
+	reportID := v.ReportID
 	keys, sums := v.ExportKeys, v.ExportChecksums
 	var stored []string
 	provider := s.Storage()
@@ -1685,7 +1726,7 @@ where id = $1 and organisation_id = $2 and not immutable returning id::text`, v.
 		defer cancel()
 		msg := sliceUTF16(cause.Error(), 2000)
 		if _, err := s.DB.System().Exec(cleanupCtx, `update report_versions set render_status = 'failed', render_error = $1
-where id = $2 and organisation_id = $3 and not immutable and render_status = 'running'`, msg, v.ID, v.OrganisationID); err != nil {
+where id = $2 and organisation_id = $3 and not immutable and status not in ('superseded', 'archived') and render_status = 'running'`, msg, v.ID, v.OrganisationID); err != nil {
 			logx.Error("report.render_failed_update", map[string]any{"reportVersionId": v.ID})
 		}
 		return cause
@@ -1732,9 +1773,17 @@ where id = $2 and organisation_id = $3 and not immutable and render_status = 'ru
 	if checksum == "" {
 		checksum = sums["docx"]
 	}
-	tag, err := s.DB.System().Exec(ctx, `update report_versions set export_keys = $1, export_checksums = $2, storage_key_pdf = $3, storage_key_docx = $4,
+	tag, err := s.DB.System().Exec(ctx, `update report_versions v
+set export_keys = $1, export_checksums = $2, storage_key_pdf = $3, storage_key_docx = $4,
 checksum = $5, render_status = 'completed', rendered_at = $6, render_error = null
-where id = $7 and organisation_id = $8 and not immutable and render_status = 'running'`,
+from reports r
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where v.id = $7 and v.organisation_id = $8
+  and r.id = v.report_id and r.organisation_id = v.organisation_id
+  and not v.immutable and v.status not in ('superseded', 'archived') and v.render_status = 'running'
+  and e.deleted_at is null and e.archived_at is null and e.status not in ('archived', 'cancelled')
+  and c.deleted_at is null`,
 		kb, sb, nullable(keys["pdf"]), nullable(keys["docx"]), nullable(checksum), s.now(), v.ID, v.OrganisationID)
 	if err != nil {
 		return fail(err)
@@ -1877,6 +1926,10 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 			next.ClientName = RedactReportText(next.ClientName, terms)
 			next.EngagementName = RedactReportText(next.EngagementName, terms)
 			next.EngagementReference = RedactReportText(next.EngagementReference, terms)
+			if next.Address != nil {
+				redactedAddr := RedactReportText(*next.Address, terms)
+				next.Address = &redactedAddr
+			}
 			for i := range next.DocumentControl {
 				next.DocumentControl[i].Value = RedactReportText(next.DocumentControl[i].Value, terms)
 			}
@@ -1899,11 +1952,17 @@ rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, s
 
 // PresentClientReport mirrors presentClientReport.
 func (s *Service) PresentClientReport(ctx context.Context, organisationID string, model *DocumentModel) (*DocumentModel, error) {
+	if model == nil {
+		return nil, errors.New("report model is required")
+	}
+	if !db.IsUUID(model.ReportID) || !db.IsUUID(organisationID) {
+		return FilterClientReportModel(model, map[string]bool{}, map[string]bool{}), nil
+	}
 	var engagementID string
 	err := s.q(ctx).QueryRow(ctx, `select r.engagement_id::text from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where r.id::text = $1 and r.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, model.ReportID, organisationID).Scan(&engagementID)
+where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, model.ReportID, organisationID).Scan(&engagementID)
 	if db.IsNoRows(err) {
 		return FilterClientReportModel(model, map[string]bool{}, map[string]bool{}), nil
 	}

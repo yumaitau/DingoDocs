@@ -76,13 +76,19 @@ func (f formFields) all(name string) []string {
 
 func decodeForm(r *http.Request, limit int64) (formFields, error) {
 	var f formFields
-	if err := httpx.DecodeJSON(r, limit, &f); err != nil {
+	if err := httpx.DecodeOptionalJSON(r, limit, &f); err != nil {
 		return nil, err
 	}
 	if f == nil {
 		f = formFields{}
 	}
 	return f, nil
+}
+
+func templateVisibilityWhere(actor authz.Actor, args *db.Args) string {
+	org := "t.organisation_id = " + args.Add(actor.OrganisationID)
+	clientAllowed := db.And("c.id is not null", "c.deleted_at is null", authz.ClientVisibility(actor, "t.client_id", args))
+	return db.And(org, "t.client_id is null or ("+clientAllowed+")")
 }
 
 func issue(field, message string) error {
@@ -300,12 +306,10 @@ func (h *handlers) withReportPermission(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	f := formFields{}
-	if r.ContentLength != 0 {
-		if f, err = decodeForm(r, limit); err != nil {
-			h.actionError(w, r, err)
-			return
-		}
+	f, err := decodeForm(r, limit)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
 	}
 	if dynamicPerm != nil {
 		p, err := dynamicPerm(f)
@@ -488,7 +492,11 @@ where `+where+` order by e.created_at desc, e.id desc`, b.Values()...)
 		}); err != nil {
 			return err
 		}
-		rows, err = q.Query(ctx, `select id::text, name, version from report_templates where organisation_id = $1 and superseded_at is null order by version desc, id desc`, actor.OrganisationID)
+		var targs db.Args
+		tWhere := db.And(templateVisibilityWhere(actor, &targs), "t.superseded_at is null")
+		rows, err = q.Query(ctx, `select t.id::text, t.name, t.version from report_templates t
+left join clients c on c.id = t.client_id and c.organisation_id = t.organisation_id
+where `+tWhere+` order by t.version desc, t.id desc`, targs.Values()...)
 		if err != nil {
 			return err
 		}
@@ -618,12 +626,25 @@ type editPage struct {
 // GET /api/app/reports/reports/{id}/edit (EditReportPage)
 func (h *handlers) editPageData(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	_, ws, err := h.reportEngagement(w, r, id)
+	org, ws, err := h.reportEngagement(w, r, id)
 	if err != nil {
 		writeV1Error(w, r, err)
 		return
 	}
 	if _, _, err := h.d.Auth.RequirePermission(w, r, authz.FindingCreate, ws.Report.EngagementID); err != nil {
+		writeV1Error(w, r, err)
+		return
+	}
+	writable := false
+	err = h.d.Auth.RunInOrganisation(r.Context(), org, func(ctx context.Context) error {
+		e, err := h.svc.requireEngagement(ctx, org.OrganisationID, ws.Report.EngagementID)
+		if err != nil {
+			return err
+		}
+		writable = assertWritable(deref(e.Status), e.ArchivedAt) == nil
+		return nil
+	})
+	if err != nil {
 		writeV1Error(w, r, err)
 		return
 	}
@@ -636,7 +657,7 @@ func (h *handlers) editPageData(w http.ResponseWriter, r *http.Request) {
 	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, editPage{
 		Report: ws.Report, VersionID: ws.Current.ID, ExpectedRevision: or(model.EditRevision, "initial"),
-		Editable:   !ws.Current.Immutable && (ws.Current.Status == "draft" || ws.Current.Status == "changes_requested"),
+		Editable:   writable && !ws.Current.Immutable && (ws.Current.Status == "draft" || ws.Current.Status == "changes_requested"),
 		Definition: &layout, CustomCSS: deref(model.Theme.CustomCSS),
 	})
 }
@@ -664,7 +685,11 @@ func (h *handlers) templatesPageData(w http.ResponseWriter, r *http.Request) {
 	}
 	cards := []templateCard{}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+templateCols+` from report_templates where organisation_id = $1 order by created_at desc, id desc`, actor.OrganisationID)
+		var targs db.Args
+		tWhere := templateVisibilityWhere(actor, &targs)
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+templateColsT+` from report_templates t
+left join clients c on c.id = t.client_id and c.organisation_id = t.organisation_id
+where `+tWhere+` order by t.created_at desc, t.id desc`, targs.Values()...)
 		if err != nil {
 			return err
 		}
@@ -710,7 +735,9 @@ func (h *handlers) newTemplatePageData(w http.ResponseWriter, r *http.Request) {
 	copyID := r.URL.Query().Get("copy")
 	out := newTemplatePage{Clients: []optionRow{}, Starters: Starters()}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select id::text, name from clients where organisation_id = $1 and deleted_at is null order by name asc, id asc`, actor.OrganisationID)
+		var cargs db.Args
+		cWhere := db.And("organisation_id = "+cargs.Add(actor.OrganisationID), "deleted_at is null", authz.ClientVisibility(actor, "id", &cargs))
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select id::text, name from clients where `+cWhere+` order by name asc, id asc`, cargs.Values()...)
 		if err != nil {
 			return err
 		}
@@ -726,7 +753,11 @@ func (h *handlers) newTemplatePageData(w http.ResponseWriter, r *http.Request) {
 		if !zodUUIDPattern.MatchString(copyID) {
 			return apperr.NotFound("")
 		}
-		t, err := scanTemplate(h.d.DB.Q(ctx).QueryRow(ctx, `select `+templateCols+` from report_templates where id = $1 and organisation_id = $2 limit 1`, copyID, actor.OrganisationID))
+		var targs db.Args
+		tWhere := db.And("t.id = "+targs.Add(copyID), templateVisibilityWhere(actor, &targs))
+		t, err := scanTemplate(h.d.DB.Q(ctx).QueryRow(ctx, `select `+templateColsT+` from report_templates t
+left join clients c on c.id = t.client_id and c.organisation_id = t.organisation_id
+where `+tWhere+` limit 1`, targs.Values()...))
 		if db.IsNoRows(err) {
 			return apperr.NotFound("")
 		}
@@ -761,7 +792,11 @@ func (h *handlers) templatePageData(w http.ResponseWriter, r *http.Request) {
 	}
 	var t *TemplateRow
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		t, err = scanTemplate(h.d.DB.Q(ctx).QueryRow(ctx, `select `+templateCols+` from report_templates where id = $1 and organisation_id = $2 limit 1`, id, actor.OrganisationID))
+		var targs db.Args
+		tWhere := db.And("t.id = "+targs.Add(id), templateVisibilityWhere(actor, &targs))
+		t, err = scanTemplate(h.d.DB.Q(ctx).QueryRow(ctx, `select `+templateColsT+` from report_templates t
+left join clients c on c.id = t.client_id and c.organisation_id = t.organisation_id
+where `+tWhere+` limit 1`, targs.Values()...))
 		if db.IsNoRows(err) {
 			return apperr.NotFound("")
 		}

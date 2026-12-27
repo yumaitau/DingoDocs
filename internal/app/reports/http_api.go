@@ -386,11 +386,12 @@ func (h *handlers) exportFor(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if ws.Current.ExportKeys[format] == "" {
-			if _, err := h.svc.QueueGeneration(ctx, audit.MetaFrom(r), actor, id, []string{format}); err != nil {
+			v, err := h.svc.QueueGeneration(ctx, audit.MetaFrom(r), actor, id, []string{format})
+			if err != nil {
 				return err
 			}
-			queued, versionID = true, ws.Current.ID
-			out.VersionID, out.Version, out.RenderStatus = ws.Current.ID, ws.Current.Version, "queued"
+			queued, versionID = true, v.ID
+			out.VersionID, out.Version, out.RenderStatus = v.ID, v.Version, "queued"
 			return nil
 		}
 		res, err := h.svc.GetExport(ctx, audit.MetaFrom(r), actor, ws.Current.ID, format)
