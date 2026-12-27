@@ -16,6 +16,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, Outlet, useLocation } from "react-router";
+import { Loading } from "@/components/ui/loading";
 import { AppShell, ClientPortalShell } from "@/domains/platform/shells";
 import {
   fetchSession,
@@ -55,14 +56,6 @@ export function guardDecision(
   if (!session.isClient) return "/dashboard";
   if (session.mfa.blocked) return ACCOUNT_SECURITY;
   return null;
-}
-
-function Loading() {
-  return (
-    <div role="status" aria-live="polite" className="sr-only">
-      Loading
-    </div>
-  );
 }
 
 export function GroupGuard({

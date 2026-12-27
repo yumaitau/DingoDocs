@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { action, api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { isSafeInternalPath } from "@/lib/internal-path";
@@ -33,12 +34,7 @@ export default function ImportsPage() {
       inFlight.current = false;
     },
   });
-  if (query.isPending)
-    return (
-      <div role="status" aria-live="polite" className="sr-only">
-        Loading
-      </div>
-    );
+  if (query.isPending) return <Loading />;
   if (query.isError) throw query.error;
   const { engagements, adapters, canExport } = query.data;
 
@@ -55,7 +51,7 @@ export default function ImportsPage() {
         title="Imports and exports"
         description="Preview scanner data before selective import, or export organisation data."
       />
-      <div className="grid gap-6 px-4 py-6 lg:grid-cols-2 sm:px-6 lg:px-8">
+      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-2 lg:px-8">
         <section className="rounded-xl border bg-paper p-5">
           <h2 className="font-semibold">Scanner import</h2>
           <p className="mt-1 text-sm text-slate-500">

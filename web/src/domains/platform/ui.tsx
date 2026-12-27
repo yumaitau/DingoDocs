@@ -3,6 +3,7 @@
 // replace the Next server actions.
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Loading } from "@/components/ui/loading";
 import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
 
 export const field =
@@ -161,10 +162,4 @@ export function Filter({
   );
 }
 
-export function PageLoading() {
-  return (
-    <div role="status" aria-live="polite" className="sr-only">
-      Loading
-    </div>
-  );
-}
+export { Loading as PageLoading };

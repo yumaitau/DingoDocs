@@ -4,6 +4,7 @@ import { useRef, type FormEvent } from "react";
 import { useParams } from "react-router";
 import { NotFound } from "@/app/router";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { action, api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import {
@@ -33,12 +34,7 @@ export default function ImportPreviewPage() {
       return queryClient.invalidateQueries({ queryKey: importPreviewKey(id) });
     },
   });
-  if (query.isPending)
-    return (
-      <div role="status" aria-live="polite" className="sr-only">
-        Loading
-      </div>
-    );
+  if (query.isPending) return <Loading />;
   if (query.isError) {
     if (query.error instanceof ApiError && query.error.status === 404)
       return <NotFound />;
@@ -105,7 +101,7 @@ export default function ImportPreviewPage() {
                     preview.run.status !== "previewed"
                   }
                   aria-label={`Import ${item.title}`}
-                  className="mt-1"
+                  className="mt-0.5 size-5 shrink-0"
                 />
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{item.title}</p>

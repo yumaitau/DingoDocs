@@ -11,6 +11,7 @@ import {
   type RouteObject,
 } from "react-router";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { AuthLayout } from "@/domains/authcore/auth-layout";
 import { ApiError, authRedirectForError } from "@/lib/api";
 import { allRoutes } from "@/routes";
@@ -83,7 +84,7 @@ export function RouteError() {
   return (
     <div
       role="alert"
-      className="mx-auto my-12 max-w-lg rounded-xl border bg-paper p-6 text-center"
+      className="mx-4 my-12 max-w-lg rounded-xl border bg-paper p-6 text-center sm:mx-auto"
     >
       <h2 className="text-lg font-semibold tracking-[-0.01em]">
         Something went wrong
@@ -114,16 +115,25 @@ function group(name: RouteGroup) {
   return allRoutes.filter((route) => route.group === name).map(toRouteObject);
 }
 
+/** Page errors render inside the shell, so its navigation keeps working. */
+function guarded(name: "app" | "portal"): RouteObject {
+  return {
+    element: <GroupGuard group={name} />,
+    children: [{ errorElement: <RouteError />, children: group(name) }],
+  };
+}
+
 export function buildRoutes(): RouteObject[] {
   return [
     {
       element: <Root />,
       errorElement: <RouteError />,
+      hydrateFallbackElement: <Loading />,
       children: [
         ...group("public"),
         { element: <AuthLayout />, children: group("auth") },
-        { element: <GroupGuard group="app" />, children: group("app") },
-        { element: <GroupGuard group="portal" />, children: group("portal") },
+        guarded("app"),
+        guarded("portal"),
         { element: <GroupGuard group="bare" />, children: group("bare") },
         { path: "*", element: <NotFound /> },
       ],

@@ -12,6 +12,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { NotFound } from "@/app/router";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
@@ -47,12 +48,7 @@ export default function PortalEngagementPage() {
       return <NotFound />;
     throw query.error;
   }
-  if (!query.data)
-    return (
-      <div role="status" aria-live="polite" className="sr-only">
-        Loading
-      </div>
-    );
+  if (!query.data) return <Loading />;
   return <EngagementView portal={query.data} id={id} timeZone={timeZone} />;
 }
 
@@ -79,7 +75,7 @@ function EngagementView({
         </Link>
         <div className="mt-5 flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-600">
               {engagement.clientName} · {engagement.reference}
             </p>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight">
@@ -144,7 +140,7 @@ function EngagementView({
           title="Engagement analytics"
           description="Open findings, remediation progress, retest outcomes, and overdue items from shared portal data."
         />
-        <div className="grid gap-4 border-t p-5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-x-10 gap-y-4 border-t p-5 sm:grid-cols-2 lg:grid-cols-4">
           <AnalyticsStat
             label="Open findings"
             value={String(portal.analytics.openCount)}
@@ -280,7 +276,7 @@ function EngagementView({
                     {formatDateTime(item.createdAt, timeZone)}
                   </p>
                 </div>
-                <code className="text-[10px] text-slate-400">
+                <code className="text-[10px] text-slate-500">
                   SHA-256 {item.sha256.slice(0, 12)}…
                 </code>
                 <Button asChild size="sm" variant="secondary">
@@ -516,7 +512,7 @@ function FindingCard({
                 name="file"
                 type="file"
                 required
-                className="block w-full text-xs file:mr-3 file:rounded-md file:border file:bg-paper file:px-3 file:py-2"
+                className="block w-full text-sm"
               />
               <ActionError error={upload.error} />
               <Button
@@ -841,7 +837,7 @@ function CommentList({
               className="rounded-lg bg-muted p-3 text-sm text-slate-700"
             >
               {comment.body}
-              <p className="mt-1 text-[11px] text-slate-400">
+              <p className="mt-1 text-[11px] text-slate-600">
                 {formatDateTime(comment.createdAt, timeZone)}
                 {comment.editedAt ? " · edited" : ""}
               </p>
@@ -853,7 +849,7 @@ function CommentList({
                       className="rounded-md bg-paper p-2 text-sm text-slate-700"
                     >
                       {reply.body}
-                      <p className="mt-1 text-[11px] text-slate-400">
+                      <p className="mt-1 text-[11px] text-slate-500">
                         {formatDateTime(reply.createdAt, timeZone)}
                         {reply.editedAt ? " · edited" : ""}
                       </p>

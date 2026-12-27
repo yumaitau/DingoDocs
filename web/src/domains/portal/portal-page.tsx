@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, CalendarDays, ShieldCheck } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
+import { Loading } from "@/components/ui/loading";
 import { api } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
@@ -59,7 +60,7 @@ export default function PortalPage() {
           shared with your account.
         </p>
       </div>
-      <form className="flex max-w-xl gap-2" action="/portal" onSubmit={search}>
+      <form className="flex max-w-2xl gap-2" action="/portal" onSubmit={search}>
         <label className="sr-only" htmlFor="portal-search">
           Search shared records
         </label>
@@ -97,7 +98,7 @@ export default function PortalPage() {
                         {result.subtitle}
                       </span>
                     </span>
-                    <span className="text-[10px] uppercase text-slate-400">
+                    <span className="text-[10px] uppercase text-slate-500">
                       {result.type}
                     </span>
                   </ResultLink>
@@ -112,9 +113,7 @@ export default function PortalPage() {
         </section>
       )}
       {!data.data ? (
-        <div role="status" aria-live="polite" className="sr-only">
-          Loading
-        </div>
+        <Loading />
       ) : engagements.length ? (
         <ul className="grid gap-4 md:grid-cols-2">
           {engagements.map((engagement) => (
@@ -138,7 +137,7 @@ export default function PortalPage() {
                   <ArrowRight className="mt-1 size-5 text-slate-400 transition group-hover:translate-x-1 group-hover:text-[var(--harbour-600)]" />
                 </div>
                 <div className="mt-5 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                  <span className="rounded-full bg-muted px-2.5 py-1 font-medium capitalize">
+                  <span className="rounded-full bg-muted px-2.5 py-1 font-medium capitalize text-slate-700">
                     {humanise(engagement.status)}
                   </span>
                   {(engagement.startDate || engagement.endDate) && (
