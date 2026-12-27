@@ -578,13 +578,17 @@ function BlockInspector() {
       order: state.nodes.ROOT?.data.nodes ?? [],
     };
   });
-  const [error, setError] = useState("");
+  const [uploadError, setUploadError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
   if (!section || !selectedId)
     return (
       <aside className="p-2 text-sm text-slate-600">
         Select a report block to edit its content and settings.
       </aside>
     );
+  const error = uploadError?.id === selectedId ? uploadError.message : "";
   const index = order.indexOf(selectedId);
   function update(change: Partial<ReportSectionDefinition>) {
     actions.setProp(
@@ -596,25 +600,33 @@ function BlockInspector() {
   }
   async function upload(file?: File) {
     if (!file) return;
-    setError("");
+    const targetId = selectedId;
+    if (!targetId) return;
+    setUploadError(null);
     if (
       !["image/png", "image/jpeg"].includes(file.type) ||
       file.size > 2_000_000
     ) {
-      setError("Choose a PNG or JPEG screenshot under 2 MB.");
+      setUploadError({
+        id: targetId,
+        message: "Choose a PNG or JPEG screenshot under 2 MB.",
+      });
       return;
     }
-    const targetId = selectedId;
     const reader = new FileReader();
-    reader.onerror = () => setError("Could not read this image.");
+    reader.onerror = () =>
+      setUploadError({ id: targetId, message: "Could not read this image." });
     reader.onload = () => {
-      if (!targetId || !query.getNodes()[targetId]) return;
+      if (!query.getNodes()[targetId]) return;
       const imageDataUri = String(reader.result);
       if (
         imageDataUri.length > MAX_IMAGE_LENGTH ||
         !safeReportImage(imageDataUri)
       )
-        setError("Invalid PNG or JPEG image.");
+        setUploadError({
+          id: targetId,
+          message: "Invalid PNG or JPEG image.",
+        });
       else
         actions.setProp(
           targetId,
@@ -686,7 +698,11 @@ function BlockInspector() {
               className={`${field} text-xs`}
               type="file"
               accept="image/png,image/jpeg"
-              onChange={(e) => void upload(e.target.files?.[0])}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.currentTarget.value = "";
+                void upload(file);
+              }}
             />
           </label>
           <p className="text-xs text-slate-600">
@@ -743,7 +759,7 @@ function BlockInspector() {
           size="sm"
           variant="secondary"
           aria-label="Move block down"
-          disabled={index >= order.length - 1}
+          disabled={index < 0 || index >= order.length - 1}
           onClick={() => actions.move(selectedId, "ROOT", index + 2)}
         >
           <ArrowDown className="size-4" />

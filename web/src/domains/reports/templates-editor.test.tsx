@@ -1,0 +1,336 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, browserNavigation } from "@/lib/api";
+import { ReportLayoutEditor } from "./layout-editor";
+import type { ReportTemplateDefinition } from "./lib";
+import {
+  NewTemplatePage,
+  TemplatePage,
+  TemplatesPage,
+} from "./templates-pages";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function renderRoutes(
+  routes: Array<{ path: string; element: React.ReactNode }>,
+  initialEntry: string,
+) {
+  const router = createMemoryRouter(routes, { initialEntries: [initialEntry] });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+function sampleDefinition(
+  overrides: Partial<ReportTemplateDefinition> = {},
+): ReportTemplateDefinition {
+  return {
+    sections: [
+      { id: "sec-img", type: "image", title: "Login proof", content: "" },
+      {
+        id: "sec-prose",
+        type: "prose",
+        title: "Summary",
+        content: "Executive overview.",
+      },
+    ],
+    branding: {
+      organisationName: "Harbour Security",
+      primaryColour: "#174b6b",
+      accentColour: "#d59b2d",
+    },
+    typography: {
+      bodyFont: "Inter",
+      headingFont: "Inter",
+      bodySize: 11,
+      pageSize: "A4",
+    },
+    header: { left: "Harbour Security" },
+    footer: { left: "Confidential", showPageNumbers: true },
+    classification: "Confidential",
+    ...overrides,
+  };
+}
+
+describe("TemplatesPage, NewTemplatePage, and TemplatePage", () => {
+  it("lists latest and superseded templates with appropriate edit/copy links", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          templates: [
+            {
+              id: "tpl/latest",
+              name: "Standard Pentest",
+              version: 3,
+              clientId: null,
+              supersededAt: null,
+              sections: [
+                { id: "s1", type: "cover" },
+                { id: "s2", type: "executive_summary" },
+              ],
+            },
+            {
+              id: "tpl-old",
+              name: "Standard Pentest",
+              version: 2,
+              clientId: "client-1",
+              supersededAt: "2026-11-01T00:00:00Z",
+              sections: [{ id: "s1", type: "findings" }],
+            },
+          ],
+        }),
+      ),
+    );
+
+    renderRoutes(
+      [{ path: "/templates", element: <TemplatesPage /> }],
+      "/templates",
+    );
+
+    expect(await screen.findByText("v3")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Organisation · 2 sections · Latest/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Client-specific · 1 sections · Superseded/),
+    ).toBeInTheDocument();
+
+    const editLinks = screen.getAllByRole("link", { name: "Edit layout" });
+    expect(editLinks).toHaveLength(1);
+    expect(editLinks[0]).toHaveAttribute("href", "/templates/tpl%2Flatest");
+
+    const copyLinks = screen.getAllByRole("link", {
+      name: "Use as starting point",
+    });
+    expect(copyLinks).toHaveLength(2);
+    expect(copyLinks[0]).toHaveAttribute(
+      "href",
+      "/templates/new?copy=tpl%2Flatest",
+    );
+  });
+
+  it("renders empty state when no report templates exist", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ templates: [] })),
+    );
+
+    renderRoutes(
+      [{ path: "/templates", element: <TemplatesPage /> }],
+      "/templates",
+    );
+
+    expect(
+      await screen.findByText("No report templates yet."),
+    ).toBeInTheDocument();
+  });
+
+  it("prefills NewTemplatePage from ?copy, switches starters, and saves with redirect", async () => {
+    const assign = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const baseDef = sampleDefinition();
+    const blankDef = sampleDefinition({
+      sections: [
+        { id: "sec-blank", type: "prose", title: "Blank page", content: "" },
+      ],
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({
+            url,
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ ok: true, redirect: "/templates/tpl-new" });
+        }
+        return jsonResponse({
+          clients: [{ id: "client-1", name: "Northstar Bank" }],
+          source: {
+            id: "tpl-src",
+            name: "Annual Web Report",
+            version: 1,
+            clientId: "client-1",
+            definition: baseDef,
+            customCss: "body { color: #111; }",
+            supersededAt: null,
+          },
+          definition: baseDef,
+          starters: {
+            pentest: baseDef,
+            blank: blankDef,
+          },
+        });
+      }),
+    );
+
+    renderRoutes(
+      [{ path: "/templates/new", element: <NewTemplatePage /> }],
+      "/templates/new?copy=tpl-src",
+    );
+
+    const nameInput = await screen.findByLabelText("Template name");
+    expect(nameInput).toHaveValue("Annual Web Report copy");
+
+    fireEvent.change(screen.getByLabelText(/Start from/), {
+      target: { value: "blank" },
+    });
+    expect(
+      await screen.findByText("Starter loaded. Save to keep this layout."),
+    ).toBeInTheDocument();
+
+    fireEvent.submit(
+      screen.getByRole("form", { name: "Report layout editor" }),
+    );
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].url).toBe("/api/app/reports/create-report-template");
+    expect(posts[0].body.name).toBe("Annual Web Report copy");
+    expect(posts[0].body.clientId).toBe("client-1");
+    expect(String(posts[0].body.definition)).toContain("Blank page");
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith("/templates/tpl-new"),
+    );
+  });
+
+  it("renders superseded notice on TemplatePage when supersededAt is set", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          template: {
+            id: "tpl-old",
+            name: "Legacy Report",
+            version: 1,
+            clientId: null,
+            definition: sampleDefinition(),
+            customCss: null,
+            supersededAt: "2026-10-01T00:00:00Z",
+          },
+        }),
+      ),
+    );
+
+    renderRoutes(
+      [{ path: "/templates/:id", element: <TemplatePage /> }],
+      "/templates/tpl-old",
+    );
+
+    expect(
+      await screen.findByText(/This template has a newer version/),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("ReportLayoutEditor", () => {
+  it("clears stale upload errors when switching blocks and resets the file input", async () => {
+    render(
+      <ReportLayoutEditor
+        initialDefinition={sampleDefinition()}
+        onSave={async () => undefined}
+        submitLabel="Save layout"
+      />,
+    );
+
+    const blocks = screen.getAllByTestId("report-block");
+    expect(blocks).toHaveLength(2);
+
+    // Select the screenshot block and upload an unsupported file type.
+    fireEvent.click(blocks[0]);
+    const fileInput = (await screen.findByLabelText(
+      "Upload screenshot",
+    )) as HTMLInputElement;
+    const badFile = new File(["not-a-png"], "note.txt", { type: "text/plain" });
+    fireEvent.change(fileInput, { target: { files: [badFile] } });
+
+    expect(
+      await screen.findByText("Choose a PNG or JPEG screenshot under 2 MB."),
+    ).toBeInTheDocument();
+    expect(fileInput.value).toBe("");
+
+    // Switching to the prose block must clear the stale screenshot error.
+    fireEvent.click(blocks[1]);
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Choose a PNG or JPEG screenshot under 2 MB."),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("redirects on 401 auth errors when saving and surfaces domain errors otherwise", async () => {
+    const assign = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+
+    const { rerender } = render(
+      <ReportLayoutEditor
+        initialDefinition={sampleDefinition()}
+        onSave={async () => {
+          throw new ApiError(400, {
+            error: {
+              code: "validation_error",
+              message: "Template name already exists",
+            },
+          });
+        }}
+        submitLabel="Save layout"
+      />,
+    );
+
+    fireEvent.submit(
+      screen.getByRole("form", { name: "Report layout editor" }),
+    );
+    expect(
+      await screen.findByText("Template name already exists"),
+    ).toBeInTheDocument();
+
+    rerender(
+      <ReportLayoutEditor
+        initialDefinition={sampleDefinition()}
+        onSave={async () => {
+          throw new ApiError(401, {
+            error: { code: "unauthenticated", message: "Sign in again" },
+          });
+        }}
+        submitLabel="Save layout"
+      />,
+    );
+
+    fireEvent.submit(
+      screen.getByRole("form", { name: "Report layout editor" }),
+    );
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(expect.stringContaining("/sign-in")),
+    );
+  });
+});
