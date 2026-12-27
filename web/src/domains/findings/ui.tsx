@@ -133,7 +133,7 @@ export function errorText(error: unknown) {
 export function useFormAction(
   path: string,
   extra?: Record<string, string>,
-  options?: { reset?: boolean },
+  options?: { reset?: boolean; onSuccess?: () => void },
 ) {
   const queryClient = useQueryClient();
   const inFlight = useRef(false);
@@ -142,6 +142,7 @@ export function useFormAction(
     mutationFn: (body: Record<string, unknown>) => action(path, body),
     onSuccess: async () => {
       setError(null);
+      options?.onSuccess?.();
       await refreshEngagementQueries(queryClient);
     },
     onError: (e) => {

@@ -295,6 +295,110 @@ describe("FindingsSection", () => {
         clientVisible: "false",
       },
     });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Apply bulk update" }),
+      ).toBeDisabled(),
+    );
+  });
+
+  it("preserves bulk selections across severity filters and supports Select visible and Clear selection", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({
+            url: String(input),
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          findings: [
+            sampleFinding({
+              id: findingIdOne,
+              identifier: "F-001",
+              title: "High issue",
+              severity: "high",
+              comparison: null,
+            }),
+            sampleFinding({
+              id: findingIdTwo,
+              identifier: "F-002",
+              title: "Low issue",
+              severity: "low",
+              comparison: null,
+            }),
+          ],
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+        });
+      }),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    expect(await screen.findByText("High issue")).toBeInTheDocument();
+    const applyBtn = screen.getByRole("button", { name: "Apply bulk update" });
+    expect(applyBtn).toBeDisabled();
+
+    // Filter to high severity and select visible (F-001).
+    fireEvent.change(screen.getByLabelText("Filter severity"), {
+      target: { value: "high" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Select visible" }));
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+
+    // Switch filter to low severity: F-001 remains selected outside filter.
+    fireEvent.change(screen.getByLabelText("Filter severity"), {
+      target: { value: "low" },
+    });
+    expect(
+      screen.getByText("1 selected (1 outside filter)"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Select visible" }));
+    expect(
+      screen.getByText("2 selected (1 outside filter)"),
+    ).toBeInTheDocument();
+
+    // Submit while filtered: both F-001 and F-002 are submitted.
+    const bulkForm = applyBtn.closest("form")!;
+    fireEvent.change(within(bulkForm).getByLabelText("Status"), {
+      target: { value: "ready_for_review" },
+    });
+    fireEvent.submit(bulkForm);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: `/api/app/findings/engagements/${engagementProps.engagementId}/bulk-update`,
+      body: {
+        ids: [findingIdOne, findingIdTwo],
+        status: "ready_for_review",
+        severity: "",
+        clientVisible: "",
+      },
+    });
+    await waitFor(() =>
+      expect(screen.getByText("0 selected")).toBeInTheDocument(),
+    );
+
+    // Select visible then clear selection.
+    fireEvent.click(screen.getByRole("button", { name: "Select visible" }));
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(screen.getByText("0 selected")).toBeInTheDocument();
+    expect(applyBtn).toBeDisabled();
   });
 
   it("handles narrative saves, template apply banners, transitions, comments, and stable sorted evidence-link forms", async () => {

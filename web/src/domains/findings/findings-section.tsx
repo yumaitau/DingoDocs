@@ -100,6 +100,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   const [search, setSearch] = useState("");
   const [severityFilter, setSeverityFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const { data } = useQuery({
     ...sectionQueryOptions,
     queryKey: ["findings", "engagement", engagementId, "findings"],
@@ -113,6 +114,8 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   );
   const bulk = useFormAction(
     `/api/app/findings/engagements/${encodedEngagementId}/bulk-update`,
+    undefined,
+    { onSuccess: () => setSelectedIds(new Set()) },
   );
   if (!data) return null;
   const { findings: rows, templates, evidence, qaIssues } = data;
@@ -135,6 +138,23 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   });
   const hasFilter =
     normalisedSearch !== "" || severityFilter !== "" || statusFilter !== "";
+  const activeSelectedIds = rows
+    .filter((row) => selectedIds.has(row.id))
+    .map((row) => row.id);
+  const activeSelectedSet = new Set(activeSelectedIds);
+  const visibleIds = filteredRows.map((row) => row.id);
+  const visibleSelectedCount = visibleIds.filter((id) =>
+    activeSelectedSet.has(id),
+  ).length;
+  const hiddenSelectedCount = activeSelectedIds.length - visibleSelectedCount;
+  const toggleSelect = (findingId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(findingId)) next.delete(findingId);
+      else next.add(findingId);
+      return next;
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -227,16 +247,55 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
 
       {rows.length ? (
         <section className="rounded-xl border bg-paper p-5">
-          <h2 className="font-semibold">Bulk update</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Select findings below, choose an action, then submit. Status changes
-            use the same workflow rules as single transitions.
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-semibold">Bulk update</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Select findings below, choose an action, then submit. Status
+                changes use the same workflow rules as single transitions.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs text-slate-600">
+                {activeSelectedIds.length} selected
+                {hiddenSelectedCount > 0
+                  ? ` (${hiddenSelectedCount} outside filter)`
+                  : ""}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={
+                  bulk.pending ||
+                  visibleIds.length === 0 ||
+                  visibleSelectedCount === visibleIds.length
+                }
+                onClick={() =>
+                  setSelectedIds((prev) => new Set([...prev, ...visibleIds]))
+                }
+              >
+                Select visible
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={bulk.pending || activeSelectedIds.length === 0}
+                onClick={() => setSelectedIds(new Set())}
+              >
+                Clear selection
+              </Button>
+            </div>
+          </div>
           <form
             id="bulk-findings"
             onSubmit={bulk.onSubmit}
             className="mt-4 grid gap-3 md:grid-cols-3"
           >
+            {activeSelectedIds.map((id) => (
+              <input key={id} type="hidden" name="ids" value={id} />
+            ))}
             <Field label="Status">
               <select className={field} name="status" defaultValue="">
                 <option value="">No change</option>
@@ -269,7 +328,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
             </div>
             <Button
               type="submit"
-              disabled={bulk.pending}
+              disabled={bulk.pending || activeSelectedIds.length === 0}
               className="md:col-span-3 md:w-fit"
             >
               Apply bulk update
@@ -355,6 +414,8 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
             engagementId={engagementId}
             evidence={evidence}
             images={data.captionImages[finding.id] ?? []}
+            selected={activeSelectedSet.has(finding.id)}
+            onToggleSelect={toggleSelect}
           />
         ))}
         {!rows.length ? (
@@ -376,11 +437,15 @@ function FindingRecord({
   engagementId,
   evidence,
   images,
+  selected,
+  onToggleSelect,
 }: {
   finding: FindingRow;
   engagementId: string;
   evidence: SectionData["evidence"];
   images: Array<{ id: string; name: string }>;
+  selected: boolean;
+  onToggleSelect: (findingId: string) => void;
 }) {
   const base = `/api/app/findings/findings/${encodeURIComponent(finding.id)}`;
   const bound = { engagementId };
@@ -396,10 +461,9 @@ function FindingRecord({
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-2 text-sm">
               <input
-                form="bulk-findings"
                 type="checkbox"
-                name="ids"
-                value={finding.id}
+                checked={selected}
+                onChange={() => onToggleSelect(finding.id)}
               />
               Select
             </label>
