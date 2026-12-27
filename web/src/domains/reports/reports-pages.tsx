@@ -377,7 +377,7 @@ export function ReportsPage() {
                           ) : null}
                         </div>
                         {report.clientName || report.engagementName ? (
-                          <p className="mt-0.5 truncate text-xs text-slate-600">
+                          <p className="mt-0.5 break-words text-xs text-slate-600">
                             {report.clientName ? `${report.clientName} · ` : ""}
                             {report.engagementReference
                               ? `${report.engagementReference} · `
