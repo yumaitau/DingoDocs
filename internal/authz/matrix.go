@@ -235,5 +235,5 @@ var APIScopes = []string{
 // MCPRecommendedScopes mirrors mcpRecommendedScopes.
 var MCPRecommendedScopes = []string{
 	"engagements:read", "engagements:write", "findings:read", "findings:write",
-	"evidence:write", "notes:write", "imports:write",
+	"evidence:write", "notes:write", "imports:write", "tasks:read", "tasks:write",
 }

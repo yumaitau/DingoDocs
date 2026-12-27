@@ -135,7 +135,8 @@ Authorization: Bearer dd_svc_…`}</code>
             <code>engagements:read</code>, <code>engagements:write</code>,{" "}
             <code>findings:read</code>, <code>findings:write</code>,{" "}
             <code>evidence:write</code>, <code>notes:write</code>,{" "}
-            <code>imports:write</code>.
+            <code>imports:write</code>, <code>tasks:read</code>,{" "}
+            <code>tasks:write</code>.
           </p>
         </section>
         <section className="rounded-xl border bg-paper p-5">
