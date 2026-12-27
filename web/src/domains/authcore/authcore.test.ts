@@ -290,7 +290,7 @@ describe("auth client", () => {
         name: "Key",
       });
       expect(unsupportedAdd.data).toBeNull();
-      expect(unsupportedAdd.error?.code).toBe("ERROR_CEREMONY_ABORTED");
+      expect(unsupportedAdd.error?.code).toBe("PASSKEYS_NOT_SUPPORTED");
     } finally {
       if (original) Object.defineProperty(navigator, "credentials", original);
       else Reflect.deleteProperty(navigator, "credentials");
