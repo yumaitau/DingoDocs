@@ -380,6 +380,9 @@ func TestSameOriginCanonicalAndHostGuards(t *testing.T) {
 		{"non-default port mismatch blocked", "app.test:8080", "http://app.test", "", false},
 		{"allowed list default port normalised", "app.test", "https://trusted.example.test", "", true},
 		{"ipv6 host and port matched", "[::1]:3000", "http://[::1]:3000", "", true},
+		{"host with smuggled path rejected", "app.test/evil", "http://app.test", "", false},
+		{"host with userinfo rejected", "evil@app.test", "http://app.test", "", false},
+		{"host with backslash rejected", `app.test\evil`, "http://app.test", "", false},
 	}
 
 	for _, tc := range cases {
@@ -401,4 +404,28 @@ func TestSameOriginCanonicalAndHostGuards(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("rejects duplicate Origin and duplicate Action headers", func(t *testing.T) {
+		req := httptest.NewRequest("POST", "http://app.test/api/app/x", nil)
+		req.Host = "app.test"
+		req.Header.Add("Origin", "http://app.test")
+		req.Header.Add("Origin", "https://evil.test")
+		req.Header.Set(ActionHeader, "1")
+		rec := httptest.NewRecorder()
+		okHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("duplicate Origin allowed: %d", rec.Code)
+		}
+
+		req2 := httptest.NewRequest("POST", "http://app.test/api/app/x", nil)
+		req2.Host = "app.test"
+		req2.Header.Set("Origin", "http://app.test")
+		req2.Header.Add(ActionHeader, "1")
+		req2.Header.Add(ActionHeader, "0")
+		rec2 := httptest.NewRecorder()
+		okHandler.ServeHTTP(rec2, req2)
+		if rec2.Code != http.StatusForbidden {
+			t.Fatalf("duplicate Action header allowed: %d", rec2.Code)
+		}
+	})
 }

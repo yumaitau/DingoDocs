@@ -69,8 +69,21 @@ func SecurityHeaders(development bool) func(http.Handler) http.Handler {
 //     cross-site HTML form cannot send.
 //
 // Failure is 403 {"error":{"code":"csrf_failed",...}}.
+func hasControlChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return true
+		}
+	}
+	return false
+}
+
 func canonicalOrigin(raw string) (string, bool) {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || hasControlChar(trimmed) || strings.Contains(trimmed, `\`) {
+		return "", false
+	}
+	u, err := url.Parse(trimmed)
 	if err != nil || u.Host == "" || u.User != nil {
 		return "", false
 	}
@@ -109,7 +122,8 @@ func SameOrigin(allowed []string) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if !sameOriginRequest(r, set) || r.Header.Get(ActionHeader) != "1" {
+			actionValues := r.Header.Values(ActionHeader)
+			if !sameOriginRequest(r, set) || len(actionValues) != 1 || actionValues[0] != "1" {
 				WriteError(w, r, &apperr.Error{Status: 403, Code: "csrf_failed", Message: "Cross-site request blocked", Name: "CsrfError"})
 				return
 			}
@@ -122,7 +136,14 @@ func SameOrigin(allowed []string) func(http.Handler) http.Handler {
 const ActionHeader = "X-DingoDocs-Action"
 
 func sameOriginRequest(r *http.Request, allowed map[string]bool) bool {
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	originHeaders := r.Header.Values("Origin")
+	if len(originHeaders) > 1 {
+		return false
+	}
+	origin := ""
+	if len(originHeaders) == 1 {
+		origin = strings.TrimSpace(originHeaders[0])
+	}
 	if origin == "" {
 		return strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "same-origin")
 	}
@@ -138,7 +159,8 @@ func sameOriginRequest(r *http.Request, allowed map[string]bool) bool {
 	if allowed[o] {
 		return true
 	}
-	if strings.TrimSpace(r.Host) == "" {
+	host := strings.TrimSpace(r.Host)
+	if host == "" || hasControlChar(host) || strings.ContainsAny(host, " \t/?#@\\") {
 		return false
 	}
 	scheme := "http"
@@ -146,6 +168,6 @@ func sameOriginRequest(r *http.Request, allowed map[string]bool) bool {
 	if r.TLS != nil || strings.EqualFold(xfp, "https") {
 		scheme = "https"
 	}
-	selfOrigin, ok := canonicalOrigin(scheme + "://" + r.Host)
+	selfOrigin, ok := canonicalOrigin(scheme + "://" + host)
 	return ok && o == selfOrigin
 }

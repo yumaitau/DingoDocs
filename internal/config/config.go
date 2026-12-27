@@ -131,13 +131,32 @@ func (c *Config) Int(name string, fallback int) int {
 	return n
 }
 
-// AuthOrigin is the origin of BETTER_AUTH_URL.
+// AuthOrigin is the canonical origin of BETTER_AUTH_URL (lowercase scheme and
+// host, default port omitted), matching WHATWG `new URL(BETTER_AUTH_URL).origin`.
 func (c *Config) AuthOrigin() string {
-	u, err := url.Parse(c.AuthURL)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	u, err := url.Parse(strings.TrimSpace(c.AuthURL))
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil {
 		return ""
 	}
-	return u.Scheme + "://" + u.Host
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host
 }
 
 func orDefault(value, fallback string) string {

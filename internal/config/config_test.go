@@ -77,12 +77,28 @@ func TestConfigValidationAndAccessors(t *testing.T) {
 		t.Fatal("placeholder check mismatch")
 	}
 
-	upperHTTPS, err := FromEnv(env(map[string]string{"BETTER_AUTH_URL": "HTTPS://dd.example.com/path"}))
+	upperHTTPS, err := FromEnv(env(map[string]string{"BETTER_AUTH_URL": "HTTPS://DD.Example.COM:443/path"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !upperHTTPS.SecureCookies || upperHTTPS.AuthOrigin() != "https://dd.example.com" {
-		t.Fatalf("uppercase HTTPS scheme not handled: %+v origin=%q", upperHTTPS, upperHTTPS.AuthOrigin())
+		t.Fatalf("uppercase HTTPS/host/default-port not canonicalised: %+v origin=%q", upperHTTPS, upperHTTPS.AuthOrigin())
+	}
+
+	httpDefaultPort, err := FromEnv(env(map[string]string{"BETTER_AUTH_URL": "http://LOCALHOST:80/api"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if httpDefaultPort.AuthOrigin() != "http://localhost" {
+		t.Fatalf("expected http://localhost, got %q", httpDefaultPort.AuthOrigin())
+	}
+
+	nonHTTP, err := FromEnv(env(map[string]string{"BETTER_AUTH_URL": "javascript://evil.test/x"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nonHTTP.AuthOrigin() != "" {
+		t.Fatalf("expected empty origin for non-HTTP scheme, got %q", nonHTTP.AuthOrigin())
 	}
 
 	noScheme, err := FromEnv(env(map[string]string{"BETTER_AUTH_URL": "not-a-url"}))
