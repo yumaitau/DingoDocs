@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1138,6 +1139,66 @@ func FuzzMarkdown(f *testing.F) {
 }
 
 // A long line of unmatched markers must not take quadratic time.
+// The finding editor saves headings and quotes as blocks of their own; the same
+// markers inside pasted terminal output are not Markdown.
+func TestMarkdownStandaloneHeadingsAndQuotes(t *testing.T) {
+	blocks := parseMarkdown("## Root cause of `id`\n\nThe check is missing.\n\n> Vendor says *no fix*\n\n- item\n\n### After the list")
+	if len(blocks) != 1 {
+		t.Fatalf("blocks = %+v", blocks)
+	}
+	var got []mdLine
+	for _, l := range blocks[0].lines {
+		if len(l.spans) > 0 {
+			got = append(got, l)
+		}
+	}
+	want := [][]mdSpan{
+		{{text: "Root cause of ", bold: true}, {text: "id", code: true}},
+		{{text: "The check is missing."}},
+		{{text: "Vendor says ", italic: true}, {text: "no fix", italic: true}},
+		{{text: "item"}},
+		{{text: "After the list", bold: true}},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("lines = %+v", got)
+	}
+	for i := range want {
+		if !slices.Equal(got[i].spans, want[i]) {
+			t.Errorf("line %d = %+v, want %+v", i, got[i].spans, want[i])
+		}
+	}
+	if got[4].list {
+		t.Error("a heading must end the list before it")
+	}
+
+	for _, typed := range []string{
+		"# whoami\nroot",
+		"Run as root:\n# id",
+		"> GET / HTTP/1.1\n> Host: app.example.test\n< HTTP/1.1 200 OK",
+		"#hashtag",
+		"#### Four",
+		">redirect",
+		"#",
+	} {
+		var out []string
+		for _, b := range parseMarkdown(typed) {
+			for _, l := range b.lines {
+				line := ""
+				for _, s := range l.spans {
+					if s.bold || s.italic || s.code {
+						t.Errorf("%q was styled: %+v", typed, s)
+					}
+					line += s.text
+				}
+				out = append(out, line)
+			}
+		}
+		if strings.Join(out, "\n") != typed {
+			t.Errorf("%q printed as %q", typed, strings.Join(out, "\n"))
+		}
+	}
+}
+
 func TestMarkdownHandlesHostileInput(t *testing.T) {
 	for _, unit := range []string{"*a ", "**a ", "*a **b ", "x** ", "`", "[", "[a](https://b", "](https://a)[", "[[a](https://b)", "1. a\n", "|a", "- a\n  1. b\n", "`a``"} {
 		t.Run(unit, func(t *testing.T) {

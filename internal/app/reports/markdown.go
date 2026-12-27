@@ -9,8 +9,8 @@ import (
 )
 
 // The Markdown subset that finding and section text is written in: bold,
-// italic, inline code, bullet and numbered lists, links, pipe tables and
-// fenced code. The PDF, DOCX and HTML renderers all draw this one parse.
+// italic, inline code, headings, block quotes, bullet and numbered lists,
+// links, pipe tables and fenced code. The PDF, DOCX and HTML renderers all draw this one parse.
 //
 // Security reports are full of text that only looks like Markdown (globs,
 // headers, pointers, masks), so anything ambiguous stays exactly as typed:
@@ -55,6 +55,8 @@ const (
 
 var (
 	mdItemPattern      = regexp.MustCompile(`^[ \t]*([-*]|\d{1,9}\.)[ \t]+(\S.*)$`)
+	mdHeadingPattern   = regexp.MustCompile(`^#{1,3}[ \t]+(\S.*)$`)
+	mdQuotePattern     = regexp.MustCompile(`^> +(\S.*)$`)
 	mdFencePattern     = regexp.MustCompile("^[ \t]+```[^`]*$")
 	mdDelimiterPattern = regexp.MustCompile(`^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$`)
 	mdPromptPattern    = regexp.MustCompile(`^[ \t]*(\$ |(PS )?[A-Za-z]:\\[^>]*>)`)
@@ -136,11 +138,44 @@ func parseMarkdown(text string) []mdBlock {
 				i += len(rows) // the header and rows, plus the delimiter line
 				continue
 			}
+			if spans := mdStandalone(lines, i); spans != nil {
+				p.open = nil
+				p.push(mdLine{spans: spans})
+				continue
+			}
 			p.line(line)
 		}
 	}
 	p.flush()
 	return p.blocks
+}
+
+// mdStandalone reads a heading (as bold text) or a block quote (as italic
+// text) at lines[i], or returns nil. The finding editor writes both with blank
+// lines around them. Anywhere else the line is more likely a root prompt with
+// its output, a comment in a config file or a captured request, so it stays
+// as typed.
+func mdStandalone(lines []string, i int) []mdSpan {
+	if i > 0 && strings.TrimSpace(lines[i-1]) != "" || i+1 < len(lines) && strings.TrimSpace(lines[i+1]) != "" {
+		return nil
+	}
+	heading, quote := mdHeadingPattern.FindStringSubmatch(lines[i]), mdQuotePattern.FindStringSubmatch(lines[i])
+	var spans []mdSpan
+	switch {
+	case heading != nil:
+		spans = mdInline(heading[1])
+	case quote != nil:
+		spans = mdInline(quote[1])
+	default:
+		return nil
+	}
+	for n := range spans {
+		if !spans[n].code {
+			spans[n].bold = spans[n].bold || heading != nil
+			spans[n].italic = spans[n].italic || quote != nil
+		}
+	}
+	return spans
 }
 
 func (p *mdParser) flush() {
