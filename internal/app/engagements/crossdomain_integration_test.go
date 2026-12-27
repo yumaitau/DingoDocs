@@ -192,7 +192,7 @@ func TestPrivateNotesStayOutOfGlobalSearch(t *testing.T) {
 	org, owner, consultant, engagement := s.fixture()
 	ownerC, consultantC := s.cookies(owner, org), s.cookies(consultant, org)
 	canary := "Cobaltprivatecanary" + strings.ReplaceAll(httpx.NewUUID()[:8], "-", "")
-	for _, n := range []struct{ title, vis string }{{canary, "private"}, {"Shared note " + canary + "team", "team"}} {
+	for _, n := range []struct{ title, vis string }{{canary, "private"}, {"Shared note team" + canary, "team"}} {
 		req := httptest.NewRequest("POST", "/api/app/engagements/engagements/"+engagement+"/create-workspace-note",
 			strings.NewReader(`{"kind":"note","visibility":"`+n.vis+`","title":"`+n.title+`","body":"Confidential author note"}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -214,6 +214,10 @@ func TestPrivateNotesStayOutOfGlobalSearch(t *testing.T) {
 	}
 	if len(results) != 0 {
 		t.Fatalf("other member sees the private note in search: %v", results)
+	}
+	// Search matches the beginning of words, which must not get round the rule.
+	if _, results, _ = s.search(consultantC, canary[:22]); len(results) != 0 {
+		t.Fatalf("other member finds the private note by the start of a word: %v", results)
 	}
 	_, results, _ = s.search(ownerC, canary)
 	if len(results) != 1 || results[0]["type"] != "note" {

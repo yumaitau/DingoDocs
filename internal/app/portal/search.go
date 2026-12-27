@@ -44,12 +44,12 @@ func (s *Service) ClientSearch(ctx context.Context, a Actor, rawQuery string) ([
 		ids[i] = g.ID
 	}
 	var args db.Args
-	q, org, eids := args.Add(string(query)), args.Add(a.OrganisationID), args.Add(ids)
+	q, org, eids := db.SearchQuery(&args, string(query)), args.Add(a.OrganisationID), args.Add(ids)
 	statuses := args.Add(visibleFindingStatuses)
 	ev := evidenceAccessCondition("evidence", a.UserID, false, true, &args)
 	limit := args.Add(30)
 	in := ` = any(` + eids + `::uuid[])`
-	sql := `with q as (select websearch_to_tsquery('simple', ` + q + `) query), results as (
+	sql := `with q as (select ` + q + ` query), results as (
   select 'engagement' type, e.id::text id, e.name title, e.reference||' · '||e.type subtitle, '/portal/engagements/'||e.id::text href, ts_rank(to_tsvector('simple',coalesce(e.name,'')||' '||coalesce(e.reference,'')||' '||coalesce(e.objectives,'')),q.query) rank from engagements e,q where e.organisation_id=` + org + ` and e.id` + in + ` and e.deleted_at is null and to_tsvector('simple',coalesce(e.name,'')||' '||coalesce(e.reference,'')||' '||coalesce(e.objectives,'')) @@ q.query
   union all select 'finding', f.id::text, f.identifier||' · '||f.title, f.severity::text||' · '||f.status::text, '/portal/engagements/'||f.engagement_id::text, ts_rank(to_tsvector('simple',coalesce(f.title,'')||' '||coalesce(f.identifier,'')||' '||coalesce(f.executive_summary,'')||' '||coalesce(f.remediation,'')),q.query) from findings f,q where f.organisation_id=` + org + ` and f.engagement_id` + in + ` and f.client_visible=true and f.published_at is not null and f.status::text = any(` + statuses + `) and f.deleted_at is null and to_tsvector('simple',coalesce(f.title,'')||' '||coalesce(f.identifier,'')||' '||coalesce(f.executive_summary,'')||' '||coalesce(f.remediation,'')) @@ q.query
   union all select 'scope', s.id::text, s.name, s.value, '/portal/engagements/'||s.engagement_id::text, ts_rank(to_tsvector('simple',coalesce(s.name,'')||' '||coalesce(s.value,'')||' '||coalesce(s.testing_restrictions,'')),q.query) from scope_items s join scope_versions sv on sv.id=s.scope_version_id and sv.organisation_id=s.organisation_id,q where s.organisation_id=` + org + ` and s.engagement_id` + in + ` and sv.status='approved' and to_tsvector('simple',coalesce(s.name,'')||' '||coalesce(s.value,'')||' '||coalesce(s.testing_restrictions,'')) @@ q.query

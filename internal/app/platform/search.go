@@ -72,7 +72,7 @@ func (h *handler) GlobalSearch(ctx context.Context, actor authz.Actor, rawQuery 
 	canListClients := seeAll || authz.HasPermission(role, authz.ClientManage) || authz.HasPermission(role, authz.EngagementCreate)
 
 	var a db.Args
-	qp := a.Add(query)
+	qp := db.SearchQuery(&a, query)
 	org := a.Add(actor.OrganisationID)
 	user := a.Add(actor.UserID)
 	clientScope := "true"
@@ -107,7 +107,7 @@ func (h *handler) GlobalSearch(ctx context.Context, actor authz.Actor, rawQuery 
 	}
 	internalEvidence := evidenceAccessCondition(actor.UserID, canViewRestricted, false, &a)
 	lim := a.Add(limit)
-	sql := `with q as (select websearch_to_tsquery('simple', ` + qp + `) query), results as (
+	sql := `with q as (select ` + qp + ` query), results as (
       select 'client' type, c.id::text id, c.name title, coalesce(c.industry,'Client') subtitle, '/clients/'||c.id::text href, ts_rank(to_tsvector('simple', coalesce(c.name,'')||' '||coalesce(c.legal_name,'')||' '||coalesce(c.industry,'')), q.query) rank from clients c, q where c.organisation_id=` + org + ` and c.deleted_at is null and ` + clientScope + ` and to_tsvector('simple', coalesce(c.name,'')||' '||coalesce(c.legal_name,'')||' '||coalesce(c.industry,'')) @@ q.query
       union all select 'engagement', e.id::text, e.name, e.reference||' · '||e.type, '/engagements/'||e.id::text, ts_rank(to_tsvector('simple', coalesce(e.name,'')||' '||coalesce(e.reference,'')||' '||coalesce(e.objectives,'')), q.query) from engagements e inner join clients ec on ec.id=e.client_id and ec.organisation_id=e.organisation_id,q where e.organisation_id=` + org + ` and e.deleted_at is null and ec.deleted_at is null and ` + assigned("e.id") + ` and to_tsvector('simple', coalesce(e.name,'')||' '||coalesce(e.reference,'')||' '||coalesce(e.objectives,'')) @@ q.query
       union all select 'finding', f.id::text, f.identifier||' · '||f.title, f.severity::text||' · '||f.status::text, '/engagements/'||f.engagement_id::text||'?view=findings', ts_rank(to_tsvector('simple', coalesce(f.title,'')||' '||coalesce(f.identifier,'')||' '||coalesce(f.executive_summary,'')||' '||coalesce(f.technical_detail,'')||' '||coalesce(f.remediation,'')), q.query) from findings f,q where f.organisation_id=` + org + ` and f.deleted_at is null and ` + activeEngagement("f.engagement_id") + ` and to_tsvector('simple', coalesce(f.title,'')||' '||coalesce(f.identifier,'')||' '||coalesce(f.executive_summary,'')||' '||coalesce(f.technical_detail,'')||' '||coalesce(f.remediation,'')) @@ q.query
@@ -147,14 +147,14 @@ func (h *handler) clientSearch(ctx context.Context, actor authz.Actor, query str
 		return []SearchResult{}, nil
 	}
 	var a db.Args
-	qp := a.Add(query)
+	qp := db.SearchQuery(&a, query)
 	org := a.Add(actor.OrganisationID)
 	idList := "(" + a.Add(ids) + "::uuid[])"
 	in := func(column string) string { return column + " = any" + idList }
 	visibleStatuses := a.Add([]string{"published", "remediation_in_progress", "ready_for_retest", "retested", "resolved", "risk_accepted", "closed"})
 	clientEvidence := evidenceAccessCondition(actor.UserID, false, true, &a)
 	lim := a.Add(limit)
-	sql := `with q as (select websearch_to_tsquery('simple', ` + qp + `) query), results as (
+	sql := `with q as (select ` + qp + ` query), results as (
       select 'engagement' type, e.id::text id, e.name title, e.reference||' · '||e.type subtitle, '/portal/engagements/'||e.id::text href, ts_rank(to_tsvector('simple',coalesce(e.name,'')||' '||coalesce(e.reference,'')||' '||coalesce(e.objectives,'')),q.query) rank from engagements e,q where e.organisation_id=` + org + ` and ` + in("e.id") + ` and e.deleted_at is null and to_tsvector('simple',coalesce(e.name,'')||' '||coalesce(e.reference,'')||' '||coalesce(e.objectives,'')) @@ q.query
       union all select 'finding', f.id::text, f.identifier||' · '||f.title, f.severity::text||' · '||f.status::text, '/portal/engagements/'||f.engagement_id::text, ts_rank(to_tsvector('simple',coalesce(f.title,'')||' '||coalesce(f.identifier,'')||' '||coalesce(f.executive_summary,'')||' '||coalesce(f.remediation,'')),q.query) from findings f,q where f.organisation_id=` + org + ` and ` + in("f.engagement_id") + ` and f.client_visible=true and f.published_at is not null and f.status::text = any(` + visibleStatuses + `) and f.deleted_at is null and to_tsvector('simple',coalesce(f.title,'')||' '||coalesce(f.identifier,'')||' '||coalesce(f.executive_summary,'')||' '||coalesce(f.remediation,'')) @@ q.query
       union all select 'scope', s.id::text, s.name, s.value, '/portal/engagements/'||s.engagement_id::text, ts_rank(to_tsvector('simple',coalesce(s.name,'')||' '||coalesce(s.value,'')||' '||coalesce(s.testing_restrictions,'')),q.query) from scope_items s join scope_versions sv on sv.id=s.scope_version_id and sv.organisation_id=s.organisation_id,q where s.organisation_id=` + org + ` and ` + in("s.engagement_id") + ` and sv.status='approved' and to_tsvector('simple',coalesce(s.name,'')||' '||coalesce(s.value,'')||' '||coalesce(s.testing_restrictions,'')) @@ q.query

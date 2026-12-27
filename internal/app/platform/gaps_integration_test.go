@@ -782,6 +782,29 @@ func TestGlobalSearchRulesWithPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("words match by their beginning, under the same restrictions", func(t *testing.T) {
+		if got := titles(search(orgA, admin, "organisation_owner", "need asse")); !got["Shared Needle Assessment"] {
+			t.Fatal("prefix search must find the engagement", got)
+		}
+		portal := titles(search(orgA, clientUser, "client_user", "need"))
+		if !portal["Shared Needle Assessment"] || portal["DRAFT-1 · Secret Needle Draft"] || portal["Internal Needle Note"] || portal["OTHER-1 · Other Needle Finding"] {
+			t.Fatal("portal prefix search", portal)
+		}
+		if titles(search(orgA, consultant, "consultant", "needle-restr"))["needle-restricted.txt"] {
+			t.Fatal("consultant must not see restricted evidence by prefix")
+		}
+		// Operators keep their meaning.
+		if got := titles(search(orgA, admin, "organisation_owner", "needle -assessment")); got["Shared Needle Assessment"] || !got["Internal Needle Note"] {
+			t.Fatal("exclusion", got)
+		}
+		if got := search(orgA, admin, "organisation_owner", `"needle asse"`); len(got) != 0 {
+			t.Fatal("a quoted phrase must match whole words", got)
+		}
+		for _, hostile := range []string{`a'b\`, `' & !(`, `:*`, `x:*A | y`, `<->`, `\\`} {
+			search(orgA, admin, "organisation_owner", hostile) // must not be a syntax error
+		}
+	})
+
 	t.Run("restricted evidence needs evidence:view_restricted", func(t *testing.T) {
 		if !titles(search(orgA, admin, "organisation_owner", "needle-restricted.txt"))["needle-restricted.txt"] {
 			t.Fatal("owner must see restricted evidence")
