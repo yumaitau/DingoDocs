@@ -292,6 +292,44 @@ where organisation_id = $1 and id <> $2 and name = 'Recurring assessment'`, org,
 			t.Fatalf("cross-client assign-engagement-program = %d %s", r.Status, string(r.Raw))
 		}
 
+		// /programs exposes clientId and archived state on engagement rows so the UI can scope dropdowns accurately.
+		progsResp := e.do("GET", "/api/app/engagements/programs", nil, ownerCookie, "")
+		if progsResp.Status != 200 {
+			t.Fatalf("programs status = %d %s", progsResp.Status, string(progsResp.Raw))
+		}
+		var sawActiveClient, sawArchivedFlag bool
+		for _, raw := range progsResp.Body["engagements"].([]any) {
+			row := raw.(map[string]any)
+			if row["id"] == engagement && row["clientId"] == client && row["archived"] == nil {
+				sawActiveClient = true
+			}
+			if row["id"] == archived && row["clientId"] == client && row["archived"] == true {
+				sawArchivedFlag = true
+			}
+		}
+		if !sawActiveClient || !sawArchivedFlag {
+			t.Fatalf("expected clientId and archived flag in /programs engagements, got %s", string(progsResp.Raw))
+		}
+
+		// Opportunity stage updates work for visible opportunities, audit transitions, and reject invalid/hidden targets.
+		oppID := httpx.NewUUID()
+		e.exec(`insert into opportunities (id, organisation_id, client_id, name, stage) values ($1, $2, $3, 'API Assessment', 'lead')`, oppID, org, client)
+		if r := e.do("POST", "/api/app/engagements/update-opportunity-stage", map[string]any{"opportunityId": oppID, "stage": "proposal"}, ownerCookie, ""); r.Status != 200 {
+			t.Fatalf("update-opportunity-stage = %d %s", r.Status, string(r.Raw))
+		}
+		if got := e.scalar(`select stage from opportunities where id = $1`, oppID); got != "proposal" {
+			t.Fatalf("opportunity stage = %v, want proposal", got)
+		}
+		if r := e.do("POST", "/api/app/engagements/update-opportunity-stage", map[string]any{"opportunityId": oppID, "stage": "bogus"}, ownerCookie, ""); r.Status != 400 {
+			t.Fatalf("invalid opportunity stage = %d, want 400", r.Status)
+		}
+		hiddenOppID := httpx.NewUUID()
+		e.exec(`insert into opportunities (id, organisation_id, client_id, name, stage) values ($1, $2, $3, 'Deleted Client Opp', 'lead')`, hiddenOppID, org, otherClient)
+		e.exec(`update clients set deleted_at = now() where id = $1`, otherClient)
+		if r := e.do("POST", "/api/app/engagements/update-opportunity-stage", map[string]any{"opportunityId": hiddenOppID, "stage": "won"}, ownerCookie, ""); r.Status != 422 {
+			t.Fatalf("deleted-client opportunity update = %d, want 422 (%s)", r.Status, string(r.Raw))
+		}
+
 		// Concurrent first-time SLA policy upserts for the same (org, client, severity) must create one row.
 		const workers = 4
 		statuses := make([]int, workers)

@@ -311,7 +311,7 @@ describe("Planning pages", () => {
     );
   });
 
-  it("renders ProgramsPage roll-up counts and submits program creation", async () => {
+  it("renders ProgramsPage roll-up counts, scopes program choices per client, disables archived rows, and submits program creation", async () => {
     const calls: Array<{ url: string; method: string }> = [];
     vi.stubGlobal(
       "fetch",
@@ -326,18 +326,40 @@ describe("Planning pages", () => {
               id: "prog-1",
               name: "FY26 Assurance",
               year: 2026,
+              clientId: "client-1",
               clientName: "Northstar Bank",
               engagementCount: 3,
               findingCount: 14,
             },
+            {
+              id: "prog-2",
+              name: "Health Security",
+              year: 2026,
+              clientId: "client-2",
+              clientName: "Harbour Health",
+              engagementCount: 1,
+              findingCount: 2,
+            },
           ],
-          clients: [{ id: "client-1", name: "Northstar Bank" }],
+          clients: [
+            { id: "client-1", name: "Northstar Bank" },
+            { id: "client-2", name: "Harbour Health" },
+          ],
           engagements: [
             {
               id: "eng-1",
               name: "External perimeter",
               programId: "prog-1",
+              clientId: "client-1",
               clientName: "Northstar Bank",
+            },
+            {
+              id: "eng-2",
+              name: "Legacy audit",
+              programId: null,
+              clientId: "client-1",
+              clientName: "Northstar Bank",
+              archived: true,
             },
           ],
         });
@@ -352,6 +374,17 @@ describe("Planning pages", () => {
     expect(await screen.findByText("FY26 Assurance")).toBeInTheDocument();
     expect(screen.getByText("3 engagements")).toBeInTheDocument();
     expect(screen.getByText("14 findings")).toBeInTheDocument();
+    expect(screen.getByText("archived")).toBeInTheDocument();
+
+    const selects = screen.getAllByLabelText("Program") as HTMLSelectElement[];
+    expect(Array.from(selects[0].options).map((o) => o.textContent)).toEqual([
+      "Unassigned",
+      "FY26 Assurance (2026)",
+    ]);
+    expect(selects[1]).toBeDisabled();
+    const saveButtons = screen.getAllByRole("button", { name: "Save" });
+    expect(saveButtons[0]).toBeEnabled();
+    expect(saveButtons[1]).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText("Client"), {
       target: { value: "client-1" },
@@ -371,10 +404,18 @@ describe("Planning pages", () => {
     );
   });
 
-  it("renders OpportunitiesPage with Not set value fallback and RunbooksPage publish action for drafts", async () => {
+  it("renders OpportunitiesPage with Not set value fallback, filters, inline stage updates, and RunbooksPage publish action", async () => {
+    const oppPosts: Array<{ url: string; body: Record<string, unknown> }> = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) => {
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          oppPosts.push({
+            url,
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ ok: true });
+        }
         if (url.endsWith("/opportunities")) {
           return jsonResponse({
             rows: [
@@ -385,6 +426,14 @@ describe("Planning pages", () => {
                 value: null,
                 sowTemplate: "Assess IAM and storage buckets",
                 clientName: null,
+              },
+              {
+                id: "opp-2",
+                name: "API pentest",
+                stage: "lead",
+                value: "32000",
+                sowTemplate: "REST endpoints",
+                clientName: "Harbour Health",
               },
             ],
             clients: [],
@@ -430,6 +479,33 @@ describe("Planning pages", () => {
     expect(await screen.findByText("Cloud review")).toBeInTheDocument();
     expect(screen.getByText("No client")).toBeInTheDocument();
     expect(screen.getByText("Not set")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("2 opportunities");
+
+    fireEvent.change(screen.getByLabelText("Filter stage"), {
+      target: { value: "lead" },
+    });
+    expect(screen.queryByText("Cloud review")).toBeNull();
+    expect(screen.getByText("API pentest")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Stage for API pentest"), {
+      target: { value: "proposal" },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Update" }).closest("form")!,
+    );
+    await waitFor(() =>
+      expect(
+        oppPosts.some(
+          (p) =>
+            p.url.endsWith("/update-opportunity-stage") &&
+            p.body.opportunityId === "opp-2" &&
+            p.body.stage === "proposal",
+        ),
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("Cloud review")).toBeInTheDocument();
 
     cleanup();
     renderRoutes(

@@ -10,7 +10,13 @@ import {
   Plus,
   Search,
 } from "lucide-react";
-import { useEffect, useRef, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -622,6 +628,7 @@ type ProgramsData = {
     id: string;
     name: string;
     year: number | null;
+    clientId?: string;
     clientName: string;
     engagementCount: number;
     findingCount: number;
@@ -631,7 +638,9 @@ type ProgramsData = {
     id: string;
     name: string;
     programId: string | null;
+    clientId?: string;
     clientName: string;
+    archived?: boolean;
   }>;
 };
 
@@ -761,57 +770,84 @@ export function ProgramsPage() {
             </p>
           </div>
           <ul className="divide-y">
-            {engagements.map((engagement) => (
-              <li
-                key={engagement.id}
-                className="grid gap-3 p-4 md:grid-cols-[minmax(0,1fr)_220px_auto] md:items-end"
-              >
-                <div>
-                  <Link
-                    to={`/engagements/${encodeURIComponent(engagement.id)}`}
-                    className="text-sm font-medium hover:underline"
-                  >
-                    {engagement.name}
-                  </Link>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {engagement.clientName}
-                  </p>
-                </div>
-                <ActionForm
-                  key={`${engagement.id}-${engagement.programId ?? ""}`}
-                  path={`${P}/assign-engagement-program`}
-                  reset={false}
-                  className="contents"
+            {engagements.map((engagement) => {
+              const eligiblePrograms = engagement.clientId
+                ? programs.filter(
+                    (program) =>
+                      !program.clientId ||
+                      program.clientId === engagement.clientId ||
+                      program.id === engagement.programId,
+                  )
+                : programs;
+              const disabled =
+                Boolean(engagement.archived) ||
+                (!eligiblePrograms.length && !engagement.programId);
+              return (
+                <li
+                  key={engagement.id}
+                  className="grid gap-3 p-4 md:grid-cols-[minmax(0,1fr)_220px_auto] md:items-end"
                 >
-                  <input
-                    type="hidden"
-                    name="engagementId"
-                    value={engagement.id}
-                  />
-                  <label className="block">
-                    <span className="mb-1 block text-xs text-slate-600">
-                      Program
-                    </span>
-                    <select
-                      className={wideField}
-                      name="programId"
-                      defaultValue={engagement.programId ?? ""}
-                    >
-                      <option value="">Unassigned</option>
-                      {programs.map((program) => (
-                        <option key={program.id} value={program.id}>
-                          {program.name}
-                          {program.year ? ` (${program.year})` : ""}
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        to={`/engagements/${encodeURIComponent(engagement.id)}`}
+                        className="text-sm font-medium hover:underline"
+                      >
+                        {engagement.name}
+                      </Link>
+                      {engagement.archived ? (
+                        <StatusPill tone="neutral">archived</StatusPill>
+                      ) : null}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {engagement.clientName}
+                    </p>
+                  </div>
+                  <ActionForm
+                    key={`${engagement.id}-${engagement.programId ?? ""}`}
+                    path={`${P}/assign-engagement-program`}
+                    reset={false}
+                    className="contents"
+                  >
+                    <input
+                      type="hidden"
+                      name="engagementId"
+                      value={engagement.id}
+                    />
+                    <label className="block">
+                      <span className="mb-1 block text-xs text-slate-600">
+                        Program
+                      </span>
+                      <select
+                        className={wideField}
+                        name="programId"
+                        defaultValue={engagement.programId ?? ""}
+                        disabled={disabled}
+                      >
+                        <option value="">
+                          {!eligiblePrograms.length && !engagement.programId
+                            ? "No programs for this client"
+                            : "Unassigned"}
                         </option>
-                      ))}
-                    </select>
-                  </label>
-                  <Button type="submit" variant="secondary">
-                    Save
-                  </Button>
-                </ActionForm>
-              </li>
-            ))}
+                        {eligiblePrograms.map((program) => (
+                          <option key={program.id} value={program.id}>
+                            {program.name}
+                            {program.year ? ` (${program.year})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      disabled={disabled}
+                    >
+                      Save
+                    </Button>
+                  </ActionForm>
+                </li>
+              );
+            })}
           </ul>
           {!engagements.length ? (
             <p className="px-4 py-10 text-center text-sm text-slate-500">
@@ -849,10 +885,22 @@ type OpportunitiesData = {
 
 export function OpportunitiesPage() {
   usePageTitle(null);
+  const [query, setQuery] = useState("");
+  const [stageFilter, setStageFilter] = useState("");
   const data = usePageData<OpportunitiesData>(`${P}/opportunities`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { rows, clients } = data.data;
+  const normalisedQuery = query.trim().toLowerCase();
+  const filteredRows = rows.filter((row) => {
+    if (stageFilter && row.stage !== stageFilter) return false;
+    if (!normalisedQuery) return true;
+    return `${row.name} ${row.clientName ?? ""} ${row.value ?? ""} ${row.sowTemplate ?? ""}`
+      .toLowerCase()
+      .includes(normalisedQuery);
+  });
+  const hasFilter = normalisedQuery !== "" || stageFilter !== "";
+
   return (
     <>
       <PageHeader
@@ -918,13 +966,67 @@ export function OpportunitiesPage() {
           </ActionForm>
         </details>
 
+        {rows.length ? (
+          <section
+            aria-label="Filter opportunities"
+            className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
+          >
+            <SmallLabel
+              text="Search opportunities"
+              className="block min-w-52 flex-1"
+            >
+              <input
+                type="search"
+                className={wideField}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Name, client, or SoW"
+              />
+            </SmallLabel>
+            <SmallLabel text="Filter stage" className="block w-full sm:w-44">
+              <select
+                className={wideField}
+                value={stageFilter}
+                onChange={(event) => setStageFilter(event.target.value)}
+              >
+                <option value="">All stages</option>
+                {stages.map((stage) => (
+                  <option key={stage} value={stage}>
+                    {stage}
+                  </option>
+                ))}
+              </select>
+            </SmallLabel>
+            {hasFilter ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setQuery("");
+                  setStageFilter("");
+                }}
+              >
+                Reset
+              </Button>
+            ) : null}
+            <p
+              role="status"
+              className="ml-auto self-center text-xs text-slate-500"
+            >
+              {hasFilter
+                ? `Showing ${filteredRows.length} of ${rows.length} opportunities`
+                : `${rows.length} ${rows.length === 1 ? "opportunity" : "opportunities"}`}
+            </p>
+          </section>
+        ) : null}
+
         <div className="overflow-hidden rounded-xl border bg-paper">
-          {rows.length ? (
+          {filteredRows.length ? (
             <ul className="divide-y">
-              {rows.map((row) => (
+              {filteredRows.map((row) => (
                 <li
                   key={row.id}
-                  className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_120px_120px] sm:items-start"
+                  className="grid gap-3 p-4 lg:grid-cols-[minmax(0,1fr)_100px_110px_auto] lg:items-start"
                 >
                   <div className="flex gap-3">
                     <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-slate-500">
@@ -948,9 +1050,36 @@ export function OpportunitiesPage() {
                   <span className="text-sm tabular-nums text-slate-600">
                     {row.value ?? "Not set"}
                   </span>
+                  <ActionForm
+                    key={`${row.id}-${row.stage}`}
+                    path={`${P}/update-opportunity-stage`}
+                    reset={false}
+                    className="flex items-center gap-2"
+                  >
+                    <input type="hidden" name="opportunityId" value={row.id} />
+                    <select
+                      aria-label={`Stage for ${row.name}`}
+                      className={taskField}
+                      name="stage"
+                      defaultValue={row.stage}
+                    >
+                      {stages.map((stage) => (
+                        <option key={stage} value={stage}>
+                          {stage}
+                        </option>
+                      ))}
+                    </select>
+                    <Button type="submit" size="sm" variant="secondary">
+                      Update
+                    </Button>
+                  </ActionForm>
                 </li>
               ))}
             </ul>
+          ) : rows.length ? (
+            <div className="px-5 py-12 text-center text-sm text-slate-500">
+              No opportunities match the active filter.
+            </div>
           ) : (
             <div className="px-5 py-16 text-center">
               <BriefcaseBusiness className="mx-auto size-7 text-slate-400" />

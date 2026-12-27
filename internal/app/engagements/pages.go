@@ -950,7 +950,9 @@ type programEngagementRow struct {
 	ID         string  `json:"id"`
 	Name       string  `json:"name"`
 	ProgramID  *string `json:"programId"`
+	ClientID   string  `json:"clientId"`
 	ClientName string  `json:"clientName"`
+	Archived   bool    `json:"archived,omitempty"`
 }
 
 type programsPage struct {
@@ -992,11 +994,17 @@ where `+pWhere+` order by p.name asc, p.id asc`, pargs.Values()...)
 		var args db.Args
 		o := args.Add(org)
 		where := db.And("e.organisation_id = "+o, "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
-		rows, err = q.Query(ctx, `select e.id, e.name, e.program_id, c.name from engagements e
+		rows, err = q.Query(ctx, `select e.id, e.name, e.program_id, e.client_id, c.name, e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = `+o+` where `+where+` order by e.name asc, e.id asc`, args.Values()...)
 		if page.Engagements, err = collect(rows, err, func(row pgx.Row) (programEngagementRow, error) {
 			var x programEngagementRow
-			return x, row.Scan(&x.ID, &x.Name, &x.ProgramID, &x.ClientName)
+			var status string
+			var archivedAt *time.Time
+			if err := row.Scan(&x.ID, &x.Name, &x.ProgramID, &x.ClientID, &x.ClientName, &status, &archivedAt); err != nil {
+				return x, err
+			}
+			x.Archived = !IsEngagementWritable(status, archivedAt)
+			return x, nil
 		}); err != nil {
 			return err
 		}
