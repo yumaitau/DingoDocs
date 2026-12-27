@@ -308,6 +308,7 @@ function MethodologySection({ engagementId }: SectionProps) {
                           className={area}
                           name="notes"
                           rows={3}
+                          maxLength={10000}
                           defaultValue={step.notes ?? ""}
                         />
                       </Field>
@@ -320,7 +321,9 @@ function MethodologySection({ engagementId }: SectionProps) {
                           <option value="">None</option>
                           {links.findings.map((finding) => (
                             <option key={finding.id} value={finding.id}>
-                              {finding.label} · {finding.title}
+                              {finding.title
+                                ? `${finding.label} · ${finding.title}`
+                                : finding.label}
                             </option>
                           ))}
                         </select>
@@ -400,6 +403,7 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                 name="changeSummary"
                 required
                 minLength={3}
+                maxLength={500}
               />
             </Field>
             <Button type="submit">
@@ -418,21 +422,27 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
             >
               <input type="hidden" name="scopeVersionId" value={draft.id} />
               <Field label="Name">
-                <input className={field} name="name" required />
+                <input className={field} name="name" maxLength={160} required />
               </Field>
               <Field label="Type">
                 <input
                   className={field}
                   name="type"
                   placeholder="Web application"
+                  maxLength={80}
                   required
                 />
               </Field>
               <Field label="Target" wide>
-                <input className={field} name="value" required />
+                <input
+                  className={field}
+                  name="value"
+                  maxLength={2000}
+                  required
+                />
               </Field>
               <Field label="Environment">
-                <input className={field} name="environment" />
+                <input className={field} name="environment" maxLength={80} />
               </Field>
               <Field label="Scope state">
                 <select
@@ -445,13 +455,19 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                 </select>
               </Field>
               <Field label="Exclusion reason" wide>
-                <textarea className={area} name="exclusionReason" rows={2} />
+                <textarea
+                  className={area}
+                  name="exclusionReason"
+                  rows={2}
+                  maxLength={10000}
+                />
               </Field>
               <Field label="Testing restrictions" wide>
                 <textarea
                   className={area}
                   name="testingRestrictions"
                   rows={2}
+                  maxLength={10000}
                 />
               </Field>
               <Field label="Approved methods (comma-separated)" wide>
@@ -517,6 +533,7 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                     <input
                       className={field}
                       name="name"
+                      maxLength={160}
                       defaultValue={item.name}
                       required
                     />
@@ -525,6 +542,7 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                     <input
                       className={field}
                       name="value"
+                      maxLength={2000}
                       defaultValue={item.value}
                       required
                     />
@@ -543,6 +561,7 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                     <input
                       className={field}
                       name="exclusionReason"
+                      maxLength={10000}
                       defaultValue={item.exclusionReason ?? ""}
                     />
                   </Field>
@@ -550,6 +569,7 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                     <textarea
                       className={area}
                       name="testingRestrictions"
+                      maxLength={10000}
                       defaultValue={item.testingRestrictions ?? ""}
                     />
                   </Field>
@@ -587,24 +607,30 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
           className="grid gap-3 sm:grid-cols-2"
         >
           <Field label="Name">
-            <input className={field} name="name" required />
+            <input className={field} name="name" maxLength={160} required />
           </Field>
           <Field label="Type">
             <input
               className={field}
               name="type"
               placeholder="Application, host, API"
+              maxLength={80}
               required
             />
           </Field>
           <Field label="Identifier" wide>
-            <input className={field} name="identifier" required />
+            <input
+              className={field}
+              name="identifier"
+              maxLength={2000}
+              required
+            />
           </Field>
           <Field label="Environment">
-            <input className={field} name="environment" />
+            <input className={field} name="environment" maxLength={80} />
           </Field>
           <Field label="Owner">
-            <input className={field} name="owner" />
+            <input className={field} name="owner" maxLength={160} />
           </Field>
           <Field label="Criticality">
             <select className={field} name="criticality" defaultValue="medium">
@@ -734,7 +760,11 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
             className="grid gap-3 sm:grid-cols-2"
           >
             <Field label="Permitted test times" wide>
-              <input className={field} name="permittedTestTimes" />
+              <input
+                className={field}
+                name="permittedTestTimes"
+                maxLength={10000}
+              />
             </Field>
             <Field label="Source IP addresses">
               <textarea className={area} name="sourceIpAddresses" rows={3} />
@@ -750,6 +780,7 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
                 className={area}
                 name="stopTestingProcedure"
                 rows={3}
+                maxLength={10000}
                 required
               />
             </Field>
@@ -758,6 +789,7 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
                 className={area}
                 name="escalationProcedure"
                 rows={3}
+                maxLength={10000}
                 required
               />
             </Field>
@@ -766,6 +798,7 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
                 className={area}
                 name="evidenceHandling"
                 rows={3}
+                maxLength={10000}
                 required
               />
             </Field>
@@ -774,6 +807,7 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
                 className={area}
                 name="dataDestruction"
                 rows={3}
+                maxLength={10000}
                 required
               />
             </Field>
@@ -817,7 +851,14 @@ function TeamSection({ workspace, engagementId }: SectionProps) {
               <option value="read_only">Read only</option>
             </select>
           </Field>
-          <Button type="submit">Assign member</Button>
+          <Button type="submit" disabled={!workspace.availableMembers.length}>
+            Assign member
+          </Button>
+          {!workspace.availableMembers.length ? (
+            <p className="text-sm text-slate-500 sm:col-span-2">
+              No unassigned organisation members are available.
+            </p>
+          ) : null}
         </ActionForm>
       </ActionDetails>
       <RecordList empty="No team members assigned.">
@@ -840,8 +881,9 @@ function TeamSection({ workspace, engagementId }: SectionProps) {
   );
 }
 
-function contentText(content: Record<string, unknown>) {
-  return typeof content?.text === "string"
+function contentText(content: Record<string, unknown> | null | undefined) {
+  if (!content) return "";
+  return typeof content.text === "string"
     ? content.text
     : JSON.stringify(content);
 }
@@ -874,10 +916,16 @@ function NotesSection({ workspace, engagementId }: SectionProps) {
             </select>
           </Field>
           <Field label="Title" wide>
-            <input className={field} name="title" required />
+            <input className={field} name="title" maxLength={200} required />
           </Field>
           <Field label="Content" wide>
-            <textarea className={area} name="body" rows={5} required />
+            <textarea
+              className={area}
+              name="body"
+              rows={5}
+              maxLength={10000}
+              required
+            />
           </Field>
           {workspace.assets.length ? (
             <CheckGroup
@@ -942,18 +990,30 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
             />
           </Field>
           <Field label="Phase">
-            <input className={field} name="phase" required />
+            <input className={field} name="phase" maxLength={80} required />
           </Field>
           <Field label="Description" wide>
-            <textarea className={area} name="description" rows={4} required />
+            <textarea
+              className={area}
+              name="description"
+              rows={4}
+              maxLength={10000}
+              required
+            />
           </Field>
           <Field label="Commands" wide>
-            <textarea className={area} name="commands" rows={3} />
+            <textarea
+              className={area}
+              name="commands"
+              rows={3}
+              maxLength={10000}
+            />
           </Field>
           <Field label="ATT&CK IDs" wide>
             <input
               className={field}
               name="attackMappings"
+              maxLength={2000}
               placeholder="T1566, T1566.001"
             />
           </Field>
@@ -976,8 +1036,8 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
             <p className="mt-2 text-sm text-slate-600">{entry.description}</p>
             {entry.attackMappings.length ? (
               <div className="mt-2 flex flex-wrap gap-2">
-                {entry.attackMappings.map((mapping) => (
-                  <StatusPill key={mapping} tone="neutral">
+                {entry.attackMappings.map((mapping, index) => (
+                  <StatusPill key={`${mapping}-${index}`} tone="neutral">
                     {mapping}
                   </StatusPill>
                 ))}
@@ -1010,7 +1070,7 @@ function TasksSection({ workspace, engagementId }: SectionProps) {
           className="grid gap-3 sm:grid-cols-2"
         >
           <Field label="Title" wide>
-            <input className={field} name="title" required />
+            <input className={field} name="title" maxLength={200} required />
           </Field>
           <Field label="Priority">
             <select className={field} name="priority" defaultValue="normal">
@@ -1034,7 +1094,12 @@ function TasksSection({ workspace, engagementId }: SectionProps) {
             <input className={field} name="dueAt" type="datetime-local" />
           </Field>
           <Field label="Description" wide>
-            <textarea className={area} name="description" rows={3} />
+            <textarea
+              className={area}
+              name="description"
+              rows={3}
+              maxLength={10000}
+            />
           </Field>
           {workspace.assets.length ? (
             <CheckGroup
@@ -1107,6 +1172,7 @@ function TimeSection({ workspace, engagementId, timeZone }: SectionProps) {
               className={field}
               name="category"
               placeholder="Testing"
+              maxLength={80}
               required
             />
           </Field>
@@ -1130,7 +1196,7 @@ function TimeSection({ workspace, engagementId, timeZone }: SectionProps) {
             />
           </Field>
           <Field label="Description">
-            <input className={field} name="description" />
+            <input className={field} name="description" maxLength={10000} />
           </Field>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" name="billable" defaultChecked />
@@ -1149,7 +1215,7 @@ function TimeSection({ workspace, engagementId, timeZone }: SectionProps) {
               <h3 className="font-medium">{entry.category}</h3>
               <p className="text-xs text-slate-500">
                 {formatDateTime(entry.startedAt, timeZone)} ·{" "}
-                {entry.description ?? "No description"}
+                {entry.description || "No description"}
               </p>
             </div>
             <StatusPill tone={entry.billable ? "success" : "neutral"}>

@@ -1,0 +1,1024 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { Component, type ReactNode } from "react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserNavigation } from "@/lib/api";
+import type { Engagement, Workspace } from "./types";
+import { ActionForm } from "./ui";
+import { EngagementWorkspaceSection } from "./workspace-sections";
+
+const engagementId = "11111111-1111-4111-8111-111111111111";
+const secondEngagementId = "22222222-2222-4222-8222-222222222222";
+const baseProps = {
+  engagementId,
+  organisationId: "org-1",
+  userId: "user-1",
+  timeZone: "Australia/Sydney",
+};
+
+class ErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    return this.state.error ? (
+      <p role="alert">boundary: {this.state.error.message}</p>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function mount(node: ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const rendered = render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ErrorBoundary>{node}</ErrorBoundary>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return { ...rendered, client };
+}
+
+function sampleEngagement(overrides: Partial<Engagement> = {}): Engagement {
+  return {
+    id: engagementId,
+    organisationId: "org-1",
+    clientId: "client-1",
+    name: "Harbour API Assessment",
+    reference: "ENG-2026-01",
+    type: "API Assessment",
+    status: "testing",
+    startDate: "2026-08-01",
+    endDate: "2026-08-14",
+    reportingDeadline: "2026-08-21",
+    objectives: "Assess authentication and authorisation controls.",
+    securityClassification: "Confidential",
+    health: "on_track",
+    progress: 50,
+    programId: null,
+    recurrence: null,
+    createdAt: "2026-07-20T00:00:00Z",
+    updatedAt: "2026-08-02T00:00:00Z",
+    archivedAt: null,
+    ...overrides,
+  };
+}
+
+function sampleWorkspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    engagement: sampleEngagement(),
+    scopeVersions: [],
+    currentScope: null,
+    currentScopeItems: [],
+    assets: [],
+    rules: [],
+    members: [],
+    availableMembers: [],
+    ruleAcknowledgements: [],
+    notes: [],
+    timeline: [],
+    tasks: [],
+    timeEntries: [],
+    ...overrides,
+  };
+}
+
+function stubWorkspaceApi(
+  workspace: Workspace,
+  extras?: {
+    methodology?: unknown;
+    postStatus?: number;
+    postBody?: unknown;
+  },
+) {
+  const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        posts.push({
+          url,
+          body: JSON.parse(String(init.body ?? "{}")) as Record<
+            string,
+            unknown
+          >,
+        });
+        return jsonResponse(
+          extras?.postBody ?? { ok: true },
+          extras?.postStatus ?? 200,
+        );
+      }
+      if (url.endsWith("/methodology")) {
+        return jsonResponse(
+          extras?.methodology ?? {
+            runbooks: [],
+            templates: [],
+            links: { findings: [], evidence: [], tasks: [] },
+          },
+        );
+      }
+      return jsonResponse(workspace);
+    }),
+  );
+  return posts;
+}
+
+describe("EngagementWorkspaceSection loading, errors, fallback, and ActionForm state", () => {
+  it("shows loading state, renders NotFound on 404, surfaces 403 errors, and renders fallback for unknown tabs", async () => {
+    let release!: () => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = () => resolve(jsonResponse(sampleWorkspace()));
+          }),
+      ),
+    );
+
+    mount(<EngagementWorkspaceSection {...baseProps} title="Scope" />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
+    release();
+    expect(
+      await screen.findByRole("heading", { name: "Scope" }),
+    ).toBeInTheDocument();
+
+    cleanup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { error: { code: "not_found", message: "Engagement not found" } },
+          404,
+        ),
+      ),
+    );
+    mount(<EngagementWorkspaceSection {...baseProps} title="Assets" />);
+    expect(
+      await screen.findByRole("heading", { name: "Page not found" }),
+    ).toBeInTheDocument();
+
+    cleanup();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { error: { code: "permission_denied", message: "Access denied" } },
+          403,
+        ),
+      ),
+    );
+    mount(<EngagementWorkspaceSection {...baseProps} title="Tasks" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "boundary: Access denied",
+    );
+
+    cleanup();
+    mount(<EngagementWorkspaceSection {...baseProps} title="Custom Tab" />);
+    expect(
+      screen.getByRole("heading", { name: "Custom Tab" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("No custom tab records yet")).toBeInTheDocument();
+  });
+
+  it("redirects ActionForm to sign-in on 401 and clears stale domain errors when path changes", async () => {
+    const assign = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    let status = 400;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          {
+            error: {
+              code: status === 401 ? "authentication_required" : "domain_error",
+              message:
+                status === 401
+                  ? "Session expired"
+                  : "Archived engagements cannot be modified",
+            },
+          },
+          status,
+        ),
+      ),
+    );
+
+    const { rerender, client } = mount(
+      <ActionForm
+        path={`/api/app/engagements/engagements/${engagementId}/create-asset`}
+      >
+        <input aria-label="Asset name" name="name" defaultValue="API" />
+        <button type="submit">Submit</button>
+      </ActionForm>,
+    );
+
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Submit" }).closest("form")!,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Archived engagements cannot be modified",
+    );
+
+    // Switching engagements changes path and must clear the stale error alert.
+    rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ErrorBoundary>
+            <ActionForm
+              path={`/api/app/engagements/engagements/${secondEngagementId}/create-asset`}
+            >
+              <input aria-label="Asset name" name="name" defaultValue="API" />
+              <button type="submit">Submit</button>
+            </ActionForm>
+          </ErrorBoundary>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+    );
+
+    status = 401;
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Submit" }).closest("form")!,
+    );
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/sign-in\?next=/),
+      ),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("Managed engagement workspace sections", () => {
+  it("renders ScopeSection draft creation, item addition, item edit, and version approval", async () => {
+    const draftPosts = stubWorkspaceApi(sampleWorkspace());
+    mount(<EngagementWorkspaceSection {...baseProps} title="Scope" />);
+
+    expect(await screen.findByText("No version")).toBeInTheDocument();
+    expect(
+      screen.getByText("No scope items in this version."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Create scope"));
+    const summaryInput = screen.getByLabelText("Change summary");
+    expect(summaryInput).toHaveAttribute("maxlength", "500");
+    fireEvent.change(summaryInput, { target: { value: "Initial API scope" } });
+    fireEvent.submit(summaryInput.closest("form")!);
+
+    await waitFor(() => expect(draftPosts).toHaveLength(1));
+    expect(draftPosts[0]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/create-scope-draft`,
+      body: { changeSummary: "Initial API scope" },
+    });
+
+    cleanup();
+    const editPosts = stubWorkspaceApi(
+      sampleWorkspace({
+        scopeVersions: [
+          {
+            id: "sv-1",
+            version: 1,
+            status: "approved",
+            changeSummary: "Initial",
+            createdBy: "user-1",
+          },
+          {
+            id: "sv-2",
+            version: 2,
+            status: "draft",
+            changeSummary: "Added staging host",
+            createdBy: "user-1",
+          },
+        ],
+        currentScope: {
+          id: "sv-2",
+          version: 2,
+          status: "draft",
+          changeSummary: "Added staging host",
+          createdBy: "user-1",
+        },
+        currentScopeItems: [
+          {
+            id: "item-1",
+            name: "Payments API",
+            type: "API",
+            value: "https://api.example.test",
+            scopeStatus: "excluded",
+            exclusionReason: "Third-party processor",
+            testingRestrictions: "No load testing",
+          },
+        ],
+      }),
+    );
+
+    mount(<EngagementWorkspaceSection {...baseProps} title="Scope" />);
+    expect(await screen.findByText("Version 2 · draft")).toBeInTheDocument();
+    expect(
+      screen.getByText("Reason: Third-party processor"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Version history: v1 approved · v2 draft"),
+    ).toBeInTheDocument();
+
+    const addForm = screen
+      .getByRole("button", { name: "Add item" })
+      .closest("form")!;
+    expect(within(addForm).getByLabelText("Name")).toHaveAttribute(
+      "maxlength",
+      "160",
+    );
+    expect(within(addForm).getByLabelText("Target")).toHaveAttribute(
+      "maxlength",
+      "2000",
+    );
+    fireEvent.change(within(addForm).getByLabelText("Name"), {
+      target: { value: "Customer Portal" },
+    });
+    fireEvent.change(within(addForm).getByLabelText("Type"), {
+      target: { value: "Web application" },
+    });
+    fireEvent.change(within(addForm).getByLabelText("Target"), {
+      target: { value: "https://portal.example.test" },
+    });
+    fireEvent.submit(addForm);
+
+    await waitFor(() => expect(editPosts).toHaveLength(1));
+    expect(editPosts[0].url).toBe(
+      `/api/app/engagements/engagements/${engagementId}/add-scope-item`,
+    );
+    expect(editPosts[0].body).toMatchObject({
+      scopeVersionId: "sv-2",
+      name: "Customer Portal",
+      type: "Web application",
+      value: "https://portal.example.test",
+      scopeStatus: "in_scope",
+    });
+
+    fireEvent.click(screen.getByText("Edit item"));
+    const updateForm = screen
+      .getByRole("button", { name: "Save changes" })
+      .closest("form")!;
+    fireEvent.change(within(updateForm).getByLabelText("Name"), {
+      target: { value: "Payments Gateway" },
+    });
+    fireEvent.submit(updateForm);
+
+    await waitFor(() => expect(editPosts).toHaveLength(2));
+    expect(editPosts[1].url).toBe(
+      `/api/app/engagements/engagements/${engagementId}/update-scope-item`,
+    );
+    expect(editPosts[1].body).toMatchObject({
+      scopeVersionId: "sv-2",
+      itemId: "item-1",
+      name: "Payments Gateway",
+    });
+
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Approve scope" }).closest("form")!,
+    );
+    await waitFor(() => expect(editPosts).toHaveLength(3));
+    expect(editPosts[2]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/approve-scope-version`,
+      body: { scopeVersionId: "sv-2" },
+    });
+  });
+
+  it("renders AssetsSection empty and populated states and creates assets linked to scope items", async () => {
+    const posts = stubWorkspaceApi(
+      sampleWorkspace({
+        currentScopeItems: [
+          {
+            id: "scope-1",
+            name: "Core API",
+            type: "API",
+            value: "api.example.test",
+            scopeStatus: "in_scope",
+            exclusionReason: null,
+            testingRestrictions: null,
+          },
+        ],
+        assets: [
+          {
+            id: "asset-1",
+            name: "Identity Provider",
+            type: "API",
+            identifier: "idp.example.test",
+            criticality: "critical",
+          },
+        ],
+      }),
+    );
+
+    mount(<EngagementWorkspaceSection {...baseProps} title="Assets" />);
+    expect(await screen.findByText("1 assets")).toBeInTheDocument();
+    expect(screen.getByText("Identity Provider")).toBeInTheDocument();
+
+    const form = screen
+      .getByRole("button", { name: "Add asset" })
+      .closest("form")!;
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Billing API" },
+    });
+    fireEvent.change(within(form).getByLabelText("Type"), {
+      target: { value: "API" },
+    });
+    fireEvent.change(within(form).getByLabelText("Identifier"), {
+      target: { value: "billing.example.test" },
+    });
+    fireEvent.click(within(form).getByLabelText("Core API (api.example.test)"));
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].url).toBe(
+      `/api/app/engagements/engagements/${engagementId}/create-asset`,
+    );
+    expect(posts[0].body).toMatchObject({
+      name: "Billing API",
+      type: "API",
+      identifier: "billing.example.test",
+      scopeItemIds: "scope-1",
+    });
+  });
+
+  it("renders RulesSection lifecycle from creation through approval and acknowledgement", async () => {
+    const createPosts = stubWorkspaceApi(sampleWorkspace());
+    mount(
+      <EngagementWorkspaceSection {...baseProps} title="Rules of Engagement" />,
+    );
+    expect(await screen.findByText("No rules")).toBeInTheDocument();
+
+    const createForm = screen
+      .getByRole("button", { name: "Save draft version" })
+      .closest("form")!;
+    fireEvent.change(
+      within(createForm).getByLabelText("Stop-testing procedure"),
+      { target: { value: "Halt immediately on service degradation." } },
+    );
+    fireEvent.change(
+      within(createForm).getByLabelText("Escalation procedure"),
+      { target: { value: "Phone SOC on-call lead." } },
+    );
+    fireEvent.change(within(createForm).getByLabelText("Evidence handling"), {
+      target: { value: "Store encrypted inside DingoDocs." },
+    });
+    fireEvent.change(within(createForm).getByLabelText("Data destruction"), {
+      target: { value: "Purge local artefacts after report sign-off." },
+    });
+    fireEvent.submit(createForm);
+
+    await waitFor(() => expect(createPosts).toHaveLength(1));
+    expect(createPosts[0].url).toBe(
+      `/api/app/engagements/engagements/${engagementId}/create-rules-version`,
+    );
+
+    // Draft rules show Approve rules and hide Create new version.
+    cleanup();
+    const approvePosts = stubWorkspaceApi(
+      sampleWorkspace({
+        rules: [
+          {
+            id: "rules-1",
+            version: 1,
+            permittedTestTimes: "09:00-17:00 AEST",
+            sourceIpAddresses: ["203.0.113.10"],
+            approvedTooling: ["Burp Suite"],
+            prohibitedTechniques: ["DoS"],
+            stopTestingProcedure: "Halt on outage.",
+            escalationProcedure: "Call SOC.",
+            approvedAt: null,
+          },
+        ],
+      }),
+    );
+    mount(
+      <EngagementWorkspaceSection {...baseProps} title="Rules of Engagement" />,
+    );
+    expect(await screen.findByText("Version 1 · draft")).toBeInTheDocument();
+    expect(screen.queryByText("Create new version")).not.toBeInTheDocument();
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Approve rules" }).closest("form")!,
+    );
+    await waitFor(() => expect(approvePosts).toHaveLength(1));
+    expect(approvePosts[0]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/approve-rules`,
+      body: { rulesId: "rules-1" },
+    });
+
+    // Approved unacknowledged rules show Acknowledge rules.
+    cleanup();
+    const ackPosts = stubWorkspaceApi(
+      sampleWorkspace({
+        rules: [
+          {
+            id: "rules-1",
+            version: 1,
+            permittedTestTimes: null,
+            sourceIpAddresses: [],
+            approvedTooling: [],
+            prohibitedTechniques: [],
+            stopTestingProcedure: "Halt on outage.",
+            escalationProcedure: "Call SOC.",
+            approvedAt: "2026-08-01T00:00:00Z",
+          },
+        ],
+        ruleAcknowledgements: [],
+      }),
+    );
+    mount(
+      <EngagementWorkspaceSection {...baseProps} title="Rules of Engagement" />,
+    );
+    expect(await screen.findByText("Version 1 · approved")).toBeInTheDocument();
+    fireEvent.submit(
+      screen
+        .getByRole("button", { name: "Acknowledge rules" })
+        .closest("form")!,
+    );
+    await waitFor(() => expect(ackPosts).toHaveLength(1));
+    expect(ackPosts[0]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/acknowledge-rules`,
+      body: { rulesId: "rules-1" },
+    });
+
+    // Approved and acknowledged rules display Acknowledged pill.
+    cleanup();
+    stubWorkspaceApi(
+      sampleWorkspace({
+        rules: [
+          {
+            id: "rules-1",
+            version: 1,
+            permittedTestTimes: null,
+            sourceIpAddresses: [],
+            approvedTooling: [],
+            prohibitedTechniques: [],
+            stopTestingProcedure: null,
+            escalationProcedure: null,
+            approvedAt: "2026-08-01T00:00:00Z",
+          },
+        ],
+        ruleAcknowledgements: [{ rulesId: "rules-1", userId: "user-1" }],
+      }),
+    );
+    mount(
+      <EngagementWorkspaceSection {...baseProps} title="Rules of Engagement" />,
+    );
+    expect(await screen.findByText("Acknowledged")).toBeInTheDocument();
+  });
+
+  it("disables TeamSection assignment when no members are available and assigns members when present", async () => {
+    stubWorkspaceApi(sampleWorkspace());
+    mount(<EngagementWorkspaceSection {...baseProps} title="Team" />);
+
+    expect(
+      await screen.findByText("No team members assigned."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("No unassigned organisation members are available."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Assign member" }),
+    ).toBeDisabled();
+
+    cleanup();
+    const posts = stubWorkspaceApi(
+      sampleWorkspace({
+        members: [
+          {
+            id: "mem-1",
+            userId: "user-1",
+            role: "lead_consultant",
+            name: "Alex Morgan",
+            email: "alex@example.test",
+          },
+        ],
+        availableMembers: [
+          {
+            userId: "user-2",
+            role: "consultant",
+            name: "Sam Taylor",
+            email: "sam@example.test",
+          },
+        ],
+      }),
+    );
+    mount(<EngagementWorkspaceSection {...baseProps} title="Team" />);
+
+    expect(await screen.findByText("Alex Morgan")).toBeInTheDocument();
+    expect(screen.getByText("lead consultant")).toBeInTheDocument();
+    const assignBtn = screen.getByRole("button", { name: "Assign member" });
+    expect(assignBtn).toBeEnabled();
+    const form = assignBtn.closest("form")!;
+    fireEvent.change(within(form).getByLabelText("Organisation member"), {
+      target: { value: "user-2" },
+    });
+    fireEvent.change(within(form).getByLabelText("Engagement role"), {
+      target: { value: "reviewer" },
+    });
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/assign-engagement-member`,
+      body: { userId: "user-2", role: "reviewer" },
+    });
+  });
+
+  it("renders MethodologySection empty states, progress roll-ups, runbook application, and step updates", async () => {
+    stubWorkspaceApi(sampleWorkspace(), {
+      methodology: {
+        runbooks: [],
+        templates: [],
+        links: { findings: [], evidence: [], tasks: [] },
+      },
+    });
+    mount(<EngagementWorkspaceSection {...baseProps} title="Methodology" />);
+
+    expect(
+      await screen.findByText(
+        "Publish a reusable procedure in Runbooks before applying it here.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("No methodology runbooks applied yet."),
+    ).toBeInTheDocument();
+
+    cleanup();
+    const posts = stubWorkspaceApi(sampleWorkspace(), {
+      methodology: {
+        templates: [
+          {
+            id: "rb-tpl-1",
+            name: "OWASP API Top 10",
+            description: "API checks",
+            assessmentTypes: ["API"],
+            version: 2,
+            status: "published",
+            steps: [
+              { id: "s1", position: 1, title: "BOLA", procedure: "Test IDs" },
+            ],
+          },
+        ],
+        runbooks: [
+          {
+            id: "rb-1",
+            templateName: "Web Baseline",
+            templateVersion: 1,
+            status: "in_progress",
+            steps: [
+              {
+                id: "step-1",
+                position: 1,
+                title: "Verify TLS config",
+                objective: "Confirm strong ciphers",
+                procedure: "Inspect server handshake.",
+                expectedEvidence: "testssl output",
+                status: "completed",
+                notes: "TLS 1.3 enforced",
+                findingId: null,
+                evidenceId: "ev-1",
+                taskId: null,
+              },
+              {
+                id: "step-2",
+                position: 2,
+                title: "Test session rotation",
+                objective: null,
+                procedure: "Inspect cookie after login.",
+                expectedEvidence: null,
+                status: "in_progress",
+                notes: null,
+                findingId: null,
+                evidenceId: null,
+                taskId: null,
+              },
+            ],
+          },
+        ],
+        links: {
+          findings: [
+            { id: "f-1", label: "F-001", title: "Session fixation" },
+            { id: "f-2", label: "F-002" },
+          ],
+          evidence: [{ id: "ev-1", label: "tls-scan.txt" }],
+          tasks: [{ id: "t-1", label: "Confirm cookie flags" }],
+        },
+      },
+    });
+
+    mount(<EngagementWorkspaceSection {...baseProps} title="Methodology" />);
+    expect(await screen.findByText("Web Baseline")).toBeInTheDocument();
+    expect(screen.getByText("50%")).toBeInTheDocument();
+    expect(
+      screen.getByText("Snapshot v1 · 1/2 steps complete"),
+    ).toBeInTheDocument();
+
+    // Finding options omit dangling separator when title is missing.
+    expect(
+      screen.getAllByRole("option", { name: "F-001 · Session fixation" }),
+    ).toHaveLength(2);
+    expect(screen.getAllByRole("option", { name: "F-002" })).toHaveLength(2);
+
+    fireEvent.click(screen.getByText("Apply published runbook"));
+    const applyForm = screen
+      .getByRole("button", { name: "Apply snapshot" })
+      .closest("form")!;
+    fireEvent.change(within(applyForm).getByLabelText("Runbook"), {
+      target: { value: "rb-tpl-1" },
+    });
+    fireEvent.submit(applyForm);
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/apply-runbook-template`,
+      body: { templateId: "rb-tpl-1" },
+    });
+
+    const stepForms = screen
+      .getAllByRole("button", { name: "Save execution record" })
+      .map((btn) => btn.closest("form")!);
+    fireEvent.change(within(stepForms[1]!).getByLabelText("Execution status"), {
+      target: { value: "completed" },
+    });
+    fireEvent.change(within(stepForms[1]!).getByLabelText("Testing notes"), {
+      target: { value: "Session token rotates on login." },
+    });
+    fireEvent.change(within(stepForms[1]!).getByLabelText("Linked finding"), {
+      target: { value: "f-1" },
+    });
+    fireEvent.submit(stepForms[1]!);
+
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/runbook-steps/step-2/update`,
+      body: {
+        status: "completed",
+        notes: "Session token rotates on login.",
+        findingId: "f-1",
+        evidenceId: "",
+        taskId: "",
+      },
+    });
+  });
+
+  it("renders Notes, Timeline, Tasks, and Time Tracking sections and submits each form", async () => {
+    const workspace = sampleWorkspace({
+      assets: [
+        {
+          id: "asset-1",
+          name: "Customer API",
+          type: "API",
+          identifier: "api.example.test",
+          criticality: "high",
+        },
+      ],
+      members: [
+        {
+          id: "mem-1",
+          userId: "user-1",
+          role: "consultant",
+          name: "Casey Lee",
+          email: "casey@example.test",
+        },
+      ],
+      notes: [
+        {
+          id: "note-1",
+          title: "Kick-off summary",
+          kind: "testing_journal",
+          visibility: "client",
+          content: { text: "Staging credentials verified." },
+        },
+        {
+          id: "note-2",
+          title: "Raw metadata",
+          kind: "note",
+          visibility: "team",
+          content: { count: 2 },
+        },
+      ],
+      timeline: [
+        {
+          id: "tl-1",
+          occurredAt: "2026-08-03T02:00:00Z",
+          phase: "Initial access",
+          description: "Tested unauthenticated token endpoint.",
+          commands: "curl -i https://api.example.test/token",
+          attackMappings: ["T1190", "T1190"],
+          clientVisible: true,
+        },
+      ],
+      tasks: [
+        {
+          id: "task-1",
+          engagementId,
+          title: "Retest token validation",
+          description: "Verify audience claim checks.",
+          status: "in_progress",
+          priority: "urgent",
+          assigneeId: "user-1",
+          dueAt: null,
+        },
+      ],
+      timeEntries: [
+        {
+          id: "te-1",
+          category: "Testing",
+          hours: "3.5",
+          billable: true,
+          description: "API endpoint testing",
+          startedAt: "2026-08-03T01:00:00Z",
+        },
+        {
+          id: "te-2",
+          category: "Reporting",
+          hours: "1.25",
+          billable: false,
+          description: "",
+          startedAt: "2026-08-04T01:00:00Z",
+        },
+        {
+          id: "te-3",
+          category: "Admin",
+          hours: "not-a-number",
+          billable: false,
+          description: null,
+          startedAt: "2026-08-04T02:00:00Z",
+        },
+      ],
+    });
+
+    // NotesSection
+    const notePosts = stubWorkspaceApi(workspace);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Notes" />);
+    expect(
+      await screen.findByText("Staging credentials verified."),
+    ).toBeInTheDocument();
+    expect(screen.getByText('{"count":2}')).toBeInTheDocument();
+    const noteForm = screen
+      .getByRole("button", { name: "Save entry" })
+      .closest("form")!;
+    fireEvent.change(within(noteForm).getByLabelText("Title"), {
+      target: { value: "Day 2 progress" },
+    });
+    fireEvent.change(within(noteForm).getByLabelText("Content"), {
+      target: { value: "Completed OAuth flow testing." },
+    });
+    fireEvent.click(within(noteForm).getByLabelText("Customer API"));
+    fireEvent.submit(noteForm);
+    await waitFor(() => expect(notePosts).toHaveLength(1));
+    expect(notePosts[0].url).toBe(
+      `/api/app/engagements/engagements/${engagementId}/create-workspace-note`,
+    );
+    expect(notePosts[0].body).toMatchObject({
+      title: "Day 2 progress",
+      body: "Completed OAuth flow testing.",
+      assetIds: "asset-1",
+    });
+
+    // TimelineSection
+    cleanup();
+    const timelinePosts = stubWorkspaceApi(workspace);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
+    expect(
+      await screen.findByRole("img", {
+        name: "Attack chain by ATT&CK technique",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("curl -i https://api.example.test/token"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("1 event")).toBeInTheDocument();
+
+    const tlForm = screen
+      .getByRole("button", { name: "Add event" })
+      .closest("form")!;
+    fireEvent.change(within(tlForm).getByLabelText("Occurred at"), {
+      target: { value: "2026-08-05T10:30" },
+    });
+    fireEvent.change(within(tlForm).getByLabelText("Phase"), {
+      target: { value: "Discovery" },
+    });
+    fireEvent.change(within(tlForm).getByLabelText("Description"), {
+      target: { value: "Enumerated OpenAPI documentation." },
+    });
+    fireEvent.change(within(tlForm).getByLabelText("ATT&CK IDs"), {
+      target: { value: "T1595" },
+    });
+    fireEvent.click(within(tlForm).getByLabelText("Client visible"));
+    fireEvent.submit(tlForm);
+    await waitFor(() => expect(timelinePosts).toHaveLength(1));
+    expect(timelinePosts[0]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/create-timeline-entry`,
+      body: {
+        occurredAt: "2026-08-05T10:30",
+        phase: "Discovery",
+        description: "Enumerated OpenAPI documentation.",
+        commands: "",
+        attackMappings: "T1595",
+        clientVisible: "on",
+      },
+    });
+
+    // TasksSection
+    cleanup();
+    const taskPosts = stubWorkspaceApi(workspace);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Tasks" />);
+    expect(
+      await screen.findByText("Retest token validation"),
+    ).toBeInTheDocument();
+    const taskForm = screen
+      .getByRole("button", { name: "Create task" })
+      .closest("form")!;
+    fireEvent.change(within(taskForm).getByLabelText("Title"), {
+      target: { value: "Draft executive summary" },
+    });
+    fireEvent.change(within(taskForm).getByLabelText("Priority"), {
+      target: { value: "high" },
+    });
+    fireEvent.change(within(taskForm).getByLabelText("Assignee"), {
+      target: { value: "user-1" },
+    });
+    fireEvent.submit(taskForm);
+    await waitFor(() => expect(taskPosts).toHaveLength(1));
+    expect(taskPosts[0].url).toBe(
+      `/api/app/engagements/engagements/${engagementId}/create-workspace-task`,
+    );
+    expect(taskPosts[0].body).toMatchObject({
+      title: "Draft executive summary",
+      priority: "high",
+      assigneeId: "user-1",
+    });
+
+    // TimeSection
+    cleanup();
+    const timePosts = stubWorkspaceApi(workspace);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Time Tracking" />);
+    expect(await screen.findByText("4.75 hours")).toBeInTheDocument();
+    expect(screen.getByText("3.5h · billable")).toBeInTheDocument();
+    expect(screen.getByText("1.25h · non-billable")).toBeInTheDocument();
+    expect(screen.getAllByText(/No description/)).toHaveLength(2);
+
+    const timeForm = screen
+      .getByRole("button", { name: "Log time" })
+      .closest("form")!;
+    fireEvent.change(within(timeForm).getByLabelText("Category"), {
+      target: { value: "Review" },
+    });
+    fireEvent.change(within(timeForm).getByLabelText("Hours"), {
+      target: { value: "2.0" },
+    });
+    fireEvent.change(within(timeForm).getByLabelText("Started at"), {
+      target: { value: "2026-08-05T14:00" },
+    });
+    fireEvent.change(within(timeForm).getByLabelText("Description"), {
+      target: { value: "Peer review of findings" },
+    });
+    fireEvent.submit(timeForm);
+    await waitFor(() => expect(timePosts).toHaveLength(1));
+    expect(timePosts[0]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/log-workspace-time`,
+      body: {
+        category: "Review",
+        hours: "2.0",
+        startedAt: "2026-08-05T14:00",
+        description: "Peer review of findings",
+        billable: "on",
+      },
+    });
+  });
+});

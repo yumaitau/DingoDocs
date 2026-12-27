@@ -309,7 +309,7 @@ function EngagementStatusPanel({
         </label>
         <label className="text-xs font-medium text-slate-600">
           Reason
-          <input className={`${field} mt-1`} name="reason" />
+          <input className={`${field} mt-1`} name="reason" maxLength={500} />
         </label>
         <Button type="submit" className="self-end">
           Change status

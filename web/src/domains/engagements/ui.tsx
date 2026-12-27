@@ -3,7 +3,13 @@
 // integrator may promote it to web/src/components.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, CircleAlert } from "lucide-react";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Link, useNavigate } from "react-router";
 import { NotFound } from "@/app/router";
 import {
@@ -97,6 +103,9 @@ export function ActionForm({
   const navigate = useNavigate();
   const [error, setError] = useState("");
   const inFlight = useRef(false);
+  useEffect(() => {
+    setError("");
+  }, [path]);
   const mutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => action(path, body as never),
   });

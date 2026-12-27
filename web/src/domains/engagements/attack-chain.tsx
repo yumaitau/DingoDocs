@@ -20,9 +20,11 @@ export function groupByTechnique(entries: TimelineLike[]): TechniqueGroup[] {
     return (Number.isNaN(ta) ? 0 : ta) - (Number.isNaN(tb) ? 0 : tb);
   });
   for (const entry of sorted) {
+    const seen = new Set<string>();
     for (const raw of entry.attackMappings ?? []) {
       const techniqueId = String(raw).trim();
-      if (!techniqueId) continue;
+      if (!techniqueId || seen.has(techniqueId)) continue;
+      seen.add(techniqueId);
       if (!map.has(techniqueId)) {
         order.push(techniqueId);
         map.set(techniqueId, []);

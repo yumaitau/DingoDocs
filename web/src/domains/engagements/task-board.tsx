@@ -18,7 +18,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { StatusPill } from "@/components/ui/status-pill";
 import { action, redirectOnAuthError } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -37,6 +37,21 @@ export type BoardTask = {
 
 function isBoardStatus(value: string): value is BoardStatus {
   return (columns as readonly string[]).includes(value);
+}
+
+export function resolveDropStatus(
+  tasks: readonly BoardTask[],
+  taskId: string,
+  overId: string | null,
+): BoardStatus | null {
+  if (!overId) return null;
+  const nextStatus = overId.startsWith("column:")
+    ? overId.slice("column:".length)
+    : tasks.find((task) => task.id === overId)?.status;
+  if (!nextStatus || !isBoardStatus(nextStatus)) return null;
+  const current = tasks.find((task) => task.id === taskId);
+  if (!current || current.status === nextStatus) return null;
+  return nextStatus;
 }
 
 export function updateTaskStatus(taskId: string, status: string) {
@@ -75,13 +90,8 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
     if (inFlight.current) return;
     const taskId = String(event.active.id);
     const overId = event.over ? String(event.over.id) : null;
-    if (!overId) return;
-    const nextStatus = overId.startsWith("column:")
-      ? overId.slice("column:".length)
-      : tasks.find((task) => task.id === overId)?.status;
-    if (!nextStatus || !isBoardStatus(nextStatus)) return;
-    const current = tasks.find((task) => task.id === taskId);
-    if (!current || current.status === nextStatus) return;
+    const nextStatus = resolveDropStatus(tasks, taskId, overId);
+    if (!nextStatus) return;
     inFlight.current = true;
     startTransition(async () => {
       try {
@@ -104,6 +114,7 @@ export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {
       sensors={sensors}
       collisionDetection={closestCorners}
       onDragStart={onDragStart}
+      onDragCancel={() => setActiveId(null)}
       onDragEnd={onDragEnd}
     >
       {error ? (
@@ -221,7 +232,7 @@ function TaskCard({
     >
       <p className="text-sm font-medium">{task.title}</p>
       <p className="mt-1 line-clamp-2 text-xs text-slate-500">
-        {task.description ?? "No description"}
+        {task.description || "No description"}
       </p>
       <div className="mt-3 flex items-center justify-between gap-2">
         <StatusPill tone={priorityTone(task.priority)}>
@@ -247,6 +258,9 @@ export function TaskStatusSelect({
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
   const inFlight = useRef(false);
+  useEffect(() => {
+    setError("");
+  }, [taskId]);
   const value = pendingStatus ?? status;
   return (
     <div className="min-w-0">
