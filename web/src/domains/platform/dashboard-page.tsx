@@ -36,6 +36,8 @@ type DashboardData = {
   recentFindings: Array<{
     id: string;
     engagementId: string;
+    engagementName?: string;
+    clientName?: string;
     identifier: string;
     title: string;
     severity: Severity;
@@ -44,6 +46,8 @@ type DashboardData = {
   }>;
   assignedTasks: Array<{
     id: string;
+    engagementId?: string | null;
+    engagementName?: string | null;
     title: string;
     priority: string;
     dueLabel: string;
@@ -227,7 +231,11 @@ export default function DashboardPage() {
                   {data.assignedTasks.map((task) => (
                     <li key={task.id}>
                       <Link
-                        to="/tasks"
+                        to={
+                          task.engagementId
+                            ? `/engagements/${encodeURIComponent(task.engagementId)}?view=tasks`
+                            : "/tasks"
+                        }
                         className="flex items-start gap-3 rounded-lg p-3 hover:bg-muted"
                       >
                         <CheckSquare className="mt-0.5 size-4 text-slate-400" />
@@ -235,7 +243,10 @@ export default function DashboardPage() {
                           <span className="block truncate text-sm font-medium">
                             {task.title}
                           </span>
-                          <span className="mt-1 block text-xs text-slate-500">
+                          <span className="mt-1 block truncate text-xs text-slate-500">
+                            {task.engagementName
+                              ? `${task.engagementName} · `
+                              : ""}
                             {task.dueLabel}
                           </span>
                         </span>
@@ -298,6 +309,13 @@ export default function DashboardPage() {
                           {finding.title}
                         </span>
                       </Link>
+                      {finding.clientName || finding.engagementName ? (
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {[finding.clientName, finding.engagementName]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3">
                       <SeverityPill value={finding.severity} />

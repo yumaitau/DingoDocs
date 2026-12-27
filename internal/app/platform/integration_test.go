@@ -1039,10 +1039,14 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 ($2,$4,$5,'Active Upcoming 99','ENG-ACT-99','Web application','ready',$6::date,null),
 ($3,$4,$5,'Deleted Task Eng 99','ENG-DEL-99','Web application','testing',$6::date,now())`,
 			cancelledEng, activeUpcoming, deletedEng, org, dashClient, tomorrow)
-		deletedTaskID := httpx.NewUUID()
+		deletedTaskID, activeTaskID, activeFindingID := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
 		f.exec(`insert into tasks (id, organisation_id, engagement_id, assignee_id, title, status, due_at) values
-($1,$2,$3,$4,'Hidden Deleted Eng Task 99','todo',now() - interval '1 day')`,
-			deletedTaskID, org, deletedEng, owner)
+($1,$2,$3,$4,'Hidden Deleted Eng Task 99','todo',now() - interval '1 day'),
+($5,$2,$6,$4,'Visible Active Eng Task 99','todo',now() + interval '1 day')`,
+			deletedTaskID, org, deletedEng, owner, activeTaskID, activeUpcoming)
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, severity, status, author_id) values
+($1,$2,$3,'DASH-099','Dashboard Context Finding','high','draft',$4)`,
+			activeFindingID, org, activeUpcoming, owner)
 		resp, body = c.do("GET", "/api/app/platform/dashboard", nil)
 		if resp.StatusCode != 200 {
 			t.Fatalf("dashboard => %d %s", resp.StatusCode, string(body))
@@ -1052,6 +1056,24 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 		}
 		if strings.Contains(string(body), "Hidden Deleted Eng Task 99") {
 			t.Fatalf("dashboard tasks leaked task belonging to soft-deleted engagement: %s", string(body))
+		}
+		var dashResp dashboardData
+		if err := json.Unmarshal(body, &dashResp); err != nil {
+			t.Fatalf("decode dashboard: %v", err)
+		}
+		var sawTaskContext, sawFindingContext bool
+		for _, tk := range dashResp.AssignedTasks {
+			if tk.ID == activeTaskID && tk.EngagementID != nil && *tk.EngagementID == activeUpcoming && tk.EngagementName != nil && *tk.EngagementName == "Active Upcoming 99" {
+				sawTaskContext = true
+			}
+		}
+		for _, rf := range dashResp.RecentFindings {
+			if rf.ID == activeFindingID && rf.EngagementName == "Active Upcoming 99" && rf.ClientName == "Dash Client" {
+				sawFindingContext = true
+			}
+		}
+		if !sawTaskContext || !sawFindingContext {
+			t.Fatalf("expected engagement context on dashboard tasks and findings: tasks=%+v findings=%+v", dashResp.AssignedTasks, dashResp.RecentFindings)
 		}
 
 		// Platform acceptInvitation refuses disabled invitees and sets active-org cookie on accept.

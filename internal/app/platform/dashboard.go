@@ -36,23 +36,27 @@ type dashboardUpcoming struct {
 }
 
 type dashboardFinding struct {
-	ID           string  `json:"id"`
-	EngagementID string  `json:"engagementId"`
-	Identifier   string  `json:"identifier"`
-	Title        string  `json:"title"`
-	Severity     string  `json:"severity"`
-	Status       string  `json:"status"`
-	UpdatedAt    db.Time `json:"updatedAt"`
+	ID             string  `json:"id"`
+	EngagementID   string  `json:"engagementId"`
+	EngagementName string  `json:"engagementName,omitempty"`
+	ClientName     string  `json:"clientName,omitempty"`
+	Identifier     string  `json:"identifier"`
+	Title          string  `json:"title"`
+	Severity       string  `json:"severity"`
+	Status         string  `json:"status"`
+	UpdatedAt      db.Time `json:"updatedAt"`
 	// UpdatedAtLabel is formatDateTime(updatedAt, context.timeZone).
 	UpdatedAtLabel string `json:"updatedAtLabel"`
 }
 
 type dashboardTask struct {
-	ID       string   `json:"id"`
-	Title    string   `json:"title"`
-	Status   string   `json:"status"`
-	Priority string   `json:"priority"`
-	DueAt    *db.Time `json:"dueAt"`
+	ID             string   `json:"id"`
+	EngagementID   *string  `json:"engagementId,omitempty"`
+	EngagementName *string  `json:"engagementName,omitempty"`
+	Title          string   `json:"title"`
+	Status         string   `json:"status"`
+	Priority       string   `json:"priority"`
+	DueAt          *db.Time `json:"dueAt"`
 	// DueLabel is "Due <formatDateTime>" or "No due date".
 	DueLabel string `json:"dueLabel"`
 }
@@ -170,7 +174,7 @@ where `+where+` order by e.start_date asc, e.id asc limit 5`, a.Values()...)
 	{
 		var a db.Args
 		where := db.And("f.organisation_id = "+a.Add(org), "f.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "f.engagement_id", &a))
-		rows, err := q.Query(ctx, `select f.id, f.engagement_id, f.identifier, f.title, f.severity::text, f.status::text, f.updated_at
+		rows, err := q.Query(ctx, `select f.id, f.engagement_id, e.name, c.name, f.identifier, f.title, f.severity::text, f.status::text, f.updated_at
 from findings f
 inner join engagements e on e.id = f.engagement_id and e.organisation_id = f.organisation_id
 inner join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -180,7 +184,7 @@ where `+where+` order by f.updated_at desc, f.id desc limit 5`, a.Values()...)
 		}
 		for rows.Next() {
 			var f dashboardFinding
-			if err := rows.Scan(&f.ID, &f.EngagementID, &f.Identifier, &f.Title, &f.Severity, &f.Status, &f.UpdatedAt.Time); err != nil {
+			if err := rows.Scan(&f.ID, &f.EngagementID, &f.EngagementName, &f.ClientName, &f.Identifier, &f.Title, &f.Severity, &f.Status, &f.UpdatedAt.Time); err != nil {
 				rows.Close()
 				return out, err
 			}
@@ -198,7 +202,7 @@ where `+where+` order by f.updated_at desc, f.id desc limit 5`, a.Values()...)
 		where := db.And("t.organisation_id = "+a.Add(org), "t.status in ('todo','in_progress','blocked')",
 			"(t.engagement_id is null or (e.id is not null and e.deleted_at is null and c.id is not null and c.deleted_at is null))",
 			authz.EngagementVisibility(actor, "t.engagement_id", &a))
-		rows, err := q.Query(ctx, `select t.id, t.title, t.status::text, t.priority::text, t.due_at
+		rows, err := q.Query(ctx, `select t.id, t.engagement_id::text, e.name, t.title, t.status::text, t.priority::text, t.due_at
 from tasks t
 left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
 left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -209,7 +213,7 @@ where `+where+` order by t.due_at asc nulls last, t.id asc limit 5`, a.Values().
 		for rows.Next() {
 			var t dashboardTask
 			var due *time.Time
-			if err := rows.Scan(&t.ID, &t.Title, &t.Status, &t.Priority, &due); err != nil {
+			if err := rows.Scan(&t.ID, &t.EngagementID, &t.EngagementName, &t.Title, &t.Status, &t.Priority, &due); err != nil {
 				rows.Close()
 				return out, err
 			}

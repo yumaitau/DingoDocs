@@ -93,6 +93,8 @@ describe("platform core pages", () => {
             {
               id: "f-1",
               engagementId: "eng-1",
+              engagementName: "External Perimeter",
+              clientName: "Harbour Bank",
               identifier: "EXT-001",
               title: "Exposed admin portal",
               severity: "critical",
@@ -103,9 +105,19 @@ describe("platform core pages", () => {
           assignedTasks: [
             {
               id: "t-1",
+              engagementId: "eng-1",
+              engagementName: "External Perimeter",
               title: "Retest TLS ciphers",
               priority: "urgent",
               dueLabel: "29 Dec 2026",
+            },
+            {
+              id: "t-2",
+              engagementId: null,
+              engagementName: null,
+              title: "Quarterly review",
+              priority: "normal",
+              dueLabel: "No due date",
             },
           ],
         }),
@@ -116,9 +128,18 @@ describe("platform core pages", () => {
     expect(
       await screen.findByRole("heading", { name: "Good morning, Sam" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("External Perimeter")).toBeInTheDocument();
+    expect(screen.getAllByText("External Perimeter").length).toBeGreaterThan(0);
     expect(screen.getByText("At risk")).toBeInTheDocument();
     expect(screen.getByText("Retest TLS ciphers")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Retest TLS ciphers/i }),
+    ).toHaveAttribute("href", "/engagements/eng-1?view=tasks");
+    expect(
+      screen.getByRole("link", { name: /Quarterly review/i }),
+    ).toHaveAttribute("href", "/tasks");
+    expect(
+      screen.getByText("Harbour Bank · External Perimeter"),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /EXT-001.*Exposed admin portal/i }),
     ).toHaveAttribute("href", "/engagements/eng-1?view=findings");
