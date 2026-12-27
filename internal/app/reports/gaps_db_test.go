@@ -393,7 +393,9 @@ func TestFallbackWorkerRetriesWithBackoff(t *testing.T) {
 		_ = h.pool.QueryRow(h.ctx, `select status::text, attempts, last_error from background_jobs where organisation_id = $1 and type = 'report.generate'`, h.orgA).Scan(&status, &attempts, &lastError)
 		if status == "retrying" {
 			// Pull the backoff forward so the timer's re-drain claims it.
-			h.exec(`update background_jobs set available_at = now() where organisation_id = $1 and status = 'retrying'`, h.orgA)
+			// Once only: another update would lock the row, and the worker skips
+			// locked rows without looking again.
+			h.exec(`update background_jobs set available_at = now() where organisation_id = $1 and status = 'retrying' and available_at > now()`, h.orgA)
 		}
 		if status == "completed" || status == "dead_letter" {
 			break
