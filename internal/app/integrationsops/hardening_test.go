@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ import (
 	"dingodocs/internal/jobs"
 )
 
-func TestAPICredentialHardeningAndDuplicateServiceAccountConflict(t *testing.T) {
+func TestAPICredentialHardeningAndServiceKeyRotation(t *testing.T) {
 	f := newFixture(t, nil)
 	h := f.handler()
 	ctx := context.Background()
@@ -53,25 +54,59 @@ func TestAPICredentialHardeningAndDuplicateServiceAccountConflict(t *testing.T) 
 		t.Fatalf("non-uuid revoke: %v", err)
 	}
 
-	// Duplicate service account name maps SQLSTATE 23505 to a 409 conflict and surfaces cleanly in the app action.
-	if _, err := f.svc.CreateAPICredential(ctx, a, CredentialInput{
-		Name: "CI token 1", Kind: "service", ServiceAccountName: "ci-runner", Scopes: []string{"reports:read"}, ExpiresAt: exp,
-	}); err != nil {
+	// An existing service account name adds a key to that account, so its key can
+	// be rotated: both work until the old one is revoked.
+	create := func(ctx context.Context, by authz.Actor, name string) (Credential, error) {
+		return f.svc.CreateAPICredential(ctx, by, CredentialInput{
+			Name: name, Kind: "service", ServiceAccountName: " ci-runner ", Scopes: []string{"reports:read"}, ExpiresAt: exp,
+		})
+	}
+	first, err := create(ctx, a, "CI token 1")
+	if err != nil {
 		t.Fatalf("first service key: %v", err)
 	}
-	_, err := f.svc.CreateAPICredential(ctx, a, CredentialInput{
-		Name: "CI token 2", Kind: "service", ServiceAccountName: "ci-runner", Scopes: []string{"reports:read"}, ExpiresAt: exp,
-	})
-	if e := apiErr(err); e == nil || e.Status != http.StatusConflict || e.Message != "A service account with this name already exists" {
-		t.Fatalf("duplicate service account: %v", err)
+	second, err := create(ctx, a, "CI token 2")
+	if err != nil {
+		t.Fatalf("second service key: %v", err)
+	}
+	account := func(c Credential) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/reports", nil)
+		r.Header.Set("Authorization", "Bearer "+c.Plaintext)
+		actor, err := authz.AuthenticateAPIKey(ctx, f.deps.DB, r, "reports:read")
+		if err != nil {
+			return ""
+		}
+		return actor.ServiceAccountID
+	}
+	id := account(first)
+	if id == "" || account(second) != id {
+		t.Fatalf("keys belong to accounts %q and %q, want one account", id, account(second))
+	}
+	if err := f.svc.RevokeAPICredential(ctx, a, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if account(first) != "" || account(second) != id {
+		t.Fatal("revoking the old key must not affect the new one")
 	}
 
-	cookie := f.sessionCookie(f.owner)
+	// The same name in another organisation is another account.
+	otherOrg, otherOwner := f.organisation("organisation_owner")
+	other, err := create(ctx, authz.Actor{OrganisationID: otherOrg, UserID: otherOwner, Role: "organisation_owner"}, "Other token")
+	if err != nil || account(other) == "" || account(other) == id {
+		t.Fatalf("other organisation: account %q, err %v", account(other), err)
+	}
+
+	// A disabled account cannot be given a working key.
+	f.exec(`update service_accounts set disabled_at = now() where id = $1`, id)
+	if _, err := create(ctx, a, "CI token 3"); apiErr(err) == nil || apiErr(err).Status != http.StatusConflict || err.Error() != "This service account is disabled" {
+		t.Fatalf("disabled account: %v", err)
+	}
 	r := do(h, "POST", "/api/app/integrationsops/create-api-key", map[string]any{
-		"kind": "service", "name": "CI token 3", "serviceAccountName": "ci-runner", "scopes": "reports:read", "expiresAt": "",
-	}, browser(cookie))
-	if r.status != http.StatusOK || r.json(t)["data"].(map[string]any)["error"] != "A service account with this name already exists" {
-		t.Fatalf("action duplicate service account: %d %s", r.status, r.body)
+		"kind": "service", "name": "CI token 4", "serviceAccountName": "ci-runner", "scopes": "reports:read", "expiresAt": "",
+	}, browser(f.sessionCookie(f.owner)))
+	if r.status != http.StatusOK || r.json(t)["data"].(map[string]any)["error"] != "This service account is disabled" {
+		t.Fatalf("action on a disabled account: %d %s", r.status, r.body)
 	}
 }
 

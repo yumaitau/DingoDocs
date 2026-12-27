@@ -167,16 +167,24 @@ func (s *Service) CreateAPICredential(ctx context.Context, a authz.Actor, in Cre
 	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.D.DB.Q(ctx)
 		var serviceAccountID, userID any
+		metadata := map[string]any{"kind": in.Kind, "scopes": scopes}
 		if in.Kind == "service" {
+			// An existing name adds a key to that account, so a key can be
+			// rotated without losing the identity. The no-op update locks the row
+			// and returns it.
 			var id string
+			var disabled bool
 			if err := q.QueryRow(ctx, `insert into service_accounts (organisation_id, name, created_by)
-values ($1, $2, $3) returning id::text`, a.OrganisationID, serviceAccountName, nullable(a.UserID)).Scan(&id); err != nil {
-				if db.IsUniqueViolation(err) {
-					return apperr.Conflict("A service account with this name already exists")
-				}
+values ($1, $2, $3)
+on conflict (organisation_id, name) do update set name = excluded.name
+returning id::text, disabled_at is not null`, a.OrganisationID, serviceAccountName, nullable(a.UserID)).Scan(&id, &disabled); err != nil {
 				return err
 			}
+			if disabled {
+				return apperr.Conflict("This service account is disabled")
+			}
 			serviceAccountID = id
+			metadata["serviceAccountId"] = id
 		} else {
 			userID = a.UserID
 		}
@@ -188,8 +196,7 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id::text, key_prefix`
 		).Scan(&out.ID, &out.KeyPrefix); err != nil {
 			return err
 		}
-		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "api_key.created", "api_key", out.ID,
-			map[string]any{"kind": in.Kind, "scopes": scopes})
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "api_key.created", "api_key", out.ID, metadata)
 	})
 	if err != nil {
 		return Credential{}, err

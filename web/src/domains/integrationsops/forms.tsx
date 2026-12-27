@@ -125,11 +125,21 @@ export function ApiKeyForm({
           <option value="personal">Personal access token</option>
           <option value="service">Service account</option>
         </select>
-        <input
-          className={field}
-          name="serviceAccountName"
-          placeholder="Service account name (if applicable)"
-        />
+        <div>
+          <input
+            className={field}
+            name="serviceAccountName"
+            placeholder="Service account name (if applicable)"
+            aria-describedby="service-account-name-hint"
+          />
+          <p
+            id="service-account-name-hint"
+            className="mt-1 text-xs text-slate-600"
+          >
+            Use an existing name to add a key to that account, for example when
+            rotating.
+          </p>
+        </div>
         <div>
           <input
             className={field}
