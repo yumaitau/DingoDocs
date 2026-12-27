@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -10,7 +14,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { browserNavigation } from "@/lib/api";
+import { RouteError } from "@/app/router";
+import { api, browserNavigation } from "@/lib/api";
 import { getDictionary, LOCALE_STORAGE_KEY, locales } from "./i18n";
 import { AppShell, ClientPortalShell, isActivePath } from "./shells";
 
@@ -549,5 +554,92 @@ describe("i18n", () => {
   it("matches nested destinations only on path boundaries", () => {
     expect(isActivePath("/reports/1", "/reports")).toBe(true);
     expect(isActivePath("/reportsx", "/reports")).toBe(false);
+  });
+});
+
+describe("signing out while a page is loading", () => {
+  it("goes to /sign-in when the page's request is refused meanwhile", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    let refusePage!: () => void;
+    const pageResponse = new Promise<Response>((resolve) => {
+      refusePage = () =>
+        resolve(json(401, { error: { code: "authentication_required" } }));
+    });
+    let finishSignOut!: () => void;
+    const signOutResponse = new Promise<Response>((resolve) => {
+      finishSignOut = () => resolve(json(200, { success: true }));
+    });
+    const fetchMock = vi.fn((url: string) => {
+      if (String(url).includes("/slow-page")) return pageResponse;
+      if (String(url).includes("/sign-out")) return signOutResponse;
+      return Promise.resolve(json(200, {}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    function SlowPage() {
+      const query = useQuery({
+        queryKey: ["portal", "slow-page"],
+        queryFn: () => api("/api/app/slow-page"),
+      });
+      if (query.error) throw query.error;
+      return <h1>Page</h1>;
+    }
+    const visited: string[] = [];
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/portal",
+          errorElement: <RouteError />,
+          element: (
+            <ClientPortalShell
+              organisationName="Acme Security"
+              userName="Portal Person"
+            >
+              <SlowPage />
+            </ClientPortalShell>
+          ),
+        },
+        { path: "/sign-in", element: <h1>Welcome back</h1> },
+      ],
+      { initialEntries: ["/portal"] },
+    );
+    router.subscribe(({ location }) =>
+      visited.push(location.pathname + location.search),
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign out Portal Person" }),
+    );
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).includes("/sign-out")),
+      ).toBe(true),
+    );
+    // The session is gone on the server before the browser hears about it.
+    await act(async () => {
+      refusePage();
+      // React Query hands the result to the page on a later tick.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await act(async () => {
+      finishSignOut();
+      await signOutResponse;
+    });
+    await screen.findByRole("heading", { name: "Welcome back" });
+    expect(new Set(visited)).toEqual(new Set(["/sign-in"]));
   });
 });

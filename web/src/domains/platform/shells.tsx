@@ -102,6 +102,9 @@ function useSignOut() {
     if (inFlight.current || signingOut) return;
     inFlight.current = true;
     setSigningOut(true);
+    // A page still loading would be refused once the session ends, and its
+    // error would redirect to /sign-in?next=<current path>.
+    await client.cancelQueries();
     try {
       // auth-core's signOut() follows an identity-provider logout URL
       // (RP-initiated logout for Entra/OIDC accounts) like better-auth's
