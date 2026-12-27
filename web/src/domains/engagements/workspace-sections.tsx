@@ -7,7 +7,7 @@
 // client-portal.ts actions and services back those forms) are lazily
 // imported from web/src/domains/<owner>/workspace.tsx (ARCHITECTURE.md §9.2).
 import { CheckCircle2, Clock3, Plus } from "lucide-react";
-import { lazy, Suspense, type ComponentType } from "react";
+import { lazy, Suspense, useState, type ComponentType } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -596,6 +596,28 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
 }
 
 function AssetsSection({ workspace, engagementId }: SectionProps) {
+  const [search, setSearch] = useState("");
+  const [criticalityFilter, setCriticalityFilter] = useState("");
+  const needle = search.trim().toLowerCase();
+  const hasFilter = Boolean(needle || criticalityFilter);
+  const filteredAssets = hasFilter
+    ? workspace.assets.filter((asset) => {
+        if (criticalityFilter && asset.criticality !== criticalityFilter) {
+          return false;
+        }
+        if (!needle) return true;
+        return [
+          asset.name,
+          asset.identifier,
+          asset.type,
+          asset.environment ?? "",
+          asset.owner ?? "",
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle);
+      })
+    : workspace.assets;
   return (
     <Stack>
       <SectionHeader
@@ -656,35 +678,101 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
           <Button type="submit">Add asset</Button>
         </ActionForm>
       </ActionDetails>
-      <RecordList empty="No assets recorded.">
-        {workspace.assets.map((asset) => (
-          <article
-            key={asset.id}
-            className="flex flex-wrap items-center justify-between gap-3 border-b p-4 last:border-b-0"
-          >
-            <div>
-              <h3 className="font-medium">{asset.name}</h3>
-              <p className="mt-1 font-mono text-xs text-slate-500">
-                {asset.identifier}
+      {workspace.assets.length ? (
+        <section
+          aria-label="Asset filters"
+          className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
+        >
+          <label className="block min-w-52 flex-1 text-xs font-medium text-slate-600">
+            <span className="mb-1 block">Filter assets</span>
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Name, identifier, type, or owner"
+              className={field}
+            />
+          </label>
+          <label className="block w-full text-xs font-medium text-slate-600 sm:w-44">
+            <span className="mb-1 block">Filter criticality</span>
+            <select
+              value={criticalityFilter}
+              onChange={(event) => setCriticalityFilter(event.target.value)}
+              className={field}
+            >
+              <option value="">All criticalities</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </label>
+          {hasFilter ? (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setSearch("");
+                  setCriticalityFilter("");
+                }}
+              >
+                Reset
+              </Button>
+              <p className="w-full text-xs text-slate-500">
+                Showing {filteredAssets.length} of{" "}
+                {countLabel(workspace.assets.length, "asset")}
               </p>
-            </div>
-            <div className="flex gap-2">
-              <StatusPill tone="neutral">{asset.type}</StatusPill>
-              {asset.criticality ? (
-                <StatusPill
-                  tone={
-                    asset.criticality === "critical" ||
-                    asset.criticality === "high"
-                      ? "danger"
-                      : "info"
-                  }
-                >
-                  {asset.criticality}
-                </StatusPill>
-              ) : null}
-            </div>
-          </article>
-        ))}
+            </>
+          ) : null}
+        </section>
+      ) : null}
+      <RecordList
+        empty={
+          hasFilter
+            ? "No assets match the active filter."
+            : "No assets recorded."
+        }
+      >
+        {filteredAssets.map((asset) => {
+          const metaParts = [
+            asset.environment ? asset.environment : "",
+            asset.owner ? `Owner: ${asset.owner}` : "",
+          ].filter(Boolean);
+          return (
+            <article
+              key={asset.id}
+              className="flex flex-wrap items-center justify-between gap-3 border-b p-4 last:border-b-0"
+            >
+              <div>
+                <h3 className="font-medium">{asset.name}</h3>
+                <p className="mt-1 font-mono text-xs text-slate-500">
+                  {asset.identifier}
+                </p>
+                {metaParts.length ? (
+                  <p className="mt-1 text-xs text-slate-500">
+                    {metaParts.join(" · ")}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex gap-2">
+                <StatusPill tone="neutral">{asset.type}</StatusPill>
+                {asset.criticality ? (
+                  <StatusPill
+                    tone={
+                      asset.criticality === "critical" ||
+                      asset.criticality === "high"
+                        ? "danger"
+                        : "info"
+                    }
+                  >
+                    {asset.criticality}
+                  </StatusPill>
+                ) : null}
+              </div>
+            </article>
+          );
+        })}
       </RecordList>
     </Stack>
   );
@@ -950,6 +1038,23 @@ function contentText(content: Record<string, unknown> | null | undefined) {
 }
 
 function NotesSection({ workspace, engagementId }: SectionProps) {
+  const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
+  const [visibilityFilter, setVisibilityFilter] = useState("");
+  const needle = search.trim().toLowerCase();
+  const hasFilter = Boolean(needle || kindFilter || visibilityFilter);
+  const filteredNotes = hasFilter
+    ? workspace.notes.filter((note) => {
+        if (kindFilter && note.kind !== kindFilter) return false;
+        if (visibilityFilter && note.visibility !== visibilityFilter) {
+          return false;
+        }
+        if (!needle) return true;
+        return `${note.title} ${contentText(note.content)}`
+          .toLowerCase()
+          .includes(needle);
+      })
+    : workspace.notes;
   return (
     <Stack>
       <SectionHeader
@@ -1001,8 +1106,75 @@ function NotesSection({ workspace, engagementId }: SectionProps) {
           <Button type="submit">Save entry</Button>
         </ActionForm>
       </ActionDetails>
-      <RecordList empty="No notes or journal entries.">
-        {workspace.notes.map((note) => (
+      {workspace.notes.length ? (
+        <section
+          aria-label="Note filters"
+          className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
+        >
+          <label className="block min-w-52 flex-1 text-xs font-medium text-slate-600">
+            <span className="mb-1 block">Filter notes</span>
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Title or content"
+              className={field}
+            />
+          </label>
+          <label className="block w-full text-xs font-medium text-slate-600 sm:w-44">
+            <span className="mb-1 block">Filter type</span>
+            <select
+              value={kindFilter}
+              onChange={(event) => setKindFilter(event.target.value)}
+              className={field}
+            >
+              <option value="">All types</option>
+              <option value="note">Note</option>
+              <option value="testing_journal">Testing journal</option>
+            </select>
+          </label>
+          <label className="block w-full text-xs font-medium text-slate-600 sm:w-44">
+            <span className="mb-1 block">Filter visibility</span>
+            <select
+              value={visibilityFilter}
+              onChange={(event) => setVisibilityFilter(event.target.value)}
+              className={field}
+            >
+              <option value="">All visibility</option>
+              <option value="private">Private</option>
+              <option value="team">Team</option>
+              <option value="client">Client visible</option>
+            </select>
+          </label>
+          {hasFilter ? (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setSearch("");
+                  setKindFilter("");
+                  setVisibilityFilter("");
+                }}
+              >
+                Reset
+              </Button>
+              <p className="w-full text-xs text-slate-500">
+                Showing {filteredNotes.length} of{" "}
+                {countLabel(workspace.notes.length, "entry", "entries")}
+              </p>
+            </>
+          ) : null}
+        </section>
+      ) : null}
+      <RecordList
+        empty={
+          hasFilter
+            ? "No notes match the active filter."
+            : "No notes or journal entries."
+        }
+      >
+        {filteredNotes.map((note) => (
           <article key={note.id} className="border-b p-4 last:border-b-0">
             <div className="flex flex-wrap justify-between gap-2">
               <h3 className="font-medium">{note.title}</h3>
@@ -1028,6 +1200,30 @@ function NotesSection({ workspace, engagementId }: SectionProps) {
 }
 
 function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
+  const [search, setSearch] = useState("");
+  const [visibilityFilter, setVisibilityFilter] = useState<
+    "" | "client" | "internal"
+  >("");
+  const needle = search.trim().toLowerCase();
+  const hasFilter = Boolean(needle || visibilityFilter);
+  const filteredTimeline = hasFilter
+    ? workspace.timeline.filter((entry) => {
+        if (visibilityFilter === "client" && !entry.clientVisible) return false;
+        if (visibilityFilter === "internal" && entry.clientVisible) {
+          return false;
+        }
+        if (!needle) return true;
+        return [
+          entry.phase,
+          entry.description,
+          entry.commands ?? "",
+          ...entry.attackMappings,
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle);
+      })
+    : workspace.timeline;
   return (
     <Stack>
       <SectionHeader
@@ -1085,11 +1281,73 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
           <Button type="submit">Add event</Button>
         </ActionForm>
       </ActionDetails>
-      <RecordList empty="No timeline events.">
-        {workspace.timeline.map((entry) => (
+      {workspace.timeline.length ? (
+        <section
+          aria-label="Timeline filters"
+          className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
+        >
+          <label className="block min-w-52 flex-1 text-xs font-medium text-slate-600">
+            <span className="mb-1 block">Filter timeline</span>
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Phase, description, command, or ATT&CK ID"
+              className={field}
+            />
+          </label>
+          <label className="block w-full text-xs font-medium text-slate-600 sm:w-44">
+            <span className="mb-1 block">Filter visibility</span>
+            <select
+              value={visibilityFilter}
+              onChange={(event) =>
+                setVisibilityFilter(
+                  event.target.value as "" | "client" | "internal",
+                )
+              }
+              className={field}
+            >
+              <option value="">All events</option>
+              <option value="client">Client visible</option>
+              <option value="internal">Internal only</option>
+            </select>
+          </label>
+          {hasFilter ? (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setSearch("");
+                  setVisibilityFilter("");
+                }}
+              >
+                Reset
+              </Button>
+              <p className="w-full text-xs text-slate-500">
+                Showing {filteredTimeline.length} of{" "}
+                {countLabel(workspace.timeline.length, "event")}
+              </p>
+            </>
+          ) : null}
+        </section>
+      ) : null}
+      <RecordList
+        empty={
+          hasFilter
+            ? "No timeline events match the active filter."
+            : "No timeline events."
+        }
+      >
+        {filteredTimeline.map((entry) => (
           <article key={entry.id} className="border-b p-4 last:border-b-0">
-            <div className="flex flex-wrap justify-between gap-2">
-              <h3 className="font-medium">{entry.phase}</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-medium">{entry.phase}</h3>
+                {entry.clientVisible ? (
+                  <StatusPill tone="info">client visible</StatusPill>
+                ) : null}
+              </div>
               <time className="text-xs text-slate-500">
                 {formatDateTime(entry.occurredAt, timeZone)}
               </time>

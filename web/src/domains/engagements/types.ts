@@ -85,6 +85,8 @@ export type Asset = {
   name: string;
   type: string;
   identifier: string;
+  environment?: string | null;
+  owner?: string | null;
   criticality: string | null;
 };
 

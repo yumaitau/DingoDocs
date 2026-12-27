@@ -1093,4 +1093,115 @@ describe("Managed engagement workspace sections", () => {
       },
     });
   });
+
+  it("displays asset environment/owner metadata, timeline client-visible badges, and filters across Assets, Notes, and Timeline", async () => {
+    const workspace = sampleWorkspace({
+      assets: [
+        {
+          id: "a1",
+          name: "Customer API",
+          type: "API",
+          identifier: "api.example.test",
+          environment: "Production",
+          owner: "Platform Team",
+          criticality: "critical",
+        },
+        {
+          id: "a2",
+          name: "Marketing Blog",
+          type: "Web application",
+          identifier: "blog.example.test",
+          environment: "Staging",
+          owner: null,
+          criticality: "low",
+        },
+      ],
+      notes: [
+        {
+          id: "n1",
+          title: "OAuth token replay",
+          kind: "testing_journal",
+          visibility: "client",
+          content: { text: "Verified token revocation window." },
+        },
+        {
+          id: "n2",
+          title: "Internal recon scratchpad",
+          kind: "note",
+          visibility: "private",
+          content: { text: "Checked subdomain enumeration." },
+        },
+      ],
+      timeline: [
+        {
+          id: "t1",
+          occurredAt: "2026-08-03T02:00:00Z",
+          phase: "Initial access",
+          description: "Verified SSO redirect handling.",
+          commands: "curl -i https://api.example.test/sso",
+          attackMappings: ["T1190"],
+          clientVisible: true,
+        },
+        {
+          id: "t2",
+          occurredAt: "2026-08-03T03:00:00Z",
+          phase: "Reconnaissance",
+          description: "Internal port sweep.",
+          commands: "nmap -sV 10.0.0.5",
+          attackMappings: ["T1595"],
+          clientVisible: false,
+        },
+      ],
+    });
+
+    // Assets metadata + filtering
+    stubWorkspaceApi(workspace);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Assets" />);
+    expect(
+      await screen.findByText("Production · Owner: Platform Team"),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Filter criticality"), {
+      target: { value: "critical" },
+    });
+    expect(screen.getByText("Showing 1 of 2 assets")).toBeInTheDocument();
+    expect(screen.queryByText("Marketing Blog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("Marketing Blog")).toBeInTheDocument();
+
+    // Notes filtering
+    cleanup();
+    stubWorkspaceApi(workspace);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Notes" />);
+    expect(await screen.findByText("OAuth token replay")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Filter visibility"), {
+      target: { value: "private" },
+    });
+    expect(screen.getByText("Showing 1 of 2 entries")).toBeInTheDocument();
+    expect(screen.queryByText("OAuth token replay")).toBeNull();
+    expect(screen.getByText("Internal recon scratchpad")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("OAuth token replay")).toBeInTheDocument();
+
+    // Timeline client-visible badge + ATT&CK/visibility filtering
+    cleanup();
+    stubWorkspaceApi(workspace);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
+    expect(await screen.findByText("client visible")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Filter visibility"), {
+      target: { value: "internal" },
+    });
+    expect(screen.getByText("Showing 1 of 2 events")).toBeInTheDocument();
+    expect(screen.queryByText("Verified SSO redirect handling.")).toBeNull();
+    expect(screen.getByText("Internal port sweep.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Filter timeline"), {
+      target: { value: "T1190" },
+    });
+    expect(
+      screen.getByText("No timeline events match the active filter."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(
+      screen.getByText("Verified SSO redirect handling."),
+    ).toBeInTheDocument();
+  });
 });
