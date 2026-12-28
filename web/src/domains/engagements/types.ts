@@ -122,6 +122,8 @@ export type Note = {
   title: string;
   kind: string;
   visibility: string;
+  authorId?: string | null;
+  updatedAt?: string;
   content: Record<string, unknown>;
 };
 
@@ -131,6 +133,7 @@ export type TimelineEvent = {
   phase: string;
   description: string;
   commands: string | null;
+  consultantId?: string | null;
   attackMappings: string[];
   clientVisible: boolean;
 };
@@ -174,6 +177,7 @@ export type Workspace = {
   canManageMembers?: boolean;
   canManageScope?: boolean;
   canEditEngagement?: boolean;
+  canApproveFindings?: boolean;
 };
 
 export type RunbookStep = {

@@ -1186,10 +1186,30 @@ function contentText(content: Record<string, unknown> | null | undefined) {
     : JSON.stringify(content);
 }
 
-function NotesSection({ workspace, engagementId }: SectionProps) {
+function NotesSection({
+  workspace,
+  engagementId,
+  userId,
+  timeZone,
+}: SectionProps) {
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState("");
   const [visibilityFilter, setVisibilityFilter] = useState("");
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const readOnly =
+    Boolean(workspace.engagement.archivedAt) ||
+    workspace.engagement.status === "archived" ||
+    workspace.engagement.status === "cancelled";
+  const canWrite = (workspace.canManageScope ?? true) && !readOnly;
+  const canEditEngagement = Boolean(workspace.canEditEngagement);
+  const canApproveFindings = Boolean(workspace.canApproveFindings);
+  const memberNames = new Map<string, string>();
+  for (const member of workspace.availableMembers) {
+    memberNames.set(member.userId, member.name);
+  }
+  for (const member of workspace.members) {
+    memberNames.set(member.userId, member.name);
+  }
   const needle = search.trim().toLowerCase();
   const hasFilter = Boolean(needle || kindFilter || visibilityFilter);
   const filteredNotes = hasFilter
@@ -1211,50 +1231,52 @@ function NotesSection({ workspace, engagementId }: SectionProps) {
         description="Internal working notes and client-visible updates are stored separately by visibility."
         state={countLabel(workspace.notes.length, "entry", "entries")}
       />
-      <ActionDetails label="Add note or journal entry" open>
-        <ActionForm
-          path={action(engagementId, "create-workspace-note")}
-          reset
-          className="grid gap-3 sm:grid-cols-2"
-        >
-          <Field label="Type">
-            <select className={field} name="kind">
-              <option value="note">Note</option>
-              <option value="testing_journal">Testing journal</option>
-            </select>
-          </Field>
-          <Field label="Visibility">
-            <select className={field} name="visibility">
-              <option value="private">Private</option>
-              <option value="team">Team</option>
-              <option value="client">Client visible</option>
-            </select>
-          </Field>
-          <Field label="Title" wide>
-            <input className={field} name="title" maxLength={200} required />
-          </Field>
-          <Field label="Content" wide>
-            <textarea
-              className={area}
-              name="body"
-              rows={5}
-              maxLength={10000}
-              required
-            />
-          </Field>
-          {workspace.assets.length ? (
-            <CheckGroup
-              label="Linked assets"
-              name="assetIds"
-              options={workspace.assets.map((asset) => ({
-                value: asset.id,
-                label: asset.name,
-              }))}
-            />
-          ) : null}
-          <Button type="submit">Save entry</Button>
-        </ActionForm>
-      </ActionDetails>
+      {canWrite ? (
+        <ActionDetails label="Add note or journal entry" open>
+          <ActionForm
+            path={action(engagementId, "create-workspace-note")}
+            reset
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            <Field label="Type">
+              <select className={field} name="kind">
+                <option value="note">Note</option>
+                <option value="testing_journal">Testing journal</option>
+              </select>
+            </Field>
+            <Field label="Visibility">
+              <select className={field} name="visibility">
+                <option value="private">Private</option>
+                <option value="team">Team</option>
+                <option value="client">Client visible</option>
+              </select>
+            </Field>
+            <Field label="Title" wide>
+              <input className={field} name="title" maxLength={200} required />
+            </Field>
+            <Field label="Content" wide>
+              <textarea
+                className={area}
+                name="body"
+                rows={5}
+                maxLength={10000}
+                required
+              />
+            </Field>
+            {workspace.assets.length ? (
+              <CheckGroup
+                label="Linked assets"
+                name="assetIds"
+                options={workspace.assets.map((asset) => ({
+                  value: asset.id,
+                  label: asset.name,
+                }))}
+              />
+            ) : null}
+            <Button type="submit">Save entry</Button>
+          </ActionForm>
+        </ActionDetails>
+      ) : null}
       {workspace.notes.length ? (
         <section
           aria-label="Note filters"
@@ -1341,36 +1363,179 @@ function NotesSection({ workspace, engagementId }: SectionProps) {
             : "No notes or journal entries."
         }
       >
-        {filteredNotes.map((note) => (
-          <article key={note.id} className="border-b p-4 last:border-b-0">
-            <div className="flex flex-wrap justify-between gap-2">
-              <h3 className="font-medium">{note.title}</h3>
-              <div className="flex gap-2">
-                <StatusPill tone="neutral">
-                  {note.kind.replaceAll("_", " ")}
-                </StatusPill>
-                <StatusPill
-                  tone={note.visibility === "client" ? "info" : "neutral"}
-                >
-                  {note.visibility}
-                </StatusPill>
+        {filteredNotes.map((note) => {
+          const isAuthor = Boolean(note.authorId) && note.authorId === userId;
+          const canManageNote =
+            canWrite &&
+            (note.visibility === "private"
+              ? isAuthor
+              : (isAuthor || canEditEngagement) &&
+                (note.visibility !== "client" || canApproveFindings));
+          const isEditing = canManageNote && editingNoteId === note.id;
+          const authorName = note.authorId
+            ? memberNames.get(note.authorId)
+            : undefined;
+          const metaParts = [
+            authorName ?? "",
+            note.updatedAt ? formatDateTime(note.updatedAt, timeZone) : "",
+          ].filter(Boolean);
+          return (
+            <article key={note.id} className="border-b p-4 last:border-b-0">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="font-medium">{note.title}</h3>
+                  {metaParts.length ? (
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {metaParts.join(" · ")}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusPill tone="neutral">
+                    {note.kind.replaceAll("_", " ")}
+                  </StatusPill>
+                  <StatusPill
+                    tone={note.visibility === "client" ? "info" : "neutral"}
+                  >
+                    {note.visibility}
+                  </StatusPill>
+                  {canManageNote ? (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        aria-label={`Edit ${note.title}`}
+                        aria-expanded={isEditing}
+                        onClick={() =>
+                          setEditingNoteId(isEditing ? null : note.id)
+                        }
+                      >
+                        {isEditing ? "Close" : "Edit"}
+                      </Button>
+                      <ActionForm
+                        path={action(engagementId, "delete-workspace-note")}
+                        reset={false}
+                        onDone={() => {
+                          if (editingNoteId === note.id) setEditingNoteId(null);
+                        }}
+                      >
+                        <input type="hidden" name="noteId" value={note.id} />
+                        <ConfirmButton
+                          title="Remove note?"
+                          description={`Remove "${note.title}" from this engagement?`}
+                          confirmLabel="Remove note"
+                          aria-label={`Remove ${note.title}`}
+                        >
+                          Remove
+                        </ConfirmButton>
+                      </ActionForm>
+                    </>
+                  ) : null}
+                </div>
               </div>
-            </div>
-            <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
-              {contentText(note.content)}
-            </p>
-          </article>
-        ))}
+              <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                {contentText(note.content)}
+              </p>
+              {isEditing ? (
+                <ActionForm
+                  key={`${note.id}:${note.title}:${note.kind}:${note.visibility}:${contentText(note.content)}`}
+                  path={action(engagementId, "update-workspace-note")}
+                  reset={false}
+                  onDone={() => setEditingNoteId(null)}
+                  aria-label={`Edit ${note.title}`}
+                  className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
+                >
+                  <input type="hidden" name="noteId" value={note.id} />
+                  <Field label="Type">
+                    <select
+                      className={field}
+                      name="kind"
+                      defaultValue={note.kind}
+                    >
+                      <option value="note">Note</option>
+                      <option value="testing_journal">Testing journal</option>
+                    </select>
+                  </Field>
+                  <Field label="Visibility">
+                    <select
+                      className={field}
+                      name="visibility"
+                      defaultValue={note.visibility}
+                    >
+                      <option value="private">Private</option>
+                      <option value="team">Team</option>
+                      {canApproveFindings || note.visibility === "client" ? (
+                        <option value="client">Client visible</option>
+                      ) : null}
+                    </select>
+                  </Field>
+                  <Field label="Title" wide>
+                    <input
+                      className={field}
+                      name="title"
+                      maxLength={200}
+                      defaultValue={note.title}
+                      required
+                    />
+                  </Field>
+                  <Field label="Content" wide>
+                    <textarea
+                      className={area}
+                      name="body"
+                      rows={4}
+                      maxLength={10000}
+                      defaultValue={contentText(note.content)}
+                      required
+                    />
+                  </Field>
+                  <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                    <Button type="submit" size="sm">
+                      Save changes
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setEditingNoteId(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </ActionForm>
+              ) : null}
+            </article>
+          );
+        })}
       </RecordList>
     </Stack>
   );
 }
 
-function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
+function TimelineSection({
+  workspace,
+  engagementId,
+  userId,
+  timeZone,
+}: SectionProps) {
   const [search, setSearch] = useState("");
   const [visibilityFilter, setVisibilityFilter] = useState<
     "" | "client" | "internal"
   >("");
+  const readOnly =
+    Boolean(workspace.engagement.archivedAt) ||
+    workspace.engagement.status === "archived" ||
+    workspace.engagement.status === "cancelled";
+  const canWrite = (workspace.canManageScope ?? true) && !readOnly;
+  const canEditEngagement = Boolean(workspace.canEditEngagement);
+  const canApproveFindings = Boolean(workspace.canApproveFindings);
+  const memberNames = new Map<string, string>();
+  for (const member of workspace.availableMembers) {
+    memberNames.set(member.userId, member.name);
+  }
+  for (const member of workspace.members) {
+    memberNames.set(member.userId, member.name);
+  }
   const needle = search.trim().toLowerCase();
   const hasFilter = Boolean(needle || visibilityFilter);
   const filteredTimeline = hasFilter
@@ -1399,55 +1564,57 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
         state={countLabel(workspace.timeline.length, "event")}
       />
       <AttackChain timeline={workspace.timeline} />
-      <ActionDetails label="Add timeline event" open>
-        <ActionForm
-          path={action(engagementId, "create-timeline-entry")}
-          reset
-          className="grid gap-3 sm:grid-cols-2"
-        >
-          <Field label="Occurred at">
-            <input
-              className={field}
-              name="occurredAt"
-              type="datetime-local"
-              required
-            />
-          </Field>
-          <Field label="Phase">
-            <input className={field} name="phase" maxLength={80} required />
-          </Field>
-          <Field label="Description" wide>
-            <textarea
-              className={area}
-              name="description"
-              rows={4}
-              maxLength={10000}
-              required
-            />
-          </Field>
-          <Field label="Commands" wide>
-            <textarea
-              className={area}
-              name="commands"
-              rows={3}
-              maxLength={10000}
-            />
-          </Field>
-          <Field label="ATT&CK IDs" wide>
-            <input
-              className={field}
-              name="attackMappings"
-              maxLength={2000}
-              placeholder="T1566, T1566.001"
-            />
-          </Field>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="clientVisible" />
-            Client visible
-          </label>
-          <Button type="submit">Add event</Button>
-        </ActionForm>
-      </ActionDetails>
+      {canWrite ? (
+        <ActionDetails label="Add timeline event" open>
+          <ActionForm
+            path={action(engagementId, "create-timeline-entry")}
+            reset
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            <Field label="Occurred at">
+              <input
+                className={field}
+                name="occurredAt"
+                type="datetime-local"
+                required
+              />
+            </Field>
+            <Field label="Phase">
+              <input className={field} name="phase" maxLength={80} required />
+            </Field>
+            <Field label="Description" wide>
+              <textarea
+                className={area}
+                name="description"
+                rows={4}
+                maxLength={10000}
+                required
+              />
+            </Field>
+            <Field label="Commands" wide>
+              <textarea
+                className={area}
+                name="commands"
+                rows={3}
+                maxLength={10000}
+              />
+            </Field>
+            <Field label="ATT&CK IDs" wide>
+              <input
+                className={field}
+                name="attackMappings"
+                maxLength={2000}
+                placeholder="T1566, T1566.001"
+              />
+            </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="clientVisible" />
+              Client visible
+            </label>
+            <Button type="submit">Add event</Button>
+          </ActionForm>
+        </ActionDetails>
+      ) : null}
       {workspace.timeline.length ? (
         <section
           aria-label="Timeline filters"
@@ -1518,36 +1685,66 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
             : "No timeline events."
         }
       >
-        {filteredTimeline.map((entry) => (
-          <article key={entry.id} className="border-b p-4 last:border-b-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-medium">{entry.phase}</h3>
-                {entry.clientVisible ? (
-                  <StatusPill tone="info">client visible</StatusPill>
-                ) : null}
+        {filteredTimeline.map((entry) => {
+          const isAuthor =
+            Boolean(entry.consultantId) && entry.consultantId === userId;
+          const canDelete =
+            canWrite &&
+            (isAuthor || canEditEngagement) &&
+            (!entry.clientVisible || canApproveFindings);
+          const authorName = entry.consultantId
+            ? memberNames.get(entry.consultantId)
+            : undefined;
+          return (
+            <article key={entry.id} className="border-b p-4 last:border-b-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-medium">{entry.phase}</h3>
+                  {entry.clientVisible ? (
+                    <StatusPill tone="info">client visible</StatusPill>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <time className="text-xs text-slate-500">
+                    {formatDateTime(entry.occurredAt, timeZone)}
+                    {authorName ? ` · ${authorName}` : ""}
+                  </time>
+                  {canDelete ? (
+                    <ActionForm
+                      path={action(engagementId, "delete-timeline-entry")}
+                      reset={false}
+                    >
+                      <input type="hidden" name="entryId" value={entry.id} />
+                      <ConfirmButton
+                        title="Remove timeline event?"
+                        description={`Remove "${entry.phase}" from the attack timeline?`}
+                        confirmLabel="Remove event"
+                        aria-label={`Remove ${entry.phase} event`}
+                      >
+                        Remove
+                      </ConfirmButton>
+                    </ActionForm>
+                  ) : null}
+                </div>
               </div>
-              <time className="text-xs text-slate-500">
-                {formatDateTime(entry.occurredAt, timeZone)}
-              </time>
-            </div>
-            <p className="mt-2 text-sm text-slate-600">{entry.description}</p>
-            {entry.attackMappings.length ? (
-              <div className="mt-2 flex flex-wrap gap-2">
-                {entry.attackMappings.map((mapping, index) => (
-                  <StatusPill key={`${mapping}-${index}`} tone="neutral">
-                    {mapping}
-                  </StatusPill>
-                ))}
-              </div>
-            ) : null}
-            {entry.commands ? (
-              <pre className="mt-2 overflow-x-auto rounded-md bg-slate-950 p-3 text-xs text-white">
-                {entry.commands}
-              </pre>
-            ) : null}
-          </article>
-        ))}
+              <p className="mt-2 text-sm text-slate-600">{entry.description}</p>
+              {entry.attackMappings.length ? (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {entry.attackMappings.map((mapping, index) => (
+                    <StatusPill key={`${mapping}-${index}`} tone="neutral">
+                      {mapping}
+                    </StatusPill>
+                  ))}
+                </div>
+              ) : null}
+              {entry.commands ? (
+                <pre className="mt-2 overflow-x-auto rounded-md bg-slate-950 p-3 text-xs text-white">
+                  {entry.commands}
+                </pre>
+              ) : null}
+            </article>
+          );
+        })}
       </RecordList>
     </Stack>
   );

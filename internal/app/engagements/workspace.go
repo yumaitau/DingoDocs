@@ -938,6 +938,125 @@ values ($1, $2, $3, $4, $5, $6, $7) returning `+noteColumns,
 	return out, err
 }
 
+// UpdateNoteInput updates an existing workspace note or testing journal entry.
+type UpdateNoteInput struct {
+	EngagementID, NoteID, Title, Body, Kind, Visibility string
+}
+
+// UpdateWorkspaceNote updates a non-deleted note on a writable engagement.
+// Private notes remain author-only; non-authors need engagement:edit; client
+// visibility requires finding:approve.
+func (s *Service) UpdateWorkspaceNote(ctx context.Context, a Actor, in UpdateNoteInput) (Note, error) {
+	if in.Visibility == "" {
+		in.Visibility = "team"
+	}
+	var out Note
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if in.Visibility == "client" && a.ServiceAccountID != "" {
+			return apperr.PermissionDenied(string(authz.FindingApprove), "service accounts cannot make notes client visible")
+		}
+		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
+			return err
+		}
+		if !db.IsUUID(in.NoteID) {
+			return apperr.NotFound("Note was not found")
+		}
+		q := s.d.DB.Q(ctx)
+		existing, err := scanNote(q.QueryRow(ctx, `select `+noteColumns+` from notes
+where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null limit 1 for update`,
+			in.NoteID, a.OrganisationID, in.EngagementID))
+		if db.IsNoRows(err) {
+			return apperr.NotFound("Note was not found")
+		}
+		if err != nil {
+			return err
+		}
+		isAuthor := existing.AuthorID != nil && *existing.AuthorID == a.UserID
+		if existing.Visibility == "private" && !isAuthor {
+			return apperr.NotFound("Note was not found")
+		}
+		required := authz.ScopeManage
+		if !isAuthor {
+			required = authz.EngagementEdit
+		}
+		if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, required, in.EngagementID); err != nil {
+			return err
+		}
+		if in.Visibility == "client" || existing.Visibility == "client" {
+			if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, in.EngagementID); err != nil {
+				return err
+			}
+		}
+		content, _ := json.Marshal(map[string]any{"type": "doc", "text": in.Body})
+		updated, err := scanNote(q.QueryRow(ctx, `update notes
+set title = $1, kind = $2, content = $3, visibility = $4, version = version + 1, updated_at = now()
+where id = $5 and organisation_id = $6 and engagement_id = $7 and deleted_at is null returning `+noteColumns,
+			in.Title, in.Kind, json.RawMessage(content), in.Visibility, in.NoteID, a.OrganisationID, in.EngagementID))
+		if db.IsNoRows(err) {
+			return apperr.NotFound("Note was not found")
+		}
+		if err != nil {
+			return err
+		}
+		out = updated
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: in.Kind + ".updated",
+			TargetType: "note", TargetID: updated.ID,
+			Metadata: map[string]any{"engagementId": in.EngagementID, "visibility": updated.Visibility, "version": updated.Version},
+		})
+	})
+	return out, err
+}
+
+// DeleteWorkspaceNote soft-deletes a note on a writable engagement and records
+// an audit event.
+func (s *Service) DeleteWorkspaceNote(ctx context.Context, a Actor, engagementID, noteID string) error {
+	return s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+			return err
+		}
+		if !db.IsUUID(noteID) {
+			return apperr.NotFound("Note was not found")
+		}
+		q := s.d.DB.Q(ctx)
+		existing, err := scanNote(q.QueryRow(ctx, `select `+noteColumns+` from notes
+where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null limit 1 for update`,
+			noteID, a.OrganisationID, engagementID))
+		if db.IsNoRows(err) {
+			return apperr.NotFound("Note was not found")
+		}
+		if err != nil {
+			return err
+		}
+		isAuthor := existing.AuthorID != nil && *existing.AuthorID == a.UserID
+		if existing.Visibility == "private" && !isAuthor {
+			return apperr.NotFound("Note was not found")
+		}
+		required := authz.ScopeManage
+		if !isAuthor {
+			required = authz.EngagementEdit
+		}
+		if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, required, engagementID); err != nil {
+			return err
+		}
+		if existing.Visibility == "client" {
+			if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, engagementID); err != nil {
+				return err
+			}
+		}
+		if _, err := q.Exec(ctx, `update notes set deleted_at = now(), updated_at = now()
+where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null`,
+			noteID, a.OrganisationID, engagementID); err != nil {
+			return err
+		}
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: existing.Kind + ".deleted",
+			TargetType: "note", TargetID: noteID,
+			Metadata: map[string]any{"engagementId": engagementID, "visibility": existing.Visibility},
+		})
+	})
+}
+
 // ---- timeline ------------------------------------------------------------
 
 var attackID = regexp.MustCompile(`^T\d{4}(\.\d{3})?$`)
@@ -1005,6 +1124,54 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning `+timelineColumns,
 		})
 	})
 	return out, err
+}
+
+// DeleteTimelineEntry removes a timeline event on a writable engagement and
+// records an audit event.
+func (s *Service) DeleteTimelineEntry(ctx context.Context, a Actor, engagementID, entryID string) error {
+	return s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+			return err
+		}
+		if !db.IsUUID(entryID) {
+			return apperr.NotFound("Timeline event was not found")
+		}
+		q := s.d.DB.Q(ctx)
+		var consultantID *string
+		var phase string
+		var clientVisible bool
+		err := q.QueryRow(ctx, `select consultant_id::text, phase, client_visible from timeline_events
+where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for update`,
+			entryID, a.OrganisationID, engagementID).Scan(&consultantID, &phase, &clientVisible)
+		if db.IsNoRows(err) {
+			return apperr.NotFound("Timeline event was not found")
+		}
+		if err != nil {
+			return err
+		}
+		isAuthor := consultantID != nil && *consultantID == a.UserID
+		required := authz.ScopeManage
+		if !isAuthor {
+			required = authz.EngagementEdit
+		}
+		if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, required, engagementID); err != nil {
+			return err
+		}
+		if clientVisible {
+			if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, engagementID); err != nil {
+				return err
+			}
+		}
+		if _, err := q.Exec(ctx, `delete from timeline_events where id = $1 and organisation_id = $2 and engagement_id = $3`,
+			entryID, a.OrganisationID, engagementID); err != nil {
+			return err
+		}
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "timeline.entry.deleted",
+			TargetType: "timeline_event", TargetID: entryID,
+			Metadata: map[string]any{"engagementId": engagementID, "phase": phase, "clientVisible": clientVisible},
+		})
+	})
 }
 
 // ---- tasks ---------------------------------------------------------------

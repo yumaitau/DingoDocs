@@ -1380,4 +1380,116 @@ values ($1, $2, $3, $4, 'Testing', 1.00, true, now())`, archivedEntry, org, arch
 	}
 }
 
+func TestNoteEditDeleteAndTimelineDeletePermissions(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	manager := e.user("Notes Manager")
+	consA := e.user("Notes Consultant A")
+	consB := e.user("Notes Consultant B")
+	e.member(org, manager, "consultant")
+	e.member(org, consA, "consultant")
+	e.member(org, consB, "consultant")
+
+	clientID := e.client(org, "Harbour Notes Co")
+	engID := e.engagement(org, clientID, "testing", "")
+	e.engagementMember(org, engID, manager, "engagement_manager")
+	e.engagementMember(org, engID, consA, "consultant")
+	e.engagementMember(org, engID, consB, "consultant")
+
+	managerCookies := e.sessionCookie(manager, org)
+	consACookies := e.sessionCookie(consA, org)
+	consBCookies := e.sessionCookie(consB, org)
+	base := "/api/app/engagements/engagements/" + engID
+
+	// Consultant A creates a private note and a team note.
+	if r := e.do("POST", base+"/create-workspace-note", map[string]any{
+		"title": "Private scratch", "body": "Only mine", "kind": "note", "visibility": "private",
+	}, consACookies, ""); r.Status != 200 {
+		t.Fatalf("create private note => %d %s", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/create-workspace-note", map[string]any{
+		"title": "Team findings", "body": "Shared notes", "kind": "testing_journal", "visibility": "team",
+	}, consACookies, ""); r.Status != 200 {
+		t.Fatalf("create team note => %d %s", r.Status, string(r.Raw))
+	}
+	privateID := stringify(e.scalar(`select id::text from notes where engagement_id = $1 and visibility = 'private'`, engID))
+	teamID := stringify(e.scalar(`select id::text from notes where engagement_id = $1 and visibility = 'team'`, engID))
+
+	// Manager cannot see or delete Consultant A's private note (404).
+	if r := e.do("POST", base+"/delete-workspace-note", map[string]any{"noteId": privateID}, managerCookies, ""); r.Status != 404 {
+		t.Fatalf("manager delete private note => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	// Consultant B cannot edit or delete Consultant A's team note (403).
+	if r := e.do("POST", base+"/update-workspace-note", map[string]any{
+		"noteId": teamID, "title": "Tampered", "body": "Nope", "kind": "note", "visibility": "team",
+	}, consBCookies, ""); r.Status != 403 {
+		t.Fatalf("peer consultant edit team note => %d %s, want 403", r.Status, string(r.Raw))
+	}
+	// Consultant A cannot promote their own team note to client visibility (403).
+	if r := e.do("POST", base+"/update-workspace-note", map[string]any{
+		"noteId": teamID, "title": "Team findings", "body": "Updated", "kind": "testing_journal", "visibility": "client",
+	}, consACookies, ""); r.Status != 403 {
+		t.Fatalf("consultant promote note to client => %d %s, want 403", r.Status, string(r.Raw))
+	}
+	// Consultant A updates their own team note cleanly (200, version bumps to 2).
+	if r := e.do("POST", base+"/update-workspace-note", map[string]any{
+		"noteId": teamID, "title": "Team findings updated", "body": "Refined notes", "kind": "testing_journal", "visibility": "team",
+	}, consACookies, ""); r.Status != 200 {
+		t.Fatalf("author update team note => %d %s", r.Status, string(r.Raw))
+	}
+	if ver := e.scalar(`select version from notes where id = $1`, teamID); ver != int32(2) {
+		t.Fatalf("note version after update = %v, want 2", ver)
+	}
+	// Manager promotes the team note to client visibility, then deletes it cleanly.
+	if r := e.do("POST", base+"/update-workspace-note", map[string]any{
+		"noteId": teamID, "title": "Client summary", "body": "Approved update", "kind": "testing_journal", "visibility": "client",
+	}, managerCookies, ""); r.Status != 200 {
+		t.Fatalf("manager promote note to client => %d %s", r.Status, string(r.Raw))
+	}
+	// Now Consultant A cannot delete the client-visible note without finding:approve (403).
+	if r := e.do("POST", base+"/delete-workspace-note", map[string]any{"noteId": teamID}, consACookies, ""); r.Status != 403 {
+		t.Fatalf("consultant delete client-visible note => %d %s, want 403", r.Status, string(r.Raw))
+	}
+	// Manager deletes the client-visible note (200); Consultant A deletes their own private note (200).
+	if r := e.do("POST", base+"/delete-workspace-note", map[string]any{"noteId": teamID}, managerCookies, ""); r.Status != 200 {
+		t.Fatalf("manager delete client-visible note => %d %s", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/delete-workspace-note", map[string]any{"noteId": privateID}, consACookies, ""); r.Status != 200 {
+		t.Fatalf("author delete private note => %d %s", r.Status, string(r.Raw))
+	}
+
+	// Timeline entry deletion: peer consultant blocked (403), author deletes own internal entry (200),
+	// client-visible entry requires finding:approve (manager 200).
+	if r := e.do("POST", base+"/create-timeline-entry", map[string]any{
+		"occurredAt": "2026-09-02T10:00", "phase": "Discovery", "description": "Ran scan",
+	}, consACookies, ""); r.Status != 200 {
+		t.Fatalf("create internal timeline => %d %s", r.Status, string(r.Raw))
+	}
+	tlInternal := stringify(e.scalar(`select id::text from timeline_events where engagement_id = $1 and phase = 'Discovery'`, engID))
+	if r := e.do("POST", base+"/delete-timeline-entry", map[string]any{"entryId": tlInternal}, consBCookies, ""); r.Status != 403 {
+		t.Fatalf("peer delete timeline => %d %s, want 403", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/delete-timeline-entry", map[string]any{"entryId": tlInternal}, consACookies, ""); r.Status != 200 {
+		t.Fatalf("author delete internal timeline => %d %s", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/delete-timeline-entry", map[string]any{"entryId": tlInternal}, consACookies, ""); r.Status != 404 {
+		t.Fatalf("repeat delete timeline => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/create-timeline-entry", map[string]any{
+		"occurredAt": "2026-09-02T11:00", "phase": "Validation", "description": "Client update", "clientVisible": "on",
+	}, managerCookies, ""); r.Status != 200 {
+		t.Fatalf("create client-visible timeline => %d %s", r.Status, string(r.Raw))
+	}
+	tlClient := stringify(e.scalar(`select id::text from timeline_events where engagement_id = $1 and phase = 'Validation'`, engID))
+	if r := e.do("POST", base+"/delete-timeline-entry", map[string]any{"entryId": tlClient}, consACookies, ""); r.Status != 403 {
+		t.Fatalf("consultant delete client-visible timeline => %d %s, want 403", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/delete-timeline-entry", map[string]any{"entryId": tlClient}, managerCookies, ""); r.Status != 200 {
+		t.Fatalf("manager delete client-visible timeline => %d %s", r.Status, string(r.Raw))
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'timeline.entry.deleted'`, org); n != int32(2) {
+		t.Fatalf("timeline.entry.deleted audit count = %v, want 2", n)
+	}
+}
+
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }

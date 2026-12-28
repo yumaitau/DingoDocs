@@ -61,7 +61,10 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/engagements/{id}/assign-engagement-member", detached(h.assignEngagementMember))
 	g.Post(p+"/engagements/{id}/remove-engagement-member", detached(h.removeEngagementMember))
 	g.Post(p+"/engagements/{id}/create-workspace-note", detached(h.createWorkspaceNote))
+	g.Post(p+"/engagements/{id}/update-workspace-note", detached(h.updateWorkspaceNote))
+	g.Post(p+"/engagements/{id}/delete-workspace-note", detached(h.deleteWorkspaceNote))
 	g.Post(p+"/engagements/{id}/create-timeline-entry", detached(h.createTimelineEntry))
+	g.Post(p+"/engagements/{id}/delete-timeline-entry", detached(h.deleteTimelineEntry))
 	g.Post(p+"/engagements/{id}/create-workspace-task", detached(h.createWorkspaceTask))
 	g.Post(p+"/engagements/{id}/log-workspace-time", detached(h.logWorkspaceTime))
 	g.Post(p+"/engagements/{id}/delete-time-entry", detached(h.deleteTimeEntry))
@@ -975,6 +978,45 @@ func (h *handlers) createWorkspaceNote(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *handlers) updateWorkspaceNote(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	noteID := val.str(in, "noteId", strSpec{uuid: true})
+	title := val.str(in, "title", strSpec{trim: true, min: 2, max: 200})
+	body := val.str(in, "body", textSpec)
+	kind := val.str(in, "kind", strSpec{enum: []string{"note", "testing_journal"}})
+	visibility := val.str(in, "visibility", strSpec{enum: []string{"private", "team", "client"}})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.UpdateWorkspaceNote(ctx, a, UpdateNoteInput{
+			EngagementID: id, NoteID: *noteID, Title: *title, Body: *body, Kind: *kind, Visibility: *visibility,
+		})
+		return err
+	})
+}
+
+func (h *handlers) deleteWorkspaceNote(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	noteID := val.str(in, "noteId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		return h.s.DeleteWorkspaceNote(ctx, a, id, *noteID)
+	})
+}
+
 func (h *handlers) createTimelineEntry(w http.ResponseWriter, r *http.Request) {
 	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
 	if !good {
@@ -1002,6 +1044,22 @@ func (h *handlers) createTimelineEntry(w http.ResponseWriter, r *http.Request) {
 			AttackMappings: deref(mappings), ClientVisible: deref(visible) == "on",
 		})
 		return err
+	})
+}
+
+func (h *handlers) deleteTimelineEntry(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	entryID := val.str(in, "entryId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		return h.s.DeleteTimelineEntry(ctx, a, id, *entryID)
 	})
 }
 

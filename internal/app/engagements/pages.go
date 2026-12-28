@@ -621,6 +621,7 @@ type Workspace struct {
 	CanManageMembers     bool              `json:"canManageMembers"`
 	CanManageScope       bool              `json:"canManageScope"`
 	CanEditEngagement    bool              `json:"canEditEngagement"`
+	CanApproveFindings   bool              `json:"canApproveFindings"`
 }
 
 // HasEngagementAccess reports whether the actor can view the non-deleted
@@ -660,6 +661,7 @@ func (s *Service) GetEngagementWorkspace(ctx context.Context, a Actor, engagemen
 	canManageMembers := false
 	canManageScope := false
 	canEditEngagement := false
+	canApproveFindings := false
 	for _, role := range roles {
 		if authz.HasPermission(role, authz.EngagementManageMembers) {
 			canManageMembers = true
@@ -669,6 +671,9 @@ func (s *Service) GetEngagementWorkspace(ctx context.Context, a Actor, engagemen
 		}
 		if authz.HasPermission(role, authz.EngagementEdit) {
 			canEditEngagement = true
+		}
+		if authz.HasPermission(role, authz.FindingApprove) {
+			canApproveFindings = true
 		}
 	}
 	q := s.d.DB.Q(ctx)
@@ -682,10 +687,11 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 		return nil, err
 	}
 	ws := &Workspace{
-		Engagement:        e,
-		CanManageMembers:  canManageMembers,
-		CanManageScope:    canManageScope,
-		CanEditEngagement: canEditEngagement,
+		Engagement:         e,
+		CanManageMembers:   canManageMembers,
+		CanManageScope:     canManageScope,
+		CanEditEngagement:  canEditEngagement,
+		CanApproveFindings: canApproveFindings,
 	}
 	org := a.OrganisationID
 	rows, err := q.Query(ctx, `select `+scopeVersionColumns+` from scope_versions where organisation_id = $1 and engagement_id = $2

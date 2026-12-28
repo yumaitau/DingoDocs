@@ -955,6 +955,7 @@ describe("Managed engagement workspace sections", () => {
           title: "Kick-off summary",
           kind: "testing_journal",
           visibility: "client",
+          authorId: "user-1",
           content: { text: "Staging credentials verified." },
         },
         {
@@ -962,6 +963,7 @@ describe("Managed engagement workspace sections", () => {
           title: "Raw metadata",
           kind: "note",
           visibility: "team",
+          authorId: "user-1",
           content: { count: 2 },
         },
       ],
@@ -972,6 +974,7 @@ describe("Managed engagement workspace sections", () => {
           phase: "Initial access",
           description: "Tested unauthenticated token endpoint.",
           commands: "curl -i https://api.example.test/token",
+          consultantId: "user-1",
           attackMappings: ["T1190", "T1190"],
           clientVisible: true,
         },
@@ -1057,9 +1060,49 @@ describe("Managed engagement workspace sections", () => {
       assetIds: "asset-1",
     });
 
+    // Without canApproveFindings, author can edit/remove team note but not client-visible note.
+    expect(
+      screen.queryByRole("button", { name: "Edit Kick-off summary" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit Raw metadata" }));
+    const noteEditForm = screen.getByRole("form", {
+      name: "Edit Raw metadata",
+    });
+    fireEvent.change(within(noteEditForm).getByLabelText("Title"), {
+      target: { value: "Refined metadata" },
+    });
+    fireEvent.submit(noteEditForm);
+    await waitFor(() => expect(notePosts).toHaveLength(2));
+    expect(notePosts[1]).toMatchObject({
+      url: `/api/app/engagements/engagements/${engagementId}/update-workspace-note`,
+      body: {
+        noteId: "note-2",
+        title: "Refined metadata",
+        kind: "note",
+        visibility: "team",
+      },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove Raw metadata" }),
+    );
+    const noteDeleteDialog = await screen.findByRole("dialog", {
+      name: "Remove note?",
+    });
+    fireEvent.click(
+      within(noteDeleteDialog).getByRole("button", { name: "Remove note" }),
+    );
+    await waitFor(() => expect(notePosts).toHaveLength(3));
+    expect(notePosts[2]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/delete-workspace-note`,
+      body: { noteId: "note-2" },
+    });
+
     // TimelineSection
     cleanup();
-    const timelinePosts = stubWorkspaceApi(workspace);
+    const timelinePosts = stubWorkspaceApi({
+      ...workspace,
+      canApproveFindings: true,
+    });
     mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
     expect(
       await screen.findByRole("img", {
@@ -1100,6 +1143,20 @@ describe("Managed engagement workspace sections", () => {
         attackMappings: "T1595",
         clientVisible: "on",
       },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove Initial access event" }),
+    );
+    const tlDeleteDialog = await screen.findByRole("dialog", {
+      name: "Remove timeline event?",
+    });
+    fireEvent.click(
+      within(tlDeleteDialog).getByRole("button", { name: "Remove event" }),
+    );
+    await waitFor(() => expect(timelinePosts).toHaveLength(2));
+    expect(timelinePosts[1]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/delete-timeline-entry`,
+      body: { entryId: "tl-1" },
     });
 
     // TasksSection
