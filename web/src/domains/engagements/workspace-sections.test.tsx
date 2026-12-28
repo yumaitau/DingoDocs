@@ -341,6 +341,8 @@ describe("Managed engagement workspace sections", () => {
             scopeStatus: "excluded",
             exclusionReason: "Third-party processor",
             testingRestrictions: "No load testing",
+            environment: "Production",
+            approvedMethods: ["Authenticated scan", "Manual"],
           },
         ],
       }),
@@ -348,6 +350,14 @@ describe("Managed engagement workspace sections", () => {
 
     mount(<EngagementWorkspaceSection {...baseProps} title="Scope" />);
     expect(await screen.findByText("Version 2 · draft")).toBeInTheDocument();
+    // Testers must be able to read the limits on a target.
+    expect(
+      screen.getByText("No load testing", { selector: "p" }),
+    ).toBeVisible();
+    expect(screen.getByText("API · Production")).toBeVisible();
+    expect(
+      screen.getByText("Approved methods: Authenticated scan, Manual"),
+    ).toBeVisible();
     expect(
       screen.getByText("Reason: Third-party processor"),
     ).toBeInTheDocument();
@@ -406,6 +416,9 @@ describe("Managed engagement workspace sections", () => {
       scopeVersionId: "sv-2",
       itemId: "item-1",
       name: "Payments Gateway",
+      type: "API",
+      environment: "Production",
+      approvedMethods: "Authenticated scan, Manual",
     });
 
     fireEvent.submit(
@@ -952,6 +965,39 @@ describe("Managed engagement workspace sections", () => {
         taskId: "",
       },
     });
+  });
+
+  it("keeps the row being edited when a filter would hide it", async () => {
+    const asset = { type: "Host", criticality: "low" };
+    stubWorkspaceApi(
+      sampleWorkspace({
+        assets: ["alpha", "bravo", "charlie"].map((name) => ({
+          ...asset,
+          id: name,
+          name,
+          identifier: `${name}.test`,
+        })),
+      }),
+    );
+    mount(<EngagementWorkspaceSection {...baseProps} title="Assets" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit alpha" }));
+    const form = screen.getByRole("form", { name: "Edit alpha" });
+    fireEvent.change(within(form).getByLabelText("Owner"), {
+      target: { value: "Unsaved owner" },
+    });
+    fireEvent.change(screen.getByLabelText("Search assets"), {
+      target: { value: "bravo" },
+    });
+    expect(screen.queryByRole("heading", { name: "charlie" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "bravo" })).toBeVisible();
+    expect(
+      within(screen.getByRole("form", { name: "Edit alpha" })).getByLabelText(
+        "Owner",
+      ),
+    ).toHaveValue("Unsaved owner");
+    // Closing the edit lets the filter apply to it.
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("heading", { name: "alpha" })).toBeNull();
   });
 
   it("keeps a link the user cannot open, and can hide finished steps", async () => {

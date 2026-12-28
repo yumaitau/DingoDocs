@@ -327,6 +327,23 @@ func TestScopeItemAndRulesAcknowledgementEndpoints(t *testing.T) {
 	if n := e.scalar(`select count(*)::int from audit_events where action = 'scope.item.updated' and target_id = $1`, item); n != int32(1) {
 		t.Fatal(n)
 	}
+	// Type, environment and methods change when sent and stay when left out.
+	details := func() any {
+		return e.scalar(`select concat_ws('|', type, environment, array_to_string(approved_methods, ',')) from scope_items where id = $1`, item)
+	}
+	full := map[string]any{"type": "API", "environment": "Production", "approvedMethods": "Manual, Scan"}
+	for k, v := range update {
+		full[k] = v
+	}
+	for i, body := range []map[string]any{full, update} {
+		if r := post(consC, "/update-scope-item", body); r.Status != 200 || details() != "API|Production|Manual,Scan" {
+			t.Fatal(i, r.Status, string(r.Raw), details())
+		}
+	}
+	full["environment"], full["approvedMethods"] = "", ""
+	if r := post(consC, "/update-scope-item", full); r.Status != 200 || details() != "API|" {
+		t.Fatal(r.Status, string(r.Raw), details())
+	}
 	// back in scope clears the exclusion reason
 	if r := post(consC, "/update-scope-item", map[string]any{"scopeVersionId": draft, "itemId": item, "name": "Portal v2", "value": "portal2.test", "scopeStatus": "in_scope"}); r.Status != 200 {
 		t.Fatal(r.Status, string(r.Raw))

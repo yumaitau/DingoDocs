@@ -75,9 +75,11 @@ export type ScopeItem = {
   name: string;
   type: string;
   value: string;
+  environment?: string | null;
   scopeStatus: string;
   exclusionReason: string | null;
   testingRestrictions: string | null;
+  approvedMethods?: string[];
 };
 
 export type Asset = {

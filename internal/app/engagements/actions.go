@@ -839,6 +839,9 @@ func (h *handlers) updateScopeItem(w http.ResponseWriter, r *http.Request) {
 	versionID := val.str(in, "scopeVersionId", strSpec{uuid: true})
 	itemID := val.str(in, "itemId", strSpec{uuid: true})
 	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	typ := val.str(in, "type", strSpec{trim: true, min: 2, max: 80, optional: true})
+	env := val.str(in, "environment", strSpec{trim: true, max: 80, optional: true})
+	methods := val.str(in, "approvedMethods", strSpec{max: 10_000, optional: true})
 	value := val.str(in, "value", strSpec{trim: true, min: 1, max: 2_000})
 	status := val.str(in, "scopeStatus", strSpec{enum: []string{"in_scope", "excluded"}})
 	exclusion := val.str(in, "exclusionReason", optionalTextSpec)
@@ -847,8 +850,13 @@ func (h *handlers) updateScopeItem(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	var approved []string
+	if methods != nil {
+		approved = append([]string{}, list(*methods)...)
+	}
 	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
 		_, err := h.s.UpdateScopeItem(ctx, a, UpdateScopeItemInput{
+			Type: typ, Environment: env, ApprovedMethods: approved,
 			EngagementID: id, ScopeVersionID: *versionID, ItemID: *itemID, Name: *name, Value: *value,
 			ScopeStatus: *status, ExclusionReason: exclusion, TestingRestrictions: restrictions,
 		})

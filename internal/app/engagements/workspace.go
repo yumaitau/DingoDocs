@@ -341,6 +341,9 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning `+scopeItemColum
 type UpdateScopeItemInput struct {
 	EngagementID, ScopeVersionID, ItemID, Name, Value, ScopeStatus string
 	ExclusionReason, TestingRestrictions                           *string
+	// Nil leaves these as they are.
+	Type, Environment *string
+	ApprovedMethods   []string
 }
 
 // UpdateScopeItem mirrors updateScopeItem. Drizzle skips undefined set()
@@ -370,6 +373,15 @@ func (s *Service) UpdateScopeItem(ctx context.Context, a Actor, in UpdateScopeIt
 		}
 		if in.TestingRestrictions != nil {
 			sets = append(sets, "testing_restrictions = "+args.Add(*in.TestingRestrictions))
+		}
+		if in.Type != nil {
+			sets = append(sets, "type = "+args.Add(*in.Type))
+		}
+		if in.Environment != nil {
+			sets = append(sets, "environment = "+args.Add(emptyToNil(in.Environment)))
+		}
+		if in.ApprovedMethods != nil {
+			sets = append(sets, "approved_methods = "+args.Add(in.ApprovedMethods))
 		}
 		sets = append(sets, "updated_at = "+args.Add(time.Now()))
 		where := db.And(

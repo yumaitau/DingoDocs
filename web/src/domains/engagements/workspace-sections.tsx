@@ -690,8 +690,11 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h3 className="font-medium">{item.name}</h3>
-                <p className="mt-1 font-mono text-xs text-slate-500">
+                <p className="mt-1 break-all font-mono text-xs text-slate-500">
                   {item.value}
+                </p>
+                <p className="mt-1 text-xs text-slate-600">
+                  {[item.type, item.environment].filter(Boolean).join(" · ")}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -728,13 +731,24 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                 Reason: {item.exclusionReason}
               </p>
             ) : null}
+            {item.testingRestrictions ? (
+              <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">
+                <span className="font-medium">Testing restrictions:</span>{" "}
+                {item.testingRestrictions}
+              </p>
+            ) : null}
+            {item.approvedMethods?.length ? (
+              <p className="mt-2 text-sm text-slate-600">
+                Approved methods: {item.approvedMethods.join(", ")}
+              </p>
+            ) : null}
             {draft && canManageScope ? (
               <details className="mt-3 rounded-md border p-3">
                 <summary className="cursor-pointer text-sm font-medium">
                   Edit item
                 </summary>
                 <ActionForm
-                  key={`${item.id}-${item.name}-${item.value}-${item.scopeStatus}-${item.exclusionReason ?? ""}-${item.testingRestrictions ?? ""}`}
+                  key={JSON.stringify(item)}
                   path={action(engagementId, "update-scope-item")}
                   reset={false}
                   className="mt-3 grid gap-3 sm:grid-cols-2"
@@ -757,6 +771,24 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                       maxLength={2000}
                       defaultValue={item.value}
                       required
+                    />
+                  </Field>
+                  <Field label="Type">
+                    <input
+                      className={field}
+                      name="type"
+                      minLength={2}
+                      maxLength={80}
+                      defaultValue={item.type}
+                      required
+                    />
+                  </Field>
+                  <Field label="Environment">
+                    <input
+                      className={field}
+                      name="environment"
+                      maxLength={80}
+                      defaultValue={item.environment ?? ""}
                     />
                   </Field>
                   <Field label="Scope state">
@@ -783,6 +815,13 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                       name="testingRestrictions"
                       maxLength={10000}
                       defaultValue={item.testingRestrictions ?? ""}
+                    />
+                  </Field>
+                  <Field label="Approved methods (comma-separated)" wide>
+                    <input
+                      className={field}
+                      name="approvedMethods"
+                      defaultValue={(item.approvedMethods ?? []).join(", ")}
                     />
                   </Field>
                   <Button type="submit">Save changes</Button>
@@ -817,6 +856,8 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
   const hasFilter = Boolean(needle || criticalityFilter);
   const filteredAssets = hasFilter
     ? workspace.assets.filter((asset) => {
+        // The row being edited stays in the list, so a filter cannot discard the edit.
+        if (asset.id === editingAssetId) return true;
         if (criticalityFilter && asset.criticality !== criticalityFilter) {
           return false;
         }
@@ -1436,6 +1477,8 @@ function NotesSection({
   const hasFilter = Boolean(needle || kindFilter || visibilityFilter);
   const filteredNotes = hasFilter
     ? workspace.notes.filter((note) => {
+        // The row being edited stays in the list, so a filter cannot discard the edit.
+        if (note.id === editingNoteId) return true;
         if (kindFilter && note.kind !== kindFilter) return false;
         if (visibilityFilter && note.visibility !== visibilityFilter) {
           return false;
@@ -1953,7 +1996,9 @@ function TimelineSection({
                   ) : null}
                 </div>
               </div>
-              <p className="mt-2 text-sm text-slate-600">{entry.description}</p>
+              <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                {entry.description}
+              </p>
               {entry.attackMappings.length ? (
                 <div className="mt-2 flex flex-wrap gap-2">
                   {entry.attackMappings.map((mapping, index) => (
@@ -2044,6 +2089,8 @@ function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
   );
   const filteredTasks = hasFilter
     ? workspace.tasks.filter((task) => {
+        // The row being edited stays in the list, so a filter cannot discard the edit.
+        if (task.id === editingTaskId) return true;
         if (stateFilter === "open") {
           if (task.status === "done" || task.status === "cancelled") {
             return false;
