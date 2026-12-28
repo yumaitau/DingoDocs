@@ -390,6 +390,8 @@ type importPreviewPageBody struct {
 	Items      []Item          `json:"items"`
 	Engagement *PageEngagement `json:"engagement,omitempty"`
 	CanManage  bool            `json:"canManage"`
+	// Existing maps a new record to the finding it would join when combining.
+	Existing map[string]OpenFinding `json:"existing,omitempty"`
 }
 
 func rolesWithPermission(p authz.Permission) []string {
@@ -532,6 +534,18 @@ func (h *handlers) importPreviewPage(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		body = importPreviewPageBody{Run: run, Items: items}
+		if run.Status == "previewed" {
+			open, err := h.svc.openFindings(ctx, actor.OrganisationID, run.EngagementID, false)
+			if err != nil {
+				return err
+			}
+			body.Existing = map[string]OpenFinding{}
+			for _, item := range items {
+				if f, ok := open[weaknessKey(item.Title, item.Severity)]; ok && item.Action == "create" {
+					body.Existing[item.ID] = f
+				}
+			}
+		}
 		var eng PageEngagement
 		var writable bool
 		if err := h.d.DB.Q(ctx).QueryRow(ctx, `select e.id, e.name, e.reference,

@@ -1,6 +1,7 @@
 package importsexchange
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"dingodocs/internal/app/importsexchange/scanner"
+	"dingodocs/internal/authz"
 	"dingodocs/internal/naturalsort"
 )
 
@@ -32,7 +34,7 @@ func groupPending(items []pendingItem, combine bool) []findingGroup {
 	var groups []findingGroup
 	index := map[string]int{}
 	for _, p := range items {
-		key := strings.ToLower(strings.TrimSpace(p.item.Title)) + "\x00" + p.item.Severity
+		key := weaknessKey(p.item.Title, p.item.Severity)
 		if i, ok := index[key]; ok && combine {
 			groups[i].members = append(groups[i].members, p)
 			continue
@@ -46,6 +48,88 @@ func groupPending(items []pendingItem, combine bool) []findingGroup {
 		}
 	}
 	return groups
+}
+
+func weaknessKey(title, severity string) string {
+	return strings.ToLower(strings.TrimSpace(title)) + "\x00" + severity
+}
+
+// OpenFinding is a finding that new records of the same weakness can join.
+type OpenFinding struct {
+	ID         string `json:"id"`
+	Identifier string `json:"identifier"`
+}
+
+// openFindings returns, by weaknessKey, the findings that earlier imports on
+// this engagement created and someone is still writing. One already in review
+// or shared with the client is left alone, and so is a weakness with several
+// open findings, because there is no telling which one a record belongs to.
+func (s *service) openFindings(ctx context.Context, organisationID, engagementID string, lock bool) (map[string]OpenFinding, error) {
+	q := s.d.DB.Q(ctx)
+	sql := `select id::text, identifier from findings
+where organisation_id = $1 and engagement_id = $2 and deleted_at is null and status in ('draft', 'in_progress', 'changes_requested')
+  and id in (select i.finding_id from import_items i join import_runs r on r.id = i.import_run_id and r.organisation_id = i.organisation_id
+             where i.organisation_id = $1 and r.engagement_id = $2 and i.finding_id is not null)
+order by id`
+	if lock {
+		sql += " for update"
+	}
+	rows, err := q.Query(ctx, sql, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	open := map[string]OpenFinding{}
+	var ids []string
+	for rows.Next() {
+		var f OpenFinding
+		if err := rows.Scan(&f.ID, &f.Identifier); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		open[f.ID] = f
+		ids = append(ids, f.ID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `select distinct title, severity, finding_id::text from import_items where organisation_id = $1 and finding_id = any($2::uuid[])`, organisationID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out, several := map[string]OpenFinding{}, map[string]bool{}
+	for rows.Next() {
+		var title, severity, id string
+		if err := rows.Scan(&title, &severity, &id); err != nil {
+			return nil, err
+		}
+		key := weaknessKey(title, severity)
+		if known, ok := out[key]; ok && known.ID != id {
+			several[key] = true
+		}
+		out[key] = open[id]
+	}
+	for key := range several {
+		delete(out, key)
+	}
+	return out, rows.Err()
+}
+
+// addToOpenFinding records what a later scan said as a team comment, so the
+// author's own text is never rewritten.
+func (s *service) addToOpenFinding(ctx context.Context, actor authz.Actor, run Run, findingID string, group findingGroup) error {
+	records := "1 more record"
+	if n := len(group.members); n > 1 {
+		records = fmt.Sprintf("%d more records", n)
+	}
+	body := fmt.Sprintf("%s import (%s) found %s of this weakness and added the affected assets.", run.Adapter, shorten(run.SourceFilename, 200), records)
+	if detail := trimmed(combineItems(group.members).Description); detail != "" {
+		body += "\n\n" + detail
+	}
+	_, err := s.d.DB.Q(ctx).Exec(ctx, `insert into comments (organisation_id, target_type, target_id, body, visibility, author_id) values ($1, 'finding', $2, $3, 'team', $4)`,
+		actor.OrganisationID, findingID, body, nullable(actor.UserID))
+	return err
 }
 
 // combineItems merges records of one weakness. Text that differs between

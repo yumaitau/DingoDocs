@@ -1,6 +1,7 @@
 package importsexchange
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -180,5 +181,91 @@ func TestScannerImportRequestCombine(t *testing.T) {
 	}
 	if _, err := parse("yes"); err == nil {
 		t.Error("text was accepted as a boolean")
+	}
+}
+
+func TestLaterScanAddsHostsToTheOpenFinding(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Later scan")
+	_, engagementID := f.engagement(org)
+	admin := authz.Actor{OrganisationID: org, UserID: f.user(org, "organisation_owner"), Role: "organisation_owner"}
+	scan := func(combine bool, rows ...string) (Summary, []Applied) {
+		t.Helper()
+		p := f.preview(admin, engagementID, csvBytes(rows...), "")
+		var ids []string
+		for _, item := range p.Items {
+			if item.Action == "create" {
+				ids = append(ids, item.ID)
+			}
+		}
+		applied, err := f.svc.applyScannerImport(f.ctx, admin, p.Run.ID, ids, combine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got Summary
+		if err := json.Unmarshal([]byte(f.scalar(`select summary::text from import_runs where id = $1`, p.Run.ID).(string)), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got, applied
+	}
+	count := func(sql string, args ...any) int64 {
+		t.Helper()
+		return f.scalar(sql, args...).(int64)
+	}
+	_, first := scan(true, "tls,Weak TLS,medium,a.test,Old protocol", "tls,Weak TLS,medium,b.test,Old protocol")
+	finding := first[0].FindingID
+	// The author has since retitled and rewritten it.
+	f.exec(`update findings set title = 'TLS needs attention', technical_detail = 'My words', status = 'in_progress' where id = $1`, finding)
+
+	got, applied := scan(true, "tls,Weak TLS,medium,a.test,Old protocol", "tls,weak tls,medium,c.test,TLS 1.1 on c", "new,Other,low,c.test,D", "new,Other,low,d.test,D")
+	if len(applied) != 3 || got.Findings == nil || *got.Findings != 1 || got.Updated != 1 || applied[0].FindingID == "" {
+		t.Fatalf("%+v %+v", got, applied)
+	}
+	if n := count(`select count(*) from finding_assets where finding_id = $1`, finding); n != 3 {
+		t.Fatalf("assets = %d", n)
+	}
+	if text := f.scalar(`select technical_detail from findings where id = $1`, finding); text != "My words" {
+		t.Fatalf("the author's text became %v", text)
+	}
+	comment := f.scalar(`select body from comments where target_id = $1 and visibility = 'team'`, finding).(string)
+	if !strings.Contains(comment, "found 1 more record of this weakness") || !strings.Contains(comment, "- c.test") || !strings.Contains(comment, "TLS 1.1 on c") {
+		t.Fatal(comment)
+	}
+	// Only new hosts: nothing is created, and the count says so.
+	if got, _ = scan(true, "tls,Weak TLS,medium,e.test,Old protocol"); got.Findings == nil || *got.Findings != 0 || got.Updated != 1 {
+		t.Fatalf("%+v", got)
+	}
+	// Combining off keeps records apart.
+	if got, _ = scan(false, "tls,Weak TLS,medium,f.test,Old protocol"); got.Updated != 0 || count(`select count(*) from finding_assets where finding_id = $1`, finding) != 4 {
+		t.Fatalf("%+v", got)
+	}
+	// Now two open findings cover the weakness, so a new record joins neither.
+	if got, applied = scan(true, "tls,Weak TLS,medium,g.test,Old protocol"); got.Updated != 0 || applied[0].FindingID == finding {
+		t.Fatalf("%+v %+v", got, applied)
+	}
+}
+
+func TestLaterScanLeavesReviewedFindingsAlone(t *testing.T) {
+	for _, status := range []string{"ready_for_review", "qa_approved", "published", "closed"} {
+		t.Run(status, func(t *testing.T) {
+			f := newFixture(t)
+			org := f.org("Reviewed")
+			_, engagementID := f.engagement(org)
+			admin := authz.Actor{OrganisationID: org, UserID: f.user(org, "organisation_owner"), Role: "organisation_owner"}
+			apply := func(host string) string {
+				t.Helper()
+				p := f.preview(admin, engagementID, csvBytes("tls,Weak TLS,medium,"+host+",D"), "")
+				applied, err := f.svc.applyScannerImport(f.ctx, admin, p.Run.ID, []string{p.Items[0].ID}, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return applied[0].FindingID
+			}
+			first := apply("a.test")
+			f.exec(`update findings set status = $2::finding_status where id = $1`, first, status)
+			if second := apply("b.test"); second == first {
+				t.Fatalf("a %s finding gained an asset", status)
+			}
+		})
 	}
 }

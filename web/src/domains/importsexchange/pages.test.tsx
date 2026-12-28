@@ -318,6 +318,60 @@ describe("import preview page", () => {
     );
   });
 
+  it("says which earlier findings new hosts will join", async () => {
+    let applied: unknown = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/apply")) {
+          applied = JSON.parse(String(init?.body));
+          return json({ ok: true });
+        }
+        return json({
+          run: {
+            id: runId,
+            adapter: "nessus",
+            sourceFilename: "scan.nessus",
+            sourceSha256: "deadbeef",
+            engagementId,
+            status: applied ? "applied" : "previewed",
+            summary: {
+              total: 1,
+              new: 1,
+              duplicate: 0,
+              selected: 1,
+              ...(applied ? { findings: 0, updated: 1 } : {}),
+            },
+          },
+          items: [
+            {
+              id: "i1",
+              title: "Weak TLS",
+              severity: "medium",
+              assetIdentifier: "new.test",
+              action: "create",
+              selected: true,
+            },
+          ],
+          existing: { i1: { id: "f1", identifier: "IMP-0DE891C1E2" } },
+        });
+      }),
+    );
+    renderAt(`/imports/${runId}`);
+    expect(
+      await screen.findByText(
+        "1 record will add affected assets to IMP-0DE891C1E2 from an earlier import.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Import selected" }));
+    await waitFor(() =>
+      expect(applied).toEqual({ itemIds: ["i1"], combine: true }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Import applied: 1 existing finding updated",
+    );
+  });
+
   it("renders items, disables duplicates and applies only checked ids", async () => {
     let status = "previewed";
     const applied: unknown[] = [];

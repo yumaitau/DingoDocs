@@ -131,12 +131,34 @@ export default function ImportPreviewPage() {
   ).length;
   const hiddenCheckedCount = checkedIds.size - visibleCheckedCount;
   const checkedCount = checkedIds.size;
+  const checkedItems = preview.items.filter((item) => checkedIds.has(item.id));
+  const joinedFindings = Array.from(
+    new Set(
+      checkedItems.flatMap(
+        (item) => preview.existing?.[item.id]?.identifier ?? [],
+      ),
+    ),
+  );
   const combinedCount = new Set(
-    preview.items
-      .filter((item) => checkedIds.has(item.id))
+    checkedItems
+      .filter((item) => !preview.existing?.[item.id])
       .map((item) => `${item.title.trim().toLowerCase()}\n${item.severity}`),
   ).size;
+  const canCombine = combinedCount < checkedCount;
   const createdCount = preview.run.summary.findings;
+  const { selected: importedCount, updated: updatedCount = 0 } =
+    preview.run.summary;
+  const appliedParts: string[] = [];
+  if (createdCount !== 0 || !updatedCount)
+    appliedParts.push(
+      createdCount === undefined
+        ? `${countLabel(importedCount, "draft finding")} created`
+        : `${countLabel(createdCount, "draft finding")} created from ${countLabel(importedCount, "record")}`,
+    );
+  if (updatedCount)
+    appliedParts.push(
+      `${countLabel(updatedCount, "existing finding")} updated`,
+    );
   const findingsHref = `/engagements/${encodeURIComponent(preview.run.engagementId)}?view=findings`;
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -145,7 +167,7 @@ export default function ImportPreviewPage() {
     if (selected.length === 0) return;
     inFlight.current = true;
     apply.mutate(
-      combine && combinedCount < checkedCount
+      combine && canCombine
         ? { itemIds: selected, combine }
         : { itemIds: selected },
     );
@@ -182,15 +204,7 @@ export default function ImportPreviewPage() {
             className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"
           >
             <p>
-              Import applied:{" "}
-              {countLabel(
-                createdCount ?? preview.run.summary.selected,
-                "draft finding",
-              )}{" "}
-              created
-              {createdCount === undefined
-                ? ""
-                : ` from ${countLabel(preview.run.summary.selected, "record")}`}
+              Import applied: {appliedParts.join(", and ")}
               {preview.engagement
                 ? ` in ${preview.engagement.reference} · ${preview.engagement.name}`
                 : ""}
@@ -292,7 +306,7 @@ export default function ImportPreviewPage() {
               </div>
             )}
           </div>
-          {canMutate && combinedCount < checkedCount ? (
+          {canMutate && canCombine ? (
             <label className="flex items-start gap-3 border-b px-5 py-3 text-sm">
               <input
                 type="checkbox"
@@ -304,9 +318,15 @@ export default function ImportPreviewPage() {
               <span>
                 Combine records with the same title and severity
                 <span className="block text-xs text-slate-600">
-                  {combine
-                    ? `${countLabel(checkedCount, "record")} will become ${countLabel(combinedCount, "finding")}, each listing every affected asset.`
-                    : `${countLabel(checkedCount, "record")} will become ${countLabel(checkedCount, "finding")}, one for each record.`}
+                  {!combine
+                    ? `${countLabel(checkedCount, "record")} will become ${countLabel(checkedCount, "finding")}, one for each record.`
+                    : joinedFindings.length === 0
+                      ? `${countLabel(checkedCount, "record")} will become ${countLabel(combinedCount, "finding")}, each listing every affected asset.`
+                      : `${countLabel(checkedCount, "record")} will ${combinedCount ? `create ${countLabel(combinedCount, "finding")} and ` : ""}add affected assets to ${
+                          joinedFindings.length > 3
+                            ? `${joinedFindings.length} findings`
+                            : joinedFindings.join(", ")
+                        } from an earlier import.`}
                 </span>
               </span>
             </label>

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,7 +34,9 @@ type Summary struct {
 	Duplicate int `json:"duplicate"`
 	Selected  int `json:"selected"`
 	// Findings is set when several records were combined into fewer findings.
-	Findings int `json:"findings,omitempty"`
+	Findings *int `json:"findings,omitempty"`
+	// Updated counts existing findings that gained assets.
+	Updated int `json:"updated,omitempty"`
 }
 
 // Run is an import_runs row in Drizzle JSON shape.
@@ -486,7 +489,7 @@ type pendingItem struct {
 
 func (s *service) applyInScope(ctx context.Context, actor authz.Actor, importRunID string, selectedItemIDs []string, combine bool) ([]Applied, *events.Event, error) {
 	var applied []Applied
-	created := 0
+	created, updated := 0, 0
 	var engagementID string
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
@@ -634,6 +637,28 @@ returning identifier, id`, actor.OrganisationID, run.EngagementID, newAssets, st
 		}
 		if len(creatable) > 0 {
 			groups := groupPending(creatable, combine)
+			var joining []findingGroup
+			joined := map[string]string{} // group identifier -> finding id
+			if combine {
+				open, err := s.openFindings(ctx, actor.OrganisationID, run.EngagementID, true)
+				if err != nil {
+					return err
+				}
+				groups = slices.DeleteFunc(groups, func(g findingGroup) bool {
+					f, ok := open[weaknessKey(g.row.Title, g.row.Severity)]
+					if ok {
+						joining = append(joining, g)
+						joined[g.identifier] = f.ID
+					}
+					return ok
+				})
+			}
+			for _, g := range joining {
+				if err := s.addToOpenFinding(ctx, actor, run, joined[g.identifier], g); err != nil {
+					return err
+				}
+			}
+			updated = len(joining)
 			n := len(groups)
 			identifiers, titles, severities, details, remediations := make([]string, n), make([]string, n), make([]string, n), make([]*string, n), make([]*string, n)
 			references, fingerprints, provenances := make([]string, n), make([]string, n), make([]string, n)
@@ -679,10 +704,12 @@ returning identifier, id`, actor.OrganisationID, run.EngagementID, nullable(acto
 			var doneAssets []*string
 			var linkFindings, linkAssets []string
 			linked := map[[2]string]bool{}
-			for _, group := range groups {
-				findingID, ok := findingIDs[group.identifier]
-				if ok {
-					created++
+			for _, group := range append(groups, joining...) {
+				findingID, ok := joined[group.identifier]
+				if !ok {
+					if findingID, ok = findingIDs[group.identifier]; ok {
+						created++
+					}
 				}
 				for _, p := range group.members {
 					if !ok {
@@ -709,7 +736,7 @@ returning identifier, id`, actor.OrganisationID, run.EngagementID, nullable(acto
 			}
 			if len(linkFindings) > 0 {
 				if _, err := q.Exec(ctx, `insert into finding_assets (organisation_id, finding_id, asset_id)
-select $1, u.finding_id, u.asset_id from unnest($2::uuid[], $3::uuid[]) as u(finding_id, asset_id)`,
+select $1, u.finding_id, u.asset_id from unnest($2::uuid[], $3::uuid[]) as u(finding_id, asset_id) on conflict do nothing`,
 					actor.OrganisationID, linkFindings, linkAssets); err != nil {
 					return err
 				}
@@ -739,13 +766,14 @@ where organisation_id = $1 and import_run_id = $2 and action = 'create' and not 
 		}
 		if _, err := q.Exec(ctx, `update import_runs set status = 'applied', applied_at = now(),
   summary = summary || jsonb_build_object('selected', $3::int) || case when $4::int < $3::int then jsonb_build_object('findings', $4::int) else '{}'::jsonb end
-where id = $1 and organisation_id = $2`, run.ID, actor.OrganisationID, len(applied), created); err != nil {
+  || case when $5::int > 0 then jsonb_build_object('updated', $5::int) else '{}'::jsonb end
+where id = $1 and organisation_id = $2`, run.ID, actor.OrganisationID, len(applied), created, updated); err != nil {
 			return err
 		}
 		if err := insertAudit(ctx, s.d, auditRow{
 			OrganisationID: actor.OrganisationID, ActorID: actor.UserID, Action: "import.applied",
 			TargetType: "import_run", TargetID: run.ID,
-			Metadata: orderedJSON("engagementId", run.EngagementID, "selected", len(applied), "skipped", len(skippedIDs), "findings", created),
+			Metadata: orderedJSON("engagementId", run.EngagementID, "selected", len(applied), "skipped", len(skippedIDs), "findings", created, "updated", updated),
 		}); err != nil {
 			return err
 		}
@@ -1036,11 +1064,18 @@ where organisation_id = $1 and target_type = 'import_run' and target_id = $2 and
 		for i, item := range items {
 			summaryItems[i] = scanner.SummaryItem{Title: item.Title, Severity: item.Severity, Action: item.Action, AssetIdentifier: item.AssetIdentifier}
 		}
-		drafts := map[string]bool{}
-		for _, a := range applied {
-			drafts[a.FindingID] = true
+		drafts := len(applied)
+		var counts Summary
+		if err := json.Unmarshal(run.Summary, &counts); err != nil {
+			return err
 		}
-		summary := scanner.SummariseIngest(in.Adapter, run.SourceFilename, summaryItems, len(drafts))
+		if counts.Findings != nil {
+			drafts = *counts.Findings
+		}
+		summary := scanner.SummariseIngest(in.Adapter, run.SourceFilename, summaryItems, drafts)
+		if counts.Updated > 0 {
+			summary.Note += fmt.Sprintf("\n\nExisting findings that gained assets: %d", counts.Updated)
+		}
 		result = &Ingested{Run: run, Items: items, Applied: applied, Publication: "draft", Summary: summary}
 		if receipt != nil {
 			var meta map[string]any

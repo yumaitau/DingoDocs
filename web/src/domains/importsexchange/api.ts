@@ -6,6 +6,8 @@ export type ImportSummary = {
   selected: number;
   /** Set when records were combined into fewer findings. */
   findings?: number;
+  /** Existing findings that gained assets. */
+  updated?: number;
 };
 
 export type RecentImportRun = {
@@ -54,6 +56,8 @@ export type ImportPreviewData = {
   items: ImportItem[];
   engagement?: { id: string; name: string; reference: string };
   canManage?: boolean;
+  /** By item id, the open finding a record joins when combining. */
+  existing?: Record<string, { id: string; identifier: string }>;
 };
 
 export type OrganisationImportState = { message?: string; error?: string };
