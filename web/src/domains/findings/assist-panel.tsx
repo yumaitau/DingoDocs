@@ -30,10 +30,12 @@ export function FindingAssistPanel({
   engagementId,
   findingId,
   images,
+  canEditContent = true,
 }: {
   engagementId: string;
   findingId: string;
   images: Array<{ id: string; name: string }>;
+  canEditContent?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [purpose, setPurpose] = useState("remediation");
@@ -198,7 +200,7 @@ export function FindingAssistPanel({
               {state.field ? ` → ${state.field}` : ""}
             </p>
             <pre className="whitespace-pre-wrap text-sm">{state.draft}</pre>
-            {state.field && state.field !== "caption" ? (
+            {canEditContent && state.field && state.field !== "caption" ? (
               <form onSubmit={accept}>
                 <input type="hidden" name="engagementId" value={engagementId} />
                 <input type="hidden" name="findingId" value={findingId} />
@@ -215,7 +217,11 @@ export function FindingAssistPanel({
               </form>
             ) : (
               <p className="text-xs text-slate-500">
-                Copy this caption into an evidence note manually.
+                {state.field === "caption"
+                  ? "Copy this caption into an evidence note manually."
+                  : state.field
+                    ? "Copy this draft manually (finding content is read-only in this status)."
+                    : "Copy this summary manually."}
               </p>
             )}
           </div>

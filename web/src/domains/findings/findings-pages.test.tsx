@@ -1967,4 +1967,186 @@ describe("FindingsLibraryPage", () => {
       screen.queryByRole("button", { name: "Apply transition" }),
     ).toBeNull();
   });
+
+  it("filters transition and bulk statuses by permission and locks non-editable findings", async () => {
+    const draftFinding = {
+      id: "f-draft",
+      identifier: "F-101",
+      title: "Draft SQLi",
+      severity: "high",
+      status: "draft",
+      version: 1,
+      approvedVersion: null,
+      templateVersion: 1,
+      cvssScore: null,
+      cvssVector: null,
+      likelihood: null,
+      impact: null,
+      cwe: null,
+      owasp: null,
+      cve: null,
+      epssScore: null,
+      kev: false,
+      attackTechniques: [],
+      complianceTags: [],
+      executiveSummary: null,
+      technicalDetail: null,
+      reproductionSteps: null,
+      proofOfConcept: null,
+      businessImpact: null,
+      technicalImpact: null,
+      remediation: null,
+      verificationGuidance: null,
+      references: [],
+      mappings: [],
+      clientOwner: null,
+      dueAt: null,
+      clientVisible: false,
+      publishedAt: null,
+      assetIds: [],
+      evidenceIds: [],
+      comments: [],
+      remediationUpdates: [],
+      comparison: {
+        latest: { version: 2 },
+        changes: [{ field: "remediation" }],
+      },
+    };
+    const reviewFinding = {
+      ...draftFinding,
+      id: "f-review",
+      identifier: "F-102",
+      title: "In-review XSS",
+      status: "ready_for_review",
+    };
+
+    // Tester (canAuthor=true, canApprove=false): sees only valid authoring transitions,
+    // no override controls, and read-only authoring on ready_for_review findings.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          findings: [draftFinding, reviewFinding],
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+          canAuthorFindings: true,
+          canApproveFindings: false,
+        }),
+      ),
+    );
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Draft SQLi" }),
+    ).toBeInTheDocument();
+
+    // Bulk update status select lists only authoring statuses for a tester.
+    const bulkForm = document.getElementById("bulk-findings")!;
+    const bulkOptions = Array.from(
+      within(bulkForm).getByLabelText<HTMLSelectElement>("Status").options,
+    ).map((o) => o.value);
+    expect(bulkOptions).toEqual([
+      "",
+      "draft",
+      "in_progress",
+      "ready_for_review",
+      "remediation_in_progress",
+      "ready_for_retest",
+    ]);
+
+    // First finding (draft, open by default): only in_progress & ready_for_review, no override.
+    const draftCard = screen
+      .getByRole("heading", { name: "Draft SQLi" })
+      .closest("article")!;
+    const draftMoveTo = Array.from(
+      within(draftCard).getByLabelText<HTMLSelectElement>("Move to").options,
+    ).map((o) => o.value);
+    expect(draftMoveTo).toEqual(["in_progress", "ready_for_review"]);
+    expect(
+      within(draftCard).queryByLabelText("Authorised workflow override"),
+    ).toBeNull();
+    expect(
+      within(draftCard).getByRole("button", { name: "Save new version" }),
+    ).toBeInTheDocument();
+
+    // Second finding (ready_for_review): authoring disabled, template apply & AI hidden,
+    // no transitions available for a tester.
+    const reviewCard = screen
+      .getByRole("heading", { name: "In-review XSS" })
+      .closest("article")!;
+    expect(
+      within(reviewCard).getByText(
+        /Content can only be edited while the finding is in draft/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(reviewCard).queryByRole("button", { name: "Save new version" }),
+    ).toBeNull();
+    expect(
+      within(reviewCard).queryByRole("button", {
+        name: "Apply latest approved template",
+      }),
+    ).toBeNull();
+    expect(
+      within(reviewCard).getByText(
+        "No transitions are available for your role from this status.",
+      ),
+    ).toBeInTheDocument();
+    cleanup();
+
+    // Approver-only reviewer (canAuthor=false, canApprove=true) on draft finding:
+    // Move to is disabled until Authorised workflow override is ticked, then offers all other statuses.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          findings: [draftFinding],
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+          canAuthorFindings: false,
+          canApproveFindings: true,
+        }),
+      ),
+    );
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Draft SQLi" }),
+    ).toBeInTheDocument();
+    const approverMove = screen.getByLabelText<HTMLSelectElement>("Move to");
+    expect(approverMove).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Apply transition" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Authorised workflow override"));
+    expect(approverMove).toBeEnabled();
+    const overrideValues = Array.from(approverMove.options).map((o) => o.value);
+    expect(overrideValues).not.toContain("draft");
+    expect(overrideValues).toContain("in_progress");
+    expect(overrideValues).toContain("published");
+    expect(overrideValues).toContain("closed");
+    expect(
+      screen.getByRole("button", { name: "Apply transition" }),
+    ).toBeEnabled();
+  });
 });

@@ -23,10 +23,13 @@ import {
   ActionError,
   area,
   Area,
+  editableFindingStatuses,
   field,
   Field,
   formatDateTime,
   mappingText,
+  permittedBulkStatuses,
+  permittedTransitions,
   refreshEngagementQueries,
   sectionQueryOptions,
   severities,
@@ -362,7 +365,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
             <Field label="Status">
               <select className={field} name="status" defaultValue="">
                 <option value="">No change</option>
-                {statuses.map((status) => (
+                {permittedBulkStatuses(canAuthor, canApprove).map((status) => (
                   <option key={status} value={status}>
                     {status.replaceAll("_", " ")}
                   </option>
@@ -588,6 +591,8 @@ function FindingRecord({
   const linkedEvidence = evidence.filter((item) =>
     finding.evidenceIds.includes(item.id),
   );
+  const canEditContent =
+    canAuthor && editableFindingStatuses.includes(finding.status);
   return (
     <article
       ref={card}
@@ -672,12 +677,18 @@ function FindingRecord({
             <summary className="cursor-pointer font-medium">
               Authoring and scoring
             </summary>
+            {canAuthor && !canEditContent ? (
+              <p className="mt-3 rounded-md border border-slate-200 bg-muted px-3 py-2 text-xs text-slate-600">
+                Content can only be edited while the finding is in draft, in
+                progress, or changes requested.
+              </p>
+            ) : null}
             <form
               key={`${finding.id}:${finding.version}`}
               onSubmit={narrative.onSubmit}
               className="mt-4 grid gap-3 sm:grid-cols-2"
             >
-              <fieldset disabled={!canAuthor} className="contents">
+              <fieldset disabled={!canEditContent} className="contents">
                 <Field label="Title" wide>
                   <input
                     className={field}
@@ -861,7 +872,7 @@ function FindingRecord({
                     defaultValue={finding.dueAt?.slice(0, 10) ?? ""}
                   />
                 </Field>
-                {canAuthor ? (
+                {canEditContent ? (
                   <Field label="Change summary" wide>
                     <input
                       className={field}
@@ -872,7 +883,7 @@ function FindingRecord({
                   </Field>
                 ) : null}
               </fieldset>
-              {canAuthor ? (
+              {canEditContent ? (
                 <>
                   <div className="sm:col-span-2">
                     <ActionError error={narrative.error} />
@@ -900,7 +911,7 @@ function FindingRecord({
                     <li key={change.field}>Changed: {change.field}</li>
                   ))}
                 </ul>
-                {canAuthor ? (
+                {canEditContent ? (
                   <form onSubmit={applyTemplate.onSubmit} className="mt-3">
                     <ActionError error={applyTemplate.error} />
                     <Button
@@ -919,12 +930,16 @@ function FindingRecord({
                 images={images}
                 engagementId={engagementId}
                 findingId={finding.id}
+                canEditContent={canEditContent}
               />
             ) : null}
             {canTransition ? (
               <TransitionForm
                 engagementId={engagementId}
                 findingId={finding.id}
+                currentStatus={finding.status}
+                canAuthor={canAuthor}
+                canApprove={canApprove}
               />
             ) : null}
             {canAuthor &&
@@ -1279,44 +1294,107 @@ function RemoveFindings({
 function TransitionForm({
   engagementId,
   findingId,
+  currentStatus,
+  canAuthor,
+  canApprove,
 }: {
   engagementId: string;
   findingId: string;
+  currentStatus: string;
+  canAuthor: boolean;
+  canApprove: boolean;
 }) {
+  const [override, setOverride] = useState(false);
+  const options = permittedTransitions(
+    currentStatus,
+    canAuthor,
+    canApprove,
+    override,
+  );
+  const [selectedStatus, setSelectedStatus] = useState(options[0] ?? "");
+  const effectiveStatus = options.includes(selectedStatus)
+    ? selectedStatus
+    : (options[0] ?? "");
   const transition = useFormAction(
     `/api/app/findings/findings/${encodeURIComponent(findingId)}/transition`,
     { engagementId },
+    {
+      onSuccess: () => {
+        setOverride(false);
+        setSelectedStatus("");
+      },
+    },
   );
   return (
     <details className="rounded-lg border p-4">
       <summary className="cursor-pointer font-medium">
         Workflow transition
       </summary>
-      <form onSubmit={transition.onSubmit} className="mt-3 space-y-3">
-        <Field label="Move to">
-          <select className={field} name="toStatus">
-            {statuses.map((status) => (
-              <option key={status} value={status}>
-                {status.replaceAll("_", " ")}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Comment">
-          <textarea className={area} name="comment" />
-        </Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="override" />
-          Authorised workflow override
-        </label>
-        <Field label="Override reason">
-          <textarea className={area} name="overrideReason" />
-        </Field>
-        <ActionError error={transition.error} />
-        <Button type="submit" size="sm" disabled={transition.pending}>
-          Apply transition
-        </Button>
-      </form>
+      {!canApprove && options.length === 0 ? (
+        <p className="mt-3 text-sm text-slate-500">
+          No transitions are available for your role from this status.
+        </p>
+      ) : (
+        <form
+          onSubmit={(event) => {
+            if (options.length === 0) {
+              event.preventDefault();
+              return;
+            }
+            void transition.onSubmit(event);
+          }}
+          className="mt-3 space-y-3"
+        >
+          <Field label="Move to">
+            <select
+              className={field}
+              name="toStatus"
+              value={effectiveStatus}
+              disabled={options.length === 0}
+              onChange={(event) => setSelectedStatus(event.target.value)}
+            >
+              {options.length ? (
+                options.map((status) => (
+                  <option key={status} value={status}>
+                    {status.replaceAll("_", " ")}
+                  </option>
+                ))
+              ) : (
+                <option value="">
+                  Tick Authorised workflow override to choose a status
+                </option>
+              )}
+            </select>
+          </Field>
+          <Field label="Comment">
+            <textarea className={area} name="comment" />
+          </Field>
+          {canApprove ? (
+            <>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  name="override"
+                  checked={override}
+                  onChange={(event) => setOverride(event.target.checked)}
+                />
+                Authorised workflow override
+              </label>
+              <Field label="Override reason">
+                <textarea className={area} name="overrideReason" />
+              </Field>
+            </>
+          ) : null}
+          <ActionError error={transition.error} />
+          <Button
+            type="submit"
+            size="sm"
+            disabled={transition.pending || options.length === 0}
+          >
+            Apply transition
+          </Button>
+        </form>
+      )}
     </details>
   );
 }

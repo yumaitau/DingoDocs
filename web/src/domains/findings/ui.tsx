@@ -32,6 +32,75 @@ export const statuses = [
   "closed",
 ] as const;
 
+export const editableFindingStatuses: readonly string[] = [
+  "draft",
+  "in_progress",
+  "changes_requested",
+];
+
+const approvalFindingStatuses = new Set<string>([
+  "changes_requested",
+  "peer_reviewed",
+  "qa_approved",
+  "published",
+  "retested",
+  "resolved",
+  "risk_accepted",
+  "closed",
+]);
+
+const findingTransitions: Record<string, readonly string[]> = {
+  draft: ["in_progress", "ready_for_review"],
+  in_progress: ["draft", "ready_for_review"],
+  ready_for_review: ["changes_requested", "peer_reviewed"],
+  changes_requested: ["in_progress", "ready_for_review"],
+  peer_reviewed: ["changes_requested", "qa_approved"],
+  qa_approved: ["changes_requested", "published"],
+  published: [
+    "remediation_in_progress",
+    "ready_for_retest",
+    "risk_accepted",
+    "closed",
+  ],
+  remediation_in_progress: ["ready_for_retest", "risk_accepted"],
+  ready_for_retest: ["retested"],
+  retested: ["resolved", "remediation_in_progress", "risk_accepted"],
+  resolved: ["closed", "ready_for_retest"],
+  risk_accepted: ["closed", "ready_for_retest"],
+  closed: [],
+};
+
+export function canTransitionToStatus(
+  status: string,
+  canAuthor: boolean,
+  canApprove: boolean,
+): boolean {
+  return approvalFindingStatuses.has(status) ? canApprove : canAuthor;
+}
+
+export function permittedBulkStatuses(
+  canAuthor: boolean,
+  canApprove: boolean,
+): string[] {
+  return statuses.filter((status) =>
+    canTransitionToStatus(status, canAuthor, canApprove),
+  );
+}
+
+export function permittedTransitions(
+  currentStatus: string,
+  canAuthor: boolean,
+  canApprove: boolean,
+  override: boolean,
+): string[] {
+  if (override && canApprove) {
+    return statuses.filter((status) => status !== currentStatus);
+  }
+  return (findingTransitions[currentStatus] ?? []).filter((status) =>
+    canTransitionToStatus(status, canAuthor, canApprove),
+  );
+}
+
 export function severityTone(severity: string) {
   if (severity === "critical") return "danger" as const;
   if (severity === "high" || severity === "medium") return "warning" as const;
