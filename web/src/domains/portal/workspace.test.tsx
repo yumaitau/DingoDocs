@@ -150,11 +150,14 @@ function renderSection(node: React.ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter>{node}</MemoryRouter>
-    </QueryClientProvider>,
-  );
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{node}</MemoryRouter>
+      </QueryClientProvider>,
+    ),
+    client,
+  };
 }
 
 const posts = (calls: Array<{ url: URL; init: RequestInit }>) =>
@@ -592,5 +595,59 @@ describe("ClientPortalSection", () => {
     expect(
       screen.getByText("Retest is scheduled", { exact: false }),
     ).toBeVisible();
+  });
+
+  it("invalidates engagement, findings, and reports caches on retest completion and portal visibility changes", async () => {
+    mockFetch(retests);
+    const { client: retestClient } = renderSection(
+      <RetestingSection {...props} />,
+    );
+    const retestInvalidate = vi.spyOn(retestClient, "invalidateQueries");
+    await screen.findByRole("heading", {
+      name: "Broken object level authorisation",
+    });
+    fireEvent.change(screen.getByLabelText("Outcome"), {
+      target: { value: "fixed" },
+    });
+    fireEvent.change(
+      screen.getByLabelText("Comparison with original finding"),
+      { target: { value: "Patch verified" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Complete and create report revision",
+      }),
+    );
+    await waitFor(() => {
+      const keys = retestInvalidate.mock.calls.map(([arg]) =>
+        JSON.stringify((arg as { queryKey?: unknown }).queryKey),
+      );
+      expect(keys).toContain(JSON.stringify(["engagements"]));
+      expect(keys).toContain(JSON.stringify(["reports"]));
+      expect(keys).toContain(
+        JSON.stringify(["findings", "engagement", engagementId]),
+      );
+      expect(keys).toContain(
+        JSON.stringify(["portal", "administration", engagementId]),
+      );
+    });
+    cleanup();
+
+    mockFetch(administration);
+    const { client: portalClient } = renderSection(
+      <ClientPortalSection {...props} />,
+    );
+    const portalInvalidate = vi.spyOn(portalClient, "invalidateQueries");
+    const reportRow = (await screen.findByText("Final report · v1")).closest(
+      "li",
+    )!;
+    fireEvent.click(within(reportRow).getByRole("button", { name: "Share" }));
+    await waitFor(() => {
+      const keys = portalInvalidate.mock.calls.map(([arg]) =>
+        JSON.stringify((arg as { queryKey?: unknown }).queryKey),
+      );
+      expect(keys).toContain(JSON.stringify(["reports"]));
+      expect(keys).toContain(JSON.stringify(["engagements"]));
+    });
   });
 });

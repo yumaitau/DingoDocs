@@ -1191,11 +1191,13 @@ where `+tWhere+` limit 1`, targs.Values()...))
 }
 
 type engagementReport struct {
-	ID        string  `json:"id"`
-	Title     string  `json:"title"`
-	Status    string  `json:"status"`
-	CreatedAt db.Time `json:"createdAt"`
-	UpdatedAt db.Time `json:"updatedAt"`
+	ID             string  `json:"id"`
+	Title          string  `json:"title"`
+	Status         string  `json:"status"`
+	CurrentVersion int     `json:"currentVersion"`
+	ClientVisible  bool    `json:"clientVisible"`
+	CreatedAt      db.Time `json:"createdAt"`
+	UpdatedAt      db.Time `json:"updatedAt"`
 }
 
 // GET /api/app/reports/engagements/{id}/reports (EngagementReportsSection)
@@ -1222,7 +1224,12 @@ func (h *handlers) engagementReportsData(w http.ResponseWriter, r *http.Request)
 			return err
 		}
 		canCreateReport = assertWritable(deref(eng.Status), eng.ArchivedAt) == nil && hasAnyPermission(roles, authz.FindingCreate)
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select r.id::text, r.title, r.status::text, r.created_at, r.updated_at from reports r
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select r.id::text, r.title, r.status::text, r.current_version,
+  exists (
+    select 1 from report_versions rv
+    where rv.organisation_id = r.organisation_id and rv.report_id = r.id and rv.client_visible = true
+  ) as client_visible,
+  r.created_at, r.updated_at from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null and c.deleted_at is null order by r.updated_at desc, r.id desc`, actor.OrganisationID, id)
@@ -1231,7 +1238,7 @@ where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null a
 		}
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (engagementReport, error) {
 			var x engagementReport
-			return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CreatedAt, &x.UpdatedAt)
+			return x, row.Scan(&x.ID, &x.Title, &x.Status, &x.CurrentVersion, &x.ClientVisible, &x.CreatedAt, &x.UpdatedAt)
 		})
 		return err
 	})

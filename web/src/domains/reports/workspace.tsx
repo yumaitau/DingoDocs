@@ -11,7 +11,14 @@ import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { countLabel } from "@/lib/utils";
 import { formatDateTime, throwIfNotFound } from "./lib";
 
-type Row = { id: string; title: string; status: string; updatedAt: string };
+type Row = {
+  id: string;
+  title: string;
+  status: string;
+  currentVersion?: number;
+  clientVisible?: boolean;
+  updatedAt: string;
+};
 
 export function EngagementReportsSection({
   engagementId,
@@ -72,20 +79,28 @@ export function EngagementReportsSection({
                   </Link>
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
+                  {report.currentVersion
+                    ? `Version ${report.currentVersion} · `
+                    : ""}
                   Updated {formatDateTime(report.updatedAt, timeZone)}
                 </p>
               </div>
-              <StatusPill
-                tone={
-                  report.status === "published"
-                    ? "success"
-                    : report.status === "changes_requested"
-                      ? "warning"
-                      : "info"
-                }
-              >
-                {report.status.replaceAll("_", " ")}
-              </StatusPill>
+              <div className="flex flex-wrap items-center gap-2">
+                {report.clientVisible ? (
+                  <StatusPill tone="success">Shared in portal</StatusPill>
+                ) : null}
+                <StatusPill
+                  tone={
+                    report.status === "published"
+                      ? "success"
+                      : report.status === "changes_requested"
+                        ? "warning"
+                        : "info"
+                  }
+                >
+                  {report.status.replaceAll("_", " ")}
+                </StatusPill>
+              </div>
             </article>
           ))}
         </section>

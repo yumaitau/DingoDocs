@@ -88,7 +88,7 @@ describe("EngagementReportsSection", () => {
     );
   });
 
-  it("renders report rows and count once loaded", async () => {
+  it("renders report rows, version, portal sharing status, and count once loaded", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -100,7 +100,17 @@ describe("EngagementReportsSection", () => {
                   id: "rep-1",
                   title: "Q4 Web Assessment",
                   status: "published",
+                  currentVersion: 2,
+                  clientVisible: true,
                   updatedAt: "2026-12-20T00:00:00Z",
+                },
+                {
+                  id: "rep-2",
+                  title: "Internal Draft",
+                  status: "draft",
+                  currentVersion: 1,
+                  clientVisible: false,
+                  updatedAt: "2026-12-21T00:00:00Z",
                 },
               ],
             }),
@@ -115,7 +125,10 @@ describe("EngagementReportsSection", () => {
     expect(
       await screen.findByRole("link", { name: "Q4 Web Assessment" }),
     ).toHaveAttribute("href", "/reports/rep-1");
-    expect(screen.getByText("1 report")).toBeInTheDocument();
+    expect(screen.getByText("2 reports")).toBeInTheDocument();
+    expect(screen.getByText(/Version 2 · Updated/)).toBeInTheDocument();
+    expect(screen.getByText(/Version 1 · Updated/)).toBeInTheDocument();
+    expect(screen.getAllByText("Shared in portal")).toHaveLength(1);
     expect(screen.getByText("published")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "New report" })).toHaveAttribute(
       "href",

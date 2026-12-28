@@ -76,8 +76,17 @@ function RetestAttempt({
   const schedule = usePortalAction(keys);
   const note = usePortalAction(keys);
   const attach = usePortalAction(keys);
-  const complete = usePortalAction(keys);
-  const cancel = usePortalAction(keys);
+  const complete = usePortalAction([
+    [...retestsKey(engagementId)],
+    [...adminKey(engagementId)],
+    ["findings", "engagement", engagementId],
+    ["reports"],
+    ["engagements"],
+  ]);
+  const cancel = usePortalAction([
+    [...retestsKey(engagementId)],
+    ["engagements"],
+  ]);
   const unfinished = ["requested", "scheduled"].includes(attempt.status);
   const notes = retests.notes.filter(
     (item) => item.retestAttemptId === attempt.id,
@@ -321,11 +330,19 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
         `/api/app/portal/engagements/${encodeURIComponent(engagementId)}/administration`,
       ),
   });
-  const keys = [[...adminKey(engagementId)]];
-  const grant = usePortalAction(keys);
-  const revoke = usePortalAction(keys);
-  const shareFinding = usePortalAction(keys);
-  const shareReport = usePortalAction(keys);
+  const accessKeys = [[...adminKey(engagementId)], ["engagements"]];
+  const grant = usePortalAction(accessKeys);
+  const revoke = usePortalAction(accessKeys);
+  const shareFinding = usePortalAction([
+    [...adminKey(engagementId)],
+    ["findings", "engagement", engagementId],
+    ["engagements"],
+  ]);
+  const shareReport = usePortalAction([
+    [...adminKey(engagementId)],
+    ["reports"],
+    ["engagements"],
+  ]);
   if (query.isError) throw query.error;
   if (!query.data) return <Loading />;
   const portal = query.data;

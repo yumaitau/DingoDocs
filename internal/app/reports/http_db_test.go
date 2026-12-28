@@ -363,13 +363,31 @@ func TestReportsHTTP(t *testing.T) {
 		t.Fatalf("v1 create %d %s", w.Code, w.Body.String())
 	}
 
-	// Engagement workspace section data.
+	// Engagement workspace section data includes currentVersion and clientVisible.
+	h.exec(`update report_versions set client_visible = true where report_id = $1`, reportID)
 	es := decode[struct {
 		Reports []engagementReport `json:"reports"`
 	}](t, h.do("GET", "/api/app/reports/engagements/"+h.engagement+"/reports", nil, false))
 	if len(es.Reports) != 2 {
 		t.Fatalf("engagement reports %d", len(es.Reports))
-	} // kind chooses the sections, not only the label.
+	}
+	var sawShared, sawPrivate bool
+	for _, r := range es.Reports {
+		if r.CurrentVersion < 1 {
+			t.Fatalf("expected currentVersion >= 1 on %+v", r)
+		}
+		if r.ID == reportID && r.ClientVisible {
+			sawShared = true
+		}
+		if r.ID != reportID && !r.ClientVisible {
+			sawPrivate = true
+		}
+	}
+	if !sawShared || !sawPrivate {
+		t.Fatalf("expected one shared and one unshared engagement report, got %+v", es.Reports)
+	}
+	h.exec(`update report_versions set client_visible = false where report_id = $1`, reportID)
+	// kind chooses the sections, not only the label.
 	if w := h.do("POST", "/api/v1/reports", map[string]any{"engagementId": h.engagement, "templateId": revisedID, "title": "Attestation", "kind": "attestation"}, false); w.Code != 201 || !strings.Contains(w.Body.String(), "Letter of attestation") {
 		t.Fatalf("attestation sections %d %s", w.Code, w.Body.String())
 	}
