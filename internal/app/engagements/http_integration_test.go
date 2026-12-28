@@ -1304,4 +1304,80 @@ func TestAssetUpdateAndDeletePermissionsAndAudit(t *testing.T) {
 	}
 }
 
+func TestDeleteTimeEntryPermissionsAndAudit(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	manager := e.user("Time Manager")
+	consA := e.user("Time Consultant A")
+	consB := e.user("Time Consultant B")
+	viewer := e.user("Time ReadOnly")
+	e.member(org, manager, "consultant")
+	e.member(org, consA, "consultant")
+	e.member(org, consB, "consultant")
+	e.member(org, viewer, "read_only")
+
+	clientID := e.client(org, "Harbour Time Co")
+	engID := e.engagement(org, clientID, "testing", "")
+	e.engagementMember(org, engID, manager, "engagement_manager")
+	e.engagementMember(org, engID, consA, "consultant")
+	e.engagementMember(org, engID, consB, "consultant")
+	e.engagementMember(org, engID, viewer, "read_only")
+
+	managerCookies := e.sessionCookie(manager, org)
+	consACookies := e.sessionCookie(consA, org)
+	consBCookies := e.sessionCookie(consB, org)
+	viewerCookies := e.sessionCookie(viewer, org)
+	base := "/api/app/engagements/engagements/" + engID
+
+	// Consultant A logs a billable entry.
+	if r := e.do("POST", base+"/log-workspace-time", map[string]any{
+		"category": "Testing", "hours": "2.5", "startedAt": "2026-09-01T09:00",
+		"description": "API auth review", "billable": "on",
+	}, consACookies, ""); r.Status != 200 {
+		t.Fatalf("log first time entry => %d %s", r.Status, string(r.Raw))
+	}
+	entry1 := stringify(e.scalar(`select id::text from time_entries where engagement_id = $1 and user_id = $2`, engID, consA))
+
+	// Another consultant without engagement:edit cannot delete Consultant A's entry (403).
+	if r := e.do("POST", base+"/delete-time-entry", map[string]any{"entryId": entry1}, consBCookies, ""); r.Status != 403 {
+		t.Fatalf("peer consultant delete time entry => %d %s, want 403", r.Status, string(r.Raw))
+	}
+	// Read-only user cannot delete entries (403).
+	if r := e.do("POST", base+"/delete-time-entry", map[string]any{"entryId": entry1}, viewerCookies, ""); r.Status != 403 {
+		t.Fatalf("viewer delete time entry => %d %s, want 403", r.Status, string(r.Raw))
+	}
+
+	// Engagement manager (has engagement:edit) can delete another member's entry (200).
+	if r := e.do("POST", base+"/delete-time-entry", map[string]any{"entryId": entry1}, managerCookies, ""); r.Status != 200 {
+		t.Fatalf("manager delete time entry => %d %s", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/delete-time-entry", map[string]any{"entryId": entry1}, managerCookies, ""); r.Status != 404 {
+		t.Fatalf("repeat delete time entry => %d %s, want 404", r.Status, string(r.Raw))
+	}
+
+	// Consultant A logs a second entry and deletes their own entry cleanly.
+	if r := e.do("POST", base+"/log-workspace-time", map[string]any{
+		"category": "Reporting", "hours": "1.25", "startedAt": "2026-09-01T14:00",
+	}, consACookies, ""); r.Status != 200 {
+		t.Fatalf("log second time entry => %d %s", r.Status, string(r.Raw))
+	}
+	entry2 := stringify(e.scalar(`select id::text from time_entries where engagement_id = $1 and user_id = $2`, engID, consA))
+	if r := e.do("POST", base+"/delete-time-entry", map[string]any{"entryId": entry2}, consACookies, ""); r.Status != 200 {
+		t.Fatalf("author self-delete time entry => %d %s", r.Status, string(r.Raw))
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'time_entry.deleted'`, org); n != int32(2) {
+		t.Fatalf("time_entry.deleted audit count = %v, want 2", n)
+	}
+
+	// Archived engagement blocks time entry deletion (409).
+	archivedEng := e.engagement(org, clientID, "archived", "")
+	e.engagementMember(org, archivedEng, manager, "engagement_manager")
+	archivedEntry := httpx.NewUUID()
+	e.exec(`insert into time_entries (id, organisation_id, engagement_id, user_id, category, hours, billable, started_at)
+values ($1, $2, $3, $4, 'Testing', 1.00, true, now())`, archivedEntry, org, archivedEng, manager)
+	if r := e.do("POST", "/api/app/engagements/engagements/"+archivedEng+"/delete-time-entry", map[string]any{"entryId": archivedEntry}, managerCookies, ""); r.Status != 409 {
+		t.Fatalf("delete on archived engagement => %d %s, want 409", r.Status, string(r.Raw))
+	}
+}
+
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }

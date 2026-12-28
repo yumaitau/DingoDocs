@@ -1366,6 +1366,54 @@ values ($1, $2, $3, $4, $5::numeric, $6, $7, $8) returning `+timeEntryColumns,
 	return out, err
 }
 
+// DeleteTimeEntry removes a time entry on a writable engagement and records an
+// audit event. An actor can remove their own entry with scope:manage, or any
+// engagement entry with engagement:edit.
+func (s *Service) DeleteTimeEntry(ctx context.Context, a Actor, engagementID, entryID string) error {
+	return s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+			return err
+		}
+		if !db.IsUUID(entryID) {
+			return apperr.NotFound("Time entry was not found")
+		}
+		q := s.d.DB.Q(ctx)
+		var ownerID, category, hours string
+		var billable bool
+		err := q.QueryRow(ctx, `select user_id::text, category, hours::text, billable from time_entries
+where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for update`,
+			entryID, a.OrganisationID, engagementID).Scan(&ownerID, &category, &hours, &billable)
+		if db.IsNoRows(err) {
+			return apperr.NotFound("Time entry was not found")
+		}
+		if err != nil {
+			return err
+		}
+		required := authz.ScopeManage
+		if ownerID != a.UserID {
+			required = authz.EngagementEdit
+		}
+		if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, required, engagementID); err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `delete from time_entries where id = $1 and organisation_id = $2 and engagement_id = $3`,
+			entryID, a.OrganisationID, engagementID); err != nil {
+			return err
+		}
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "time_entry.deleted",
+			TargetType: "time_entry", TargetID: entryID,
+			Metadata: map[string]any{
+				"engagementId": engagementID,
+				"userId":       ownerID,
+				"category":     category,
+				"hours":        hours,
+				"billable":     billable,
+			},
+		})
+	})
+}
+
 // ---- status transitions --------------------------------------------------
 
 // TransitionEngagement mirrors transitionEngagement.

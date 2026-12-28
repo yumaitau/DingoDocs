@@ -64,6 +64,7 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/engagements/{id}/create-timeline-entry", detached(h.createTimelineEntry))
 	g.Post(p+"/engagements/{id}/create-workspace-task", detached(h.createWorkspaceTask))
 	g.Post(p+"/engagements/{id}/log-workspace-time", detached(h.logWorkspaceTime))
+	g.Post(p+"/engagements/{id}/delete-time-entry", detached(h.deleteTimeEntry))
 	g.Post(p+"/engagements/{id}/transition-engagement", detached(h.transitionEngagement))
 	// runbooks.ts
 	g.Post(p+"/create-runbook-template", detached(h.createRunbookTemplate))
@@ -1068,6 +1069,22 @@ func (h *handlers) logWorkspaceTime(w http.ResponseWriter, r *http.Request) {
 			EngagementID: id, Category: *category, Hours: *hours, Description: description, StartedAt: started, Billable: &isBillable,
 		})
 		return err
+	})
+}
+
+func (h *handlers) deleteTimeEntry(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	entryID := val.str(in, "entryId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		return h.s.DeleteTimeEntry(ctx, a, id, *entryID)
 	})
 }
 

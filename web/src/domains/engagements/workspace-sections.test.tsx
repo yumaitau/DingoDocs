@@ -1001,6 +1001,7 @@ describe("Managed engagement workspace sections", () => {
       timeEntries: [
         {
           id: "te-1",
+          userId: "user-1",
           category: "Testing",
           hours: "3.5",
           billable: true,
@@ -1009,6 +1010,7 @@ describe("Managed engagement workspace sections", () => {
         },
         {
           id: "te-2",
+          userId: "user-2",
           category: "Reporting",
           hours: "1.25",
           billable: false,
@@ -1017,6 +1019,7 @@ describe("Managed engagement workspace sections", () => {
         },
         {
           id: "te-3",
+          userId: "user-2",
           category: "Admin",
           hours: "not-a-number",
           billable: false,
@@ -1149,9 +1152,20 @@ describe("Managed engagement workspace sections", () => {
     const timePosts = stubWorkspaceApi(workspace);
     mount(<EngagementWorkspaceSection {...baseProps} title="Time Tracking" />);
     expect(await screen.findByText("4.75 hours")).toBeInTheDocument();
+    const summary = screen.getByLabelText("Time summary");
+    expect(within(summary).getByText("4.75h")).toBeInTheDocument();
+    expect(within(summary).getByText("3.50h")).toBeInTheDocument();
+    expect(within(summary).getByText("1.25h")).toBeInTheDocument();
     expect(screen.getByText("3.5h · billable")).toBeInTheDocument();
     expect(screen.getByText("1.25h · non-billable")).toBeInTheDocument();
     expect(screen.getAllByText(/No description/)).toHaveLength(2);
+    // Author can remove their own entry, but not another user's entry without canEditEngagement.
+    expect(
+      screen.getByRole("button", { name: "Remove Testing entry" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Remove Reporting entry" }),
+    ).toBeNull();
 
     const timeForm = screen
       .getByRole("button", { name: "Log time" })
@@ -1180,6 +1194,30 @@ describe("Managed engagement workspace sections", () => {
         billable: "on",
       },
     });
+
+    // Confirm removing the author's own time entry.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove Testing entry" }),
+    );
+    const deleteDialog = await screen.findByRole("dialog", {
+      name: "Remove time entry?",
+    });
+    fireEvent.click(
+      within(deleteDialog).getByRole("button", { name: "Remove entry" }),
+    );
+    await waitFor(() => expect(timePosts).toHaveLength(2));
+    expect(timePosts[1]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/delete-time-entry`,
+      body: { entryId: "te-1" },
+    });
+
+    // Engagement editors can remove entries logged by other consultants too.
+    cleanup();
+    stubWorkspaceApi({ ...workspace, canEditEngagement: true });
+    mount(<EngagementWorkspaceSection {...baseProps} title="Time Tracking" />);
+    expect(
+      await screen.findByRole("button", { name: "Remove Reporting entry" }),
+    ).toBeInTheDocument();
   });
 
   it("displays asset environment/owner metadata, timeline client-visible badges, and filters across Assets, Notes, and Timeline", async () => {

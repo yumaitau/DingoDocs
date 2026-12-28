@@ -1671,11 +1671,38 @@ function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
   );
 }
 
-function TimeSection({ workspace, engagementId, timeZone }: SectionProps) {
-  const total = workspace.timeEntries.reduce((sum, entry) => {
+function TimeSection({
+  workspace,
+  engagementId,
+  userId,
+  timeZone,
+}: SectionProps) {
+  const readOnly =
+    Boolean(workspace.engagement.archivedAt) ||
+    workspace.engagement.status === "archived" ||
+    workspace.engagement.status === "cancelled";
+  const canLog = (workspace.canManageScope ?? true) && !readOnly;
+  const canEditEngagement = Boolean(workspace.canEditEngagement);
+  const memberNames = new Map<string, string>();
+  for (const member of workspace.availableMembers) {
+    memberNames.set(member.userId, member.name);
+  }
+  for (const member of workspace.members) {
+    memberNames.set(member.userId, member.name);
+  }
+  let total = 0;
+  let billableHours = 0;
+  let nonBillableHours = 0;
+  for (const entry of workspace.timeEntries) {
     const hours = Number(entry.hours);
-    return sum + (Number.isFinite(hours) ? hours : 0);
-  }, 0);
+    if (!Number.isFinite(hours)) continue;
+    total += hours;
+    if (entry.billable) {
+      billableHours += hours;
+    } else {
+      nonBillableHours += hours;
+    }
+  }
   return (
     <Stack>
       <SectionHeader
@@ -1683,68 +1710,124 @@ function TimeSection({ workspace, engagementId, timeZone }: SectionProps) {
         description="Consultant time is recorded against the engagement with billable state."
         state={`${total.toFixed(2)} hours`}
       />
-      <ActionDetails label="Log time" open>
-        <ActionForm
-          path={action(engagementId, "log-workspace-time")}
-          reset
-          className="grid gap-3 sm:grid-cols-2"
+      {workspace.timeEntries.length ? (
+        <section
+          aria-label="Time summary"
+          className="grid gap-3 sm:grid-cols-3"
         >
-          <Field label="Category">
-            <input
-              className={field}
-              name="category"
-              placeholder="Testing"
-              maxLength={80}
-              required
-            />
-          </Field>
-          <Field label="Hours">
-            <input
-              className={field}
-              name="hours"
-              type="number"
-              min="0.01"
-              max="24"
-              step="0.01"
-              required
-            />
-          </Field>
-          <Field label="Started at">
-            <input
-              className={field}
-              name="startedAt"
-              type="datetime-local"
-              required
-            />
-          </Field>
-          <Field label="Description">
-            <input className={field} name="description" maxLength={10000} />
-          </Field>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="billable" defaultChecked />
-            Billable
-          </label>
-          <Button type="submit">Log time</Button>
-        </ActionForm>
-      </ActionDetails>
-      <RecordList empty="No time entries.">
-        {workspace.timeEntries.map((entry) => (
-          <article
-            key={entry.id}
-            className="flex flex-wrap justify-between gap-3 border-b p-4 last:border-b-0"
+          <div className="rounded-xl border bg-paper p-4">
+            <p className="text-xs font-medium text-slate-500">Total logged</p>
+            <p className="mt-1 text-lg font-semibold tabular-nums">
+              {total.toFixed(2)}h
+            </p>
+          </div>
+          <div className="rounded-xl border bg-paper p-4">
+            <p className="text-xs font-medium text-slate-500">Billable</p>
+            <p className="mt-1 text-lg font-semibold tabular-nums text-emerald-700">
+              {billableHours.toFixed(2)}h
+            </p>
+          </div>
+          <div className="rounded-xl border bg-paper p-4">
+            <p className="text-xs font-medium text-slate-500">Non-billable</p>
+            <p className="mt-1 text-lg font-semibold tabular-nums text-slate-700">
+              {nonBillableHours.toFixed(2)}h
+            </p>
+          </div>
+        </section>
+      ) : null}
+      {canLog ? (
+        <ActionDetails label="Log time" open>
+          <ActionForm
+            path={action(engagementId, "log-workspace-time")}
+            reset
+            className="grid gap-3 sm:grid-cols-2"
           >
-            <div>
-              <h3 className="font-medium">{entry.category}</h3>
-              <p className="text-xs text-slate-500">
-                {formatDateTime(entry.startedAt, timeZone)} ·{" "}
-                {entry.description || "No description"}
-              </p>
-            </div>
-            <StatusPill tone={entry.billable ? "success" : "neutral"}>
-              {entry.hours}h · {entry.billable ? "billable" : "non-billable"}
-            </StatusPill>
-          </article>
-        ))}
+            <Field label="Category">
+              <input
+                className={field}
+                name="category"
+                placeholder="Testing"
+                maxLength={80}
+                required
+              />
+            </Field>
+            <Field label="Hours">
+              <input
+                className={field}
+                name="hours"
+                type="number"
+                min="0.01"
+                max="24"
+                step="0.01"
+                required
+              />
+            </Field>
+            <Field label="Started at">
+              <input
+                className={field}
+                name="startedAt"
+                type="datetime-local"
+                required
+              />
+            </Field>
+            <Field label="Description">
+              <input className={field} name="description" maxLength={10000} />
+            </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="billable" defaultChecked />
+              Billable
+            </label>
+            <Button type="submit">Log time</Button>
+          </ActionForm>
+        </ActionDetails>
+      ) : null}
+      <RecordList empty="No time entries.">
+        {workspace.timeEntries.map((entry) => {
+          const authorName = entry.userId
+            ? memberNames.get(entry.userId)
+            : undefined;
+          const canDelete =
+            canLog &&
+            (canEditEngagement ||
+              (Boolean(entry.userId) && entry.userId === userId));
+          return (
+            <article
+              key={entry.id}
+              className="flex flex-wrap items-center justify-between gap-3 border-b p-4 last:border-b-0"
+            >
+              <div className="min-w-0">
+                <h3 className="font-medium">{entry.category}</h3>
+                <p className="text-xs text-slate-500">
+                  {formatDateTime(entry.startedAt, timeZone)}
+                  {authorName ? ` · ${authorName}` : ""} ·{" "}
+                  {entry.description || "No description"}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusPill tone={entry.billable ? "success" : "neutral"}>
+                  {entry.hours}h ·{" "}
+                  {entry.billable ? "billable" : "non-billable"}
+                </StatusPill>
+                {canDelete ? (
+                  <ActionForm
+                    path={action(engagementId, "delete-time-entry")}
+                    reset={false}
+                  >
+                    <input type="hidden" name="entryId" value={entry.id} />
+                    <ConfirmButton
+                      title="Remove time entry?"
+                      description={`Remove ${entry.hours}h logged under ${entry.category}?`}
+                      confirmLabel="Remove entry"
+                      aria-label={`Remove ${entry.category} entry`}
+                    >
+                      Remove
+                    </ConfirmButton>
+                  </ActionForm>
+                ) : null}
+              </div>
+            </article>
+          );
+        })}
       </RecordList>
     </Stack>
   );
