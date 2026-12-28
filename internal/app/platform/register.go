@@ -46,6 +46,7 @@ func Register(r app.Router, d *app.Deps) error {
 	post("revoke-user-sessions", h.revokeUserSessions)
 	post("create-invitation", h.createInvitation)
 	post("update-member-role", h.updateMemberRole)
+	post("remove-member", h.removeMember)
 	post("revoke-invitation", h.revokeInvitation)
 	post("invitations/{token}/accept", h.acceptInvitation)
 	post("place-legal-hold", h.placeLegalHold)

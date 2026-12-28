@@ -353,6 +353,82 @@ limit 1 for update`, invitationID, a.OrganisationID).Scan(&id, &invRole)
 	})
 }
 
+// otherActiveOwners counts the enabled, unbanned owners besides userID. It
+// locks their rows in id order so that concurrent demotions and removals
+// cannot leave an organisation with none.
+func (s *AccountSecurity) otherActiveOwners(ctx context.Context, organisationID, userID string) (int, error) {
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select m.id::text from organisation_members m
+join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id <> $2 and m.role = 'organisation_owner' and m.deleted_at is null
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
+order by m.id asc for update of m`, organisationID, userID)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return len(ids), err
+}
+
+// RemoveOrganisationMember ends someone's access to the organisation at once:
+// their membership, engagement and portal access, and personal API keys. Their
+// account and everything they wrote stay. If they are invited back they start
+// with only what the invitation gives them.
+func (s *AccountSecurity) RemoveOrganisationMember(ctx context.Context, a authz.Actor, userID string) error {
+	return s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		// The same lock as role changes and SCIM deactivation.
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+a.OrganisationID); err != nil {
+			return err
+		}
+		actorRole, err := s.actorRole(ctx, a)
+		if err != nil {
+			return err
+		}
+		if userID == a.UserID {
+			return apperr.Domain("You cannot remove yourself. Ask another administrator.")
+		}
+		var memberID, memberRole string
+		err = q.QueryRow(ctx, `select id, role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null limit 1 for update`,
+			a.OrganisationID, userID).Scan(&memberID, &memberRole)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperr.Domain("User is not an active organisation member")
+		}
+		if err != nil {
+			return err
+		}
+		if !authz.CanGrantRole(actorRole, authz.Role(memberRole)) {
+			return apperr.Domain("Cannot remove a more privileged member")
+		}
+		if memberRole == "organisation_owner" {
+			others, err := s.otherActiveOwners(ctx, a.OrganisationID, userID)
+			if err != nil {
+				return err
+			}
+			if others < 1 {
+				return apperr.Domain("Cannot remove the last organisation owner")
+			}
+		}
+		if _, err := q.Exec(ctx, `update organisation_members set deleted_at = now(), sessions_revoked_at = now() where id = $1 and organisation_id = $2`, memberID, a.OrganisationID); err != nil {
+			return err
+		}
+		engagements, err := q.Exec(ctx, `update engagement_members set deleted_at = now() where organisation_id = $1 and user_id = $2 and deleted_at is null`, a.OrganisationID, userID)
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `delete from engagement_contacts ec using client_contacts cc
+where ec.organisation_id = $1 and cc.id = ec.contact_id and cc.organisation_id = ec.organisation_id and cc.user_id = $2`, a.OrganisationID, userID); err != nil {
+			return err
+		}
+		keys, err := q.Exec(ctx, `update api_keys set revoked_at = now() where organisation_id = $1 and user_id = $2 and kind = 'personal' and revoked_at is null`, a.OrganisationID, userID)
+		if err != nil {
+			return err
+		}
+		return s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "organisation.member.removed",
+			TargetType: "user", TargetID: userID, Metadata: map[string]any{"role": memberRole,
+				"engagementsEnded": engagements.RowsAffected(), "apiAccessEnded": keys.RowsAffected()}})
+	})
+}
+
 // UpdateOrganisationMemberRole mirrors updateOrganisationMemberRole; returns the new role.
 func (s *AccountSecurity) UpdateOrganisationMemberRole(ctx context.Context, a authz.Actor, userID, role string) (string, error) {
 	var updated string
@@ -387,25 +463,11 @@ func (s *AccountSecurity) UpdateOrganisationMemberRole(ctx context.Context, a au
 			return apperr.Domain("Cannot change a more privileged member")
 		}
 		if memberRole == "organisation_owner" && role != "organisation_owner" {
-			// Lock other active owner rows in deterministic id order so concurrent
-			// demotions cannot leave an organisation with zero enabled, unbanned owners.
-			rows, err := q.Query(ctx, `select m.id from organisation_members m
-join users u on u.id = m.user_id
-where m.organisation_id = $1 and m.user_id <> $2 and m.role = 'organisation_owner' and m.deleted_at is null
-  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
-order by m.id asc for update of m`, a.OrganisationID, userID)
+			others, err := s.otherActiveOwners(ctx, a.OrganisationID, userID)
 			if err != nil {
 				return err
 			}
-			otherActiveOwners := 0
-			for rows.Next() {
-				otherActiveOwners++
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return err
-			}
-			if otherActiveOwners < 1 {
+			if others < 1 {
 				return apperr.Domain("Cannot demote the last organisation owner")
 			}
 		}

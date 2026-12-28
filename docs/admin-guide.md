@@ -1,6 +1,8 @@
 # Administrator guide
 
-Organisation owners and administrators use **Security and operations** to invite members, choose least-privilege roles, filter members by name, email, or role, force logout, place or release evidence legal holds, preview retention, and confirm destruction. Platform and organisation permissions are enforced on the server; hiding a control is never an authorisation boundary.
+Organisation owners and administrators use **Security and operations** to invite members, choose least-privilege roles, filter members by name, email, or role, force logout, remove members, place or release evidence legal holds, preview retention, and confirm destruction. Platform and organisation permissions are enforced on the server; hiding a control is never an authorisation boundary.
+
+When someone leaves, use **Remove** beside their name. They lose access to the organisation at once, on every engagement and in the portal, and their personal API keys for it are revoked. Their findings, comments and other work stay under their name. Their unfinished tasks stay assigned to them, so reassign those from **Tasks**. You cannot remove yourself, someone more privileged than you, or the last owner. If the person is invited back later, they start with only the role in the new invitation. If your identity provider manages people through SCIM, deactivate them there as well, or it may add them again.
 
 Manage client contacts directly from each client record (`/clients/<id>`). Linking a contact to an active `client_user` or `client_administrator` account makes that contact available for per-engagement portal grants on the engagement's **Client Portal** tab; unlinking a portal account or removing a contact revokes its engagement portal grants immediately. On **Risk analytics**, administrators and engagement managers can create, update, or remove organisation-wide and client-specific severity SLA policies.
 

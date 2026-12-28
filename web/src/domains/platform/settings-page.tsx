@@ -96,6 +96,7 @@ export default function SettingsPage() {
     reset: false,
   });
   const forceLogout = useFormAction(A("revoke-user-sessions"), queryKey);
+  const removeMember = useFormAction(A("remove-member"), queryKey);
   const placeHold = useFormAction(A("place-legal-hold"), queryKey);
   const releaseHold = useFormAction(A("release-legal-hold"), queryKey);
   const purge = useFormAction(A("purge-retention"), queryKey);
@@ -364,6 +365,22 @@ export default function SettingsPage() {
                       Force logout
                     </ConfirmButton>
                   </form>
+                  <form onSubmit={removeMember.onSubmit}>
+                    <input type="hidden" name="userId" value={member.userId} />
+                    <ConfirmButton
+                      disabled={
+                        member.userId === data.userId ||
+                        !roles.includes(member.role) ||
+                        removeMember.pending
+                      }
+                      title={`Remove ${member.name}?`}
+                      description={`${member.email} loses access to ${data.organisationName} immediately, including every engagement and their API keys. Their findings, comments and other work stay. Reassign their open tasks separately.`}
+                      confirmLabel="Remove member"
+                      aria-label={`Remove ${member.email}`}
+                    >
+                      Remove
+                    </ConfirmButton>
+                  </form>
                 </li>
               ))}
             </ul>
@@ -375,6 +392,7 @@ export default function SettingsPage() {
           <div className="px-4 pb-3">
             <InlineError message={updateRole.error} />
             <InlineError message={forceLogout.error} />
+            <InlineError message={removeMember.error} />
           </div>
         </section>
 

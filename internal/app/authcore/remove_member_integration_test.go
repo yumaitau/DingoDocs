@@ -1,0 +1,100 @@
+package authcore_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"dingodocs/internal/authz"
+)
+
+func TestRemovingAMemberEndsTheirAccess(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+	port := securityPort(h)
+	org, other := h.createOrg("Leavers org"), h.createOrg("Leavers other org")
+	email := unique("leaver")
+	owner, admin, leaver := h.createUser(unique("owner"), pw, true, false), h.createUser(unique("admin"), pw, true, false), h.createUser(email, pw, true, false)
+	platform := h.createUser(unique("platform"), pw, true, false)
+	h.addMember(org, owner, "organisation_owner")
+	h.addMember(org, admin, "organisation_administrator")
+	h.addMember(org, leaver, "consultant")
+	h.addMember(org, platform, "platform_administrator")
+	h.addMember(other, leaver, "consultant")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := h.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client, engagement, contact := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Leavers client')`, client, org)
+	exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1, $2, $3, 'Leavers engagement', 'LEAVE-1', 'Web')`, engagement, org, client)
+	exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant'), ($1, $2, $4, 'consultant')`, org, engagement, leaver, admin)
+	exec(`insert into client_contacts (id, organisation_id, client_id, user_id, name, email) values ($1, $2, $3, $4, 'Leaver', $5)`, contact, org, client, leaver, email)
+	exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id) values ($1, $2, $3)`, org, engagement, contact)
+	for _, id := range []string{org, other} {
+		exec(`insert into api_keys (organisation_id, name, kind, user_id, key_prefix, key_hash, scopes, created_by) values ($1, 'mine', 'personal', $2, 'dd_pat_x', $3, '{}', $2)`, id, leaver, uuid.NewString())
+	}
+
+	actor := func(id string) authz.Actor { return authz.Actor{OrganisationID: org, UserID: id} }
+	for _, c := range []struct{ actor, target, want string }{
+		{admin, admin, "You cannot remove yourself. Ask another administrator."},
+		{admin, owner, "Cannot remove a more privileged member"},
+		{leaver, admin, "Cannot remove a more privileged member"},
+		{platform, owner, "Cannot remove the last organisation owner"},
+		{admin, uuid.NewString(), "User is not an active organisation member"},
+	} {
+		if got := domainMessage(port.RemoveOrganisationMember(ctx, actor(c.actor), c.target)); got != c.want {
+			t.Fatalf("got %q, want %q", got, c.want)
+		}
+	}
+
+	session := h.signIn(email, pw, ip(71))
+	left := func() (out string) {
+		t.Helper()
+		if err := h.pool.QueryRow(ctx, `select concat_ws('|',
+  (select string_agg(o.name, ',') from organisation_members m join organisations o on o.id = m.organisation_id where m.user_id = $1 and m.deleted_at is null),
+  (select count(*) from engagement_members where user_id = $1 and deleted_at is null),
+  (select count(*) from engagement_contacts where contact_id = $2),
+  (select string_agg(o.name, ',') from api_keys k join organisations o on o.id = k.organisation_id where k.user_id = $1 and k.revoked_at is null))`, leaver, contact).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if err := port.RemoveOrganisationMember(ctx, actor(admin), leaver); err != nil {
+		t.Fatal(err)
+	}
+	if got := left(); got != "Leavers other org|0|0|Leavers other org" {
+		t.Fatal(got)
+	}
+	r := session.do("GET", "/api/app/session", nil, nil)
+	if o, _ := r.body["organisation"].(map[string]any); r.status != 200 || (o != nil && o["id"] == org) {
+		t.Fatal("still signed in to the organisation", r.raw)
+	}
+	if n := h.auditCount(`organisation_id = $1 and action = 'organisation.member.removed' and actor_id = $2 and target_id = $3 and metadata->>'engagementsEnded' = '1' and metadata->>'apiAccessEnded' = '1'`, org, admin, leaver); n != 1 {
+		t.Fatal("audit", n)
+	}
+	if got := domainMessage(port.RemoveOrganisationMember(ctx, actor(admin), leaver)); got != "User is not an active organisation member" {
+		t.Fatal(got)
+	}
+
+	// Coming back restores nothing but what the new invitation grants.
+	if _, err := port.AcceptSecureInvitation(ctx, leaver, email, h.invitation(org, email, "read_only", owner)); err != nil {
+		t.Fatal(err)
+	}
+	var role string
+	if err := h.pool.QueryRow(ctx, `select role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null`, org, leaver).Scan(&role); err != nil || role != "read_only" {
+		t.Fatal(role, err)
+	}
+	var engagements int
+	if err := h.pool.QueryRow(ctx, `select count(*) from engagement_members where user_id = $1 and deleted_at is null`, leaver).Scan(&engagements); err != nil || engagements != 0 {
+		t.Fatal(engagements, err)
+	}
+	// With another owner in place, an owner can be removed.
+	h.addMember(org, h.createUser(unique("owner2"), pw, true, false), "organisation_owner")
+	if err := port.RemoveOrganisationMember(ctx, actor(platform), owner); err != nil {
+		t.Fatal(err)
+	}
+}

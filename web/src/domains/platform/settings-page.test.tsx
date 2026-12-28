@@ -25,6 +25,7 @@ afterEach(() => {
 describe("settings page member roles", () => {
   it("displays non-grantable current roles accurately and syncs updated roles without snapping back", async () => {
     let consultantRole = "consultant";
+    const removed: unknown[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -104,6 +105,10 @@ describe("settings page member roles", () => {
           consultantRole = body.role;
           return json({ ok: true });
         }
+        if (url === "/api/app/platform/remove-member") {
+          removed.push(JSON.parse(String(init?.body)));
+          return json({ ok: true });
+        }
         throw new Error(`unexpected ${url}`);
       }),
     );
@@ -138,6 +143,18 @@ describe("settings page member roles", () => {
       ) as HTMLSelectElement;
       expect(updatedSelect.value).toBe("lead_consultant");
     });
+
+    // Not for yourself, or for someone more privileged.
+    for (const email of ["admin@example.invalid", "owner@example.invalid"])
+      expect(
+        screen.getByRole("button", { name: `Remove ${email}` }),
+      ).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove casey@example.invalid" }),
+    );
+    expect(removed).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove member" }));
+    await waitFor(() => expect(removed).toEqual([{ userId: "con-1" }]));
   });
 
   it("keeps the saved data region in the input while settings refetch is in flight", async () => {

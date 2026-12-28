@@ -193,6 +193,8 @@ type AccountSecurity interface {
 	RevokeSecureInvitation(ctx context.Context, a authz.Actor, invitationID string) error
 	// updateOrganisationMemberRole (returns the new role)
 	UpdateOrganisationMemberRole(ctx context.Context, a authz.Actor, userID, role string) (string, error)
+	// RemoveOrganisationMember ends a person's access to the organisation.
+	RemoveOrganisationMember(ctx context.Context, a authz.Actor, userID string) error
 }
 
 // SecurityDevice mirrors listUserDevices rows.

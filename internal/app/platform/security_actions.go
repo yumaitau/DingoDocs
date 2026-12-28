@@ -165,6 +165,30 @@ func (h *handler) updateMemberRole(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *handler) removeMember(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requirePerm(w, r, authz.UserManage)
+	if !ok {
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	userID, err := uuidField(f, "userId")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, "")
+		return
+	}
+	h.runAction(w, r, actor, "", func(ctx context.Context) error {
+		p := h.d.Services.AccountSecurity()
+		if p == nil {
+			return apperr.ServerFault("Account security is not available")
+		}
+		return p.RemoveOrganisationMember(ctx, actor, userID)
+	})
+}
+
 func (h *handler) revokeInvitation(w http.ResponseWriter, r *http.Request) {
 	actor, ok := h.requirePerm(w, r, authz.UserManage)
 	if !ok {
