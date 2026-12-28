@@ -17,6 +17,7 @@ export type RecentImportRun = {
   summary: ImportSummary;
   createdAt: string;
   appliedAt: string | null;
+  canManage?: boolean;
 };
 
 export type ImportsPageData = {
@@ -50,6 +51,7 @@ export type ImportPreviewData = {
   run: ImportRun;
   items: ImportItem[];
   engagement?: { id: string; name: string; reference: string };
+  canManage?: boolean;
 };
 
 export type OrganisationImportState = { message?: string; error?: string };

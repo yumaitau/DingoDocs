@@ -460,4 +460,30 @@ func TestPageDataAndActions(t *testing.T) {
 			t.Fatalf("soft-deleted client engagement leaked into imports dropdown: %+v", page.Engagements)
 		}
 	}
+
+	// Reviewer on the engagement cannot stage, apply, or discard imports:
+	// dropdown excludes it and recentRuns/preview report canManage=false.
+	revID := h.user(org, "reviewer")
+	h.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'reviewer')`, org, page.Engagements[0].ID, revID)
+	revCookie := h.cookie(revID)
+	rec = h.do("GET", "/api/app/importsexchange/imports", nil, map[string]string{"Cookie": revCookie})
+	if rec.Code != 200 {
+		t.Fatalf("reviewer imports page: %d %s", rec.Code, rec.Body.String())
+	}
+	var revPage ImportsPageData
+	_ = json.Unmarshal(rec.Body.Bytes(), &revPage)
+	if len(revPage.Engagements) != 0 {
+		t.Fatalf("reviewer should have no writable import engagements, got %+v", revPage.Engagements)
+	}
+	for _, r := range revPage.RecentRuns {
+		if r.CanManage {
+			t.Fatalf("reviewer recentRun.CanManage = true, want false: %+v", r)
+		}
+	}
+	if len(revPage.RecentRuns) > 0 {
+		pRec := h.do("GET", "/api/app/importsexchange/imports/"+revPage.RecentRuns[0].ID, nil, map[string]string{"Cookie": revCookie})
+		if pRec.Code != 200 || strings.Contains(pRec.Body.String(), `"canManage":true`) {
+			t.Fatalf("reviewer import preview => %d %s, want canManage=false", pRec.Code, pRec.Body.String())
+		}
+	}
 }

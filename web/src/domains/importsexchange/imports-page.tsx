@@ -345,7 +345,7 @@ export default function ImportsPage() {
                         {run.status === "previewed" ? "Review" : "View"}
                       </Link>
                     </Button>
-                    {run.status === "previewed" ? (
+                    {run.status === "previewed" && run.canManage !== false ? (
                       <DiscardRunButton run={run} />
                     ) : null}
                   </div>

@@ -94,7 +94,9 @@ export default function ImportPreviewPage() {
     throw query.error;
   }
   const preview = query.data;
+  const canManage = preview.canManage ?? true;
   const isPreviewed = preview.run.status === "previewed";
+  const canMutate = isPreviewed && canManage;
   const selectableIds = preview.items
     .filter((item) => item.action !== "duplicate")
     .map((item) => item.id);
@@ -189,12 +191,12 @@ export default function ImportPreviewPage() {
               <p className="text-sm text-slate-500">
                 {preview.run.summary.new} new · {preview.run.summary.duplicate}{" "}
                 duplicates
-                {isPreviewed && selectableIds.length
+                {canMutate && selectableIds.length
                   ? ` · ${checkedIds.size} selected`
                   : ""}
               </p>
             </div>
-            {isPreviewed && (
+            {canMutate && (
               <div className="flex flex-wrap items-center gap-2">
                 {selectableIds.length > 0 ? (
                   <>
@@ -360,8 +362,8 @@ export default function ImportPreviewPage() {
           {visibleItems.length > 0 ? (
             <ul className="divide-y">
               {visibleItems.map((item) => {
-                const disabled = item.action === "duplicate" || !isPreviewed;
-                const checked = isPreviewed
+                const disabled = item.action === "duplicate" || !canMutate;
+                const checked = canMutate
                   ? checkedIds.has(item.id)
                   : item.selected;
                 return (

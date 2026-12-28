@@ -366,12 +366,24 @@ type RecentImportRun struct {
 	Summary             json.RawMessage `json:"summary"`
 	CreatedAt           db.Time         `json:"createdAt"`
 	AppliedAt           *db.Time        `json:"appliedAt"`
+	CanManage           bool            `json:"canManage"`
 }
 
 type importPreviewPageBody struct {
 	Run        Run             `json:"run"`
 	Items      []Item          `json:"items"`
 	Engagement *PageEngagement `json:"engagement,omitempty"`
+	CanManage  bool            `json:"canManage"`
+}
+
+func rolesWithPermission(p authz.Permission) []string {
+	var out []string
+	for _, r := range authz.Roles {
+		if authz.HasPermission(r, p) {
+			out = append(out, string(r))
+		}
+	}
+	return out
 }
 
 func (h *handlers) importsPage(w http.ResponseWriter, r *http.Request) {
@@ -387,12 +399,49 @@ func (h *handlers) importsPage(w http.ResponseWriter, r *http.Request) {
 		RecentRuns:  []RecentImportRun{},
 		TimeZone:    actor.TimeZone,
 	}
+	orgWideAuthor := authz.IsOrganisationWideRole(actor.Role) && authz.HasPermission(authz.Role(actor.Role), authz.FindingCreate)
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
+		engRoles := map[string]string{}
+		if !orgWideAuthor {
+			mRows, err := q.Query(ctx, `select engagement_id::text, role::text from engagement_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null`, actor.OrganisationID, actor.UserID)
+			if err != nil {
+				return err
+			}
+			for mRows.Next() {
+				var eid, role string
+				if err := mRows.Scan(&eid, &role); err != nil {
+					mRows.Close()
+					return err
+				}
+				engRoles[eid] = role
+			}
+			mRows.Close()
+			if err := mRows.Err(); err != nil {
+				return err
+			}
+		}
+
 		var args db.Args
-		where := db.And("e.organisation_id = "+args.Add(actor.OrganisationID), "e.deleted_at is null",
-			"e.archived_at is null", "e.status not in ('archived', 'cancelled')",
-			authz.EngagementVisibility(actor, "e.id", &args))
+		eparts := []string{
+			"e.organisation_id = " + args.Add(actor.OrganisationID),
+			"e.deleted_at is null",
+			"e.archived_at is null",
+			"e.status not in ('archived', 'cancelled')",
+			authz.EngagementVisibility(actor, "e.id", &args),
+		}
+		if !orgWideAuthor {
+			eparts = append(eparts, `exists (
+  select 1 from engagement_members em
+  where em.organisation_id = e.organisation_id
+    and em.engagement_id = e.id
+    and em.user_id = `+args.Add(actor.UserID)+`
+    and em.deleted_at is null
+    and em.role::text = any(`+args.Add(rolesWithPermission(authz.FindingCreate))+`::text[])
+)`)
+		}
+		where := db.And(eparts...)
 		rows, err := q.Query(ctx, `select e.id, e.name, e.reference from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id and c.deleted_at is null
 where `+where+` order by e.name asc, e.id asc`, args.Values()...)
@@ -417,7 +466,8 @@ where `+where+` order by e.name asc, e.id asc`, args.Values()...)
 			"e.deleted_at is null", "c.deleted_at is null",
 			authz.EngagementVisibility(actor, "ir.engagement_id", &rargs))
 		rrows, err := q.Query(ctx, `select ir.id, ir.engagement_id, e.name, e.reference, ir.adapter, ir.source_filename,
-  ir.status, ir.summary, ir.created_at, ir.applied_at
+  ir.status, ir.summary, ir.created_at, ir.applied_at,
+  (e.archived_at is null and e.status not in ('archived', 'cancelled'))
 from import_runs ir
 join engagements e on e.id = ir.engagement_id and e.organisation_id = ir.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -429,11 +479,13 @@ where `+rwhere+` order by ir.created_at desc, ir.id desc limit 25`, rargs.Values
 		for rrows.Next() {
 			var run RecentImportRun
 			var summary []byte
+			var writable bool
 			if err := rrows.Scan(&run.ID, &run.EngagementID, &run.EngagementName, &run.EngagementReference,
-				&run.Adapter, &run.SourceFilename, &run.Status, &summary, &run.CreatedAt, &run.AppliedAt); err != nil {
+				&run.Adapter, &run.SourceFilename, &run.Status, &summary, &run.CreatedAt, &run.AppliedAt, &writable); err != nil {
 				return err
 			}
 			run.Summary = summary
+			run.CanManage = writable && (orgWideAuthor || authz.HasPermission(authz.Role(engRoles[run.EngagementID]), authz.FindingCreate))
 			data.RecentRuns = append(data.RecentRuns, run)
 		}
 		return rrows.Err()
@@ -465,9 +517,24 @@ func (h *handlers) importPreviewPage(w http.ResponseWriter, r *http.Request) {
 		}
 		body = importPreviewPageBody{Run: run, Items: items}
 		var eng PageEngagement
-		if err := h.d.DB.Q(ctx).QueryRow(ctx, `select e.id, e.name, e.reference from engagements e
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null limit 1`, run.EngagementID, actor.OrganisationID).Scan(&eng.ID, &eng.Name, &eng.Reference); err == nil {
+		var writable bool
+		if err := h.d.DB.Q(ctx).QueryRow(ctx, `select e.id, e.name, e.reference,
+  (e.archived_at is null and e.status not in ('archived', 'cancelled'))
+from engagements e
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null limit 1`, run.EngagementID, actor.OrganisationID).Scan(&eng.ID, &eng.Name, &eng.Reference, &writable); err == nil {
 			body.Engagement = &eng
+			if writable {
+				roles, err := h.d.Checker.RolesForOperation(ctx, actor.UserID, actor.OrganisationID, run.EngagementID)
+				if err != nil {
+					return err
+				}
+				for _, role := range roles {
+					if authz.HasPermission(role, authz.FindingCreate) {
+						body.CanManage = true
+						break
+					}
+				}
+			}
 		}
 		return nil
 	})

@@ -810,4 +810,73 @@ describe("import preview page", () => {
       expect(router.state.location.pathname).toBe("/imports"),
     );
   });
+
+  it("hides discard and apply actions when canManage is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/app/importsexchange/imports") {
+          return json({
+            engagements: [],
+            adapters: ["nuclei"],
+            canExport: false,
+            recentRuns: [
+              {
+                id: runId,
+                engagementId,
+                engagementName: "Northstar",
+                engagementReference: "NS-1",
+                adapter: "nuclei",
+                sourceFilename: "readonly.jsonl",
+                status: "previewed",
+                summary: { total: 1, new: 1, duplicate: 0, selected: 0 },
+                createdAt: "2026-12-27T01:00:00Z",
+                appliedAt: null,
+                canManage: false,
+              },
+            ],
+          });
+        }
+        return json({
+          run: {
+            id: runId,
+            adapter: "nuclei",
+            sourceFilename: "readonly.jsonl",
+            sourceSha256: "abc123",
+            status: "previewed",
+            engagementId,
+            summary: { total: 1, new: 1, duplicate: 0, selected: 1 },
+          },
+          items: [
+            {
+              id: "0197f30f-122c-7000-8000-0000000000cc",
+              title: "Open admin endpoint",
+              severity: "high",
+              assetIdentifier: "api.example.test",
+              action: "create",
+              selected: true,
+            },
+          ],
+          canManage: false,
+        });
+      }),
+    );
+
+    renderAt("/imports");
+    expect(await screen.findByText("readonly.jsonl")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Discard/ })).toBeNull();
+    cleanup();
+
+    renderAt(`/imports/${runId}`);
+    expect(
+      await screen.findByRole("heading", { name: "Import preview · NUCLEI" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Import selected" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Discard preview" }),
+    ).toBeNull();
+    expect(screen.getByLabelText("Import Open admin endpoint")).toBeDisabled();
+  });
 });
