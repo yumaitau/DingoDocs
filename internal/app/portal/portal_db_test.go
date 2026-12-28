@@ -842,6 +842,17 @@ source_provenance = '{"jiraKey":"SEC-INTERNAL"}'::jsonb, reviewer_id = $2 where 
 			t.Errorf("portal payload exposes %q", forbidden)
 		}
 	}
+	// The client's own contacts are named; staff are not.
+	names := map[string]*string{}
+	for _, c := range p.Comments {
+		names[c.Body] = c.ContactName
+	}
+	if own := names["Safe client comment"]; own == nil || *own == "" {
+		t.Errorf("contact name = %v", own)
+	}
+	if staff, ok := names["Ping @tester"]; !ok || staff != nil {
+		t.Errorf("staff name reached the client: %v (comment present %t)", staff, ok)
+	}
 	if len(p.RetestAttempts) != 1 || p.RetestAttempts[0].Status != "scheduled" || p.RetestAttempts[0].ScheduledFor == nil {
 		t.Fatalf("attempts = %+v", p.RetestAttempts)
 	}
@@ -1815,4 +1826,48 @@ select $1, organisation_id, report_id, 2, 'draft', content, false from report_ve
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestPortalRetestRequestIsNotDuplicated(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	ca := actorOf(f.client)
+	request := func() error {
+		return f.in(f.client, func(ctx context.Context) error {
+			_, _, err := f.svc.RequestRetest(ctx, ca, ids["findingVisible"], "please")
+			return err
+		})
+	}
+	// Two requests at once open one retest.
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { errs <- request() }()
+	}
+	var opened, refused int
+	for range 2 {
+		var e *apperr.Error
+		switch err := <-errs; {
+		case err == nil:
+			opened++
+		case errors.As(err, &e) && e.Message == "A retest is already open for this finding":
+			refused++
+		default:
+			t.Fatal(err)
+		}
+	}
+	if opened != 1 || refused != 1 {
+		t.Fatalf("opened %d, refused %d", opened, refused)
+	}
+	// A completed retest does not block the next one.
+	f.exec(`update retest_attempts set status = 'completed', outcome = 'not_remediated', completed_at = now() where finding_id = $1`, ids["findingVisible"])
+	if err := request(); err != nil {
+		t.Fatal(err)
+	}
+	// Staff could not complete a retest of a closed finding, so none is opened.
+	f.exec(`update retest_attempts set status = 'completed', outcome = 'fixed', completed_at = now() where finding_id = $1`, ids["findingVisible"])
+	f.exec(`update findings set status = 'closed' where id = $1`, ids["findingVisible"])
+	var e *apperr.Error
+	if err := request(); !errors.As(err, &e) || e.Message != "A retest cannot be requested for a closed finding" {
+		t.Fatal(err)
+	}
 }

@@ -67,6 +67,8 @@ export type PortalComment = {
   targetId: string;
   body: string;
   parentId: string | null;
+  /** Set for portal contacts; staff are shown as the assessment team. */
+  contactName: string | null;
   createdAt: string;
   editedAt: string | null;
 };

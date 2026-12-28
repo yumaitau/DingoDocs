@@ -19,6 +19,7 @@ import {
   Area,
   field,
   Field,
+  formatDateTime,
   mappingText,
   sectionQueryOptions,
   severities,
@@ -38,7 +39,24 @@ const complianceOptions = [
   "Essential Eight",
 ] as const;
 
-type Comment = { id: string; body: string; visibility: string };
+type Comment = {
+  id: string;
+  body: string;
+  visibility: string;
+  parentId: string | null;
+  authorName: string | null;
+  fromClient: boolean;
+  createdAt: string;
+};
+
+type RemediationUpdate = {
+  id: string;
+  status: string;
+  owner: string | null;
+  note: string | null;
+  submittedByName: string | null;
+  createdAt: string;
+};
 
 export type FindingRow = {
   id: string;
@@ -75,6 +93,7 @@ export type FindingRow = {
   dueAt: string | null;
   evidenceIds: string[];
   comments: Comment[];
+  remediationUpdates: RemediationUpdate[];
   comparison: {
     latest: { version: number };
     changes: Array<{ field: string }>;
@@ -93,6 +112,7 @@ type SectionData = {
   assets: Array<{ id: string; name: string }>;
   qaIssues: Array<{ code: string; findingId?: string; message: string }>;
   captionImages: Record<string, Array<{ id: string; name: string }>>;
+  timeZone: string;
   canAuthorFindings?: boolean;
   canApproveFindings?: boolean;
 };
@@ -429,6 +449,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
             onToggleSelect={toggleSelect}
             canAuthor={canAuthor}
             canTransition={canTransition}
+            timeZone={data.timeZone}
           />
         ))}
         {!rows.length ? (
@@ -454,6 +475,7 @@ function FindingRecord({
   onToggleSelect,
   canAuthor,
   canTransition,
+  timeZone,
 }: {
   finding: FindingRow;
   engagementId: string;
@@ -463,6 +485,7 @@ function FindingRecord({
   onToggleSelect: (findingId: string) => void;
   canAuthor: boolean;
   canTransition: boolean;
+  timeZone: string;
 }) {
   const base = `/api/app/findings/findings/${encodeURIComponent(finding.id)}`;
   const bound = { engagementId };
@@ -839,14 +862,52 @@ function FindingRecord({
               </div>
             )}
           </details>
+          {finding.remediationUpdates.length ? (
+            <details open className="rounded-lg border p-4">
+              <summary className="cursor-pointer font-medium">
+                Client remediation ({finding.remediationUpdates.length})
+              </summary>
+              <ul className="mt-3 space-y-2">
+                {finding.remediationUpdates.map((update) => (
+                  <li key={update.id} className="rounded bg-muted p-3 text-sm">
+                    <p className="font-medium first-letter:uppercase">
+                      {update.status.replaceAll("_", " ")}
+                    </p>
+                    {update.note ? (
+                      <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
+                        {update.note}
+                      </p>
+                    ) : null}
+                    <p className="mt-1 text-xs text-slate-600">
+                      {update.submittedByName ?? "Client contact"} ·{" "}
+                      {formatDateTime(update.createdAt, timeZone)}
+                      {update.owner ? ` · owner ${update.owner}` : ""}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
           <details className="rounded-lg border p-4">
             <summary className="cursor-pointer font-medium">
               Comments ({finding.comments.length})
             </summary>
             <div className="mt-3 space-y-2">
-              {finding.comments.map((item) => (
-                <div key={item.id} className="rounded bg-muted p-3 text-sm">
-                  <p>{item.body}</p>
+              {threaded(finding.comments).map((item) => (
+                <div
+                  key={item.id}
+                  className={`rounded bg-muted p-3 text-sm ${item.parentId ? "ml-4" : ""}`}
+                >
+                  <p className="text-xs text-slate-600">
+                    <span className="font-medium text-slate-800">
+                      {item.authorName ?? "Former member"}
+                    </span>
+                    {item.fromClient ? " (client)" : ""} ·{" "}
+                    {formatDateTime(item.createdAt, timeZone)}
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
+                    {item.body}
+                  </p>
                   <p className="mt-1 text-xs text-slate-500">
                     {item.visibility}
                   </p>
@@ -881,6 +942,17 @@ function FindingRecord({
       </div>
     </article>
   );
+}
+
+/** Each comment followed by its replies, in the order they were written. */
+function threaded(comments: Comment[]) {
+  const ids = new Set(comments.map((item) => item.id));
+  return comments
+    .filter((item) => !item.parentId || !ids.has(item.parentId))
+    .flatMap((root) => [
+      root,
+      ...comments.filter((item) => item.parentId === root.id),
+    ]);
 }
 
 function TransitionForm({

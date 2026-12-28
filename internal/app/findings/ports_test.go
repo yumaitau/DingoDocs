@@ -275,7 +275,7 @@ values ($1,$2,$3,'RT-1','Retestable','high','published',1,1,now())`, finding, or
 		for _, e := range f.events.Events[before:] {
 			got = append(got, e.EventType)
 			if e.EventType == "retest.requested" {
-				if e.Title != "Retest requested for RT-1" || e.ActionURL != "/engagements/"+engagement+"?view=findings" || e.EngagementID != engagement ||
+				if e.Title != "Retest requested for RT-1" || e.ActionURL != "/engagements/"+engagement+"?view=retesting" || e.EngagementID != engagement ||
 					e.Payload["attemptId"] != attempt || e.Payload["findingId"] != finding || e.Payload["identifier"] != "RT-1" || e.OrganisationID != org || e.ActorUserID != ownerID {
 					t.Fatalf("%+v", e)
 				}

@@ -7,6 +7,7 @@ package portal
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -207,15 +208,19 @@ order by ev.created_at desc, ev.id desc`, args.Values()...)
 		}
 	}
 	if len(targetIDs) > 0 {
-		rows, err = q.Query(ctx, `select id, target_type, target_id, body, parent_id, created_at, edited_at
-from comments where organisation_id = $1 and visibility = 'client' and target_type in ('finding', 'report') and target_id = any($2::uuid[]) and deleted_at is null
-order by created_at asc, id asc`, a.OrganisationID, targetIDs)
+		rows, err = q.Query(ctx, `select c.id, c.target_type, c.target_id, c.body, c.parent_id, c.created_at, c.edited_at,
+case when m.role::text = any($3) then u.name end
+from comments c
+left join users u on u.id = c.author_id
+left join organisation_members m on m.user_id = c.author_id and m.organisation_id = c.organisation_id
+where c.organisation_id = $1 and c.visibility = 'client' and c.target_type in ('finding', 'report') and c.target_id = any($2::uuid[]) and c.deleted_at is null
+order by c.created_at asc, c.id asc`, a.OrganisationID, targetIDs, []string{string(authz.ClientUser), string(authz.ClientAdministrator)})
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var c PortalComment
-			if err := rows.Scan(&c.ID, &c.TargetType, &c.TargetID, &c.Body, &c.ParentID, &c.CreatedAt, &c.EditedAt); err != nil {
+			if err := rows.Scan(&c.ID, &c.TargetType, &c.TargetID, &c.Body, &c.ParentID, &c.CreatedAt, &c.EditedAt, &c.ContactName); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -613,15 +618,29 @@ func (s *Service) requestRetest(ctx context.Context, a Actor, expectedEngagement
 		if err := s.requireWritableInternalEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
 			return err
 		}
+		// The update lock makes concurrent requests for one finding queue, so
+		// the open-retest check below cannot be raced.
 		var lockedVersion int
-		if err := q.QueryRow(ctx, `select version from findings
+		var status string
+		if err := q.QueryRow(ctx, `select version, status::text from findings
 where id = $1 and organisation_id = $2 and engagement_id = $3 and client_visible = true and published_at is not null
-  and status::text = any($4) and deleted_at is null limit 1 for share`,
-			findingID, a.OrganisationID, f.EngagementID, visibleFindingStatuses).Scan(&lockedVersion); err != nil {
+  and status::text = any($4) and deleted_at is null limit 1 for update`,
+			findingID, a.OrganisationID, f.EngagementID, visibleFindingStatuses).Scan(&lockedVersion, &status); err != nil {
 			if db.IsNoRows(err) {
 				return authz.PortalNotFound()
 			}
 			return err
+		}
+		if !slices.Contains(retestableFindingStatuses, status) {
+			return apperr.Conflict("A retest cannot be requested for a " + status + " finding")
+		}
+		var open bool
+		if err := q.QueryRow(ctx, `select exists (select 1 from retest_attempts where organisation_id = $1 and finding_id = $2 and status = any($3))`,
+			a.OrganisationID, findingID, openRetestStatuses).Scan(&open); err != nil {
+			return err
+		}
+		if open {
+			return apperr.Conflict("A retest is already open for this finding")
 		}
 		err := q.QueryRow(ctx, `insert into retest_attempts (organisation_id, finding_id, requested_by, status, notes, original_finding_version, original_snapshot, remediation_snapshot)
 select $1::uuid, f.id, $3::uuid, 'requested', $4::text, f.version, `+findingSnapshotSQL("f")+`,
@@ -646,7 +665,7 @@ returning `+attemptColumns(""), a.OrganisationID, findingID, a.UserID, nullableS
 	}
 	ev := events.Event{
 		OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "retest.requested",
-		Title: "Retest requested for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings",
+		Title: "Retest requested for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=retesting",
 		EngagementID: f.EngagementID,
 		Payload:      map[string]any{"attemptId": attempt.ID, "findingId": f.ID, "identifier": f.Identifier},
 	}

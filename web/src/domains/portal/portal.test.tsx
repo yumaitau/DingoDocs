@@ -380,6 +380,51 @@ describe("portal engagement page", () => {
     expect(screen.getByText("No updates yet")).toBeVisible();
   });
 
+  it("names comment authors and offers one retest at a time", async () => {
+    const data = engagementData();
+    const comment = {
+      targetType: "finding",
+      targetId: findingId,
+      parentId: null,
+      createdAt: "2026-01-02T00:00:00.000Z",
+      editedAt: null,
+    };
+    data.comments = [
+      {
+        ...comment,
+        id: "c1",
+        body: "Is it fixed?",
+        contactName: "Dana Client",
+      },
+      { ...comment, id: "c2", body: "Not yet.", contactName: null },
+    ];
+    data.retestAttempts = [
+      {
+        id: "a1",
+        findingId,
+        status: "requested",
+        outcome: null,
+        scheduledFor: null,
+        requestedAt: "2026-01-03T00:00:00.000Z",
+        completedAt: null,
+      },
+    ];
+    mockFetch(() => data);
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    expect(await screen.findByText(/^Dana Client ·/)).toBeVisible();
+    expect(screen.getByText(/^Assessment team ·/)).toBeVisible();
+    expect(
+      screen.getByText(
+        "A retest has been requested. The assessment team will schedule it.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Request retest" })).toBeNull();
+  });
+
   it("hides every write control for read-only grants", async () => {
     mockFetch(() => engagementData("read_only"));
     renderAt(

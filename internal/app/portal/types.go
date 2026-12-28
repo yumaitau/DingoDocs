@@ -134,13 +134,16 @@ type PortalEvidence struct {
 // member emails) and the author id are not sent: the TS page rendered only
 // body/createdAt/editedAt and never shipped them to the browser.
 type PortalComment struct {
-	ID         string   `json:"id"`
-	TargetType string   `json:"targetType"`
-	TargetID   string   `json:"targetId"`
-	Body       string   `json:"body"`
-	ParentID   *string  `json:"parentId"`
-	CreatedAt  db.Time  `json:"createdAt"`
-	EditedAt   *db.Time `json:"editedAt"`
+	ID         string  `json:"id"`
+	TargetType string  `json:"targetType"`
+	TargetID   string  `json:"targetId"`
+	Body       string  `json:"body"`
+	ParentID   *string `json:"parentId"`
+	// ContactName is set when a portal contact wrote the comment. Staff are
+	// never named to the client; the portal shows them as the assessment team.
+	ContactName *string  `json:"contactName"`
+	CreatedAt   db.Time  `json:"createdAt"`
+	EditedAt    *db.Time `json:"editedAt"`
 }
 
 // RemediationUpdate is a remediation_updates row.

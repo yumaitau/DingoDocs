@@ -495,6 +495,9 @@ function FindingCard({
   const attempts = portal.retestAttempts.filter(
     (attempt) => attempt.findingId === finding.id,
   );
+  const openRetest = attempts.find((attempt) =>
+    ["requested", "scheduled"].includes(attempt.status),
+  );
   const comments = portal.comments.filter(
     (comment) =>
       comment.targetType === "finding" && comment.targetId === finding.id,
@@ -693,21 +696,35 @@ function FindingCard({
               <h4 className="flex items-center gap-2 text-sm font-semibold">
                 <RefreshCcw className="size-4" /> Request retest
               </h4>
-              <textarea
-                name="note"
-                rows={2}
-                maxLength={5000}
-                placeholder="What changed and what should be verified?"
-                className="w-full rounded-md border p-3 text-sm"
-              />
-              <ActionError error={retest.error} />
-              <Button
-                type="submit"
-                variant="secondary"
-                disabled={retest.pending}
-              >
-                Request retest
-              </Button>
+              {openRetest ? (
+                <p className="text-sm text-slate-600">
+                  {openRetest.scheduledFor
+                    ? `A retest is scheduled for ${formatDateTime(openRetest.scheduledFor, timeZone)}.`
+                    : "A retest has been requested. The assessment team will schedule it."}
+                </p>
+              ) : finding.status === "closed" ? (
+                <p className="text-sm text-slate-600">
+                  This finding is closed, so it cannot be retested.
+                </p>
+              ) : (
+                <>
+                  <textarea
+                    name="note"
+                    rows={2}
+                    maxLength={5000}
+                    placeholder="What changed and what should be verified?"
+                    className="w-full rounded-md border p-3 text-sm"
+                  />
+                  <ActionError error={retest.error} />
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    disabled={retest.pending}
+                  >
+                    Request retest
+                  </Button>
+                </>
+              )}
             </form>
             <form
               onSubmit={comment.submit(`${base}/add-comment`, {
@@ -1000,6 +1017,7 @@ function CommentList({
             >
               {comment.body}
               <p className="mt-1 text-[11px] text-slate-600">
+                {comment.contactName ?? "Assessment team"} ·{" "}
                 {formatDateTime(comment.createdAt, timeZone)}
                 {comment.editedAt ? " · edited" : ""}
               </p>
@@ -1012,6 +1030,7 @@ function CommentList({
                     >
                       {reply.body}
                       <p className="mt-1 text-[11px] text-slate-500">
+                        {reply.contactName ?? "Assessment team"} ·{" "}
                         {formatDateTime(reply.createdAt, timeZone)}
                         {reply.editedAt ? " · edited" : ""}
                       </p>

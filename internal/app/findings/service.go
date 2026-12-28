@@ -1623,10 +1623,33 @@ where `+db.And(conds...)+` order by rm.created_at desc, rm.id desc`, args.Values
 // EngagementFinding is a getEngagementFindings row.
 type EngagementFinding struct {
 	Finding
-	AssetIDs    []string  `json:"assetIds"`
-	EvidenceIDs []string  `json:"evidenceIds"`
-	Comments    []Comment `json:"comments"`
+	AssetIDs    []string         `json:"assetIds"`
+	EvidenceIDs []string         `json:"evidenceIds"`
+	Comments    []FindingComment `json:"comments"`
+	// RemediationUpdates are what the client reported in the portal, newest first.
+	RemediationUpdates []FindingRemediationUpdate `json:"remediationUpdates"`
 }
+
+// FindingComment is a comment with its author, so staff can tell a client's
+// question from a colleague's note.
+type FindingComment struct {
+	Comment
+	AuthorName *string `json:"authorName"`
+	FromClient bool    `json:"fromClient"`
+}
+
+// FindingRemediationUpdate is a client's remediation report on a finding.
+type FindingRemediationUpdate struct {
+	ID            string  `json:"id"`
+	Status        string  `json:"status"`
+	Owner         *string `json:"owner"`
+	Note          *string `json:"note"`
+	SubmittedName *string `json:"submittedByName"`
+	CreatedAt     db.Time `json:"createdAt"`
+}
+
+// clientRoles are the membership roles of portal contacts.
+var clientRoles = []string{string(authz.ClientUser), string(authz.ClientAdministrator)}
 
 // EngagementFindings mirrors getEngagementFindings. userID "" = no viewer.
 func (s *Service) EngagementFindings(ctx context.Context, org, engagementID, userID string) ([]EngagementFinding, error) {
@@ -1659,7 +1682,7 @@ where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null a
 		}
 		index[f.ID] = len(out)
 		ids = append(ids, f.ID)
-		out = append(out, EngagementFinding{Finding: f, AssetIDs: []string{}, EvidenceIDs: []string{}, Comments: []Comment{}})
+		out = append(out, EngagementFinding{Finding: f, AssetIDs: []string{}, EvidenceIDs: []string{}, Comments: []FindingComment{}, RemediationUpdates: []FindingRemediationUpdate{}})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil || len(ids) == 0 {
@@ -1712,24 +1735,49 @@ where ef.finding_id = any($1::uuid[]) and ef.organisation_id = $2 and ev.deleted
 	}
 	var args db.Args
 	org1, ids2 := args.Add(org), args.Add(ids)
-	visible := authz.VisibleToAuthor("visibility", "author_id", userID, &args)
-	cr, err := q.Query(ctx, `select `+commentColumns+` from comments where organisation_id = `+org1+
-		` and target_type = 'finding' and target_id = any(`+ids2+`::uuid[]) and deleted_at is null and `+visible+
-		` order by created_at asc, id asc`, args.Values()...)
+	visible := authz.VisibleToAuthor("c.visibility", "c.author_id", userID, &args)
+	cr, err := q.Query(ctx, `select c.id, c.target_id, c.body, c.visibility, c.parent_id, c.author_id, c.created_at, c.edited_at, u.name,
+coalesce(m.role::text = any(`+args.Add(clientRoles)+`), false)
+from comments c
+left join users u on u.id = c.author_id
+left join organisation_members m on m.user_id = c.author_id and m.organisation_id = c.organisation_id
+where c.organisation_id = `+org1+` and c.target_type = 'finding' and c.target_id = any(`+ids2+`::uuid[]) and c.deleted_at is null and `+visible+`
+order by c.created_at asc, c.id asc`, args.Values()...)
 	if err != nil {
 		return nil, err
 	}
 	defer cr.Close()
 	for cr.Next() {
-		c, err := scanComment(cr)
-		if err != nil {
+		c := FindingComment{Comment: Comment{OrganisationID: org, TargetType: "finding", Mentions: []string{}}}
+		if err := cr.Scan(&c.ID, &c.TargetID, &c.Body, &c.Visibility, &c.ParentID, &c.AuthorID, &c.CreatedAt, &c.EditedAt, &c.AuthorName, &c.FromClient); err != nil {
 			return nil, err
 		}
 		if i, ok := index[c.TargetID]; ok {
 			out[i].Comments = append(out[i].Comments, c)
 		}
 	}
-	return out, cr.Err()
+	if err := cr.Err(); err != nil {
+		return nil, err
+	}
+	cr.Close()
+	ur, err := q.Query(ctx, `select r.finding_id, r.id, r.status, r.owner, r.note, u.name, r.created_at
+from remediation_updates r left join users u on u.id = r.submitted_by
+where r.organisation_id = $1 and r.finding_id = any($2::uuid[]) order by r.created_at desc, r.id desc`, org, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer ur.Close()
+	for ur.Next() {
+		var findingID string
+		var u FindingRemediationUpdate
+		if err := ur.Scan(&findingID, &u.ID, &u.Status, &u.Owner, &u.Note, &u.SubmittedName, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		if i, ok := index[findingID]; ok {
+			out[i].RemediationUpdates = append(out[i].RemediationUpdates, u)
+		}
+	}
+	return out, ur.Err()
 }
 
 // AssertFindingEngagement mirrors assertFindingEngagement.
@@ -1853,7 +1901,7 @@ values ($1,$2,$3,'requested',$4,$5,$6,$7) returning `+retestColumns,
 	}
 	s.d.Events.Emit(ctx, events.Event{
 		OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "retest.requested",
-		Title: "Retest requested for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings",
+		Title: "Retest requested for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=retesting",
 		EngagementID: f.EngagementID,
 		Payload:      map[string]any{"attemptId": attempt.ID, "findingId": f.ID, "identifier": f.Identifier},
 	})

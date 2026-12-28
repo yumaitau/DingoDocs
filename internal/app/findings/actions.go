@@ -487,6 +487,7 @@ type FindingsSectionData struct {
 	Assets             []engagementAsset         `json:"assets"`
 	QaIssues           []QaLintIssue             `json:"qaIssues"`
 	CaptionImages      map[string][]CaptionImage `json:"captionImages"`
+	TimeZone           string                    `json:"timeZone"`
 	CanAuthorFindings  bool                      `json:"canAuthorFindings"`
 	CanApproveFindings bool                      `json:"canApproveFindings"`
 }
@@ -530,7 +531,7 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 		x.writeErr(w, r, err)
 		return
 	}
-	data := FindingsSectionData{Findings: []FindingView{}, Templates: []TemplateOption{}, Evidence: []EvidenceOption{}}
+	data := FindingsSectionData{Findings: []FindingView{}, Templates: []TemplateOption{}, Evidence: []EvidenceOption{}, TimeZone: a.TimeZone}
 	err = x.run(r, a, func(ctx context.Context) error {
 		roles, err := x.checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
 		if err != nil {

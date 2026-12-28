@@ -95,6 +95,20 @@ function sampleFinding(overrides: Partial<FindingRow> = {}): FindingRow {
         id: "comment-1",
         body: "Verified against staging API.",
         visibility: "team",
+        parentId: null,
+        authorName: "Priya Tester",
+        fromClient: false,
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+    ],
+    remediationUpdates: [
+      {
+        id: "update-1",
+        status: "partially_remediated",
+        owner: "Platform",
+        note: "Deployed in 4.2.1",
+        submittedByName: "Dana Client",
+        createdAt: "2026-12-02T00:00:00.000Z",
       },
     ],
     comparison: {
@@ -607,6 +621,10 @@ describe("FindingsSection", () => {
     expect(
       screen.getByText("Verified against staging API."),
     ).toBeInTheDocument();
+    expect(screen.getByText("Priya Tester")).toBeInTheDocument();
+    expect(screen.getByText("Client remediation (1)")).toBeVisible();
+    expect(screen.getByText("Deployed in 4.2.1")).toBeVisible();
+    expect(screen.getByText(/Dana Client .*owner Platform/)).toBeVisible();
     const commentForm = screen
       .getByRole("button", { name: "Add comment" })
       .closest("form")!;
@@ -1622,6 +1640,7 @@ describe("FindingsLibraryPage", () => {
       dueAt: null,
       evidenceIds: [],
       comments: [],
+      remediationUpdates: [],
       comparison: null,
     };
 

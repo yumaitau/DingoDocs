@@ -482,6 +482,36 @@ values ($1,'scanner','dd_svc_',$2,$3,$4,'service',$5)`, orgA, authz.TokenHash(sv
 		}
 	})
 
+	t.Run("tells staff who wrote each comment and what the client reported", func(t *testing.T) {
+		contact := f.user("Portal Contact")
+		f.member(orgA, contact, "client_user")
+		f.exec(`insert into comments (organisation_id, target_type, target_id, body, visibility, author_id) values ($1,'finding',$2,'Is the export affected?','client',$3)`, orgA, findingID, contact)
+		f.exec(`insert into remediation_updates (organisation_id, finding_id, submitted_by, status, owner, note, created_at) values
+($1,$2,$3,'in_progress',null,null,now() - interval '1 hour'), ($1,$2,$3,'remediated','Platform','Deployed in 4.2.1',now())`, orgA, findingID, contact)
+		rows := must(tenant(f, orgA, func(ctx context.Context) ([]EngagementFinding, error) {
+			return f.svc.EngagementFindings(ctx, orgA, engagement, reviewerID)
+		}))
+		row := rows[slices.IndexFunc(rows, func(r EngagementFinding) bool { return r.ID == findingID })]
+		var client, team int
+		for _, c := range row.Comments {
+			if c.AuthorName == nil || *c.AuthorName == "" || c.FromClient != (c.Body == "Is the export affected?") {
+				t.Fatalf("%q by %v, from client %t", c.Body, c.AuthorName, c.FromClient)
+			}
+			if c.FromClient {
+				client++
+			} else {
+				team++
+			}
+		}
+		if client != 1 || team == 0 {
+			t.Fatal(client, team)
+		}
+		u := row.RemediationUpdates
+		if len(u) != 2 || u[0].Status != "remediated" || deref(u[0].Owner) != "Platform" || deref(u[0].Note) != "Deployed in 4.2.1" || deref(u[0].SubmittedName) != "Portal Contact" || u[1].Status != "in_progress" {
+			t.Fatalf("%+v", u)
+		}
+	})
+
 	t.Run("enforces independent peer review, QA, approval versions, and audited overrides", func(t *testing.T) {
 		transition := func(a Actor, id, to string, canOverride bool, reason, comment *string) (Finding, error) {
 			return tenant(f, orgA, func(ctx context.Context) (Finding, error) {
