@@ -28,7 +28,6 @@
     "assetIdentifier": "host.test",
     "port": 443,
     "protocol": "tcp",
-    "cvssScore": 0,
     "references": [],
     "fingerprint": "e85c3697945f715774eff22e91e14dcd5cef7f0dd8ea20fdeda03e4d9c24faf8"
    }
@@ -45,7 +44,6 @@
     "remediation": "Fix it",
     "severity": "high",
     "assetIdentifier": "host.test",
-    "cvssScore": 0,
     "fingerprint": "9ba9b1048e72972af8b2d653ace8a65faf4972fd572a74a9c75cf1584822e482"
    }
   ]
@@ -77,7 +75,6 @@
     "remediation": "Fix",
     "severity": "high",
     "assetIdentifier": "burp.test",
-    "cvssScore": 0,
     "fingerprint": "c9c2e166fc71468443020d3e875e8fff48da6ab53da19ec6693ba8726efd78c5"
    }
   ]
@@ -685,7 +682,6 @@
     "remediation": "",
     "severity": "high",
     "assetIdentifier": "z.test",
-    "cvssScore": 0,
     "fingerprint": "4c6f7a15c08e63fdb32548754dcbc37f3cace74d11ba88e8bfd2759657274e10"
    }
   ]

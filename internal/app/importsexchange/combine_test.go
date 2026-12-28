@@ -55,6 +55,16 @@ func TestCombineScannerRecords(t *testing.T) {
 	}
 }
 
+func TestCombinedTargetsAreInNaturalOrder(t *testing.T) {
+	text := *combineItems([]pendingItem{
+		record("X", "low", "10.0.0.10", "D", 443, 0), record("X", "low", "10.0.0.9", "D", 8443, 0),
+		record("X", "low", "db-2", "D", 0, 0), record("X", "low", "10.0.0.9", "D", 443, 0),
+	}).Description
+	if !strings.HasPrefix(text, "Affected:\n\n- 10.0.0.9 port 443\n- 10.0.0.9 port 8443\n- 10.0.0.10 port 443\n- db-2\n\nD") {
+		t.Fatal(text)
+	}
+}
+
 func TestCombinedDetailFitsTheEditor(t *testing.T) {
 	var same, different []pendingItem
 	for i := range 400 {
