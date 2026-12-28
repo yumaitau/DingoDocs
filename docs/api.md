@@ -6,7 +6,7 @@ JSON request bodies are limited to 1 MiB (scanner imports to about 4 MB, for up 
 
 Create personal access tokens or service-account keys under **Integrations and automation**. Select the minimum scopes and an expiry (90 days by default, 365 days at most). A scope is not enough on its own: a personal key also needs its owner's role permissions, and service-account keys are limited as described in [Agent workflows](agent-workflows.md). Plaintext beginning `dd_pat_` or `dd_svc_` is displayed once; only its prefix and SHA-256 hash are stored. Send it as `Authorization: Bearer <token>`. Personal keys stop working when their owner leaves the organisation or is disabled, and revoked/expired credentials are rejected. Resource queries always derive the organisation from the credential and ignore client-supplied tenant identifiers.
 
-Live-testing scopes include `notes:write` (testing-journal notes and timeline events) and `imports:write` (scanner ingest). Scanner ingest always creates **draft** findings. There is no API to publish a finding from MCP.
+Live-testing scopes include `notes:write` (testing-journal notes and timeline events) and `imports:write` (scanner ingest). Scanner ingest always creates **draft** findings; send `combine: true` to make one finding for records with the same title and severity. There is no API to publish a finding from MCP.
 
 ```bash
 curl -H "Authorization: Bearer $DINGODOCS_API_KEY" \

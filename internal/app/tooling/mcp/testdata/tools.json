@@ -699,6 +699,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+        },
+        "combine": {
+          "description": "Set to true to make one finding for records with the same title and severity, linked to every affected asset. Scanners repeat a weakness for each host, so this is usually what a write-up needs.",
+          "type": "boolean"
         }
       },
       "required": ["engagementId", "adapter"],

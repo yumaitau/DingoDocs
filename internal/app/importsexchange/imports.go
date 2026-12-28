@@ -944,6 +944,8 @@ type IngestInput struct {
 	Bytes        []byte
 	ApplyCreates *bool
 	AttemptID    string
+	// Combine makes one finding for records with the same title and severity.
+	Combine bool
 }
 
 // IngestScannerImport mirrors ingestScannerImport.
@@ -1012,7 +1014,7 @@ where organisation_id = $1 and target_type = 'import_run' and target_id = $2 and
 					ids = append(ids, item.ID)
 				}
 			}
-			_, e, err := s.applyInScope(ctx, actor, runID, ids, false)
+			_, e, err := s.applyInScope(ctx, actor, runID, ids, in.Combine)
 			if err != nil {
 				return err
 			}
@@ -1034,7 +1036,11 @@ where organisation_id = $1 and target_type = 'import_run' and target_id = $2 and
 		for i, item := range items {
 			summaryItems[i] = scanner.SummaryItem{Title: item.Title, Severity: item.Severity, Action: item.Action, AssetIdentifier: item.AssetIdentifier}
 		}
-		summary := scanner.SummariseIngest(in.Adapter, run.SourceFilename, summaryItems, len(applied))
+		drafts := map[string]bool{}
+		for _, a := range applied {
+			drafts[a.FindingID] = true
+		}
+		summary := scanner.SummariseIngest(in.Adapter, run.SourceFilename, summaryItems, len(drafts))
 		result = &Ingested{Run: run, Items: items, Applied: applied, Publication: "draft", Summary: summary}
 		if receipt != nil {
 			var meta map[string]any

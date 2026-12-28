@@ -134,3 +134,51 @@ func TestCombinedImportCreatesOneFindingForManyHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestIngestCanCombineRecords(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Combine ingest")
+	_, engagementID := f.engagement(org)
+	admin := authz.Actor{OrganisationID: org, UserID: f.user(org, "organisation_owner"), Role: "organisation_owner"}
+	ingest := func(prefix string, combine bool) *Ingested {
+		t.Helper()
+		source := csvBytes(prefix+",Weak "+prefix+",medium,a.test,Old", prefix+",Weak "+prefix+",medium,b.test,Old", prefix+",Weak "+prefix+",medium,c.test,Old")
+		got, err := f.svc.IngestScannerImport(f.ctx, admin, IngestInput{EngagementID: engagementID, Adapter: "csv", Filename: "scan.csv", Bytes: source, Combine: combine})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for _, c := range []struct {
+		prefix  string
+		combine bool
+		drafts  int64
+	}{{"tls", true, 1}, {"ssh", false, 3}} {
+		got := ingest(c.prefix, c.combine)
+		if n := f.scalar(`select count(*) from findings where engagement_id = $1 and title = $2`, engagementID, "Weak "+c.prefix); n.(int64) != c.drafts {
+			t.Fatalf("%s findings = %v", c.prefix, n)
+		}
+		if want := fmt.Sprintf("Records: 3 (%d new drafts, 0 duplicates skipped)", c.drafts); len(got.Applied) != 3 || !strings.Contains(got.Summary.Note, want) {
+			t.Fatalf("%d applied, note %q", len(got.Applied), got.Summary.Note)
+		}
+	}
+}
+
+func TestScannerImportRequestCombine(t *testing.T) {
+	parse := func(combine any) (scannerImportRequest, error) {
+		return parseScannerImportRequest(func(key string) any {
+			if v, ok := map[string]any{"adapter": "csv", "content": "x", "combine": combine}[key]; ok {
+				return v
+			}
+			return jsUndefined{}
+		})
+	}
+	for value, want := range map[any]bool{jsUndefined{}: false, true: true, false: false} {
+		if got, err := parse(value); err != nil || got.Combine != want {
+			t.Errorf("%v => %v %v", value, got.Combine, err)
+		}
+	}
+	if _, err := parse("yes"); err == nil {
+		t.Error("text was accepted as a boolean")
+	}
+}

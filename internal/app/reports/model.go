@@ -4,12 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+
+	"dingodocs/internal/naturalsort"
 )
 
 // Ports of src/lib/reports/document-blocks.ts, src/lib/reports/model-layout.ts,
 // src/server/services/report-client-view.ts (pure part) and report-diff.ts.
+
+const maxAssetLines = 10
 
 // ReportableFindingStatuses mirrors reportableFindingStatuses.
 var ReportableFindingStatuses = []string{
@@ -306,6 +311,15 @@ func FindingFieldBlocks(f FindingModel) []fieldBlock {
 		}
 		return strings.Join(out, "\n")
 	}
+	// A short list reads best one to a line. A long one, such as every host on
+	// a network, would fill pages that way.
+	assets := func(names []string) string {
+		names = slices.SortedFunc(slices.Values(names), naturalsort.Compare)
+		if len(names) > maxAssetLines {
+			return strings.Join(names, ", ")
+		}
+		return list(names)
+	}
 	mappings := func(raw []json.RawMessage) string {
 		var out []string
 		for _, entry := range raw {
@@ -350,7 +364,7 @@ func FindingFieldBlocks(f FindingModel) []fieldBlock {
 		{"Remediation", deref(f.Remediation), true},
 		{"References", list(f.References), false},
 		{"Mappings", mappings(f.Mappings), false},
-		{"Affected assets", list(f.AffectedAssets), false},
+		{"Affected assets", assets(f.AffectedAssets), false},
 		{"CWE", deref(f.CWE), false},
 		{"OWASP", deref(f.OWASP), false},
 		{"Attack techniques", list(f.AttackTechniques), false},

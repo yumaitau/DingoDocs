@@ -133,15 +133,15 @@ func findingWriteUp() *Schema {
 	)
 }
 
-func scannerInput() *Schema {
-	return Obj(
+func scannerInput(extra ...Field) *Schema {
+	return Obj(append([]Field{
 		F("engagementId", uuid()),
 		F("adapter", adapter()),
 		F("attemptId", uuid().Opt().Describe("Reuse this UUID when retrying the same import attempt")),
 		F("filename", Str().Trim().Min(1).Max(240).Opt()),
 		F("content", Str().Min(1).Max(maxScannerImportBytes).Opt()),
 		F("filePath", Str().Min(1).Max(4_096).Opt()),
-	)
+	}, extra...)...)
 }
 
 func engagementOnly() *Schema { return Obj(F("engagementId", uuid())) }
@@ -306,7 +306,7 @@ var Tools = []*Tool{
 		Name: "ingest_scanner_results", Title: "Ingest scanner results",
 		Description:    "Parse output from any supported scanner or platform (the adapter field lists them, including Nmap, Nessus, Burp, Nuclei, SARIF and Trivy), create draft findings and assets for new records, and write a testing-journal note plus timeline entry. Findings stay draft and are never auto-published. Provide exactly one of content or filePath.",
 		RequiredScopes: []string{"imports:write"}, Annotations: writes,
-		InputSchema: scannerInput(),
+		InputSchema: scannerInput(F("combine", Bool().Opt().Describe("Set to true to make one finding for records with the same title and severity, linked to every affected asset. Scanners repeat a weakness for each host, so this is usually what a write-up needs."))),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
 			return api.IngestScannerResults(ctx, in, "ingest")
 		},

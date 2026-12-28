@@ -2772,6 +2772,11 @@
                       "ingest"
                     ],
                     "default": "ingest"
+                  },
+                  "combine": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Set to true to make one finding for records with the same title and severity, linked to every affected asset. Scanners repeat a weakness for each host, so this is usually what a write-up needs."
                   }
                 }
               }
@@ -3985,6 +3990,11 @@
               "ingest"
             ],
             "default": "ingest"
+          },
+          "combine": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set to true to make one finding for records with the same title and severity, linked to every affected asset. Scanners repeat a weakness for each host, so this is usually what a write-up needs."
           }
         }
       },

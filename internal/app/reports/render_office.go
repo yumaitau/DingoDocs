@@ -10,10 +10,13 @@ import (
 	_ "image/png"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"dingodocs/internal/naturalsort"
 )
 
 // ---- stored zip (src/lib/reports/office-zip.ts) --------------------------
@@ -146,7 +149,7 @@ func renderXLSX(m *DocumentModel) []byte {
 			f.Identifier, f.Title, displayLabel(f.Severity), displayLabel(f.Status), deref(f.ExecutiveSummary), deref(f.TechnicalDetail),
 			deref(f.ReproductionSteps), deref(f.ProofOfConcept), deref(f.BusinessImpact), deref(f.TechnicalImpact),
 			deref(f.Remediation), strings.Join(f.References, "; "), strings.Join(mapping, "; "),
-			strings.Join(f.AffectedAssets, "; "), deref(f.CWE), deref(f.OWASP), strings.Join(f.AttackTechniques, "; "),
+			strings.Join(slices.SortedFunc(slices.Values(f.AffectedAssets), naturalsort.Compare), "; "), deref(f.CWE), deref(f.OWASP), strings.Join(f.AttackTechniques, "; "),
 			deref(f.CVE), deref(f.EPSSScore), kev, strings.Join(f.ComplianceTags, "; "), deref(f.CVSSScore), deref(f.CVSSVector),
 		})
 	}

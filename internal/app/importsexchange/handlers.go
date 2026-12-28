@@ -37,6 +37,7 @@ type scannerImportRequest struct {
 	Filename  string
 	Content   string
 	Mode      string
+	Combine   bool
 }
 
 // detached runs a mutating handler on a context that ignores client
@@ -122,6 +123,13 @@ func parseScannerImportRequest(get func(string) any) (scannerImportRequest, erro
 	default:
 		issues = append(issues, zodInvalidValue([]string{"preview", "ingest"}, "mode"))
 	}
+	switch v := get("combine").(type) {
+	case jsUndefined:
+	case bool:
+		out.Combine = v
+	default:
+		issues = append(issues, zodInvalidType("boolean", v, "combine"))
+	}
 	if len(issues) > 0 {
 		return out, zodError(issues...)
 	}
@@ -179,6 +187,14 @@ func (h *handlers) scannerImportFromForm(r *http.Request) (scannerImportRequest,
 		mode = "ingest"
 	}
 	fields["mode"] = mode
+	// A form can only send text.
+	switch v := form.get("combine"); v {
+	case nil, "":
+	case "true", "false":
+		fields["combine"] = v == "true"
+	default:
+		fields["combine"] = v
+	}
 	return parseScannerImportRequest(func(key string) any {
 		if v, ok := fields[key]; ok {
 			return v
@@ -247,7 +263,7 @@ func (h *handlers) postEngagementImports(w http.ResponseWriter, r *http.Request)
 	}
 	ingested, err := h.svc.IngestScannerImport(r.Context(), actor, IngestInput{
 		EngagementID: engagementID, Adapter: parsed.Adapter, AttemptID: parsed.AttemptID,
-		Filename: parsed.Filename, Bytes: content,
+		Filename: parsed.Filename, Bytes: content, Combine: parsed.Combine,
 	})
 	if err != nil {
 		writeErr(w, r, err)

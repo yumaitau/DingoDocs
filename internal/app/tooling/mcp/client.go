@@ -337,6 +337,9 @@ func (c *Client) IngestScannerResults(ctx context.Context, input *jsonv.Object, 
 		"content", content,
 		"mode", mode,
 	)
+	if combine, has := input.Get("combine"); has {
+		body.Set("combine", combine)
+	}
 	return c.jsonRequest(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/imports", "POST", body)
 }
 
