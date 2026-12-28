@@ -628,7 +628,9 @@ export function SchedulePage() {
             <h3 className="text-sm font-semibold">Recurrence</h3>
             <p className="mt-1 text-xs text-slate-500">
               Set weekly, monthly, or quarterly cadence. Create the next
-              occurrence as a proposed engagement with shifted dates.
+              occurrence as a proposed engagement with shifted dates. It starts
+              with the current assets, team, and scope, which needs approval
+              again.
             </p>
           </div>
           <ul className="divide-y">

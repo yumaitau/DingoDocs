@@ -12,6 +12,8 @@ Use **Imports & Exports** to stage scanner and platform exports across 21 suppor
 
 When an engagement has more than a dozen assets or evidence files, the lists for linking them gain a search box. The **Select** button beside it ticks every match, and items you have ticked stay selected when a search hides them.
 
+On **Schedule**, a recurring engagement's next occurrence starts with the same assets, team and scope. The scope arrives as a draft that must be approved again, and client portal access is granted afresh.
+
 On the **Methodology** tab, each runbook step shows its notes, linked finding, evidence and task, and who finished it and when, including on archived engagements. **Show outstanding steps only** hides finished steps.
 
 On the **Tasks** page, **My tasks** shows only tasks assigned to you, in the list or on the board, and unfinished tasks past their due date are marked **Overdue**. **Your task queue** on the dashboard lists your own next five tasks.

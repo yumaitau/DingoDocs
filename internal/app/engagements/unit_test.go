@@ -235,7 +235,12 @@ func TestParseDateTimeInTimeZone(t *testing.T) {
 
 func TestAddPeriod(t *testing.T) {
 	for in, want := range map[[2]string]string{
-		{"2026-01-31", "monthly"}:   "2026-03-03",
+		{"2026-01-31", "monthly"}:   "2026-02-28",
+		{"2028-01-31", "monthly"}:   "2028-02-29",
+		{"2026-03-31", "monthly"}:   "2026-04-30",
+		{"2026-02-28", "monthly"}:   "2026-03-28",
+		{"2026-11-30", "quarterly"}: "2027-02-28",
+		{"2026-12-31", "monthly"}:   "2027-01-31",
 		{"2026-01-01", "weekly"}:    "2026-01-08",
 		{"2026-11-15", "quarterly"}: "2027-02-15",
 	} {

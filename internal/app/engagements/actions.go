@@ -1646,22 +1646,26 @@ where id = $3 and organisation_id = $4 and deleted_at is null`, emptyToNil(recur
 	ok(w, "")
 }
 
-// addPeriod mirrors planning.ts addPeriod (UTC date arithmetic with JS
-// setUTCMonth overflow semantics, which Go's AddDate shares).
+// addPeriod moves a date on by one recurrence. A day the later month does not
+// have becomes that month's last day, so 31 January recurs on 28 February
+// rather than in March.
 func addPeriod(isoDate, recurrence string) string {
 	d, err := time.Parse("2006-01-02", isoDate)
 	if err != nil {
 		return isoDate
 	}
+	months := 3
 	switch recurrence {
 	case "weekly":
-		d = d.AddDate(0, 0, 7)
+		return d.AddDate(0, 0, 7).Format("2006-01-02")
 	case "monthly":
-		d = d.AddDate(0, 1, 0)
-	default:
-		d = d.AddDate(0, 3, 0)
+		months = 1
 	}
-	return d.Format("2006-01-02")
+	next := d.AddDate(0, months, 0)
+	if next.Day() != d.Day() {
+		next = next.AddDate(0, 0, -next.Day())
+	}
+	return next.Format("2006-01-02")
 }
 
 func (h *handlers) createNextOccurrence(w http.ResponseWriter, r *http.Request) {
@@ -1681,6 +1685,7 @@ func (h *handlers) createNextOccurrence(w http.ResponseWriter, r *http.Request) 
 		h.fail(w, r, err)
 		return
 	}
+	var createdID string
 	err = h.tenant(r, actor, func(ctx context.Context) error {
 		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
@@ -1750,6 +1755,10 @@ tags, program_id, recurrence, retain_until) values ($1, $2, $3, $4, $5, $6, 'pro
 values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, newID, actor.UserID); err != nil {
 				return err
 			}
+			if err := h.s.carryOver(ctx, actor.OrganisationID, src.ID, src.Reference, newID, actor.UserID); err != nil {
+				return err
+			}
+			createdID = newID
 			return h.s.record(ctx, auditEvent(actor, "engagement.created", "engagement", newID, map[string]any{
 				"reference": reference, "type": src.Type, "source": "recurrence", "sourceEngagementId": src.ID,
 			}))
@@ -1759,7 +1768,7 @@ values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, newID, actor.U
 		h.fail(w, r, err)
 		return
 	}
-	ok(w, "")
+	ok(w, "/engagements/"+createdID)
 }
 
 func (h *handlers) createProgram(w http.ResponseWriter, r *http.Request) {
