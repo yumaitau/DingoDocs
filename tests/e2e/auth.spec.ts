@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { postSignInEmail, signIn } from "./support/auth";
+import { openReportLink } from "./support/reports";
 
 test("sign-in is keyboard accessible", async ({ page }) => {
   await page.goto("/sign-in");
@@ -214,11 +215,10 @@ test("report workspace and live preview share the seeded report model", async ({
   await expect(
     page.getByText("Northstar Customer Portal Assessment", { exact: true }),
   ).toBeVisible();
-  const reportPath = await page
-    .getByText("Northstar Customer Portal Assessment", { exact: true })
-    .locator("../../..")
-    .getByRole("link", { name: "Open", exact: true })
-    .getAttribute("href");
+  const reportPath = await openReportLink(
+    page,
+    "Northstar Customer Portal Assessment",
+  ).getAttribute("href");
   expect(reportPath).toBeTruthy();
   await page.goto(reportPath!);
   await expect(

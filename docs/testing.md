@@ -2,6 +2,8 @@
 
 DingoDocs uses two explicit Playwright partitions. Chromium desktop and mobile cover the complete suite, including keyboard interaction, file uploads, one-time credentials, and report workflows. Lightpanda covers compatible DOM, navigation, cookie, authentication, and REST journeys. It does not replace Chromium for screenshots, video, uploads, passkeys, or other browser-specific APIs.
 
+CI runs the Go and web unit suites, not the browser suites. Run the Playwright and Tester Army suites locally before pushing changes to pages or workflows they cover.
+
 ## Local application
 
 - **Unit & PostgreSQL integration tests:** `pnpm test` runs the Go suite (`go test ./...`), the web SPA Vitest suite (`pnpm --filter web test`), and E2E support unit tests. Set `TEST_DATABASE_URL` to a migrated disposable local PostgreSQL database whose name ends in `_e2e` to run the database-backed Go integration suites (without `TEST_DATABASE_URL`, database-backed integration suites are skipped).

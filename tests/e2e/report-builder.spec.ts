@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { signIn } from "./support/auth";
+import { openReportLink } from "./support/reports";
 
 test("visual templates persist reordered code and screenshots and can be reused in a report", async ({
   page,
@@ -117,11 +118,7 @@ test("visual templates persist reordered code and screenshots and can be reused 
   await page.locator("select[name=templateId]").selectOption(templateId);
   await page.getByLabel("Report title", { exact: true }).fill(name);
   await page.getByRole("button", { name: /Create report/i }).click();
-  await page
-    .getByText(name, { exact: true })
-    .locator("../../..")
-    .getByRole("link", { name: "Open", exact: true })
-    .click();
+  await openReportLink(page, name).click();
   await page.getByRole("link", { name: "Write report", exact: true }).click();
   await expect(page.getByTestId("report-block")).toHaveCount(3);
   await page
@@ -232,11 +229,7 @@ test("OSAI starter supplies target structure and candidate identity", async ({
   await page
     .getByRole("button", { name: "Create report", exact: true })
     .click();
-  await page
-    .getByText(reportName, { exact: true })
-    .locator("../../..")
-    .getByRole("link", { name: "Open", exact: true })
-    .click();
+  await openReportLink(page, reportName).click();
   await expect(page).toHaveURL(/\/reports\/[a-f0-9-]{36}$/);
   const reportId = page.url().split("/").at(-1)!;
   await page
