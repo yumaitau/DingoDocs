@@ -145,10 +145,16 @@ func (c *Comments) subject(ctx context.Context, organisationID, targetType, targ
   client_visible and published_at is not null and status::text = any($3)
 from findings where id = $1 and organisation_id = $2 and deleted_at is null`, targetID, organisationID, visibleFindingStatuses).Scan(&s.label, &s.staffURL, &s.clientCanOpen)
 	case "report":
-		err = c.q(ctx).QueryRow(ctx, `select `+issuedTitleSQL+`, '/reports/' || r.id, r.status <> 'archived' and rv.client_visible
-  and rv.status::text in ('client_review', 'approved', 'published')
-from reports r join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version
-where r.id = $1 and r.organisation_id = $2`, targetID, organisationID).Scan(&s.label, &s.staffURL, &s.clientCanOpen)
+		err = c.q(ctx).QueryRow(ctx, `select coalesce(v.title, r.title), '/reports/' || r.id, coalesce(v.visible, false)
+from reports r
+left join lateral (
+  select `+issuedTitleSQL+` as title, true as visible
+  from report_versions rv
+  where rv.report_id = r.id and rv.organisation_id = r.organisation_id
+    and r.status <> 'archived' and rv.client_visible = true and rv.status::text = any($3)
+  order by rv.version desc limit 1
+) v on true
+where r.id = $1 and r.organisation_id = $2`, targetID, organisationID, portalReportStatuses).Scan(&s.label, &s.staffURL, &s.clientCanOpen)
 	}
 	if db.IsNoRows(err) {
 		err = nil

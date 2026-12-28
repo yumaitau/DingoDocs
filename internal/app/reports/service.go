@@ -1625,6 +1625,7 @@ from report_versions v where v.report_id = $1 and v.organisation_id = $2 and v.v
 func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Actor, reportID, toStatus string, comment *string) (*ReportRow, func(context.Context), error) {
 	var updated *ReportRow
 	var printedTitle string
+	var clientVisible bool
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
 		r, err := s.lockReportAndWritableEngagement(ctx, a.OrganisationID, reportID)
 		if err != nil {
@@ -1634,6 +1635,7 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 		if err != nil {
 			return err
 		}
+		clientVisible = v.ClientVisible
 		if printedTitle = r.Title; toStatus == "published" {
 			if m, err := parseModel(v.Content); err == nil && m.Title != "" {
 				printedTitle = m.Title
@@ -1713,8 +1715,9 @@ values ($1, $2, $3, $4, $5, $6, $7)`, a.OrganisationID, r.ID, v.ID, r.Status, to
 			Payload:   map[string]any{"reportId": updated.ID, "status": updated.Status, "engagementId": updated.EngagementID},
 		}
 		if published {
-			// The title as printed, because clients are told too.
-			e.EventType, e.Title = "report.published", "Report published: "+printedTitle
+			// The title as printed, because clients are told when the version is shared.
+			safe := clientVisible
+			e.EventType, e.Title, e.ClientSafe = "report.published", "Report published: "+printedTitle, &safe
 		} else {
 			e.EventType, e.Title = "report.transitioned", "Report transitioned to "+updated.Status+": "+updated.Title
 		}

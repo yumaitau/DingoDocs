@@ -1926,3 +1926,129 @@ select $1, organisation_id, report_id, version + 1, 'draft', content || '{"title
 		t.Fatalf("after issue the client sees %q, %s", title, status)
 	}
 }
+
+func TestRetestNotificationsRespectFindingClientVisibility(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	hiddenFinding := ids["findingHidden"]
+	visibleFinding := ids["findingVisible"]
+	// Make hiddenFinding published-but-not-client-visible so retests can run on it.
+	f.exec(`update findings set status = 'published', published_at = now(), client_visible = false where id = $1`, hiddenFinding)
+
+	newAttempt := func(findingID string) string {
+		id := newID()
+		f.exec(`insert into retest_attempts (id, organisation_id, finding_id, requested_by, status, original_finding_version)
+values ($1, $2, $3, $4, 'requested', 1)`, id, ids["orgA"], findingID, ids["tester"])
+		return id
+	}
+
+	// CancelRetest on an unshared finding must not notify clients.
+	hiddenCancel := newAttempt(hiddenFinding)
+	var cancelEvs []events.Event
+	if err := f.in(f.tester, func(ctx context.Context) error {
+		var err error
+		cancelEvs, err = f.svc.CancelRetest(ctx, f.tester, ids["engagementA"], hiddenCancel, "Not needed")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(cancelEvs) != 1 || cancelEvs[0].Audience == events.AudienceAll || cancelEvs[0].ClientSafe == nil || *cancelEvs[0].ClientSafe {
+		t.Fatalf("unshared cancel leaked to client audience: %+v", cancelEvs)
+	}
+
+	// CompleteRetest on an unshared finding must explicitly set ClientSafe=false.
+	hiddenComplete := newAttempt(hiddenFinding)
+	_, completeEvs, err := f.svc.CompleteRetestFlow(f.ctx, f.tester, CompleteInput{AttemptID: hiddenComplete, Outcome: "fixed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(completeEvs) != 1 || completeEvs[0].Audience == events.AudienceAll || completeEvs[0].ClientSafe == nil || *completeEvs[0].ClientSafe {
+		t.Fatalf("unshared complete leaked to client audience: %+v", completeEvs)
+	}
+
+	// CancelRetest and CompleteRetest on a shared finding still notify clients.
+	visibleCancel := newAttempt(visibleFinding)
+	if err := f.in(f.tester, func(ctx context.Context) error {
+		var err error
+		cancelEvs, err = f.svc.CancelRetest(ctx, f.tester, ids["engagementA"], visibleCancel, "Rescheduling")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(cancelEvs) != 1 || cancelEvs[0].Audience != events.AudienceAll || cancelEvs[0].ClientSafe == nil || !*cancelEvs[0].ClientSafe {
+		t.Fatalf("shared cancel should notify clients: %+v", cancelEvs)
+	}
+	visibleComplete := newAttempt(visibleFinding)
+	_, visibleCompleteEvs, err := f.svc.CompleteRetestFlow(f.ctx, f.tester, CompleteInput{AttemptID: visibleComplete, Outcome: "not_remediated"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(visibleCompleteEvs) != 1 || visibleCompleteEvs[0].Audience != events.AudienceAll || visibleCompleteEvs[0].ClientSafe == nil || !*visibleCompleteEvs[0].ClientSafe {
+		t.Fatalf("shared complete should notify clients: %+v", visibleCompleteEvs)
+	}
+}
+
+func TestReportCommentsKeepNotifyingClientsDuringDraftRevision(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	v1, report := ids["reportPublishedVersion"], ids["reportPublished"]
+	f.exec(`update report_versions set content = content || '{"title":"Issued Q1 Report"}', client_visible = true, published_at = now() where id = $1`, v1)
+	// Start an unpublished draft revision v2 that renames reports.title.
+	v2 := newID()
+	f.exec(`update report_versions set status = 'superseded' where id = $1`, v1)
+	f.exec(`insert into report_versions (id, organisation_id, report_id, version, status, content, created_by)
+select $1, organisation_id, report_id, version + 1, 'draft', content || '{"title":"Internal Draft v2"}', created_by from report_versions where id = $2`, v2, v1)
+	f.exec(`update reports set title = 'Internal Draft v2', status = 'draft', current_version = current_version + 1 where id = $1`, report)
+
+	var commentEvs, replyEvs, archivedEvs []events.Event
+	var created CommentRecord
+	comments := &Comments{D: f.d}
+	if err := f.in(f.tester, func(ctx context.Context) error {
+		var err error
+		created, commentEvs, err = comments.CreateComment(ctx, actorOf(f.tester), CreateInput{
+			TargetType: "report", TargetID: report, Body: "Please review section 2", Visibility: "client",
+			Title: "Comment on Internal Draft v2",
+		})
+		if err != nil {
+			return err
+		}
+		_, replyEvs, err = comments.ReplyComment(ctx, actorOf(f.tester), ReplyInput{
+			ParentID: created.ID, Body: "Updated table reference", Visibility: "client",
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hasClientEvent := func(evs []events.Event, eventType string) bool {
+		for _, e := range evs {
+			if e.EventType == eventType && !e.WebhookOnly && e.ClientSafe != nil && *e.ClientSafe &&
+				strings.Contains(e.Title, "Issued Q1 Report") && !strings.Contains(e.Title, "Internal Draft v2") {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasClientEvent(commentEvs, "comment.created") {
+		t.Fatalf("expected client-safe comment.created with issued v1 title, got %+v", commentEvs)
+	}
+	if !hasClientEvent(replyEvs, "comment.replied") {
+		t.Fatalf("expected client-safe comment.replied with issued v1 title, got %+v", replyEvs)
+	}
+
+	// Archiving the report withdraws it from the portal, so subsequent comments stay internal.
+	f.exec(`update reports set status = 'archived' where id = $1`, report)
+	if err := f.in(f.tester, func(ctx context.Context) error {
+		var err error
+		_, archivedEvs, err = comments.ReplyComment(ctx, actorOf(f.tester), ReplyInput{
+			ParentID: created.ID, Body: "Internal wrap-up", Visibility: "client",
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range archivedEvs {
+		if e.ClientSafe != nil && *e.ClientSafe {
+			t.Fatalf("archived report reply should not be client-safe: %+v", archivedEvs)
+		}
+	}
+}

@@ -1175,6 +1175,52 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 			t.Fatalf("expected %s=%s Set-Cookie on platform acceptInvitation, got %v", authz.ActiveOrganisationCookie, invOrg, resp.Header.Values("Set-Cookie"))
 		}
 	})
+
+	t.Run("client GlobalSearch uses issued report title and status, hiding redacted or draft revision titles", func(t *testing.T) {
+		clientUser := f.user("Platform Search Report Client")
+		f.member(org, clientUser, "client_user")
+		clientID := httpx.NewUUID()
+		contactID := httpx.NewUUID()
+		engID := httpx.NewUUID()
+		tplID := httpx.NewUUID()
+		reportID := httpx.NewUUID()
+		v1ID := httpx.NewUUID()
+		v2ID := httpx.NewUUID()
+		f.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Search Report Co')`, clientID, org)
+		f.exec(`insert into client_contacts (id, organisation_id, client_id, user_id, name, email) values ($1, $2, $3, $4, 'Client Contact', $5)`,
+			contactID, org, clientID, clientUser, "sr-contact-"+clientUser+"@test.invalid")
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status) values ($1, $2, $3, 'Search Report Eng', $4, 'Web', 'testing')`,
+			engID, org, clientID, "SR-"+engID[:8])
+		f.exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level) values ($1, $2, $3, 'standard')`,
+			org, engID, contactID)
+		f.exec(`insert into report_templates (id, organisation_id, name, definition) values ($1, $2, 'SR Tpl', '{}'::jsonb)`, tplID, org)
+		// Publish v1 with a redacted/issued title, then start an unpublished draft v2 that renames reports.title.
+		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, template_id, title, status, current_version, created_by)
+values ($1, $2, $3, $4, $5, 'SecretDraftTitle97', 'draft', 2, $6)`, reportID, org, clientID, engID, tplID, owner)
+		f.exec(`insert into report_versions (id, organisation_id, report_id, version, status, content, immutable, client_visible, published_at, created_by)
+values ($1, $2, $3, 1, 'superseded', '{"title":"IssuedRedactedTitle97"}'::jsonb, true, true, now(), $4)`, v1ID, org, reportID, owner)
+		f.exec(`insert into report_versions (id, organisation_id, report_id, version, status, content, immutable, client_visible, created_by)
+values ($1, $2, $3, 2, 'draft', '{"title":"SecretDraftTitle97"}'::jsonb, false, false, $4)`, v2ID, org, reportID, owner)
+
+		clientActor := authz.Actor{OrganisationID: org, UserID: clientUser, Role: "client_user", TimeZone: "UTC"}
+		var draftHits, issuedHits []SearchResult
+		if err := f.d.Auth.RunInOrganisation(context.Background(), clientActor, func(ctx context.Context) error {
+			var err error
+			if draftHits, err = f.h.GlobalSearch(ctx, clientActor, "SecretDraftTitle97", 30); err != nil {
+				return err
+			}
+			issuedHits, err = f.h.GlobalSearch(ctx, clientActor, "IssuedRedactedTitle97", 30)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(draftHits) != 0 {
+			t.Fatalf("draft/unredacted report title leaked into client GlobalSearch: %+v", draftHits)
+		}
+		if len(issuedHits) != 1 || issuedHits[0].ID != v1ID || issuedHits[0].Title == nil || *issuedHits[0].Title != "IssuedRedactedTitle97" || issuedHits[0].Subtitle == nil || *issuedHits[0].Subtitle != "published" {
+			t.Fatalf("expected issued report hit with published subtitle, got %+v", issuedHits)
+		}
+	})
 }
 
 func chiRouter() chi.Router { return chi.NewRouter() }

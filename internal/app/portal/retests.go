@@ -208,12 +208,14 @@ func (s *Service) CancelRetest(ctx context.Context, a authz.Actor, engagementID,
 		return nil, err
 	}
 	f := current.Finding
+	var clientVisible bool
 	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
 		locked, err := s.lockUnfinishedRetest(ctx, pa, f.EngagementID, f.ID, attemptID)
 		if err != nil {
 			return err
 		}
+		clientVisible = locked.finding.ClientVisible && locked.finding.PublishedAt != nil && slices.Contains(visibleFindingStatuses, locked.finding.Status)
 		if _, err := q.Exec(ctx, `update retest_attempts set status = 'cancelled' where id = $1 and organisation_id = $2`, attemptID, a.OrganisationID); err != nil {
 			return err
 		}
@@ -231,12 +233,18 @@ func (s *Service) CancelRetest(ctx context.Context, a authz.Actor, engagementID,
 	if err != nil {
 		return nil, err
 	}
-	return []events.Event{events.WithClientAudience(events.Event{
+	notClientSafe := false
+	ev := events.Event{
 		OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "retest.cancelled",
 		Title: "Retest cancelled for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=retesting",
 		EngagementID: f.EngagementID,
+		ClientSafe:   &notClientSafe,
 		Payload:      map[string]any{"attemptId": attemptID, "findingId": f.ID, "identifier": f.Identifier},
-	})}, nil
+	}
+	if clientVisible {
+		ev = events.WithClientAudience(ev)
+	}
+	return []events.Event{ev}, nil
 }
 
 func (s *Service) requireInternalAssignee(ctx context.Context, a Actor, userID string) error {
@@ -393,6 +401,7 @@ func (s *Service) CompleteRetest(ctx context.Context, a authz.Actor, in Complete
 	if comparison == nil {
 		comparison = map[string]any{}
 	}
+	var clientVisible bool
 	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
 		locked, err := s.lockOpenRetest(ctx, pa, current.Finding.EngagementID, current.Finding.ID, in.AttemptID)
@@ -400,6 +409,7 @@ func (s *Service) CompleteRetest(ctx context.Context, a authz.Actor, in Complete
 			return err
 		}
 		f := locked.finding
+		clientVisible = f.ClientVisible && f.PublishedAt != nil && slices.Contains(visibleFindingStatuses, next)
 		path, err := RetestTransitionPath(f.Status, next)
 		if err != nil {
 			return err
@@ -451,12 +461,18 @@ values ($1, $2, $3, $4, $5, $6, $7)`, pa.OrganisationID, f.ID, from, to, pa.User
 		return RetestFinding{}, nil, err
 	}
 	f := current.Finding
-	return f, []events.Event{events.WithClientAudience(events.Event{
+	notClientSafe := false
+	ev := events.Event{
 		OrganisationID: pa.OrganisationID, ActorUserID: pa.UserID, EventType: "retest.completed",
 		Title: "Retest completed for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings",
 		EngagementID: f.EngagementID,
+		ClientSafe:   &notClientSafe,
 		Payload:      map[string]any{"attemptId": in.AttemptID, "findingId": f.ID, "identifier": f.Identifier, "outcome": in.Outcome},
-	})}, nil
+	}
+	if clientVisible {
+		ev = events.WithClientAudience(ev)
+	}
+	return f, []events.Event{ev}, nil
 }
 
 // ReviseReportAfterRetest is the second half of completeRetest, run after

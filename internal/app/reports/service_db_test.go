@@ -1369,6 +1369,52 @@ and wait_event_type = 'Lock' and query ilike '%update report_versions%'`).Scan(&
 			t.Fatalf("RefreshFindings did not redact Address: %v", refreshed.Address)
 		}
 	})
+
+	t.Run("Transition report.published sets ClientSafe from version visibility", func(t *testing.T) {
+		approver := f.actor(f.approver)
+		publishWithVisibility := func(name string, clientVisible bool) *bool {
+			var repID, verID string
+			if err := f.in(f.orgA, func(ctx context.Context) error {
+				tpl, err := f.svc.CreateTemplate(ctx, meta, author, name+" Tpl", "", mustJSON(testDefinition()), nil)
+				if err != nil {
+					return err
+				}
+				created, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, name, "")
+				if err != nil {
+					return err
+				}
+				repID, verID = created.Report.ID, created.Version.ID
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.exec(`update reports set status = 'approved' where id = $1`, repID)
+			f.exec(`update report_versions set status = 'approved', render_status = 'completed', client_visible = $2 where id = $1`, verID, clientVisible)
+			before := len(f.rec.Events)
+			var emit func(context.Context)
+			if err := f.in(f.orgA, func(ctx context.Context) error {
+				var err error
+				_, emit, err = f.svc.Transition(ctx, meta, approver, repID, "published", nil)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			emit(f.ctx)
+			for _, e := range f.rec.Events[before:] {
+				if e.EventType == "report.published" && e.ActionURL == "/reports/"+repID {
+					return e.ClientSafe
+				}
+			}
+			t.Fatalf("no report.published event emitted for %s", name)
+			return nil
+		}
+		if safe := publishWithVisibility("Internal Only Report", false); safe == nil || *safe {
+			t.Fatalf("unshared publish should set ClientSafe=false, got %v", safe)
+		}
+		if safe := publishWithVisibility("Already Shared Report", true); safe == nil || !*safe {
+			t.Fatalf("shared publish should set ClientSafe=true, got %v", safe)
+		}
+	})
 }
 
 var errRollBack = errors.New("roll back")

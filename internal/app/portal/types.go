@@ -334,21 +334,23 @@ type EngagementData struct {
 
 // findingRow is the subset of the findings row portal mutations need.
 type findingRow struct {
-	ID           string
-	EngagementID string
-	Identifier   string
-	Title        string
-	Status       string
-	Version      int
-	ClientOwner  *string
-	RetestStatus *string
+	ID            string
+	EngagementID  string
+	Identifier    string
+	Title         string
+	Status        string
+	Version       int
+	ClientOwner   *string
+	RetestStatus  *string
+	ClientVisible bool
+	PublishedAt   *time.Time
 }
 
-const findingRowColumns = `f.id, f.engagement_id, f.identifier, f.title, f.status::text, f.version, f.client_owner, f.retest_status`
+const findingRowColumns = `f.id, f.engagement_id, f.identifier, f.title, f.status::text, f.version, f.client_owner, f.retest_status, f.client_visible, f.published_at`
 
 func scanFindingRow(row interface{ Scan(...any) error }) (findingRow, error) {
 	var f findingRow
-	err := row.Scan(&f.ID, &f.EngagementID, &f.Identifier, &f.Title, &f.Status, &f.Version, &f.ClientOwner, &f.RetestStatus)
+	err := row.Scan(&f.ID, &f.EngagementID, &f.Identifier, &f.Title, &f.Status, &f.Version, &f.ClientOwner, &f.RetestStatus, &f.ClientVisible, &f.PublishedAt)
 	return f, err
 }
 
