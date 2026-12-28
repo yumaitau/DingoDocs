@@ -23,6 +23,7 @@ type Finding struct {
 	Title                string          `json:"title"`
 	Status               string          `json:"status"`
 	Severity             string          `json:"severity"`
+	SeverityLocked       bool            `json:"severityLocked"`
 	RiskRating           *string         `json:"riskRating"`
 	Likelihood           *string         `json:"likelihood"`
 	Impact               *string         `json:"impact"`
@@ -68,7 +69,7 @@ func findingColumns(alias string) string {
 		p = alias + "."
 	}
 	cols := []string{"id", "organisation_id", "engagement_id", "template_id", "template_version", "template_snapshot",
-		"identifier", "title", "status::text", "severity::text", "risk_rating", "likelihood", "impact", "cvss_vector",
+		"identifier", "title", "status::text", "severity::text", "severity_locked", "risk_rating", "likelihood", "impact", "cvss_vector",
 		"cvss_score::text", "executive_summary", "technical_detail", "reproduction_steps", "proof_of_concept",
 		"business_impact", "technical_impact", "remediation", "verification_guidance", `"references"`, "mappings",
 		"cwe", "owasp", "attack_techniques", "cve", "epss_score", "kev", "compliance_tags", "retain_until",
@@ -85,7 +86,7 @@ type scanner interface{ Scan(...any) error }
 func scanFinding(row scanner) (Finding, error) {
 	var f Finding
 	err := row.Scan(&f.ID, &f.OrganisationID, &f.EngagementID, &f.TemplateID, &f.TemplateVersion, &f.TemplateSnapshot,
-		&f.Identifier, &f.Title, &f.Status, &f.Severity, &f.RiskRating, &f.Likelihood, &f.Impact, &f.CvssVector,
+		&f.Identifier, &f.Title, &f.Status, &f.Severity, &f.SeverityLocked, &f.RiskRating, &f.Likelihood, &f.Impact, &f.CvssVector,
 		&f.CvssScore, &f.ExecutiveSummary, &f.TechnicalDetail, &f.ReproductionSteps, &f.ProofOfConcept,
 		&f.BusinessImpact, &f.TechnicalImpact, &f.Remediation, &f.VerificationGuidance, &f.References, &f.Mappings,
 		&f.Cwe, &f.Owasp, &f.AttackTechniques, &f.Cve, &f.EpssScore, &f.Kev, &f.ComplianceTags, &f.RetainUntil,

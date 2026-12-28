@@ -367,7 +367,7 @@ func findingSnapshotSQL(a string) string {
  'id', ` + a + `.id, 'organisationId', ` + a + `.organisation_id, 'engagementId', ` + a + `.engagement_id,
  'templateId', ` + a + `.template_id, 'templateVersion', ` + a + `.template_version, 'templateSnapshot', ` + a + `.template_snapshot,
  'identifier', ` + a + `.identifier, 'title', ` + a + `.title, 'status', ` + a + `.status, 'severity', ` + a + `.severity,
- 'riskRating', ` + a + `.risk_rating, 'likelihood', ` + a + `.likelihood, 'impact', ` + a + `.impact,
+ 'severityLocked', ` + a + `.severity_locked, 'riskRating', ` + a + `.risk_rating, 'likelihood', ` + a + `.likelihood, 'impact', ` + a + `.impact,
  'cvssVector', ` + a + `.cvss_vector, 'cvssScore', ` + a + `.cvss_score::text, 'executiveSummary', ` + a + `.executive_summary,
  'technicalDetail', ` + a + `.technical_detail, 'reproductionSteps', ` + a + `.reproduction_steps, 'proofOfConcept', ` + a + `.proof_of_concept,
  'businessImpact', ` + a + `.business_impact, 'technicalImpact', ` + a + `.technical_impact, 'remediation', ` + a + `.remediation,

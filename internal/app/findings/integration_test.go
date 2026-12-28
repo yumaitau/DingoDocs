@@ -603,15 +603,31 @@ values ($1,'scanner','dd_svc_',$2,$3,$4,'service',$5)`, orgA, authz.TokenHash(sv
 			return f.svc.CreateDraft(ctx, author, DraftInput{EngagementID: engagement, Identifier: "F-RM",
 				NarrativeInput: NarrativeInput{Title: "Matrix derived", Severity: "low", Likelihood: strp("likely"), Impact: strp("major")}})
 		}))
-		if draft.Severity != "high" {
-			t.Fatal("matrix severity", draft.Severity)
+		if draft.Severity != "high" || draft.SeverityLocked {
+			t.Fatalf("matrix severity=%s locked=%v", draft.Severity, draft.SeverityLocked)
 		}
 		locked := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
 			return f.svc.CreateDraft(ctx, author, DraftInput{EngagementID: engagement, Identifier: "F-RM2",
 				NarrativeInput: NarrativeInput{Title: "Matrix locked", Severity: "low", SeverityLocked: true, Likelihood: strp("likely"), Impact: strp("major")}})
 		}))
-		if locked.Severity != "low" {
-			t.Fatal("locked severity", locked.Severity)
+		if locked.Severity != "low" || !locked.SeverityLocked {
+			t.Fatalf("locked severity=%s locked=%v", locked.Severity, locked.SeverityLocked)
+		}
+		// Partial patches (such as AI draft acceptance or API PATCH) preserve severity_locked.
+		patched := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.PatchNarrative(ctx, author, locked.ID, NarrativePatch{ExecutiveSummary: strp("Refined summary")}, "Refine summary")
+		}))
+		if patched.Severity != "low" || !patched.SeverityLocked {
+			t.Fatalf("patched locked finding lost severity lock: severity=%s locked=%v", patched.Severity, patched.SeverityLocked)
+		}
+		// Explicitly unlocking re-enables risk-matrix severity derivation.
+		unlocked := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.UpdateNarrative(ctx, author, locked.ID, NarrativeInput{
+				Title: "Matrix unlocked", Severity: "low", SeverityLocked: false, Likelihood: strp("likely"), Impact: strp("major"),
+			}, "Unlock severity")
+		}))
+		if unlocked.Severity != "high" || unlocked.SeverityLocked {
+			t.Fatalf("unlocked finding should re-derive matrix severity: severity=%s locked=%v", unlocked.Severity, unlocked.SeverityLocked)
 		}
 	})
 }

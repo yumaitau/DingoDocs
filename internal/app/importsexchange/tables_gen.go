@@ -73,6 +73,7 @@ var tableColumns = map[string][]column{
 		{"title", "title", "text"},
 		{"status", "status", "finding_status"},
 		{"severity", "severity", "severity"},
+		{"severityLocked", "severity_locked", "boolean"},
 		{"riskRating", "risk_rating", "text"},
 		{"likelihood", "likelihood", "text"},
 		{"impact", "impact", "text"},

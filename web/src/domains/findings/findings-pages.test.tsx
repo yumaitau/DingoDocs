@@ -1974,6 +1974,7 @@ describe("FindingsLibraryPage", () => {
       identifier: "F-101",
       title: "Draft SQLi",
       severity: "high",
+      severityLocked: true,
       status: "draft",
       version: 1,
       approvedVersion: null,
@@ -2017,6 +2018,7 @@ describe("FindingsLibraryPage", () => {
       id: "f-review",
       identifier: "F-102",
       title: "In-review XSS",
+      severityLocked: false,
       status: "ready_for_review",
     };
 
@@ -2076,14 +2078,24 @@ describe("FindingsLibraryPage", () => {
       within(draftCard).queryByLabelText("Authorised workflow override"),
     ).toBeNull();
     expect(
+      within(draftCard).getByLabelText(
+        "Lock severity (skip risk-matrix override)",
+      ),
+    ).toBeChecked();
+    expect(
       within(draftCard).getByRole("button", { name: "Save new version" }),
     ).toBeInTheDocument();
 
-    // Second finding (ready_for_review): authoring disabled, template apply & AI hidden,
-    // no transitions available for a tester.
+    // Second finding (ready_for_review): authoring disabled, template apply hidden,
+    // no transitions available for a tester, and severityLocked=false renders unchecked.
     const reviewCard = screen
       .getByRole("heading", { name: "In-review XSS" })
       .closest("article")!;
+    expect(
+      within(reviewCard).getByLabelText(
+        "Lock severity (skip risk-matrix override)",
+      ),
+    ).not.toBeChecked();
     expect(
       within(reviewCard).getByText(
         /Content can only be edited while the finding is in draft/i,

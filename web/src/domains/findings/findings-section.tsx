@@ -78,6 +78,7 @@ export type FindingRow = {
   title: string;
   status: string;
   severity: string;
+  severityLocked?: boolean;
   version: number;
   templateVersion: number | null;
   approvedVersion: number | null;
@@ -711,7 +712,11 @@ function FindingRecord({
                   </select>
                 </Field>
                 <label className="flex items-center gap-2 text-sm sm:col-span-2">
-                  <input type="checkbox" name="severityLocked" />
+                  <input
+                    type="checkbox"
+                    name="severityLocked"
+                    defaultChecked={Boolean(finding.severityLocked)}
+                  />
                   Lock severity (skip risk-matrix override)
                 </label>
                 <Field label="CVSS score">

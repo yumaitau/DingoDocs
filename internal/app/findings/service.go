@@ -822,13 +822,13 @@ func (s *Service) CreateDraft(ctx context.Context, a Actor, in DraftInput) (Find
 			return err
 		}
 		out, err = scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `insert into findings
-(organisation_id, engagement_id, identifier, title, severity, likelihood, impact, cvss_vector, cvss_score,
+(organisation_id, engagement_id, identifier, title, severity, severity_locked, likelihood, impact, cvss_vector, cvss_score,
  executive_summary, technical_detail, reproduction_steps, proof_of_concept, business_impact, technical_impact,
  remediation, verification_guidance, "references", mappings, cwe, owasp, attack_techniques, cve, compliance_tags,
  client_owner, due_at, retain_until, author_id, source_provenance)
-values ($1,$2,$3,$4,$5::text::severity,$6,$7,$8,$9::text::numeric,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
+values ($1,$2,$3,$4,$5::text::severity,$6,$7,$8,$9,$10::text::numeric,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
 returning `+findingColumns(""),
-			a.OrganisationID, in.EngagementID, strings.TrimSpace(in.Identifier), strings.TrimSpace(in.Title), severity,
+			a.OrganisationID, in.EngagementID, strings.TrimSpace(in.Identifier), strings.TrimSpace(in.Title), severity, in.SeverityLocked,
 			trimPtr(in.Likelihood), trimPtr(in.Impact), trimPtr(in.CvssVector), scoreText,
 			trimPtr(in.ExecutiveSummary), trimPtr(in.TechnicalDetail), trimPtr(in.ReproductionSteps), trimPtr(in.ProofOfConcept),
 			trimPtr(in.BusinessImpact), trimPtr(in.TechnicalImpact), trimPtr(in.Remediation), trimPtr(in.VerificationGuidance),
@@ -1009,6 +1009,7 @@ func (s *Service) UpdateNarrative(ctx context.Context, a Actor, findingID string
 		sets := []string{
 			"title = " + args.Add(in.Title),
 			"severity = " + args.Add(severity) + "::text::severity",
+			"severity_locked = " + args.Add(in.SeverityLocked),
 		}
 		optional := func(column string, v *string) {
 			if v != nil {
@@ -1058,7 +1059,7 @@ func (s *Service) UpdateNarrative(ctx context.Context, a Actor, findingID string
 // NarrativePatch is patchFindingNarrative's partial input.
 type NarrativePatch struct {
 	Title, Severity                                              *string
-	SeverityLocked                                               bool
+	SeverityLocked                                               *bool
 	Likelihood, Impact, CvssVector, CvssScore                    *string
 	ExecutiveSummary, TechnicalDetail, ReproductionSteps         *string
 	ProofOfConcept, BusinessImpact, TechnicalImpact, Remediation *string
@@ -1109,8 +1110,12 @@ where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.delete
 			}
 			return current
 		}
+		severityLocked := cur.SeverityLocked
+		if p.SeverityLocked != nil {
+			severityLocked = *p.SeverityLocked
+		}
 		in := NarrativeInput{
-			Title: deref(or(p.Title, &cur.Title)), Severity: deref(or(p.Severity, &cur.Severity)), SeverityLocked: p.SeverityLocked,
+			Title: deref(or(p.Title, &cur.Title)), Severity: deref(or(p.Severity, &cur.Severity)), SeverityLocked: severityLocked,
 			Likelihood: or(p.Likelihood, cur.Likelihood), Impact: or(p.Impact, cur.Impact), CvssVector: or(p.CvssVector, cur.CvssVector),
 			CvssScore: or(p.CvssScore, cur.CvssScore), ExecutiveSummary: or(p.ExecutiveSummary, cur.ExecutiveSummary),
 			TechnicalDetail: or(p.TechnicalDetail, cur.TechnicalDetail), ReproductionSteps: or(p.ReproductionSteps, cur.ReproductionSteps),

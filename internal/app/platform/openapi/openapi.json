@@ -700,7 +700,7 @@
     "/reports/{id}/transition": {
       "post": {
         "summary": "Transition a report workflow status",
-        "description": "Publishing, superseding and archiving require report:publish; review gates require finding:approve. Service-account (dd_svc) keys are always refused these transitions with 403 service_account_forbidden. changes_requested needs a comment, which this endpoint does not accept, so request changes in the UI.",
+        "description": "Publishing, superseding and archiving require report:publish; review gates require finding:approve. Service-account (dd_svc) keys are always refused these transitions with 403 service_account_forbidden. Moving to changes_requested requires a non-empty comment.",
         "security": [
           {
             "bearerAuth": [
@@ -6212,6 +6212,7 @@
           "title",
           "status",
           "severity",
+          "severityLocked",
           "riskRating",
           "likelihood",
           "impact",
@@ -6312,6 +6313,9 @@
               "high",
               "critical"
             ]
+          },
+          "severityLocked": {
+            "type": "boolean"
           },
           "riskRating": {
             "type": [
