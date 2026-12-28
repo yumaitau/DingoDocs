@@ -896,7 +896,7 @@ func (h *handlers) exportFindings(w http.ResponseWriter, r *http.Request) {
 	latest := LatestRemediation(portal.RemediationUpdates)
 	rows := make([]SheetRow, 0, len(portal.Findings))
 	for _, f := range portal.Findings {
-		row := SheetRow{Identifier: f.Identifier, Title: f.Title, Severity: f.Severity, Status: f.Status}
+		row := SheetRow{Identifier: f.Identifier, Title: f.Title, Severity: f.Severity, Status: f.Status, AffectedAssets: f.AffectedAssets}
 		if f.ClientOwner != nil {
 			row.ClientOwner = *f.ClientOwner
 		}

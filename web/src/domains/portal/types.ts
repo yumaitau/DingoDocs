@@ -42,6 +42,7 @@ export type PortalFinding = {
   businessImpact: string | null;
   remediation: string | null;
   verificationGuidance: string | null;
+  affectedAssets?: string[];
   clientOwner: string | null;
   dueAt: string | null;
   retestStatus: string | null;

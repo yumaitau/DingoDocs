@@ -63,7 +63,7 @@ func TestFindingsToCSVQuotesAfterNeutralising(t *testing.T) {
 
 func TestFindingsToCSVHeaderAndTrailingNewline(t *testing.T) {
 	out := FindingsToCSV(nil)
-	if out != "identifier,title,severity,status,clientOwner,dueAt,retestStatus,remediationStatus\n" {
+	if out != "identifier,title,severity,status,clientOwner,dueAt,retestStatus,remediationStatus,affectedAssets\n" {
 		t.Fatalf("%q", out)
 	}
 }
@@ -428,5 +428,22 @@ func TestPortalHandlersAuthenticateBeforeUUIDAndSetNoStore(t *testing.T) {
 				t.Fatalf("missing no-store header: %q", rec.Header().Get("Cache-Control"))
 			}
 		})
+	}
+}
+
+func TestSheetListsAffectedAssets(t *testing.T) {
+	if got := firstDataRow(func(r *SheetRow) { r.AffectedAssets = []string{"a.test", "b, c"} }); !strings.HasSuffix(got, `,"a.test; b, c"`) {
+		t.Fatal(got)
+	}
+	if got := firstDataRow(func(r *SheetRow) { r.AffectedAssets = []string{"=cmd()"} }); !strings.HasSuffix(got, ",'=cmd()") {
+		t.Fatal(got)
+	}
+	// A spreadsheet cell holds at most 32,767 characters.
+	names := make([]string, 2_000)
+	for i := range names {
+		names[i] = strings.Repeat("n", 100)
+	}
+	if got := assetCell(names); len(got) > 32_767 || !strings.HasSuffix(got, " more") {
+		t.Fatal(len(got))
 	}
 }

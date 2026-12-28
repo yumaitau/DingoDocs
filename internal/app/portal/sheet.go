@@ -11,6 +11,7 @@ import (
 	"hash/crc32"
 	"regexp"
 	"strings"
+	"unicode/utf16"
 )
 
 // SheetRow mirrors PortalSheetRow.
@@ -23,6 +24,7 @@ type SheetRow struct {
 	DueAt             string
 	RetestStatus      string
 	RemediationStatus string
+	AffectedAssets    []string
 }
 
 var sheetHeaders = []string{
@@ -34,10 +36,30 @@ var sheetHeaders = []string{
 	"dueAt",
 	"retestStatus",
 	"remediationStatus",
+	"affectedAssets",
 }
 
 func (r SheetRow) cells() []string {
-	return []string{r.Identifier, r.Title, r.Severity, r.Status, r.ClientOwner, r.DueAt, r.RetestStatus, r.RemediationStatus}
+	return []string{r.Identifier, r.Title, r.Severity, r.Status, r.ClientOwner, r.DueAt, r.RetestStatus, r.RemediationStatus, assetCell(r.AffectedAssets)}
+}
+
+// maxCellText is under the 32,767 characters a spreadsheet cell can hold.
+const maxCellText = 32_000
+
+func assetCell(names []string) string {
+	var out strings.Builder
+	length := 0
+	for i, name := range names {
+		length += len(utf16.Encode([]rune(name))) + 2
+		if length > maxCellText {
+			return out.String() + "; " + itoa(len(names)-i) + " more"
+		}
+		if i > 0 {
+			out.WriteString("; ")
+		}
+		out.WriteString(name)
+	}
+	return out.String()
 }
 
 // FindingsToCSV mirrors findingsToCsv.

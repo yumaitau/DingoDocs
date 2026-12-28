@@ -90,20 +90,22 @@ type ScopeItem struct {
 
 // PortalFinding is the client-safe finding projection (no technical detail).
 type PortalFinding struct {
-	ID                   string   `json:"id"`
-	Identifier           string   `json:"identifier"`
-	Title                string   `json:"title"`
-	Status               string   `json:"status"`
-	Severity             string   `json:"severity"`
-	ExecutiveSummary     *string  `json:"executiveSummary"`
-	BusinessImpact       *string  `json:"businessImpact"`
-	Remediation          *string  `json:"remediation"`
-	VerificationGuidance *string  `json:"verificationGuidance"`
-	ClientOwner          *string  `json:"clientOwner"`
-	DueAt                *db.Time `json:"dueAt"`
-	RetestStatus         *string  `json:"retestStatus"`
-	Version              int      `json:"version"`
-	PublishedAt          *db.Time `json:"publishedAt"`
+	ID                   string  `json:"id"`
+	Identifier           string  `json:"identifier"`
+	Title                string  `json:"title"`
+	Status               string  `json:"status"`
+	Severity             string  `json:"severity"`
+	ExecutiveSummary     *string `json:"executiveSummary"`
+	BusinessImpact       *string `json:"businessImpact"`
+	Remediation          *string `json:"remediation"`
+	VerificationGuidance *string `json:"verificationGuidance"`
+	// AffectedAssets are names only, as in the client's copy of the report.
+	AffectedAssets []string `json:"affectedAssets"`
+	ClientOwner    *string  `json:"clientOwner"`
+	DueAt          *db.Time `json:"dueAt"`
+	RetestStatus   *string  `json:"retestStatus"`
+	Version        int      `json:"version"`
+	PublishedAt    *db.Time `json:"publishedAt"`
 }
 
 // PortalReport is one shared report version.

@@ -120,6 +120,7 @@ function EngagementView({
           finding.title,
           finding.clientOwner ?? "",
           ...(ownersByFinding.get(finding.id) ?? []),
+          ...(finding.affectedAssets ?? []),
         ];
         return fields.some((value) => value.toLowerCase().includes(needle));
       })
@@ -316,7 +317,7 @@ function EngagementView({
                     type="search"
                     value={findingQuery}
                     onChange={(event) => setFindingQuery(event.target.value)}
-                    placeholder="Identifier, title, or owner"
+                    placeholder="Identifier, title, owner, or asset"
                     className="h-9 w-full rounded-md border bg-paper px-3 text-sm"
                   />
                 </label>
@@ -538,6 +539,20 @@ function FindingCard({
       </div>
       <div className={canWrite ? "grid gap-6 p-5 lg:grid-cols-2" : "p-5"}>
         <div className="space-y-4">
+          {finding.affectedAssets?.length ? (
+            <div>
+              <h4 className="text-sm font-semibold">
+                Affected assets ({finding.affectedAssets.length})
+              </h4>
+              <ul className="mt-1 max-h-56 space-y-1 overflow-y-auto text-sm text-slate-600">
+                {finding.affectedAssets.map((name, index) => (
+                  <li key={`${index}:${name}`} className="wrap-anywhere">
+                    {name}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {finding.businessImpact && (
             <TextBlock title="Business impact" body={finding.businessImpact} />
           )}

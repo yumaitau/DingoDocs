@@ -791,6 +791,12 @@ func TestPortalPageDataIsClientSafe(t *testing.T) {
 	// adds internal notes, a comparison, an assignee and an internal note.
 	f.exec(`update findings set proof_of_concept = 'INTERNAL-POC', reproduction_steps = 'INTERNAL-REPRO',
 source_provenance = '{"jiraKey":"SEC-INTERNAL"}'::jsonb, reviewer_id = $2 where id = $1`, ids["findingVisible"], ids["tester"])
+	for name, deleted := range map[string]string{"node 10": "null", "node 9": "null", "node 8": "now()"} {
+		id := newID()
+		f.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier, notes, deleted_at) values ($1, $2, $3, $4, 'host', $4, 'INTERNAL-ASSET-NOTE', `+deleted+`)`,
+			id, ids["orgA"], ids["engagementA"], name)
+		f.exec(`insert into finding_assets (organisation_id, finding_id, asset_id) values ($1, $2, $3)`, ids["orgA"], ids["findingVisible"], id)
+	}
 	var attempt RetestAttempt
 	if err := f.in(f.client, func(ctx context.Context) (err error) {
 		attempt, _, err = f.svc.RequestRetest(ctx, ca, ids["findingVisible"], "please")
@@ -841,6 +847,10 @@ source_provenance = '{"jiraKey":"SEC-INTERNAL"}'::jsonb, reviewer_id = $2 where 
 		if strings.Contains(body, forbidden) {
 			t.Errorf("portal payload exposes %q", forbidden)
 		}
+	}
+	// Affected assets are names only, in natural order, without removed ones.
+	if len(p.Findings) != 1 || strings.Join(p.Findings[0].AffectedAssets, ",") != "node 9,node 10" || strings.Contains(body, "INTERNAL-ASSET-NOTE") {
+		t.Errorf("affected assets = %v", p.Findings)
 	}
 	// The client's own contacts are named; staff are not.
 	names := map[string]*string{}

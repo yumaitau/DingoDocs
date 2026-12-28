@@ -18,6 +18,7 @@ import (
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/events"
+	"dingodocs/internal/naturalsort"
 )
 
 // Service implements the client-portal service.
@@ -129,7 +130,9 @@ from scope_items where organisation_id = $1 and engagement_id = $2 and scope_ver
 	}
 
 	rows, err := q.Query(ctx, `select id, identifier, title, status::text, severity::text, executive_summary, business_impact, remediation,
-       verification_guidance, client_owner, due_at, retest_status, version, published_at
+       verification_guidance, client_owner, due_at, retest_status, version, published_at,
+       coalesce((select array_agg(a.name) from finding_assets fa join assets a on a.id = fa.asset_id and a.organisation_id = fa.organisation_id
+                 where fa.finding_id = findings.id and fa.organisation_id = findings.organisation_id and a.deleted_at is null), '{}')
 from findings
 where organisation_id = $1 and engagement_id = $2 and client_visible = true and published_at is not null
   and status::text = any($3) and deleted_at is null
@@ -140,10 +143,11 @@ order by identifier asc, id asc`, a.OrganisationID, engagementID, visibleFinding
 	for rows.Next() {
 		var f PortalFinding
 		if err := rows.Scan(&f.ID, &f.Identifier, &f.Title, &f.Status, &f.Severity, &f.ExecutiveSummary, &f.BusinessImpact,
-			&f.Remediation, &f.VerificationGuidance, &f.ClientOwner, &f.DueAt, &f.RetestStatus, &f.Version, &f.PublishedAt); err != nil {
+			&f.Remediation, &f.VerificationGuidance, &f.ClientOwner, &f.DueAt, &f.RetestStatus, &f.Version, &f.PublishedAt, &f.AffectedAssets); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		slices.SortFunc(f.AffectedAssets, naturalsort.Compare)
 		out.Findings = append(out.Findings, f)
 	}
 	rows.Close()

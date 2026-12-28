@@ -112,7 +112,7 @@ func TestPortalHTTP(t *testing.T) {
 			rec.Header().Get("Cache-Control") != "private, no-store" {
 			t.Fatalf("%d %v %s", rec.Code, rec.Header(), rec.Body.String())
 		}
-		if !strings.Contains(rec.Body.String(), "F-001,Published portal finding,high,published,,,,open\n") {
+		if !strings.Contains(rec.Body.String(), "F-001,Published portal finding,high,published,,,,open,\n") {
 			t.Fatal(rec.Body.String())
 		}
 		rec = hf.do("client", "GET", "/api/portal/engagements/"+eng+"/findings/export?format=xlsx", "", false)

@@ -380,6 +380,30 @@ describe("portal engagement page", () => {
     expect(screen.getByText("No updates yet")).toBeVisible();
   });
 
+  it("lists affected assets and finds a finding by asset", async () => {
+    const data = engagementData();
+    data.findings[0]!.affectedAssets = ["10.0.0.9", "10.0.0.10"];
+    mockFetch(() => data);
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    const heading = await screen.findByRole("heading", {
+      name: "Affected assets (2)",
+    });
+    expect(heading.nextElementSibling).toHaveTextContent("10.0.0.910.0.0.10");
+    const search = screen.getByPlaceholderText(
+      "Identifier, title, owner, or asset",
+    );
+    fireEvent.change(search, { target: { value: "10.0.0.9" } });
+    expect(heading).toBeVisible();
+    fireEvent.change(search, { target: { value: "10.0.0.77" } });
+    expect(
+      screen.queryByRole("heading", { name: "Affected assets (2)" }),
+    ).toBeNull();
+  });
+
   it("names comment authors and offers one retest at a time", async () => {
     const data = engagementData();
     const comment = {
