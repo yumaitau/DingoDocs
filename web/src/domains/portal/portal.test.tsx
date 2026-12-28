@@ -226,8 +226,19 @@ describe("portal engagement page", () => {
     });
   });
 
-  it("links the CSV and XLSX downloads to the portal export route", async () => {
-    mockFetch(() => engagementData());
+  it("links the CSV and XLSX downloads to the portal export route and offers evidence preview and download", async () => {
+    const data = engagementData();
+    data.evidence = [
+      {
+        id: "ev-portal-1",
+        originalFilename: "remediation-proof.txt",
+        mediaType: "text/plain",
+        sha256: "abcdef0123456789abcdef0123456789",
+        version: 1,
+        createdAt: "2026-01-03T00:00:00.000Z",
+      },
+    ];
+    mockFetch(() => data);
     renderAt(
       `/portal/engagements/${engagementId}`,
       "/portal/engagements/:id",
@@ -247,6 +258,16 @@ describe("portal engagement page", () => {
       "href",
       "/api/portal/reports/rv/preview",
     );
+    expect(screen.getByRole("link", { name: "Preview" })).toHaveAttribute(
+      "href",
+      "/api/v1/evidence/ev-portal-1/preview",
+    );
+    const downloadBtn = screen.getByRole("button", { name: "Download" });
+    expect(downloadBtn.closest("form")).toHaveAttribute(
+      "action",
+      "/api/v1/evidence/ev-portal-1/download",
+    );
+    expect(downloadBtn.closest("form")).toHaveAttribute("method", "post");
   });
 
   it("filters published findings by search, severity, and status and resets cleanly", async () => {

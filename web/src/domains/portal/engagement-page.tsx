@@ -407,25 +407,37 @@ function EngagementView({
                 key={item.id}
                 className="flex flex-wrap items-center justify-between gap-3 p-5"
               >
-                <div>
-                  <p className="text-sm font-medium">{item.originalFilename}</p>
+                <div className="min-w-0">
+                  <p className="break-all text-sm font-medium">
+                    {item.originalFilename}
+                  </p>
                   <p className="mt-1 text-xs text-slate-500">
                     {item.mediaType} · version {item.version} ·{" "}
                     {formatDateTime(item.createdAt, timeZone)}
                   </p>
                 </div>
-                <code className="text-[10px] text-slate-500">
-                  SHA-256 {item.sha256.slice(0, 12)}…
-                </code>
-                <Button asChild size="sm" variant="secondary">
-                  <a
-                    href={`/api/v1/evidence/${encodeURIComponent(item.id)}/preview`}
-                    target="_blank"
-                    rel="noreferrer"
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="text-[10px] text-slate-500">
+                    SHA-256 {item.sha256.slice(0, 12)}…
+                  </code>
+                  <Button asChild size="sm" variant="secondary">
+                    <a
+                      href={`/api/v1/evidence/${encodeURIComponent(item.id)}/preview`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Preview
+                    </a>
+                  </Button>
+                  <form
+                    action={`/api/v1/evidence/${encodeURIComponent(item.id)}/download`}
+                    method="post"
                   >
-                    Preview
-                  </a>
-                </Button>
+                    <Button type="submit" size="sm" variant="secondary">
+                      Download
+                    </Button>
+                  </form>
+                </div>
               </li>
             ))}
           </ul>
@@ -894,18 +906,24 @@ function ReportItem({
             targetType: "report",
             targetId: report.id,
           })}
-          className="mt-4 flex gap-2"
+          className="mt-4 space-y-2"
         >
-          <input
-            name="body"
-            required
-            maxLength={5000}
-            placeholder="Comment on this report"
-            className="min-h-10 min-w-0 flex-1 rounded-md border px-3 text-sm"
-          />
-          <Button type="submit" variant="secondary" disabled={comment.pending}>
-            Comment
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <input
+              name="body"
+              required
+              maxLength={5000}
+              placeholder="Comment on this report"
+              className="min-h-10 min-w-44 flex-1 rounded-md border px-3 text-sm"
+            />
+            <Button
+              type="submit"
+              variant="secondary"
+              disabled={comment.pending}
+            >
+              Comment
+            </Button>
+          </div>
           <ActionError error={comment.error} />
         </form>
       )}
@@ -1037,24 +1055,26 @@ function ReplyForm({
         `/api/app/portal/engagements/${encodeURIComponent(engagementId)}/add-comment`,
         { targetType, targetId },
       )}
-      className="mt-3 flex gap-2"
+      className="mt-3 space-y-2"
     >
       <input type="hidden" name="parentId" value={parentId} />
-      <input
-        name="body"
-        required
-        maxLength={5000}
-        placeholder="Reply"
-        className="min-h-9 min-w-0 flex-1 rounded-md border bg-paper px-3 text-sm"
-      />
-      <Button
-        type="submit"
-        size="sm"
-        variant="secondary"
-        disabled={reply.pending}
-      >
-        Reply
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <input
+          name="body"
+          required
+          maxLength={5000}
+          placeholder="Reply"
+          className="min-h-9 min-w-40 flex-1 rounded-md border bg-paper px-3 text-sm"
+        />
+        <Button
+          type="submit"
+          size="sm"
+          variant="secondary"
+          disabled={reply.pending}
+        >
+          Reply
+        </Button>
+      </div>
       <ActionError error={reply.error} />
     </form>
   );
