@@ -60,6 +60,7 @@ func Register(r app.Router, d *app.Deps) error {
 	r.App.Post("/api/app/findings/findings/{id}/transition", x.transition)
 	r.App.Post("/api/app/findings/findings/{id}/comments", x.addComment)
 	r.App.Post("/api/app/findings/findings/{id}/evidence-links", x.linkEvidence)
+	r.App.Post("/api/app/findings/findings/{id}/assets", x.updateAssets)
 	r.App.Post("/api/app/findings/findings/{id}/apply-template", x.applyTemplate)
 	r.App.Post("/api/app/findings/findings/{id}/enrich-intel", x.enrichIntel)
 	r.App.Post("/api/app/findings/findings/{id}/assist", x.requestAssist)

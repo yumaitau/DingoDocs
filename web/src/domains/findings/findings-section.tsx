@@ -96,6 +96,7 @@ export type FindingRow = {
   clientOwner: string | null;
   dueAt: string | null;
   evidenceIds: string[];
+  assetIds?: string[];
   comments: Comment[];
   remediationUpdates: RemediationUpdate[];
   comparison: {
@@ -480,6 +481,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
               finding={finding}
               engagementId={engagementId}
               evidence={evidence}
+              assets={data.assets}
               images={data.captionImages[finding.id] ?? []}
               selected={activeSelectedSet.has(finding.id)}
               onToggleSelect={toggleSelect}
@@ -512,6 +514,7 @@ function FindingRecord({
   finding,
   engagementId,
   evidence,
+  assets,
   images,
   selected,
   onToggleSelect,
@@ -528,6 +531,7 @@ function FindingRecord({
   finding: FindingRow;
   engagementId: string;
   evidence: SectionData["evidence"];
+  assets: SectionData["assets"];
   images: Array<{ id: string; name: string }>;
   selected: boolean;
   onToggleSelect: (findingId: string) => void;
@@ -554,6 +558,10 @@ function FindingRecord({
   const narrative = useFormAction(`${base}/narrative`, bound, { reset: false });
   const applyTemplate = useFormAction(`${base}/apply-template`, bound);
   const link = useFormAction(`${base}/evidence-links`, bound);
+  const affected = useFormAction(`${base}/assets`, bound);
+  const [assetsOpened, setAssetsOpened] = useState(false);
+  const assetIds = finding.assetIds ?? [];
+  const affectedAssets = assets.filter((asset) => assetIds.includes(asset.id));
   const comment = useFormAction(`${base}/comments`, bound);
   const comparison = finding.comparison;
   const linkedEvidence = evidence.filter((item) =>
@@ -597,6 +605,9 @@ function FindingRecord({
             {finding.cve ? ` · ${finding.cve}` : ""}
             {finding.epssScore ? ` · EPSS ${finding.epssScore}` : ""}
             {finding.kev ? " · KEV" : ""}
+            {affectedAssets.length
+              ? ` · ${countLabel(affectedAssets.length, "asset")}`
+              : ""}
             {finding.remediationUpdates.length
               ? ` · ${countLabel(finding.remediationUpdates.length, "client update")}`
               : ""}
@@ -895,6 +906,58 @@ function FindingRecord({
                 findingId={finding.id}
               />
             ) : null}
+            <details
+              className="rounded-lg border p-4"
+              onToggle={() => setAssetsOpened(true)}
+            >
+              <summary className="cursor-pointer font-medium">
+                Affected assets ({affectedAssets.length})
+              </summary>
+              {!assetsOpened ? null : canAuthor && assets.length ? (
+                <form
+                  key={[...assetIds].sort().join(",")}
+                  onSubmit={affected.onSubmit}
+                  className="mt-3 space-y-3"
+                >
+                  {affectedAssets.map((asset) => (
+                    <input
+                      key={asset.id}
+                      type="hidden"
+                      name="shownAssetIds"
+                      value={asset.id}
+                    />
+                  ))}
+                  <CheckboxList
+                    label="Affected assets"
+                    name="assetIds"
+                    options={assets.map((asset) => ({
+                      value: asset.id,
+                      label: asset.name,
+                      checked: assetIds.includes(asset.id),
+                    }))}
+                    listClassName="space-y-2"
+                  />
+                  <ActionError error={affected.error} />
+                  <Button type="submit" size="sm" disabled={affected.pending}>
+                    Save affected assets
+                  </Button>
+                </form>
+              ) : affectedAssets.length ? (
+                <ul className="mt-3 max-h-56 space-y-1 overflow-y-auto text-sm">
+                  {affectedAssets.map((asset) => (
+                    <li key={asset.id} className="wrap-anywhere">
+                      {asset.name}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-3 text-sm text-slate-500">
+                  {assets.length
+                    ? "No assets linked."
+                    : "Add assets on the Assets tab first."}
+                </p>
+              )}
+            </details>
             <details className="rounded-lg border p-4">
               <summary className="cursor-pointer font-medium">
                 Linked evidence and screenshots ({finding.evidenceIds.length})
@@ -905,6 +968,14 @@ function FindingRecord({
                   onSubmit={link.onSubmit}
                   className="mt-3 space-y-3"
                 >
+                  {linkedEvidence.map((item) => (
+                    <input
+                      key={item.id}
+                      type="hidden"
+                      name="shownEvidenceIds"
+                      value={item.id}
+                    />
+                  ))}
                   {evidence.length ? (
                     <CheckboxList
                       label="Evidence"

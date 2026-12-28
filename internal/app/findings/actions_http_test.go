@@ -266,6 +266,56 @@ values ($1,$2,$3,$4,'restricted.png','local',$5,'image/png',68,repeat('e',64),$6
 			"Finding record is not available in the active organisation")
 		wantOK(t, f.act(links, owner, map[string]any{"engagementId": engagement, "evidenceIds": []string{restrictedEvID, namedEvID}}))
 
+		// Unticking a shown file removes it. A consultant who names files they
+		// cannot open, or a form that did not show them, removes nothing.
+		linked := func() int {
+			return f.count(`select count(*) from evidence_findings where finding_id = $1`, findingID)
+		}
+		if linked() != 3 {
+			t.Fatal(linked())
+		}
+		wantOK(t, f.act(links, owner, map[string]any{"engagementId": engagement, "evidenceIds": []string{}}))
+		wantOK(t, f.act(links, consultant, map[string]any{"engagementId": engagement, "shownEvidenceIds": []string{restrictedEvID, namedEvID}}))
+		if linked() != 3 {
+			t.Fatal("links the caller could not see were removed", linked())
+		}
+		wantOK(t, f.act(links, consultant, map[string]any{"engagementId": engagement, "shownEvidenceIds": evidenceID}))
+		if linked() != 2 || f.count(`select count(*) from evidence_findings where finding_id = $1 and evidence_id = $2`, findingID, evidenceID) != 0 ||
+			f.count(`select count(*) from audit_events where action = 'finding.evidence_unlinked' and target_id = $1`, findingID) != 1 {
+			t.Fatal("untick", linked())
+		}
+		wantOK(t, f.act(links, owner, map[string]any{"engagementId": engagement, "evidenceIds": []string{evidenceID}}))
+
+		// Affected assets can be changed after the finding is created.
+		assetsPath := P + "/findings/" + findingID + "/assets"
+		hostA, hostB, hostC, elsewhere, otherEngagement := f.id(), f.id(), f.id(), f.id(), f.id()
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1,$2,$3,'Elsewhere','ELSE-1','Web application')`, otherEngagement, org, client)
+		f.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier) values
+($1,$5,$6,'Host A','host','a.test'), ($2,$5,$6,'Host B','host','b.test'), ($3,$5,$6,'Host C','host','c.test'), ($4,$5,$7,'Elsewhere','host','e.test')`,
+			hostA, hostB, hostC, elsewhere, org, engagement, otherEngagement)
+		assetsBefore := f.count(`select count(*) from finding_assets where finding_id = $1`, findingID)
+		affects := func(id string) bool {
+			return f.count(`select count(*) from finding_assets where finding_id = $1 and asset_id = $2`, findingID, id) == 1
+		}
+		wantOK(t, f.act(assetsPath, consultant, map[string]any{"engagementId": engagement, "assetIds": []string{hostA, hostB}}))
+		if !affects(hostA) || !affects(hostB) {
+			t.Fatal("assets not linked")
+		}
+		// Host C arrived from a colleague after this form was opened.
+		f.exec(`insert into finding_assets (organisation_id, finding_id, asset_id) values ($1,$2,$3)`, org, findingID, hostC)
+		wantOK(t, f.act(assetsPath, consultant, map[string]any{"engagementId": engagement, "assetIds": hostB, "shownAssetIds": []string{hostA, hostB}}))
+		if affects(hostA) || !affects(hostB) || !affects(hostC) || f.count(`select count(*) from finding_assets where finding_id = $1`, findingID) != assetsBefore+2 {
+			t.Fatal("asset links after an edit")
+		}
+		wantAction(t, f.act(assetsPath, consultant, map[string]any{"engagementId": engagement, "assetIds": []string{elsewhere}, "shownAssetIds": []string{hostB}}), 422, "action_failed",
+			"Finding record is not available in the active organisation")
+		if !affects(hostB) || affects(elsewhere) {
+			t.Fatal("a refused save changed links")
+		}
+		if n := f.count(`select count(*) from audit_events where action = 'finding.assets_updated' and target_id = $1`, findingID); n != 2 {
+			t.Fatal("asset audit", n)
+		}
+
 		apply := P + "/findings/" + findingID + "/apply-template"
 		wantAction(t, f.act(apply, owner, map[string]any{"engagementId": engagement}), 422, "action_failed", "No newer approved template is available")
 	})

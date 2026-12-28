@@ -614,6 +614,8 @@ describe("FindingsSection", () => {
     ).toEqual({
       engagementId: engagementProps.engagementId,
       evidenceIds: "ev-a",
+      // The unticked file was shown, so the server removes its link.
+      shownEvidenceIds: ["ev-a", "ev-b"],
     });
 
     // Comments section.
@@ -1707,6 +1709,61 @@ describe("FindingsLibraryPage", () => {
     fireEvent.click(toggle);
     expect(screen.getByLabelText("Title")).toBeVisible();
     expect(screen.getByLabelText("Title")).toHaveValue("Unsaved title");
+  });
+
+  it("shows affected assets and saves changes to them", async () => {
+    const posts: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({ url, body: JSON.parse(String(init.body)) });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          findings: [{ ...sampleFinding, assetIds: ["a1", "a2"] }],
+          templates: [],
+          evidence: [],
+          assets: [
+            { id: "a1", name: "Host 1" },
+            { id: "a2", name: "Host 2" },
+            { id: "a3", name: "Host 3" },
+          ],
+          qaIssues: [],
+          captionImages: {},
+          timeZone: "Australia/Sydney",
+        });
+      }),
+    );
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+    const summary = await screen.findByText("Affected assets (2)");
+    expect(screen.getByText(/no template · 2 assets/)).toBeVisible();
+    const details = summary.closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    const form = (
+      await screen.findByRole("button", { name: "Save affected assets" })
+    ).closest("form")!;
+    fireEvent.click(within(form).getByLabelText("Host 1"));
+    fireEvent.click(within(form).getByLabelText("Host 3"));
+    fireEvent.submit(form);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: `/api/app/findings/findings/${sampleFinding.id}/assets`,
+      body: {
+        engagementId: engagementProps.engagementId,
+        shownAssetIds: ["a1", "a2"],
+        assetIds: ["a2", "a3"],
+      },
+    });
   });
 
   it("keeps unsaved edits when a filter hides the finding", async () => {

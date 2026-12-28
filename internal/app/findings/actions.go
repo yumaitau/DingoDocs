@@ -1140,8 +1140,7 @@ func (x *actions) linkEvidence(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = x.run(r, a, func(ctx context.Context) error {
-			_, err := x.svc.LinkEvidence(ctx, actorOf(a), findingID, evidenceIDs)
-			return err
+			return x.svc.UpdateEvidenceLinks(ctx, actorOf(a), findingID, evidenceIDs, f.all("shownEvidenceIds"))
 		})
 	}
 	if err != nil {
