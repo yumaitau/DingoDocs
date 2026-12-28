@@ -81,6 +81,9 @@ function RevokeKey({
       action("/api/app/integrationsops/revoke-api-key", {
         apiKeyId: apiKey.id,
       }),
+    onError: (error) => {
+      redirectOnAuthError(error);
+    },
     onSettled: () => {
       inFlight.current = false;
       return queryClient.invalidateQueries({ queryKey: integrationsQueryKey });

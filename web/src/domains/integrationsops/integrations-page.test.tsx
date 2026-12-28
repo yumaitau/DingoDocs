@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserNavigation } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import IntegrationsPage, {
   type IntegrationsPageData,
@@ -444,6 +445,96 @@ describe("integrations page", () => {
     expect(await within(row).findByRole("alert")).toHaveTextContent(
       "Notification channel was not found",
     );
+  });
+
+  it("copies one-time secrets, resets forms on success, preserves inputs on error, and redirects on 401 key revocation", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    mockFetch((url) => {
+      if (url.endsWith("/create-api-key")) {
+        return {
+          ok: true,
+          data: {
+            secret: "dd_pat_copy_me",
+            message: "Copy this API key now. It cannot be shown again.",
+          },
+        };
+      }
+      if (url.endsWith("/create-webhook")) {
+        return {
+          ok: true,
+          data: { error: "URL cannot target a private network" },
+        };
+      }
+      return page;
+    });
+    renderPage();
+
+    // Create credential -> resets input and copies one-time secret
+    const nameInput = await screen.findByPlaceholderText("Credential name");
+    fireEvent.change(nameInput, { target: { value: "CLI key" } });
+    fireEvent.click(screen.getByLabelText("clients:read"));
+    fireEvent.click(screen.getByRole("button", { name: "Create credential" }));
+    expect(
+      await screen.findByLabelText("One-time secret or untrusted draft"),
+    ).toHaveValue("dd_pat_copy_me");
+    expect(nameInput).toHaveValue("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
+    expect(writeText).toHaveBeenCalledWith("dd_pat_copy_me");
+
+    // Failed webhook submission preserves typed values
+    const hookName = screen.getByPlaceholderText("Webhook name");
+    const hookUrl = screen.getByPlaceholderText(
+      "https://receiver.example/hooks/dingodocs",
+    );
+    fireEvent.change(hookName, { target: { value: "Private Hook" } });
+    fireEvent.change(hookUrl, { target: { value: "http://127.0.0.1/hook" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create webhook" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "URL cannot target a private network",
+    );
+    expect(hookName).toHaveValue("Private Hook");
+    expect(hookUrl).toHaveValue("http://127.0.0.1/hook");
+
+    // 401 on API key revocation redirects to sign-in
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/revoke-api-key")
+          ? Response.json(
+              {
+                error: {
+                  code: "authentication_required",
+                  message: "Authentication required",
+                },
+              },
+              { status: 401 },
+            )
+          : Response.json(page),
+      ),
+    );
+    try {
+      const row = (await screen.findByText(/Army credential/)).closest("li")!;
+      fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Revoke API key?",
+      });
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Revoke key" }),
+      );
+      await waitFor(() =>
+        expect(assignSpy).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/sign-in\?next=/),
+        ),
+      );
+    } finally {
+      assignSpy.mockRestore();
+    }
   });
 });
 

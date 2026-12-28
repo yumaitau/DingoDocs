@@ -2,7 +2,13 @@
 // placeholders, labels and roles are unchanged (tests/e2e/auth.spec.ts and
 // tests/testerarmy/integrations-evidence.e2e.ts select by them).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
@@ -24,7 +30,24 @@ export const integrationsQueryKey = [
 const base = "/api/app/integrationsops";
 
 export function Result({ state }: { state: SecretActionState }) {
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
+    "idle",
+  );
+  useEffect(() => {
+    setCopyStatus("idle");
+  }, [state.secret]);
   if (!state.error && !state.message && !state.secret) return null;
+
+  async function copySecret() {
+    if (!state.secret) return;
+    try {
+      await navigator.clipboard.writeText(state.secret);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("failed");
+    }
+  }
+
   return (
     <div
       role={state.error ? "alert" : "status"}
@@ -32,13 +55,31 @@ export function Result({ state }: { state: SecretActionState }) {
     >
       <p>{state.error ?? state.message}</p>
       {state.secret ? (
-        <textarea
-          readOnly
-          aria-label="One-time secret or untrusted draft"
-          value={state.secret}
-          className="mt-2 min-h-20 w-full rounded border bg-white p-2 font-mono text-xs"
-          onFocus={(event) => event.currentTarget.select()}
-        />
+        <div className="mt-2 space-y-2">
+          <textarea
+            readOnly
+            aria-label="One-time secret or untrusted draft"
+            value={state.secret}
+            className="min-h-20 w-full rounded border bg-white p-2 font-mono text-xs"
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => void copySecret()}
+            >
+              {copyStatus === "copied" ? "Copied" : "Copy"}
+            </Button>
+            {copyStatus === "failed" ? (
+              <span className="text-xs text-red-700">
+                Could not copy automatically. Select the value above to copy
+                manually.
+              </span>
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </div>
   );
@@ -53,11 +94,16 @@ export function useSecretAction(path: string, fallback: string) {
   const queryClient = useQueryClient();
   const [state, setState] = useState<SecretActionState>({});
   const inFlight = useRef(false);
+  const submittedForm = useRef<HTMLFormElement | null>(null);
   const mutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       action<SecretActionState>(`${base}/${path}`, body),
     onSuccess: (result) => {
-      setState(result.data ?? {});
+      const next = result.data ?? {};
+      setState(next);
+      if (!next.error) {
+        submittedForm.current?.reset();
+      }
       void queryClient.invalidateQueries({ queryKey: integrationsQueryKey });
     },
     onError: (error) => {
@@ -71,12 +117,14 @@ export function useSecretAction(path: string, fallback: string) {
     },
     onSettled: () => {
       inFlight.current = false;
+      submittedForm.current = null;
     },
   });
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current || mutation.isPending) return;
     inFlight.current = true;
+    submittedForm.current = event.currentTarget;
     mutation.mutate(formObject(event.currentTarget));
   }
   return { state, pending: mutation.isPending, onSubmit };
