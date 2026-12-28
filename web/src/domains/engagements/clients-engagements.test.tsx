@@ -371,6 +371,106 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
       await screen.findByRole("heading", { name: "Page not found" }),
     ).toBeInTheDocument();
   });
+
+  it("edits client profile inline on demand and hides editing for read-only users", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let canManageContacts = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({
+            url,
+            body: JSON.parse(String(init.body ?? "{}")) as Record<
+              string,
+              unknown
+            >,
+          });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          client: {
+            id: "c-1",
+            name: "Harbour Logistics",
+            legalName: "Harbour Logistics Ltd",
+            tradingName: "Harbour Freight",
+            industry: "Logistics",
+            securityClassification: "RESTRICTED",
+            address: "10 Circular Quay, Sydney",
+            notes: "Out-of-hours testing preferred.",
+            reportPreferences: {},
+            retentionPolicy: {},
+            updatedAt: "2026-12-20T00:00:00Z",
+          },
+          contacts: [],
+          portalUsers: [],
+          canManageContacts,
+          canCreateEngagement: false,
+          engagements: [],
+          engagementCount: 0,
+        });
+      }),
+    );
+
+    renderRoutes(
+      [{ path: "/clients/:id", element: <ClientPage /> }],
+      "/clients/c-1",
+    );
+
+    expect(await screen.findByText("Harbour Freight")).toBeInTheDocument();
+    expect(
+      screen.getByText("Out-of-hours testing preferred."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Client name")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit profile" }));
+    fireEvent.change(screen.getByLabelText("Client name"), {
+      target: { value: "Harbour Group" },
+    });
+    fireEvent.change(screen.getByLabelText("Trading name"), {
+      target: { value: "Harbour Maritime" },
+    });
+    fireEvent.change(screen.getByLabelText("Security classification"), {
+      target: { value: "PROTECTED" },
+    });
+    fireEvent.change(screen.getByLabelText("Notes"), {
+      target: { value: "Escalate P1 findings immediately." },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Save profile" }).closest("form")!,
+    );
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: "/api/app/engagements/update-client",
+      body: {
+        clientId: "c-1",
+        name: "Harbour Group",
+        legalName: "Harbour Logistics Ltd",
+        tradingName: "Harbour Maritime",
+        industry: "Logistics",
+        securityClassification: "PROTECTED",
+        address: "10 Circular Quay, Sydney",
+        notes: "Escalate P1 findings immediately.",
+      },
+    });
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Client name")).not.toBeInTheDocument(),
+    );
+
+    cleanup();
+    canManageContacts = false;
+    renderRoutes(
+      [{ path: "/clients/:id", element: <ClientPage /> }],
+      "/clients/c-1",
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Harbour Logistics" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Edit profile" }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("EngagementsPage and NewEngagementPage", () => {

@@ -449,6 +449,7 @@ func TestActionsCannotReachAnotherOrganisation(t *testing.T) {
 		path string
 		body map[string]any
 	}{
+		{"/update-client", map[string]any{"clientId": clientA, "name": "Hijack"}},
 		{"/save-client-defaults", map[string]any{"clientId": clientA, "pageSize": "LETTER", "evidenceDays": "1"}},
 		{"/create-engagement", map[string]any{"name": "Hijack", "clientId": clientA, "type": "API Assessment", "startDate": "2026-10-01", "endDate": "2026-10-31"}},
 		{"/update-task-status", map[string]any{"taskId": taskA, "status": "done"}},

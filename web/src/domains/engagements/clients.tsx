@@ -1,6 +1,6 @@
 // Ports of src/app/(app)/clients/{page,new/page,[id]/page}.tsx.
 import { Building2, CalendarDays, Plus, Search } from "lucide-react";
-import { useEffect, useRef, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
@@ -282,9 +282,13 @@ const CONTACT_TYPES = [
 
 export function ClientPage() {
   const { id = "" } = useParams();
+  const [editingProfile, setEditingProfile] = useState(false);
   const data = usePageData<ClientPageData>(
     `${P}/clients/${encodeURIComponent(id)}`,
   );
+  useEffect(() => {
+    setEditingProfile(false);
+  }, [id]);
   usePageTitle(null);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
@@ -328,39 +332,158 @@ export function ClientPage() {
       <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:px-8">
         <div className="space-y-6">
           <section className="rounded-xl border bg-paper">
-            <div className="border-b p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b p-5">
               <h2 className="text-base font-semibold">Client profile</h2>
+              {canManageContacts && !editingProfile ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setEditingProfile(true)}
+                >
+                  Edit profile
+                </Button>
+              ) : null}
             </div>
-            <dl className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2">
-              <ProfileItem
-                label="Industry"
-                value={client.industry ?? "Not set"}
-              />
-              <ProfileItem
-                label="Classification"
-                value={client.securityClassification}
-              />
-              <ProfileItem
-                label="Address"
-                value={client.address ?? "Not set"}
-              />
-              <div>
-                <dt className="text-xs font-medium text-slate-500">
-                  Active and historical engagements
-                </dt>
-                <dd className="mt-1 flex flex-wrap items-center gap-3 text-sm">
-                  <span>{engagementCount}</span>
-                  {engagementCount > 0 ? (
-                    <Link
-                      to={`/engagements?q=${encodeURIComponent(client.name)}`}
-                      className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
-                    >
-                      View engagements
-                    </Link>
-                  ) : null}
-                </dd>
-              </div>
-            </dl>
+            {editingProfile && canManageContacts ? (
+              <ActionForm
+                key={client.updatedAt}
+                path={`${P}/update-client`}
+                reset={false}
+                onDone={() => setEditingProfile(false)}
+                className="grid gap-4 p-5 sm:grid-cols-2"
+              >
+                <input type="hidden" name="clientId" value={client.id} />
+                <label className="text-xs font-medium text-slate-600">
+                  Client name
+                  <input
+                    name="name"
+                    required
+                    minLength={2}
+                    maxLength={160}
+                    defaultValue={client.name}
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="text-xs font-medium text-slate-600">
+                  Legal name
+                  <input
+                    name="legalName"
+                    maxLength={200}
+                    defaultValue={client.legalName ?? ""}
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="text-xs font-medium text-slate-600">
+                  Trading name
+                  <input
+                    name="tradingName"
+                    maxLength={200}
+                    defaultValue={client.tradingName ?? ""}
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="text-xs font-medium text-slate-600">
+                  Industry
+                  <input
+                    name="industry"
+                    maxLength={100}
+                    defaultValue={client.industry ?? ""}
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="text-xs font-medium text-slate-600">
+                  Security classification
+                  <input
+                    name="securityClassification"
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    defaultValue={client.securityClassification}
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="text-xs font-medium text-slate-600">
+                  Address
+                  <input
+                    name="address"
+                    maxLength={400}
+                    defaultValue={client.address ?? ""}
+                    className="mt-1 h-9 w-full rounded-md border bg-paper px-3 text-sm"
+                  />
+                </label>
+                <label className="text-xs font-medium text-slate-600 sm:col-span-2">
+                  Notes
+                  <textarea
+                    name="notes"
+                    maxLength={4000}
+                    defaultValue={client.notes ?? ""}
+                    placeholder="Optional account notes, testing windows, or escalation context"
+                    className="mt-1 min-h-20 w-full rounded-md border bg-paper px-3 py-2 text-sm"
+                  />
+                </label>
+                <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                  <Button type="submit" size="sm">
+                    Save profile
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setEditingProfile(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </ActionForm>
+            ) : (
+              <dl className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2">
+                <ProfileItem
+                  label="Industry"
+                  value={client.industry ?? "Not set"}
+                />
+                <ProfileItem
+                  label="Classification"
+                  value={client.securityClassification}
+                />
+                {client.tradingName ? (
+                  <ProfileItem
+                    label="Trading name"
+                    value={client.tradingName}
+                  />
+                ) : null}
+                <ProfileItem
+                  label="Address"
+                  value={client.address ?? "Not set"}
+                />
+                <div>
+                  <dt className="text-xs font-medium text-slate-500">
+                    Active and historical engagements
+                  </dt>
+                  <dd className="mt-1 flex flex-wrap items-center gap-3 text-sm">
+                    <span>{engagementCount}</span>
+                    {engagementCount > 0 ? (
+                      <Link
+                        to={`/engagements?q=${encodeURIComponent(client.name)}`}
+                        className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
+                      >
+                        View engagements
+                      </Link>
+                    ) : null}
+                  </dd>
+                </div>
+                {client.notes ? (
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs font-medium text-slate-500">
+                      Notes
+                    </dt>
+                    <dd className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm text-slate-700">
+                      {client.notes}
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+            )}
           </section>
           <section className="rounded-xl border bg-paper">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b p-5">

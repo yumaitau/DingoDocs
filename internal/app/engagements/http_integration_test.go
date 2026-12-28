@@ -297,6 +297,56 @@ func TestActionEndpointsWorkflows(t *testing.T) {
 		t.Fatal(n)
 	}
 
+	// client profile editing, duplicate rejection, permission checks, and audit trail
+	if r := e.do("POST", "/api/app/engagements/update-client", map[string]any{"clientId": clientID, "name": "Unauthorised Edit"}, e.sessionCookie(alex, org), ""); r.Status != 403 {
+		t.Fatalf("consultant update-client status = %d, want 403 (%s)", r.Status, string(r.Raw))
+	}
+	if r := post("/update-client", map[string]any{"clientId": clientID, "name": "X"}); r.Status != 400 {
+		t.Fatalf("short name update-client status = %d, want 400 (%s)", r.Status, string(r.Raw))
+	}
+	if r := post("/update-client", map[string]any{"clientId": clientID, "name": "Army client", "securityClassification": "A"}); r.Status != 400 {
+		t.Fatalf("short classification update-client status = %d, want 400 (%s)", r.Status, string(r.Raw))
+	}
+	if r := post("/update-client", map[string]any{"clientId": uuidV7(), "name": "Missing client"}); r.Status != 404 {
+		t.Fatalf("missing update-client status = %d, want 404 (%s)", r.Status, string(r.Raw))
+	}
+	secondClientRes := post("/create-client", map[string]any{"name": "Second Army Client"})
+	if secondClientRes.Status != 200 {
+		t.Fatalf("second client status = %d %s", secondClientRes.Status, string(secondClientRes.Raw))
+	}
+	if r := post("/update-client", map[string]any{"clientId": clientID, "name": "Second Army Client"}); r.Status != 409 {
+		t.Fatalf("duplicate name update-client status = %d, want 409 (%s)", r.Status, string(r.Raw))
+	}
+	if r := post("/update-client", map[string]any{
+		"clientId":               clientID,
+		"name":                   "Army client updated",
+		"legalName":              "Army Client Holdings Pty Ltd",
+		"tradingName":            "Army Cyber",
+		"industry":               "Financial Services",
+		"securityClassification": "PROTECTED",
+		"address":                "100 George Street, Sydney NSW 2000",
+		"notes":                  "Primary testing window is weekends AEST.",
+	}); r.Status != 200 {
+		t.Fatalf("update-client status = %d %s", r.Status, string(r.Raw))
+	}
+	updatedPage := get("/clients/" + clientID)
+	uc := updatedPage.Body["client"].(map[string]any)
+	if uc["name"] != "Army client updated" || uc["legalName"] != "Army Client Holdings Pty Ltd" ||
+		uc["tradingName"] != "Army Cyber" || uc["industry"] != "Financial Services" ||
+		uc["securityClassification"] != "PROTECTED" || uc["address"] != "100 George Street, Sydney NSW 2000" ||
+		uc["notes"] != "Primary testing window is weekends AEST." {
+		t.Fatalf("updated client mismatch: %s", string(updatedPage.Raw))
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where action = 'client.updated' and target_id = $1`, clientID); n != int32(1) {
+		t.Fatalf("expected 1 client.updated audit event, got %v", n)
+	}
+	// Restore original client name and industry for subsequent assertions in this suite.
+	if r := post("/update-client", map[string]any{
+		"clientId": clientID, "name": "Army client", "legalName": "Army client Pty Ltd", "industry": "Synthetic testing",
+	}); r.Status != 200 {
+		t.Fatalf("restore client status = %d %s", r.Status, string(r.Raw))
+	}
+
 	// client contact creation, portal user linking, duplicate rejection, and permission checks
 	portalUser := e.user("Client Portal User")
 	e.member(org, portalUser, "client_user")

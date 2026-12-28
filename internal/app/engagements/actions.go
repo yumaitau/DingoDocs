@@ -41,6 +41,7 @@ func (h *handlers) registerActions(r app.Router) {
 	p := pagePrefix
 	// clients.ts
 	g.Post(p+"/create-client", detached(h.createClient))
+	g.Post(p+"/update-client", detached(h.updateClient))
 	g.Post(p+"/create-client-contact", detached(h.createClientContact))
 	g.Post(p+"/update-client-contact", detached(h.updateClientContact))
 	g.Post(p+"/delete-client-contact", detached(h.deleteClientContact))
@@ -154,6 +155,82 @@ func (h *handlers) createClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, "/clients/"+id)
+}
+
+func (h *handlers) updateClient(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	clientID := val.str(in, "clientId", strSpec{uuid: true})
+	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	legal := val.str(in, "legalName", strSpec{trim: true, max: 200, optional: true})
+	trading := val.str(in, "tradingName", strSpec{trim: true, max: 200, optional: true})
+	industry := val.str(in, "industry", strSpec{trim: true, max: 100, optional: true})
+	secClass := val.str(in, "securityClassification", strSpec{trim: true, max: 80, optional: true})
+	if secClass != nil && *secClass != "" && len([]rune(*secClass)) < 2 {
+		val.add([]any{"securityClassification"}, "too_small", "Security classification must be at least 2 characters")
+	}
+	address := val.str(in, "address", strSpec{trim: true, max: 400, optional: true})
+	notes := val.str(in, "notes", strSpec{trim: true, max: 4000, optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var prevName, prevSecClass string
+			var prevIndustry *string
+			if err := q.QueryRow(ctx, `select name, industry, security_classification
+from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`,
+				*clientID, actor.OrganisationID).Scan(&prevName, &prevIndustry, &prevSecClass); db.IsNoRows(err) {
+				return apperr.NotFound("Client not found")
+			} else if err != nil {
+				return err
+			}
+			nextSecClass := prevSecClass
+			if secClass != nil && *secClass != "" {
+				nextSecClass = *secClass
+			}
+			nextIndustry := emptyToNil(industry)
+			if _, err := q.Exec(ctx, `update clients
+set name = $1, legal_name = $2, trading_name = $3, industry = $4, security_classification = $5,
+    address = $6, notes = $7, updated_at = now()
+where id = $8 and organisation_id = $9 and deleted_at is null`,
+				*name, emptyToNil(legal), emptyToNil(trading), nextIndustry, nextSecClass,
+				emptyToNil(address), emptyToNil(notes), *clientID, actor.OrganisationID); err != nil {
+				if db.IsUniqueViolation(err) {
+					return errTransition("A client with this name already exists")
+				}
+				return err
+			}
+			ev := auditEvent(actor, "client.updated", "client", *clientID, nil)
+			ev.PreviousValues = map[string]any{
+				"name":                   prevName,
+				"industry":               prevIndustry,
+				"securityClassification": prevSecClass,
+			}
+			ev.NewValues = map[string]any{
+				"name":                   *name,
+				"industry":               nextIndustry,
+				"securityClassification": nextSecClass,
+			}
+			return h.s.record(ctx, ev)
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
 }
 
 var clientContactTypes = []string{"security", "primary", "technical", "executive", "billing", "emergency"}
