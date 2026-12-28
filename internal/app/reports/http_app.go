@@ -801,6 +801,8 @@ type reportComment struct {
 	AuthorName *string  `json:"authorName,omitempty"`
 	CreatedAt  db.Time  `json:"createdAt"`
 	EditedAt   *db.Time `json:"editedAt"`
+	CanEdit    bool     `json:"canEdit"`
+	CanRemove  bool     `json:"canRemove"`
 }
 
 type reportPage struct {
@@ -863,18 +865,26 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		writable = assertWritable(deref(eng.Status), eng.ArchivedAt) == nil
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select c.id::text, c.body, c.visibility::text, c.parent_id::text, u.name, c.created_at, c.edited_at
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select c.id::text, c.body, c.visibility::text, c.parent_id::text, u.name, c.created_at, c.edited_at,
+  coalesce(c.author_id::text, ''), coalesce(m.role::text = any($4), false),
+  exists (select 1 from comments r where r.organisation_id = c.organisation_id and r.parent_id = c.id and r.deleted_at is null)
 from comments c
 left join users u on u.id = c.author_id
+left join organisation_members m on m.user_id = c.author_id and m.organisation_id = c.organisation_id
 where c.organisation_id = $1 and c.target_type = 'report' and c.target_id = $2
   and c.deleted_at is null and (c.visibility <> 'private' or c.author_id = $3)
-order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.UserID)
+order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.UserID, []string{string(authz.ClientUser), string(authz.ClientAdministrator)})
 		if err != nil {
 			return err
 		}
 		comments, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (reportComment, error) {
 			var c reportComment
-			return c, row.Scan(&c.ID, &c.Body, &c.Visibility, &c.ParentID, &c.AuthorName, &c.CreatedAt, &c.EditedAt)
+			var facts authz.CommentFacts
+			err := row.Scan(&c.ID, &c.Body, &c.Visibility, &c.ParentID, &c.AuthorName, &c.CreatedAt, &c.EditedAt, &facts.AuthorID, &facts.FromClient, &facts.HasReplies)
+			if facts.Visibility = c.Visibility; writable {
+				c.CanEdit, c.CanRemove = authz.CommentChanges(facts, actor.UserID, roles)
+			}
+			return c, err
 		})
 		if err != nil {
 			return err

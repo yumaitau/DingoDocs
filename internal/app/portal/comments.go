@@ -7,8 +7,11 @@ import (
 	"context"
 	"regexp"
 	"strings"
+	"time"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/events"
@@ -263,42 +266,97 @@ values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+commentColumns,
 	}, nil
 }
 
-// EditComment mirrors editComment.
-func (c *Comments) EditComment(ctx context.Context, a Actor, commentID, body string) (CommentRecord, error) {
-	body = strings.TrimSpace(body)
-	if body == "" {
-		return CommentRecord{}, &CommentError{"Comment body is required"}
-	}
-	var rec CommentRecord
-	err := c.D.DB.Tx(ctx, func(ctx context.Context) error {
+// ChangeComment replaces a comment's text, or removes it when body is nil. The
+// earlier text is kept in comment_revisions, and removal is a soft delete.
+func (s *Service) ChangeComment(ctx context.Context, a authz.Actor, commentID string, body *string) error {
+	c := &Comments{D: s.D}
+	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := c.q(ctx)
+		notFound := apperr.NotFound("Comment was not found")
 		current, err := scanComment(q.QueryRow(ctx, `select `+commentColumns+` from comments
-where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`, commentID, a.OrganisationID))
+where id = $1 and organisation_id = $2 and target_type in ('finding', 'report') and deleted_at is null
+  and (visibility <> 'private' or author_id = $3) limit 1 for update`, commentID, a.OrganisationID, a.UserID))
 		if db.IsNoRows(err) {
-			return &CommentError{"Comment was not found"}
+			return notFound
 		}
 		if err != nil {
 			return err
 		}
-		if current.AuthorID == nil || *current.AuthorID != a.UserID {
-			return &CommentError{"Only the author can edit this comment"}
-		}
-		mentions, err := c.resolveMentions(ctx, a.OrganisationID, body)
+		engagementID, err := c.targetEngagementID(ctx, a.OrganisationID, current.TargetType, current.TargetID)
 		if err != nil {
 			return err
 		}
-		if _, err := q.Exec(ctx, `insert into comment_revisions (organisation_id, comment_id, body, edited_by) values ($1, $2, $3, $4)`,
-			a.OrganisationID, current.ID, current.Body, a.UserID); err != nil {
+		if engagementID == "" {
+			return notFound
+		}
+		var roles []authz.Role
+		if a.IsClient() {
+			if current.Visibility != "client" {
+				return notFound
+			}
+			if _, err := s.requireWritablePortalEngagement(ctx, actorOf(a), engagementID); err != nil {
+				return err
+			}
+		} else {
+			if roles, err = s.D.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID); err != nil {
+				return err
+			}
+			var status string
+			var archivedAt *time.Time
+			if err := q.QueryRow(ctx, `select status::text, archived_at from engagements where id = $1 and organisation_id = $2`,
+				engagementID, a.OrganisationID).Scan(&status, &archivedAt); err != nil {
+				return err
+			}
+			if err := assertEngagementWritable(status, archivedAt); err != nil {
+				return err
+			}
+		}
+		facts := authz.CommentFacts{Visibility: current.Visibility}
+		if current.AuthorID != nil {
+			facts.AuthorID = *current.AuthorID
+		}
+		if err := q.QueryRow(ctx, `select exists (select 1 from organisation_members where organisation_id = $1 and user_id = $2 and role::text = any($3)),
+  exists (select 1 from comments where organisation_id = $1 and parent_id = $4 and deleted_at is null)`,
+			a.OrganisationID, current.AuthorID, []string{string(authz.ClientUser), string(authz.ClientAdministrator)}, current.ID).Scan(&facts.FromClient, &facts.HasReplies); err != nil {
 			return err
 		}
-		rec, err = scanComment(q.QueryRow(ctx, `update comments set body = $1, mentions = $2, edited_at = now()
-where id = $3 and organisation_id = $4 and deleted_at is null returning `+commentColumns, body, mentions, current.ID, a.OrganisationID))
-		if db.IsNoRows(err) {
-			return &CommentError{"Comment could not be updated"}
+		edit, remove := authz.CommentChanges(facts, a.UserID, roles)
+		action := "comment.edited"
+		if body == nil {
+			action = "comment.removed"
+			if facts.HasReplies {
+				return apperr.Domain("This comment has replies, so it cannot be removed. Its author can still edit it.")
+			}
+			if !remove {
+				return apperr.Domain("You cannot remove this comment")
+			}
+			_, err = q.Exec(ctx, `update comments set deleted_at = now() where id = $1 and organisation_id = $2`, current.ID, a.OrganisationID)
+		} else {
+			if !edit {
+				return apperr.Domain("You cannot edit this comment")
+			}
+			if *body == current.Body {
+				return nil
+			}
+			var mentions []string
+			if mentions, err = c.resolveMentions(ctx, a.OrganisationID, *body); err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `insert into comment_revisions (organisation_id, comment_id, body, edited_by) values ($1, $2, $3, $4)`,
+				a.OrganisationID, current.ID, current.Body, a.UserID); err != nil {
+				return err
+			}
+			_, err = q.Exec(ctx, `update comments set body = $1, mentions = $2, edited_at = now() where id = $3 and organisation_id = $4`,
+				*body, mentions, current.ID, a.OrganisationID)
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return s.insertAudit(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "comment", TargetID: current.ID,
+			Metadata: map[string]any{"targetType": current.TargetType, "targetId": current.TargetID, "engagementId": engagementID, "visibility": current.Visibility},
+		})
 	})
-	return rec, err
 }
 
 // ListComments mirrors listComments (roots with replies, oldest first).

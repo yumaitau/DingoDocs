@@ -23,6 +23,7 @@ import {
 } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
+import { CommentActions } from "@/components/ui/comment-actions";
 import { StatusPill } from "@/components/ui/status-pill";
 import {
   ApiError,
@@ -509,6 +510,8 @@ type ReportComment = {
   authorName?: string | null;
   createdAt: string;
   editedAt: string | null;
+  canEdit?: boolean;
+  canRemove?: boolean;
 };
 
 type ReportData = {
@@ -763,6 +766,8 @@ function ReportDiscussionCard({
   queryKey: unknown[];
 }) {
   const create = useFormAction([queryKey]);
+  const client = useQueryClient();
+  const refresh = () => client.invalidateQueries({ queryKey });
   const roots = comments.filter((item) => !item.parentId);
   const repliesFor = (parentId: string) =>
     comments.filter((item) => item.parentId === parentId);
@@ -806,6 +811,7 @@ function ReportDiscussionCard({
                 <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">
                   {item.body}
                 </p>
+                <CommentActions comment={item} onChanged={refresh} />
                 {replies.length ? (
                   <ul className="mt-3 space-y-2 border-l-2 pl-3">
                     {replies.map((reply) => (
@@ -825,6 +831,7 @@ function ReportDiscussionCard({
                         <p className="mt-1 whitespace-pre-wrap text-slate-700">
                           {reply.body}
                         </p>
+                        <CommentActions comment={reply} onChanged={refresh} />
                       </li>
                     ))}
                   </ul>

@@ -72,6 +72,8 @@ export type PortalComment = {
   contactName: string | null;
   createdAt: string;
   editedAt: string | null;
+  canEdit?: boolean;
+  canRemove?: boolean;
 };
 
 export type RemediationUpdate = {

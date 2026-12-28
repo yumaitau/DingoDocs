@@ -1636,6 +1636,8 @@ type FindingComment struct {
 	Comment
 	AuthorName *string `json:"authorName"`
 	FromClient bool    `json:"fromClient"`
+	CanEdit    bool    `json:"canEdit"`
+	CanRemove  bool    `json:"canRemove"`
 }
 
 // FindingRemediationUpdate is a client's remediation report on a finding.

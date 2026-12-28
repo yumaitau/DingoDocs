@@ -1,5 +1,5 @@
 // Port of src/features/findings/findings-section.tsx.
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
   GitCompareArrows,
@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { CheckboxList } from "@/components/ui/checkbox-list";
+import { CommentActions } from "@/components/ui/comment-actions";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import { countLabel } from "@/lib/utils";
@@ -25,6 +26,7 @@ import {
   Field,
   formatDateTime,
   mappingText,
+  refreshEngagementQueries,
   sectionQueryOptions,
   severities,
   severityTone,
@@ -51,6 +53,9 @@ type Comment = {
   authorName: string | null;
   fromClient: boolean;
   createdAt: string;
+  editedAt?: string | null;
+  canEdit?: boolean;
+  canRemove?: boolean;
 };
 
 type RemediationUpdate = {
@@ -563,6 +568,7 @@ function FindingRecord({
   const assetIds = finding.assetIds ?? [];
   const affectedAssets = assets.filter((asset) => assetIds.includes(asset.id));
   const comment = useFormAction(`${base}/comments`, bound);
+  const queryClient = useQueryClient();
   const comparison = finding.comparison;
   const linkedEvidence = evidence.filter((item) =>
     finding.evidenceIds.includes(item.id),
@@ -1068,6 +1074,7 @@ function FindingRecord({
                       </span>
                       {item.fromClient ? " (client)" : ""} ·{" "}
                       {formatDateTime(item.createdAt, timeZone)}
+                      {item.editedAt ? " · edited" : ""}
                     </p>
                     <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
                       {item.body}
@@ -1075,6 +1082,10 @@ function FindingRecord({
                     <p className="mt-1 text-xs text-slate-500">
                       {item.visibility}
                     </p>
+                    <CommentActions
+                      comment={item}
+                      onChanged={() => refreshEngagementQueries(queryClient)}
+                    />
                   </div>
                 ))}
                 {!finding.comments.length && !canAuthor ? (

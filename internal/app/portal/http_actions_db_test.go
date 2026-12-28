@@ -561,3 +561,82 @@ func TestPortalWorkspaceSectionCapabilityFlags(t *testing.T) {
 		t.Fatalf("archived owner retests flags => %d %+v", rec.Code, retests)
 	}
 }
+
+func TestCommentsCanBeCorrectedAndWithdrawn(t *testing.T) {
+	hf := setupHTTP(t)
+	ids := hf.ids
+	hf.signIn(t, "outsider", ids["outsider"])
+	add := func(author, body, visibility string, parent any) string {
+		id := portal.NewID()
+		hf.fx.Exec(t, `insert into comments (id, organisation_id, target_type, target_id, body, visibility, author_id, parent_id)
+values ($1, $2, 'finding', $3, $4, $5, $6, $7)`, id, ids["orgA"], ids["findingVisible"], body, visibility, ids[author], parent)
+		return id
+	}
+	change := func(role, id, what, body string) (int, string) {
+		t.Helper()
+		rec := hf.do(role, "POST", "/api/app/portal/comments/"+id+"/"+what, body, true)
+		if rec.Code == 200 {
+			return 200, ""
+		}
+		_, msg := errorOf(t, rec)
+		return rec.Code, msg
+	}
+	text := func(id string) string {
+		return hf.scalar(t, `select case when deleted_at is null then body end from comments where id = $1`, id)
+	}
+	question := add("clientUser", "When is teh retest?", "client", nil)
+	answer := add("tester", "Internal host is 10.0.0.4", "client", question)
+	team := add("tester", "Team only", "team", nil)
+
+	// The portal offers each client their own comments only.
+	offered := map[string][2]bool{}
+	page := decodeBody(t, hf.do("client", "GET", "/api/app/portal/engagements/"+ids["engagementA"], "", false))
+	for _, raw := range page["comments"].([]any) {
+		c := raw.(map[string]any)
+		offered[c["id"].(string)] = [2]bool{c["canEdit"].(bool), c["canRemove"].(bool)}
+	}
+	if offered[question] != [2]bool{true, false} || offered[answer] != [2]bool{false, false} {
+		t.Fatal(offered)
+	}
+
+	if code, msg := change("client", question, "edit", `{"body":"When is the retest?"}`); code != 200 || text(question) != "When is the retest?" {
+		t.Fatal(code, msg, text(question))
+	}
+	if code, _ := change("client", question, "edit", `{"body":"  "}`); code != 400 {
+		t.Fatal("an empty comment was accepted", code)
+	}
+	if code, _ := change("client", question, "remove", `{}`); code != 422 {
+		t.Fatal("a comment with replies was removed", code)
+	}
+	for _, c := range []struct {
+		role, id, what string
+		want           int
+	}{
+		{"client", answer, "edit", 422}, {"client", answer, "remove", 422}, // staff wrote it
+		{"client", team, "edit", 404}, {"client", team, "remove", 404}, // not visible to clients
+		{"tester", question, "edit", 422}, {"tester", question, "remove", 422}, // a client wrote it
+		{"outsider", team, "remove", 404}, // another organisation
+	} {
+		if code, msg := change(c.role, c.id, c.what, `{"body":"Changed"}`); code != c.want {
+			t.Errorf("%s %s %s = %d %s, want %d", c.role, c.what, text(c.id), code, msg, c.want)
+		}
+	}
+
+	if code, msg := change("tester", answer, "remove", `{}`); code != 200 || text(answer) != "" {
+		t.Fatal(code, msg)
+	}
+	if rec := hf.do("client", "GET", "/api/app/portal/engagements/"+ids["engagementA"], "", false); strings.Contains(rec.Body.String(), "10.0.0.4") {
+		t.Fatal("a withdrawn comment is still shown to the client")
+	}
+	if got := hf.scalar(t, `select string_agg(action || ' ' || target_id, ',' order by created_at) from audit_events where action like 'comment.%'`); got != "comment.edited "+question+",comment.removed "+answer {
+		t.Fatal(got)
+	}
+	// With its only reply gone, the client can withdraw the question too.
+	if code, msg := change("client", question, "remove", `{}`); code != 200 {
+		t.Fatal(code, msg)
+	}
+	hf.fx.Exec(t, `update engagements set archived_at = now() where id = $1`, ids["engagementA"])
+	if code, _ := change("tester", team, "edit", `{"body":"Late change"}`); code == 200 || text(team) != "Team only" {
+		t.Fatal("an archived engagement's comment was changed", code)
+	}
+}

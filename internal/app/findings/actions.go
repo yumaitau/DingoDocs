@@ -524,6 +524,24 @@ func qaInputs(rows []EngagementFinding) []QaFindingInput {
 	return out
 }
 
+// markCommentChanges records which comments the viewer may edit or remove.
+func markCommentChanges(comments []FindingComment, userID string, roles []authz.Role) {
+	replied := map[string]bool{}
+	for _, c := range comments {
+		if c.ParentID != nil {
+			replied[*c.ParentID] = true
+		}
+	}
+	for i := range comments {
+		c := &comments[i]
+		facts := authz.CommentFacts{FromClient: c.FromClient, Visibility: c.Visibility, HasReplies: replied[c.ID]}
+		if c.AuthorID != nil {
+			facts.AuthorID = *c.AuthorID
+		}
+		c.CanEdit, c.CanRemove = authz.CommentChanges(facts, userID, roles)
+	}
+}
+
 // GET /api/app/findings/engagements/{id}/findings
 func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 	a, engagementID, writable, err := x.workspaceActor(w, r)
@@ -572,6 +590,9 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 			cmp, err := x.svc.compareFor(ctx, a.OrganisationID, f.Finding)
 			if err != nil {
 				return err
+			}
+			if writable {
+				markCommentChanges(f.Comments, a.UserID, roles)
 			}
 			data.Findings = append(data.Findings, FindingView{EngagementFinding: f, Comparison: cmp})
 		}

@@ -146,6 +146,8 @@ type PortalComment struct {
 	ContactName *string  `json:"contactName"`
 	CreatedAt   db.Time  `json:"createdAt"`
 	EditedAt    *db.Time `json:"editedAt"`
+	CanEdit     bool     `json:"canEdit"`
+	CanRemove   bool     `json:"canRemove"`
 }
 
 // RemediationUpdate is a remediation_updates row.

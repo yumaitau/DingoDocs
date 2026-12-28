@@ -41,6 +41,10 @@ func Register(r app.Router, d *app.Deps) error {
 	r.App.Post("/api/app/portal/engagements/{id}/approve-report", h.approveReport)
 	r.App.Post("/api/app/portal/engagements/{id}/upload-remediation-evidence", h.uploadEvidence)
 
+	// Comments on findings and reports, for staff and clients alike.
+	r.App.Post("/api/app/portal/comments/{id}/edit", h.editComment)
+	r.App.Post("/api/app/portal/comments/{id}/remove", h.removeComment)
+
 	// Internal workspace sections (Retesting, Client Portal).
 	r.App.Get("/api/app/portal/engagements/{id}/retests", h.retestsSection)
 	r.App.Get("/api/app/portal/engagements/{id}/administration", h.administrationSection)

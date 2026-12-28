@@ -1,5 +1,5 @@
 // Port of src/app/(portal)/portal/engagements/[id]/page.tsx.
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   FileCheck2,
@@ -12,6 +12,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { NotFound } from "@/app/router";
 import { Button } from "@/components/ui/button";
+import { CommentActions } from "@/components/ui/comment-actions";
 import { Loading } from "@/components/ui/loading";
 import { Markdown } from "@/components/ui/markdown";
 import { ConfirmButton } from "@/components/ui/confirm-button";
@@ -1016,6 +1017,8 @@ function CommentList({
   canWrite: boolean;
   queryKey: unknown[];
 }) {
+  const client = useQueryClient();
+  const refresh = () => client.invalidateQueries({ queryKey });
   const roots = comments.filter((comment) => !comment.parentId);
   const repliesFor = (parentId: string) =>
     comments.filter((comment) => comment.parentId === parentId);
@@ -1036,6 +1039,9 @@ function CommentList({
                 {formatDateTime(comment.createdAt, timeZone)}
                 {comment.editedAt ? " · edited" : ""}
               </p>
+              {canWrite ? (
+                <CommentActions comment={comment} onChanged={refresh} />
+              ) : null}
               {repliesFor(comment.id).length > 0 && (
                 <ul className="mt-2 space-y-2 border-l pl-3">
                   {repliesFor(comment.id).map((reply) => (
@@ -1049,6 +1055,9 @@ function CommentList({
                         {formatDateTime(reply.createdAt, timeZone)}
                         {reply.editedAt ? " · edited" : ""}
                       </p>
+                      {canWrite ? (
+                        <CommentActions comment={reply} onChanged={refresh} />
+                      ) : null}
                     </li>
                   ))}
                 </ul>

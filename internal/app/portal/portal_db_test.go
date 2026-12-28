@@ -1249,35 +1249,29 @@ func TestPortalSoftDeleteAndCommentEditGuards(t *testing.T) {
 
 	t.Run("edits comments atomically with revision history and rejects soft-deleted comments", func(t *testing.T) {
 		c := &Comments{D: f.d}
-		var created, edited CommentRecord
+		var created CommentRecord
 		if err := f.in(f.tester, func(ctx context.Context) (err error) {
 			created, _, err = c.CreateComment(ctx, ta, CreateInput{TargetType: "finding", TargetID: ids["findingVisible"], Body: "Original body", Visibility: "team"})
 			return
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.in(f.tester, func(ctx context.Context) (err error) {
-			edited, err = c.EditComment(ctx, ta, created.ID, "Updated body")
-			return
-		}); err != nil {
+		change := func(body *string) error {
+			return f.in(f.tester, func(ctx context.Context) error { return f.svc.ChangeComment(ctx, f.tester, created.ID, body) })
+		}
+		updated := "Updated body"
+		if err := change(&updated); err != nil {
 			t.Fatal(err)
 		}
-		if edited.Body != "Updated body" || edited.EditedAt == nil {
-			t.Fatalf("edited = %+v", edited)
+		var body, revBody string
+		if err := f.d.DB.System().QueryRow(f.ctx, `select c.body, r.body from comments c join comment_revisions r on r.comment_id = c.id
+where c.id = $1 and c.edited_at is not null`, created.ID).Scan(&body, &revBody); err != nil || body != updated || revBody != "Original body" {
+			t.Fatalf("body = %q revision body = %q err=%v", body, revBody, err)
 		}
-		var revBody string
-		if err := f.d.DB.System().QueryRow(f.ctx, `select body from comment_revisions where comment_id = $1`, created.ID).Scan(&revBody); err != nil || revBody != "Original body" {
-			t.Fatalf("revision body = %q err=%v", revBody, err)
+		if err := change(nil); err != nil {
+			t.Fatal(err)
 		}
-		f.exec(`update comments set deleted_at = now() where id = $1`, created.ID)
-		err := f.in(f.tester, func(ctx context.Context) error {
-			_, err := c.EditComment(ctx, ta, created.ID, "After delete")
-			return err
-		})
-		var ce *CommentError
-		if !errors.As(err, &ce) || ce.Message != "Comment was not found" {
-			t.Fatalf("deleted edit err = %#v", err)
-		}
+		requireName(t, change(&updated), "NotFoundError")
 	})
 
 	t.Run("rejects visibility toggles on soft-deleted engagements", func(t *testing.T) {

@@ -325,6 +325,54 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *handlers) editComment(w http.ResponseWriter, r *http.Request) {
+	h.changeComment(w, r, func(a authz.Actor, f form) (*string, error) {
+		limit := 20_000
+		if a.IsClient() {
+			limit = 5_000
+		}
+		body, err := f.text("body", limit)
+		return &body, err
+	})
+}
+
+func (h *handlers) removeComment(w http.ResponseWriter, r *http.Request) {
+	h.changeComment(w, r, func(authz.Actor, form) (*string, error) { return nil, nil })
+}
+
+func (h *handlers) changeComment(w http.ResponseWriter, r *http.Request, read func(a authz.Actor, f form) (*string, error)) {
+	a, err := h.d.Auth.OrganisationContext(w, r)
+	if err == nil && !a.IsClient() {
+		a, err = h.d.Auth.InternalContext(w, r)
+	}
+	if err != nil {
+		writeActionErr(w, r, err)
+		return
+	}
+	id, err := pathUUID(r, "id")
+	if err != nil {
+		writeActionErr(w, r, err)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		writeActionErr(w, r, err)
+		return
+	}
+	body, err := read(a, f)
+	if err != nil {
+		writeActionErr(w, r, err)
+		return
+	}
+	if err := h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		return h.svc.ChangeComment(ctx, a, id, body)
+	}); err != nil {
+		writeActionErr(w, r, err)
+		return
+	}
+	writeOK(w, nil)
+}
+
 // submitRemediation: submitRemediationAction(engagementId, findingId, formData).
 func (h *handlers) submitRemediation(w http.ResponseWriter, r *http.Request) {
 	h.clientAction(w, r, func(ctx context.Context, a authz.Actor, engagementID string, f form) ([]events.Event, error) {

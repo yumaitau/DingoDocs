@@ -212,21 +212,27 @@ order by ev.created_at desc, ev.id desc`, args.Values()...)
 		}
 	}
 	if len(targetIDs) > 0 {
+		canWrite := authz.CanWritePortal(grant.AccessLevel) && assertEngagementWritable(grant.Status, nil) == nil
 		rows, err = q.Query(ctx, `select c.id, c.target_type, c.target_id, c.body, c.parent_id, c.created_at, c.edited_at,
-case when m.role::text = any($3) then u.name end
+case when m.role::text = any($3) then u.name end, coalesce(c.author_id = $4 and m.role::text = any($3), false),
+exists (select 1 from comments r where r.organisation_id = c.organisation_id and r.parent_id = c.id and r.deleted_at is null)
 from comments c
 left join users u on u.id = c.author_id
 left join organisation_members m on m.user_id = c.author_id and m.organisation_id = c.organisation_id
 where c.organisation_id = $1 and c.visibility = 'client' and c.target_type in ('finding', 'report') and c.target_id = any($2::uuid[]) and c.deleted_at is null
-order by c.created_at asc, c.id asc`, a.OrganisationID, targetIDs, []string{string(authz.ClientUser), string(authz.ClientAdministrator)})
+order by c.created_at asc, c.id asc`, a.OrganisationID, targetIDs, []string{string(authz.ClientUser), string(authz.ClientAdministrator)}, a.UserID)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var c PortalComment
-			if err := rows.Scan(&c.ID, &c.TargetType, &c.TargetID, &c.Body, &c.ParentID, &c.CreatedAt, &c.EditedAt, &c.ContactName); err != nil {
+			var own, hasReplies bool
+			if err := rows.Scan(&c.ID, &c.TargetType, &c.TargetID, &c.Body, &c.ParentID, &c.CreatedAt, &c.EditedAt, &c.ContactName, &own, &hasReplies); err != nil {
 				rows.Close()
 				return nil, err
+			}
+			if own && canWrite {
+				c.CanEdit, c.CanRemove = authz.CommentChanges(authz.CommentFacts{AuthorID: a.UserID, FromClient: true, Visibility: "client", HasReplies: hasReplies}, a.UserID, nil)
 			}
 			out.Comments = append(out.Comments, c)
 		}
