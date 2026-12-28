@@ -13,11 +13,12 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createMemoryRouter, RouterProvider } from "react-router";
+import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router";
 import { GroupGuard } from "@/app/guards";
 import { RouteError } from "@/app/router";
 import { AuthLayout } from "@/domains/authcore/auth-layout";
 import { api, browserNavigation } from "@/lib/api";
+import { SessionProvider } from "@/lib/session";
 import { getDictionary, LOCALE_STORAGE_KEY, locales } from "./i18n";
 import { AppShell, ClientPortalShell, isActivePath } from "./shells";
 
@@ -753,5 +754,73 @@ describe("signing out while a page is loading", () => {
         router.state.location.pathname + router.state.location.search,
       ).toBe("/sign-in?next=%2Fportal"),
     );
+  });
+
+  it("hides admin-only sidebar and command palette routes for non-admin roles", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const sessionFor = (role: string) => ({
+      user: {
+        id: "u1",
+        name: "Case User",
+        email: "case@example.test",
+        emailVerified: true,
+        image: null,
+        timeZone: "Australia/Sydney",
+        twoFactorEnabled: false,
+        role: null,
+      },
+      session: {
+        id: "s1",
+        expiresAt: "2027-01-01T00:00:00Z",
+        createdAt: "2026-12-01T00:00:00Z",
+      },
+      organisation: {
+        organisationId: "org1",
+        slug: "dingo",
+        name: "Dingo Security",
+        role,
+        timeZone: "Australia/Sydney",
+      },
+      isClient: false,
+      mfa: { inScope: false, satisfied: true, blocked: false },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <SessionProvider value={sessionFor("consultant")}>
+          <MemoryRouter initialEntries={["/dashboard"]}>
+            <AppShell organisationName="Dingo Security" userName="Case User">
+              <p>Body</p>
+            </AppShell>
+          </MemoryRouter>
+        </SessionProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("link", { name: "Team" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Preferences" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Audit Log" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Integrations" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <SessionProvider value={sessionFor("organisation_owner")}>
+          <MemoryRouter initialEntries={["/dashboard"]}>
+            <AppShell organisationName="Dingo Security" userName="Case User">
+              <p>Body</p>
+            </AppShell>
+          </MemoryRouter>
+        </SessionProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("link", { name: "Audit Log" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Integrations" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
   });
 });

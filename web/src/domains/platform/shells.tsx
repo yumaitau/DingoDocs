@@ -46,7 +46,11 @@ import {
 import { safeInternalPath } from "@/lib/internal-path";
 import { revealInScroller } from "@/lib/scroll";
 import { signOut as authSignOut } from "@/domains/authcore/auth-client";
-import { markSigningOut, sessionQueryKey } from "@/lib/session";
+import {
+  markSigningOut,
+  sessionQueryKey,
+  useOptionalSessionRole,
+} from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { getDictionary } from "./i18n";
 import { LocaleSwitch, useStoredLocale } from "./locale-switch";
@@ -86,6 +90,22 @@ export const secondaryNav: NavItem[] = [
   { labelKey: "integrations", href: "/integrations", icon: Cable },
   { labelKey: "settings", href: "/settings", icon: Settings },
 ];
+
+const ADMIN_ONLY_NAV_KEYS = new Set<NavKey>([
+  "auditLog",
+  "integrations",
+  "settings",
+]);
+const ADMIN_NAV_ROLES = new Set([
+  "platform_administrator",
+  "organisation_owner",
+  "organisation_administrator",
+]);
+
+function visibleSecondaryNav(role: string | undefined): NavItem[] {
+  if (!role || ADMIN_NAV_ROLES.has(role)) return secondaryNav;
+  return secondaryNav.filter((item) => !ADMIN_ONLY_NAV_KEYS.has(item.labelKey));
+}
 
 /** Active when the path is the destination or one of its sub-paths. */
 export function isActivePath(pathname: string, href: string) {
@@ -302,6 +322,8 @@ function Navigation({
 }) {
   const locale = useStoredLocale();
   const dictionary = getDictionary(locale);
+  const role = useOptionalSessionRole();
+  const adminNav = useMemo(() => visibleSecondaryNav(role), [role]);
   const { signingOut, signOut } = useSignOut();
   const listsRef = useRef<HTMLDivElement>(null);
 
@@ -368,7 +390,7 @@ function Navigation({
         </nav>
         <div className="my-2 border-t" />
         <nav aria-label="Administration" className="space-y-0.5">
-          {secondaryNav.map((item) => (
+          {adminNav.map((item) => (
             <NavLink
               key={item.href}
               item={{
@@ -651,14 +673,15 @@ function CommandPalette({
 }) {
   const navigate = useNavigate();
   const locale = useStoredLocale();
+  const role = useOptionalSessionRole();
   const items = useMemo(
     () =>
-      [...primaryNav, ...secondaryNav].map((item) => ({
+      [...primaryNav, ...visibleSecondaryNav(role)].map((item) => ({
         href: item.href,
         icon: item.icon,
         label: getDictionary(locale).nav[item.labelKey],
       })),
-    [locale],
+    [locale, role],
   );
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);

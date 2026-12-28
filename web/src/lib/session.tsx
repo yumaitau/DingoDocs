@@ -109,3 +109,17 @@ export function useRefreshSession() {
   const client = useQueryClient();
   return () => client.invalidateQueries({ queryKey: sessionQueryKey });
 }
+
+/**
+ * Reads the active organisation role from context or the session cache without
+ * issuing a network request. Returns undefined when no session is loaded.
+ */
+export function useOptionalSessionRole(): string | undefined {
+  const fromContext = useContext(SessionContext);
+  const client = useQueryClient();
+  const session =
+    fromContext !== undefined
+      ? fromContext
+      : client.getQueryData<AppSession | null>(sessionQueryKey);
+  return session?.organisation?.role;
+}
