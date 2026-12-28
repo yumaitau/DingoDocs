@@ -75,6 +75,7 @@ func (h *handlers) registerActions(r app.Router) {
 	// runbooks.ts
 	g.Post(p+"/create-runbook-template", detached(h.createRunbookTemplate))
 	g.Post(p+"/publish-runbook-template", detached(h.publishRunbookTemplate))
+	g.Post(p+"/archive-runbook-template", detached(h.archiveRunbookTemplate))
 	g.Post(p+"/engagements/{id}/apply-runbook-template", detached(h.applyRunbookTemplate))
 	g.Post(p+"/engagements/{id}/runbook-steps/{stepId}/update", detached(h.updateEngagementRunbookStep))
 	// planning.ts
@@ -1443,6 +1444,29 @@ func (h *handlers) publishRunbookTemplate(w http.ResponseWriter, r *http.Request
 	}
 	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
 		_, err := h.s.PublishRunbookTemplate(ctx, a, *templateID)
+		return err
+	})
+}
+
+func (h *handlers) archiveRunbookTemplate(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.TemplateManage, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	templateID := val.str(in, "templateId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.ArchiveRunbookTemplate(ctx, a, *templateID)
 		return err
 	})
 }

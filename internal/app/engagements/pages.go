@@ -1223,15 +1223,22 @@ func (h *handlers) pageRunbooks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var templates []RunbookTemplate
+	var canManage bool
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		templates, err = h.s.ListRunbookTemplates(ctx, actor.OrganisationID, false)
-		return err
+		if err != nil {
+			return err
+		}
+		if _, permErr := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.TemplateManage, ""); permErr == nil {
+			canManage = true
+		}
+		return nil
 	})
 	if err != nil {
 		h.pageError(w, r, err)
 		return
 	}
-	h.writePage(w, map[string]any{"templates": templates})
+	h.writePage(w, map[string]any{"templates": templates, "canManageTemplates": canManage})
 }
 
 // ---- tasks ---------------------------------------------------------------

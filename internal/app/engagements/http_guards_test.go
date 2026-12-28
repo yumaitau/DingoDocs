@@ -460,6 +460,7 @@ func TestActionsCannotReachAnotherOrganisation(t *testing.T) {
 		{"/create-opportunity", map[string]any{"name": "Hijack", "clientId": clientA, "stage": "lead"}},
 		{"/upsert-sla-policy", map[string]any{"severity": "high", "days": "1", "clientId": clientA}},
 		{"/publish-runbook-template", map[string]any{"templateId": tplA}},
+		{"/archive-runbook-template", map[string]any{"templateId": tplA}},
 		{"/engagements/" + engA + "/create-scope-draft", map[string]any{"changeSummary": "Hijack"}},
 		{"/engagements/" + engA + "/create-asset", map[string]any{"name": "Hijack", "type": "API", "identifier": "x.invalid", "criticality": "low"}},
 		{"/engagements/" + engA + "/create-workspace-note", map[string]any{"kind": "note", "visibility": "team", "title": "Hijack", "body": "x"}},

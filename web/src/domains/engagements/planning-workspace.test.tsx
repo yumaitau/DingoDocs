@@ -661,6 +661,65 @@ describe("Planning pages", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(screen.getByText("API auth checklist")).toBeInTheDocument();
+
+    const draftArticle = screen
+      .getByText("API auth checklist")
+      .closest("article")!;
+    fireEvent.click(
+      within(draftArticle).getByRole("button", { name: "Archive" }),
+    );
+    const archiveDialog = await screen.findByRole("dialog", {
+      name: "Archive runbook template?",
+    });
+    fireEvent.click(
+      within(archiveDialog).getByRole("button", { name: "Archive runbook" }),
+    );
+    await waitFor(() =>
+      expect(
+        oppPosts.some(
+          (p) =>
+            p.url.endsWith("/archive-runbook-template") &&
+            p.body.templateId === "rb-draft",
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("hides runbook template management controls when canManageTemplates is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          canManageTemplates: false,
+          templates: [
+            {
+              id: "rb-1",
+              name: "API auth checklist",
+              description: null,
+              assessmentTypes: ["API"],
+              version: 1,
+              status: "draft",
+              steps: [
+                {
+                  id: "s-1",
+                  position: 1,
+                  title: "Check tokens",
+                  procedure: "Verify token validation.",
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    renderRoutes(
+      [{ path: "/runbooks", element: <RunbooksPage /> }],
+      "/runbooks",
+    );
+    expect(await screen.findByText("API auth checklist")).toBeInTheDocument();
+    expect(screen.queryByText("Create runbook template")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
   });
 });
 

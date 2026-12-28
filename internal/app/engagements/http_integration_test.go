@@ -573,6 +573,49 @@ func TestActionEndpointsWorkflows(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
+	// archive runbook template: permission checks, snapshot preservation, audit trail, and v2 name reuse
+	if rbPage := get("/runbooks"); rbPage.Body["canManageTemplates"] != true {
+		t.Fatalf("owner canManageTemplates = %v, want true", rbPage.Body["canManageTemplates"])
+	}
+	if rbConsultant := e.do("GET", "/api/app/engagements/runbooks", nil, e.sessionCookie(alex, org), ""); rbConsultant.Status != 200 || rbConsultant.Body["canManageTemplates"] != false {
+		t.Fatalf("consultant runbooks canManageTemplates = %v, want false (%d)", rbConsultant.Body["canManageTemplates"], rbConsultant.Status)
+	}
+	if r := e.do("POST", "/api/app/engagements/archive-runbook-template", map[string]any{"templateId": tpl["id"]}, e.sessionCookie(alex, org), ""); r.Status != 403 {
+		t.Fatalf("consultant archive-runbook-template status = %d, want 403", r.Status)
+	}
+	if r := post("/archive-runbook-template", map[string]any{"templateId": uuidV7()}); r.Status != 404 {
+		t.Fatalf("missing archive-runbook-template status = %d, want 404", r.Status)
+	}
+	if r := post("/archive-runbook-template", map[string]any{"templateId": tpl["id"]}); r.Status != 200 {
+		t.Fatalf("archive-runbook-template status = %d %s", r.Status, string(r.Raw))
+	}
+	if r := post("/archive-runbook-template", map[string]any{"templateId": tpl["id"]}); r.Status != 404 {
+		t.Fatalf("double archive-runbook-template status = %d, want 404", r.Status)
+	}
+	if len(get("/runbooks").Body["templates"].([]any)) != 0 {
+		t.Fatalf("archived template still listed in /runbooks")
+	}
+	if len(get(base + "/methodology").Body["runbooks"].([]any)) != 1 {
+		t.Fatalf("applied engagement runbook snapshot should remain intact after template archive")
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where action = 'runbook_template.archived' and target_id = $1`, tpl["id"]); n != int32(1) {
+		t.Fatalf("expected 1 runbook_template.archived audit event, got %v", n)
+	}
+	// Re-creating a template with the archived name creates version 2 cleanly.
+	if r := post("/create-runbook-template", map[string]any{"name": "Army runbook", "assessmentTypes": "Web application",
+		"stepTitle": []any{"Rebuilt step", "", ""}, "stepObjective": []any{"", "", ""},
+		"stepProcedure": []any{"Check boundary v2.", "", ""}, "stepExpectedEvidence": []any{"", "", ""}}); r.Status != 200 {
+		t.Fatalf("recreate archived runbook name status = %d %s", r.Status, string(r.Raw))
+	}
+	recreated := get("/runbooks").Body["templates"].([]any)[0].(map[string]any)
+	if recreated["version"] != float64(2) {
+		t.Fatalf("expected recreated runbook version 2, got %v", recreated["version"])
+	}
+	if r := post("/create-runbook-template", map[string]any{"name": "Army runbook",
+		"stepTitle": []any{"Dup", "", ""}, "stepObjective": []any{"", "", ""},
+		"stepProcedure": []any{"Dup proc.", "", ""}, "stepExpectedEvidence": []any{"", "", ""}}); r.Status != 409 {
+		t.Fatalf("duplicate active runbook name status = %d, want 409", r.Status)
+	}
 	// scope draft -> item -> self-approval rejected
 	if r := post(base+"/create-scope-draft", map[string]any{"changeSummary": "Initial"}); r.Status != 200 {
 		t.Fatal(r.Status, string(r.Raw))

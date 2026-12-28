@@ -1320,10 +1320,14 @@ export function RunbooksPage() {
   const nextStepKey = useRef(4);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const data = usePageData<{ templates: RunbookTemplate[] }>(`${P}/runbooks`);
+  const data = usePageData<{
+    templates: RunbookTemplate[];
+    canManageTemplates?: boolean;
+  }>(`${P}/runbooks`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const templates = data.data.templates;
+  const canManageTemplates = data.data.canManageTemplates ?? true;
   const normalisedQuery = query.trim().toLowerCase();
   const hasFilter = normalisedQuery !== "" || statusFilter !== "";
   const filteredTemplates = hasFilter
@@ -1350,136 +1354,138 @@ export function RunbooksPage() {
         breadcrumbs={[{ label: "Runbooks" }]}
       />
       <div className="space-y-6 p-4 sm:p-6 lg:p-8">
-        <details
-          className="rounded-xl border bg-paper"
-          open={!templates.length}
-        >
-          <summary className="flex cursor-pointer list-none items-center gap-2 p-5 font-semibold">
-            <Plus className="size-4" /> Create runbook template
-          </summary>
-          <ActionForm
-            path={`${P}/create-runbook-template`}
-            reset
-            className="space-y-5 border-t p-5"
+        {canManageTemplates ? (
+          <details
+            className="rounded-xl border bg-paper"
+            open={!templates.length}
           >
-            <div className="grid gap-4 lg:grid-cols-2">
-              <RbField label="Name">
-                <input
-                  className={rbField}
-                  name="name"
-                  required
-                  maxLength={160}
-                />
-              </RbField>
-              <RbField label="Assessment types">
-                <input
-                  className={rbField}
-                  name="assessmentTypes"
-                  placeholder="Web application, API, cloud"
-                />
-              </RbField>
-              <RbField label="Description">
-                <textarea className={rbArea} name="description" rows={3} />
-              </RbField>
-              <RbField label="Tags">
-                <input
-                  className={rbField}
-                  name="tags"
-                  placeholder="OWASP, external, repeatable"
-                />
-              </RbField>
-            </div>
-            <div>
-              <h2 className="font-semibold">Procedure steps</h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Blank rows are ignored. Every saved step needs a title and
-                procedure.
-              </p>
-              <div className="mt-4 space-y-4">
-                {stepKeys.map((stepKey, index) => {
-                  const position = index + 1;
-                  return (
-                    <section
-                      key={stepKey}
-                      className="rounded-lg border bg-[var(--mist)] p-4"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-sm font-semibold">
-                          Step {position}
-                        </h3>
-                        {stepKeys.length > 1 ? (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            aria-label={`Remove step ${position}`}
-                            onClick={() =>
-                              setStepKeys((prev) =>
-                                prev.length > 1
-                                  ? prev.filter((id) => id !== stepKey)
-                                  : prev,
-                              )
-                            }
-                          >
-                            Remove
-                          </Button>
-                        ) : null}
-                      </div>
-                      <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                        <RbField label={`Step ${position} title`}>
-                          <input
-                            className={rbField}
-                            name="stepTitle"
-                            required={position === 1}
-                            maxLength={160}
-                          />
-                        </RbField>
-                        <RbField label={`Step ${position} objective`}>
-                          <input className={rbField} name="stepObjective" />
-                        </RbField>
-                        <RbField label={`Step ${position} procedure`}>
-                          <textarea
-                            className={rbArea}
-                            name="stepProcedure"
-                            required={position === 1}
-                            rows={3}
-                          />
-                        </RbField>
-                        <RbField label={`Step ${position} expected evidence`}>
-                          <textarea
-                            className={rbArea}
-                            name="stepExpectedEvidence"
-                            rows={3}
-                          />
-                        </RbField>
-                      </div>
-                    </section>
-                  );
-                })}
+            <summary className="flex cursor-pointer list-none items-center gap-2 p-5 font-semibold">
+              <Plus className="size-4" /> Create runbook template
+            </summary>
+            <ActionForm
+              path={`${P}/create-runbook-template`}
+              reset
+              className="space-y-5 border-t p-5"
+            >
+              <div className="grid gap-4 lg:grid-cols-2">
+                <RbField label="Name">
+                  <input
+                    className={rbField}
+                    name="name"
+                    required
+                    maxLength={160}
+                  />
+                </RbField>
+                <RbField label="Assessment types">
+                  <input
+                    className={rbField}
+                    name="assessmentTypes"
+                    placeholder="Web application, API, cloud"
+                  />
+                </RbField>
+                <RbField label="Description">
+                  <textarea className={rbArea} name="description" rows={3} />
+                </RbField>
+                <RbField label="Tags">
+                  <input
+                    className={rbField}
+                    name="tags"
+                    placeholder="OWASP, external, repeatable"
+                  />
+                </RbField>
               </div>
-              <div className="mt-4 flex flex-wrap items-center gap-3">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={stepKeys.length >= MAX_RUNBOOK_STEPS}
-                  onClick={() => {
-                    const id = nextStepKey.current++;
-                    setStepKeys((prev) =>
-                      prev.length >= MAX_RUNBOOK_STEPS ? prev : [...prev, id],
+              <div>
+                <h2 className="font-semibold">Procedure steps</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Blank rows are ignored. Every saved step needs a title and
+                  procedure.
+                </p>
+                <div className="mt-4 space-y-4">
+                  {stepKeys.map((stepKey, index) => {
+                    const position = index + 1;
+                    return (
+                      <section
+                        key={stepKey}
+                        className="rounded-lg border bg-[var(--mist)] p-4"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold">
+                            Step {position}
+                          </h3>
+                          {stepKeys.length > 1 ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              aria-label={`Remove step ${position}`}
+                              onClick={() =>
+                                setStepKeys((prev) =>
+                                  prev.length > 1
+                                    ? prev.filter((id) => id !== stepKey)
+                                    : prev,
+                                )
+                              }
+                            >
+                              Remove
+                            </Button>
+                          ) : null}
+                        </div>
+                        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+                          <RbField label={`Step ${position} title`}>
+                            <input
+                              className={rbField}
+                              name="stepTitle"
+                              required={position === 1}
+                              maxLength={160}
+                            />
+                          </RbField>
+                          <RbField label={`Step ${position} objective`}>
+                            <input className={rbField} name="stepObjective" />
+                          </RbField>
+                          <RbField label={`Step ${position} procedure`}>
+                            <textarea
+                              className={rbArea}
+                              name="stepProcedure"
+                              required={position === 1}
+                              rows={3}
+                            />
+                          </RbField>
+                          <RbField label={`Step ${position} expected evidence`}>
+                            <textarea
+                              className={rbArea}
+                              name="stepExpectedEvidence"
+                              rows={3}
+                            />
+                          </RbField>
+                        </div>
+                      </section>
                     );
-                  }}
-                >
-                  <Plus className="size-4" /> Add step
-                </Button>
-                <span className="text-xs text-slate-500">
-                  {stepKeys.length} of {MAX_RUNBOOK_STEPS} steps
-                </span>
+                  })}
+                </div>
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={stepKeys.length >= MAX_RUNBOOK_STEPS}
+                    onClick={() => {
+                      const id = nextStepKey.current++;
+                      setStepKeys((prev) =>
+                        prev.length >= MAX_RUNBOOK_STEPS ? prev : [...prev, id],
+                      );
+                    }}
+                  >
+                    <Plus className="size-4" /> Add step
+                  </Button>
+                  <span className="text-xs text-slate-500">
+                    {stepKeys.length} of {MAX_RUNBOOK_STEPS} steps
+                  </span>
+                </div>
               </div>
-            </div>
-            <Button type="submit">Save draft runbook</Button>
-          </ActionForm>
-        </details>
+              <Button type="submit">Save draft runbook</Button>
+            </ActionForm>
+          </details>
+        ) : null}
 
         <section className="rounded-xl border bg-paper">
           <div className="border-b p-5">
@@ -1572,17 +1578,38 @@ export function RunbooksPage() {
                           : ""}
                       </p>
                     </div>
-                    {template.status === "draft" ? (
-                      <ActionForm path={`${P}/publish-runbook-template`}>
-                        <input
-                          type="hidden"
-                          name="templateId"
-                          value={template.id}
-                        />
-                        <Button type="submit" variant="secondary">
-                          Publish
-                        </Button>
-                      </ActionForm>
+                    {canManageTemplates ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {template.status === "draft" ? (
+                          <ActionForm path={`${P}/publish-runbook-template`}>
+                            <input
+                              type="hidden"
+                              name="templateId"
+                              value={template.id}
+                            />
+                            <Button type="submit" size="sm" variant="secondary">
+                              Publish
+                            </Button>
+                          </ActionForm>
+                        ) : null}
+                        <ActionForm
+                          path={`${P}/archive-runbook-template`}
+                          reset={false}
+                        >
+                          <input
+                            type="hidden"
+                            name="templateId"
+                            value={template.id}
+                          />
+                          <ConfirmButton
+                            title="Archive runbook template?"
+                            description={`Archiving ${template.name} (v${template.version}) hides it from the procedure library and stops it from being applied to new engagements. Existing engagement runbooks keep their snapshot.`}
+                            confirmLabel="Archive runbook"
+                          >
+                            Archive
+                          </ConfirmButton>
+                        </ActionForm>
+                      </div>
                     ) : null}
                   </div>
                   <ol className="mt-4 grid gap-2 lg:grid-cols-2">

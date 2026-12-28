@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
@@ -41,10 +42,26 @@ func (s *Service) CreateRunbookTemplate(ctx context.Context, a Actor, in Templat
 	var out RunbookTemplate
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
+		var existingActive string
+		err := q.QueryRow(ctx, `select id::text from runbook_templates
+where organisation_id = $1 and name = $2 and archived_at is null limit 1 for share`,
+			a.OrganisationID, in.Name).Scan(&existingActive)
+		if err == nil {
+			return errTransition("A runbook template with this name already exists")
+		}
+		if !db.IsNoRows(err) {
+			return err
+		}
+		var nextVersion int
+		if err := q.QueryRow(ctx, `select coalesce(max(version), 0) + 1 from runbook_templates
+where organisation_id = $1 and name = $2`,
+			a.OrganisationID, in.Name).Scan(&nextVersion); err != nil {
+			return err
+		}
 		t, err := scanTemplate(q.QueryRow(ctx, `insert into runbook_templates
-(organisation_id, name, description, assessment_types, tags, created_by)
-values ($1, $2, $3, $4, $5, $6) returning `+templateColumns,
-			a.OrganisationID, in.Name, in.Description, nonNil(in.AssessmentTypes), nonNil(in.Tags), a.UserID))
+(organisation_id, name, description, assessment_types, tags, version, created_by)
+values ($1, $2, $3, $4, $5, $6, $7) returning `+templateColumns,
+			a.OrganisationID, in.Name, in.Description, nonNil(in.AssessmentTypes), nonNil(in.Tags), nextVersion, a.UserID))
 		if db.IsUniqueViolation(err) {
 			return errTransition("A runbook template with this name already exists")
 		}
@@ -103,6 +120,41 @@ where id = $2 and organisation_id = $3 and status = 'draft' and archived_at is n
 			TargetType: "runbook_template", TargetID: t.ID,
 			PreviousValues: map[string]any{"status": t.Status},
 			NewValues:      map[string]any{"status": "published"},
+		})
+	})
+	return out, err
+}
+
+// ArchiveRunbookTemplate archives an active runbook template while preserving
+// existing immutable snapshots already applied to engagements.
+func (s *Service) ArchiveRunbookTemplate(ctx context.Context, a Actor, templateID string) (RunbookTemplate, error) {
+	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(templateID) {
+		return RunbookTemplate{}, apperr.NotFound("Runbook template was not found")
+	}
+	var out RunbookTemplate
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.d.DB.Q(ctx)
+		t, err := scanTemplate(q.QueryRow(ctx, `select `+templateColumns+` from runbook_templates
+where id = $1 and organisation_id = $2 and archived_at is null limit 1 for update`, templateID, a.OrganisationID))
+		if db.IsNoRows(err) {
+			return apperr.NotFound("Runbook template was not found")
+		}
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		archived, err := scanTemplate(q.QueryRow(ctx, `update runbook_templates set archived_at = $1, updated_at = $1
+where id = $2 and organisation_id = $3 and archived_at is null returning `+templateColumns, now, t.ID, a.OrganisationID))
+		if err != nil {
+			return err
+		}
+		out = archived
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "runbook_template.archived",
+			TargetType: "runbook_template", TargetID: t.ID,
+			PreviousValues: map[string]any{"status": t.Status, "archived": false},
+			NewValues:      map[string]any{"status": t.Status, "archived": true},
+			Metadata:       map[string]any{"name": t.Name, "version": t.Version},
 		})
 	})
 	return out, err
