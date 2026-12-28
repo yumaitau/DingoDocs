@@ -14,13 +14,14 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { revealInScroller } from "@/lib/scroll";
 import { cn, formatDate } from "@/lib/utils";
+import { assessmentTypes } from "./engagements";
 import type { Engagement } from "./types";
 import {
   ActionForm,
@@ -72,6 +73,7 @@ type EngagementPageData = {
   timeZone: string;
   nextStatuses: string[];
   canViewAudit?: boolean;
+  canEditDetails?: boolean;
 };
 
 export function EngagementPage() {
@@ -93,6 +95,7 @@ export function EngagementPage() {
     timeZone,
     nextStatuses,
     canViewAudit = true,
+    canEditDetails = false,
   } = data.data;
   const active = tabs.find((tab) => slug(tab) === view) ?? "Overview";
   return (
@@ -127,6 +130,9 @@ export function EngagementPage() {
               client={clientName ?? "Unknown client"}
               counts={counts}
             />
+            {canEditDetails ? (
+              <EngagementDetails engagement={engagement} />
+            ) : null}
             <EngagementStatusPanel engagementId={id} options={nextStatuses} />
           </>
         ) : (
@@ -246,7 +252,7 @@ function Overview({
           {engagement.objectives ? (
             <div className="border-t p-5">
               <h3 className="text-xs font-medium text-slate-500">Objectives</h3>
-              <p className="mt-2 max-w-[75ch] text-sm leading-6 text-slate-700">
+              <p className="mt-2 max-w-[75ch] whitespace-pre-wrap text-sm leading-6 text-slate-700">
                 {engagement.objectives}
               </p>
             </div>
@@ -297,6 +303,145 @@ function BriefItem({
         {value}
       </dd>
     </div>
+  );
+}
+
+const longFields = [
+  ["objectives", "Objectives"],
+  ["assumptions", "Assumptions"],
+  ["constraints", "Constraints"],
+  ["dependencies", "Dependencies"],
+] as const;
+
+function EngagementDetails({ engagement }: { engagement: Engagement }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="mt-6 rounded-xl border bg-paper p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-semibold">Engagement details</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            The standard report prints the constraints. A template can include
+            the objectives with {"{{engagement.objectives}}"}.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Close" : "Edit details"}
+        </Button>
+      </div>
+      {open ? (
+        <EngagementDetailsForm
+          current={engagement}
+          onDone={() => setOpen(false)}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function EngagementDetailsForm({
+  current,
+  onDone,
+}: {
+  current: Engagement;
+  onDone: () => void;
+}) {
+  // The version that was opened, so a background refresh neither discards the
+  // edit nor lets it overwrite a colleague's change unnoticed.
+  const [engagement] = useState(current);
+  const types = assessmentTypes.includes(engagement.type)
+    ? assessmentTypes
+    : [engagement.type, ...assessmentTypes];
+  const input = (
+    name: string,
+    label: string,
+    value: string | null,
+    props: InputHTMLAttributes<HTMLInputElement> = {},
+  ) => (
+    <label className="text-xs font-medium text-slate-600">
+      {label}
+      <input
+        className={`${field} mt-1`}
+        name={name}
+        defaultValue={value ?? ""}
+        {...props}
+      />
+    </label>
+  );
+  return (
+    <ActionForm
+      path={`${P}/engagements/${encodeURIComponent(engagement.id)}/update-details`}
+      reset={false}
+      onDone={onDone}
+      className="mt-4 grid gap-3 sm:grid-cols-2"
+    >
+      <input type="hidden" name="version" value={engagement.version ?? ""} />
+      {input("name", "Engagement name", engagement.name, {
+        required: true,
+        minLength: 3,
+        maxLength: 160,
+      })}
+      {input("reference", "Reference", engagement.reference, {
+        required: true,
+        minLength: 2,
+        maxLength: 80,
+      })}
+      <label className="text-xs font-medium text-slate-600">
+        Assessment type
+        <select
+          className={`${field} mt-1`}
+          name="type"
+          defaultValue={engagement.type}
+        >
+          {types.map((type) => (
+            <option key={type}>{type}</option>
+          ))}
+        </select>
+      </label>
+      {input(
+        "securityClassification",
+        "Classification",
+        engagement.securityClassification,
+        { required: true, minLength: 2, maxLength: 80 },
+      )}
+      {input("startDate", "Start date", engagement.startDate, {
+        type: "date",
+        required: Boolean(engagement.startDate),
+      })}
+      {input("endDate", "End date", engagement.endDate, {
+        type: "date",
+        required: Boolean(engagement.endDate),
+      })}
+      {input(
+        "reportingDeadline",
+        "Reporting deadline",
+        engagement.reportingDeadline,
+        { type: "date" },
+      )}
+      {longFields.map(([name, label]) => (
+        <label
+          key={name}
+          className="text-xs font-medium text-slate-600 sm:col-span-2"
+        >
+          {label}
+          <textarea
+            className="mt-1 w-full rounded-md border bg-paper p-3 text-sm"
+            name={name}
+            rows={3}
+            maxLength={10000}
+            defaultValue={engagement[name] ?? ""}
+          />
+        </label>
+      ))}
+      <Button type="submit" className="sm:w-fit">
+        Save details
+      </Button>
+    </ActionForm>
   );
 }
 

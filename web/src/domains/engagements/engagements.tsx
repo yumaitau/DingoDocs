@@ -252,7 +252,7 @@ export function EngagementsPage() {
   );
 }
 
-const types = [
+export const assessmentTypes = [
   "External Penetration Test",
   "Internal Penetration Test",
   "Web Application Assessment",
@@ -366,7 +366,7 @@ export function NewEngagementPage() {
                 className="h-11 w-full rounded-md border bg-paper px-3 text-sm"
               >
                 <option value="">Select assessment type</option>
-                {types.map((type) => (
+                {assessmentTypes.map((type) => (
                   <option key={type}>{type}</option>
                 ))}
               </select>
@@ -379,6 +379,20 @@ export function NewEngagementPage() {
               />
               <DateOrTextField label="End date" name="endDate" type="date" />
             </div>
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-medium">
+                Reference (optional)
+              </span>
+              <input
+                name="reference"
+                maxLength={80}
+                placeholder="ENG-2027-014"
+                className="h-11 w-full rounded-md border bg-paper px-3 text-sm"
+              />
+              <span className="mt-1.5 block text-xs text-slate-600">
+                Leave blank to use the next number.
+              </span>
+            </label>
           </fieldset>
           <div className="flex justify-end border-t pt-5">
             <Button disabled={!clientRows.length}>Create engagement</Button>

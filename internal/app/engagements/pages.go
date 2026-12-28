@@ -519,6 +519,7 @@ type engagementPage struct {
 	TimeZone       string           `json:"timeZone"`
 	NextStatuses   []string         `json:"nextStatuses"`
 	CanViewAudit   bool             `json:"canViewAudit"`
+	CanEditDetails bool             `json:"canEditDetails"`
 }
 
 func (h *handlers) pageEngagement(w http.ResponseWriter, r *http.Request) {
@@ -587,6 +588,7 @@ where `+where+` limit 1`, args.Values()...))
 			UserID:         actor.UserID,
 			TimeZone:       actor.TimeZone,
 			NextStatuses:   nextStatuses,
+			CanEditDetails: canEdit && IsEngagementWritable(string(e.Status), timePtr(e.ArchivedAt)),
 			CanViewAudit:   authz.HasPermission(authz.Role(actor.Role), authz.AuditView),
 		}
 		var name string

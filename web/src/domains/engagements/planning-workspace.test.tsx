@@ -918,6 +918,96 @@ describe("Planning pages", () => {
 });
 
 describe("EngagementPage", () => {
+  it("edits engagement details against the version that was opened", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let engagement = {
+      id: "eng-1",
+      organisationId: "org-1",
+      clientId: "client-1",
+      name: "Portal review",
+      reference: "ENG-2026-014",
+      type: "Bespoke review",
+      status: "testing",
+      startDate: "2026-08-01",
+      endDate: "2026-08-15",
+      reportingDeadline: null,
+      objectives: null,
+      securityClassification: "Confidential",
+      version: 3,
+      health: "on_track",
+      progress: 10,
+      programId: null,
+      recurrence: null,
+      createdAt: "2026-07-01T00:00:00Z",
+      updatedAt: "2026-08-02T00:00:00Z",
+      archivedAt: null,
+    };
+    let canEditDetails = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({ url, body: JSON.parse(String(init.body)) });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          engagement,
+          clientName: "Northstar Bank",
+          counts: { findings: 0, evidence: 0, tasks: 0, members: 1 },
+          organisationId: "org-1",
+          userId: "user-1",
+          timeZone: "Australia/Sydney",
+          nextStatuses: ["reporting"],
+          canEditDetails,
+        });
+      }),
+    );
+    const routes = [{ path: "/engagements/:id", element: <EngagementPage /> }];
+    renderRoutes(routes, "/engagements/eng-1");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit details" }),
+    );
+    expect(screen.getByLabelText("Assessment type")).toHaveValue(
+      "Bespoke review",
+    );
+    fireEvent.change(screen.getByLabelText("Objectives"), {
+      target: { value: "Test tenant isolation" },
+    });
+    fireEvent.change(screen.getByLabelText("Reporting deadline"), {
+      target: { value: "2026-08-29" },
+    });
+
+    // A colleague saves, and another form on the page refreshes the data.
+    engagement = { ...engagement, version: 4, name: "Renamed by a colleague" };
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Change status" }).closest("form")!,
+    );
+    await screen.findByRole("heading", { name: "Renamed by a colleague" });
+    expect(screen.getByLabelText("Objectives")).toHaveValue(
+      "Test tenant isolation",
+    );
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Save details" }).closest("form")!,
+    );
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]!.url).toBe(
+      "/api/app/engagements/engagements/eng-1/update-details",
+    );
+    // The server compares this version and refuses to overwrite the colleague.
+    expect(posts[1]!.body).toMatchObject({
+      version: "3",
+      name: "Portal review",
+      objectives: "Test tenant isolation",
+      reportingDeadline: "2026-08-29",
+    });
+
+    cleanup();
+    canEditDetails = false;
+    renderRoutes(routes, "/engagements/eng-1");
+    await screen.findByRole("button", { name: "Change status" });
+    expect(screen.queryByRole("button", { name: "Edit details" })).toBeNull();
+  });
+
   it("renders Overview metrics, clamped progress bar, status transition form, and navigates tabs", async () => {
     const calls: Array<{ url: string; method: string }> = [];
     vi.stubGlobal(

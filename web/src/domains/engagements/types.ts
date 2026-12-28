@@ -52,6 +52,10 @@ export type Engagement = {
   endDate: string | null;
   reportingDeadline: string | null;
   objectives: string | null;
+  assumptions?: string | null;
+  constraints?: string | null;
+  dependencies?: string | null;
+  version?: number;
   securityClassification: string;
   health: string;
   progress: number;

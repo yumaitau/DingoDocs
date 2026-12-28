@@ -7,7 +7,6 @@ import (
 	"math"
 	"net/http"
 	"net/mail"
-	"strconv"
 	"strings"
 	"time"
 
@@ -73,6 +72,7 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/engagements/{id}/log-workspace-time", detached(h.logWorkspaceTime))
 	g.Post(p+"/engagements/{id}/delete-time-entry", detached(h.deleteTimeEntry))
 	g.Post(p+"/engagements/{id}/transition-engagement", detached(h.transitionEngagement))
+	g.Post(p+"/engagements/{id}/update-details", detached(h.updateEngagementDetails))
 	// runbooks.ts
 	g.Post(p+"/create-runbook-template", detached(h.createRunbookTemplate))
 	g.Post(p+"/publish-runbook-template", detached(h.publishRunbookTemplate))
@@ -677,6 +677,7 @@ func (h *handlers) createEngagement(w http.ResponseWriter, r *http.Request) {
 	typ := val.str(in, "type", strSpec{trim: true, min: 3, max: 100})
 	start := val.str(in, "startDate", strSpec{date: true})
 	end := val.str(in, "endDate", strSpec{date: true})
+	reference := chosenReference(&val, in)
 	if start != nil && end != nil && *end < *start {
 		val.add([]any{"endDate"}, "custom", "End date must be on or after start date")
 	}
@@ -685,7 +686,6 @@ func (h *handlers) createEngagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := uuidV7()
-	reference := "ENG-" + strconv.Itoa(time.Now().Year()) + "-" + strings.ToUpper(id)
 	err = h.tenant(r, actor, func(ctx context.Context) error {
 		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
@@ -707,6 +707,11 @@ func (h *handlers) createEngagement(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			retainUntil := retainUntilFromPolicyJSON(retentionRaw, time.Now())
+			if reference == "" {
+				if reference, err = h.s.nextReference(ctx, actor.OrganisationID, *start); err != nil {
+					return err
+				}
+			}
 			if _, err := q.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status,
 start_date, end_date, retain_until) values ($1, $2, $3, $4, $5, $6, 'scoping', $7, $8, $9)`,
 				id, actor.OrganisationID, *clientID, *name, reference, *typ, *start, *end, retainUntil); err != nil {
@@ -1718,7 +1723,10 @@ where `+where+` limit 1 for share of e, c`, args.Values()...))
 				deadline = &d
 			}
 			newID := uuidV7()
-			reference := "ENG-" + strconv.Itoa(time.Now().Year()) + "-" + strings.ToUpper(newID)
+			reference, err := h.s.nextReference(ctx, actor.OrganisationID, start)
+			if err != nil {
+				return err
+			}
 			var retentionRaw *string
 			err = q.QueryRow(ctx, `select retention_policy::text from clients where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for share`,
 				src.ClientID, actor.OrganisationID).Scan(&retentionRaw)
