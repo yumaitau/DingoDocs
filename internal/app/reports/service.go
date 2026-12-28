@@ -1554,6 +1554,72 @@ values ($1, $2, $3, $4, 'draft', $5, $6, $7) returning `+versionCols, id, a.Orga
 	return out, err
 }
 
+// discardable reports whether a version is a draft that has not left the
+// team: not in review, never published or shared, and not being rendered.
+func discardable(v *VersionRow) bool {
+	return !v.Immutable && !v.ClientVisible && (v.Status == "draft" || v.Status == "changes_requested") &&
+		v.RenderStatus != "queued" && v.RenderStatus != "running"
+}
+
+// DiscardDraft withdraws a draft. A revision is deleted and the report goes
+// back to the version before it, as it was. A report that has only ever been
+// a draft is archived, so what was written is kept.
+func (s *Service) DiscardDraft(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string, canPublish bool) error {
+	return s.DB.Tx(ctx, func(ctx context.Context) error {
+		r, err := s.lockReportAndWritableEngagement(ctx, a.OrganisationID, reportID)
+		if err != nil {
+			return err
+		}
+		v, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, true)
+		if err != nil {
+			return err
+		}
+		if !discardable(v) {
+			return domainErr("Only a draft that has not been shared with the client can be discarded. If it is in review, request changes first.")
+		}
+		q := s.q(ctx)
+		// Creating the revision marked its predecessor superseded. What it was
+		// before that is its own last transition.
+		// The title may have changed with the draft; a redacted copy cannot
+		// tell what it was, so then it stays.
+		var previousID, previousStatus, previousTitle string
+		var previousVersion int
+		err = q.QueryRow(ctx, `select v.id::text, v.version, coalesce((select t.to_status::text from report_transitions t
+  where t.report_version_id = v.id and t.organisation_id = v.organisation_id order by t.created_at desc, t.id desc limit 1), 'published'),
+  case when coalesce(cardinality(v.redaction_terms), 0) = 0 then coalesce(v.content->>'title', '') else '' end
+from report_versions v where v.report_id = $1 and v.organisation_id = $2 and v.version < $3 order by v.version desc limit 1 for update of v`,
+			r.ID, a.OrganisationID, v.Version).Scan(&previousID, &previousVersion, &previousStatus, &previousTitle)
+		if db.IsNoRows(err) {
+			for _, sql := range []string{
+				`update report_versions set status = 'archived' where report_id = $1 and organisation_id = $2`,
+				`update reports set status = 'archived', updated_at = now() where id = $1 and organisation_id = $2`,
+			} {
+				if _, err := q.Exec(ctx, sql, r.ID, a.OrganisationID); err != nil {
+					return err
+				}
+			}
+			return s.audit(ctx, meta, a, "report.draft_discarded", "report", r.ID, map[string]any{"version": v.Version, "archived": true}, nil, nil)
+		}
+		if err != nil {
+			return err
+		}
+		if !canPublish {
+			return apperr.PermissionDenied(string(authz.ReportPublish), "discarding a revision requires permission to publish reports")
+		}
+		if _, err := q.Exec(ctx, `delete from report_versions where id = $1 and organisation_id = $2`, v.ID, a.OrganisationID); err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `update report_versions set status = $1 where id = $2 and organisation_id = $3`, previousStatus, previousID, a.OrganisationID); err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `update reports set current_version = $1, status = $2, title = coalesce(nullif($5, ''), title), updated_at = now() where id = $3 and organisation_id = $4`,
+			previousVersion, previousStatus, r.ID, a.OrganisationID, previousTitle); err != nil {
+			return err
+		}
+		return s.audit(ctx, meta, a, "report.draft_discarded", "report", r.ID, map[string]any{"version": v.Version, "restoredVersion": previousVersion}, nil, nil)
+	})
+}
+
 // Transition mirrors transitionReport. Domain events are emitted after the
 // caller's transaction commits via the returned emit func.
 func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Actor, reportID, toStatus string, comment *string) (*ReportRow, func(context.Context), error) {

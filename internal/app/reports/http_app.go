@@ -405,6 +405,18 @@ func (h *handlers) createRevisionAction(w http.ResponseWriter, r *http.Request) 
 		})
 }
 
+// POST /api/app/reports/reports/{id}/discard-draft
+func (h *handlers) discardDraftAction(w http.ResponseWriter, r *http.Request) {
+	h.withReportPermission(w, r, authz.FindingCreate, nil, httpx.DefaultJSONBodyLimit,
+		func(ctx context.Context, a authz.Actor, ws *Workspace, _ formFields) (string, any, func(context.Context), error) {
+			roles, err := h.d.Checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, ws.Report.EngagementID)
+			if err != nil {
+				return "", nil, nil, err
+			}
+			return "", nil, nil, h.svc.DiscardDraft(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, hasAnyPermission(roles, authz.ReportPublish))
+		})
+}
+
 // POST /api/app/reports/reports/{id}/save-draft
 func (h *handlers) saveDraftAction(w http.ResponseWriter, r *http.Request) {
 	h.withReportPermission(w, r, authz.FindingCreate, nil, actionBodyLimit,
@@ -835,6 +847,7 @@ type reportPage struct {
 	CanExport            bool            `json:"canExport"`
 	CanQueueGeneration   bool            `json:"canQueueGeneration"`
 	CanCreateRevision    bool            `json:"canCreateRevision"`
+	CanDiscard           bool            `json:"canDiscard"`
 	CanComment           bool            `json:"canComment"`
 	CanPostClientComment bool            `json:"canPostClientComment"`
 }
@@ -920,12 +933,14 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 		TimeZone: actor.TimeZone, Report: ws.Report, Current: summarise(ws.Current), Versions: []versionSummary{},
 		Transitions: ws.Transitions, Exam: model.Exam, ExamIssues: []string{}, ExamStem: "OSAI-OS-XXXXX-Exam-Report",
 		GuideURL: OSAIGuideURL, Formats: Formats, NextStatuses: next, WorkflowNotes: notes,
-		Comments:             emptyList(comments),
-		Findings:             coverage,
-		CanEdit:              writable && hasAnyPermission(roles, authz.FindingCreate),
-		CanExport:            canExport,
-		CanQueueGeneration:   writable && canExport,
-		CanCreateRevision:    writable && hasAnyPermission(roles, authz.ReportPublish),
+		Comments:           emptyList(comments),
+		Findings:           coverage,
+		CanEdit:            writable && hasAnyPermission(roles, authz.FindingCreate),
+		CanExport:          canExport,
+		CanQueueGeneration: writable && canExport,
+		CanCreateRevision:  writable && hasAnyPermission(roles, authz.ReportPublish),
+		CanDiscard: writable && discardable(ws.Current) && hasAnyPermission(roles, authz.FindingCreate) &&
+			(len(ws.Versions) < 2 || hasAnyPermission(roles, authz.ReportPublish)),
 		CanComment:           writable && hasAnyPermission(roles, authz.FindingCreate, authz.FindingApprove, authz.ReportPublish),
 		CanPostClientComment: writable && hasAnyPermission(roles, authz.FindingApprove),
 	}

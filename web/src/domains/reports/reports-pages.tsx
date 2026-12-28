@@ -24,6 +24,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { CommentActions } from "@/components/ui/comment-actions";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { StatusPill } from "@/components/ui/status-pill";
 import {
   ApiError,
@@ -545,6 +546,7 @@ type ReportData = {
   canExport?: boolean;
   canQueueGeneration?: boolean;
   canCreateRevision?: boolean;
+  canDiscard?: boolean;
   canComment?: boolean;
   canPostClientComment?: boolean;
 };
@@ -903,6 +905,7 @@ export function ReportPage() {
   const refresh = useFormAction([key, ["reports", "list"]]);
   const generate = useFormAction([key]);
   const revision = useFormAction([key, ["reports", "list"]]);
+  const discard = useFormAction([key, ["reports", "list"]]);
   const transition = useFormAction([key, ["reports", "list"]]);
   if (!data) return <PageLoading />;
   const {
@@ -1186,6 +1189,35 @@ export function ReportPage() {
                 <ActionError error={revision.error} />
               </form>
             ) : null}
+            {data.canDiscard ? (
+              <form
+                onSubmit={(event) =>
+                  void discard.run(event, `${base}/discard-draft`)
+                }
+                className="mt-4"
+              >
+                {versions.length > 1 ? (
+                  <ConfirmButton
+                    title={`Discard version ${current.version}?`}
+                    description="What was written in this version is deleted, and the report goes back to the version before it."
+                    confirmLabel="Discard version"
+                    disabled={discard.pending}
+                  >
+                    Discard version {current.version}
+                  </ConfirmButton>
+                ) : (
+                  <ConfirmButton
+                    title="Discard this draft?"
+                    description="The report is archived. It stays in the list for reference, but cannot be edited or published."
+                    confirmLabel="Discard draft"
+                    disabled={discard.pending}
+                  >
+                    Discard draft
+                  </ConfirmButton>
+                )}
+                <ActionError error={discard.error} />
+              </form>
+            ) : null}
           </section>
           <ReportDiscussionCard
             comments={data.comments ?? []}
@@ -1391,8 +1423,9 @@ export function EditReportPage() {
                 defaultValue={data.report.title}
               />
               <span className="mt-1 block text-xs font-normal text-slate-600">
-                Clients see this on the report and in the portal. Text already
-                written in the sections keeps the wording it has.
+                Clients see this on the report and in the portal once this
+                version is shared. Text already written in the sections keeps
+                the wording it has.
               </span>
             </label>
           </ReportLayoutEditor>

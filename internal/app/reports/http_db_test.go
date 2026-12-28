@@ -559,6 +559,44 @@ func TestReportActionPermissionPreBodyAndArchivedDropdownExclusion(t *testing.T)
 		t.Fatalf("assigned read_only save-draft => %d %s, want 403", w.Code, w.Body.String())
 	}
 
+	// A report that never left draft can be discarded, which archives it.
+	var templateID string
+	if err := h.pool.QueryRow(context.Background(), `select template_id::text from reports where id = $1`, reportID).Scan(&templateID); err != nil {
+		t.Fatal(err)
+	}
+	if w := h.do("POST", "/api/app/reports/create-report", map[string]any{"engagementId": h.engagement, "templateId": templateID, "title": "Started by mistake"}, true); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var mistakeID string
+	if err := h.pool.QueryRow(context.Background(), `select id::text from reports where title = 'Started by mistake' and engagement_id = $1`, h.engagement).Scan(&mistakeID); err != nil {
+		t.Fatal(err)
+	}
+	mistake := "/api/app/reports/reports/" + mistakeID
+	offered := func(cookie string) (page reportPage) {
+		t.Helper()
+		return decode[reportPage](t, h.doAs(cookie, "GET", mistake, nil, false))
+	}
+	if !decode[reportPage](t, h.do("GET", mistake, nil, false)).CanDiscard || offered(roCookie).CanDiscard {
+		t.Fatal("the wrong people are offered Discard")
+	}
+	if w := h.doAs(roCookie, "POST", mistake+"/discard-draft", map[string]any{}, true); w.Code != 403 {
+		t.Fatalf("read_only discard => %d", w.Code)
+	}
+	// Not while it is in review, shared or being generated.
+	for _, state := range []string{"status = 'internal_review'", "client_visible = true", "render_status = 'running'"} {
+		h.exec(`update report_versions set `+state+` where report_id = $1`, mistakeID)
+		if w := h.do("POST", mistake+"/discard-draft", map[string]any{}, true); w.Code != 422 {
+			t.Fatalf("%s: %d %s", state, w.Code, w.Body.String())
+		}
+		h.exec(`update report_versions set status = 'draft', client_visible = false, render_status = 'not_requested' where report_id = $1`, mistakeID)
+	}
+	if w := h.do("POST", mistake+"/discard-draft", map[string]any{}, true); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if page := decode[reportPage](t, h.do("GET", mistake, nil, false)); page.Report.Status != "archived" || page.Current.Status != "archived" || page.CanDiscard || len(page.NextStatuses) != 0 {
+		t.Fatalf("%+v", page.Report)
+	}
+
 	// Archived and cancelled engagements must not appear in the create-report engagement dropdown,
 	// while existing reports on archived engagements remain listed.
 	archivedEng := uuid.NewString()

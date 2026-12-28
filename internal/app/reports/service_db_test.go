@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"slices"
@@ -441,6 +442,39 @@ func TestReportEngine(t *testing.T) {
 			m, _ := parseModel(rev.Content)
 			if string(mustJSON(m.Sections)) != string(mustJSON(editedAgain.Sections)) {
 				t.Fatalf("revision sections %s", mustJSON(m.Sections))
+			}
+
+			// A renamed revision nobody wanted goes, and the published version
+			// comes back exactly as it was. Rolled back for the steps below.
+			err = f.svc.DB.SavepointIfScoped(ctx, func(ctx context.Context) error {
+				before, _ := f.svc.GetWorkspace(ctx, f.orgA, draftID)
+				retitled := "Unwanted title"
+				if _, err := f.svc.SaveDraft(ctx, meta, author, draftID, rev.ID, *m.EditRevision, mustJSON(edited), nil, &retitled); err != nil {
+					return err
+				}
+				if err := f.svc.DiscardDraft(ctx, meta, author, draftID, false); err == nil || !strings.Contains(err.Error(), "publish") {
+					t.Fatalf("discarded a revision without permission to publish: %v", err)
+				}
+				if err := f.svc.DiscardDraft(ctx, meta, author, draftID, true); err != nil {
+					return err
+				}
+				after, err := f.svc.GetWorkspace(ctx, f.orgA, draftID)
+				if err != nil {
+					return err
+				}
+				if after.Report.Status != "published" || after.Report.CurrentVersion != 1 || after.Report.Title != before.Report.Title ||
+					after.Current.Status != "published" || !after.Current.Immutable || len(after.Versions) != 1 {
+					t.Fatalf("report %+v", after.Report)
+				}
+				wantErr(t, f.svc.DiscardDraft(ctx, meta, author, draftID, true), "Only a draft")
+				again, err := f.svc.CreateRevision(ctx, meta, author, draftID)
+				if err != nil || again.Version != 2 {
+					t.Fatalf("a new revision after discarding: %+v %v", again, err)
+				}
+				return errRollBack
+			})
+			if !errors.Is(err, errRollBack) {
+				t.Fatal(err)
 			}
 			return nil
 		})
@@ -1336,3 +1370,5 @@ and wait_event_type = 'Lock' and query ilike '%update report_versions%'`).Scan(&
 		}
 	})
 }
+
+var errRollBack = errors.New("roll back")

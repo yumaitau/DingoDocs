@@ -519,6 +519,65 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("asks before discarding a draft, and says what happens to it", async () => {
+    const posts: string[] = [];
+    let numbers = [2, 1];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push(url);
+          numbers = [1];
+          return Response.json({ ok: true });
+        }
+        const versions = numbers.map((version) => ({
+          id: `ver-${version}`,
+          version,
+          status: "draft",
+          immutable: false,
+          renderStatus: "not_requested",
+          createdAt: "2026-12-20T00:00:00Z",
+          exportFormats: {},
+        }));
+        return Response.json({
+          timeZone: "Australia/Sydney",
+          report: {
+            id: "rep-4",
+            title: "Second thoughts",
+            status: "draft",
+            engagementId: "eng-9",
+          },
+          current: versions[0],
+          versions,
+          transitions: [],
+          diff: null,
+          exam: null,
+          examIssues: [],
+          examStem: "",
+          guideUrl: "",
+          formats: [],
+          nextStatuses: [],
+          canDiscard: true,
+        });
+      }),
+    );
+    renderRoutes("/reports/rep-4", <ReportPage />, "/reports/:id");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Discard version 2" }),
+    );
+    expect(
+      screen.getByText(/the report goes back to the version before it/),
+    ).toBeVisible();
+    expect(posts).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Discard version" }));
+    // Only the first draft is left: discarding that archives the report.
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Discard draft" }),
+    );
+    expect(screen.getByText(/The report is archived\./)).toBeVisible();
+    expect(posts).toEqual(["/api/app/reports/reports/rep-4/discard-draft"]);
+  });
+
   it("saves a corrected report title with the draft", async () => {
     const saved: Array<Record<string, unknown>> = [];
     vi.stubGlobal(
