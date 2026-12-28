@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useRef, useState, useTransition, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { CheckboxList } from "@/components/ui/checkbox-list";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api, ApiError, redirectOnAuthError } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
@@ -245,6 +246,8 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                         <img
                           src={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}
                           alt={`Preview of ${row.originalFilename}`}
+                          loading="lazy"
+                          decoding="async"
                           className="mt-4 max-h-80 rounded-lg border object-contain"
                         />
                       ) : null}
@@ -587,14 +590,15 @@ export function EvidenceUploadZone({
       {assets.length ? (
         <fieldset>
           <legend className="text-sm font-medium">Link to assets</legend>
-          <div className="mt-2 flex flex-wrap gap-3">
-            {assets.map((asset) => (
-              <label key={asset.id} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="assetIds" value={asset.id} />
-                {asset.name}
-              </label>
-            ))}
-          </div>
+          <CheckboxList
+            label="Assets"
+            name="assetIds"
+            options={assets.map((asset) => ({
+              value: asset.id,
+              label: asset.name,
+            }))}
+            listClassName="flex flex-wrap gap-3"
+          />
         </fieldset>
       ) : null}
       <Button type="submit" disabled={!files.length || pending}>

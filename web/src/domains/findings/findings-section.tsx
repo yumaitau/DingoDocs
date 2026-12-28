@@ -10,6 +10,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
+import { CheckboxList } from "@/components/ui/checkbox-list";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import { countLabel } from "@/lib/utils";
@@ -267,17 +268,15 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
             {data.assets.length ? (
               <fieldset className="md:col-span-2">
                 <legend className="text-sm font-medium">Affected assets</legend>
-                <div className="mt-2 flex flex-wrap gap-3">
-                  {data.assets.map((asset) => (
-                    <label
-                      key={asset.id}
-                      className="flex items-center gap-2 text-sm"
-                    >
-                      <input type="checkbox" name="assetIds" value={asset.id} />
-                      {asset.name}
-                    </label>
-                  ))}
-                </div>
+                <CheckboxList
+                  label="Affected assets"
+                  name="assetIds"
+                  options={data.assets.map((asset) => ({
+                    value: asset.id,
+                    label: asset.name,
+                  }))}
+                  listClassName="flex flex-wrap gap-3"
+                />
               </fieldset>
             ) : null}
             <div className="md:col-span-2">
@@ -903,32 +902,23 @@ function FindingRecord({
                   onSubmit={link.onSubmit}
                   className="mt-3 space-y-3"
                 >
-                  <div className="max-h-44 space-y-2 overflow-y-auto">
-                    {evidence.map((item) => (
-                      <label
-                        key={item.id}
-                        className="flex items-start gap-2 text-sm"
-                      >
-                        <input
-                          type="checkbox"
-                          name="evidenceIds"
-                          value={item.id}
-                          defaultChecked={finding.evidenceIds.includes(item.id)}
-                        />
-                        <span>
-                          {item.originalFilename}
-                          <span className="block text-xs text-slate-500">
-                            v{item.version} · {item.classification}
-                          </span>
-                        </span>
-                      </label>
-                    ))}
-                    {!evidence.length ? (
-                      <p className="text-sm text-slate-500">
-                        Upload evidence first.
-                      </p>
-                    ) : null}
-                  </div>
+                  {evidence.length ? (
+                    <CheckboxList
+                      label="Evidence"
+                      name="evidenceIds"
+                      options={evidence.map((item) => ({
+                        value: item.id,
+                        label: item.originalFilename,
+                        detail: `v${item.version} · ${item.classification}`,
+                        checked: finding.evidenceIds.includes(item.id),
+                      }))}
+                      listClassName="space-y-2"
+                    />
+                  ) : (
+                    <p className="text-sm text-slate-500">
+                      Upload evidence first.
+                    </p>
+                  )}
                   <ActionError error={link.error} />
                   <Button
                     type="submit"

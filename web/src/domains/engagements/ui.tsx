@@ -25,6 +25,7 @@ import {
   redirectOnAuthError,
 } from "@/lib/api";
 import { isSafeInternalPath } from "@/lib/internal-path";
+import { CheckboxList } from "@/components/ui/checkbox-list";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -246,17 +247,13 @@ export function CheckGroup({
   return (
     <fieldset className="sm:col-span-2">
       <legend className="text-xs font-medium text-slate-600">{label}</legend>
-      <div className="mt-2 grid gap-2 sm:grid-cols-2">
-        {options.map((option) => (
-          <label
-            key={option.value}
-            className="flex items-center gap-2 rounded-md border p-2 text-sm"
-          >
-            <input type="checkbox" name={name} value={option.value} />
-            {option.label}
-          </label>
-        ))}
-      </div>
+      <CheckboxList
+        label={label}
+        name={name}
+        options={options}
+        listClassName="grid gap-2 sm:grid-cols-2"
+        itemClassName="rounded-md border p-2"
+      />
     </fieldset>
   );
 }
