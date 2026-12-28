@@ -42,7 +42,8 @@ const PORTAL_FINDING_STATUSES = [
   "closed",
 ] as const;
 
-function canWritePortal(accessLevel: string) {
+function canWritePortal(accessLevel: string, status: string) {
+  if (status === "archived" || status === "cancelled") return false;
   return accessLevel === "standard" || accessLevel === "administrator";
 }
 
@@ -82,7 +83,9 @@ function EngagementView({
   timeZone: string;
 }) {
   const { engagement } = portal;
-  const canWrite = canWritePortal(engagement.accessLevel);
+  const isClosed =
+    engagement.status === "archived" || engagement.status === "cancelled";
+  const canWrite = canWritePortal(engagement.accessLevel, engagement.status);
   const key = portalEngagementKey(id);
   const [findingQuery, setFindingQuery] = useState("");
   const [findingSeverity, setFindingSeverity] = useState("");
@@ -149,6 +152,15 @@ function EngagementView({
         {engagement.objectives && (
           <p className="mt-4 max-w-3xl text-sm leading-6 text-slate-600">
             {engagement.objectives}
+          </p>
+        )}
+        {isClosed && (
+          <p
+            role="status"
+            className="mt-4 rounded-lg border border-slate-200 bg-muted px-4 py-3 text-sm text-slate-700"
+          >
+            This engagement is {engagement.status}. Shared records remain
+            available for review and download, and new updates are disabled.
           </p>
         )}
       </div>
@@ -520,7 +532,7 @@ function FindingCard({
           </p>
         )}
       </div>
-      <div className="grid gap-6 p-5 lg:grid-cols-2">
+      <div className={canWrite ? "grid gap-6 p-5 lg:grid-cols-2" : "p-5"}>
         <div className="space-y-4">
           {finding.businessImpact && (
             <TextBlock title="Business impact" body={finding.businessImpact} />
@@ -592,8 +604,8 @@ function FindingCard({
             queryKey={queryKey}
           />
         </div>
-        <div className="space-y-4">
-          {canWrite && (
+        {canWrite ? (
+          <div className="space-y-4">
             <form
               key={`${finding.id}:${finding.clientOwner ?? ""}`}
               onSubmit={remediation.submit(`${base}/submit-remediation`, {
@@ -644,8 +656,6 @@ function FindingCard({
                 Save update
               </Button>
             </form>
-          )}
-          {canWrite && (
             <form
               onSubmit={upload.submitMultipart(
                 `${base}/upload-remediation-evidence`,
@@ -673,8 +683,6 @@ function FindingCard({
                 Upload evidence
               </Button>
             </form>
-          )}
-          {canWrite && (
             <form
               onSubmit={retest.submit(`${base}/request-retest`, {
                 findingId: finding.id,
@@ -700,8 +708,6 @@ function FindingCard({
                 Request retest
               </Button>
             </form>
-          )}
-          {canWrite && (
             <form
               onSubmit={comment.submit(`${base}/add-comment`, {
                 targetType: "finding",
@@ -728,8 +734,6 @@ function FindingCard({
                 Post comment
               </Button>
             </form>
-          )}
-          {canWrite && (
             <form
               onSubmit={(event) => {
                 if (!jira.pending) setJiraStatus(null);
@@ -765,8 +769,8 @@ function FindingCard({
                 Push to Jira
               </Button>
             </form>
-          )}
-        </div>
+          </div>
+        ) : null}
       </div>
     </article>
   );

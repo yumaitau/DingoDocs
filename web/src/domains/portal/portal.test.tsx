@@ -396,6 +396,34 @@ describe("portal engagement page", () => {
       "Approve report",
     ])
       expect(screen.queryByRole("button", { name })).toBeNull();
+    const findingCard = document.querySelector("article");
+    expect(findingCard).not.toBeNull();
+    expect(findingCard!.querySelector(".lg\\:grid-cols-2")).toBeNull();
+  });
+
+  it("hides write controls and shows a read-only banner for archived engagements", async () => {
+    const data = engagementData("standard");
+    data.engagement.status = "archived";
+    mockFetch(() => data);
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    expect(
+      await screen.findByText(
+        "This engagement is archived. Shared records remain available for review and download, and new updates are disabled.",
+      ),
+    ).toBeVisible();
+    for (const name of [
+      "Save update",
+      "Upload evidence",
+      "Request retest",
+      "Post comment",
+      "Push to Jira",
+      "Approve report",
+    ])
+      expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
   it("surfaces Jira push status when Jira is disconnected or succeeds", async () => {
