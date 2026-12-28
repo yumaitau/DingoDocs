@@ -37,6 +37,7 @@ type EvidenceRow = {
 type SectionData = {
   evidence: EvidenceRow[];
   assets: Array<{ id: string; name: string }>;
+  canUploadEvidence?: boolean;
 };
 
 const EVIDENCE_CLASSIFICATIONS = [
@@ -58,6 +59,7 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
   });
   if (!data) return null;
   const rows = data.evidence;
+  const canUpload = data.canUploadEvidence ?? true;
   const needle = query.trim().toLowerCase();
   const hasFilter = Boolean(needle || classification);
   const filteredRows = hasFilter
@@ -74,7 +76,9 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
 
   return (
     <div className="space-y-6">
-      <EvidenceUploadZone engagementId={engagementId} assets={data.assets} />
+      {canUpload ? (
+        <EvidenceUploadZone engagementId={engagementId} assets={data.assets} />
+      ) : null}
       <section className="rounded-xl border bg-paper">
         <div className="border-b p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -150,7 +154,11 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
             return (
               <article
                 key={row.id}
-                className="grid grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.65fr)]"
+                className={
+                  canUpload
+                    ? "grid grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.65fr)]"
+                    : "grid grid-cols-1 gap-5 p-5"
+                }
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -243,7 +251,7 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                     </>
                   )}
                 </div>
-                {isBlocked ? (
+                {!canUpload ? null : isBlocked ? (
                   <div className="rounded-lg bg-muted p-4 text-sm text-slate-600">
                     {isQuarantined
                       ? "Quarantined evidence cannot be annotated."

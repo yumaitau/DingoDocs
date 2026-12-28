@@ -1585,4 +1585,123 @@ describe("FindingsLibraryPage", () => {
     expect(screen.queryByText("Create revised version")).toBeNull();
     expect(screen.queryByText("Independent review")).toBeNull();
   });
+
+  it("gates FindingsSection authoring and workflow forms by role capability flags", async () => {
+    const sampleFinding = {
+      id: findingIdOne,
+      engagementId: engagementProps.engagementId,
+      identifier: "F-901",
+      title: "Gated finding check",
+      status: "ready_for_review",
+      severity: "high",
+      version: 1,
+      templateVersion: null,
+      approvedVersion: null,
+      cve: null,
+      epssScore: null,
+      kev: false,
+      cvssScore: null,
+      cvssVector: null,
+      likelihood: null,
+      impact: null,
+      cwe: null,
+      owasp: null,
+      attackTechniques: [],
+      complianceTags: [],
+      executiveSummary: "Summary",
+      technicalDetail: null,
+      reproductionSteps: null,
+      proofOfConcept: null,
+      businessImpact: null,
+      technicalImpact: null,
+      remediation: null,
+      verificationGuidance: null,
+      references: [],
+      mappings: [],
+      clientOwner: null,
+      dueAt: null,
+      evidenceIds: [],
+      comments: [],
+      comparison: null,
+    };
+
+    // Reviewer: can approve/transition, cannot author/create/comment/link
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          findings: [sampleFinding],
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+          canAuthorFindings: false,
+          canApproveFindings: true,
+        }),
+      ),
+    );
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Gated finding check" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Create engagement finding" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Save new version" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Link selected evidence" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add comment" })).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Bulk update" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Apply transition" }),
+    ).toBeInTheDocument();
+    cleanup();
+
+    // Read-only or archived: neither authoring nor workflow controls appear
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          findings: [sampleFinding],
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+          canAuthorFindings: false,
+          canApproveFindings: false,
+        }),
+      ),
+    );
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Gated finding check" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Bulk update" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Apply transition" }),
+    ).toBeNull();
+  });
 });

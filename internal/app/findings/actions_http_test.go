@@ -1067,7 +1067,39 @@ func TestFindingsAndEvidenceEnforceActiveClient(t *testing.T) {
 	}
 	if rec := f.get("/api/app/findings/engagements/"+visEng+"/findings", owner); rec.Code != 200 || !strings.Contains(rec.Body.String(), restrictedEv.ID) {
 		t.Fatalf("owner findings section => %d %s, want restricted evidence visible", rec.Code, rec.Body.String())
+	} else if !strings.Contains(rec.Body.String(), `"canAuthorFindings":true`) || !strings.Contains(rec.Body.String(), `"canApproveFindings":true`) {
+		t.Fatalf("owner findings capabilities => %s", rec.Body.String())
 	}
+	if rec := f.get("/api/app/findings/engagements/"+visEng+"/findings", visConsultant); rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"canAuthorFindings":true`) || !strings.Contains(rec.Body.String(), `"canApproveFindings":false`) {
+		t.Fatalf("consultant findings capabilities => %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.get("/api/app/findings/engagements/"+visEng+"/evidence", visConsultant); rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"canUploadEvidence":true`) {
+		t.Fatalf("consultant evidence capabilities => %d %s", rec.Code, rec.Body.String())
+	}
+	visReviewerID := f.user("Visible Reviewer")
+	f.member(org, visReviewerID, "reviewer")
+	f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'reviewer')`, org, visEng, visReviewerID)
+	visReviewer := f.session(visReviewerID)
+	if rec := f.get("/api/app/findings/engagements/"+visEng+"/findings", visReviewer); rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"canAuthorFindings":false`) || !strings.Contains(rec.Body.String(), `"canApproveFindings":true`) {
+		t.Fatalf("reviewer findings capabilities => %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.get("/api/app/findings/engagements/"+visEng+"/evidence", visReviewer); rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"canUploadEvidence":false`) {
+		t.Fatalf("reviewer evidence capabilities => %d %s", rec.Code, rec.Body.String())
+	}
+	f.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, visEng)
+	if rec := f.get("/api/app/findings/engagements/"+visEng+"/findings", owner); rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"canAuthorFindings":false`) || !strings.Contains(rec.Body.String(), `"canApproveFindings":false`) {
+		t.Fatalf("archived owner findings capabilities => %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.get("/api/app/findings/engagements/"+visEng+"/evidence", owner); rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"canUploadEvidence":false`) {
+		t.Fatalf("archived owner evidence capabilities => %d %s", rec.Code, rec.Body.String())
+	}
+	f.exec(`update engagements set status = 'testing', archived_at = null where id = $1`, visEng)
 
 	// Findings library reports canManageTemplates accurately per role.
 	if rec := f.get("/api/app/findings/library", owner); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"canManageTemplates":true`) {

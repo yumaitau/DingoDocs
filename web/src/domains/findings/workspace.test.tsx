@@ -658,4 +658,33 @@ describe("findings workspace sections", () => {
     expect(screen.getByText("payload.png")).toBeInTheDocument();
     expect(screen.getByText("queued-capture.png")).toBeInTheDocument();
   });
+
+  it("hides Upload evidence and annotation forms when canUploadEvidence is false", async () => {
+    respond(200, {
+      assets: [],
+      canUploadEvidence: false,
+      evidence: [
+        {
+          id: "ev-ro",
+          originalFilename: "readonly-proof.png",
+          mediaType: "image/png",
+          classification: "internal",
+          malwareScanStatus: "clean",
+          version: 1,
+          sizeBytes: 1024,
+          sha256: "d".repeat(64),
+        },
+      ],
+    });
+    mount(<EvidenceSection {...props} />);
+    expect(await screen.findByText("readonly-proof.png")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Preview" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Download" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Upload evidence" }),
+    ).toBeNull();
+    expect(screen.queryByText("Create annotated version")).toBeNull();
+  });
 });

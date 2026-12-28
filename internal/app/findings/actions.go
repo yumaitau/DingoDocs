@@ -440,43 +440,55 @@ and deleted_at is null order by name asc, id asc`, org, engagementID)
 
 // workspaceActor resolves the page context: internal session + engagement
 // access (getEngagementWorkspace returned null => 404).
-func (x *actions) workspaceActor(w http.ResponseWriter, r *http.Request) (authz.Actor, string, error) {
+func rolesHavePermission(roles []authz.Role, p authz.Permission) bool {
+	for _, r := range roles {
+		if authz.HasPermission(r, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (x *actions) workspaceActor(w http.ResponseWriter, r *http.Request) (authz.Actor, string, bool, error) {
 	a, err := x.auth.InternalContext(w, r)
 	if err != nil {
-		return a, "", err
+		return a, "", false, err
 	}
 	engagementID := chi.URLParam(r, "id")
 	if !db.IsUUID(engagementID) {
-		return authz.Actor{}, "", apperr.EngagementAccess()
+		return authz.Actor{}, "", false, apperr.EngagementAccess()
 	}
 	if _, err := x.checker.AssertEngagementAccess(r.Context(), a.UserID, a.OrganisationID, engagementID); err != nil {
-		return a, "", err
+		return a, "", false, err
 	}
 	// getEngagementWorkspace also returned null (notFound) when the row is
 	// missing or soft-deleted: org-wide roles pass the access check for any
 	// id.
-	var exists bool
+	var writable bool
 	if err := x.run(r, a, func(ctx context.Context) error {
-		return x.db.Q(ctx).QueryRow(ctx, `select exists(select 1 from engagements e
+		return x.db.Q(ctx).QueryRow(ctx, `select e.archived_at is null and e.status not in ('archived', 'cancelled')
+from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null)`, engagementID, a.OrganisationID).Scan(&exists)
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null`, engagementID, a.OrganisationID).Scan(&writable)
 	}); err != nil {
-		return a, "", err
+		if db.IsNoRows(err) {
+			return a, "", false, apperr.EngagementAccess()
+		}
+		return a, "", false, err
 	}
-	if !exists {
-		return a, "", apperr.EngagementAccess()
-	}
-	return a, engagementID, nil
+	return a, engagementID, writable, nil
 }
 
 // FindingsSectionData is what FindingsSection rendered from.
 type FindingsSectionData struct {
-	Findings      []FindingView             `json:"findings"`
-	Templates     []TemplateOption          `json:"templates"`
-	Evidence      []EvidenceOption          `json:"evidence"`
-	Assets        []engagementAsset         `json:"assets"`
-	QaIssues      []QaLintIssue             `json:"qaIssues"`
-	CaptionImages map[string][]CaptionImage `json:"captionImages"`
+	Findings           []FindingView             `json:"findings"`
+	Templates          []TemplateOption          `json:"templates"`
+	Evidence           []EvidenceOption          `json:"evidence"`
+	Assets             []engagementAsset         `json:"assets"`
+	QaIssues           []QaLintIssue             `json:"qaIssues"`
+	CaptionImages      map[string][]CaptionImage `json:"captionImages"`
+	CanAuthorFindings  bool                      `json:"canAuthorFindings"`
+	CanApproveFindings bool                      `json:"canApproveFindings"`
 }
 
 // FindingView is a finding row plus its template comparison.
@@ -513,7 +525,7 @@ func qaInputs(rows []EngagementFinding) []QaFindingInput {
 
 // GET /api/app/findings/engagements/{id}/findings
 func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
-	a, engagementID, err := x.workspaceActor(w, r)
+	a, engagementID, writable, err := x.workspaceActor(w, r)
 	if err != nil {
 		x.writeErr(w, r, err)
 		return
@@ -524,6 +536,8 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		data.CanAuthorFindings = writable && rolesHavePermission(roles, authz.FindingCreate)
+		data.CanApproveFindings = writable && rolesHavePermission(roles, authz.FindingApprove)
 		actor, err := x.evidence.ScopedActor(ctx, a.OrganisationID, a.UserID, roles)
 		if err != nil {
 			return err
@@ -574,7 +588,7 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/app/findings/engagements/{id}/qa
 func (x *actions) qaSection(w http.ResponseWriter, r *http.Request) {
-	a, engagementID, err := x.workspaceActor(w, r)
+	a, engagementID, _, err := x.workspaceActor(w, r)
 	if err != nil {
 		x.writeErr(w, r, err)
 		return
@@ -616,24 +630,27 @@ type EvidenceRow struct {
 
 // EvidenceSectionData is what EvidenceSection rendered from.
 type EvidenceSectionData struct {
-	Evidence []EvidenceRow     `json:"evidence"`
-	Assets   []engagementAsset `json:"assets"`
+	Evidence          []EvidenceRow     `json:"evidence"`
+	Assets            []engagementAsset `json:"assets"`
+	CanUploadEvidence bool              `json:"canUploadEvidence"`
 }
 
 // GET /api/app/findings/engagements/{id}/evidence
 func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
-	a, engagementID, err := x.workspaceActor(w, r)
+	a, engagementID, writable, err := x.workspaceActor(w, r)
 	if err != nil {
 		x.writeErr(w, r, err)
 		return
 	}
 	var rows []Evidence
 	var assets []engagementAsset
+	var canUpload bool
 	err = x.run(r, a, func(ctx context.Context) error {
 		roles, err := x.checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
 		if err != nil {
 			return err
 		}
+		canUpload = writable && rolesHavePermission(roles, authz.EvidenceUpload)
 		actor, err := x.evidence.ScopedActor(ctx, a.OrganisationID, a.UserID, roles)
 		if err != nil {
 			return err
@@ -648,7 +665,7 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 		x.writeErr(w, r, err)
 		return
 	}
-	data := EvidenceSectionData{Evidence: make([]EvidenceRow, len(rows)), Assets: assets}
+	data := EvidenceSectionData{Evidence: make([]EvidenceRow, len(rows)), Assets: assets, CanUploadEvidence: canUpload}
 	for i, e := range rows {
 		data.Evidence[i] = EvidenceRow{ID: e.ID, OriginalFilename: e.OriginalFilename, MediaType: e.MediaType,
 			Classification: e.Classification, MalwareScanStatus: e.MalwareScanStatus, QuarantinedAt: e.QuarantinedAt,
