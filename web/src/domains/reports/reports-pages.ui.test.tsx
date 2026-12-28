@@ -696,6 +696,26 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
           guideUrl: "https://help.offsec.com/hc/en-us/articles/example",
           formats: ["pdf"],
           nextStatuses: [],
+          findings: {
+            included: 2,
+            hidden: [
+              { identifier: "WEB-2", title: "Weak TLS", status: "qa_approved" },
+            ],
+            added: [
+              {
+                identifier: "WEB-3",
+                title: "Open redirect",
+                status: "published",
+              },
+            ],
+            waiting: [
+              {
+                identifier: "WEB-4",
+                title: "Verbose errors",
+                status: "ready_for_review",
+              },
+            ],
+          },
           comments: [],
           canEdit: false,
           canExport: false,
@@ -712,6 +732,21 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
         name: "Read-only Assessment Report",
       }),
     ).toBeInTheDocument();
+    const covered = screen.getByRole("region", {
+      name: "Findings in this report",
+    });
+    expect(covered).toHaveTextContent("Version 1 includes 2 findings.");
+    expect(covered).toHaveTextContent(/Hidden from the client.*WEB-2 Weak TLS/);
+    expect(
+      within(covered).getByRole("link", { name: "Choose what to share" }),
+    ).toHaveAttribute("href", "/engagements/eng-1?view=client-portal");
+    // This person cannot refresh the draft, so the page does not suggest it.
+    expect(covered).toHaveTextContent(
+      /A new revision will include them\. *WEB-3 Open redirect/,
+    );
+    expect(covered).toHaveTextContent(
+      "WEB-4 Verbose errors (ready for review)",
+    );
     expect(screen.queryByRole("link", { name: "Write report" })).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Refresh findings" }),

@@ -13,6 +13,7 @@ import { Link, useParams } from "react-router";
 import { NotFound } from "@/app/router";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
+import { Markdown } from "@/components/ui/markdown";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { api, ApiError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
@@ -527,9 +528,9 @@ function FindingCard({
           </div>
         </div>
         {finding.executiveSummary && (
-          <p className="mt-4 text-sm leading-6 text-slate-700">
+          <Markdown className="mt-4 text-slate-700">
             {finding.executiveSummary}
-          </p>
+          </Markdown>
         )}
       </div>
       <div className={canWrite ? "grid gap-6 p-5 lg:grid-cols-2" : "p-5"}>
@@ -961,9 +962,7 @@ function TextBlock({ title, body }: { title: string; body: string }) {
   return (
     <div>
       <h4 className="text-sm font-semibold">{title}</h4>
-      <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-600">
-        {body}
-      </p>
+      <Markdown className="mt-1 text-slate-600">{body}</Markdown>
     </div>
   );
 }

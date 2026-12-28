@@ -14,7 +14,13 @@ import {
   Plus,
   Search,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -529,6 +535,7 @@ type ReportData = {
   guideUrl: string;
   formats: string[];
   nextStatuses: string[];
+  findings?: FindingCoverage;
   workflowNotes?: string[];
   comments?: ReportComment[];
   canEdit?: boolean;
@@ -589,6 +596,103 @@ function TransitionForm({
       </Button>
       <ActionError error={error} />
     </form>
+  );
+}
+
+type CoveredFinding = { identifier: string; title: string; status: string };
+
+type FindingCoverage = {
+  included: number;
+  hidden: CoveredFinding[];
+  added: CoveredFinding[];
+  waiting: CoveredFinding[];
+};
+
+/** Says what this version, and the client's copy of it, leave out. */
+function FindingCoverageSection({
+  coverage,
+  version,
+  canRefresh,
+  portalHref,
+}: {
+  coverage: FindingCoverage;
+  version: number;
+  canRefresh: boolean;
+  portalHref: string;
+}) {
+  const { included, hidden, added, waiting } = coverage;
+  const group = (
+    label: string,
+    findings: CoveredFinding[],
+    explanation: ReactNode,
+    showStatus = false,
+  ) =>
+    findings.length ? (
+      <div className="border-t pt-3">
+        <h3 className="text-sm font-medium">{label}</h3>
+        <p className="mt-1 text-sm text-slate-600">{explanation}</p>
+        <ul className="mt-2 space-y-1 text-sm">
+          {findings.map((finding) => (
+            <li key={finding.identifier} className="wrap-anywhere">
+              <span className="font-mono text-xs text-slate-600">
+                {finding.identifier}
+              </span>{" "}
+              {finding.title}
+              {showStatus ? (
+                <span className="text-slate-600">
+                  {" "}
+                  ({finding.status.replaceAll("_", " ")})
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
+  return (
+    <section
+      aria-labelledby="report-findings-heading"
+      className="rounded-xl border bg-paper p-5"
+    >
+      <h2 id="report-findings-heading" className="font-semibold">
+        Findings in this report
+      </h2>
+      <p className="mt-1 text-sm text-slate-600">
+        Version {version} includes {countLabel(included, "finding")}.
+        {hidden.length + added.length + waiting.length === 0 && included
+          ? " Every finding on this engagement is included and shared with the client."
+          : ""}
+      </p>
+      <div className="mt-3 space-y-3 empty:hidden">
+        {group(
+          "Hidden from the client",
+          hidden,
+          <>
+            These are in the report but not shared in the client portal, so the
+            client's preview and downloads leave them out.{" "}
+            <Link
+              to={portalHref}
+              className="font-medium text-[var(--harbour-700)] underline-offset-4 hover:underline"
+            >
+              Choose what to share
+            </Link>
+          </>,
+        )}
+        {group(
+          "Ready, but not in this version",
+          added,
+          canRefresh
+            ? "These passed QA after this version was written. Use Refresh findings to add them."
+            : "These passed QA after this version was written. A new revision will include them.",
+        )}
+        {group(
+          "Not ready for a report",
+          waiting,
+          "Reports include findings once they pass QA.",
+          true,
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -873,6 +977,18 @@ export function ReportPage() {
       </div>
       <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:px-8 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
+          {data.findings && !exam ? (
+            <FindingCoverageSection
+              coverage={data.findings}
+              version={current.version}
+              canRefresh={
+                canEdit &&
+                !current.immutable &&
+                ["draft", "changes_requested"].includes(current.status)
+              }
+              portalHref={portalHref}
+            />
+          ) : null}
           {exam && (
             <section className="rounded-xl border border-sky-200 bg-sky-50 p-5 text-slate-900">
               <h2 className="font-semibold">OSAI submission preparation</h2>

@@ -2010,18 +2010,13 @@ where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null and c.delete
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q(ctx).Query(ctx, `select identifier from findings where organisation_id = $1 and engagement_id = $2 and client_visible = true
-and published_at is not null and status::text = any($3) and deleted_at is null`, organisationID, engagementID, clientVisibleFindingStatuses)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	allowedIDs, err := s.clientFindingIdentifiers(ctx, organisationID, engagementID)
 	if err != nil {
 		return nil, err
 	}
 	// evidenceAccessCondition({ clientVisibleOnly: true }): no single viewer,
 	// so evidence restricted to named users is excluded too.
-	rows, err = s.q(ctx).Query(ctx, `select sha256 from evidence ev where ev.organisation_id = $1 and ev.engagement_id = $2
+	rows, err := s.q(ctx).Query(ctx, `select sha256 from evidence ev where ev.organisation_id = $1 and ev.engagement_id = $2
 and ev.deleted_at is null and ev.quarantined_at is null and ev.malware_scan_status not in ('infected', 'pending')
 and ev.classification = 'client_visible' and ev.classification <> 'restricted'
 and (case when jsonb_typeof(ev.restrictions->'userIds') = 'array' then jsonb_array_length(ev.restrictions->'userIds') else 0 end) = 0`, organisationID, engagementID)
@@ -2032,10 +2027,7 @@ and (case when jsonb_typeof(ev.restrictions->'userIds') = 'array' then jsonb_arr
 	if err != nil {
 		return nil, err
 	}
-	allowedIDs, allowedSHA := map[string]bool{}, map[string]bool{}
-	for _, id := range ids {
-		allowedIDs[id] = true
-	}
+	allowedSHA := map[string]bool{}
 	for _, sha := range shas {
 		allowedSHA[sha] = true
 	}

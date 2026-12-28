@@ -71,7 +71,7 @@ function engagementData(accessLevel = "standard"): PortalEngagementData {
         title: "Synthetic published portal finding",
         status: "published",
         severity: "high",
-        executiveSummary: "Summary",
+        executiveSummary: "Summary with **bold** text",
         businessImpact: null,
         remediation: null,
         verificationGuidance: null,
@@ -297,6 +297,7 @@ describe("portal engagement page", () => {
     expect(
       await screen.findByText("Synthetic published portal finding"),
     ).toBeVisible();
+    expect(screen.getByText("bold").tagName).toBe("STRONG");
     expect(
       screen.getByText("TLS 1.0 still accepted on legacy gateway"),
     ).toBeVisible();

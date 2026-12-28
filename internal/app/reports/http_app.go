@@ -819,6 +819,7 @@ type reportPage struct {
 	NextStatuses         []string        `json:"nextStatuses"`
 	WorkflowNotes        []string        `json:"workflowNotes,omitempty"`
 	Comments             []reportComment `json:"comments"`
+	Findings             findingCoverage `json:"findings"`
 	CanEdit              bool            `json:"canEdit"`
 	CanExport            bool            `json:"canExport"`
 	CanQueueGeneration   bool            `json:"canQueueGeneration"`
@@ -845,6 +846,8 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 	var ws *Workspace
 	var roles []authz.Role
 	var comments []reportComment
+	var model *DocumentModel
+	var coverage findingCoverage
 	writable := false
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		ws, err = h.svc.GetWorkspace(ctx, actor.OrganisationID, id)
@@ -873,13 +876,15 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 			var c reportComment
 			return c, row.Scan(&c.ID, &c.Body, &c.Visibility, &c.ParentID, &c.AuthorName, &c.CreatedAt, &c.EditedAt)
 		})
+		if err != nil {
+			return err
+		}
+		if model, err = parseModel(ws.Current.Content); err != nil {
+			return err
+		}
+		coverage, err = h.svc.findingCoverage(ctx, actor.OrganisationID, ws.Report.EngagementID, model)
 		return err
 	})
-	if err != nil {
-		writeV1Error(w, r, err)
-		return
-	}
-	model, err := parseModel(ws.Current.Content)
 	if err != nil {
 		writeV1Error(w, r, err)
 		return
@@ -897,6 +902,7 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 		Transitions: ws.Transitions, Exam: model.Exam, ExamIssues: []string{}, ExamStem: "OSAI-OS-XXXXX-Exam-Report",
 		GuideURL: OSAIGuideURL, Formats: Formats, NextStatuses: next, WorkflowNotes: notes,
 		Comments:             emptyList(comments),
+		Findings:             coverage,
 		CanEdit:              writable && hasAnyPermission(roles, authz.FindingCreate),
 		CanExport:            canExport,
 		CanQueueGeneration:   writable && canExport,
