@@ -613,6 +613,29 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("clients get links they can open", func(t *testing.T) {
+		contact, engagement, report := f.user("Portal Person"), httpx.NewUUID(), httpx.NewUUID()
+		f.member(org, contact, "client_user")
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1,$2,$3,'Portal links','LINKS-1','Web')`, engagement, org, clientID)
+		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, created_by) values ($1,$2,$3,$4,'Final report',$5)`, report, org, clientID, engagement, owner)
+		page := "/portal/engagements/" + engagement
+		for title, url := range map[string]any{"finding": "/engagements/" + engagement + "?view=findings", "report": "/reports/" + report,
+			"portal": page, "gone": "/reports/" + httpx.NewUUID(), "none": nil} {
+			f.exec(`insert into notifications (organisation_id, user_id, event_type, title, action_url) values ($1,$2,'report.published',$3,$4)`, org, contact, title, url)
+		}
+		var inbox inbox
+		resp, body := f.signedIn(contact).do("GET", "/api/notifications", nil)
+		if err := json.Unmarshal(body, &inbox); err != nil || resp.StatusCode != 200 || len(inbox.Notifications) != 5 {
+			t.Fatal(resp.StatusCode, string(body), err)
+		}
+		want := map[string]string{"finding": page, "report": page, "portal": page, "gone": "/portal", "none": "/portal"}
+		for _, n := range inbox.Notifications {
+			if n.ActionURL == nil || *n.ActionURL != want[n.Title] {
+				t.Errorf("%s: %v, want %s", n.Title, n.ActionURL, want[n.Title])
+			}
+		}
+	})
+
 	t.Run("unauthenticated requests get 401 envelope", func(t *testing.T) {
 		anon := &client{t: t, srv: c.srv}
 		for _, p := range []string{"/api/notifications", "/api/search?q=ab", "/api/exports/audit?format=csv"} {

@@ -1005,6 +1005,9 @@ export function ClientPortalShell({
               </span>
             </span>
           </Link>
+          <div className="ml-auto sm:order-last sm:-ml-3">
+            <NotificationBell align="right" />
+          </div>
           <nav
             className="-mx-3 flex w-[calc(100%+1.5rem)] items-center justify-between gap-1 sm:mx-0 sm:ml-auto sm:w-auto sm:justify-start"
             aria-label="Client portal"

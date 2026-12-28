@@ -28,9 +28,21 @@ type inbox struct {
 	UnreadCount   int         `json:"unreadCount"`
 }
 
-func (h *handler) loadInbox(ctx context.Context, userID, organisationID string) (inbox, error) {
+// portalLink is where a client reads what a notification is about. Events link
+// to staff pages, which clients cannot open.
+const portalLink = `case when action_url like '/portal%' then action_url else coalesce('/portal/engagements/' || coalesce(
+  substring(action_url from '^/engagements/([0-9a-f-]{36})'),
+  (select r.engagement_id::text from reports r where r.organisation_id = notifications.organisation_id
+    and r.id::text = substring(action_url from '^/reports/([0-9a-f-]{36})'))), '/portal') end`
+
+func (h *handler) loadInbox(ctx context.Context, actor authz.Actor) (inbox, error) {
+	userID, organisationID := actor.UserID, actor.OrganisationID
+	link := "action_url"
+	if actor.IsClient() {
+		link = portalLink
+	}
 	q := h.d.DB.Q(ctx)
-	rows, err := q.Query(ctx, `select id, title, event_type, action_url, read_at, created_at
+	rows, err := q.Query(ctx, `select id, title, event_type, `+link+`, read_at, created_at
 from notifications where organisation_id = $1 and user_id = $2
 order by created_at desc, id desc limit 20`, organisationID, userID)
 	if err != nil {
@@ -65,7 +77,7 @@ func (h *handler) listNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 	var result inbox
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		result, err = h.loadInbox(ctx, actor.UserID, actor.OrganisationID)
+		result, err = h.loadInbox(ctx, actor)
 		return err
 	})
 	if err != nil {
@@ -152,7 +164,7 @@ where organisation_id = $1 and user_id = $2 and read_at is null and id = $3`, ac
 		if err != nil {
 			return err
 		}
-		result, err = h.loadInbox(ctx, actor.UserID, actor.OrganisationID)
+		result, err = h.loadInbox(ctx, actor)
 		return err
 	})
 	if err != nil {
@@ -162,5 +174,3 @@ where organisation_id = $1 and user_id = $2 and read_at is null and id = $3`, ac
 	privateNoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, result)
 }
-
-var _ = authz.Actor{}

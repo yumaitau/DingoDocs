@@ -531,6 +531,38 @@ describe("AppShell (app-shell.tsx parity)", () => {
 });
 
 describe("ClientPortalShell", () => {
+  it("shows clients their notifications", async () => {
+    mockFetch(({ init }) =>
+      init?.method === "POST"
+        ? { notifications: [], unreadCount: 0 }
+        : {
+            notifications: [
+              {
+                id: "n1",
+                title: "Report published: Final report",
+                eventType: "report.published",
+                actionUrl: "/portal/engagements/e1",
+                readAt: null,
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            unreadCount: 1,
+          },
+    );
+    const router = renderShell("/portal", true);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Notifications, 1 unread" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Report published: Final report",
+      }),
+    );
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/portal/engagements/e1"),
+    );
+  });
+
   it("keeps the portal navigation names", () => {
     renderShell("/portal/security", true);
     const nav = screen.getByRole("navigation", { name: "Client portal" });

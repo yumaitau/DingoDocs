@@ -20,7 +20,7 @@ On **Schedule**, a recurring engagement's next occurrence starts with the same a
 
 On the **Methodology** tab, each runbook step shows its notes, linked finding, evidence and task, and who finished it and when, including on archived engagements. **Show outstanding steps only** hides finished steps.
 
-On the **Tasks** page, **My tasks** shows only tasks assigned to you, in the list or on the board, and unfinished tasks past their due date are marked **Overdue**. **Your task queue** on the dashboard lists your own next five tasks.
+On the **Tasks** page, **My tasks** shows only tasks assigned to you, in the list or on the board, and unfinished tasks past their due date are marked **Overdue**. **Your task queue** on the dashboard lists your own next five tasks. The bell tells you when someone assigns you a task or adds you to an engagement. These two go to your inbox only, not to chat channels or webhooks. Clients have the same bell in the portal for published reports, completed retests and replies they can see.
 
 The command palette searches clients, engagements, findings, templates, assets, scope, evidence metadata, reports, notes, tasks, and people using PostgreSQL full-text search. Client portal search is intentionally narrower: it searches only authorised engagements and explicitly published/client-visible records.
 
