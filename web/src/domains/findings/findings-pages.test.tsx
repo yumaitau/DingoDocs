@@ -627,6 +627,21 @@ describe("FindingsSection", () => {
     expect(screen.getByText("Client remediation (1)")).toBeVisible();
     expect(screen.getByText("Deployed in 4.2.1")).toBeVisible();
     expect(screen.getByText(/Dana Client .*owner Platform/)).toBeVisible();
+    // A reply goes to the same thread and keeps that thread's visibility.
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    fireEvent.change(screen.getByLabelText("Reply to comment"), {
+      target: { value: "Agreed, thanks." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send reply" }));
+    await screen.findByRole("button", { name: "Reply" });
+    expect(posts.pop()).toEqual({
+      url: `/api/app/findings/findings/${findingIdOne}/comments`,
+      body: {
+        engagementId: engagementProps.engagementId,
+        parentId: "comment-1",
+        body: "Agreed, thanks.",
+      },
+    });
     const commentForm = screen
       .getByRole("button", { name: "Add comment" })
       .closest("form")!;

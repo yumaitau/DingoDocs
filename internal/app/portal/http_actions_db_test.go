@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"dingodocs/internal/app/portal"
+	"dingodocs/internal/server"
 )
 
 func (hf *httpFixture) multipart(role, path string, fields map[string]string, file []byte) *httptest.ResponseRecorder {
@@ -639,4 +640,77 @@ values ($1, $2, 'finding', $3, $4, $5, $6, $7)`, id, ids["orgA"], ids["findingVi
 	if code, _ := change("tester", team, "edit", `{"body":"Late change"}`); code == 200 || text(team) != "Team only" {
 		t.Fatal("an archived engagement's comment was changed", code)
 	}
+}
+
+func TestStaffAndClientsAnswerEachOtherOnAFinding(t *testing.T) {
+	hf := setupHTTP(t)
+	// Every domain, with real notifications.
+	deps := server.NewDeps(context.Background(), hf.d.Config, hf.d.DB)
+	if err := server.Provide(deps); err != nil {
+		t.Fatal(err)
+	}
+	h, err := server.New(deps, server.Domains)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hf.h = h
+	ids := hf.ids
+	eng, finding := ids["engagementA"], ids["findingVisible"]
+	staffPath := "/api/app/findings/findings/" + finding + "/comments"
+	send := func(role, path string, body map[string]any, want int) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		if rec := hf.do(role, "POST", path, string(raw), true); rec.Code != want {
+			t.Fatalf("%s %v = %d %s, want %d", role, body, rec.Code, rec.Body.String(), want)
+		}
+	}
+	inbox := func(user string) string {
+		return hf.scalar(t, `select coalesce(string_agg(event_type || '|' || title, ',' order by created_at, title), '') from notifications where user_id = $1`, ids[user])
+	}
+	latest := func(body string) string {
+		return hf.scalar(t, `select id::text from comments where body = $1`, body)
+	}
+
+	send("client", "/api/app/portal/engagements/"+eng+"/add-comment", map[string]any{"targetType": "finding", "targetId": finding, "body": "Is a patch enough?"}, 200)
+	question := latest("Is a patch enough?")
+	if got := inbox("tester"); got != "comment.created|Comment on F-001" {
+		t.Fatal(got)
+	}
+	send("tester", staffPath, map[string]any{"engagementId": eng, "body": "Yes, then ask for a retest.", "parentId": question}, 200)
+	if got := hf.scalar(t, `select parent_id || ' ' || visibility from comments where id = $1`, latest("Yes, then ask for a retest.")); got != question+" client" {
+		t.Fatal(got)
+	}
+	if got := inbox("clientUser"); got != "comment.replied|Reply on F-001" {
+		t.Fatal(got)
+	}
+	// One reply is one notification, though webhooks receive both events.
+	send("client", "/api/app/portal/engagements/"+eng+"/add-comment", map[string]any{"targetType": "finding", "targetId": finding, "body": "Thanks", "parentId": question}, 200)
+	if got := inbox("tester"); got != "comment.created|Comment on F-001,comment.replied|Comment on F-001" {
+		t.Fatal(got)
+	}
+
+	// Clients hear about a comment meant for them, unless it is on a finding
+	// they cannot open. Team comments never reach them.
+	hf.fx.Exec(t, `delete from notifications where user_id = $1`, ids["clientUser"])
+	send("tester", staffPath, map[string]any{"engagementId": eng, "body": "Team aside", "visibility": "team"}, 200)
+	send("tester", staffPath, map[string]any{"engagementId": eng, "body": "Reply to the team", "parentId": latest("Team aside")}, 200)
+	hf.fx.Exec(t, `update findings set client_visible = false where id = $1`, finding)
+	send("tester", staffPath, map[string]any{"engagementId": eng, "body": "Too early", "visibility": "client"}, 200)
+	send("tester", staffPath, map[string]any{"engagementId": eng, "body": "Still too early", "parentId": question}, 200)
+	if got := inbox("clientUser"); got != "" {
+		t.Fatal(got)
+	}
+	hf.fx.Exec(t, `update findings set client_visible = true where id = $1`, finding)
+	send("tester", staffPath, map[string]any{"engagementId": eng, "body": "Fix is ready to test", "visibility": "client"}, 200)
+	if got := inbox("clientUser"); got != "comment.created|Comment on F-001" {
+		t.Fatal(got)
+	}
+
+	other := portal.NewID()
+	hf.fx.Exec(t, `insert into comments (id, organisation_id, target_type, target_id, body, visibility, author_id) values ($1, $2, 'finding', $3, 'Private note', 'private', $4)`,
+		other, ids["orgA"], finding, ids["clientUser"])
+	for _, parent := range []string{other, portal.NewID()} {
+		send("tester", staffPath, map[string]any{"engagementId": eng, "body": "Lost", "parentId": parent}, 404)
+	}
+	send("tester", staffPath, map[string]any{"engagementId": eng, "body": "Bad", "parentId": "nope"}, 400)
 }

@@ -1063,29 +1063,42 @@ function FindingRecord({
                 Comments ({finding.comments.length})
               </summary>
               <div className="mt-3 space-y-2">
-                {threaded(finding.comments).map((item) => (
-                  <div
-                    key={item.id}
-                    className={`rounded bg-muted p-3 text-sm ${item.parentId ? "ml-4" : ""}`}
-                  >
-                    <p className="text-xs text-slate-600">
-                      <span className="font-medium text-slate-800">
-                        {item.authorName ?? "Former member"}
-                      </span>
-                      {item.fromClient ? " (client)" : ""} ·{" "}
-                      {formatDateTime(item.createdAt, timeZone)}
-                      {item.editedAt ? " · edited" : ""}
-                    </p>
-                    <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
-                      {item.body}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {item.visibility}
-                    </p>
-                    <CommentActions
-                      comment={item}
-                      onChanged={() => refreshEngagementQueries(queryClient)}
-                    />
+                {threads(finding.comments).map(({ root, replies }) => (
+                  <div key={root.id} className="space-y-2">
+                    {[root, ...replies].map((item) => (
+                      <div
+                        key={item.id}
+                        className={`rounded bg-muted p-3 text-sm ${item.parentId ? "ml-4" : ""}`}
+                      >
+                        <p className="text-xs text-slate-600">
+                          <span className="font-medium text-slate-800">
+                            {item.authorName ?? "Former member"}
+                          </span>
+                          {item.fromClient ? " (client)" : ""} ·{" "}
+                          {formatDateTime(item.createdAt, timeZone)}
+                          {item.editedAt ? " · edited" : ""}
+                        </p>
+                        <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
+                          {item.body}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {item.visibility}
+                        </p>
+                        <CommentActions
+                          comment={item}
+                          onChanged={() =>
+                            refreshEngagementQueries(queryClient)
+                          }
+                        />
+                      </div>
+                    ))}
+                    {canAuthor &&
+                    (root.visibility !== "client" || canApprove) ? (
+                      <CommentReply
+                        path={`${base}/comments`}
+                        bound={{ ...bound, parentId: root.id }}
+                      />
+                    ) : null}
                   </div>
                 ))}
                 {!finding.comments.length && !canAuthor ? (
@@ -1124,15 +1137,64 @@ function FindingRecord({
   );
 }
 
-/** Each comment followed by its replies, in the order they were written. */
-function threaded(comments: Comment[]) {
+/** Each comment with its replies, in the order they were written. */
+function threads(comments: Comment[]) {
   const ids = new Set(comments.map((item) => item.id));
   return comments
     .filter((item) => !item.parentId || !ids.has(item.parentId))
-    .flatMap((root) => [
+    .map((root) => ({
       root,
-      ...comments.filter((item) => item.parentId === root.id),
-    ]);
+      replies: comments.filter((item) => item.parentId === root.id),
+    }));
+}
+
+function CommentReply({
+  path,
+  bound,
+}: {
+  path: string;
+  bound: Record<string, string>;
+}) {
+  const [open, setOpen] = useState(false);
+  const reply = useFormAction(path, bound, { onSuccess: () => setOpen(false) });
+  if (!open)
+    return (
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className="ml-4"
+        onClick={() => setOpen(true)}
+      >
+        Reply
+      </Button>
+    );
+  return (
+    <form onSubmit={reply.onSubmit} className="ml-4 space-y-2">
+      <textarea
+        className={area}
+        name="body"
+        aria-label="Reply to comment"
+        required
+        autoFocus
+      />
+      <ActionError error={reply.error} />
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={reply.pending}>
+          Send reply
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={reply.pending}
+          onClick={() => setOpen(false)}
+        >
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
 }
 
 function TransitionForm({

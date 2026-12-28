@@ -18,10 +18,7 @@ type Actor struct {
 func actorOf(a authz.Actor) Actor { return Actor{OrganisationID: a.OrganisationID, UserID: a.UserID} }
 
 // Finding statuses a client may see (visibleFindingStatuses).
-var visibleFindingStatuses = []string{
-	"published", "remediation_in_progress", "ready_for_retest", "retested",
-	"resolved", "risk_accepted", "closed",
-}
+var visibleFindingStatuses = authz.ClientFindingStatuses
 
 // Report version statuses the portal may show.
 var portalReportStatuses = []string{"client_review", "approved", "published", "superseded"}

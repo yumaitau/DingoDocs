@@ -81,9 +81,11 @@ func (e *Emitter) Emit(ctx context.Context, in events.Event) {
 		})
 		return
 	}
-	guard("domain_event.inbox_failed", func(ctx context.Context) error {
-		return s.insertInbox(ctx, in.OrganisationID, in.ActorUserID, in.EngagementID, eventType, title, actionURL, internal, client)
-	})
+	if !in.WebhookOnly {
+		guard("domain_event.inbox_failed", func(ctx context.Context) error {
+			return s.insertInbox(ctx, in.OrganisationID, in.ActorUserID, in.EngagementID, eventType, title, actionURL, internal, client)
+		})
+	}
 	guard("domain_event.webhook_failed", func(ctx context.Context) error {
 		payload := in.Payload
 		if payload == nil {
@@ -92,6 +94,9 @@ func (e *Emitter) Emit(ctx context.Context, in events.Event) {
 		_, err := s.EnqueueWebhookEvent(ctx, in.OrganisationID, eventType, payload)
 		return err
 	})
+	if in.WebhookOnly {
+		return
+	}
 	guard("domain_event.channels_failed", func(ctx context.Context) error {
 		return s.queueChannels(ctx, in.OrganisationID, eventType, title, actionURL)
 	})

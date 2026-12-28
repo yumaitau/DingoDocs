@@ -35,6 +35,9 @@ type Event struct {
 	// Recipients sends the event to these staff members' inboxes and nowhere
 	// else: it is about them, so channels and webhooks do not carry it.
 	Recipients []string
+	// WebhookOnly keeps the event out of inboxes and chat channels, for when
+	// another event already tells people the same thing.
+	WebhookOnly bool
 	// ClientSafe: nil = default; true/false explicit (see TS docs).
 	ClientSafe *bool
 }

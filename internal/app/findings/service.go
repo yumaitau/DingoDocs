@@ -1383,6 +1383,40 @@ returning `+findingColumns(""), args.Values()...))
 	return updated, nil
 }
 
+// ReplyToComment answers a comment on a finding, in the same thread and with
+// the same visibility.
+func (s *Service) ReplyToComment(ctx context.Context, a authz.Actor, findingID, parentID, body string) error {
+	port := s.d.Services.Comments()
+	if port == nil {
+		return apperr.Domain("Replies are not available")
+	}
+	f, err := s.requireFinding(ctx, a.OrganisationID, findingID)
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID); err != nil {
+		return err
+	}
+	var visibility string
+	err = s.d.DB.Q(ctx).QueryRow(ctx, `select root.visibility from comments p
+join comments root on root.id = coalesce(p.parent_id, p.id) and root.organisation_id = p.organisation_id and root.deleted_at is null
+where p.id = $1 and p.organisation_id = $2 and p.target_type = 'finding' and p.target_id = $3 and p.deleted_at is null
+  and (root.visibility <> 'private' or root.author_id = $4)`, parentID, a.OrganisationID, f.ID, a.UserID).Scan(&visibility)
+	if db.IsNoRows(err) {
+		return apperr.NotFound("Comment was not found")
+	}
+	if err != nil {
+		return err
+	}
+	if visibility == "client" {
+		if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, f.EngagementID); err != nil {
+			return err
+		}
+	}
+	_, err = port.Reply(ctx, a, parentID, body)
+	return err
+}
+
 // AddComment mirrors addFindingComment.
 func (s *Service) AddComment(ctx context.Context, a Actor, findingID, body, visibility string) (Comment, error) {
 	var f Finding
@@ -1410,8 +1444,9 @@ returning `+commentColumns, a.OrganisationID, f.ID, body, visibility, a.UserID))
 		return Comment{}, err
 	}
 	if visibility != "private" {
+		clientSafe := visibility == "client" && f.ClientVisible && f.PublishedAt != nil && slices.Contains(authz.ClientFindingStatuses, f.Status)
 		s.d.Events.Emit(ctx, events.Event{
-			OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "comment.created",
+			OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "comment.created", ClientSafe: &clientSafe,
 			Title: "Comment on " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings&finding=" + f.ID,
 			EngagementID: f.EngagementID,
 			Payload:      map[string]any{"commentId": c.ID, "targetType": "finding", "targetId": f.ID, "visibility": visibility},

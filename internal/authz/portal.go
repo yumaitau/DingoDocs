@@ -56,6 +56,13 @@ func ScanPortalGrant(row interface{ Scan(...any) error }) (PortalGrant, error) {
 	return g, err
 }
 
+// ClientFindingStatuses are the statuses in which clients may see a published
+// finding that is shared with them.
+var ClientFindingStatuses = []string{
+	"published", "remediation_in_progress", "ready_for_retest", "retested",
+	"resolved", "risk_accepted", "closed",
+}
+
 // CanWritePortal mirrors canWritePortal.
 func CanWritePortal(accessLevel string) bool {
 	return accessLevel == "standard" || accessLevel == "administrator"

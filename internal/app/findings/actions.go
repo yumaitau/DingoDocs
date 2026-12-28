@@ -1126,12 +1126,24 @@ func (x *actions) addComment(w http.ResponseWriter, r *http.Request) {
 	v := &validator{}
 	m := f.entries()
 	body, _ := v.str(m, "body", strRule{trim: true, min: 1, max: 20_000})
-	visibility, _ := v.enum(m, "visibility", []string{"private", "team", "client"}, false)
+	parentID := ""
+	if _, reply := m["parentId"]; reply {
+		if parentID, _ = v.str(m, "parentId", strRule{trim: true, min: 1}); parentID != "" && !db.IsUUID(parentID) {
+			v.add([]any{"parentId"}, "invalid_format", "Invalid UUID")
+		}
+	}
+	visibility := ""
+	if parentID == "" {
+		visibility, _ = v.enum(m, "visibility", []string{"private", "team", "client"}, false)
+	}
 	if err := v.err(); err != nil {
 		x.writeErr(w, r, err)
 		return
 	}
 	err = x.run(r, a, func(ctx context.Context) error {
+		if parentID != "" {
+			return x.svc.ReplyToComment(ctx, a, findingID, parentID, body)
+		}
 		_, err := x.svc.AddComment(ctx, actorOf(a), findingID, body, visibility)
 		return err
 	})

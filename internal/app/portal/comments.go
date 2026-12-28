@@ -130,6 +130,32 @@ where r.id = $1 and r.organisation_id = $2 and e.deleted_at is null and c.delete
 	return id, err
 }
 
+// commentSubject is what a comment is about, as a notification describes it.
+type commentSubject struct {
+	label, staffURL string
+	clientCanOpen   bool
+}
+
+func (c *Comments) subject(ctx context.Context, organisationID, targetType, targetID string) (commentSubject, error) {
+	var s commentSubject
+	var err error
+	switch targetType {
+	case "finding":
+		err = c.q(ctx).QueryRow(ctx, `select identifier, '/engagements/' || engagement_id || '?view=findings&finding=' || id,
+  client_visible and published_at is not null and status::text = any($3)
+from findings where id = $1 and organisation_id = $2 and deleted_at is null`, targetID, organisationID, visibleFindingStatuses).Scan(&s.label, &s.staffURL, &s.clientCanOpen)
+	case "report":
+		err = c.q(ctx).QueryRow(ctx, `select r.title, '/reports/' || r.id, r.status <> 'archived' and exists (select 1 from report_versions rv
+  where rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version and rv.client_visible
+    and rv.status::text in ('client_review', 'approved', 'published'))
+from reports r where r.id = $1 and r.organisation_id = $2`, targetID, organisationID).Scan(&s.label, &s.staffURL, &s.clientCanOpen)
+	}
+	if db.IsNoRows(err) {
+		err = nil
+	}
+	return s, err
+}
+
 func (c *Comments) requireComment(ctx context.Context, organisationID, commentID string) (CommentRecord, error) {
 	rec, err := scanComment(c.q(ctx).QueryRow(ctx, `select `+commentColumns+` from comments
 where id = $1 and organisation_id = $2 and deleted_at is null limit 1`, commentID, organisationID))
@@ -178,9 +204,14 @@ values ($1, $2, $3, $4, $5, $6, $7) returning `+commentColumns, a.OrganisationID
 		if title == "" {
 			title = "Comment added"
 		}
+		subject, err := c.subject(ctx, a.OrganisationID, in.TargetType, in.TargetID)
+		if err != nil {
+			return CommentRecord{}, nil, err
+		}
+		clientSafe := in.Visibility == "client" && subject.clientCanOpen
 		evs = append(evs, events.Event{
 			OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "comment.created",
-			Title: truncate160(title), ActionURL: in.ActionURL, EngagementID: engagementID,
+			Title: truncate160(title), ActionURL: in.ActionURL, EngagementID: engagementID, ClientSafe: &clientSafe,
 			Payload: map[string]any{"commentId": rec.ID, "targetType": in.TargetType, "targetId": in.TargetID, "visibility": in.Visibility},
 		})
 	}
@@ -240,11 +271,6 @@ values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+commentColumns,
 	if err != nil {
 		return CommentRecord{}, nil, err
 	}
-	title := in.Title
-	if title == "" {
-		title = "Comment reply"
-	}
-	title = truncate160(title)
 	// Private replies are author-only; never fan them out.
 	if visibility == "private" {
 		return rec, nil, nil
@@ -256,13 +282,26 @@ values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+commentColumns,
 	payload := func() map[string]any {
 		return map[string]any{"commentId": rec.ID, "parentId": rootParentID, "targetType": root.TargetType, "targetId": root.TargetID, "visibility": visibility}
 	}
-	clientSafe := root.Visibility == "client" && visibility == "client"
+	subject, err := c.subject(ctx, a.OrganisationID, root.TargetType, root.TargetID)
+	if err != nil {
+		return CommentRecord{}, nil, err
+	}
+	title, actionURL := in.Title, in.ActionURL
+	if title == "" {
+		title = strings.TrimSpace("Reply on " + subject.label)
+	}
+	if actionURL == "" {
+		actionURL = subject.staffURL
+	}
+	title = truncate160(title)
+	// Only client-visible threads on something the client can open may reach
+	// portal users.
+	clientSafe := root.Visibility == "client" && visibility == "client" && subject.clientCanOpen
 	return rec, []events.Event{
 		{OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "comment.created", Title: title,
-			ActionURL: in.ActionURL, EngagementID: engagementID, Payload: payload()},
-		// Only client-visible threads may reach portal users.
+			ActionURL: actionURL, EngagementID: engagementID, Payload: payload(), WebhookOnly: true},
 		{OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "comment.replied", Title: title,
-			ActionURL: in.ActionURL, EngagementID: engagementID, ClientSafe: &clientSafe, Payload: payload()},
+			ActionURL: actionURL, EngagementID: engagementID, ClientSafe: &clientSafe, Payload: payload()},
 	}, nil
 }
 
