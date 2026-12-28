@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"dingodocs/internal/app"
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
@@ -431,6 +432,140 @@ func (h *handlers) saveDraftAction(w http.ResponseWriter, r *http.Request) {
 		})
 }
 
+func hasAnyPermission(roles []authz.Role, perms ...authz.Permission) bool {
+	for _, r := range roles {
+		for _, p := range perms {
+			if authz.HasPermission(r, p) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// POST /api/app/reports/reports/{id}/comments
+func (h *handlers) addCommentAction(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	org, ws, err := h.reportEngagement(w, r, id)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	var roles []authz.Role
+	err = h.d.Auth.RunInOrganisation(r.Context(), org, func(ctx context.Context) error {
+		roles, err = h.d.Checker.AssertEngagementAccess(ctx, org.UserID, org.OrganisationID, ws.Report.EngagementID)
+		return err
+	})
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	if !hasAnyPermission(roles, authz.FindingCreate, authz.FindingApprove, authz.ReportPublish) {
+		h.actionError(w, r, apperr.PermissionDenied(string(authz.FindingCreate), "you cannot comment on this report"))
+		return
+	}
+	f, err := decodeForm(r, httpx.DefaultJSONBodyLimit)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	body, _ := f.str("body")
+	body = jsTrim(body)
+	visibility, _ := f.str("visibility")
+	parentID, _ := f.str("parentId")
+	parentID = jsTrim(parentID)
+	switch {
+	case zodLen(body) < 1:
+		err = issue("body", "Comment body is required")
+	case zodLen(body) > 5_000:
+		err = issue("body", "Too big: expected string to have <=5000 characters")
+	case parentID != "" && !zodUUIDPattern.MatchString(parentID):
+		err = issue("parentId", "Invalid UUID")
+	case parentID == "" && visibility != "private" && visibility != "team" && visibility != "client":
+		err = issue("visibility", "Invalid option")
+	}
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	if parentID == "" && visibility == "client" && !hasAnyPermission(roles, authz.FindingApprove) {
+		h.actionError(w, r, apperr.PermissionDenied(string(authz.FindingApprove), "client-visible comments require approval permission"))
+		return
+	}
+	err = h.d.Auth.RunInOrganisation(r.Context(), org, func(ctx context.Context) error {
+		eng, err := h.svc.requireEngagement(ctx, org.OrganisationID, ws.Report.EngagementID)
+		if err != nil {
+			return err
+		}
+		if err := assertWritable(deref(eng.Status), eng.ArchivedAt); err != nil {
+			return err
+		}
+		q := h.d.DB.Q(ctx)
+		if parentID != "" {
+			var pVis string
+			var pParent, pAuthor *string
+			err := q.QueryRow(ctx, `select visibility::text, parent_id::text, author_id::text from comments
+where id = $1 and organisation_id = $2 and target_type = 'report' and target_id = $3 and deleted_at is null limit 1`,
+				parentID, org.OrganisationID, ws.Report.ID).Scan(&pVis, &pParent, &pAuthor)
+			if db.IsNoRows(err) {
+				return apperr.NotFound("Comment was not found")
+			}
+			if err != nil {
+				return err
+			}
+			rootID := parentID
+			rootVis := pVis
+			rootAuthor := pAuthor
+			if pParent != nil {
+				rootID = *pParent
+				err := q.QueryRow(ctx, `select visibility::text, author_id::text from comments
+where id = $1 and organisation_id = $2 and target_type = 'report' and target_id = $3 and deleted_at is null limit 1`,
+					rootID, org.OrganisationID, ws.Report.ID).Scan(&rootVis, &rootAuthor)
+				if db.IsNoRows(err) {
+					return apperr.NotFound("Comment was not found")
+				}
+				if err != nil {
+					return err
+				}
+			}
+			if rootVis == "private" && (rootAuthor == nil || *rootAuthor != org.UserID) {
+				return apperr.NotFound("Comment was not found")
+			}
+			if rootVis == "client" && !hasAnyPermission(roles, authz.FindingApprove) {
+				return apperr.PermissionDenied(string(authz.FindingApprove), "replying to client-visible comments require approval permission")
+			}
+			if port := h.d.Services.Comments(); port != nil {
+				_, err := port.Reply(ctx, org, rootID, body)
+				return err
+			}
+			_, err = q.Exec(ctx, `insert into comments (organisation_id, target_type, target_id, body, visibility, parent_id, author_id)
+values ($1, 'report', $2, $3, $4, $5, $6)`,
+				org.OrganisationID, ws.Report.ID, body, rootVis, rootID, org.UserID)
+			return err
+		}
+		if port := h.d.Services.Comments(); port != nil {
+			_, err := port.Create(ctx, org, app.CommentInput{
+				TargetType: "report",
+				TargetID:   ws.Report.ID,
+				Body:       body,
+				Visibility: visibility,
+				Title:      "Comment on " + ws.Report.Title,
+				ActionURL:  "/reports/" + ws.Report.ID,
+			})
+			return err
+		}
+		_, err = q.Exec(ctx, `insert into comments (organisation_id, target_type, target_id, body, visibility, author_id)
+values ($1, 'report', $2, $3, $4, $5)`,
+			org.OrganisationID, ws.Report.ID, body, visibility, org.UserID)
+		return err
+	})
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	writeOK(w, "", nil)
+}
+
 // ---- page data -------------------------------------------------------------
 
 const reportsPageSize = 25
@@ -631,6 +766,16 @@ func summarise(v *VersionRow) versionSummary {
 		ApprovedAt: v.ApprovedAt, ClientApprovedAt: v.ClientApprovedAt, CreatedAt: v.CreatedAt, ExportKeys: formats}
 }
 
+type reportComment struct {
+	ID         string   `json:"id"`
+	Body       string   `json:"body"`
+	Visibility string   `json:"visibility"`
+	ParentID   *string  `json:"parentId"`
+	AuthorName *string  `json:"authorName,omitempty"`
+	CreatedAt  db.Time  `json:"createdAt"`
+	EditedAt   *db.Time `json:"editedAt"`
+}
+
 type reportPage struct {
 	TimeZone    string           `json:"timeZone"`
 	Report      *ReportRow       `json:"report"`
@@ -644,8 +789,11 @@ type reportPage struct {
 	GuideURL    string           `json:"guideUrl"`
 	Formats     []string         `json:"formats"`
 	// NextStatuses are the workflow moves this person may make now.
-	NextStatuses  []string `json:"nextStatuses"`
-	WorkflowNotes []string `json:"workflowNotes,omitempty"`
+	NextStatuses         []string        `json:"nextStatuses"`
+	WorkflowNotes        []string        `json:"workflowNotes,omitempty"`
+	Comments             []reportComment `json:"comments"`
+	CanComment           bool            `json:"canComment"`
+	CanPostClientComment bool            `json:"canPostClientComment"`
 }
 
 // GET /api/app/reports/reports/{id} (ReportPage)
@@ -665,12 +813,35 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 	}
 	var ws *Workspace
 	var roles []authz.Role
+	var comments []reportComment
+	writable := false
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		ws, err = h.svc.GetWorkspace(ctx, actor.OrganisationID, id)
 		if err != nil {
 			return err
 		}
 		roles, err = h.d.Checker.AssertEngagementAccess(ctx, actor.UserID, actor.OrganisationID, ws.Report.EngagementID)
+		if err != nil {
+			return err
+		}
+		eng, err := h.svc.requireEngagement(ctx, actor.OrganisationID, ws.Report.EngagementID)
+		if err != nil {
+			return err
+		}
+		writable = assertWritable(deref(eng.Status), eng.ArchivedAt) == nil
+		rows, err := h.d.DB.Q(ctx).Query(ctx, `select c.id::text, c.body, c.visibility::text, c.parent_id::text, u.name, c.created_at, c.edited_at
+from comments c
+left join users u on u.id = c.author_id
+where c.organisation_id = $1 and c.target_type = 'report' and c.target_id = $2
+  and c.deleted_at is null and (c.visibility <> 'private' or c.author_id = $3)
+order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.UserID)
+		if err != nil {
+			return err
+		}
+		comments, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (reportComment, error) {
+			var c reportComment
+			return c, row.Scan(&c.ID, &c.Body, &c.Visibility, &c.ParentID, &c.AuthorName, &c.CreatedAt, &c.EditedAt)
+		})
 		return err
 	})
 	if err != nil {
@@ -683,9 +854,14 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next, notes := permittedNextStatusesForActor(ws.Report.Status, roles, actor.UserID, ws.Current)
-	out := reportPage{TimeZone: actor.TimeZone, Report: ws.Report, Current: summarise(ws.Current), Versions: []versionSummary{},
+	out := reportPage{
+		TimeZone: actor.TimeZone, Report: ws.Report, Current: summarise(ws.Current), Versions: []versionSummary{},
 		Transitions: ws.Transitions, Exam: model.Exam, ExamIssues: []string{}, ExamStem: "OSAI-OS-XXXXX-Exam-Report",
-		GuideURL: OSAIGuideURL, Formats: Formats, NextStatuses: next, WorkflowNotes: notes}
+		GuideURL: OSAIGuideURL, Formats: Formats, NextStatuses: next, WorkflowNotes: notes,
+		Comments:             emptyList(comments),
+		CanComment:           writable && hasAnyPermission(roles, authz.FindingCreate, authz.FindingApprove, authz.ReportPublish),
+		CanPostClientComment: writable && hasAnyPermission(roles, authz.FindingApprove),
+	}
 	for _, v := range ws.Versions {
 		out.Versions = append(out.Versions, summarise(v))
 		if v.Version == ws.Current.Version-1 {

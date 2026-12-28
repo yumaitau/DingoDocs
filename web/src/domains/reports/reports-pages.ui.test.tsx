@@ -344,10 +344,20 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     ).toHaveAttribute("href", "/engagements/eng-1?view=client-portal");
   });
 
-  it("shows inline action errors, workflow notes, portal sharing state, and client approval without crashing", async () => {
+  it("shows inline action errors, workflow notes, portal sharing state, client approval, and report discussion without crashing", async () => {
+    const commentPosts: Array<Record<string, unknown>> = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST" && url.endsWith("/comments")) {
+          commentPosts.push(
+            JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>,
+          );
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
         if (init?.method === "POST" && url.endsWith("/transition")) {
           return new Response(
             JSON.stringify({
@@ -423,6 +433,28 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
             formats: ["pdf"],
             nextStatuses: ["published", "changes_requested"],
             workflowNotes: ["Generate exports before publishing this version."],
+            comments: [
+              {
+                id: "c-1",
+                body: "Please clarify the subnet mask in section 3.",
+                visibility: "client",
+                parentId: null,
+                authorName: "Jordan Client",
+                createdAt: "2026-12-20T01:00:00Z",
+                editedAt: null,
+              },
+              {
+                id: "c-2",
+                body: "Updated to /24 in version 2.",
+                visibility: "client",
+                parentId: "c-1",
+                authorName: "Alex Morgan",
+                createdAt: "2026-12-20T01:30:00Z",
+                editedAt: null,
+              },
+            ],
+            canComment: true,
+            canPostClientComment: true,
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
@@ -442,6 +474,38 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     expect(
       screen.getByRole("link", { name: "Manage portal sharing" }),
     ).toHaveAttribute("href", "/engagements/eng-9?view=client-portal");
+    expect(
+      screen.getByText("Please clarify the subnet mask in section 3."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Updated to /24 in version 2."),
+    ).toBeInTheDocument();
+
+    const replyInput = screen.getByLabelText("Reply to comment");
+    fireEvent.change(replyInput, {
+      target: { value: "Confirmed with engineering." },
+    });
+    fireEvent.submit(replyInput.closest("form")!);
+    await waitFor(() => expect(commentPosts).toHaveLength(1));
+    expect(commentPosts[0]).toEqual({
+      parentId: "c-1",
+      body: "Confirmed with engineering.",
+    });
+
+    fireEvent.change(screen.getByLabelText("Comment visibility"), {
+      target: { value: "client" },
+    });
+    fireEvent.change(screen.getByLabelText("Comment"), {
+      target: { value: "Ready for final sign-off." },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Post comment" }).closest("form")!,
+    );
+    await waitFor(() => expect(commentPosts).toHaveLength(2));
+    expect(commentPosts[1]).toEqual({
+      visibility: "client",
+      body: "Ready for final sign-off.",
+    });
 
     fireEvent.submit(
       screen.getByRole("button", { name: "Apply transition" }).closest("form")!,

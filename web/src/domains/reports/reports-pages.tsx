@@ -10,6 +10,7 @@ import {
   FileOutput,
   FileText,
   GitBranch,
+  MessageSquare,
   Plus,
   Search,
 } from "lucide-react";
@@ -488,6 +489,16 @@ type VersionSummary = {
   exportFormats: Record<string, string>;
 };
 
+type ReportComment = {
+  id: string;
+  body: string;
+  visibility: string;
+  parentId: string | null;
+  authorName?: string | null;
+  createdAt: string;
+  editedAt: string | null;
+};
+
 type ReportData = {
   timeZone: string;
   report: { id: string; title: string; status: string; engagementId: string };
@@ -513,6 +524,9 @@ type ReportData = {
   formats: string[];
   nextStatuses: string[];
   workflowNotes?: string[];
+  comments?: ReportComment[];
+  canComment?: boolean;
+  canPostClientComment?: boolean;
 };
 
 export function reportPollInterval(
@@ -565,6 +579,191 @@ function TransitionForm({
       </Button>
       <ActionError error={error} />
     </form>
+  );
+}
+
+function commentVisibilityTone(visibility: string) {
+  if (visibility === "client") return "success" as const;
+  if (visibility === "team") return "info" as const;
+  return "neutral" as const;
+}
+
+function commentVisibilityLabel(visibility: string) {
+  if (visibility === "client") return "Client visible";
+  if (visibility === "team") return "Team";
+  return "Private";
+}
+
+function ReportCommentReplyForm({
+  commentPath,
+  parentId,
+  queryKey,
+}: {
+  commentPath: string;
+  parentId: string;
+  queryKey: unknown[];
+}) {
+  const reply = useFormAction([queryKey]);
+  return (
+    <form
+      onSubmit={(event) => void reply.run(event, commentPath)}
+      className="mt-3 space-y-2"
+    >
+      <input type="hidden" name="parentId" value={parentId} />
+      <div className="flex flex-wrap gap-2">
+        <input
+          name="body"
+          required
+          maxLength={5000}
+          aria-label="Reply to comment"
+          placeholder="Write a reply"
+          className="h-9 min-w-44 flex-1 rounded-md border bg-paper px-3 text-sm outline-none focus:border-[var(--harbour-500)]"
+        />
+        <Button
+          type="submit"
+          size="sm"
+          variant="secondary"
+          disabled={reply.pending}
+        >
+          Reply
+        </Button>
+      </div>
+      <ActionError error={reply.error} />
+    </form>
+  );
+}
+
+function ReportDiscussionCard({
+  comments,
+  canComment,
+  canPostClientComment,
+  commentPath,
+  timeZone,
+  queryKey,
+}: {
+  comments: ReportComment[];
+  canComment: boolean;
+  canPostClientComment: boolean;
+  commentPath: string;
+  timeZone: string;
+  queryKey: unknown[];
+}) {
+  const create = useFormAction([queryKey]);
+  const roots = comments.filter((item) => !item.parentId);
+  const repliesFor = (parentId: string) =>
+    comments.filter((item) => item.parentId === parentId);
+
+  return (
+    <section className="rounded-xl border bg-paper p-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <MessageSquare className="size-4" />
+          <h2 className="font-semibold">Discussion</h2>
+        </div>
+        <span className="text-xs text-slate-500">
+          {countLabel(comments.length, "comment")}
+        </span>
+      </div>
+      <p className="mt-1 text-xs text-slate-500">
+        Review feedback, internal notes, and client portal review comments.
+      </p>
+      {roots.length ? (
+        <ul className="mt-4 space-y-3">
+          {roots.map((item) => {
+            const replies = repliesFor(item.id);
+            const canReply =
+              item.visibility === "client" ? canPostClientComment : canComment;
+            return (
+              <li key={item.id} className="rounded-lg border bg-muted/50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">
+                      {item.authorName ?? "Team member"}
+                    </span>
+                    <StatusPill tone={commentVisibilityTone(item.visibility)}>
+                      {commentVisibilityLabel(item.visibility)}
+                    </StatusPill>
+                  </div>
+                  <time className="text-xs text-slate-500">
+                    {formatDateTime(item.createdAt, timeZone)}
+                    {item.editedAt ? " · edited" : ""}
+                  </time>
+                </div>
+                <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">
+                  {item.body}
+                </p>
+                {replies.length ? (
+                  <ul className="mt-3 space-y-2 border-l-2 pl-3">
+                    {replies.map((reply) => (
+                      <li
+                        key={reply.id}
+                        className="rounded-md border bg-paper p-3 text-sm"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-slate-700">
+                            {reply.authorName ?? "Team member"}
+                          </span>
+                          <time className="text-[11px] text-slate-500">
+                            {formatDateTime(reply.createdAt, timeZone)}
+                            {reply.editedAt ? " · edited" : ""}
+                          </time>
+                        </div>
+                        <p className="mt-1 whitespace-pre-wrap text-slate-700">
+                          {reply.body}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {canReply ? (
+                  <ReportCommentReplyForm
+                    commentPath={commentPath}
+                    parentId={item.id}
+                    queryKey={queryKey}
+                  />
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="mt-4 text-sm text-slate-500">No comments yet.</p>
+      )}
+      {canComment ? (
+        <form
+          onSubmit={(event) => void create.run(event, commentPath)}
+          className="mt-5 space-y-3 border-t pt-4"
+        >
+          <div className="grid gap-3 sm:grid-cols-[200px_minmax(0,1fr)]">
+            <label className="block text-sm font-medium">
+              Comment visibility
+              <select className={field} name="visibility" defaultValue="team">
+                <option value="team">Team</option>
+                <option value="private">Private</option>
+                {canPostClientComment ? (
+                  <option value="client">Client visible</option>
+                ) : null}
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
+              Comment
+              <textarea
+                className={area}
+                name="body"
+                rows={3}
+                maxLength={5000}
+                required
+                placeholder="Share review feedback, client responses, or revision notes"
+              />
+            </label>
+          </div>
+          <Button type="submit" size="sm" disabled={create.pending}>
+            Post comment
+          </Button>
+          <ActionError error={create.error} />
+        </form>
+      ) : null}
+    </section>
   );
 }
 
@@ -841,6 +1040,14 @@ export function ReportPage() {
               </form>
             ) : null}
           </section>
+          <ReportDiscussionCard
+            comments={data.comments ?? []}
+            canComment={Boolean(data.canComment)}
+            canPostClientComment={Boolean(data.canPostClientComment)}
+            commentPath={`${base}/comments`}
+            timeZone={data.timeZone}
+            queryKey={key}
+          />
           <section className="rounded-xl border bg-paper p-5">
             <h2 className="font-semibold">Audit trail</h2>
             <div className="mt-3 space-y-3">

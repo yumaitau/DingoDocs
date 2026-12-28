@@ -763,3 +763,102 @@ from report_versions where report_id = $3 and version = 1`, rid, status, reportI
 		t.Fatalf("reports status=published => %+v", pubList.Reports)
 	}
 }
+
+func TestReportDiscussionCommentsPermissionsAndVisibility(t *testing.T) {
+	h := newHTTPFixture(t)
+	reportID := h.createReport(t, "Discussion Report")
+	otherReportID := h.createReport(t, "Other Report")
+
+	consultant := uuid.NewString()
+	reviewer := uuid.NewString()
+	viewer := uuid.NewString()
+	clientUser := uuid.NewString()
+	for _, u := range []struct{ id, name string }{
+		{consultant, "Report Consultant"},
+		{reviewer, "Report Reviewer"},
+		{viewer, "Report ReadOnly"},
+		{clientUser, "Portal Client User"},
+	} {
+		h.exec(`insert into users (id, email, name) values ($1, $2, $3)`, u.id, u.id+"@test.invalid", u.name)
+	}
+	consCookie := h.cookieFor(t, consultant, "consultant")
+	revCookie := h.cookieFor(t, reviewer, "reviewer")
+	viewCookie := h.cookieFor(t, viewer, "read_only")
+	h.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values
+($1, $2, $3, 'consultant'), ($1, $2, $4, 'reviewer'), ($1, $2, $5, 'read_only')`,
+		h.orgA, h.engagement, consultant, reviewer, viewer)
+
+	// Seed a client-visible review comment as if posted from the Client Portal, plus a comment on another report.
+	clientCommentID := uuid.NewString()
+	otherCommentID := uuid.NewString()
+	h.exec(`insert into comments (id, organisation_id, target_type, target_id, body, visibility, author_id) values
+($1, $2, 'report', $3, 'Please clarify section 3 IP range.', 'client', $4),
+($5, $2, 'report', $6, 'Unrelated report comment.', 'team', $4)`,
+		clientCommentID, h.orgA, reportID, clientUser, otherCommentID, otherReportID)
+
+	// Capability flags reflect engagement role permissions accurately.
+	consPage := decode[reportPage](t, h.doAs(consCookie, "GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if !consPage.CanComment || consPage.CanPostClientComment {
+		t.Fatalf("consultant capabilities: canComment=%v canPostClient=%v", consPage.CanComment, consPage.CanPostClientComment)
+	}
+	if len(consPage.Comments) != 1 || consPage.Comments[0].AuthorName == nil || *consPage.Comments[0].AuthorName != "Portal Client User" {
+		t.Fatalf("expected seeded client comment with authorName, got %+v", consPage.Comments)
+	}
+	revPage := decode[reportPage](t, h.doAs(revCookie, "GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if !revPage.CanComment || !revPage.CanPostClientComment {
+		t.Fatalf("reviewer capabilities: canComment=%v canPostClient=%v", revPage.CanComment, revPage.CanPostClientComment)
+	}
+	viewPage := decode[reportPage](t, h.doAs(viewCookie, "GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if viewPage.CanComment || viewPage.CanPostClientComment {
+		t.Fatalf("viewer capabilities: canComment=%v canPostClient=%v", viewPage.CanComment, viewPage.CanPostClientComment)
+	}
+
+	commentPath := "/api/app/reports/reports/" + reportID + "/comments"
+
+	// Read-only member cannot comment (403).
+	if w := h.doAs(viewCookie, "POST", commentPath, map[string]any{"body": "Blocked", "visibility": "team"}, true); w.Code != 403 {
+		t.Fatalf("read_only comment => %d %s, want 403", w.Code, w.Body.String())
+	}
+
+	// Consultant can post team and private comments, but cannot post client comments or reply to client threads (403).
+	if w := h.doAs(consCookie, "POST", commentPath, map[string]any{"body": "Private checklist note", "visibility": "private"}, true); w.Code != 200 {
+		t.Fatalf("consultant private comment => %d %s, want 200", w.Code, w.Body.String())
+	}
+	if w := h.doAs(consCookie, "POST", commentPath, map[string]any{"body": "Draft looks ready", "visibility": "team"}, true); w.Code != 200 {
+		t.Fatalf("consultant team comment => %d %s, want 200", w.Code, w.Body.String())
+	}
+	if w := h.doAs(consCookie, "POST", commentPath, map[string]any{"body": "Direct to client", "visibility": "client"}, true); w.Code != 403 {
+		t.Fatalf("consultant client comment => %d %s, want 403", w.Code, w.Body.String())
+	}
+	if w := h.doAs(consCookie, "POST", commentPath, map[string]any{"body": "Unauthorised reply", "parentId": clientCommentID}, true); w.Code != 403 {
+		t.Fatalf("consultant reply to client comment => %d %s, want 403", w.Code, w.Body.String())
+	}
+
+	// Reviewer can reply to client comments and post client-visible updates; private consultant note stays hidden from reviewer.
+	if w := h.doAs(revCookie, "POST", commentPath, map[string]any{"body": "Updated the CIDR block in v2.", "parentId": clientCommentID}, true); w.Code != 200 {
+		t.Fatalf("reviewer reply to client comment => %d %s, want 200", w.Code, w.Body.String())
+	}
+	// Replying to a comment belonging to another report returns 404.
+	if w := h.doAs(revCookie, "POST", commentPath, map[string]any{"body": "Cross-report reply", "parentId": otherCommentID}, true); w.Code != 404 {
+		t.Fatalf("cross-report parentId => %d %s, want 404", w.Code, w.Body.String())
+	}
+
+	afterRev := decode[reportPage](t, h.doAs(revCookie, "GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if len(afterRev.Comments) != 3 {
+		t.Fatalf("reviewer expected 3 visible comments (client root, team note, client reply), got %d: %+v", len(afterRev.Comments), afterRev.Comments)
+	}
+	afterCons := decode[reportPage](t, h.doAs(consCookie, "GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if len(afterCons.Comments) != 4 {
+		t.Fatalf("consultant expected 4 visible comments (including own private note), got %d", len(afterCons.Comments))
+	}
+
+	// Archived engagement blocks commenting and clears capability flags.
+	h.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, h.engagement)
+	archivedPage := decode[reportPage](t, h.doAs(revCookie, "GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if archivedPage.CanComment || archivedPage.CanPostClientComment {
+		t.Fatalf("archived engagement should not allow commenting: %+v", archivedPage)
+	}
+	if w := h.doAs(revCookie, "POST", commentPath, map[string]any{"body": "Too late", "visibility": "team"}, true); w.Code != 409 {
+		t.Fatalf("comment on archived engagement => %d %s, want 409", w.Code, w.Body.String())
+	}
+}
