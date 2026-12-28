@@ -1,12 +1,12 @@
 // Ports of src/app/(app)/clients/{page,new/page,[id]/page}.tsx.
-import { Building2, Plus, Search } from "lucide-react";
+import { Building2, CalendarDays, Plus, Search } from "lucide-react";
 import { useEffect, useRef, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
-import { cn, countLabel } from "@/lib/utils";
+import { cn, countLabel, formatDate } from "@/lib/utils";
 import type { Client, Pagination } from "./types";
 import {
   ActionForm,
@@ -235,6 +235,17 @@ export function NewClientPage() {
   );
 }
 
+type ClientEngagementSummary = {
+  id: string;
+  name: string;
+  reference: string;
+  type: string;
+  status: string;
+  startDate: string | null;
+  endDate: string | null;
+  progress: number;
+};
+
 type ClientPageData = {
   client: Client;
   contacts: Array<{
@@ -248,6 +259,7 @@ type ClientPageData = {
     portalUserLinked?: boolean;
   }>;
   contactCount?: number;
+  engagements?: ClientEngagementSummary[];
   engagementCount: number;
   portalUsers?: Array<{
     id: string;
@@ -256,6 +268,7 @@ type ClientPageData = {
     role: string;
   }>;
   canManageContacts?: boolean;
+  canCreateEngagement?: boolean;
 };
 
 const CONTACT_TYPES = [
@@ -279,9 +292,11 @@ export function ClientPage() {
     client,
     contacts,
     contactCount,
+    engagements = [],
     engagementCount,
     portalUsers = [],
     canManageContacts = true,
+    canCreateEngagement = false,
   } = data.data;
   const preferences = client.reportPreferences ?? {};
   const retention = client.retentionPolicy ?? {};
@@ -294,41 +309,129 @@ export function ClientPage() {
           { label: "Clients", href: "/clients" },
           { label: client.name },
         ]}
-        actions={<StatusPill tone="success">Active client</StatusPill>}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusPill tone="success">Active client</StatusPill>
+            {canCreateEngagement ? (
+              <Button asChild size="sm">
+                <Link
+                  to={`/engagements/new?clientId=${encodeURIComponent(client.id)}`}
+                >
+                  <Plus className="size-4" />
+                  New engagement
+                </Link>
+              </Button>
+            ) : null}
+          </div>
+        }
       />
       <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:px-8">
-        <section className="rounded-xl border bg-paper">
-          <div className="border-b p-5">
-            <h2 className="text-base font-semibold">Client profile</h2>
-          </div>
-          <dl className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2">
-            <ProfileItem
-              label="Industry"
-              value={client.industry ?? "Not set"}
-            />
-            <ProfileItem
-              label="Classification"
-              value={client.securityClassification}
-            />
-            <ProfileItem label="Address" value={client.address ?? "Not set"} />
-            <div>
-              <dt className="text-xs font-medium text-slate-500">
-                Active and historical engagements
-              </dt>
-              <dd className="mt-1 flex flex-wrap items-center gap-3 text-sm">
-                <span>{engagementCount}</span>
-                {engagementCount > 0 ? (
-                  <Link
-                    to={`/engagements?q=${encodeURIComponent(client.name)}`}
-                    className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
-                  >
-                    View engagements
-                  </Link>
-                ) : null}
-              </dd>
+        <div className="space-y-6">
+          <section className="rounded-xl border bg-paper">
+            <div className="border-b p-5">
+              <h2 className="text-base font-semibold">Client profile</h2>
             </div>
-          </dl>
-        </section>
+            <dl className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2">
+              <ProfileItem
+                label="Industry"
+                value={client.industry ?? "Not set"}
+              />
+              <ProfileItem
+                label="Classification"
+                value={client.securityClassification}
+              />
+              <ProfileItem
+                label="Address"
+                value={client.address ?? "Not set"}
+              />
+              <div>
+                <dt className="text-xs font-medium text-slate-500">
+                  Active and historical engagements
+                </dt>
+                <dd className="mt-1 flex flex-wrap items-center gap-3 text-sm">
+                  <span>{engagementCount}</span>
+                  {engagementCount > 0 ? (
+                    <Link
+                      to={`/engagements?q=${encodeURIComponent(client.name)}`}
+                      className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
+                    >
+                      View engagements
+                    </Link>
+                  ) : null}
+                </dd>
+              </div>
+            </dl>
+          </section>
+          <section className="rounded-xl border bg-paper">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b p-5">
+              <div>
+                <h2 className="text-base font-semibold">Engagements</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  {engagementCount > engagements.length
+                    ? `Showing latest ${engagements.length} of ${engagementCount} visible engagements.`
+                    : countLabel(engagementCount, "engagement")}
+                </p>
+              </div>
+              {engagementCount > engagements.length ? (
+                <Link
+                  to={`/engagements?q=${encodeURIComponent(client.name)}`}
+                  className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
+                >
+                  View all
+                </Link>
+              ) : null}
+            </div>
+            {engagements.length ? (
+              <ul className="divide-y">
+                {engagements.map((engagement) => (
+                  <li
+                    key={engagement.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+                  >
+                    <div className="min-w-0">
+                      <Link
+                        to={`/engagements/${encodeURIComponent(engagement.id)}`}
+                        className="text-sm font-medium text-[var(--harbour-700)] hover:underline"
+                      >
+                        {engagement.name}
+                      </Link>
+                      <p className="mt-1 text-xs text-slate-500">
+                        <span className="font-mono">
+                          {engagement.reference}
+                        </span>{" "}
+                        · {engagement.type}
+                        {engagement.startDate || engagement.endDate ? (
+                          <>
+                            {" · "}
+                            <CalendarDays className="mr-1 inline size-3" />
+                            {formatDate(engagement.startDate)} –{" "}
+                            {formatDate(engagement.endDate)}
+                          </>
+                        ) : null}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <StatusPill tone="info">
+                        {engagement.status.replaceAll("_", " ")}
+                      </StatusPill>
+                      <span className="text-xs tabular-nums text-slate-500">
+                        {Math.max(
+                          0,
+                          Math.min(100, Number(engagement.progress) || 0),
+                        )}
+                        %
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="p-5 text-sm text-slate-500">
+                No engagements yet for this client.
+              </p>
+            )}
+          </section>
+        </div>
         <section className="rounded-xl border bg-paper">
           <div className="border-b p-5">
             <h2 className="text-base font-semibold">Contacts</h2>

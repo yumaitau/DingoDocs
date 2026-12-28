@@ -164,13 +164,26 @@ type clientPortalUser struct {
 	Role  string `json:"role"`
 }
 
+type clientEngagementSummary struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Reference string   `json:"reference"`
+	Type      string   `json:"type"`
+	Status    string   `json:"status"`
+	StartDate *db.Date `json:"startDate"`
+	EndDate   *db.Date `json:"endDate"`
+	Progress  int      `json:"progress"`
+}
+
 type clientPage struct {
-	Client            Client             `json:"client"`
-	Contacts          []contactRow       `json:"contacts"`
-	ContactCount      int                `json:"contactCount"`
-	EngagementCount   int                `json:"engagementCount"`
-	PortalUsers       []clientPortalUser `json:"portalUsers,omitempty"`
-	CanManageContacts bool               `json:"canManageContacts"`
+	Client              Client                    `json:"client"`
+	Contacts            []contactRow              `json:"contacts"`
+	ContactCount        int                       `json:"contactCount"`
+	Engagements         []clientEngagementSummary `json:"engagements"`
+	EngagementCount     int                       `json:"engagementCount"`
+	PortalUsers         []clientPortalUser        `json:"portalUsers,omitempty"`
+	CanManageContacts   bool                      `json:"canManageContacts"`
+	CanCreateEngagement bool                      `json:"canCreateEngagement"`
 }
 
 func (h *handlers) pageClient(w http.ResponseWriter, r *http.Request) {
@@ -219,6 +232,17 @@ where organisation_id = $1 and client_id = $2 and deleted_at is null order by na
 			"e.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &cargs))
 		if err := q.QueryRow(ctx, `select count(*)::int from engagements e where `+cwhere, cargs.Values()...).Scan(&p.EngagementCount); err != nil {
 			return err
+		}
+		eRows, err := q.Query(ctx, `select e.id::text, e.name, e.reference, e.type, e.status::text, e.start_date, e.end_date, e.progress
+from engagements e where `+cwhere+` order by e.start_date desc nulls last, e.id desc limit 20`, cargs.Values()...)
+		if p.Engagements, err = collect(eRows, err, func(row pgx.Row) (clientEngagementSummary, error) {
+			var e clientEngagementSummary
+			return e, row.Scan(&e.ID, &e.Name, &e.Reference, &e.Type, &e.Status, &e.StartDate, &e.EndDate, &e.Progress)
+		}); err != nil {
+			return err
+		}
+		if _, permErr := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.EngagementCreate, ""); permErr == nil {
+			p.CanCreateEngagement = true
 		}
 		if _, permErr := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.ClientManage, ""); permErr == nil {
 			p.CanManageContacts = true

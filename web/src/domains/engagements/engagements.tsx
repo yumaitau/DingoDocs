@@ -262,11 +262,13 @@ function DateOrTextField({
   name,
   type,
   placeholder,
+  defaultValue,
 }: {
   label: string;
   name: string;
   type?: string;
   placeholder?: string;
+  defaultValue?: string;
 }) {
   return (
     <label className="block">
@@ -276,6 +278,7 @@ function DateOrTextField({
         name={name}
         type={type}
         placeholder={placeholder}
+        defaultValue={defaultValue}
         className="h-11 w-full rounded-md border bg-paper px-3 text-sm"
       />
     </label>
@@ -284,12 +287,20 @@ function DateOrTextField({
 
 export function NewEngagementPage() {
   usePageTitle(null);
+  const [params] = useSearchParams();
+  const requestedClientId = (params.get("clientId") ?? "").trim();
+  const requestedName = (params.get("name") ?? "").trim().slice(0, 160);
   const data = usePageData<{ clients: Array<{ id: string; name: string }> }>(
     `${P}/new-engagement`,
   );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const clientRows = data.data.clients;
+  const defaultClientId =
+    requestedClientId &&
+    clientRows.some((client) => client.id === requestedClientId)
+      ? requestedClientId
+      : "";
   return (
     <>
       <PageHeader
@@ -310,15 +321,19 @@ export function NewEngagementPage() {
               Engagement details
             </legend>
             <DateOrTextField
+              key={`name:${requestedName}`}
               label="Engagement name"
               name="name"
               placeholder="Northstar external penetration test"
+              defaultValue={requestedName}
             />
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium">Client</span>
               <select
+                key={defaultClientId}
                 required
                 name="clientId"
+                defaultValue={defaultClientId}
                 className="h-11 w-full rounded-md border bg-paper px-3 text-sm"
               >
                 <option value="">Select a client</option>

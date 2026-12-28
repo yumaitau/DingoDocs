@@ -1110,4 +1110,46 @@ func TestEngagementTeamRoleUpdateAndRemoval(t *testing.T) {
 	}
 }
 
+func TestClientPageEngagementsAndPermissions(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner := e.user("Client Eng Owner")
+	consultant := e.user("Client Eng Consultant")
+	e.member(org, owner, "organisation_owner")
+	e.member(org, consultant, "consultant")
+	ownerCookies := e.sessionCookie(owner, org)
+	consultantCookies := e.sessionCookie(consultant, org)
+
+	clientID := e.client(org, "Harbour Systems")
+	engVisible := e.engagement(org, clientID, "testing", "")
+	engHidden := e.engagement(org, clientID, "scoping", "")
+	e.engagementMember(org, engVisible, consultant, "consultant")
+
+	// Owner sees both engagements and can create engagements.
+	ownerResp := e.do("GET", "/api/app/engagements/clients/"+clientID, nil, ownerCookies, "")
+	if ownerResp.Status != 200 {
+		t.Fatalf("owner GET client => %d %s", ownerResp.Status, string(ownerResp.Raw))
+	}
+	if ownerResp.Body["canCreateEngagement"] != true {
+		t.Fatalf("owner canCreateEngagement = %v, want true", ownerResp.Body["canCreateEngagement"])
+	}
+	ownerEngs, ok := ownerResp.Body["engagements"].([]any)
+	if !ok || len(ownerEngs) != 2 {
+		t.Fatalf("owner engagements = %v, want 2", ownerResp.Body["engagements"])
+	}
+
+	// Consultant assigned to one engagement sees only that engagement and cannot create engagements.
+	consResp := e.do("GET", "/api/app/engagements/clients/"+clientID, nil, consultantCookies, "")
+	if consResp.Status != 200 {
+		t.Fatalf("consultant GET client => %d %s", consResp.Status, string(consResp.Raw))
+	}
+	if consResp.Body["canCreateEngagement"] != false {
+		t.Fatalf("consultant canCreateEngagement = %v, want false", consResp.Body["canCreateEngagement"])
+	}
+	consEngs, ok := consResp.Body["engagements"].([]any)
+	if !ok || len(consEngs) != 1 || consEngs[0].(map[string]any)["id"] != engVisible {
+		t.Fatalf("consultant engagements = %v, want only %s (excluding %s)", consResp.Body["engagements"], engVisible, engHidden)
+	}
+}
+
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }

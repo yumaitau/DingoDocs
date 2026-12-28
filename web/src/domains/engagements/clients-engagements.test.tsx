@@ -236,6 +236,19 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
             },
           ],
           canManageContacts: true,
+          canCreateEngagement: true,
+          engagements: [
+            {
+              id: "eng-1",
+              name: "Harbour API Assessment",
+              reference: "ENG-2026-010",
+              type: "API Assessment",
+              status: "testing",
+              startDate: "2026-07-01",
+              endDate: "2026-07-15",
+              progress: 40,
+            },
+          ],
           engagementCount: 3,
         });
       }),
@@ -248,6 +261,15 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
 
     expect(
       await screen.findByRole("heading", { name: "Harbour Logistics" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /New engagement/ }),
+    ).toHaveAttribute("href", "/engagements/new?clientId=c-1");
+    expect(
+      screen.getByRole("link", { name: "Harbour API Assessment" }),
+    ).toHaveAttribute("href", "/engagements/eng-1");
+    expect(
+      screen.getByText("Showing latest 1 of 3 visible engagements."),
     ).toBeInTheDocument();
     expect(screen.getByText("Alex Morgan")).toBeInTheDocument();
     expect(screen.getByText("portal account")).toBeInTheDocument();
@@ -499,5 +521,27 @@ describe("EngagementsPage and NewEngagementPage", () => {
     expect(
       screen.getByRole("button", { name: "Create engagement" }),
     ).toBeEnabled();
+
+    // Prefills client and name from query parameters, ignoring unknown clientId.
+    cleanup();
+    clients = [
+      { id: "c-1", name: "Northstar Bank" },
+      { id: "c-2", name: "Harbour Logistics" },
+    ];
+    renderRoutes(
+      [{ path: "/engagements/new", element: <NewEngagementPage /> }],
+      "/engagements/new?clientId=c-2&name=Q3%20Cloud%20Review",
+    );
+    expect(await screen.findByLabelText("Client")).toHaveValue("c-2");
+    expect(screen.getByLabelText("Engagement name")).toHaveValue(
+      "Q3 Cloud Review",
+    );
+
+    cleanup();
+    renderRoutes(
+      [{ path: "/engagements/new", element: <NewEngagementPage /> }],
+      "/engagements/new?clientId=unknown",
+    );
+    expect(await screen.findByLabelText("Client")).toHaveValue("");
   });
 });
