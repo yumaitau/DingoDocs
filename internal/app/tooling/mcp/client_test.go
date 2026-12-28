@@ -32,6 +32,12 @@ func TestClientEscapesPathSegments(t *testing.T) {
 	if rawPath != "/api/v1/engagements/..%2Fadmin" {
 		t.Fatalf("EscapedPath = %q, want /api/v1/engagements/..%%2Fadmin", rawPath)
 	}
+	if _, err := c.UpdateEngagement(context.Background(), "../admin", jsonv.NewObject("name", "Updated")); err != nil {
+		t.Fatal(err)
+	}
+	if rawPath != "/api/v1/engagements/..%2Fadmin" {
+		t.Fatalf("UpdateEngagement EscapedPath = %q, want /api/v1/engagements/..%%2Fadmin", rawPath)
+	}
 }
 
 func TestClientRejectsOversizedResponse(t *testing.T) {

@@ -214,3 +214,227 @@ func TestMCPUpdatesTasksAgainstDatabase(t *testing.T) {
 		t.Fatalf("stored status %q: %v", status, err)
 	}
 }
+
+// seedPersonalKey creates a personal API key for an arbitrary user in the seeded org.
+func seedPersonalKey(t *testing.T, pool *pgxpool.Pool, userID string, scopes ...string) (token, id string) {
+	t.Helper()
+	raw := make([]byte, 24)
+	_, _ = rand.Read(raw)
+	token = "dd_pat_" + hex.EncodeToString(raw)
+	if err := pool.QueryRow(context.Background(), `insert into api_keys (organisation_id, name, kind, user_id, key_prefix, key_hash, scopes, created_by)
+values ($1, 'tooling e2e personal', 'personal', $2, $3, $4, $5, $6) returning id`,
+		seed.OrganisationID, userID, token[:12], authz.TokenHash(token), scopes, seed.UserID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from api_keys where id = $1`, id) })
+	return token, id
+}
+
+// seedServiceKey creates a service account and dd_svc_ API key in the seeded org.
+func seedServiceKey(t *testing.T, pool *pgxpool.Pool, scopes ...string) (token, keyID string) {
+	t.Helper()
+	var svcID string
+	if err := pool.QueryRow(context.Background(), `insert into service_accounts (organisation_id, name, created_by)
+values ($1, 'tooling e2e svc', $2) returning id`, seed.OrganisationID, seed.UserID).Scan(&svcID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from service_accounts where id = $1`, svcID) })
+	raw := make([]byte, 24)
+	_, _ = rand.Read(raw)
+	token = "dd_svc_" + hex.EncodeToString(raw)
+	if err := pool.QueryRow(context.Background(), `insert into api_keys (organisation_id, name, kind, service_account_id, key_prefix, key_hash, scopes, created_by)
+values ($1, 'tooling e2e svc key', 'service', $2, $3, $4, $5, $6) returning id`,
+		seed.OrganisationID, svcID, token[:12], authz.TokenHash(token), scopes, seed.UserID).Scan(&keyID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from api_keys where id = $1`, keyID) })
+	return token, keyID
+}
+
+// An agent with a manager/owner personal key updates engagement details, clears
+// nullable fields and enforces optimistic locking over HTTP MCP, while missing
+// scopes, consultant keys, service-account keys and archived engagements are
+// refused.
+func TestMCPUpdatesEngagementsAgainstDatabase(t *testing.T) {
+	pool, url := testdb.Open(t)
+	ctx := context.Background()
+	database := db.New(pool)
+	if err := seed.Run(ctx, database, seed.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	base := serveMCP(t, database, url, func(*http.Request) {})
+
+	var engID string
+	if err := pool.QueryRow(ctx, `insert into engagements (organisation_id, client_id, name, reference, type, security_classification, start_date, end_date, reporting_deadline, objectives, assumptions, constraints, dependencies, status)
+values ($1, $2, 'MCP Before', 'MCP-ENG-1', 'Web Assessment', 'Internal', '2026-07-01', '2026-07-10', '2026-07-17', 'Initial objectives', 'Initial assumptions', 'Initial constraints', 'Initial dependencies', 'testing')
+returning id`, seed.OrganisationID, seed.ClientID).Scan(&engID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from engagement_members where engagement_id = $1`, engID)
+		_, _ = pool.Exec(context.Background(), `delete from engagements where id = $1`, engID)
+	})
+
+	// Seed a consultant member who can access the engagement but lacks engagement:edit.
+	var consultantID string
+	if err := pool.QueryRow(ctx, `insert into users (email, name, email_verified)
+values ('mcp-consultant@dingodocs.local', 'MCP Consultant', true) returning id`).Scan(&consultantID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from organisation_members where user_id = $1`, consultantID)
+		_, _ = pool.Exec(context.Background(), `delete from users where id = $1`, consultantID)
+	})
+	if _, err := pool.Exec(ctx, `insert into organisation_members (organisation_id, user_id, role, joined_at)
+values ($1, $2, 'consultant', now())`, seed.OrganisationID, consultantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role)
+values ($1, $2, $3, 'consultant')`, seed.OrganisationID, engID, consultantID); err != nil {
+		t.Fatal(err)
+	}
+
+	ownerWrite, _ := seedOwnerKey(t, pool, "engagements:write")
+	ownerRead, _ := seedOwnerKey(t, pool, "engagements:read")
+	consultantWrite, _ := seedPersonalKey(t, pool, consultantID, "engagements:write")
+	svcWrite, _ := seedServiceKey(t, pool, "engagements:write")
+
+	call := func(token, tool string, arguments map[string]any) (string, bool) {
+		t.Helper()
+		request, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": arguments}})
+		code, body := postMCP(t, base, "Bearer "+token, string(request))
+		var out struct {
+			Result struct {
+				Content []struct{ Text string }
+				IsError bool
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &out); err != nil || code != 200 || len(out.Result.Content) != 1 {
+			t.Fatalf("%s: %d %s", tool, code, body)
+		}
+		return out.Result.Content[0].Text, out.Result.IsError
+	}
+
+	type engagement struct {
+		ID                     string  `json:"id"`
+		Name                   string  `json:"name"`
+		Reference              string  `json:"reference"`
+		Type                   string  `json:"type"`
+		SecurityClassification string  `json:"securityClassification"`
+		StartDate              *string `json:"startDate"`
+		EndDate                *string `json:"endDate"`
+		ReportingDeadline      *string `json:"reportingDeadline"`
+		Objectives             *string `json:"objectives"`
+		Assumptions            *string `json:"assumptions"`
+		Constraints            *string `json:"constraints"`
+		Dependencies           *string `json:"dependencies"`
+		Version                int     `json:"version"`
+	}
+	parse := func(text string, isError bool) (out engagement) {
+		t.Helper()
+		if isError {
+			t.Fatalf("tool failed: %s", text)
+		}
+		if err := json.Unmarshal([]byte(text), &out); err != nil {
+			t.Fatalf("unmarshal failed (%v): %s", err, text)
+		}
+		return out
+	}
+	snapshot := func() string {
+		var s string
+		if err := pool.QueryRow(ctx, `select concat_ws('|', name, reference, type, security_classification, coalesce(start_date::text,'<null>'), coalesce(end_date::text,'<null>'), coalesce(reporting_deadline::text,'<null>'), coalesce(objectives,'<null>'), coalesce(assumptions,'<null>'), coalesce(constraints,'<null>'), coalesce(dependencies,'<null>'), version) from engagements where id = $1`, engID).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	// 1. Update details with version guard.
+	updated := parse(call(ownerWrite, "update_engagement", map[string]any{
+		"engagementId":           engID,
+		"name":                   "MCP After",
+		"reference":              "MCP-ENG-2",
+		"type":                   "API Assessment",
+		"securityClassification": "Confidential",
+		"endDate":                "2026-07-15",
+		"objectives":             "Updated objectives",
+		"version":                1,
+	}))
+	if updated.ID != engID || updated.Name != "MCP After" || updated.Reference != "MCP-ENG-2" || updated.Version != 2 {
+		t.Fatalf("updated %+v", updated)
+	}
+	if updated.Objectives == nil || *updated.Objectives != "Updated objectives" || updated.EndDate == nil || *updated.EndDate != "2026-07-15" {
+		t.Fatalf("updated fields %+v", updated)
+	}
+
+	// 2. Clear nullable date and text fields with explicit null; omitted fields stay.
+	cleared := parse(call(ownerWrite, "update_engagement", map[string]any{
+		"engagementId":      engID,
+		"reportingDeadline": nil,
+		"objectives":        nil,
+		"assumptions":       nil,
+		"version":           2,
+	}))
+	if cleared.Version != 3 || cleared.ReportingDeadline != nil || cleared.Objectives != nil || cleared.Assumptions != nil {
+		t.Fatalf("cleared %+v", cleared)
+	}
+	if cleared.Constraints == nil || *cleared.Constraints != "Initial constraints" {
+		t.Fatalf("omitted constraints changed: %+v", cleared)
+	}
+	wantRow := "MCP After|MCP-ENG-2|API Assessment|Confidential|2026-07-01|2026-07-15|<null>|<null>|<null>|Initial constraints|Initial dependencies|3"
+	if got := snapshot(); got != wantRow {
+		t.Fatalf("stored row = %q, want %q", got, wantRow)
+	}
+
+	// 3. Audit events recorded for the updates.
+	var auditCount int
+	if err := pool.QueryRow(ctx, `select count(*) from audit_events where action = 'engagement.updated' and target_id = $1`, engID).Scan(&auditCount); err != nil || auditCount != 2 {
+		t.Fatalf("audit count = %d (err=%v), want 2", auditCount, err)
+	}
+
+	// 4. Stale version refused.
+	if text, isError := call(ownerWrite, "update_engagement", map[string]any{"engagementId": engID, "name": "Stale", "version": 1}); !isError || text != "Engagement changed; reload and try again" {
+		t.Fatalf("stale version: %v %s", isError, text)
+	}
+	// 5. Empty patch (with or without version) refused.
+	if text, isError := call(ownerWrite, "update_engagement", map[string]any{"engagementId": engID}); !isError || text != "Request validation failed" {
+		t.Fatalf("empty patch: %v %s", isError, text)
+	}
+	if text, isError := call(ownerWrite, "update_engagement", map[string]any{"engagementId": engID, "version": 3}); !isError || text != "Request validation failed" {
+		t.Fatalf("version-only patch: %v %s", isError, text)
+	}
+	// 6. End date before stored start date refused.
+	if text, isError := call(ownerWrite, "update_engagement", map[string]any{"engagementId": engID, "endDate": "2026-06-30"}); !isError || text != "Request validation failed" {
+		t.Fatalf("end before start: %v %s", isError, text)
+	}
+	// 7. Unknown engagement refused.
+	if text, isError := call(ownerWrite, "update_engagement", map[string]any{"engagementId": seed.UserID, "name": "Missing"}); !isError || text != "Record is not available in the active organisation" {
+		t.Fatalf("unknown engagement: %v %s", isError, text)
+	}
+	// 8. Missing scope refused before hitting the API.
+	if text, isError := call(ownerRead, "update_engagement", map[string]any{"engagementId": engID, "name": "ReadOnly"}); !isError || text != "API key does not grant engagements:write" {
+		t.Fatalf("missing scope: %v %s", isError, text)
+	}
+	// 9. Consultant personal key with engagements:write lacks engagement:edit.
+	if text, isError := call(consultantWrite, "update_engagement", map[string]any{"engagementId": engID, "name": "Consultant"}); !isError || text == "" {
+		t.Fatalf("consultant key must be refused: %v %s", isError, text)
+	}
+	// 10. Service-account key with engagements:write is refused engagement:edit.
+	if text, isError := call(svcWrite, "update_engagement", map[string]any{"engagementId": engID, "name": "Service"}); !isError || !strings.Contains(text, "Service account API keys cannot use engagement:edit") {
+		t.Fatalf("service-account key: %v %s", isError, text)
+	}
+	// None of the refused calls mutated the row.
+	if got := snapshot(); got != wantRow {
+		t.Fatalf("refused calls mutated row: %q", got)
+	}
+
+	// 11. Archived engagement refused.
+	if _, err := pool.Exec(ctx, `update engagements set status = 'archived', archived_at = now() where id = $1`, engID); err != nil {
+		t.Fatal(err)
+	}
+	if text, isError := call(ownerWrite, "update_engagement", map[string]any{"engagementId": engID, "name": "Too Late"}); !isError || text == "" {
+		t.Fatalf("archived engagement must be refused: %v %s", isError, text)
+	}
+	if got := snapshot(); got != wantRow {
+		t.Fatalf("archived engagement mutated: %q", got)
+	}
+}

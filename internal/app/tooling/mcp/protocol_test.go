@@ -82,17 +82,17 @@ func TestListsLiveTestingToolCatalog(t *testing.T) {
 	res := rpcCall(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, &fakeAPI{},
 		[]string{"engagements:read", "engagements:write", "findings:write", "notes:write", "imports:write"}, Options{})
 	names := toolNames(res)
-	for _, want := range []string{"ingest_scanner_results", "add_testing_note", "add_timeline_entry"} {
+	for _, want := range []string{"update_engagement", "ingest_scanner_results", "add_testing_note", "add_timeline_entry"} {
 		if !contains(names, want) {
 			t.Errorf("missing %s in %v", want, names)
 		}
 	}
 	limited := toolNames(rpcCall(t, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, &fakeAPI{}, []string{"engagements:read"}, Options{}))
-	if !contains(limited, "list_engagements") || contains(limited, "ingest_scanner_results") {
+	if !contains(limited, "list_engagements") || contains(limited, "update_engagement") || contains(limited, "ingest_scanner_results") {
 		t.Errorf("limited catalog wrong: %v", limited)
 	}
-	if len(Tools) != 30 {
-		t.Fatalf("catalog has %d tools, want 30", len(Tools))
+	if len(Tools) != 31 {
+		t.Fatalf("catalog has %d tools, want 31", len(Tools))
 	}
 }
 
@@ -314,5 +314,77 @@ func TestCatalogMatchesTypeScriptDump(t *testing.T) {
 		if g, w := jsonv.Stringify(got, "  "), jsonv.Stringify(want, "  "); g != w {
 			t.Errorf("tool %d (%s) differs\n got: %s\nwant: %s", i, tool.Name, g, w)
 		}
+	}
+}
+
+func TestIntSchemaParsingAndJSONSchema(t *testing.T) {
+	schema := Obj(F("version", Int().Min(1).Max(10).Opt().Describe("Row version")))
+	// Valid integer via json.Number (including whole-number float notation like 2.0).
+	for _, tc := range []struct{ raw, want string }{
+		{`{"version":3}`, `{"version":3}`},
+		{`{"version":2.0}`, `{"version":2}`},
+	} {
+		val, err := jsonv.Decode([]byte(tc.raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, issues := schema.Parse(val)
+		if issues != nil || jsonv.Stringify(parsed, "") != tc.want {
+			t.Fatalf("valid int %s: parsed=%v issues=%v", tc.raw, parsed, issues)
+		}
+	}
+	// Absent optional field is omitted.
+	val, _ := jsonv.Decode([]byte(`{}`))
+	parsed, issues := schema.Parse(val)
+	if issues != nil || jsonv.Stringify(parsed, "") != `{}` {
+		t.Fatalf("absent opt int: parsed=%v issues=%v", parsed, issues)
+	}
+	// Rejects non-integer float, unsafe integer, string, null, negative / below min, above max.
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{`{"version":1.5}`, "Invalid input: expected int, received number"},
+		{`{"version":9007199254740993}`, "Invalid input: expected int, received number"},
+		{`{"version":"3"}`, "Invalid input: expected number, received string"},
+		{`{"version":null}`, "Invalid input: expected number, received null"},
+		{`{"version":-1}`, "Too small: expected number to be >=1"},
+		{`{"version":0}`, "Too small: expected number to be >=1"},
+		{`{"version":11}`, "Too big: expected number to be <=10"},
+	} {
+		v, err := jsonv.Decode([]byte(tc.raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, iss := schema.Parse(v)
+		if len(iss) != 1 || iss[0].Message != tc.want {
+			t.Errorf("%s => %+v, want %q", tc.raw, iss, tc.want)
+		}
+	}
+	// Nullable integer accepts null and negative values when unbounded.
+	nullableInt := Obj(F("offset", Int().Nullable()))
+	for _, tc := range []struct{ raw, want string }{
+		{`{"offset":null}`, `{"offset":null}`},
+		{`{"offset":-5}`, `{"offset":-5}`},
+	} {
+		v, _ := jsonv.Decode([]byte(tc.raw))
+		p, iss := nullableInt.Parse(v)
+		if iss != nil || jsonv.Stringify(p, "") != tc.want {
+			t.Errorf("nullable int %s => parsed=%v issues=%v", tc.raw, p, iss)
+		}
+	}
+	if got := jsonv.Stringify(nullableInt.JSONSchema(SchemaHTTP), ""); got != `{"type":"object","properties":{"offset":{"anyOf":[{"type":"integer"},{"type":"null"}]}},"required":["offset"],"additionalProperties":false}` {
+		t.Errorf("nullable int schema: %s", got)
+	}
+	// JSON Schema output for HTTP and Stdio.
+	httpSchema := jsonv.Stringify(schema.JSONSchema(SchemaHTTP), "")
+	wantHTTP := `{"type":"object","properties":{"version":{"description":"Row version","type":"integer","minimum":1,"maximum":10}},"additionalProperties":false}`
+	if httpSchema != wantHTTP {
+		t.Errorf("HTTP schema:\n got: %s\nwant: %s", httpSchema, wantHTTP)
+	}
+	stdioSchema := jsonv.Stringify(schema.JSONSchema(SchemaStdio), "")
+	wantStdio := `{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"version":{"description":"Row version","type":"integer","minimum":1,"maximum":10}}}`
+	if stdioSchema != wantStdio {
+		t.Errorf("Stdio schema:\n got: %s\nwant: %s", stdioSchema, wantStdio)
 	}
 }

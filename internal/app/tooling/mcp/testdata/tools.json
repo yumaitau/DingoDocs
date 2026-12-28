@@ -12,7 +12,9 @@
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["engagements:read"]
+    "requiredScopes": [
+      "engagements:read"
+    ]
   },
   {
     "name": "get_engagement",
@@ -27,14 +29,151 @@
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
-      "required": ["engagementId"],
+      "required": [
+        "engagementId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["engagements:read"]
+    "requiredScopes": [
+      "engagements:read"
+    ]
+  },
+  {
+    "name": "update_engagement",
+    "title": "Update an engagement",
+    "description": "Apply a partial update to an engagement's details: name, reference, type, security classification, dates, reporting deadline, objectives, assumptions, constraints or dependencies. Omitted fields are unchanged; null clears a date or text field. Pass the current version to refuse stale edits. Requires a personal key whose owner holds engagement:edit; service-account keys are denied. Does not change engagement status or delete engagements.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engagementId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "type": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "securityClassification": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "startDate": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endDate": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reportingDeadline": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "objectives": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "assumptions": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "constraints": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dependencies": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "description": "The version that was read; refuses the update if someone else edited the engagement first",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "engagementId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "requiredScopes": [
+      "engagements:write"
+    ]
   },
   {
     "name": "list_findings",
@@ -55,7 +194,9 @@
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:read"]
+    "requiredScopes": [
+      "findings:read"
+    ]
   },
   {
     "name": "get_finding",
@@ -70,14 +211,18 @@
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
-      "required": ["findingId"],
+      "required": [
+        "findingId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:read"]
+    "requiredScopes": [
+      "findings:read"
+    ]
   },
   {
     "name": "create_finding_write_up",
@@ -103,7 +248,13 @@
         },
         "severity": {
           "type": "string",
-          "enum": ["informational", "low", "medium", "high", "critical"]
+          "enum": [
+            "informational",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
         },
         "likelihood": {
           "type": "string",
@@ -195,7 +346,10 @@
                 "maxLength": 240
               }
             },
-            "required": ["framework", "reference"],
+            "required": [
+              "framework",
+              "reference"
+            ],
             "additionalProperties": false
           }
         },
@@ -234,7 +388,12 @@
           }
         }
       },
-      "required": ["engagementId", "identifier", "title", "severity"],
+      "required": [
+        "engagementId",
+        "identifier",
+        "title",
+        "severity"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -242,7 +401,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:write"]
+    "requiredScopes": [
+      "findings:write"
+    ]
   },
   {
     "name": "update_finding_write_up",
@@ -258,7 +419,13 @@
         },
         "severity": {
           "type": "string",
-          "enum": ["informational", "low", "medium", "high", "critical"]
+          "enum": [
+            "informational",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
         },
         "likelihood": {
           "type": "string",
@@ -350,7 +517,10 @@
                 "maxLength": 240
               }
             },
-            "required": ["framework", "reference"],
+            "required": [
+              "framework",
+              "reference"
+            ],
             "additionalProperties": false
           }
         },
@@ -390,7 +560,10 @@
           "maxLength": 500
         }
       },
-      "required": ["findingId", "changeSummary"],
+      "required": [
+        "findingId",
+        "changeSummary"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -398,7 +571,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:write"]
+    "requiredScopes": [
+      "findings:write"
+    ]
   },
   {
     "name": "add_testing_note",
@@ -424,11 +599,18 @@
         },
         "kind": {
           "type": "string",
-          "enum": ["note", "testing_journal"]
+          "enum": [
+            "note",
+            "testing_journal"
+          ]
         },
         "visibility": {
           "type": "string",
-          "enum": ["private", "team", "client"]
+          "enum": [
+            "private",
+            "team",
+            "client"
+          ]
         },
         "assetIds": {
           "maxItems": 100,
@@ -440,7 +622,11 @@
           }
         }
       },
-      "required": ["engagementId", "title", "body"],
+      "required": [
+        "engagementId",
+        "title",
+        "body"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -448,7 +634,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["notes:write"]
+    "requiredScopes": [
+      "notes:write"
+    ]
   },
   {
     "name": "list_notes",
@@ -463,14 +651,18 @@
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
-      "required": ["engagementId"],
+      "required": [
+        "engagementId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["engagements:read"]
+    "requiredScopes": [
+      "engagements:read"
+    ]
   },
   {
     "name": "add_timeline_entry",
@@ -512,7 +704,11 @@
           "maxLength": 2000
         }
       },
-      "required": ["engagementId", "phase", "description"],
+      "required": [
+        "engagementId",
+        "phase",
+        "description"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -520,7 +716,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["notes:write"]
+    "requiredScopes": [
+      "notes:write"
+    ]
   },
   {
     "name": "list_timeline",
@@ -535,14 +733,18 @@
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
-      "required": ["engagementId"],
+      "required": [
+        "engagementId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["engagements:read"]
+    "requiredScopes": [
+      "engagements:read"
+    ]
   },
   {
     "name": "list_assets",
@@ -557,14 +759,18 @@
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
-      "required": ["engagementId"],
+      "required": [
+        "engagementId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["engagements:read"]
+    "requiredScopes": [
+      "engagements:read"
+    ]
   },
   {
     "name": "create_asset",
@@ -609,7 +815,12 @@
           "maxLength": 80
         }
       },
-      "required": ["engagementId", "name", "type", "identifier"],
+      "required": [
+        "engagementId",
+        "name",
+        "type",
+        "identifier"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -617,7 +828,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["engagements:write"]
+    "requiredScopes": [
+      "engagements:write"
+    ]
   },
   {
     "name": "list_scope",
@@ -632,14 +845,18 @@
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
-      "required": ["engagementId"],
+      "required": [
+        "engagementId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["engagements:read"]
+    "requiredScopes": [
+      "engagements:read"
+    ]
   },
   {
     "name": "ingest_scanner_results",
@@ -705,7 +922,10 @@
           "type": "boolean"
         }
       },
-      "required": ["engagementId", "adapter"],
+      "required": [
+        "engagementId",
+        "adapter"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -713,7 +933,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["imports:write"]
+    "requiredScopes": [
+      "imports:write"
+    ]
   },
   {
     "name": "preview_scanner_import",
@@ -775,7 +997,10 @@
           "maxLength": 4096
         }
       },
-      "required": ["engagementId", "adapter"],
+      "required": [
+        "engagementId",
+        "adapter"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -783,7 +1008,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["imports:write"]
+    "requiredScopes": [
+      "imports:write"
+    ]
   },
   {
     "name": "capture_evidence",
@@ -800,7 +1027,11 @@
         "classification": {
           "default": "restricted",
           "type": "string",
-          "enum": ["internal", "restricted", "client_visible"]
+          "enum": [
+            "internal",
+            "restricted",
+            "client_visible"
+          ]
         },
         "content": {
           "type": "string",
@@ -828,7 +1059,10 @@
           "maxLength": 500
         }
       },
-      "required": ["engagementId", "classification"],
+      "required": [
+        "engagementId",
+        "classification"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -836,7 +1070,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["evidence:write"]
+    "requiredScopes": [
+      "evidence:write"
+    ]
   },
   {
     "name": "attach_evidence_to_finding",
@@ -861,7 +1097,10 @@
           }
         }
       },
-      "required": ["findingId", "evidenceIds"],
+      "required": [
+        "findingId",
+        "evidenceIds"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -869,7 +1108,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:write"]
+    "requiredScopes": [
+      "findings:write"
+    ]
   },
   {
     "name": "list_templates",
@@ -892,7 +1133,9 @@
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:read"]
+    "requiredScopes": [
+      "findings:read"
+    ]
   },
   {
     "name": "get_template",
@@ -907,14 +1150,18 @@
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
-      "required": ["templateId"],
+      "required": [
+        "templateId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:read"]
+    "requiredScopes": [
+      "findings:read"
+    ]
   },
   {
     "name": "create_finding_from_template",
@@ -948,7 +1195,11 @@
           }
         }
       },
-      "required": ["engagementId", "templateId", "identifier"],
+      "required": [
+        "engagementId",
+        "templateId",
+        "identifier"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -956,7 +1207,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:write"]
+    "requiredScopes": [
+      "findings:write"
+    ]
   },
   {
     "name": "create_report",
@@ -991,7 +1244,11 @@
           ]
         }
       },
-      "required": ["engagementId", "title", "templateId"],
+      "required": [
+        "engagementId",
+        "title",
+        "templateId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -999,7 +1256,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:write"]
+    "requiredScopes": [
+      "findings:write"
+    ]
   },
   {
     "name": "transition_report",
@@ -1015,10 +1274,16 @@
         },
         "status": {
           "type": "string",
-          "enum": ["draft", "internal_review"]
+          "enum": [
+            "draft",
+            "internal_review"
+          ]
         }
       },
-      "required": ["reportId", "status"],
+      "required": [
+        "reportId",
+        "status"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -1026,7 +1291,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:write"]
+    "requiredScopes": [
+      "findings:write"
+    ]
   },
   {
     "name": "export_report",
@@ -1042,10 +1309,19 @@
         },
         "format": {
           "type": "string",
-          "enum": ["pdf", "docx", "html", "markdown", "json"]
+          "enum": [
+            "pdf",
+            "docx",
+            "html",
+            "markdown",
+            "json"
+          ]
         }
       },
-      "required": ["reportId", "format"],
+      "required": [
+        "reportId",
+        "format"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -1053,7 +1329,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:write"]
+    "requiredScopes": [
+      "findings:write"
+    ]
   },
   {
     "name": "list_tasks",
@@ -1074,7 +1352,9 @@
       "readOnlyHint": true,
       "openWorldHint": false
     },
-    "requiredScopes": ["tasks:read"]
+    "requiredScopes": [
+      "tasks:read"
+    ]
   },
   {
     "name": "create_task",
@@ -1099,7 +1379,12 @@
         },
         "priority": {
           "type": "string",
-          "enum": ["low", "normal", "high", "urgent"]
+          "enum": [
+            "low",
+            "normal",
+            "high",
+            "urgent"
+          ]
         },
         "assigneeId": {
           "type": "string",
@@ -1121,7 +1406,10 @@
           }
         }
       },
-      "required": ["engagementId", "title"],
+      "required": [
+        "engagementId",
+        "title"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -1129,7 +1417,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["tasks:write"]
+    "requiredScopes": [
+      "tasks:write"
+    ]
   },
   {
     "name": "update_task",
@@ -1156,7 +1446,12 @@
         },
         "priority": {
           "type": "string",
-          "enum": ["low", "normal", "high", "urgent"]
+          "enum": [
+            "low",
+            "normal",
+            "high",
+            "urgent"
+          ]
         },
         "title": {
           "type": "string",
@@ -1199,7 +1494,9 @@
           ]
         }
       },
-      "required": ["taskId"],
+      "required": [
+        "taskId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -1207,7 +1504,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["tasks:write"]
+    "requiredScopes": [
+      "tasks:write"
+    ]
   },
   {
     "name": "transition_finding",
@@ -1236,7 +1535,10 @@
           "maxLength": 4000
         }
       },
-      "required": ["findingId", "status"],
+      "required": [
+        "findingId",
+        "status"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -1244,7 +1546,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:write"]
+    "requiredScopes": [
+      "findings:write"
+    ]
   },
   {
     "name": "request_retest",
@@ -1263,7 +1567,9 @@
           "maxLength": 10000
         }
       },
-      "required": ["findingId"],
+      "required": [
+        "findingId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -1271,7 +1577,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["findings:write"]
+    "requiredScopes": [
+      "findings:write"
+    ]
   },
   {
     "name": "complete_runbook_step",
@@ -1341,7 +1649,10 @@
           ]
         }
       },
-      "required": ["engagementId", "stepId"],
+      "required": [
+        "engagementId",
+        "stepId"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -1349,7 +1660,9 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["engagements:write"]
+    "requiredScopes": [
+      "engagements:write"
+    ]
   },
   {
     "name": "log_time",
@@ -1385,7 +1698,12 @@
           "type": "boolean"
         }
       },
-      "required": ["engagementId", "category", "hours", "startedAt"],
+      "required": [
+        "engagementId",
+        "category",
+        "hours",
+        "startedAt"
+      ],
       "additionalProperties": false
     },
     "annotations": {
@@ -1393,6 +1711,8 @@
       "destructiveHint": false,
       "openWorldHint": false
     },
-    "requiredScopes": ["engagements:write"]
+    "requiredScopes": [
+      "engagements:write"
+    ]
   }
 ]

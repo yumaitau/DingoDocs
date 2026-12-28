@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ const (
 	kindString kind = iota
 	kindEnum
 	kindBool
+	kindInt
 	kindArray
 	kindObject
 )
@@ -51,7 +53,7 @@ type check struct {
 // Schema is one zod schema node.
 type Schema struct {
 	kind        kind
-	checks      []check // strings, in declaration order
+	checks      []check // strings and integers, in declaration order
 	enum        []string
 	minItems    *int
 	maxItems    *int
@@ -93,6 +95,9 @@ func Enum(values ...string) *Schema { return &Schema{kind: kindEnum, enum: value
 // Bool is z.boolean().
 func Bool() *Schema { return &Schema{kind: kindBool} }
 
+// Int is z.number().int().
+func Int() *Schema { return &Schema{kind: kindInt} }
+
 // Arr is z.array(item).
 func Arr(item *Schema) *Schema { return &Schema{kind: kindArray, items: item} }
 
@@ -107,7 +112,7 @@ func (s *Schema) add(c check) *Schema { s.checks = append(s.checks, c); return s
 // Trim is .trim().
 func (s *Schema) Trim() *Schema { return s.add(check{kind: checkTrim}) }
 
-// Min is .min(n) (string length or array items).
+// Min is .min(n) (string length, integer value, or array items).
 func (s *Schema) Min(n int) *Schema {
 	if s.kind == kindArray {
 		s.minItems = &n
@@ -116,7 +121,7 @@ func (s *Schema) Min(n int) *Schema {
 	return s.add(check{kind: checkMin, n: n})
 }
 
-// Max is .max(n) (string length or array items).
+// Max is .max(n) (string length, integer value, or array items).
 func (s *Schema) Max(n int) *Schema {
 	if s.kind == kindArray {
 		s.maxItems = &n
@@ -299,6 +304,33 @@ func (s *Schema) parse(value any, present bool, path []any, issues *[]Issue) any
 			return nil
 		}
 		return b
+	case kindInt:
+		if !present {
+			*issues = append(*issues, typeIssue("number", value, false, path))
+			return nil
+		}
+		n, isNum, isInt := parseIntValue(value)
+		if !isNum {
+			*issues = append(*issues, typeIssue("number", value, present, path))
+			return nil
+		}
+		if !isInt {
+			*issues = append(*issues, Issue{Code: "invalid_type", Path: path, Expected: "int", Message: "Invalid input: expected int, received number"})
+			return nil
+		}
+		for _, c := range s.checks {
+			switch c.kind {
+			case checkMin:
+				if n < int64(c.n) {
+					*issues = append(*issues, Issue{Code: "too_small", Path: path, Message: fmt.Sprintf("Too small: expected number to be >=%d", c.n)})
+				}
+			case checkMax:
+				if n > int64(c.n) {
+					*issues = append(*issues, Issue{Code: "too_big", Path: path, Message: fmt.Sprintf("Too big: expected number to be <=%d", c.n)})
+				}
+			}
+		}
+		return json.Number(strconv.FormatInt(n, 10))
 	case kindArray:
 		arr, ok := value.([]any)
 		if !ok || !present {
@@ -346,6 +378,47 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+const maxSafeInt = int64(1<<53 - 1)
+
+func parseIntValue(v any) (n int64, isNum, isInt bool) {
+	switch t := v.(type) {
+	case int:
+		return safeInt64(int64(t))
+	case int64:
+		return safeInt64(t)
+	case json.Number:
+		if i, err := strconv.ParseInt(string(t), 10, 64); err == nil {
+			return safeInt64(i)
+		}
+		f, err := strconv.ParseFloat(string(t), 64)
+		if err != nil {
+			return 0, true, false
+		}
+		return floatToInt(f)
+	case float64:
+		return floatToInt(t)
+	default:
+		return 0, false, false
+	}
+}
+
+func safeInt64(n int64) (int64, bool, bool) {
+	if n < -maxSafeInt || n > maxSafeInt {
+		return 0, true, false
+	}
+	return n, true, true
+}
+
+func floatToInt(f float64) (int64, bool, bool) {
+	if math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) != f {
+		return 0, true, false
+	}
+	if f < -float64(maxSafeInt) || f > float64(maxSafeInt) {
+		return 0, true, false
+	}
+	return int64(f), true, true
 }
 
 func (s *Schema) parseString(str string, path []any, issues *[]Issue) any {
@@ -479,6 +552,29 @@ func (s *Schema) jsonSchema(mode JSONSchemaMode) *jsonv.Object {
 		inner.Set("enum", vals)
 	case kindBool:
 		inner.Set("type", "boolean")
+	case kindInt:
+		inner.Set("type", "integer")
+		var minVal, maxVal *int
+		for _, c := range s.checks {
+			switch c.kind {
+			case checkMin:
+				n := c.n
+				if minVal == nil || n > *minVal {
+					minVal = &n
+				}
+			case checkMax:
+				n := c.n
+				if maxVal == nil || n < *maxVal {
+					maxVal = &n
+				}
+			}
+		}
+		if minVal != nil {
+			inner.Set("minimum", *minVal)
+		}
+		if maxVal != nil {
+			inner.Set("maximum", *maxVal)
+		}
 	case kindArray:
 		if s.minItems != nil {
 			inner.Set("minItems", *s.minItems)

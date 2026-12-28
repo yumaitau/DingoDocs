@@ -609,6 +609,50 @@ const raw = [
     }),
     all,
   ],
+  [
+    "update engagement",
+    call("update_engagement", {
+      engagementId: E,
+      name: "  API Assessment Q3  ",
+      reference: "ENG-2026-099",
+      type: "API Assessment",
+      securityClassification: "Confidential",
+      startDate: "2026-07-01",
+      endDate: "2026-07-15",
+      reportingDeadline: "2026-07-22",
+      objectives: "Test API endpoints",
+      assumptions: "VPN access ready",
+      constraints: "Business hours only",
+      dependencies: "Staging credentials",
+      version: 2,
+    }),
+    all,
+  ],
+  [
+    "update engagement clear",
+    call("update_engagement", {
+      engagementId: E,
+      startDate: null,
+      endDate: null,
+      reportingDeadline: null,
+      objectives: null,
+      assumptions: null,
+      constraints: null,
+      dependencies: null,
+    }),
+    all,
+  ],
+  [
+    "update engagement invalid",
+    call("update_engagement", {
+      engagementId: E,
+      name: "x",
+      reference: null,
+      endDate: "soon",
+      version: 1.5,
+    }),
+    all,
+  ],
 ];
 
 export const cases = raw.map(([name, request, scopes, allowFilePath]) => ({

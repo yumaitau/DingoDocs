@@ -28,6 +28,7 @@ import (
 type API interface {
 	ListEngagements(ctx context.Context) (any, error)
 	GetEngagement(ctx context.Context, engagementID string) (any, error)
+	UpdateEngagement(ctx context.Context, engagementID string, patch *jsonv.Object) (any, error)
 	ListFindings(ctx context.Context, engagementID string) (any, error)
 	GetFinding(ctx context.Context, findingID string) (any, error)
 	CreateFinding(ctx context.Context, input *jsonv.Object) (any, error)
@@ -187,6 +188,10 @@ func (c *Client) ListEngagements(ctx context.Context) (any, error) {
 
 func (c *Client) GetEngagement(ctx context.Context, id string) (any, error) {
 	return c.request(ctx, "engagements/"+url.PathEscape(id), "GET", nil, "")
+}
+
+func (c *Client) UpdateEngagement(ctx context.Context, id string, patch *jsonv.Object) (any, error) {
+	return c.jsonRequest(ctx, "engagements/"+url.PathEscape(id), "PATCH", patch)
 }
 
 func listQuery(engagementID string) string {

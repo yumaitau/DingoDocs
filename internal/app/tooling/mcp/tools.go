@@ -7,8 +7,8 @@ import (
 	"dingodocs/internal/app/tooling/jsonv"
 )
 
-// Port of src/mcp/tools.ts, plus update_task: the 30-tool catalog shared by
-// HTTP and stdio MCP.
+// Port of src/mcp/tools.ts, plus update_engagement and update_task: the
+// 31-tool catalog shared by HTTP and stdio MCP.
 
 // maxScannerImportBytes mirrors src/lib/imports/adapters.ts.
 const maxScannerImportBytes = 2_000_000
@@ -175,6 +175,29 @@ var Tools = []*Tool{
 		InputSchema: engagementOnly(),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
 			return api.GetEngagement(ctx, argString(in, "engagementId"))
+		},
+	},
+	{
+		Name: "update_engagement", Title: "Update an engagement",
+		Description:    "Apply a partial update to an engagement's details: name, reference, type, security classification, dates, reporting deadline, objectives, assumptions, constraints or dependencies. Omitted fields are unchanged; null clears a date or text field. Pass the current version to refuse stale edits. Requires a personal key whose owner holds engagement:edit; service-account keys are denied. Does not change engagement status or delete engagements.",
+		RequiredScopes: []string{"engagements:write"}, Annotations: writes,
+		InputSchema: Obj(
+			F("engagementId", uuid()),
+			F("name", Str().Trim().Min(2).Max(200).Opt()),
+			F("reference", Str().Trim().Min(2).Max(80).Opt()),
+			F("type", Str().Trim().Min(2).Max(120).Opt()),
+			F("securityClassification", Str().Trim().Min(2).Max(80).Opt()),
+			F("startDate", Str().Date().Nullable().Opt()),
+			F("endDate", Str().Date().Nullable().Opt()),
+			F("reportingDeadline", Str().Date().Nullable().Opt()),
+			F("objectives", Str().Trim().Max(10_000).Nullable().Opt()),
+			F("assumptions", Str().Trim().Max(10_000).Nullable().Opt()),
+			F("constraints", Str().Trim().Max(10_000).Nullable().Opt()),
+			F("dependencies", Str().Trim().Max(10_000).Nullable().Opt()),
+			F("version", Int().Min(1).Max(1<<31-1).Opt().Describe("The version that was read; refuses the update if someone else edited the engagement first")),
+		),
+		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
+			return api.UpdateEngagement(ctx, argString(in, "engagementId"), withoutKey(in, "engagementId"))
 		},
 	},
 	{

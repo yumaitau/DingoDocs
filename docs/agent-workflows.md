@@ -15,9 +15,9 @@ Service-account (`dd_svc_`) keys are restricted to an explicit two-permission al
 
 ## MCP tools
 
-All 30 tools are live over stdio (`pnpm mcp` + `DINGODOCS_URL` or `DINGODOCS_API_URL`, and `DINGODOCS_API_KEY`) and HTTP JSON-RPC (`POST /api/mcp`):
+All 31 tools are live over stdio (`pnpm mcp` + `DINGODOCS_URL` or `DINGODOCS_API_URL`, and `DINGODOCS_API_KEY`) and HTTP JSON-RPC (`POST /api/mcp`):
 
-- **Engagements, scope & delivery:** `list_engagements`, `get_engagement`, `list_scope`, `list_assets`, `create_asset`, `list_tasks`, `create_task`, `update_task`, `complete_runbook_step`, `log_time`
+- **Engagements, scope & delivery:** `list_engagements`, `get_engagement`, `update_engagement`, `list_scope`, `list_assets`, `create_asset`, `list_tasks`, `create_task`, `update_task`, `complete_runbook_step`, `log_time`
 - **Findings & templates:** `list_findings`, `get_finding`, `create_finding_write_up`, `update_finding_write_up`, `transition_finding`, `request_retest`, `list_templates`, `get_template`, `create_finding_from_template`
 - **Evidence & scanner imports:** `ingest_scanner_results`, `preview_scanner_import`, `capture_evidence`, `attach_evidence_to_finding`
 - **Notes & timeline:** `add_testing_note`, `list_notes`, `add_timeline_entry`, `list_timeline`
