@@ -32,6 +32,9 @@ type Event struct {
 	EngagementID   string
 	Payload        map[string]any
 	Audience       Audience // default internal
+	// Recipients sends the event to these staff members' inboxes and nowhere
+	// else: it is about them, so channels and webhooks do not carry it.
+	Recipients []string
 	// ClientSafe: nil = default; true/false explicit (see TS docs).
 	ClientSafe *bool
 }

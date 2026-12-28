@@ -1919,7 +1919,7 @@ export function RunbooksPage() {
                   {canManageTemplates && editingId === template.id ? (
                     <div className="mt-4 rounded-lg border">
                       {template.status === "published" ? (
-                        <p className="px-5 pt-5 text-sm text-slate-600">
+                        <p className="px-5 pb-1 pt-5 text-sm text-slate-600">
                           Saving makes a new draft. Version {template.version}{" "}
                           stays in use until you publish that draft, which then
                           replaces it.

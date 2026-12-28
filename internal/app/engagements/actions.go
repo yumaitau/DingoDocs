@@ -1760,9 +1760,11 @@ tags, program_id, recurrence, retain_until) values ($1, $2, $3, $4, $5, $6, 'pro
 values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, newID, actor.UserID); err != nil {
 				return err
 			}
-			if err := h.s.carryOver(ctx, actor.OrganisationID, src.ID, src.Reference, newID, actor.UserID); err != nil {
+			added, err := h.s.carryOver(ctx, actor.OrganisationID, src.ID, src.Reference, newID, actor.UserID)
+			if err != nil {
 				return err
 			}
+			h.s.notifyPeople(ctx, actorOf(actor), newID, "engagement.member_added", "You were added to "+src.Name, "", added...)
 			createdID = newID
 			return h.s.record(ctx, auditEvent(actor, "engagement.created", "engagement", newID, map[string]any{
 				"reference": reference, "type": src.Type, "source": "recurrence", "sourceEngagementId": src.ID,

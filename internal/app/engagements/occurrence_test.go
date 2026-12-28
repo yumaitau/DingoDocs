@@ -3,6 +3,7 @@ package engagements
 import (
 	"testing"
 
+	"dingodocs/internal/events"
 	"dingodocs/internal/httpx"
 )
 
@@ -30,6 +31,8 @@ func TestNextOccurrenceCarriesOverScopeAssetsAndTeam(t *testing.T) {
 	e.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier, criticality, deleted_at) values ($1,$3,$4,'Portal','Web','portal.test','high',null), ($2,$3,$4,'Gone','Host','gone.test',null,now())`, live, removed, org, eng)
 	e.exec(`insert into asset_scope_items (organisation_id, asset_id, scope_item_id) values ($1,$2,$3)`, org, live, item)
 
+	sent := &events.Recorder{}
+	e.deps.Events = sent
 	r := e.do("POST", "/api/app/engagements/create-next-occurrence", map[string]any{"engagementId": eng}, e.sessionCookie(owner, org), "")
 	next := stringify(e.scalar(`select id::text from engagements where organisation_id = $1 and id <> $2`, org, eng))
 	if r.Status != 200 || r.Body["redirect"] != "/engagements/"+next {
@@ -48,6 +51,9 @@ left join scope_items i on i.id = l.scope_item_id and i.engagement_id = a.engage
 		if got := e.scalar(c.sql, next); got != c.want {
 			t.Errorf("%s = %v, want %s", what, got, c.want)
 		}
+	}
+	if len(sent.Events) != 1 || len(sent.Events[0].Recipients) != 1 || sent.Events[0].Recipients[0] != tester || sent.Events[0].ActionURL != "/engagements/"+next {
+		t.Errorf("the team that carried over should be told: %+v", sent.Events)
 	}
 	// The source keeps its own records.
 	if got := e.scalar(`select concat_ws('|', (select count(*) from scope_items where engagement_id = $1), (select count(*) from assets where engagement_id = $1), (select count(*) from asset_scope_items where asset_id = $2))`, eng, live); got != "3|2|1" {

@@ -179,3 +179,25 @@ func TestInboxSkipsDisabledAndBannedMembers(t *testing.T) {
 		t.Fatalf("expected disabled/banned members excluded and expired-ban included, got %v", got)
 	}
 }
+
+func TestPersonalEventsReachOnlyTheNamedPersonsInbox(t *testing.T) {
+	a := newAudienceFixture(t)
+	a.stubServer(nil)
+	ctx := context.Background()
+	if _, err := a.svc.CreateWebhook(ctx, a.fixture.actor(), WebhookInput{Name: "All events", URL: "https://8.8.8.8/all", Events: []string{"*"}}); err != nil {
+		t.Fatal(err)
+	}
+	title := "Task assigned to you: retest " + uuid.NewString()
+	// The person acting, clients and staff outside the engagement are left out.
+	(&Emitter{S: a.svc}).Emit(ctx, events.Event{
+		OrganisationID: a.org, ActorUserID: a.actor, EventType: "task.assigned", Title: title, EngagementID: a.engagementA,
+		Recipients: []string{a.member, a.actor, a.clientA, a.nonMember},
+	})
+	if got := a.recipients(title); !sameSet(got, a.member) {
+		t.Fatalf("recipients %v", got)
+	}
+	var deliveries int
+	if err := a.pool.QueryRow(ctx, `select count(*) from webhook_deliveries where organisation_id = $1 and event_type = 'task.assigned'`, a.org).Scan(&deliveries); err != nil || deliveries != 0 {
+		t.Fatal(deliveries, err)
+	}
+}

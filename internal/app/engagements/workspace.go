@@ -16,6 +16,7 @@ import (
 	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
+	"dingodocs/internal/events"
 )
 
 // Port of src/server/services/engagement-workspace.ts and
@@ -809,13 +810,17 @@ func (s *Service) AssignEngagementMember(ctx context.Context, a Actor, engagemen
 		return EngagementMember{}, errScope("User is not an active member")
 	}
 	var out EngagementMember
+	var engagementName string
+	joined := false
 	err = s.d.DB.Tx(ctx, func(ctx context.Context) error {
-		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+		e, err := s.requireEngagement(ctx, a, engagementID, false)
+		if err != nil {
 			return err
 		}
+		engagementName = e.Name
 		// organisation_members/users have no RLS.
 		var memberRole string
-		err := s.d.DB.Q(ctx).QueryRow(ctx, `select m.role::text from organisation_members m
+		err = s.d.DB.Q(ctx).QueryRow(ctx, `select m.role::text from organisation_members m
 join users u on u.id = m.user_id
 where m.organisation_id = $1 and m.user_id = $2 and m.deleted_at is null
   and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())) limit 1 for share of m, u`, a.OrganisationID, userID).Scan(&memberRole)
@@ -836,6 +841,7 @@ where organisation_id = $1 and engagement_id = $2 and user_id = $3 limit 1 for u
 		if err != nil && !db.IsNoRows(err) {
 			return err
 		}
+		joined = existingEngRole == "" || existingDeletedAt != nil
 		if existingDeletedAt == nil && existingEngRole != "" && !authz.CanGrantRole(best, authz.Role(existingEngRole)) {
 			return errScope("Cannot change a more privileged member")
 		}
@@ -855,6 +861,9 @@ returning id, organisation_id, engagement_id, user_id, role::text, assigned_at, 
 			Metadata: map[string]any{"engagementId": engagementID, "userId": userID, "role": role},
 		})
 	})
+	if err == nil && joined {
+		s.notifyPeople(ctx, a, engagementID, "engagement.member_added", "You were added to "+engagementName, "", userID)
+	}
 	return out, err
 }
 
@@ -1302,7 +1311,26 @@ values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+taskColumns,
 	if _, err := s.refreshHealth(ctx, a.OrganisationID, in.EngagementID); err != nil {
 		return Task{}, err
 	}
+	s.notifyAssignee(ctx, a, nil, out)
 	return out, nil
+}
+
+// notifyAssignee tells someone that a task has become theirs.
+func (s *Service) notifyAssignee(ctx context.Context, a Actor, previous *string, task Task) {
+	if task.AssigneeID == nil || task.EngagementID == nil || deref(previous) == *task.AssigneeID {
+		return
+	}
+	s.notifyPeople(ctx, a, *task.EngagementID, "task.assigned", "Task assigned to you: "+task.Title, "?view=tasks", *task.AssigneeID)
+}
+
+func (s *Service) notifyPeople(ctx context.Context, a Actor, engagementID, eventType, title, view string, userIDs ...string) {
+	if len(userIDs) == 0 {
+		return
+	}
+	s.d.Events.Emit(ctx, events.Event{
+		OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: eventType, Title: title,
+		ActionURL: "/engagements/" + engagementID + view, EngagementID: engagementID, Recipients: userIDs,
+	})
 }
 
 // patchValue is one nullable column in a partial update: an unset value
@@ -1483,6 +1511,7 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 			return Task{}, Task{}, err
 		}
 	}
+	s.notifyAssignee(ctx, a, before.AssigneeID, after)
 	return before, after, nil
 }
 

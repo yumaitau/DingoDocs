@@ -75,6 +75,12 @@ func (e *Emitter) Emit(ctx context.Context, in events.Event) {
 			logx.Error(event, map[string]any{"organisationId": in.OrganisationID, "eventType": eventType, "error": fmt.Sprintf("%T", err)})
 		}
 	}
+	if len(in.Recipients) > 0 {
+		guard("domain_event.inbox_failed", func(ctx context.Context) error {
+			return s.insertPersonal(ctx, in, eventType, title, actionURL)
+		})
+		return
+	}
 	guard("domain_event.inbox_failed", func(ctx context.Context) error {
 		return s.insertInbox(ctx, in.OrganisationID, in.ActorUserID, in.EngagementID, eventType, title, actionURL, internal, client)
 	})
@@ -117,6 +123,32 @@ func resolveAudience(in events.Event, eventType string) (internal, client bool) 
 		return true, engagementScoped
 	}
 	return true, autoClient && engagementScoped
+}
+
+// insertPersonal notifies named staff who can still see the engagement. Nobody
+// is told about what they did themselves.
+func (s *Service) insertPersonal(ctx context.Context, in events.Event, eventType, title string, actionURL *string) error {
+	ids := []string{}
+	for _, id := range in.Recipients {
+		if db.IsUUID(id) && id != in.ActorUserID {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 || !db.IsUUID(in.EngagementID) {
+		return nil
+	}
+	wide := make([]string, len(authz.OrganisationWideRoles))
+	for i, role := range authz.OrganisationWideRoles {
+		wide[i] = string(role)
+	}
+	_, err := s.D.DB.Q(ctx).Exec(ctx, `insert into notifications (organisation_id, user_id, event_type, title, action_url)
+select m.organisation_id, m.user_id, $3, $4, $5 from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and m.user_id = any($2::uuid[]) and m.deleted_at is null and m.role <> all($6)
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
+  and (m.role = any($7) or exists (select 1 from engagement_members em where em.organisation_id = m.organisation_id
+    and em.engagement_id = $8 and em.user_id = m.user_id and em.deleted_at is null))`,
+		in.OrganisationID, ids, eventType, title, actionURL, []string{string(authz.ClientUser), string(authz.ClientAdministrator)}, wide, in.EngagementID)
+	return err
 }
 
 func (s *Service) insertInbox(ctx context.Context, organisationID, actorUserID, engagementID, eventType, title string, actionURL *string, internal, client bool) error {
