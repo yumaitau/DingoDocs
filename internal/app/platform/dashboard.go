@@ -62,21 +62,23 @@ type dashboardTask struct {
 }
 
 type dashboardData struct {
-	Greeting       string              `json:"greeting"`
-	Metrics        dashboardMetrics    `json:"metrics"`
-	Upcoming       []dashboardUpcoming `json:"upcoming"`
-	RecentFindings []dashboardFinding  `json:"recentFindings"`
-	AssignedTasks  []dashboardTask     `json:"assignedTasks"`
+	Greeting            string              `json:"greeting"`
+	CanCreateEngagement bool                `json:"canCreateEngagement"`
+	Metrics             dashboardMetrics    `json:"metrics"`
+	Upcoming            []dashboardUpcoming `json:"upcoming"`
+	RecentFindings      []dashboardFinding  `json:"recentFindings"`
+	AssignedTasks       []dashboardTask     `json:"assignedTasks"`
 }
 
 func (h *handler) dashboardData(ctx context.Context, actor authz.Actor, now time.Time) (dashboardData, error) {
 	q := h.d.DB.Q(ctx)
 	org := actor.OrganisationID
 	out := dashboardData{
-		Greeting:       Greeting(actor.TimeZone, now),
-		Upcoming:       []dashboardUpcoming{},
-		RecentFindings: []dashboardFinding{},
-		AssignedTasks:  []dashboardTask{},
+		Greeting:            Greeting(actor.TimeZone, now),
+		CanCreateEngagement: authz.HasPermission(authz.Role(actor.Role), authz.EngagementCreate),
+		Upcoming:            []dashboardUpcoming{},
+		RecentFindings:      []dashboardFinding{},
+		AssignedTasks:       []dashboardTask{},
 	}
 	{
 		var a db.Args

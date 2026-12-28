@@ -517,6 +517,7 @@ type engagementPage struct {
 	UserID         string           `json:"userId"`
 	TimeZone       string           `json:"timeZone"`
 	NextStatuses   []string         `json:"nextStatuses"`
+	CanViewAudit   bool             `json:"canViewAudit"`
 }
 
 func (h *handlers) pageEngagement(w http.ResponseWriter, r *http.Request) {
@@ -552,8 +553,41 @@ where `+where+` limit 1`, args.Values()...))
 		if scored != nil {
 			e.Health, e.Progress, e.UpdatedAt = scored.Health, scored.Progress, db.Time{Time: scored.UpdatedAt}
 		}
-		p := engagementPage{Engagement: e, OrganisationID: actor.OrganisationID, UserID: actor.UserID, TimeZone: actor.TimeZone,
-			NextStatuses: nonNil(TransitionGraph[e.Status])}
+		roles, err := h.d.Checker.AssertEngagementAccess(ctx, actor.UserID, actor.OrganisationID, e.ID)
+		if err != nil {
+			if ae, ok := apperr.As(err); ok && ae.Name == "EngagementAccessError" {
+				return nil
+			}
+			return err
+		}
+		canEdit := false
+		canArchive := false
+		for _, role := range roles {
+			if authz.HasPermission(role, authz.EngagementEdit) {
+				canEdit = true
+			}
+			if authz.HasPermission(role, authz.EngagementArchive) {
+				canArchive = true
+			}
+		}
+		nextStatuses := make([]string, 0, len(TransitionGraph[e.Status]))
+		for _, next := range TransitionGraph[e.Status] {
+			if next == "archived" || next == "cancelled" {
+				if canArchive {
+					nextStatuses = append(nextStatuses, next)
+				}
+			} else if canEdit {
+				nextStatuses = append(nextStatuses, next)
+			}
+		}
+		p := engagementPage{
+			Engagement:     e,
+			OrganisationID: actor.OrganisationID,
+			UserID:         actor.UserID,
+			TimeZone:       actor.TimeZone,
+			NextStatuses:   nextStatuses,
+			CanViewAudit:   authz.HasPermission(authz.Role(actor.Role), authz.AuditView),
+		}
 		var name string
 		err = q.QueryRow(ctx, `select name from clients where organisation_id = $1 and id = $2 and deleted_at is null limit 1`, actor.OrganisationID, e.ClientID).Scan(&name)
 		if err == nil {

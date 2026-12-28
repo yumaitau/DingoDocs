@@ -1181,63 +1181,65 @@ export function OpportunitiesPage() {
         description="Pre-sales pipeline and statement-of-work drafts."
       />
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-        <details className="rounded-xl border bg-paper" open={!rows.length}>
-          <summary className="flex cursor-pointer list-none items-center gap-2 p-5 font-semibold">
-            <Plus className="size-4" /> Create opportunity
-          </summary>
-          <ActionForm
-            path={`${P}/create-opportunity`}
-            reset
-            className="grid gap-4 border-t p-5 md:grid-cols-2"
-          >
-            <SmallLabel text="Name">
-              <input
-                className={wideField}
-                name="name"
-                required
-                maxLength={160}
-              />
-            </SmallLabel>
-            <SmallLabel text="Client">
-              <select className={wideField} name="clientId">
-                <option value="">No client yet</option>
-                {clients.map((client) => (
-                  <option key={client.id} value={client.id}>
-                    {client.name}
-                  </option>
-                ))}
-              </select>
-            </SmallLabel>
-            <SmallLabel text="Stage">
-              <select className={wideField} name="stage" defaultValue="lead">
-                {stages.map((stage) => (
-                  <option key={stage} value={stage}>
-                    {stage}
-                  </option>
-                ))}
-              </select>
-            </SmallLabel>
-            <SmallLabel text="Value">
-              <input
-                className={wideField}
-                name="value"
-                placeholder="e.g. 45000"
-                maxLength={80}
-              />
-            </SmallLabel>
-            <SmallLabel text="SoW template" className="block md:col-span-2">
-              <textarea
-                className={`${wideField} min-h-24 py-2`}
-                name="sowTemplate"
-                rows={6}
-                placeholder="Paste or draft the statement of work"
-              />
-            </SmallLabel>
-            <div className="md:col-span-2">
-              <Button type="submit">Create opportunity</Button>
-            </div>
-          </ActionForm>
-        </details>
+        {canManage ? (
+          <details className="rounded-xl border bg-paper" open={!rows.length}>
+            <summary className="flex cursor-pointer list-none items-center gap-2 p-5 font-semibold">
+              <Plus className="size-4" /> Create opportunity
+            </summary>
+            <ActionForm
+              path={`${P}/create-opportunity`}
+              reset
+              className="grid gap-4 border-t p-5 md:grid-cols-2"
+            >
+              <SmallLabel text="Name">
+                <input
+                  className={wideField}
+                  name="name"
+                  required
+                  maxLength={160}
+                />
+              </SmallLabel>
+              <SmallLabel text="Client">
+                <select className={wideField} name="clientId">
+                  <option value="">No client yet</option>
+                  {clients.map((client) => (
+                    <option key={client.id} value={client.id}>
+                      {client.name}
+                    </option>
+                  ))}
+                </select>
+              </SmallLabel>
+              <SmallLabel text="Stage">
+                <select className={wideField} name="stage" defaultValue="lead">
+                  {stages.map((stage) => (
+                    <option key={stage} value={stage}>
+                      {stage}
+                    </option>
+                  ))}
+                </select>
+              </SmallLabel>
+              <SmallLabel text="Value">
+                <input
+                  className={wideField}
+                  name="value"
+                  placeholder="e.g. 45000"
+                  maxLength={80}
+                />
+              </SmallLabel>
+              <SmallLabel text="SoW template" className="block md:col-span-2">
+                <textarea
+                  className={`${wideField} min-h-24 py-2`}
+                  name="sowTemplate"
+                  rows={6}
+                  placeholder="Paste or draft the statement of work"
+                />
+              </SmallLabel>
+              <div className="md:col-span-2">
+                <Button type="submit">Create opportunity</Button>
+              </div>
+            </ActionForm>
+          </details>
+        ) : null}
 
         {rows.length ? (
           <section

@@ -71,6 +71,7 @@ type EngagementPageData = {
   userId: string;
   timeZone: string;
   nextStatuses: string[];
+  canViewAudit?: boolean;
 };
 
 export function EngagementPage() {
@@ -91,6 +92,7 @@ export function EngagementPage() {
     userId,
     timeZone,
     nextStatuses,
+    canViewAudit = true,
   } = data.data;
   const active = tabs.find((tab) => slug(tab) === view) ?? "Overview";
   return (
@@ -109,7 +111,10 @@ export function EngagementPage() {
             >
               {engagement.health.replaceAll("_", " ")}
             </StatusPill>
-            <EngagementActionsMenu engagementId={id} />
+            <EngagementActionsMenu
+              engagementId={id}
+              canViewAudit={canViewAudit}
+            />
           </>
         }
       />
@@ -343,8 +348,10 @@ function EngagementStatusPanel({
 
 export function EngagementActionsMenu({
   engagementId,
+  canViewAudit = true,
 }: {
   engagementId: string;
+  canViewAudit?: boolean;
 }) {
   const itemClass =
     "flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm text-slate-700 outline-none focus:bg-[var(--harbour-50)] focus:text-[var(--harbour-700)]";
@@ -399,12 +406,14 @@ export function EngagementActionsMenu({
               Import scanner output
             </Link>
           </DropdownMenu.Item>
-          <DropdownMenu.Item asChild className={itemClass}>
-            <Link to={`/audit?q=${encodeURIComponent(engagementId)}`}>
-              <History className="size-4 text-slate-500" aria-hidden="true" />
-              View audit trail
-            </Link>
-          </DropdownMenu.Item>
+          {canViewAudit ? (
+            <DropdownMenu.Item asChild className={itemClass}>
+              <Link to={`/audit?q=${encodeURIComponent(engagementId)}`}>
+                <History className="size-4 text-slate-500" aria-hidden="true" />
+                View audit trail
+              </Link>
+            </DropdownMenu.Item>
+          ) : null}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

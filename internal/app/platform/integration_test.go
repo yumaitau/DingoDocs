@@ -1067,6 +1067,23 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 		if err := json.Unmarshal(body, &dashResp); err != nil {
 			t.Fatalf("decode dashboard: %v", err)
 		}
+		if !dashResp.CanCreateEngagement {
+			t.Fatalf("owner dashboard canCreateEngagement = false, want true")
+		}
+		dashCons := f.user("Dashboard Consultant Perm Check")
+		f.member(org, dashCons, "consultant")
+		dashConsClient := f.signedIn(dashCons)
+		consDashResp, consDashBody := dashConsClient.do("GET", "/api/app/platform/dashboard", nil)
+		if consDashResp.StatusCode != 200 {
+			t.Fatalf("consultant dashboard => %d %s", consDashResp.StatusCode, string(consDashBody))
+		}
+		var consDash dashboardData
+		if err := json.Unmarshal(consDashBody, &consDash); err != nil {
+			t.Fatalf("decode consultant dashboard: %v", err)
+		}
+		if consDash.CanCreateEngagement {
+			t.Fatalf("consultant dashboard canCreateEngagement = true, want false")
+		}
 		var sawTaskContext, sawFindingContext bool
 		for _, tk := range dashResp.AssignedTasks {
 			if tk.ID == activeTaskID && tk.EngagementID != nil && *tk.EngagementID == activeUpcoming && tk.EngagementName != nil && *tk.EngagementName == "Active Upcoming 99" {

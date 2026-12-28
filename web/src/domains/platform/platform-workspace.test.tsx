@@ -434,6 +434,38 @@ describe("DashboardPage", () => {
     ).toBe("0%");
   });
 
+  it("hides engagement creation links when canCreateEngagement is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          greeting: "Good afternoon, Jordan",
+          canCreateEngagement: false,
+          metrics: {
+            activeEngagements: 0,
+            reportsInReview: 0,
+            highRiskFindings: 0,
+            overdueTasks: 0,
+          },
+          upcoming: [],
+          recentFindings: [],
+          assignedTasks: [],
+        }),
+      ),
+    );
+
+    renderRoute("/dashboard", <DashboardPage />);
+    expect(
+      await screen.findByRole("heading", { name: "Good afternoon, Jordan" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "New engagement" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Plan an engagement" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("propagates loader errors to the route error boundary", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.stubGlobal(

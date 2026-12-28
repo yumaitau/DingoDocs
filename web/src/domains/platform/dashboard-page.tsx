@@ -18,6 +18,7 @@ type Severity = "informational" | "low" | "medium" | "high" | "critical";
 
 type DashboardData = {
   greeting: string;
+  canCreateEngagement?: boolean;
   metrics: {
     activeEngagements: number;
     reportsInReview: number;
@@ -61,6 +62,7 @@ export default function DashboardPage() {
     "/api/app/platform/dashboard",
   );
   if (!data) return <PageLoading />;
+  const canCreateEngagement = data.canCreateEngagement ?? true;
   const metrics = [
     {
       label: "Active engagements",
@@ -98,9 +100,11 @@ export default function DashboardPage() {
         title={data.greeting}
         description="Here is what needs attention across your security assessment work."
         actions={
-          <Button asChild>
-            <Link to="/engagements/new">New engagement</Link>
-          </Button>
+          canCreateEngagement ? (
+            <Button asChild>
+              <Link to="/engagements/new">New engagement</Link>
+            </Button>
+          ) : undefined
         }
       />
       <div className="space-y-8 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
@@ -206,8 +210,10 @@ export default function DashboardPage() {
               ) : (
                 <EmptyState
                   title="No engagements start in the next 30 days"
-                  action="Plan an engagement"
-                  href="/engagements/new"
+                  action={
+                    canCreateEngagement ? "Plan an engagement" : undefined
+                  }
+                  href={canCreateEngagement ? "/engagements/new" : undefined}
                 />
               )}
             </div>

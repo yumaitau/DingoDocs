@@ -937,6 +937,100 @@ describe("EngagementPage", () => {
     await waitFor(() => expect(sections.scrollLeft).toBe(750));
   });
 
+  it("hides Delivery status and View audit trail when permissions are absent", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          engagement: {
+            id: "eng-1",
+            organisationId: "org-1",
+            clientId: "client-1",
+            name: "Customer Portal Review",
+            reference: "ENG-2026-01",
+            type: "Web application",
+            status: "testing",
+            startDate: "2026-08-01",
+            endDate: "2026-08-15",
+            reportingDeadline: "2026-08-22",
+            objectives: "Assess authentication and multi-tenant isolation.",
+            securityClassification: "Confidential",
+            health: "on_track",
+            progress: 50,
+            programId: null,
+            recurrence: null,
+            createdAt: "2026-07-01T00:00:00Z",
+            updatedAt: "2026-08-02T00:00:00Z",
+            archivedAt: null,
+          },
+          clientName: "Northstar Bank",
+          counts: { findings: 5, evidence: 12, tasks: 3, members: 4 },
+          organisationId: "org-1",
+          userId: "user-1",
+          timeZone: "Australia/Sydney",
+          nextStatuses: [],
+          canViewAudit: false,
+        }),
+      ),
+    );
+
+    renderRoutes(
+      [{ path: "/engagements/:id", element: <EngagementPage /> }],
+      "/engagements/eng-1",
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Customer Portal Review" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Delivery status" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Change status" }),
+    ).not.toBeInTheDocument();
+
+    const trigger = screen.getByRole("button", { name: "More actions" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    expect(
+      await screen.findByRole("menuitem", { name: "Import scanner output" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: "View audit trail" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides Create opportunity form when canManage is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          rows: [
+            {
+              id: "opp-1",
+              name: "FY27 Cloud Review",
+              stage: "proposal",
+              value: "$40,000",
+              sowTemplate: null,
+              clientId: "client-1",
+              clientName: "Northstar Bank",
+            },
+          ],
+          clients: [{ id: "client-1", name: "Northstar Bank" }],
+          canManage: false,
+        }),
+      ),
+    );
+    renderRoutes(
+      [{ path: "/opportunities", element: <OpportunitiesPage /> }],
+      "/opportunities",
+    );
+    expect(await screen.findByText("FY27 Cloud Review")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Create opportunity" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Create opportunity")).not.toBeInTheDocument();
+  });
+
   it("renders LoadError when the engagement is not found", async () => {
     vi.stubGlobal(
       "fetch",

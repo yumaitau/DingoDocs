@@ -1798,6 +1798,48 @@ func TestTaskEditAndDraftScopeItemDeletion(t *testing.T) {
 	}, managerCookies, ""); r.Status != 409 {
 		t.Fatalf("delete approved scope item => %d %s, want 409", r.Status, string(r.Raw))
 	}
+
+	// Engagement overview page gates nextStatuses and canViewAudit on effective role permissions.
+	engMgr := e.user("eng-page-manager")
+	e.member(org, engMgr, "engagement_manager")
+	e.engagementMember(org, engID, engMgr, "engagement_manager")
+	engMgrCookies := e.sessionCookie(engMgr, org)
+	var ownerPage, mgrPage, consPage, viewerPage struct {
+		NextStatuses []string `json:"nextStatuses"`
+		CanViewAudit bool     `json:"canViewAudit"`
+	}
+	if r := e.do("GET", base, nil, managerCookies, ""); r.Status != 200 {
+		t.Fatalf("owner GET engagement page => %d %s", r.Status, string(r.Raw))
+	} else if err := json.Unmarshal(r.Raw, &ownerPage); err != nil {
+		t.Fatalf("decode owner page: %v", err)
+	}
+	if len(ownerPage.NextStatuses) == 0 || !ownerPage.CanViewAudit {
+		t.Fatalf("owner engagement page = %+v, want non-empty nextStatuses and canViewAudit=true", ownerPage)
+	}
+	if r := e.do("GET", base, nil, engMgrCookies, ""); r.Status != 200 {
+		t.Fatalf("engagement manager GET engagement page => %d %s", r.Status, string(r.Raw))
+	} else if err := json.Unmarshal(r.Raw, &mgrPage); err != nil {
+		t.Fatalf("decode engagement manager page: %v", err)
+	}
+	if len(mgrPage.NextStatuses) == 0 || mgrPage.CanViewAudit {
+		t.Fatalf("engagement manager engagement page = %+v, want non-empty nextStatuses and canViewAudit=false", mgrPage)
+	}
+	if r := e.do("GET", base, nil, consCookies, ""); r.Status != 200 {
+		t.Fatalf("consultant GET engagement page => %d %s", r.Status, string(r.Raw))
+	} else if err := json.Unmarshal(r.Raw, &consPage); err != nil {
+		t.Fatalf("decode consultant page: %v", err)
+	}
+	if len(consPage.NextStatuses) != 0 || consPage.CanViewAudit {
+		t.Fatalf("consultant engagement page = %+v, want empty nextStatuses and canViewAudit=false", consPage)
+	}
+	if r := e.do("GET", base, nil, viewerCookies, ""); r.Status != 200 {
+		t.Fatalf("viewer GET engagement page => %d %s", r.Status, string(r.Raw))
+	} else if err := json.Unmarshal(r.Raw, &viewerPage); err != nil {
+		t.Fatalf("decode viewer page: %v", err)
+	}
+	if len(viewerPage.NextStatuses) != 0 || viewerPage.CanViewAudit {
+		t.Fatalf("viewer engagement page = %+v, want empty nextStatuses and canViewAudit=false", viewerPage)
+	}
 }
 
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }
