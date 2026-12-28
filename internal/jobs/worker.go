@@ -95,7 +95,7 @@ type RuntimeOptions struct {
 	WorkConcurrency     int // JOB_NODE_CONCURRENCY (2), kept for env compat
 	Poll                time.Duration
 	Location            *time.Location // CRON_TIMEZONE
-	// Daily runs once a day at 02:15 local (scheduled retention enqueue).
+	// Daily runs once a day at 02:15 local (retention and task reminders).
 	Daily func(ctx context.Context, now time.Time) error
 }
 

@@ -8,6 +8,7 @@ package integrationsops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -254,7 +255,7 @@ func (st *state) ensureRuntime(d *app.Deps) (*jobs.Runtime, bool) {
 	options := jobs.OptionsFromEnv(d.Config.Get)
 	pool := d.DB.Pool
 	options.Daily = func(ctx context.Context, now time.Time) error {
-		return jobs.EnqueueScheduledRetention(ctx, pool, now)
+		return errors.Join(jobs.EnqueueScheduledRetention(ctx, pool, now), RemindDueTasks(ctx, pool, now))
 	}
 	st.runtime = jobs.StartRuntime(ctx, pool, st.registry, options)
 	return st.runtime, true
