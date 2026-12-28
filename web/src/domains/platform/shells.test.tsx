@@ -21,6 +21,7 @@ import { api, browserNavigation } from "@/lib/api";
 import { SessionProvider } from "@/lib/session";
 import { getDictionary, LOCALE_STORAGE_KEY, locales } from "./i18n";
 import { AppShell, ClientPortalShell, isActivePath } from "./shells";
+import { Result } from "./ui";
 
 type FetchCall = { url: string; init?: RequestInit };
 
@@ -822,5 +823,108 @@ describe("signing out while a page is loading", () => {
       screen.getByRole("link", { name: "Integrations" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("hides Create engagement in command palette for consultants and skips redundant notification POSTs", async () => {
+    const calls = mockFetch(() => ({
+      notifications: [
+        {
+          id: "n-read",
+          title: "Already read alert",
+          eventType: "finding.published",
+          actionUrl: "/clients",
+          readAt: "2026-12-27T01:00:00.000Z",
+          createdAt: "2026-12-27T00:00:00.000Z",
+        },
+      ],
+      unreadCount: 0,
+    }));
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SessionProvider
+          value={{
+            user: {
+              id: "u1",
+              name: "Case User",
+              email: "case@example.test",
+              emailVerified: true,
+              image: null,
+              timeZone: "Australia/Sydney",
+              twoFactorEnabled: false,
+              role: null,
+            },
+            session: {
+              id: "s1",
+              expiresAt: "2027-01-01T00:00:00Z",
+              createdAt: "2026-12-01T00:00:00Z",
+            },
+            organisation: {
+              organisationId: "org1",
+              slug: "dingo",
+              name: "Dingo Security",
+              role: "consultant",
+              timeZone: "Australia/Sydney",
+            },
+            isClient: false,
+            mfa: { inScope: false, satisfied: true, blocked: false },
+          }}
+        >
+          <MemoryRouter initialEntries={["/dashboard"]}>
+            <AppShell organisationName="Dingo Security" userName="Case User">
+              <p>Body</p>
+            </AppShell>
+          </MemoryRouter>
+        </SessionProvider>
+      </QueryClientProvider>,
+    );
+
+    // Command palette hides Quick actions -> Create engagement for consultant
+    act(() => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Command palette",
+    });
+    expect(
+      within(dialog).queryByRole("option", { name: "Create engagement" }),
+    ).toBeNull();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+
+    // Notification bell skips POST on Mark all read (0 unread) and already-read item click
+    const bell = (
+      await screen.findAllByRole("button", { name: "Notifications" })
+    )[0];
+    fireEvent.click(bell);
+    const markAll = await screen.findByRole("button", {
+      name: "Mark all read",
+    });
+    fireEvent.click(markAll);
+    const itemBtn = await screen.findByRole("button", {
+      name: "Already read alert",
+    });
+    fireEvent.click(itemBtn);
+    expect(calls.some((c) => c.init?.method === "POST")).toBe(false);
+  });
+
+  it("copies one-time secrets from platform Result", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    render(
+      <Result
+        state={{
+          message: "Copy this SCIM token now.",
+          secret: "dd_scim_secret_token",
+        }}
+      />,
+    );
+    expect(screen.getByLabelText("One-time secret")).toHaveValue(
+      "dd_scim_secret_token",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
+    expect(writeText).toHaveBeenCalledWith("dd_scim_secret_token");
   });
 });

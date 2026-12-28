@@ -2,7 +2,14 @@
 // promote them). Action helpers wrap the /api/app/platform/* endpoints that
 // replace the Next server actions.
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
 import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
 
@@ -125,7 +132,24 @@ export function InlineError({ message }: { message: string | null }) {
 }
 
 export function Result({ state }: { state: ActionState }) {
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
+    "idle",
+  );
+  useEffect(() => {
+    setCopyStatus("idle");
+  }, [state.secret]);
   if (!state.error && !state.message && !state.secret) return null;
+
+  async function copySecret() {
+    if (!state.secret) return;
+    try {
+      await navigator.clipboard.writeText(state.secret);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("failed");
+    }
+  }
+
   return (
     <div
       role={state.error ? "alert" : "status"}
@@ -133,13 +157,32 @@ export function Result({ state }: { state: ActionState }) {
     >
       <p>{state.error ?? state.message}</p>
       {state.secret ? (
-        <textarea
-          readOnly
-          aria-label="One-time secret"
-          className="mt-2 w-full rounded border bg-white p-2 font-mono text-xs"
-          rows={3}
-          value={state.secret}
-        />
+        <div className="mt-2 space-y-2">
+          <textarea
+            readOnly
+            aria-label="One-time secret"
+            className="w-full rounded border bg-white p-2 font-mono text-xs"
+            rows={3}
+            value={state.secret}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => void copySecret()}
+            >
+              {copyStatus === "copied" ? "Copied" : "Copy"}
+            </Button>
+            {copyStatus === "failed" ? (
+              <span className="text-xs text-red-700">
+                Could not copy automatically. Select the value above to copy
+                manually.
+              </span>
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </div>
   );

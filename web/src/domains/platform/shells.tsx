@@ -101,10 +101,35 @@ const ADMIN_NAV_ROLES = new Set([
   "organisation_owner",
   "organisation_administrator",
 ]);
+const ENGAGEMENT_CREATOR_ROLES = new Set([
+  "platform_administrator",
+  "organisation_owner",
+  "organisation_administrator",
+  "engagement_manager",
+]);
 
 function visibleSecondaryNav(role: string | undefined): NavItem[] {
   if (!role || ADMIN_NAV_ROLES.has(role)) return secondaryNav;
   return secondaryNav.filter((item) => !ADMIN_ONLY_NAV_KEYS.has(item.labelKey));
+}
+
+function canCreateEngagement(role: string | undefined): boolean {
+  return !role || ENGAGEMENT_CREATOR_ROLES.has(role);
+}
+
+function formatNotificationTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-AU", {
+      day: "numeric",
+      month: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return "";
+  }
 }
 
 /** Active when the path is the destination or one of its sub-paths. */
@@ -513,7 +538,7 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   }, [open]);
 
   async function mark(body: { id?: string; all?: true }) {
-    if (body.all && markInFlightRef.current) return;
+    if (body.all && (unread === 0 || markInFlightRef.current)) return;
     if (body.all) {
       markInFlightRef.current = true;
       setMarking(true);
@@ -578,7 +603,11 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
             <button
               type="button"
               disabled={marking}
-              className="text-xs font-medium text-[var(--harbour-700)] hover:underline disabled:opacity-50"
+              aria-disabled={unread === 0 || marking || undefined}
+              className={cn(
+                "text-xs font-medium text-[var(--harbour-700)] hover:underline disabled:opacity-50",
+                unread === 0 && "text-slate-400 hover:no-underline",
+              )}
               onClick={() => void mark({ all: true })}
             >
               Mark all read
@@ -598,26 +627,48 @@ function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
                 No notifications
               </li>
             ) : (
-              items.map((item) => (
-                <li key={item.id} className="border-b last:border-b-0">
-                  <button
-                    type="button"
-                    className={cn(
-                      "flex w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-[var(--harbour-50)]",
-                      item.readAt ? "font-normal" : "font-medium",
-                    )}
-                    onClick={() => {
-                      void mark({ id: item.id });
-                      buttonRef.current?.focus();
-                      setOpen(false);
-                      const safe = safeInternalPath(item.actionUrl, "");
-                      if (safe) navigate(safe);
-                    }}
-                  >
-                    <span className="line-clamp-2">{item.title}</span>
-                  </button>
-                </li>
-              ))
+              items.map((item) => {
+                const timeLabel = formatNotificationTime(item.createdAt);
+                return (
+                  <li key={item.id} className="border-b last:border-b-0">
+                    <button
+                      type="button"
+                      className={cn(
+                        "flex w-full items-start gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-[var(--harbour-50)]",
+                        item.readAt ? "font-normal" : "font-medium",
+                      )}
+                      onClick={() => {
+                        if (!item.readAt) void mark({ id: item.id });
+                        buttonRef.current?.focus();
+                        setOpen(false);
+                        const safe = safeInternalPath(item.actionUrl, "");
+                        if (safe) navigate(safe);
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "mt-1.5 size-2 shrink-0 rounded-full",
+                          item.readAt
+                            ? "bg-transparent"
+                            : "bg-[var(--harbour-600)]",
+                        )}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="line-clamp-2 block">{item.title}</span>
+                        {timeLabel ? (
+                          <span
+                            aria-hidden="true"
+                            className="mt-0.5 block text-[11px] font-normal text-slate-500"
+                          >
+                            {timeLabel}
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })
             )}
           </ul>
         </div>
@@ -881,22 +932,26 @@ function CommandPalette({
                   );
                 })}
               </Command.Group>
-              <Command.Separator className="my-1 border-t" />
-              <Command.Group
-                heading="Quick actions"
-                className="text-xs text-slate-500 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-2"
-              >
-                <Command.Item
-                  onSelect={() => {
-                    navigate("/engagements/new");
-                    handleOpenChange(false);
-                  }}
-                  className="flex cursor-default items-center gap-2.5 rounded-md px-2 py-2.5 text-sm text-slate-700 data-[selected=true]:bg-[var(--harbour-50)]"
-                >
-                  <Activity className="size-4" />
-                  Create engagement
-                </Command.Item>
-              </Command.Group>
+              {canCreateEngagement(role) ? (
+                <>
+                  <Command.Separator className="my-1 border-t" />
+                  <Command.Group
+                    heading="Quick actions"
+                    className="text-xs text-slate-500 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-2"
+                  >
+                    <Command.Item
+                      onSelect={() => {
+                        navigate("/engagements/new");
+                        handleOpenChange(false);
+                      }}
+                      className="flex cursor-default items-center gap-2.5 rounded-md px-2 py-2.5 text-sm text-slate-700 data-[selected=true]:bg-[var(--harbour-50)]"
+                    >
+                      <Activity className="size-4" />
+                      Create engagement
+                    </Command.Item>
+                  </Command.Group>
+                </>
+              ) : null}
             </Command.List>
           </Command>
         </Dialog.Content>
