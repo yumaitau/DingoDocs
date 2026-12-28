@@ -541,7 +541,10 @@ function FindingRecord({
     finding.evidenceIds.includes(item.id),
   );
   return (
-    <article ref={card} className="scroll-mt-20 lg:scroll-mt-4 rounded-xl border bg-paper">
+    <article
+      ref={card}
+      className="scroll-mt-20 lg:scroll-mt-4 rounded-xl border bg-paper"
+    >
       <header
         className={`flex flex-wrap items-start justify-between gap-3 p-5 ${open ? "border-b" : ""}`}
       >
