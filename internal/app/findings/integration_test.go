@@ -690,6 +690,55 @@ values ($1,'ci','dd_svc_',$2,$3,$4,'service',$5)`, org, authz.TokenHash(token), 
 		}
 	})
 
+	t.Run("personal API keys resolve owner permissions for client_visible uploads and restricted duplicate detection", func(t *testing.T) {
+		ownerToken := "dd_pat_" + session.GenerateID(43)
+		f.exec(`insert into api_keys (organisation_id, name, key_prefix, key_hash, scopes, created_by, kind, user_id)
+values ($1,'owner-ev','dd_pat_',$2,$3,$4,'personal',$4)`, org, authz.TokenHash(ownerToken), []string{"evidence:write"}, ownerID)
+		ownerBearer := map[string]string{"Authorization": "Bearer " + ownerToken}
+
+		// Owner personal key holds evidence:view_restricted and can upload client_visible evidence.
+		rec := f.upload(engagement, "", ownerBearer, "client_visible", "shared.txt", "text/plain", []byte("shared via personal key"))
+		if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"ok":true`) {
+			t.Fatalf("owner personal key client_visible upload => %d %s", rec.Code, rec.Body.String())
+		}
+
+		// Uploading the same restricted payload twice with the owner's personal key triggers duplicate detection.
+		restrictedBytes := []byte("unique restricted payload " + f.id())
+		first := f.upload(engagement, "", ownerBearer, "restricted", "secret.txt", "text/plain", restrictedBytes)
+		if first.Code != 201 || !strings.Contains(first.Body.String(), `"ok":true`) {
+			t.Fatalf("first restricted upload => %d %s", first.Code, first.Body.String())
+		}
+		second := f.upload(engagement, "", ownerBearer, "restricted", "secret-dup.txt", "text/plain", restrictedBytes)
+		if second.Code != 400 || !strings.Contains(second.Body.String(), `"duplicateId"`) {
+			t.Fatalf("duplicate restricted upload with personal key should return duplicateId, got %d %s", second.Code, second.Body.String())
+		}
+
+		// Consultant personal key lacks evidence:view_restricted and is refused client_visible upload.
+		consID := f.user("Evidence Consultant")
+		f.member(org, consID, "consultant")
+		f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1,$2,$3,'consultant')`, org, engagement, consID)
+		consToken := "dd_pat_" + session.GenerateID(43)
+		f.exec(`insert into api_keys (organisation_id, name, key_prefix, key_hash, scopes, created_by, kind, user_id)
+values ($1,'cons-ev','dd_pat_',$2,$3,$4,'personal',$5)`, org, authz.TokenHash(consToken), []string{"evidence:write"}, ownerID, consID)
+		consBearer := map[string]string{"Authorization": "Bearer " + consToken}
+		consRec := f.upload(engagement, "", consBearer, "client_visible", "nope.txt", "text/plain", []byte("consultant shared"))
+		if consRec.Code != 400 || !strings.Contains(consRec.Body.String(), "restricted-evidence permission") {
+			t.Fatalf("consultant personal key client_visible upload => %d %s", consRec.Code, consRec.Body.String())
+		}
+
+		// Service-account key with evidence:write is still refused client_visible upload.
+		svcToken := "dd_svc_" + session.GenerateID(43)
+		saID := f.id()
+		f.exec(`insert into service_accounts (id, organisation_id, name, created_by) values ($1,$2,'EvSvc',$3)`, saID, org, ownerID)
+		f.exec(`insert into api_keys (organisation_id, name, key_prefix, key_hash, scopes, created_by, kind, service_account_id)
+values ($1,'svc-ev','dd_svc_',$2,$3,$4,'service',$5)`, org, authz.TokenHash(svcToken), []string{"evidence:write"}, ownerID, saID)
+		svcBearer := map[string]string{"Authorization": "Bearer " + svcToken}
+		svcRec := f.upload(engagement, "", svcBearer, "client_visible", "svc.txt", "text/plain", []byte("service shared"))
+		if svcRec.Code != 400 && svcRec.Code != 403 {
+			t.Fatalf("service key client_visible upload should be refused, got %d %s", svcRec.Code, svcRec.Body.String())
+		}
+	})
+
 	t.Run("stops authors approving or publishing their own findings", func(t *testing.T) {
 		tr := func(a Actor, id, to string, override bool, reason *string) error {
 			_, err := tenant(f, org, func(ctx context.Context) (Finding, error) {

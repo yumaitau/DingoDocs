@@ -1047,9 +1047,11 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// uploadEvidence opens its own tenant transactions around each storage
-	// write, so only the actor lookup is scoped here.
+	// write, so only the actor lookup is scoped here. Personal API keys resolve
+	// their owner's roles (including evidence:view_restricted); service-account
+	// keys stay restricted to CanViewRestricted=false.
 	actor := EvidenceActor{OrganisationID: a.OrganisationID, UserID: a.UserID, ServiceAccountID: a.ServiceAccountID}
-	if !a.IsAPIKey() {
+	if a.ServiceAccountID == "" {
 		err := h.auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 			roles, err := h.checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
 			if err != nil {
