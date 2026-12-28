@@ -265,6 +265,59 @@ describe("imports page", () => {
 });
 
 describe("import preview page", () => {
+  it("offers to combine records that repeat across hosts", async () => {
+    let applied: unknown = null;
+    const run = {
+      id: runId,
+      adapter: "nessus",
+      sourceFilename: "scan.nessus",
+      sourceSha256: "deadbeef",
+      engagementId,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/apply")) {
+          applied = JSON.parse(String(init?.body));
+          return json({ ok: true });
+        }
+        return json({
+          run: {
+            ...run,
+            status: applied ? "applied" : "previewed",
+            summary: applied
+              ? { total: 3, new: 3, duplicate: 0, selected: 3, findings: 2 }
+              : { total: 3, new: 3, duplicate: 0, selected: 3 },
+          },
+          items: ["a.test", "b.test", "c.test"].map((asset, index) => ({
+            id: `i${index}`,
+            title: index === 2 ? "Other issue" : "Weak TLS",
+            severity: "medium",
+            assetIdentifier: asset,
+            action: "create",
+            selected: true,
+          })),
+        });
+      }),
+    );
+    renderAt(`/imports/${runId}`);
+    const option = await screen.findByRole("checkbox", {
+      name: /^Combine records with the same title and severity/,
+    });
+    expect(option).toBeChecked();
+    expect(screen.getByText(/3 records will become 2 findings/)).toBeVisible();
+    fireEvent.click(option);
+    expect(screen.getByText(/3 records will become 3 findings/)).toBeVisible();
+    fireEvent.click(option);
+    fireEvent.click(screen.getByRole("button", { name: "Import selected" }));
+    await waitFor(() =>
+      expect(applied).toEqual({ itemIds: ["i0", "i1", "i2"], combine: true }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Import applied: 2 draft findings created from 3 records",
+    );
+  });
+
   it("renders items, disables duplicates and applies only checked ids", async () => {
     let status = "previewed";
     const applied: unknown[] = [];

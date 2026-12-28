@@ -32,6 +32,8 @@ type Summary struct {
 	New       int `json:"new"`
 	Duplicate int `json:"duplicate"`
 	Selected  int `json:"selected"`
+	// Findings is set when several records were combined into fewer findings.
+	Findings int `json:"findings,omitempty"`
 }
 
 // Run is an import_runs row in Drizzle JSON shape.
@@ -274,11 +276,16 @@ func (s *service) PreviewScannerImport(ctx context.Context, actor authz.Actor, i
 				identifiers[i] = importIdentifier(item.Fingerprint)
 			}
 			// Live findings with the same fingerprint are duplicates. The
+			// second half finds records that an earlier import combined into a
+			// finding with another record's fingerprint. The
 			// generated identifier is unique per engagement even for
 			// soft-deleted rows, so any row holding it is a conflict too.
 			rows, err := q.Query(ctx, `select source_fingerprint, identifier from findings
 where organisation_id = $1 and engagement_id = $2
-  and ((source_fingerprint = any($3) and deleted_at is null) or identifier = any($4))`,
+  and ((source_fingerprint = any($3) and deleted_at is null) or identifier = any($4))
+union
+select i.fingerprint, '' from import_items i join import_runs r on r.id = i.import_run_id and r.organisation_id = i.organisation_id
+where i.organisation_id = $1 and r.engagement_id = $2 and i.finding_id is not null and i.fingerprint = any($3)`,
 				actor.OrganisationID, in.EngagementID, fingerprints, identifiers)
 			if err != nil {
 				return err
@@ -388,10 +395,16 @@ returning `+itemColumns, actor.OrganisationID, run.ID, fingerprints, externalIDs
 
 // ApplyScannerImport mirrors applyScannerImport (emits import.applied after commit).
 func (s *service) ApplyScannerImport(ctx context.Context, actor authz.Actor, importRunID string, selectedItemIDs []string) ([]Applied, error) {
+	return s.applyScannerImport(ctx, actor, importRunID, selectedItemIDs, false)
+}
+
+// applyScannerImport can combine records with the same title and severity into
+// one finding that lists every affected asset.
+func (s *service) applyScannerImport(ctx context.Context, actor authz.Actor, importRunID string, selectedItemIDs []string, combine bool) ([]Applied, error) {
 	var applied []Applied
 	var event *events.Event
 	err := s.d.DB.WithTenant(ctx, actor.OrganisationID, func(ctx context.Context) error {
-		a, e, err := s.applyInScope(ctx, actor, importRunID, selectedItemIDs)
+		a, e, err := s.applyInScope(ctx, actor, importRunID, selectedItemIDs, combine)
 		applied, event = a, e
 		return err
 	})
@@ -471,8 +484,9 @@ type pendingItem struct {
 	identifier string
 }
 
-func (s *service) applyInScope(ctx context.Context, actor authz.Actor, importRunID string, selectedItemIDs []string) ([]Applied, *events.Event, error) {
+func (s *service) applyInScope(ctx context.Context, actor authz.Actor, importRunID string, selectedItemIDs []string, combine bool) ([]Applied, *events.Event, error) {
 	var applied []Applied
+	created := 0
 	var engagementID string
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
@@ -536,6 +550,7 @@ order by id asc`, actor.OrganisationID, run.ID, selectedIDs)
 		}
 		pending := make([]pendingItem, 0, len(rowsByID))
 		allIdentifiers := make([]string, 0, len(rowsByID))
+		allFingerprints := make([]string, 0, len(rowsByID))
 		for _, row := range rowsByID {
 			var item scanner.Item
 			if err := json.Unmarshal(row.Normalized, &item); err != nil {
@@ -544,12 +559,16 @@ order by id asc`, actor.OrganisationID, run.ID, selectedIDs)
 			p := pendingItem{row: row, item: item, identifier: importIdentifier(row.Fingerprint)}
 			pending = append(pending, p)
 			allIdentifiers = append(allIdentifiers, p.identifier)
+			allFingerprints = append(allFingerprints, row.Fingerprint)
 		}
 		// A finding (possibly soft-deleted, or from another preview) already
 		// holding an identifier is skipped rather than aborting.
 		taken := map[string]bool{}
 		if len(allIdentifiers) > 0 {
-			rows, err := q.Query(ctx, `select identifier from findings where organisation_id = $1 and engagement_id = $2 and identifier = any($3)`, actor.OrganisationID, run.EngagementID, allIdentifiers)
+			rows, err := q.Query(ctx, `select identifier from findings where organisation_id = $1 and engagement_id = $2 and identifier = any($3)
+union
+select 'IMP-' || upper(left(i.fingerprint, 10)) from import_items i join import_runs r on r.id = i.import_run_id and r.organisation_id = i.organisation_id
+where i.organisation_id = $1 and r.engagement_id = $2 and i.finding_id is not null and i.fingerprint = any($4)`, actor.OrganisationID, run.EngagementID, allIdentifiers, allFingerprints)
 			if err != nil {
 				return err
 			}
@@ -614,12 +633,13 @@ returning identifier, id`, actor.OrganisationID, run.EngagementID, newAssets, st
 			return err
 		}
 		if len(creatable) > 0 {
-			n := len(creatable)
+			groups := groupPending(creatable, combine)
+			n := len(groups)
 			identifiers, titles, severities, details, remediations := make([]string, n), make([]string, n), make([]string, n), make([]*string, n), make([]*string, n)
 			references, fingerprints, provenances := make([]string, n), make([]string, n), make([]string, n)
 			cvss := make([]*string, n)
 			dueAts, retainUntils := make([]*time.Time, n), make([]*time.Time, n)
-			for i, p := range creatable {
+			for i, p := range groups {
 				identifiers[i], titles[i], severities[i] = p.identifier, p.item.Title, p.item.Severity
 				details[i], remediations[i], fingerprints[i] = p.item.Description, p.item.Remediation, p.row.Fingerprint
 				if score, ok := scanner.NumberValue(p.item.CvssScore); ok {
@@ -658,24 +678,34 @@ returning identifier, id`, actor.OrganisationID, run.EngagementID, nullable(acto
 			var itemIDs, doneFindings []string
 			var doneAssets []*string
 			var linkFindings, linkAssets []string
-			for _, p := range creatable {
-				findingID, ok := findingIDs[p.identifier]
-				if !ok {
-					skippedIDs = append(skippedIDs, p.row.ID)
-					continue
+			linked := map[[2]string]bool{}
+			for _, group := range groups {
+				findingID, ok := findingIDs[group.identifier]
+				if ok {
+					created++
 				}
-				entry := Applied{ItemID: p.row.ID, FindingID: findingID}
-				if p.item.AssetIdentifier != nil && *p.item.AssetIdentifier != "" {
-					if id, ok := assetIDs[*p.item.AssetIdentifier]; ok {
-						entry.AssetID = &id
-						linkFindings = append(linkFindings, findingID)
-						linkAssets = append(linkAssets, id)
+				for _, p := range group.members {
+					if !ok {
+						skippedIDs = append(skippedIDs, p.row.ID)
+						continue
 					}
+					entry := Applied{ItemID: p.row.ID, FindingID: findingID}
+					if p.item.AssetIdentifier != nil && *p.item.AssetIdentifier != "" {
+						if id, ok := assetIDs[*p.item.AssetIdentifier]; ok {
+							entry.AssetID = &id
+							// One asset can appear on several ports.
+							if !linked[[2]string{findingID, id}] {
+								linked[[2]string{findingID, id}] = true
+								linkFindings = append(linkFindings, findingID)
+								linkAssets = append(linkAssets, id)
+							}
+						}
+					}
+					applied = append(applied, entry)
+					itemIDs = append(itemIDs, entry.ItemID)
+					doneFindings = append(doneFindings, findingID)
+					doneAssets = append(doneAssets, entry.AssetID)
 				}
-				applied = append(applied, entry)
-				itemIDs = append(itemIDs, entry.ItemID)
-				doneFindings = append(doneFindings, findingID)
-				doneAssets = append(doneAssets, entry.AssetID)
 			}
 			if len(linkFindings) > 0 {
 				if _, err := q.Exec(ctx, `insert into finding_assets (organisation_id, finding_id, asset_id)
@@ -708,13 +738,14 @@ where organisation_id = $1 and import_run_id = $2 and action = 'create' and not 
 			return err
 		}
 		if _, err := q.Exec(ctx, `update import_runs set status = 'applied', applied_at = now(),
-  summary = summary || jsonb_build_object('selected', $3::int) where id = $1 and organisation_id = $2`, run.ID, actor.OrganisationID, len(applied)); err != nil {
+  summary = summary || jsonb_build_object('selected', $3::int) || case when $4::int < $3::int then jsonb_build_object('findings', $4::int) else '{}'::jsonb end
+where id = $1 and organisation_id = $2`, run.ID, actor.OrganisationID, len(applied), created); err != nil {
 			return err
 		}
 		if err := insertAudit(ctx, s.d, auditRow{
 			OrganisationID: actor.OrganisationID, ActorID: actor.UserID, Action: "import.applied",
 			TargetType: "import_run", TargetID: run.ID,
-			Metadata: orderedJSON("engagementId", run.EngagementID, "selected", len(applied), "skipped", len(skippedIDs)),
+			Metadata: orderedJSON("engagementId", run.EngagementID, "selected", len(applied), "skipped", len(skippedIDs), "findings", created),
 		}); err != nil {
 			return err
 		}
@@ -731,10 +762,10 @@ where organisation_id = $1 and import_run_id = $2 and action = 'create' and not 
 		OrganisationID: actor.OrganisationID,
 		ActorUserID:    actor.UserID,
 		EventType:      "import.applied",
-		Title:          fmt.Sprintf("Scanner import applied (%d findings)", len(applied)),
+		Title:          fmt.Sprintf("Scanner import applied (%d findings)", created),
 		ActionURL:      "/engagements/" + engagementID + "?view=findings",
 		EngagementID:   engagementID,
-		Payload:        map[string]any{"importRunId": importRunID, "engagementId": engagementID, "created": len(applied)},
+		Payload:        map[string]any{"importRunId": importRunID, "engagementId": engagementID, "created": created},
 	}, nil
 }
 
@@ -981,7 +1012,7 @@ where organisation_id = $1 and target_type = 'import_run' and target_id = $2 and
 					ids = append(ids, item.ID)
 				}
 			}
-			_, e, err := s.applyInScope(ctx, actor, runID, ids)
+			_, e, err := s.applyInScope(ctx, actor, runID, ids, false)
 			if err != nil {
 				return err
 			}

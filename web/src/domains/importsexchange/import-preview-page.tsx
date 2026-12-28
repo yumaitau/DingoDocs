@@ -38,6 +38,8 @@ export default function ImportPreviewPage() {
   const [recordFilter, setRecordFilter] = useState<"" | "new" | "duplicate">(
     "",
   );
+  // Scanners report one weakness once per host; one finding should cover them.
+  const [combine, setCombine] = useState(true);
   const syncedKey = useRef("");
   const previewData = query.data;
   useEffect(() => {
@@ -56,8 +58,8 @@ export default function ImportPreviewPage() {
 
   const inFlight = useRef(false);
   const apply = useMutation({
-    mutationFn: (itemIds: string[]) =>
-      action(endpoints.applyScannerImport(id), { itemIds }),
+    mutationFn: (body: { itemIds: string[]; combine?: true }) =>
+      action(endpoints.applyScannerImport(id), body),
     onError: (caught) => {
       redirectOnAuthError(caught);
     },
@@ -128,6 +130,13 @@ export default function ImportPreviewPage() {
     checkedIds.has(itemId),
   ).length;
   const hiddenCheckedCount = checkedIds.size - visibleCheckedCount;
+  const checkedCount = checkedIds.size;
+  const combinedCount = new Set(
+    preview.items
+      .filter((item) => checkedIds.has(item.id))
+      .map((item) => `${item.title.trim().toLowerCase()}\n${item.severity}`),
+  ).size;
+  const createdCount = preview.run.summary.findings;
   const findingsHref = `/engagements/${encodeURIComponent(preview.run.engagementId)}?view=findings`;
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -135,7 +144,11 @@ export default function ImportPreviewPage() {
     const selected = selectableIds.filter((itemId) => checkedIds.has(itemId));
     if (selected.length === 0) return;
     inFlight.current = true;
-    apply.mutate(selected);
+    apply.mutate(
+      combine && combinedCount < checkedCount
+        ? { itemIds: selected, combine }
+        : { itemIds: selected },
+    );
   };
   return (
     <>
@@ -170,8 +183,14 @@ export default function ImportPreviewPage() {
           >
             <p>
               Import applied:{" "}
-              {countLabel(preview.run.summary.selected, "draft finding")}{" "}
+              {countLabel(
+                createdCount ?? preview.run.summary.selected,
+                "draft finding",
+              )}{" "}
               created
+              {createdCount === undefined
+                ? ""
+                : ` from ${countLabel(preview.run.summary.selected, "record")}`}
               {preview.engagement
                 ? ` in ${preview.engagement.reference} · ${preview.engagement.name}`
                 : ""}
@@ -273,6 +292,25 @@ export default function ImportPreviewPage() {
               </div>
             )}
           </div>
+          {canMutate && combinedCount < checkedCount ? (
+            <label className="flex items-start gap-3 border-b px-5 py-3 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={combine}
+                disabled={apply.isPending}
+                onChange={(event) => setCombine(event.target.checked)}
+              />
+              <span>
+                Combine records with the same title and severity
+                <span className="block text-xs text-slate-600">
+                  {combine
+                    ? `${countLabel(checkedCount, "record")} will become ${countLabel(combinedCount, "finding")}, each listing every affected asset.`
+                    : `${countLabel(checkedCount, "record")} will become ${countLabel(checkedCount, "finding")}, one for each record.`}
+                </span>
+              </span>
+            </label>
+          ) : null}
           {isPreviewed &&
           selectableIds.length === 0 &&
           preview.items.length > 0 ? (

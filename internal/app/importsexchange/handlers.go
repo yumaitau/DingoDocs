@@ -640,6 +640,7 @@ func (h *handlers) applyScannerImportAction(w http.ResponseWriter, r *http.Reque
 	}
 	var body struct {
 		ItemIDs stringList `json:"itemIds"`
+		Combine bool       `json:"combine"`
 	}
 	if err := httpx.DecodeOptionalJSON(r, httpx.DefaultJSONBodyLimit, &body); err != nil {
 		httpx.WriteActionError(w, r, err, fallback)
@@ -671,7 +672,7 @@ func (h *handlers) applyScannerImportAction(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	if _, err := h.svc.ApplyScannerImport(r.Context(), actor, runID, body.ItemIDs); err != nil {
+	if _, err := h.svc.applyScannerImport(r.Context(), actor, runID, body.ItemIDs, body.Combine); err != nil {
 		httpx.WriteActionError(w, r, err, fallback)
 		return
 	}

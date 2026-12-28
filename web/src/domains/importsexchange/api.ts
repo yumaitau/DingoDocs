@@ -4,6 +4,8 @@ export type ImportSummary = {
   new: number;
   duplicate: number;
   selected: number;
+  /** Set when records were combined into fewer findings. */
+  findings?: number;
 };
 
 export type RecentImportRun = {
