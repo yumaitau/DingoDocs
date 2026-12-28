@@ -176,7 +176,9 @@ describe("findings workspace sections", () => {
     fireEvent.click(screen.getByRole("button", { name: "Upload 2 files" }));
     expect(await screen.findByText("ok.txt uploaded")).toBeInTheDocument();
     expect(screen.getByText("bad.bin: Unsupported file")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Upload 1 file" })).toBeEnabled();
+    expect(
+      await screen.findByRole("button", { name: "Upload 1 file" }),
+    ).toBeEnabled();
   });
 
   it("aborts batch evidence uploads and redirects on 401", async () => {
