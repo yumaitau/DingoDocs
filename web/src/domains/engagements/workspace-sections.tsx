@@ -1905,12 +1905,87 @@ function NotesSection({
   );
 }
 
+function TimelineFields({
+  entry,
+  canShare,
+  timeZone,
+}: {
+  entry?: Workspace["timeline"][number];
+  canShare: boolean;
+  timeZone: string;
+}) {
+  return (
+    <>
+      <Field label="Occurred at">
+        <input
+          className={field}
+          name="occurredAt"
+          type="datetime-local"
+          defaultValue={toDateTimeLocalValue(
+            entry?.occurredAt ?? null,
+            timeZone,
+          )}
+          required
+        />
+      </Field>
+      <Field label="Phase">
+        <input
+          className={field}
+          name="phase"
+          maxLength={80}
+          defaultValue={entry?.phase}
+          required
+        />
+      </Field>
+      <Field label="Description" wide>
+        <textarea
+          className={area}
+          name="description"
+          rows={4}
+          maxLength={10000}
+          defaultValue={entry?.description}
+          required
+        />
+      </Field>
+      <Field label="Commands" wide>
+        <textarea
+          className={area}
+          name="commands"
+          rows={3}
+          maxLength={10000}
+          defaultValue={entry?.commands ?? ""}
+        />
+      </Field>
+      <Field label="ATT&CK IDs" wide>
+        <input
+          className={field}
+          name="attackMappings"
+          maxLength={2000}
+          placeholder="T1566, T1566.001"
+          defaultValue={entry?.attackMappings.join(", ")}
+        />
+      </Field>
+      {canShare ? (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            name="clientVisible"
+            defaultChecked={entry?.clientVisible}
+          />
+          Client visible
+        </label>
+      ) : null}
+    </>
+  );
+}
+
 function TimelineSection({
   workspace,
   engagementId,
   userId,
   timeZone,
 }: SectionProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [visibilityFilter, setVisibilityFilter] = useState<
     "" | "client" | "internal"
@@ -1933,6 +2008,7 @@ function TimelineSection({
   const hasFilter = Boolean(needle || visibilityFilter);
   const filteredTimeline = hasFilter
     ? workspace.timeline.filter((entry) => {
+        if (entry.id === editingId) return true;
         if (visibilityFilter === "client" && !entry.clientVisible) return false;
         if (visibilityFilter === "internal" && entry.clientVisible) {
           return false;
@@ -1964,48 +2040,10 @@ function TimelineSection({
             reset
             className="grid gap-3 sm:grid-cols-2"
           >
-            <Field label="Occurred at">
-              <input
-                className={field}
-                name="occurredAt"
-                type="datetime-local"
-                required
-              />
-            </Field>
-            <Field label="Phase">
-              <input className={field} name="phase" maxLength={80} required />
-            </Field>
-            <Field label="Description" wide>
-              <textarea
-                className={area}
-                name="description"
-                rows={4}
-                maxLength={10000}
-                required
-              />
-            </Field>
-            <Field label="Commands" wide>
-              <textarea
-                className={area}
-                name="commands"
-                rows={3}
-                maxLength={10000}
-              />
-            </Field>
-            <Field label="ATT&CK IDs" wide>
-              <input
-                className={field}
-                name="attackMappings"
-                maxLength={2000}
-                placeholder="T1566, T1566.001"
-              />
-            </Field>
-            {workspace.canApproveFindings === false ? null : (
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="clientVisible" />
-                Client visible
-              </label>
-            )}
+            <TimelineFields
+              canShare={workspace.canApproveFindings !== false}
+              timeZone={timeZone}
+            />
             <Button type="submit">Add event</Button>
           </ActionForm>
         </ActionDetails>
@@ -2105,6 +2143,20 @@ function TimelineSection({
                     {authorName ? ` · ${authorName}` : ""}
                   </time>
                   {canDelete ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      aria-label={`Edit ${entry.phase} event`}
+                      aria-expanded={editingId === entry.id}
+                      onClick={() =>
+                        setEditingId(editingId === entry.id ? null : entry.id)
+                      }
+                    >
+                      {editingId === entry.id ? "Close" : "Edit"}
+                    </Button>
+                  ) : null}
+                  {canDelete ? (
                     <ActionForm
                       path={action(engagementId, "delete-timeline-entry")}
                       reset={false}
@@ -2138,6 +2190,25 @@ function TimelineSection({
                 <pre className="mt-2 overflow-x-auto rounded-md bg-slate-950 p-3 text-xs text-white">
                   {entry.commands}
                 </pre>
+              ) : null}
+              {canDelete && editingId === entry.id ? (
+                <ActionForm
+                  path={action(engagementId, "update-timeline-entry")}
+                  reset={false}
+                  onDone={() => setEditingId(null)}
+                  aria-label={`Edit ${entry.phase} event`}
+                  className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
+                >
+                  <input type="hidden" name="entryId" value={entry.id} />
+                  <TimelineFields
+                    entry={entry}
+                    canShare={canApproveFindings}
+                    timeZone={timeZone}
+                  />
+                  <Button type="submit" size="sm" className="sm:w-fit">
+                    Save changes
+                  </Button>
+                </ActionForm>
               ) : null}
             </article>
           );
@@ -2555,12 +2626,76 @@ function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
   );
 }
 
+function TimeFields({
+  entry,
+  timeZone,
+}: {
+  entry?: Workspace["timeEntries"][number];
+  timeZone: string;
+}) {
+  return (
+    <>
+      <Field label="Category">
+        <input
+          className={field}
+          name="category"
+          placeholder="Testing"
+          maxLength={80}
+          defaultValue={entry?.category}
+          required
+        />
+      </Field>
+      <Field label="Hours">
+        <input
+          className={field}
+          name="hours"
+          type="number"
+          min="0.01"
+          max="24"
+          step="0.01"
+          defaultValue={entry?.hours}
+          required
+        />
+      </Field>
+      <Field label="Started at">
+        <input
+          className={field}
+          name="startedAt"
+          type="datetime-local"
+          defaultValue={toDateTimeLocalValue(
+            entry?.startedAt ?? null,
+            timeZone,
+          )}
+          required
+        />
+      </Field>
+      <Field label="Description">
+        <input
+          className={field}
+          name="description"
+          maxLength={10000}
+          defaultValue={entry?.description ?? ""}
+        />
+      </Field>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          name="billable"
+          defaultChecked={entry?.billable ?? true}
+        />
+        Billable
+      </label>
+    </>
+  );
+}
+
 function TimeSection({
   workspace,
   engagementId,
   userId,
   timeZone,
 }: SectionProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
   const readOnly =
     Boolean(workspace.engagement.archivedAt) ||
     workspace.engagement.status === "archived" ||
@@ -2636,41 +2771,7 @@ function TimeSection({
             reset
             className="grid gap-3 sm:grid-cols-2"
           >
-            <Field label="Category">
-              <input
-                className={field}
-                name="category"
-                placeholder="Testing"
-                maxLength={80}
-                required
-              />
-            </Field>
-            <Field label="Hours">
-              <input
-                className={field}
-                name="hours"
-                type="number"
-                min="0.01"
-                max="24"
-                step="0.01"
-                required
-              />
-            </Field>
-            <Field label="Started at">
-              <input
-                className={field}
-                name="startedAt"
-                type="datetime-local"
-                required
-              />
-            </Field>
-            <Field label="Description">
-              <input className={field} name="description" maxLength={10000} />
-            </Field>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="billable" defaultChecked />
-              Billable
-            </label>
+            <TimeFields timeZone={timeZone} />
             <Button type="submit">Log time</Button>
           </ActionForm>
         </ActionDetails>
@@ -2703,6 +2804,20 @@ function TimeSection({
                   {entry.billable ? "billable" : "non-billable"}
                 </StatusPill>
                 {canDelete ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    aria-label={`Edit ${entry.category} entry`}
+                    aria-expanded={editingId === entry.id}
+                    onClick={() =>
+                      setEditingId(editingId === entry.id ? null : entry.id)
+                    }
+                  >
+                    {editingId === entry.id ? "Close" : "Edit"}
+                  </Button>
+                ) : null}
+                {canDelete ? (
                   <ActionForm
                     path={action(engagementId, "delete-time-entry")}
                     reset={false}
@@ -2719,6 +2834,21 @@ function TimeSection({
                   </ActionForm>
                 ) : null}
               </div>
+              {canDelete && editingId === entry.id ? (
+                <ActionForm
+                  path={action(engagementId, "update-time-entry")}
+                  reset={false}
+                  onDone={() => setEditingId(null)}
+                  aria-label={`Edit ${entry.category} entry`}
+                  className="grid w-full gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
+                >
+                  <input type="hidden" name="entryId" value={entry.id} />
+                  <TimeFields entry={entry} timeZone={timeZone} />
+                  <Button type="submit" size="sm" className="sm:w-fit">
+                    Save changes
+                  </Button>
+                </ActionForm>
+              ) : null}
             </article>
           );
         })}

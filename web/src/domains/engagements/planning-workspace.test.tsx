@@ -1159,6 +1159,62 @@ describe("EngagementPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("edits an opportunity, including its statement of work", async () => {
+    const posts: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({ url, body: JSON.parse(String(init.body)) });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          rows: [
+            {
+              id: "opp-1",
+              name: "Portal test",
+              stage: "proposal",
+              value: "$20,000",
+              sowTemplate: "Old scope",
+              clientId: "client-1",
+              clientName: "Northstar Bank",
+            },
+          ],
+          clients: [{ id: "client-1", name: "Northstar Bank" }],
+          canManage: true,
+        });
+      }),
+    );
+    renderRoutes(
+      [{ path: "/opportunities", element: <OpportunitiesPage /> }],
+      "/opportunities",
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit Portal test" }),
+    );
+    const form = screen.getByRole("form", { name: "Edit Portal test" });
+    fireEvent.change(within(form).getByLabelText("Statement of work"), {
+      target: { value: "New scope" },
+    });
+    fireEvent.submit(form);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: "/api/app/engagements/update-opportunity",
+      body: {
+        opportunityId: "opp-1",
+        name: "Portal test",
+        clientId: "client-1",
+        value: "$20,000",
+        sowTemplate: "New scope",
+      },
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("form", { name: "Edit Portal test" }),
+      ).toBeNull(),
+    );
+  });
+
   it("hides Create opportunity form when canManage is false", async () => {
     vi.stubGlobal(
       "fetch",

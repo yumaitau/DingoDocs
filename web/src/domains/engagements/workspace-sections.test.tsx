@@ -1119,6 +1119,95 @@ describe("Managed engagement workspace sections", () => {
     expect(screen.getByText("2. Step title 2")).toBeVisible();
   });
 
+  it("corrects timeline events and time entries in place", async () => {
+    const workspace = sampleWorkspace({
+      canApproveFindings: false,
+      timeline: [
+        {
+          id: "tl-1",
+          occurredAt: "2026-08-03T02:00:00Z",
+          phase: "Recon",
+          description: "Typo hree",
+          commands: null,
+          consultantId: "user-1",
+          attackMappings: ["T1190", "T1566"],
+          clientVisible: false,
+        },
+        {
+          id: "tl-2",
+          occurredAt: "2026-08-03T03:00:00Z",
+          phase: "Exploit",
+          description: "Someone else's",
+          commands: null,
+          consultantId: "user-2",
+          attackMappings: [],
+          clientVisible: false,
+        },
+      ],
+      timeEntries: [
+        {
+          id: "te-1",
+          userId: "user-1",
+          category: "Testing",
+          hours: "3.50",
+          billable: false,
+          description: null,
+          startedAt: "2026-08-03T01:00:00Z",
+        },
+      ],
+    } as Partial<Workspace>);
+    const posts = stubWorkspaceApi(workspace);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit Recon event" }),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Edit Exploit event" }),
+    ).toBeNull();
+    const event = screen.getByRole("form", { name: "Edit Recon event" });
+    expect(within(event).queryByLabelText("Client visible")).toBeNull();
+    fireEvent.change(within(event).getByLabelText("Description"), {
+      target: { value: "Typo here" },
+    });
+    // A filter does not hide the event being edited.
+    fireEvent.change(screen.getByLabelText("Search timeline"), {
+      target: { value: "exploit" },
+    });
+    fireEvent.submit(screen.getByRole("form", { name: "Edit Recon event" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/update-timeline-entry`,
+      body: {
+        entryId: "tl-1",
+        occurredAt: "2026-08-03T12:00",
+        phase: "Recon",
+        description: "Typo here",
+        commands: "",
+        attackMappings: "T1190, T1566",
+      },
+    });
+
+    cleanup();
+    const timePosts = stubWorkspaceApi(workspace);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Time Tracking" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit Testing entry" }),
+    );
+    const entry = screen.getByRole("form", { name: "Edit Testing entry" });
+    fireEvent.change(within(entry).getByLabelText("Hours"), {
+      target: { value: "4" },
+    });
+    fireEvent.submit(entry);
+    await waitFor(() => expect(timePosts).toHaveLength(1));
+    expect(timePosts[0]!.body).toEqual({
+      entryId: "te-1",
+      category: "Testing",
+      hours: "4",
+      startedAt: "2026-08-03T11:00",
+      description: "",
+    });
+  });
+
   it("renders Notes, Timeline, Tasks, and Time Tracking sections and submits each form", async () => {
     const workspace = sampleWorkspace({
       assets: [

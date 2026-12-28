@@ -1211,12 +1211,14 @@ export function OpportunitiesPage() {
   usePageTitle(null);
   const [query, setQuery] = useState("");
   const [stageFilter, setStageFilter] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
   const data = usePageData<OpportunitiesData>(`${P}/opportunities`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { rows, clients, canManage = true } = data.data;
   const normalisedQuery = query.trim().toLowerCase();
   const filteredRows = rows.filter((row) => {
+    if (row.id === editingId) return true;
     if (stageFilter && row.stage !== stageFilter) return false;
     if (!normalisedQuery) return true;
     return `${row.name} ${row.clientName ?? ""} ${row.value ?? ""} ${row.sowTemplate ?? ""}`
@@ -1414,6 +1416,18 @@ export function OpportunitiesPage() {
                             Update
                           </Button>
                         </ActionForm>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          aria-label={`Edit ${row.name}`}
+                          aria-expanded={editingId === row.id}
+                          onClick={() =>
+                            setEditingId(editingId === row.id ? null : row.id)
+                          }
+                        >
+                          {editingId === row.id ? "Close" : "Edit"}
+                        </Button>
                         <ActionForm
                           path={`${P}/delete-opportunity`}
                           reset={false}
@@ -1435,6 +1449,75 @@ export function OpportunitiesPage() {
                       </>
                     ) : null}
                   </div>
+                  {canManage && editingId === row.id ? (
+                    <ActionForm
+                      path={`${P}/update-opportunity`}
+                      reset={false}
+                      onDone={() => setEditingId(null)}
+                      aria-label={`Edit ${row.name}`}
+                      className="grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-3 lg:col-span-4"
+                    >
+                      <input
+                        type="hidden"
+                        name="opportunityId"
+                        value={row.id}
+                      />
+                      <label className="text-xs font-medium text-slate-600">
+                        Name
+                        <input
+                          className={`${wideField} mt-1`}
+                          name="name"
+                          minLength={2}
+                          maxLength={160}
+                          defaultValue={row.name}
+                          required
+                        />
+                      </label>
+                      <label className="text-xs font-medium text-slate-600">
+                        Client
+                        <select
+                          className={`${wideField} mt-1`}
+                          name="clientId"
+                          defaultValue={row.clientId ?? ""}
+                        >
+                          <option value="">No client</option>
+                          {row.clientId &&
+                          !clients.some((item) => item.id === row.clientId) ? (
+                            <option value={row.clientId}>
+                              {row.clientName ?? "Current client"}
+                            </option>
+                          ) : null}
+                          {clients.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="text-xs font-medium text-slate-600">
+                        Value
+                        <input
+                          className={`${wideField} mt-1`}
+                          name="value"
+                          maxLength={80}
+                          defaultValue={row.value ?? ""}
+                        />
+                      </label>
+                      <label className="text-xs font-medium text-slate-600 sm:col-span-3">
+                        Statement of work
+                        <textarea
+                          className="mt-1 w-full rounded-md border bg-paper p-3 text-sm"
+                          name="sowTemplate"
+                          rows={8}
+                          maxLength={20000}
+                          defaultValue={row.sowTemplate ?? ""}
+                        />
+                      </label>
+                      <Button type="submit" size="sm" className="sm:w-fit">
+                        Save changes
+                      </Button>
+                    </ActionForm>
+                  ) : null}
                 </li>
               ))}
             </ul>

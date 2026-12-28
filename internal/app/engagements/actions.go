@@ -36,6 +36,7 @@ type actionResult struct {
 }
 
 func (h *handlers) registerActions(r app.Router) {
+	registerRecordEdits(r, h)
 	g := r.App
 	p := pagePrefix
 	// clients.ts
@@ -1136,26 +1137,18 @@ func (h *handlers) createTimelineEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var val v
-	occurredAt := val.str(in, "occurredAt", strSpec{local: true})
-	phase := val.str(in, "phase", strSpec{trim: true, min: 2, max: 80})
-	description := val.str(in, "description", textSpec)
-	commands := val.str(in, "commands", optionalTextSpec)
-	mappings := val.str(in, "attackMappings", strSpec{trim: true, max: 2_000, optional: true})
-	visible := val.str(in, "clientVisible", strSpec{optional: true})
+	fields := readTimelineFields(&val, in)
 	if err := val.err(); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	occurred, err := ParseDateTimeInTimeZone(*occurredAt, actor.TimeZone)
+	input, err := fields.input(id, actor.TimeZone)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
-		_, err := h.s.CreateTimelineEntry(ctx, a, TimelineInput{
-			EngagementID: id, OccurredAt: occurred, Phase: *phase, Description: *description, Commands: commands,
-			AttackMappings: deref(mappings), ClientVisible: deref(visible) == "on",
-		})
+		_, err := h.s.CreateTimelineEntry(ctx, a, input)
 		return err
 	})
 }
@@ -1271,25 +1264,18 @@ func (h *handlers) logWorkspaceTime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var val v
-	category := val.str(in, "category", strSpec{trim: true, min: 2, max: 80})
-	hours := val.str(in, "hours", strSpec{pattern: hoursPattern})
-	description := val.str(in, "description", optionalTextSpec)
-	startedAt := val.str(in, "startedAt", strSpec{local: true})
-	billable := val.str(in, "billable", strSpec{optional: true})
+	fields := readTimeFields(&val, in)
 	if err := val.err(); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	started, err := ParseDateTimeInTimeZone(*startedAt, actor.TimeZone)
+	input, err := fields.input(id, actor.TimeZone)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	isBillable := deref(billable) == "on"
 	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
-		_, err := h.s.LogWorkspaceTime(ctx, a, TimeInput{
-			EngagementID: id, Category: *category, Hours: *hours, Description: description, StartedAt: started, Billable: &isBillable,
-		})
+		_, err := h.s.LogWorkspaceTime(ctx, a, input)
 		return err
 	})
 }
