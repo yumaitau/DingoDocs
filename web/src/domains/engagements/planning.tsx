@@ -724,10 +724,38 @@ function SmallLabel({
 
 export function ProgramsPage() {
   usePageTitle(null);
+  const [query, setQuery] = useState("");
+  const [clientFilter, setClientFilter] = useState("");
   const data = usePageData<ProgramsData>(`${P}/programs`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { programs, clients, engagements } = data.data;
+  const programNames = new Map(
+    programs.map((program) => [program.id, program.name]),
+  );
+  const needle = query.trim().toLowerCase();
+  const hasFilter = Boolean(needle || clientFilter);
+  const filteredPrograms = hasFilter
+    ? programs.filter((program) => {
+        if (clientFilter && program.clientId !== clientFilter) return false;
+        if (!needle) return true;
+        return `${program.name} ${program.clientName} ${program.year ?? ""}`
+          .toLowerCase()
+          .includes(needle);
+      })
+    : programs;
+  const filteredEngagements = hasFilter
+    ? engagements.filter((engagement) => {
+        if (clientFilter && engagement.clientId !== clientFilter) return false;
+        if (!needle) return true;
+        const assignedProgram = engagement.programId
+          ? (programNames.get(engagement.programId) ?? "")
+          : "";
+        return `${engagement.name} ${engagement.clientName} ${assignedProgram}`
+          .toLowerCase()
+          .includes(needle);
+      })
+    : engagements;
   return (
     <>
       <PageHeader
@@ -778,10 +806,76 @@ export function ProgramsPage() {
           </ActionForm>
         </details>
 
+        {programs.length || engagements.length ? (
+          <section
+            aria-label="Portfolio filters"
+            className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
+          >
+            <div className="min-w-52 flex-1">
+              <label
+                htmlFor="portfolio-search-filter"
+                className="mb-1.5 block text-xs font-medium text-slate-600"
+              >
+                Search portfolio
+              </label>
+              <input
+                id="portfolio-search-filter"
+                type="search"
+                className={wideField}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Program, engagement, or client"
+              />
+            </div>
+            {clients.length ? (
+              <div className="w-full sm:w-56">
+                <label
+                  htmlFor="portfolio-account-filter"
+                  className="mb-1.5 block text-xs font-medium text-slate-600"
+                >
+                  Account filter
+                </label>
+                <select
+                  id="portfolio-account-filter"
+                  className={wideField}
+                  value={clientFilter}
+                  onChange={(event) => setClientFilter(event.target.value)}
+                >
+                  <option value="">All accounts</option>
+                  {clients.map((client) => (
+                    <option key={client.id} value={client.id}>
+                      {client.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+            {hasFilter ? (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setQuery("");
+                    setClientFilter("");
+                  }}
+                >
+                  Reset
+                </Button>
+                <p className="w-full text-xs text-slate-500" role="status">
+                  Showing {filteredPrograms.length} of {programs.length}{" "}
+                  programs and {filteredEngagements.length} of{" "}
+                  {engagements.length} engagements
+                </p>
+              </>
+            ) : null}
+          </section>
+        ) : null}
+
         <div className="overflow-hidden rounded-xl border bg-paper">
-          {programs.length ? (
+          {filteredPrograms.length ? (
             <ul className="divide-y">
-              {programs.map((program) => (
+              {filteredPrograms.map((program) => (
                 <li
                   key={program.id}
                   className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_120px_120px] sm:items-center"
@@ -810,9 +904,13 @@ export function ProgramsPage() {
           ) : (
             <div className="px-5 py-16 text-center">
               <FolderKanban className="mx-auto size-7 text-slate-400" />
-              <h2 className="mt-3 text-sm font-semibold">No programs yet</h2>
+              <h2 className="mt-3 text-sm font-semibold">
+                {hasFilter ? "No matching programs" : "No programs yet"}
+              </h2>
               <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-                Create a program to group recurring or related engagements.
+                {hasFilter
+                  ? "Adjust or reset the active filter to see other programs."
+                  : "Create a program to group recurring or related engagements."}
               </p>
             </div>
           )}
@@ -826,7 +924,7 @@ export function ProgramsPage() {
             </p>
           </div>
           <ul className="divide-y">
-            {engagements.map((engagement) => {
+            {filteredEngagements.map((engagement) => {
               const eligiblePrograms = engagement.clientId
                 ? programs.filter(
                     (program) =>
@@ -905,9 +1003,11 @@ export function ProgramsPage() {
               );
             })}
           </ul>
-          {!engagements.length ? (
+          {!filteredEngagements.length ? (
             <p className="px-4 py-10 text-center text-sm text-slate-500">
-              No engagements available.
+              {hasFilter
+                ? "No engagements match the active filter."
+                : "No engagements available."}
             </p>
           ) : null}
         </section>

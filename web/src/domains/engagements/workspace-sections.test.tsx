@@ -1115,6 +1115,29 @@ describe("Managed engagement workspace sections", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByText("Unassigned").length).toBeGreaterThanOrEqual(2);
+    // Filter tasks without colliding with Add task form labels or Status selects.
+    expect(screen.getByLabelText("Title")).toHaveAttribute("name", "title");
+    expect(screen.getByLabelText("Priority")).toHaveAttribute(
+      "name",
+      "priority",
+    );
+    expect(screen.getByLabelText("Assignee")).toHaveAttribute(
+      "name",
+      "assigneeId",
+    );
+    fireEvent.change(screen.getByLabelText("Workflow state"), {
+      target: { value: "open" },
+    });
+    expect(screen.getByText("Showing 1 of 2 tasks")).toBeInTheDocument();
+    expect(screen.queryByText("Verify logout revocation")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Owner filter"), {
+      target: { value: "unassigned" },
+    });
+    expect(
+      screen.getByText("No tasks match the active filter."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("Verify logout revocation")).toBeInTheDocument();
     const statusSelects = screen.getAllByLabelText("Status");
     expect(statusSelects[0]).toHaveValue("in_progress");
     expect(statusSelects[1]).toHaveValue("cancelled");

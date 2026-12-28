@@ -460,6 +460,29 @@ describe("Planning pages", () => {
     expect(saveButtons[0]).toBeEnabled();
     expect(saveButtons[1]).toBeDisabled();
 
+    // Filter programs and engagements by account and search without colliding with Create program labels.
+    fireEvent.change(screen.getByLabelText("Account filter"), {
+      target: { value: "client-2" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Showing 1 of 2 programs and 0 of 2 engagements",
+    );
+    expect(screen.queryByText("FY26 Assurance")).toBeNull();
+    expect(screen.getByText("Health Security")).toBeInTheDocument();
+    expect(
+      screen.getByText("No engagements match the active filter."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("FY26 Assurance")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Search portfolio"), {
+      target: { value: "Legacy" },
+    });
+    expect(screen.getByText("No matching programs")).toBeInTheDocument();
+    expect(screen.getByText("Legacy audit")).toBeInTheDocument();
+    expect(screen.queryByText("External perimeter")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+
     fireEvent.change(screen.getByLabelText("Client"), {
       target: { value: "client-1" },
     });

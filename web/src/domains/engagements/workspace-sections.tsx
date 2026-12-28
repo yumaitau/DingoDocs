@@ -1554,10 +1554,15 @@ function TimelineSection({ workspace, engagementId, timeZone }: SectionProps) {
 }
 
 function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
+  const [search, setSearch] = useState("");
+  const [stateFilter, setStateFilter] = useState("");
+  const [urgencyFilter, setUrgencyFilter] = useState("");
+  const [ownerFilter, setOwnerFilter] = useState("");
   const readOnly =
     Boolean(workspace.engagement.archivedAt) ||
     workspace.engagement.status === "archived" ||
     workspace.engagement.status === "cancelled";
+  const canCreate = (workspace.canManageScope ?? true) && !readOnly;
   const memberNames = new Map<string, string>();
   for (const member of workspace.availableMembers) {
     memberNames.set(member.userId, member.name);
@@ -1565,6 +1570,50 @@ function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
   for (const member of workspace.members) {
     memberNames.set(member.userId, member.name);
   }
+  const filterAssignees = Array.from(
+    new Map([
+      ...workspace.members.map((m) => [m.userId, m.name] as const),
+      ...workspace.tasks
+        .filter((t) => Boolean(t.assigneeId))
+        .map(
+          (t) =>
+            [
+              t.assigneeId!,
+              memberNames.get(t.assigneeId!) ?? "Team member",
+            ] as const,
+        ),
+    ]).entries(),
+  );
+  const needle = search.trim().toLowerCase();
+  const hasFilter = Boolean(
+    needle || stateFilter || urgencyFilter || ownerFilter,
+  );
+  const filteredTasks = hasFilter
+    ? workspace.tasks.filter((task) => {
+        if (stateFilter === "open") {
+          if (task.status === "done" || task.status === "cancelled") {
+            return false;
+          }
+        } else if (stateFilter && task.status !== stateFilter) {
+          return false;
+        }
+        if (urgencyFilter && task.priority !== urgencyFilter) {
+          return false;
+        }
+        if (ownerFilter === "unassigned") {
+          if (task.assigneeId) return false;
+        } else if (ownerFilter && task.assigneeId !== ownerFilter) {
+          return false;
+        }
+        if (!needle) return true;
+        const assigneeName = task.assigneeId
+          ? (memberNames.get(task.assigneeId) ?? "")
+          : "unassigned";
+        return `${task.title} ${task.description ?? ""} ${assigneeName}`
+          .toLowerCase()
+          .includes(needle);
+      })
+    : workspace.tasks;
   return (
     <Stack>
       <SectionHeader
@@ -1572,59 +1621,170 @@ function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
         description="Tasks are scoped to this engagement and can only be assigned to its team."
         state={countLabel(workspace.tasks.length, "task")}
       />
-      <ActionDetails label="Add task" open>
-        <ActionForm
-          path={action(engagementId, "create-workspace-task")}
-          reset
-          className="grid gap-3 sm:grid-cols-2"
+      {canCreate ? (
+        <ActionDetails label="Add task" open>
+          <ActionForm
+            path={action(engagementId, "create-workspace-task")}
+            reset
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            <Field label="Title" wide>
+              <input className={field} name="title" maxLength={200} required />
+            </Field>
+            <Field label="Priority">
+              <select className={field} name="priority" defaultValue="normal">
+                <option>low</option>
+                <option>normal</option>
+                <option>high</option>
+                <option>urgent</option>
+              </select>
+            </Field>
+            <Field label="Assignee">
+              <select className={field} name="assigneeId">
+                <option value="">Unassigned</option>
+                {workspace.members.map((member) => (
+                  <option key={member.userId} value={member.userId}>
+                    {member.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Due">
+              <input className={field} name="dueAt" type="datetime-local" />
+            </Field>
+            <Field label="Description" wide>
+              <textarea
+                className={area}
+                name="description"
+                rows={3}
+                maxLength={10000}
+              />
+            </Field>
+            {workspace.assets.length ? (
+              <CheckGroup
+                label="Linked assets"
+                name="assetIds"
+                options={workspace.assets.map((asset) => ({
+                  value: asset.id,
+                  label: asset.name,
+                }))}
+              />
+            ) : null}
+            <Button type="submit">Create task</Button>
+          </ActionForm>
+        </ActionDetails>
+      ) : null}
+      {workspace.tasks.length ? (
+        <section
+          aria-label="Task filters"
+          className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
         >
-          <Field label="Title" wide>
-            <input className={field} name="title" maxLength={200} required />
-          </Field>
-          <Field label="Priority">
-            <select className={field} name="priority" defaultValue="normal">
-              <option>low</option>
-              <option>normal</option>
-              <option>high</option>
-              <option>urgent</option>
-            </select>
-          </Field>
-          <Field label="Assignee">
-            <select className={field} name="assigneeId">
-              <option value="">Unassigned</option>
-              {workspace.members.map((member) => (
-                <option key={member.userId} value={member.userId}>
-                  {member.name}
+          <div className="min-w-52 flex-1">
+            <label
+              htmlFor="engagement-task-search"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Search tasks
+            </label>
+            <input
+              id="engagement-task-search"
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Title, description, or member"
+              className={field}
+            />
+          </div>
+          <div className="w-full sm:w-40">
+            <label
+              htmlFor="engagement-task-state"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Workflow state
+            </label>
+            <select
+              id="engagement-task-state"
+              value={stateFilter}
+              onChange={(event) => setStateFilter(event.target.value)}
+              className={field}
+            >
+              <option value="">All states</option>
+              <option value="open">Open only</option>
+              {allTaskStatuses.map((status) => (
+                <option key={status} value={status}>
+                  {status.replaceAll("_", " ")}
                 </option>
               ))}
             </select>
-          </Field>
-          <Field label="Due">
-            <input className={field} name="dueAt" type="datetime-local" />
-          </Field>
-          <Field label="Description" wide>
-            <textarea
-              className={area}
-              name="description"
-              rows={3}
-              maxLength={10000}
-            />
-          </Field>
-          {workspace.assets.length ? (
-            <CheckGroup
-              label="Linked assets"
-              name="assetIds"
-              options={workspace.assets.map((asset) => ({
-                value: asset.id,
-                label: asset.name,
-              }))}
-            />
+          </div>
+          <div className="w-full sm:w-36">
+            <label
+              htmlFor="engagement-task-urgency"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Urgency
+            </label>
+            <select
+              id="engagement-task-urgency"
+              value={urgencyFilter}
+              onChange={(event) => setUrgencyFilter(event.target.value)}
+              className={field}
+            >
+              <option value="">All levels</option>
+              <option value="urgent">urgent</option>
+              <option value="high">high</option>
+              <option value="normal">normal</option>
+              <option value="low">low</option>
+            </select>
+          </div>
+          <div className="w-full sm:w-44">
+            <label
+              htmlFor="engagement-task-owner"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Owner filter
+            </label>
+            <select
+              id="engagement-task-owner"
+              value={ownerFilter}
+              onChange={(event) => setOwnerFilter(event.target.value)}
+              className={field}
+            >
+              <option value="">Everyone</option>
+              <option value="unassigned">Unassigned</option>
+              {filterAssignees.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {hasFilter ? (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setSearch("");
+                  setStateFilter("");
+                  setUrgencyFilter("");
+                  setOwnerFilter("");
+                }}
+              >
+                Reset
+              </Button>
+              <p className="w-full text-xs text-slate-500">
+                Showing {filteredTasks.length} of{" "}
+                {countLabel(workspace.tasks.length, "task")}
+              </p>
+            </>
           ) : null}
-          <Button type="submit">Create task</Button>
-        </ActionForm>
-      </ActionDetails>
-      <RecordList empty="No tasks.">
-        {workspace.tasks.map((task) => {
+        </section>
+      ) : null}
+      <RecordList
+        empty={hasFilter ? "No tasks match the active filter." : "No tasks."}
+      >
+        {filteredTasks.map((task) => {
           const assigneeLabel = task.assigneeId
             ? `Assigned to ${memberNames.get(task.assigneeId) ?? "team member"}`
             : "Unassigned";
