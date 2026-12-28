@@ -127,6 +127,55 @@ values ($1, $2, $3, $4, $5) returning id::text`, a.OrganisationID, name, in.Prov
 	return out, err
 }
 
+// SetNotificationChannelEnabled pauses or resumes deliveries for a channel.
+func (s *Service) SetNotificationChannelEnabled(ctx context.Context, a authz.Actor, channelID string, enabled bool) error {
+	if !db.IsUUID(channelID) || !db.IsUUID(a.OrganisationID) {
+		return apperr.NotFound("Notification channel was not found")
+	}
+	if a.UserID != "" && !db.IsUUID(a.UserID) {
+		return apperr.Domain("API key does not have an attributable owner")
+	}
+	return s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
+		q := s.D.DB.Q(ctx)
+		var provider string
+		err := q.QueryRow(ctx, `update notification_channels set enabled = $3
+where id = $1 and organisation_id = $2 returning provider`,
+			channelID, a.OrganisationID, enabled).Scan(&provider)
+		if isNoRows(err) {
+			return apperr.NotFound("Notification channel was not found")
+		}
+		if err != nil {
+			return err
+		}
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "notification_channel.updated", "notification_channel", channelID,
+			map[string]any{"provider": provider, "enabled": enabled})
+	})
+}
+
+// DeleteNotificationChannel permanently removes a channel and cascades its pending deliveries.
+func (s *Service) DeleteNotificationChannel(ctx context.Context, a authz.Actor, channelID string) error {
+	if !db.IsUUID(channelID) || !db.IsUUID(a.OrganisationID) {
+		return apperr.NotFound("Notification channel was not found")
+	}
+	if a.UserID != "" && !db.IsUUID(a.UserID) {
+		return apperr.Domain("API key does not have an attributable owner")
+	}
+	return s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
+		q := s.D.DB.Q(ctx)
+		var provider string
+		err := q.QueryRow(ctx, `delete from notification_channels where id = $1 and organisation_id = $2 returning provider`,
+			channelID, a.OrganisationID).Scan(&provider)
+		if isNoRows(err) {
+			return apperr.NotFound("Notification channel was not found")
+		}
+		if err != nil {
+			return err
+		}
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "notification_channel.deleted", "notification_channel", channelID,
+			map[string]any{"provider": provider})
+	})
+}
+
 var eventTypePattern = regexp.MustCompile(`^[a-z0-9_.-]{2,80}$`)
 
 // NotificationMessage mirrors deliverySchema's input (strict: callers

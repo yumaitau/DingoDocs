@@ -276,6 +276,129 @@ func (h appHandlers) createChannel(_ http.ResponseWriter, r *http.Request, a aut
 	return SecretActionState{Message: "Notification channel created."}, nil
 }
 
+func parseEnabled(f form) (bool, error) {
+	v, present := f.get("enabled")
+	if !present {
+		return false, fieldError([]any{"enabled"}, "invalid_type", "Enabled must be true or false")
+	}
+	switch val := v.(type) {
+	case bool:
+		return val, nil
+	case string:
+		if val == "true" {
+			return true, nil
+		}
+		if val == "false" {
+			return false, nil
+		}
+	}
+	return false, fieldError([]any{"enabled"}, "invalid_type", "Enabled must be true or false")
+}
+
+func (h appHandlers) toggleWebhook(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
+	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, "Could not update webhook")
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	v, present := f.getNull("webhookId")
+	id, err := checkString([]any{}, v, present, strRule{format: "uuid"})
+	var enabled bool
+	if err == nil {
+		enabled, err = parseEnabled(f)
+	}
+	if err == nil {
+		err = h.s.SetWebhookEnabled(r.Context(), a, id, enabled)
+	}
+	if err != nil {
+		httpx.WriteActionError(w, r, err, "Could not update webhook")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h appHandlers) deleteWebhook(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
+	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, "Could not remove webhook")
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	v, present := f.getNull("webhookId")
+	id, err := checkString([]any{}, v, present, strRule{format: "uuid"})
+	if err == nil {
+		err = h.s.DeleteWebhook(r.Context(), a, id)
+	}
+	if err != nil {
+		httpx.WriteActionError(w, r, err, "Could not remove webhook")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h appHandlers) toggleChannel(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
+	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, "Could not update notification channel")
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	v, present := f.getNull("channelId")
+	id, err := checkString([]any{}, v, present, strRule{format: "uuid"})
+	var enabled bool
+	if err == nil {
+		enabled, err = parseEnabled(f)
+	}
+	if err == nil {
+		err = h.s.SetNotificationChannelEnabled(r.Context(), a, id, enabled)
+	}
+	if err != nil {
+		httpx.WriteActionError(w, r, err, "Could not update notification channel")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h appHandlers) deleteChannel(w http.ResponseWriter, r *http.Request) {
+	httpx.NoStore(w)
+	a, _, err := h.s.D.Auth.RequirePermission(w, r, authz.IntegrationConfigure, "")
+	if err != nil {
+		httpx.WriteActionError(w, r, err, "Could not remove notification channel")
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	v, present := f.getNull("channelId")
+	id, err := checkString([]any{}, v, present, strRule{format: "uuid"})
+	if err == nil {
+		err = h.s.DeleteNotificationChannel(r.Context(), a, id)
+	}
+	if err != nil {
+		httpx.WriteActionError(w, r, err, "Could not remove notification channel")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (h appHandlers) configureAI(_ http.ResponseWriter, r *http.Request, a authz.Actor, f form) (SecretActionState, error) {
 	v, present := f.getNull("provider")
 	provider, err := checkEnum([]any{}, v, present, AIProviders)
@@ -344,6 +467,7 @@ type pageHook struct {
 	Name    string   `json:"name"`
 	URL     string   `json:"url"`
 	Events  []string `json:"events"`
+	Enabled bool     `json:"enabled"`
 	Version int      `json:"version"`
 }
 
@@ -351,6 +475,7 @@ type pageChannel struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Provider string `json:"provider"`
+	Enabled  bool   `json:"enabled"`
 }
 
 type pageAI struct {
@@ -421,13 +546,13 @@ where k.organisation_id = $1 and k.revoked_at is null order by k.created_at desc
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		rows, err = q.Query(ctx, `select id::text, name, url, events, secret_version from webhooks where organisation_id = $1 order by created_at desc, id desc`, a.OrganisationID)
+		rows, err = q.Query(ctx, `select id::text, name, url, events, enabled, secret_version from webhooks where organisation_id = $1 order by created_at desc, id desc`, a.OrganisationID)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var hk pageHook
-			if err := rows.Scan(&hk.ID, &hk.Name, &hk.URL, &hk.Events, &hk.Version); err != nil {
+			if err := rows.Scan(&hk.ID, &hk.Name, &hk.URL, &hk.Events, &hk.Enabled, &hk.Version); err != nil {
 				rows.Close()
 				return err
 			}
@@ -440,13 +565,13 @@ where k.organisation_id = $1 and k.revoked_at is null order by k.created_at desc
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		rows, err = q.Query(ctx, `select id::text, name, provider from notification_channels where organisation_id = $1 order by created_at desc, id desc`, a.OrganisationID)
+		rows, err = q.Query(ctx, `select id::text, name, provider, enabled from notification_channels where organisation_id = $1 order by created_at desc, id desc`, a.OrganisationID)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var c pageChannel
-			if err := rows.Scan(&c.ID, &c.Name, &c.Provider); err != nil {
+			if err := rows.Scan(&c.ID, &c.Name, &c.Provider, &c.Enabled); err != nil {
 				rows.Close()
 				return err
 			}

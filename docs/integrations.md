@@ -8,7 +8,7 @@ The MCP server is a first-class integration surface, not an add-on. Stdio (`pnpm
 
 White-label report branding lives on the organisation and on the report template (`branding.whiteLabel`, colours, contact fields, and PNG/JPEG logo data URIs). Exports never fetch remote logo URLs.
 
-Webhook receivers must read the raw request bytes before JSON parsing, enforce the timestamp window, compare HMAC signatures in constant time, and atomically claim the event ID before processing. Make handlers idempotent. Monitor retrying/failed delivery rows and dead-letter background jobs.
+Webhook receivers must read the raw request bytes before JSON parsing, enforce the timestamp window, compare HMAC signatures in constant time, and atomically claim the event ID before processing. Make handlers idempotent. Monitor retrying/failed delivery rows and dead-letter background jobs. Organisation administrators can pause, resume, or remove webhooks and notification channels from `/integrations`; every status change and removal is recorded in the audit log, and removing a webhook clears its pending and failed delivery history.
 
 Notification provider credentials/URLs are encrypted. Templates intentionally omit domain payloads; recipients follow the relative link and authenticate to view authorised content. External webhook endpoints require HTTPS in production. SMTP requires TLS unless `SMTP_REQUIRE_TLS=false` is set for a trusted internal relay.
 

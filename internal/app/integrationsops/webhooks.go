@@ -157,6 +157,54 @@ where id = $1 and organisation_id = $6`, webhookID, current, now.Add(24*time.Hou
 	return out, err
 }
 
+// SetWebhookEnabled pauses or resumes outbound deliveries for a webhook.
+func (s *Service) SetWebhookEnabled(ctx context.Context, a authz.Actor, webhookID string, enabled bool) error {
+	if !db.IsUUID(webhookID) || !db.IsUUID(a.OrganisationID) {
+		return apperr.NotFound("Webhook was not found")
+	}
+	if a.UserID != "" && !db.IsUUID(a.UserID) {
+		return apperr.Domain("API key does not have an attributable owner")
+	}
+	return s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
+		q := s.D.DB.Q(ctx)
+		var id string
+		err := q.QueryRow(ctx, `update webhooks set enabled = $3
+where id = $1 and organisation_id = $2 returning id::text`,
+			webhookID, a.OrganisationID, enabled).Scan(&id)
+		if isNoRows(err) {
+			return apperr.NotFound("Webhook was not found")
+		}
+		if err != nil {
+			return err
+		}
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "webhook.updated", "webhook", webhookID,
+			map[string]any{"enabled": enabled})
+	})
+}
+
+// DeleteWebhook permanently removes a webhook and cascades its delivery history.
+func (s *Service) DeleteWebhook(ctx context.Context, a authz.Actor, webhookID string) error {
+	if !db.IsUUID(webhookID) || !db.IsUUID(a.OrganisationID) {
+		return apperr.NotFound("Webhook was not found")
+	}
+	if a.UserID != "" && !db.IsUUID(a.UserID) {
+		return apperr.Domain("API key does not have an attributable owner")
+	}
+	return s.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
+		q := s.D.DB.Q(ctx)
+		var id string
+		err := q.QueryRow(ctx, `delete from webhooks where id = $1 and organisation_id = $2 returning id::text`,
+			webhookID, a.OrganisationID).Scan(&id)
+		if isNoRows(err) {
+			return apperr.NotFound("Webhook was not found")
+		}
+		if err != nil {
+			return err
+		}
+		return s.auditRaw(ctx, a.OrganisationID, a.UserID, "webhook.deleted", "webhook", webhookID, nil)
+	})
+}
+
 // EnqueueResult is enqueueWebhookEvent's result.
 type EnqueueResult struct {
 	EventID    string

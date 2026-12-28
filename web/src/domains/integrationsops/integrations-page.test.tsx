@@ -338,6 +338,113 @@ describe("integrations page", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Upstream receiver timed out")).toBeInTheDocument();
   });
+
+  it("pauses, resumes, and removes webhooks with confirmation", async () => {
+    let hookEnabled = true;
+    const fetchMock = mockFetch((url, init) => {
+      if (url.endsWith("/toggle-webhook")) {
+        const body = JSON.parse(String(init?.body)) as { enabled: boolean };
+        hookEnabled = body.enabled;
+        return { ok: true };
+      }
+      if (url.endsWith("/delete-webhook")) return { ok: true };
+      return {
+        ...page,
+        hooks: [{ ...page.hooks[0]!, enabled: hookEnabled }],
+      };
+    });
+    renderPage();
+    const row = (await screen.findByText("Hook · secret v2")).closest("li")!;
+    fireEvent.click(within(row).getByRole("button", { name: "Pause" }));
+    await waitFor(() =>
+      expect(within(row).getByText("paused")).toBeInTheDocument(),
+    );
+    expect(
+      within(row).getByRole("button", { name: "Resume" }),
+    ).toBeInTheDocument();
+    const toggleCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith("/toggle-webhook"),
+    )!;
+    expect(JSON.parse(String(toggleCall[1]?.body))).toEqual({
+      webhookId: "h1",
+      enabled: false,
+    });
+
+    fireEvent.click(within(row).getByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove webhook?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Remove webhook" }),
+    );
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) =>
+          String(url).endsWith("/delete-webhook"),
+        ),
+      ).toBe(true),
+    );
+    const deleteCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith("/delete-webhook"),
+    )!;
+    expect(JSON.parse(String(deleteCall[1]?.body))).toEqual({
+      webhookId: "h1",
+    });
+  });
+
+  it("pauses, resumes, and removes notification channels and surfaces errors", async () => {
+    let channelEnabled = false;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/toggle-notification-channel")) {
+        const body = JSON.parse(String(init?.body)) as { enabled: boolean };
+        channelEnabled = body.enabled;
+        return Response.json({ ok: true });
+      }
+      if (url.endsWith("/delete-notification-channel")) {
+        return Response.json(
+          {
+            error: {
+              code: "not_found",
+              message: "Notification channel was not found",
+            },
+          },
+          { status: 404 },
+        );
+      }
+      return Response.json({
+        ...page,
+        channels: [{ ...page.channels[0]!, enabled: channelEnabled }],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    const row = (await screen.findByText("Team · slack")).closest("li")!;
+    expect(within(row).getByText("paused")).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Resume" }));
+    await waitFor(() =>
+      expect(
+        within(row).getByRole("button", { name: "Pause" }),
+      ).toBeInTheDocument(),
+    );
+    const toggleCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith("/toggle-notification-channel"),
+    )!;
+    expect(JSON.parse(String(toggleCall[1]?.body))).toEqual({
+      channelId: "c1",
+      enabled: true,
+    });
+
+    fireEvent.click(within(row).getByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove notification channel?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Remove channel" }),
+    );
+    expect(await within(row).findByRole("alert")).toHaveTextContent(
+      "Notification channel was not found",
+    );
+  });
 });
 
 describe("api key date bounds", () => {

@@ -330,6 +330,149 @@ func TestIntegrationsActionsAndPageData(t *testing.T) {
 	}
 }
 
+func TestWebhookAndChannelLifecycleActions(t *testing.T) {
+	f := newFixture(t, nil)
+	f.stubServer(nil)
+	h := f.handler()
+	cookie := f.sessionCookie(f.owner)
+	b := browser(cookie)
+
+	// Create a webhook and a notification channel.
+	if r := do(h, "POST", "/api/app/integrationsops/create-webhook", map[string]any{"name": "SIEM relay", "url": "https://8.8.8.8/siem", "events": "*"}, b); r.status != 200 || !strings.Contains(r.body, "whsec_") {
+		t.Fatalf("create webhook %d %s", r.status, r.body)
+	}
+	if r := do(h, "POST", "/api/app/integrationsops/create-notification-channel", map[string]any{"name": "Ops inbox", "provider": "in_app", "userId": f.owner}, b); r.status != 200 || !strings.Contains(r.body, "Notification channel created.") {
+		t.Fatalf("create channel %d %s", r.status, r.body)
+	}
+	page := do(h, "GET", "/api/app/integrationsops/integrations", nil, b).json(t)
+	hook := page["hooks"].([]any)[0].(map[string]any)
+	hookID := hook["id"].(string)
+	if hook["enabled"] != true {
+		t.Fatalf("expected webhook enabled=true, got %v", hook["enabled"])
+	}
+	channel := page["channels"].([]any)[0].(map[string]any)
+	channelID := channel["id"].(string)
+	if channel["enabled"] != true {
+		t.Fatalf("expected channel enabled=true, got %v", channel["enabled"])
+	}
+
+	// Pause webhook: reflected on page data and skips event enqueue.
+	if r := do(h, "POST", "/api/app/integrationsops/toggle-webhook", map[string]any{"webhookId": hookID, "enabled": false}, b); r.status != 200 || r.body != `{"ok":true}`+"\n" {
+		t.Fatalf("pause webhook %d %s", r.status, r.body)
+	}
+	page = do(h, "GET", "/api/app/integrationsops/integrations", nil, b).json(t)
+	if page["hooks"].([]any)[0].(map[string]any)["enabled"] != false {
+		t.Fatalf("expected webhook enabled=false, got %v", page["hooks"])
+	}
+	pausedEnqueue, err := f.svc.EnqueueWebhookEvent(context.Background(), f.org, "finding.published", map[string]any{"id": "1"})
+	if err != nil || pausedEnqueue.Deliveries != 0 {
+		t.Fatalf("paused webhook should skip enqueue, got %+v err=%v", pausedEnqueue, err)
+	}
+
+	// Resume webhook: events enqueue again, and record a failed delivery to test cascade cleanup.
+	if r := do(h, "POST", "/api/app/integrationsops/toggle-webhook", map[string]any{"webhookId": hookID, "enabled": true}, b); r.status != 200 {
+		t.Fatalf("resume webhook %d %s", r.status, r.body)
+	}
+	resumedEnqueue, err := f.svc.EnqueueWebhookEvent(context.Background(), f.org, "finding.published", map[string]any{"id": "2"})
+	if err != nil || resumedEnqueue.Deliveries != 1 {
+		t.Fatalf("resumed webhook should enqueue 1 delivery, got %+v err=%v", resumedEnqueue, err)
+	}
+	if _, err := f.deps.DB.Pool.Exec(context.Background(), `update webhook_deliveries set status = 'failed', last_error = 'timeout' where webhook_id = $1`, hookID); err != nil {
+		t.Fatalf("mark delivery failed: %v", err)
+	}
+	page = do(h, "GET", "/api/app/integrationsops/integrations", nil, b).json(t)
+	if len(page["failures"].([]any)) != 1 {
+		t.Fatalf("expected 1 failure before delete, got %v", page["failures"])
+	}
+
+	// Validation & permission checks.
+	if r := do(h, "POST", "/api/app/integrationsops/toggle-webhook", map[string]any{"webhookId": hookID, "enabled": "maybe"}, b); r.status != 400 {
+		t.Fatalf("invalid enabled %d %s", r.status, r.body)
+	}
+	consultant := f.user()
+	f.member(f.org, consultant, "consultant")
+	cb := browser(f.sessionCookie(consultant))
+	for _, ep := range []struct {
+		path string
+		body map[string]any
+	}{
+		{"/api/app/integrationsops/toggle-webhook", map[string]any{"webhookId": hookID, "enabled": false}},
+		{"/api/app/integrationsops/delete-webhook", map[string]any{"webhookId": hookID}},
+		{"/api/app/integrationsops/toggle-notification-channel", map[string]any{"channelId": channelID, "enabled": false}},
+		{"/api/app/integrationsops/delete-notification-channel", map[string]any{"channelId": channelID}},
+	} {
+		if r := do(h, "POST", ep.path, ep.body, cb); r.status != 403 {
+			t.Fatalf("consultant %s expected 403, got %d %s", ep.path, r.status, r.body)
+		}
+	}
+
+	// Cross-tenant isolation: another org owner cannot toggle or delete this org's webhook or channel.
+	_, otherOwner := f.organisation("organisation_owner")
+	ob := browser(f.sessionCookie(otherOwner))
+	if r := do(h, "POST", "/api/app/integrationsops/toggle-webhook", map[string]any{"webhookId": hookID, "enabled": false}, ob); r.status != 404 {
+		t.Fatalf("cross-tenant toggle webhook %d %s", r.status, r.body)
+	}
+	if r := do(h, "POST", "/api/app/integrationsops/delete-webhook", map[string]any{"webhookId": hookID}, ob); r.status != 404 {
+		t.Fatalf("cross-tenant delete webhook %d %s", r.status, r.body)
+	}
+	if r := do(h, "POST", "/api/app/integrationsops/toggle-notification-channel", map[string]any{"channelId": channelID, "enabled": false}, ob); r.status != 404 {
+		t.Fatalf("cross-tenant toggle channel %d %s", r.status, r.body)
+	}
+	if r := do(h, "POST", "/api/app/integrationsops/delete-notification-channel", map[string]any{"channelId": channelID}, ob); r.status != 404 {
+		t.Fatalf("cross-tenant delete channel %d %s", r.status, r.body)
+	}
+
+	// Delete webhook: removes hook and cascades stale failures; second delete is 404.
+	if r := do(h, "POST", "/api/app/integrationsops/delete-webhook", map[string]any{"webhookId": hookID}, b); r.status != 200 || r.body != `{"ok":true}`+"\n" {
+		t.Fatalf("delete webhook %d %s", r.status, r.body)
+	}
+	if r := do(h, "POST", "/api/app/integrationsops/delete-webhook", map[string]any{"webhookId": hookID}, b); r.status != 404 {
+		t.Fatalf("delete webhook twice %d %s", r.status, r.body)
+	}
+	page = do(h, "GET", "/api/app/integrationsops/integrations", nil, b).json(t)
+	if len(page["hooks"].([]any)) != 0 || len(page["failures"].([]any)) != 0 {
+		t.Fatalf("expected hooks and failures cleared, got hooks=%v failures=%v", page["hooks"], page["failures"])
+	}
+
+	// Pause, resume, and delete notification channel.
+	if r := do(h, "POST", "/api/app/integrationsops/toggle-notification-channel", map[string]any{"channelId": channelID, "enabled": false}, b); r.status != 200 {
+		t.Fatalf("pause channel %d %s", r.status, r.body)
+	}
+	page = do(h, "GET", "/api/app/integrationsops/integrations", nil, b).json(t)
+	if page["channels"].([]any)[0].(map[string]any)["enabled"] != false {
+		t.Fatalf("expected channel enabled=false, got %v", page["channels"])
+	}
+	if _, err := f.svc.QueueNotification(context.Background(), f.org, channelID, NotificationMessage{EventType: "finding.published", Title: "Finding published"}); err == nil {
+		t.Fatal("expected paused notification channel to refuse QueueNotification")
+	}
+	if r := do(h, "POST", "/api/app/integrationsops/toggle-notification-channel", map[string]any{"channelId": channelID, "enabled": true}, b); r.status != 200 {
+		t.Fatalf("resume channel %d %s", r.status, r.body)
+	}
+	if _, err := f.svc.QueueNotification(context.Background(), f.org, channelID, NotificationMessage{EventType: "finding.published", Title: "Finding published"}); err != nil {
+		t.Fatalf("resumed notification channel should queue: %v", err)
+	}
+	if r := do(h, "POST", "/api/app/integrationsops/delete-notification-channel", map[string]any{"channelId": channelID}, b); r.status != 200 || r.body != `{"ok":true}`+"\n" {
+		t.Fatalf("delete channel %d %s", r.status, r.body)
+	}
+	if r := do(h, "POST", "/api/app/integrationsops/delete-notification-channel", map[string]any{"channelId": channelID}, b); r.status != 404 {
+		t.Fatalf("delete channel twice %d %s", r.status, r.body)
+	}
+	page = do(h, "GET", "/api/app/integrationsops/integrations", nil, b).json(t)
+	if len(page["channels"].([]any)) != 0 {
+		t.Fatalf("expected channels empty, got %v", page["channels"])
+	}
+
+	// Verify audit trail captured lifecycle actions without leaking secrets.
+	var auditCount int
+	if err := f.deps.DB.Pool.QueryRow(context.Background(), `select count(*) from audit_events
+where organisation_id = $1 and action in ('webhook.updated', 'webhook.deleted', 'notification_channel.updated', 'notification_channel.deleted')`, f.org).Scan(&auditCount); err != nil {
+		t.Fatalf("count audit events: %v", err)
+	}
+	if auditCount != 6 {
+		t.Fatalf("expected 6 lifecycle audit entries, got %d", auditCount)
+	}
+}
+
 func TestInternalJobRoutes(t *testing.T) {
 	f := newFixture(t, nil)
 	h := f.handler()

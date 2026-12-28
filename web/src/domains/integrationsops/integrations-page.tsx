@@ -1,9 +1,10 @@
 // Port of src/app/(app)/integrations/page.tsx.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
+import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { StatusPill } from "@/components/ui/status-pill";
-import { action, api, ApiError } from "@/lib/api";
+import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { countLabel, formatDate } from "@/lib/utils";
 import {
@@ -32,9 +33,15 @@ export type IntegrationsPageData = {
     name: string;
     url: string;
     events: string[];
+    enabled?: boolean;
     version: number;
   }>;
-  channels: Array<{ id: string; name: string; provider: string }>;
+  channels: Array<{
+    id: string;
+    name: string;
+    provider: string;
+    enabled?: boolean;
+  }>;
   ai: { provider: string; model: string; enabled: boolean } | null;
   failures: Array<{
     id: string;
@@ -99,6 +106,174 @@ function RevokeKey({
           {revoke.error instanceof ApiError
             ? revoke.error.message
             : "Could not revoke API key"}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function WebhookControls({
+  hook,
+}: {
+  hook: IntegrationsPageData["hooks"][number];
+}) {
+  const queryClient = useQueryClient();
+  const inFlight = useRef(false);
+  const enabled = hook.enabled !== false;
+  const toggle = useMutation({
+    mutationFn: (nextEnabled: boolean) =>
+      action("/api/app/integrationsops/toggle-webhook", {
+        webhookId: hook.id,
+        enabled: nextEnabled,
+      }),
+    onError: (error) => {
+      redirectOnAuthError(error);
+    },
+    onSettled: () => {
+      inFlight.current = false;
+      return queryClient.invalidateQueries({ queryKey: integrationsQueryKey });
+    },
+  });
+  const remove = useMutation({
+    mutationFn: () =>
+      action("/api/app/integrationsops/delete-webhook", {
+        webhookId: hook.id,
+      }),
+    onError: (error) => {
+      redirectOnAuthError(error);
+    },
+    onSettled: () => {
+      inFlight.current = false;
+      return queryClient.invalidateQueries({ queryKey: integrationsQueryKey });
+    },
+  });
+  const busy = toggle.isPending || remove.isPending;
+  const error = remove.isError
+    ? remove.error instanceof ApiError
+      ? remove.error.message
+      : "Could not remove webhook"
+    : toggle.isError
+      ? toggle.error instanceof ApiError
+        ? toggle.error.message
+        : "Could not update webhook"
+      : null;
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onClick={() => {
+            if (inFlight.current || busy) return;
+            inFlight.current = true;
+            toggle.mutate(!enabled);
+          }}
+        >
+          {enabled ? "Pause" : "Resume"}
+        </Button>
+        <ConfirmButton
+          title="Remove webhook?"
+          description={`Removing ${hook.name} stops outbound deliveries and clears its pending delivery history immediately. This cannot be undone.`}
+          confirmLabel="Remove webhook"
+          disabled={busy}
+          onConfirm={() => {
+            if (inFlight.current || busy) return;
+            inFlight.current = true;
+            remove.mutate();
+          }}
+        >
+          Remove
+        </ConfirmButton>
+      </div>
+      {error ? (
+        <p role="alert" className="text-xs text-red-700">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function ChannelControls({
+  channel,
+}: {
+  channel: IntegrationsPageData["channels"][number];
+}) {
+  const queryClient = useQueryClient();
+  const inFlight = useRef(false);
+  const enabled = channel.enabled !== false;
+  const toggle = useMutation({
+    mutationFn: (nextEnabled: boolean) =>
+      action("/api/app/integrationsops/toggle-notification-channel", {
+        channelId: channel.id,
+        enabled: nextEnabled,
+      }),
+    onError: (error) => {
+      redirectOnAuthError(error);
+    },
+    onSettled: () => {
+      inFlight.current = false;
+      return queryClient.invalidateQueries({ queryKey: integrationsQueryKey });
+    },
+  });
+  const remove = useMutation({
+    mutationFn: () =>
+      action("/api/app/integrationsops/delete-notification-channel", {
+        channelId: channel.id,
+      }),
+    onError: (error) => {
+      redirectOnAuthError(error);
+    },
+    onSettled: () => {
+      inFlight.current = false;
+      return queryClient.invalidateQueries({ queryKey: integrationsQueryKey });
+    },
+  });
+  const busy = toggle.isPending || remove.isPending;
+  const error = remove.isError
+    ? remove.error instanceof ApiError
+      ? remove.error.message
+      : "Could not remove notification channel"
+    : toggle.isError
+      ? toggle.error instanceof ApiError
+        ? toggle.error.message
+        : "Could not update notification channel"
+      : null;
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onClick={() => {
+            if (inFlight.current || busy) return;
+            inFlight.current = true;
+            toggle.mutate(!enabled);
+          }}
+        >
+          {enabled ? "Pause" : "Resume"}
+        </Button>
+        <ConfirmButton
+          title="Remove notification channel?"
+          description={`Removing ${channel.name} (${channel.provider}) stops future notifications to this destination immediately. This cannot be undone.`}
+          confirmLabel="Remove channel"
+          disabled={busy}
+          onConfirm={() => {
+            if (inFlight.current || busy) return;
+            inFlight.current = true;
+            remove.mutate();
+          }}
+        >
+          Remove
+        </ConfirmButton>
+      </div>
+      {error ? (
+        <p role="alert" className="text-xs text-red-700">
+          {error}
         </p>
       ) : null}
     </div>
@@ -236,16 +411,26 @@ Authorization: Bearer dd_svc_…`}</code>
             <ul className="mt-5 divide-y border-t">
               {hooks.map((hook) => (
                 <li key={hook.id} className="py-3 text-sm">
-                  <p className="font-medium">
-                    {hook.name} · secret v{hook.version}
-                  </p>
-                  <p className="wrap-anywhere text-xs text-slate-500">
-                    {hook.url}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Events:{" "}
-                    {hook.events.length ? hook.events.join(", ") : "all"}
-                  </p>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-medium">
+                          {hook.name} · secret v{hook.version}
+                        </p>
+                        {hook.enabled === false ? (
+                          <StatusPill tone="warning">paused</StatusPill>
+                        ) : null}
+                      </div>
+                      <p className="wrap-anywhere text-xs text-slate-500">
+                        {hook.url}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Events:{" "}
+                        {hook.events.length ? hook.events.join(", ") : "all"}
+                      </p>
+                    </div>
+                    <WebhookControls hook={hook} />
+                  </div>
                   <div className="mt-2">
                     <RotateWebhookForm webhookId={hook.id} />
                   </div>
@@ -323,8 +508,21 @@ Authorization: Bearer dd_svc_…`}</code>
           {channels.length ? (
             <ul className="mt-5 divide-y border-t">
               {channels.map((channel) => (
-                <li key={channel.id} className="py-3 text-sm">
-                  {channel.name} · {channel.provider}
+                <li
+                  key={channel.id}
+                  className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">
+                        {channel.name} · {channel.provider}
+                      </span>
+                      {channel.enabled === false ? (
+                        <StatusPill tone="warning">paused</StatusPill>
+                      ) : null}
+                    </div>
+                  </div>
+                  <ChannelControls channel={channel} />
                 </li>
               ))}
             </ul>

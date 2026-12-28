@@ -133,7 +133,11 @@ func Register(r app.Router, d *app.Deps) error {
 	r.App.Post("/api/app/integrationsops/revoke-api-key", a.revokeAPIKey)
 	r.App.Post("/api/app/integrationsops/create-webhook", a.stateAction(authz.IntegrationConfigure, "Could not create webhook", a.createWebhook))
 	r.App.Post("/api/app/integrationsops/rotate-webhook", a.stateAction(authz.IntegrationConfigure, "Could not rotate webhook secret", a.rotateWebhook))
+	r.App.Post("/api/app/integrationsops/toggle-webhook", a.toggleWebhook)
+	r.App.Post("/api/app/integrationsops/delete-webhook", a.deleteWebhook)
 	r.App.Post("/api/app/integrationsops/create-notification-channel", a.stateAction(authz.IntegrationConfigure, "Could not create channel", a.createChannel))
+	r.App.Post("/api/app/integrationsops/toggle-notification-channel", a.toggleChannel)
+	r.App.Post("/api/app/integrationsops/delete-notification-channel", a.deleteChannel)
 	r.App.Post("/api/app/integrationsops/configure-ai", a.stateAction(authz.IntegrationConfigure, "Could not configure AI", a.configureAI))
 	r.App.Post("/api/app/integrationsops/request-ai-draft", a.stateAction("", "Could not generate AI draft", a.requestAIDraft))
 	return nil
