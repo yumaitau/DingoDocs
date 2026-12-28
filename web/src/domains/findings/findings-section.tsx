@@ -140,6 +140,9 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   // A link to one finding (?finding=id) opens it and scrolls to it.
   const linkedId = useSearchParams()[0].get("finding");
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  // Findings with edits stay mounted when a filter hides them, so a filter
+  // never discards what someone typed.
+  const [editedIds, setEditedIds] = useState<Set<string>>(() => new Set());
   // Decided once per engagement, so adding a finding does not close the others.
   const [first, setFirst] = useState<{
     engagementId: string;
@@ -148,6 +151,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   if (data && first?.engagementId !== engagementId) {
     setFirst({ engagementId, ids: new Set(data.findings.map((f) => f.id)) });
     setToggled({});
+    setEditedIds(new Set());
   }
   const isOpen = (id: string) =>
     toggled[id] ??
@@ -192,6 +196,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
     .map((row) => row.id);
   const activeSelectedSet = new Set(activeSelectedIds);
   const visibleIds = filteredRows.map((row) => row.id);
+  const visibleSet = new Set(visibleIds);
   const visibleSelectedCount = visibleIds.filter((id) =>
     activeSelectedSet.has(id),
   ).length;
@@ -462,25 +467,33 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
       ) : null}
 
       <div className="space-y-4">
-        {filteredRows.map((finding) => (
-          <FindingRecord
-            key={finding.id}
-            finding={finding}
-            engagementId={engagementId}
-            evidence={evidence}
-            images={data.captionImages[finding.id] ?? []}
-            selected={activeSelectedSet.has(finding.id)}
-            onToggleSelect={toggleSelect}
-            canAuthor={canAuthor}
-            canTransition={canTransition}
-            timeZone={data.timeZone}
-            linked={finding.id === linkedId}
-            open={isOpen(finding.id)}
-            onOpenChange={(open) =>
-              setToggled((prev) => ({ ...prev, [finding.id]: open }))
-            }
-          />
-        ))}
+        {rows
+          .filter((row) => visibleSet.has(row.id) || editedIds.has(row.id))
+          .map((finding) => (
+            <FindingRecord
+              key={finding.id}
+              hidden={!visibleSet.has(finding.id)}
+              onEdit={() =>
+                setEditedIds((prev) =>
+                  prev.has(finding.id) ? prev : new Set(prev).add(finding.id),
+                )
+              }
+              finding={finding}
+              engagementId={engagementId}
+              evidence={evidence}
+              images={data.captionImages[finding.id] ?? []}
+              selected={activeSelectedSet.has(finding.id)}
+              onToggleSelect={toggleSelect}
+              canAuthor={canAuthor}
+              canTransition={canTransition}
+              timeZone={data.timeZone}
+              linked={finding.id === linkedId}
+              open={isOpen(finding.id)}
+              onOpenChange={(open) =>
+                setToggled((prev) => ({ ...prev, [finding.id]: open }))
+              }
+            />
+          ))}
         {!rows.length ? (
           <div className="rounded-xl border bg-paper p-12 text-center text-sm text-slate-500">
             No findings have been created for this engagement.
@@ -508,6 +521,8 @@ function FindingRecord({
   linked,
   open,
   onOpenChange,
+  hidden,
+  onEdit,
 }: {
   finding: FindingRow;
   engagementId: string;
@@ -521,6 +536,8 @@ function FindingRecord({
   linked: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  hidden: boolean;
+  onEdit: () => void;
 }) {
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -543,6 +560,7 @@ function FindingRecord({
   return (
     <article
       ref={card}
+      hidden={hidden}
       className="scroll-mt-20 lg:scroll-mt-4 rounded-xl border bg-paper"
     >
       <header
@@ -612,6 +630,7 @@ function FindingRecord({
       {opened ? (
         <div
           id={bodyId}
+          onInput={onEdit}
           hidden={!open}
           className={`${open ? "grid" : "hidden"} grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.65fr)]`}
         >

@@ -1709,6 +1709,22 @@ describe("FindingsLibraryPage", () => {
     expect(screen.getByLabelText("Title")).toHaveValue("Unsaved title");
   });
 
+  it("keeps unsaved edits when a filter hides the finding", async () => {
+    renderFindings(manyFindings(4));
+    fireEvent.click(await details("F-2"));
+    fireEvent.input(screen.getByLabelText("Title"), {
+      target: { value: "Unsaved title" },
+    });
+    const filter = screen.getByLabelText("Filter findings");
+    fireEvent.change(filter, { target: { value: "F-3" } });
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByText("Showing 1 of 4 findings")).toBeVisible();
+    fireEvent.change(filter, { target: { value: "" } });
+    expect(screen.getAllByRole("article")).toHaveLength(4);
+    expect(screen.getByLabelText("Title")).toBeVisible();
+    expect(screen.getByLabelText("Title")).toHaveValue("Unsaved title");
+  });
+
   it("opens and scrolls to the finding a link points at", async () => {
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = function () {
