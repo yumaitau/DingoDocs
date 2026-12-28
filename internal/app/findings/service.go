@@ -57,7 +57,7 @@ func ScopeError(message string) *apperr.Error {
 }
 
 func errDuplicateIdentifier() error {
-	return apperr.Conflict("A finding with this identifier already exists on the engagement")
+	return apperr.Conflict("A finding with this identifier already exists on the engagement, or was removed from it. Use another identifier.")
 }
 
 // IsScopeError reports a FindingScopeError.

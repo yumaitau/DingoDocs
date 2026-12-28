@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { CheckboxList } from "@/components/ui/checkbox-list";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { CommentActions } from "@/components/ui/comment-actions";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
@@ -77,6 +78,7 @@ export type FindingRow = {
   version: number;
   templateVersion: number | null;
   approvedVersion: number | null;
+  publishedAt?: string | null;
   cve: string | null;
   epssScore: string | null;
   kev: boolean;
@@ -399,6 +401,19 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
               Apply bulk update
             </Button>
           </form>
+          {canAuthor ? (
+            <details className="mt-4 border-t pt-4">
+              <summary className="cursor-pointer text-sm font-medium">
+                Remove selected findings
+              </summary>
+              <RemoveFindings
+                engagementId={engagementId}
+                ids={activeSelectedIds}
+                subject={countLabel(activeSelectedIds.length, "finding")}
+                onRemoved={() => setSelectedIds(new Set())}
+              />
+            </details>
+          ) : null}
         </section>
       ) : null}
 
@@ -912,6 +927,20 @@ function FindingRecord({
                 findingId={finding.id}
               />
             ) : null}
+            {canAuthor &&
+            !finding.publishedAt &&
+            (canApprove || removableByAuthor.includes(finding.status)) ? (
+              <details className="rounded-lg border p-4">
+                <summary className="cursor-pointer font-medium">
+                  Remove finding
+                </summary>
+                <RemoveFindings
+                  engagementId={engagementId}
+                  ids={[finding.id]}
+                  subject={finding.identifier}
+                />
+              </details>
+            ) : null}
             <details
               className="rounded-lg border p-4"
               onToggle={() => setAssetsOpened(true)}
@@ -1193,6 +1222,56 @@ function CommentReply({
           Cancel
         </Button>
       </div>
+    </form>
+  );
+}
+
+/** Statuses in which an author may remove a finding without an approver. */
+const removableByAuthor = ["draft", "in_progress", "changes_requested"];
+
+function RemoveFindings({
+  engagementId,
+  ids,
+  subject,
+  onRemoved,
+}: {
+  engagementId: string;
+  ids: string[];
+  subject: string;
+  onRemoved?: () => void;
+}) {
+  const remove = useFormAction(
+    `/api/app/findings/engagements/${encodeURIComponent(engagementId)}/remove-findings`,
+    undefined,
+    { onSuccess: onRemoved },
+  );
+  return (
+    <form onSubmit={remove.onSubmit} className="mt-3 grid gap-3">
+      <p className="text-sm text-slate-600">
+        For false positives and mistakes. Published findings, and any in a
+        report that has been issued, are kept.
+      </p>
+      {ids.map((id) => (
+        <input key={id} type="hidden" name="ids" value={id} />
+      ))}
+      <Field label="Reason (optional)">
+        <input
+          className={field}
+          name="reason"
+          maxLength={500}
+          placeholder="False positive"
+        />
+      </Field>
+      <ActionError error={remove.error} />
+      <ConfirmButton
+        title={`Remove ${subject}?`}
+        description="This cannot be undone. The identifier is not used again, and later scans will skip the same scanner record."
+        confirmLabel="Remove"
+        className="w-fit"
+        disabled={remove.pending || ids.length === 0}
+      >
+        Remove {subject}
+      </ConfirmButton>
     </form>
   );
 }

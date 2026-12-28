@@ -314,6 +314,31 @@ describe("FindingsSection", () => {
         screen.getByRole("button", { name: "Apply bulk update" }),
       ).toBeDisabled(),
     );
+
+    // False positives: tick them, give a reason, confirm.
+    fireEvent.click(screen.getAllByLabelText("Select")[0]);
+    fireEvent.click(screen.getAllByLabelText("Select")[1]);
+    fireEvent.click(screen.getByText("Remove selected findings"));
+    const removal = screen
+      .getByRole("button", { name: "Remove 2 findings" })
+      .closest("form")!;
+    fireEvent.change(within(removal).getByLabelText("Reason (optional)"), {
+      target: { value: "False positive" },
+    });
+    fireEvent.click(
+      within(removal).getByRole("button", { name: "Remove 2 findings" }),
+    );
+    expect(posts).toHaveLength(2);
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "Remove 2 findings?" }),
+      ).getByRole("button", { name: "Remove" }),
+    );
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts[2]).toEqual({
+      url: `/api/app/findings/engagements/${engagementProps.engagementId}/remove-findings`,
+      body: { ids: [findingIdOne, findingIdTwo], reason: "False positive" },
+    });
   });
 
   it("preserves bulk selections across severity filters and supports Select visible and Clear selection", async () => {

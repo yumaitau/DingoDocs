@@ -211,7 +211,15 @@ func TestPreviewApplyAndDuplicateDetection(t *testing.T) {
 	// audit trail
 	if n := f.scalar(`select count(*) from audit_events where organisation_id = $1 and action in ('import.previewed','import.applied','evidence.uploaded')`, orgA); n.(int64) != 5 {
 		t.Fatalf("audit rows %v", n)
+	} // A false positive someone removed does not come back with the next scan.
+	f.exec(`update findings set deleted_at = now(), identifier = identifier || '-x' where id = $1`, applied[0].FindingID)
+	for _, item := range f.preview(admin, engagementID, source, "").Items {
+		if item.Title == "Imported issue" && (item.Action != "duplicate" || item.Selected) {
+			t.Fatalf("a removed finding was offered again: %+v", item)
+		}
 	}
+	f.exec(`update findings set deleted_at = null, identifier = left(identifier, -2) where id = $1`, applied[0].FindingID)
+
 }
 
 func TestIngestCreatesDraftsAndJournalNote(t *testing.T) {

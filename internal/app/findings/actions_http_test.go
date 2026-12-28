@@ -158,7 +158,7 @@ func TestFindingActionsHTTP(t *testing.T) {
 			t.Fatal("asset link")
 		}
 		// duplicate identifier: the unique violation explains itself
-		wantAction(t, f.act(path, owner, map[string]any{"templateId": templateID, "identifier": "XSS-1"}), 409, "conflict", "A finding with this identifier already exists on the engagement")
+		wantAction(t, f.act(path, owner, map[string]any{"templateId": templateID, "identifier": "XSS-1"}), 409, "conflict", "A finding with this identifier already exists on the engagement, or was removed from it. Use another identifier.")
 		// unknown asset: FindingScopeError message reaches the user
 		rec = f.act(path, owner, map[string]any{"templateId": templateID, "identifier": "XSS-2", "assetIds": []string{f.id()}})
 		wantAction(t, rec, 422, "action_failed", "")
@@ -629,6 +629,45 @@ values ($1,$2,$3,$4,'annotate-src.png','local',$5,'image/png',68,$6,$7,'internal
 			f.count(`select count(*) from evidence_annotations where source_evidence_id = $1`, evidenceID) != 1 {
 			t.Fatal("annotated version not created")
 		}
+	})
+
+	t.Run("unpublished findings can be removed", func(t *testing.T) {
+		add := func(identifier, status string, published bool) string {
+			id := f.id()
+			f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, severity, status, published_at)
+values ($1,$2,$3,$4,'Scanner noise','low',$5::text::finding_status, case when $6 then now() end)`, id, org, engagement, identifier, status, published)
+			return id
+		}
+		one, two, reviewed := add("NOISE-1", "draft", false), add("NOISE-2", "in_progress", false), add("NOISE-3", "ready_for_review", false)
+		published, issued := add("NOISE-4", "published", true), add("NOISE-5", "qa_approved", false)
+		report := f.id()
+		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, created_by) values ($1,$2,$3,$4,'Issued',$5)`, report, org, client, engagement, ownerID)
+		f.exec(`insert into report_versions (organisation_id, report_id, version, content, immutable, created_by) values ($1,$2,1,'{"findings":[{"identifier":"NOISE-5"}]}',true,$3)`, org, report, ownerID)
+		remove := func(cookie, eng string, body map[string]any) *httptest.ResponseRecorder {
+			return f.act(P+"/engagements/"+eng+"/remove-findings", cookie, body)
+		}
+		live := func() int {
+			return f.count(`select count(*) from findings where engagement_id = $1 and identifier like 'NOISE-%' and deleted_at is null`, engagement)
+		}
+		wantAction(t, remove(readOnly, engagement, map[string]any{"ids": one}), 403, "permission_denied", "")
+		wantAction(t, remove(owner, engagement, map[string]any{}), 422, "action_failed", "Select at least one finding")
+		wantAction(t, remove(owner, otherEngagement, map[string]any{"ids": one}), 422, "action_failed", "Finding record is not available in the active organisation")
+		// One that must stay keeps the whole selection.
+		wantAction(t, remove(owner, engagement, map[string]any{"ids": []string{one, published}}), 422, "action_failed", "NOISE-4 has been published, so it cannot be removed. Close it or hide it from the client instead.")
+		wantAction(t, remove(owner, engagement, map[string]any{"ids": []string{one, issued}}), 422, "action_failed", "NOISE-5 is in a report that has been issued or shared, so it cannot be removed.")
+		wantAction(t, remove(consultant, engagement, map[string]any{"ids": reviewed}), 422, "action_failed", "NOISE-3 is in review. Ask someone who can approve findings to remove it.")
+		if live() != 5 {
+			t.Fatal("a refused removal changed something", live())
+		}
+		wantOK(t, remove(consultant, engagement, map[string]any{"ids": []string{one, two}, "reason": " False positive "}))
+		wantOK(t, remove(owner, engagement, map[string]any{"ids": reviewed}))
+		if live() != 2 || strings.Contains(f.get(P+"/engagements/"+engagement+"/findings", owner).Body.String(), "NOISE-1") {
+			t.Fatal("removed findings are still there", live())
+		}
+		if n := f.count(`select count(*) from audit_events where action = 'finding.removed' and target_id = any($1) and metadata->>'reason' = 'False positive'`, []string{one, two}); n != 2 {
+			t.Fatal("audit", n)
+		}
+		wantAction(t, remove(owner, engagement, map[string]any{"ids": one}), 422, "action_failed", "Finding record is not available in the active organisation")
 	})
 
 	t.Run("a file's classification can be corrected", func(t *testing.T) {
