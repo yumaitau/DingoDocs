@@ -1492,4 +1492,125 @@ func TestNoteEditDeleteAndTimelineDeletePermissions(t *testing.T) {
 	}
 }
 
+func TestTaskEditAndDraftScopeItemDeletion(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	manager := e.user("ScopeTask Manager")
+	consultant := e.user("ScopeTask Consultant")
+	viewer := e.user("ScopeTask Viewer")
+	e.member(org, manager, "organisation_owner")
+	e.member(org, consultant, "consultant")
+	e.member(org, viewer, "read_only")
+
+	clientID := e.client(org, "Harbour ScopeTask Co")
+	engID := e.engagement(org, clientID, "testing", "")
+	otherEngID := e.engagement(org, clientID, "testing", "")
+	e.engagementMember(org, engID, manager, "engagement_manager")
+	e.engagementMember(org, engID, consultant, "consultant")
+	e.engagementMember(org, engID, viewer, "read_only")
+	e.engagementMember(org, otherEngID, manager, "engagement_manager")
+
+	managerCookies := e.sessionCookie(manager, org)
+	consCookies := e.sessionCookie(consultant, org)
+	viewerCookies := e.sessionCookie(viewer, org)
+	base := "/api/app/engagements/engagements/" + engID
+
+	// Create a task and a task on another engagement.
+	if r := e.do("POST", base+"/create-workspace-task", map[string]any{
+		"title": "Verify OAuth", "priority": "normal", "description": "Initial check",
+	}, consCookies, ""); r.Status != 200 {
+		t.Fatalf("create task => %d %s", r.Status, string(r.Raw))
+	}
+	taskID := stringify(e.scalar(`select id::text from tasks where engagement_id = $1 and title = 'Verify OAuth'`, engID))
+	otherTaskID := httpx.NewUUID()
+	e.exec(`insert into tasks (id, organisation_id, engagement_id, title, priority) values ($1, $2, $3, 'Other eng task', 'normal')`,
+		otherTaskID, org, otherEngID)
+
+	// Read-only member cannot edit task (403).
+	if r := e.do("POST", base+"/update-workspace-task", map[string]any{
+		"taskId": taskID, "title": "Nope", "priority": "high",
+	}, viewerCookies, ""); r.Status != 403 {
+		t.Fatalf("viewer update task => %d %s, want 403", r.Status, string(r.Raw))
+	}
+	// Cross-engagement taskId is rejected with 404.
+	if r := e.do("POST", base+"/update-workspace-task", map[string]any{
+		"taskId": otherTaskID, "title": "Cross eng", "priority": "high",
+	}, managerCookies, ""); r.Status != 404 {
+		t.Fatalf("cross-engagement update task => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	// Consultant updates title, priority, assignee, dueAt, and description (200).
+	if r := e.do("POST", base+"/update-workspace-task", map[string]any{
+		"taskId": taskID, "title": "Verify OAuth PKCE", "priority": "urgent",
+		"assigneeId": consultant, "dueAt": "2026-10-20T15:00", "description": "Check code verifier",
+	}, consCookies, ""); r.Status != 200 {
+		t.Fatalf("consultant update task => %d %s", r.Status, string(r.Raw))
+	}
+	if title := e.scalar(`select title from tasks where id = $1`, taskID); title != "Verify OAuth PKCE" {
+		t.Fatalf("updated task title = %v, want Verify OAuth PKCE", title)
+	}
+	if assignee := e.scalar(`select assignee_id::text from tasks where id = $1`, taskID); assignee != consultant {
+		t.Fatalf("updated task assignee = %v, want %s", assignee, consultant)
+	}
+	// Clearing assigneeId and dueAt persists NULLs cleanly.
+	if r := e.do("POST", base+"/update-workspace-task", map[string]any{
+		"taskId": taskID, "title": "Verify OAuth PKCE", "priority": "high",
+		"assigneeId": "", "dueAt": "", "description": "",
+	}, consCookies, ""); r.Status != 200 {
+		t.Fatalf("clear task optional fields => %d %s", r.Status, string(r.Raw))
+	}
+	if assignee := e.scalar(`select assignee_id from tasks where id = $1`, taskID); assignee != nil {
+		t.Fatalf("cleared assignee = %v, want nil", assignee)
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'task.updated'`, org); n != int32(2) {
+		t.Fatalf("task.updated audit count = %v, want 2", n)
+	}
+
+	// Draft scope item deletion: create draft + two items, remove one, approve, then reject deleting from approved scope.
+	if r := e.do("POST", base+"/create-scope-draft", map[string]any{"changeSummary": "Initial draft"}, consCookies, ""); r.Status != 200 {
+		t.Fatalf("create scope draft => %d %s", r.Status, string(r.Raw))
+	}
+	scopeVersionID := stringify(e.scalar(`select id::text from scope_versions where engagement_id = $1 and status = 'draft'`, engID))
+	for _, target := range []struct{ name, val string }{
+		{"Keep API", "https://keep.invalid"},
+		{"Mistake Host", "https://mistake.invalid"},
+	} {
+		if r := e.do("POST", base+"/add-scope-item", map[string]any{
+			"scopeVersionId": scopeVersionID, "name": target.name, "type": "API", "value": target.val, "scopeStatus": "in_scope",
+		}, consCookies, ""); r.Status != 200 {
+			t.Fatalf("add scope item %s => %d %s", target.name, r.Status, string(r.Raw))
+		}
+	}
+	keepID := stringify(e.scalar(`select id::text from scope_items where scope_version_id = $1 and name = 'Keep API'`, scopeVersionID))
+	mistakeID := stringify(e.scalar(`select id::text from scope_items where scope_version_id = $1 and name = 'Mistake Host'`, scopeVersionID))
+
+	if r := e.do("POST", base+"/delete-scope-item", map[string]any{
+		"scopeVersionId": scopeVersionID, "itemId": mistakeID,
+	}, viewerCookies, ""); r.Status != 403 {
+		t.Fatalf("viewer delete scope item => %d %s, want 403", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/delete-scope-item", map[string]any{
+		"scopeVersionId": scopeVersionID, "itemId": mistakeID,
+	}, consCookies, ""); r.Status != 200 {
+		t.Fatalf("consultant delete draft scope item => %d %s", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/delete-scope-item", map[string]any{
+		"scopeVersionId": scopeVersionID, "itemId": mistakeID,
+	}, consCookies, ""); r.Status != 404 {
+		t.Fatalf("repeat delete draft scope item => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'scope.item.deleted'`, org); n != int32(1) {
+		t.Fatalf("scope.item.deleted audit count = %v, want 1", n)
+	}
+
+	// Approve scope version (by manager, respecting SoD) and confirm approved scope items cannot be deleted (409).
+	if r := e.do("POST", base+"/approve-scope-version", map[string]any{"scopeVersionId": scopeVersionID}, managerCookies, ""); r.Status != 200 {
+		t.Fatalf("approve scope version => %d %s", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/delete-scope-item", map[string]any{
+		"scopeVersionId": scopeVersionID, "itemId": keepID,
+	}, managerCookies, ""); r.Status != 409 {
+		t.Fatalf("delete approved scope item => %d %s, want 409", r.Status, string(r.Raw))
+	}
+}
+
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }

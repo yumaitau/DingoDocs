@@ -392,6 +392,40 @@ func (s *Service) UpdateScopeItem(ctx context.Context, a Actor, in UpdateScopeIt
 	return out, err
 }
 
+// DeleteScopeItem removes a scope item from a draft scope version on a
+// writable engagement and records an audit event. Approved versions are
+// immutable and cannot be modified.
+func (s *Service) DeleteScopeItem(ctx context.Context, a Actor, engagementID, scopeVersionID, itemID string) error {
+	return s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireDraftScope(ctx, a, engagementID, scopeVersionID); err != nil {
+			return err
+		}
+		if !db.IsUUID(itemID) {
+			return apperr.NotFound("Scope item was not found")
+		}
+		var name, value string
+		err := s.d.DB.Q(ctx).QueryRow(ctx, `delete from scope_items
+where id = $1 and organisation_id = $2 and engagement_id = $3 and scope_version_id = $4
+returning name, value`, itemID, a.OrganisationID, engagementID, scopeVersionID).Scan(&name, &value)
+		if db.IsNoRows(err) {
+			return apperr.NotFound("Scope item was not found")
+		}
+		if err != nil {
+			return err
+		}
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "scope.item.deleted",
+			TargetType: "scope_item", TargetID: itemID,
+			Metadata: map[string]any{
+				"engagementId":   engagementID,
+				"scopeVersionId": scopeVersionID,
+				"name":           name,
+				"value":          value,
+			},
+		})
+	})
+}
+
 // ApproveScopeVersion mirrors approveScopeVersion.
 func (s *Service) ApproveScopeVersion(ctx context.Context, a Actor, engagementID, scopeVersionID string) (ScopeVersion, error) {
 	if !db.IsUUID(a.OrganisationID) || !db.IsUUID(engagementID) {

@@ -52,6 +52,7 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/engagements/{id}/add-scope-item", detached(h.addScopeItem))
 	g.Post(p+"/engagements/{id}/approve-scope-version", detached(h.approveScopeVersion))
 	g.Post(p+"/engagements/{id}/update-scope-item", detached(h.updateScopeItem))
+	g.Post(p+"/engagements/{id}/delete-scope-item", detached(h.deleteScopeItem))
 	g.Post(p+"/engagements/{id}/create-asset", detached(h.createAsset))
 	g.Post(p+"/engagements/{id}/update-asset", detached(h.updateAsset))
 	g.Post(p+"/engagements/{id}/delete-asset", detached(h.deleteAsset))
@@ -66,6 +67,7 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/engagements/{id}/create-timeline-entry", detached(h.createTimelineEntry))
 	g.Post(p+"/engagements/{id}/delete-timeline-entry", detached(h.deleteTimelineEntry))
 	g.Post(p+"/engagements/{id}/create-workspace-task", detached(h.createWorkspaceTask))
+	g.Post(p+"/engagements/{id}/update-workspace-task", detached(h.updateWorkspaceTask))
 	g.Post(p+"/engagements/{id}/log-workspace-time", detached(h.logWorkspaceTime))
 	g.Post(p+"/engagements/{id}/delete-time-entry", detached(h.deleteTimeEntry))
 	g.Post(p+"/engagements/{id}/transition-engagement", detached(h.transitionEngagement))
@@ -774,6 +776,23 @@ func (h *handlers) updateScopeItem(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *handlers) deleteScopeItem(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	versionID := val.str(in, "scopeVersionId", strSpec{uuid: true})
+	itemID := val.str(in, "itemId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		return h.s.DeleteScopeItem(ctx, a, id, *versionID, *itemID)
+	})
+}
+
 // validUUIDs filters getAll() values: invalid ids would make the Postgres
 // uuid cast fail (a DB error -> fallback message in TS); treat them as a
 // scope miss, which the TS user also saw as a failed action.
@@ -1099,6 +1118,57 @@ func (h *handlers) createWorkspaceTask(w http.ResponseWriter, r *http.Request) {
 		})
 		return err
 	})
+}
+
+func (h *handlers) updateWorkspaceTask(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	taskID := val.str(in, "taskId", strSpec{uuid: true})
+	title := val.str(in, "title", strSpec{trim: true, min: 2, max: 200})
+	description := val.str(in, "description", optionalTextSpec)
+	priority := val.str(in, "priority", strSpec{enum: taskPriorities})
+	assignee := val.str(in, "assigneeId", strSpec{uuid: true, literalEmpty: true, optional: true})
+	dueAt := val.str(in, "dueAt", strSpec{optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var due *time.Time
+	if deref(dueAt) != "" {
+		t, err := ParseDateTimeInTimeZone(*dueAt, actor.TimeZone)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		due = &t
+	}
+	err := h.tenant(r, actor, func(ctx context.Context) error {
+		var engID *string
+		err := h.d.DB.Q(ctx).QueryRow(ctx, `select engagement_id::text from tasks where id = $1 and organisation_id = $2 limit 1`,
+			*taskID, actor.OrganisationID).Scan(&engID)
+		if db.IsNoRows(err) || deref(engID) != id {
+			return apperr.NotFound("Task was not found")
+		}
+		if err != nil {
+			return err
+		}
+		_, err = h.s.UpdateWorkspaceTask(ctx, actor, *taskID, TaskPatch{
+			Title:       title,
+			Priority:    priority,
+			Description: patchValue[string]{set: true, value: emptyToNil(description)},
+			AssigneeID:  patchValue[string]{set: true, value: emptyToNil(assignee)},
+			DueAt:       patchValue[time.Time]{set: true, value: due},
+		})
+		return err
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
 }
 
 func (h *handlers) logWorkspaceTime(w http.ResponseWriter, r *http.Request) {

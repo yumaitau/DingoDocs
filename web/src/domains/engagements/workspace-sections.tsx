@@ -383,6 +383,11 @@ function MethodologySection({ engagementId }: SectionProps) {
 function ScopeSection({ workspace, engagementId }: SectionProps) {
   const current = workspace.currentScope;
   const draft = current?.status === "draft" ? current : null;
+  const readOnly =
+    Boolean(workspace.engagement.archivedAt) ||
+    workspace.engagement.status === "archived" ||
+    workspace.engagement.status === "cancelled";
+  const canManageScope = (workspace.canManageScope ?? true) && !readOnly;
   return (
     <Stack>
       <SectionHeader
@@ -508,11 +513,34 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                   {item.value}
                 </p>
               </div>
-              <StatusPill
-                tone={item.scopeStatus === "excluded" ? "warning" : "success"}
-              >
-                {item.scopeStatus.replaceAll("_", " ")}
-              </StatusPill>
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusPill
+                  tone={item.scopeStatus === "excluded" ? "warning" : "success"}
+                >
+                  {item.scopeStatus.replaceAll("_", " ")}
+                </StatusPill>
+                {draft && canManageScope ? (
+                  <ActionForm
+                    path={action(engagementId, "delete-scope-item")}
+                    reset={false}
+                  >
+                    <input
+                      type="hidden"
+                      name="scopeVersionId"
+                      value={draft.id}
+                    />
+                    <input type="hidden" name="itemId" value={item.id} />
+                    <ConfirmButton
+                      title="Remove scope item?"
+                      description={`Remove "${item.name}" (${item.value}) from draft scope v${draft.version}?`}
+                      confirmLabel="Remove item"
+                      aria-label={`Remove ${item.name}`}
+                    >
+                      Remove
+                    </ConfirmButton>
+                  </ActionForm>
+                ) : null}
+              </div>
             </div>
             {item.exclusionReason ? (
               <p className="mt-2 text-sm text-slate-600">
@@ -1750,11 +1778,42 @@ function TimelineSection({
   );
 }
 
+function toDateTimeLocalValue(iso: string | null, timeZone: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(date);
+    const get = (type: string) =>
+      parts.find((part) => part.type === type)?.value ?? "";
+    const year = get("year");
+    const month = get("month");
+    const day = get("day");
+    const hour = get("hour");
+    const minute = get("minute");
+    if (year && month && day && hour && minute) {
+      return `${year}-${month}-${day}T${hour}:${minute}`;
+    }
+  } catch {
+    // Fall back to UTC slice when timeZone is unsupported.
+  }
+  return date.toISOString().slice(0, 16);
+}
+
 function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
   const [search, setSearch] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [urgencyFilter, setUrgencyFilter] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const readOnly =
     Boolean(workspace.engagement.archivedAt) ||
     workspace.engagement.status === "archived" ||
@@ -1985,41 +2044,132 @@ function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
           const assigneeLabel = task.assigneeId
             ? `Assigned to ${memberNames.get(task.assigneeId) ?? "team member"}`
             : "Unassigned";
+          const isEditing = canCreate && editingTaskId === task.id;
           return (
-            <article
-              key={task.id}
-              className="flex flex-wrap items-start justify-between gap-3 border-b p-4 last:border-b-0"
-            >
-              <div className="min-w-0">
-                <h3 className="font-medium">{task.title}</h3>
-                {task.description ? (
-                  <p className="mt-1 text-sm text-slate-500">
-                    {task.description}
+            <article key={task.id} className="border-b p-4 last:border-b-0">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-medium">{task.title}</h3>
+                  {task.description ? (
+                    <p className="mt-1 text-sm text-slate-500">
+                      {task.description}
+                    </p>
+                  ) : null}
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    {assigneeLabel}
+                    {task.dueAt
+                      ? ` · Due ${formatDateTime(task.dueAt, timeZone)}`
+                      : ""}
                   </p>
-                ) : null}
-                <p className="mt-1.5 text-xs text-slate-500">
-                  {assigneeLabel}
-                  {task.dueAt
-                    ? ` · Due ${formatDateTime(task.dueAt, timeZone)}`
-                    : ""}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {readOnly ? (
-                  <StatusPill tone="neutral">
-                    {task.status.replaceAll("_", " ")}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {readOnly ? (
+                    <StatusPill tone="neutral">
+                      {task.status.replaceAll("_", " ")}
+                    </StatusPill>
+                  ) : (
+                    <TaskStatusSelect
+                      taskId={task.id}
+                      status={task.status}
+                      statuses={allTaskStatuses}
+                    />
+                  )}
+                  <StatusPill tone={priorityTone(task.priority)}>
+                    {task.priority}
                   </StatusPill>
-                ) : (
-                  <TaskStatusSelect
-                    taskId={task.id}
-                    status={task.status}
-                    statuses={allTaskStatuses}
-                  />
-                )}
-                <StatusPill tone={priorityTone(task.priority)}>
-                  {task.priority}
-                </StatusPill>
+                  {canCreate ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      aria-label={`Edit ${task.title}`}
+                      aria-expanded={isEditing}
+                      onClick={() =>
+                        setEditingTaskId(isEditing ? null : task.id)
+                      }
+                    >
+                      {isEditing ? "Close" : "Edit"}
+                    </Button>
+                  ) : null}
+                </div>
               </div>
+              {isEditing ? (
+                <ActionForm
+                  key={`${task.id}:${task.title}:${task.priority}:${task.assigneeId ?? ""}:${task.dueAt ?? ""}:${task.description ?? ""}`}
+                  path={action(engagementId, "update-workspace-task")}
+                  reset={false}
+                  onDone={() => setEditingTaskId(null)}
+                  aria-label={`Edit ${task.title}`}
+                  className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
+                >
+                  <input type="hidden" name="taskId" value={task.id} />
+                  <Field label="Title" wide>
+                    <input
+                      className={field}
+                      name="title"
+                      maxLength={200}
+                      defaultValue={task.title}
+                      required
+                    />
+                  </Field>
+                  <Field label="Priority">
+                    <select
+                      className={field}
+                      name="priority"
+                      defaultValue={task.priority}
+                    >
+                      <option value="low">low</option>
+                      <option value="normal">normal</option>
+                      <option value="high">high</option>
+                      <option value="urgent">urgent</option>
+                    </select>
+                  </Field>
+                  <Field label="Assignee">
+                    <select
+                      className={field}
+                      name="assigneeId"
+                      defaultValue={task.assigneeId ?? ""}
+                    >
+                      <option value="">Unassigned</option>
+                      {workspace.members.map((member) => (
+                        <option key={member.userId} value={member.userId}>
+                          {member.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Due">
+                    <input
+                      className={field}
+                      name="dueAt"
+                      type="datetime-local"
+                      defaultValue={toDateTimeLocalValue(task.dueAt, timeZone)}
+                    />
+                  </Field>
+                  <Field label="Description" wide>
+                    <textarea
+                      className={area}
+                      name="description"
+                      rows={3}
+                      maxLength={10000}
+                      defaultValue={task.description ?? ""}
+                    />
+                  </Field>
+                  <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                    <Button type="submit" size="sm">
+                      Save changes
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setEditingTaskId(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </ActionForm>
+              ) : null}
             </article>
           );
         })}

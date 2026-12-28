@@ -416,6 +416,22 @@ describe("Managed engagement workspace sections", () => {
       url: `/api/app/engagements/engagements/${engagementId}/approve-scope-version`,
       body: { scopeVersionId: "sv-2" },
     });
+
+    // Confirmed draft scope item removal posts to delete-scope-item.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove Payments API" }),
+    );
+    const removeScopeDialog = await screen.findByRole("dialog", {
+      name: "Remove scope item?",
+    });
+    fireEvent.click(
+      within(removeScopeDialog).getByRole("button", { name: "Remove item" }),
+    );
+    await waitFor(() => expect(editPosts).toHaveLength(4));
+    expect(editPosts[3]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/delete-scope-item`,
+      body: { scopeVersionId: "sv-2", itemId: "item-1" },
+    });
   });
 
   it("renders AssetsSection empty and populated states and creates assets linked to scope items", async () => {
@@ -1225,6 +1241,36 @@ describe("Managed engagement workspace sections", () => {
       title: "Draft executive summary",
       priority: "high",
       assigneeId: "user-1",
+    });
+
+    // Inline task edit opens on demand, pre-fills values, and submits update-workspace-task.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit Retest token validation" }),
+    );
+    const editTaskForm = screen.getByRole("form", {
+      name: "Edit Retest token validation",
+    });
+    expect(within(editTaskForm).getByLabelText("Due")).toHaveValue(
+      "2026-08-12T14:00",
+    );
+    fireEvent.change(within(editTaskForm).getByLabelText("Title"), {
+      target: { value: "Retest JWT audience validation" },
+    });
+    fireEvent.change(within(editTaskForm).getByLabelText("Priority"), {
+      target: { value: "high" },
+    });
+    fireEvent.submit(editTaskForm);
+    await waitFor(() => expect(taskPosts).toHaveLength(3));
+    expect(taskPosts[2]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/update-workspace-task`,
+      body: {
+        taskId: "task-1",
+        title: "Retest JWT audience validation",
+        priority: "high",
+        assigneeId: "user-1",
+        dueAt: "2026-08-12T14:00",
+        description: "Verify audience claim checks.",
+      },
     });
 
     // TimeSection
