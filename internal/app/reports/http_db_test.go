@@ -639,8 +639,12 @@ func TestReportTemplateClientVisibilityChunkedActionsAndArchivedEdit(t *testing.
 		t.Fatalf("owner dropdown leaked deleted-client template: %+v", ownerReports.Templates)
 	}
 	ownerTpls := decode[struct {
-		Templates []templateCard `json:"templates"`
+		Templates          []templateCard `json:"templates"`
+		CanManageTemplates bool           `json:"canManageTemplates"`
 	}](t, h.do("GET", "/api/app/reports/templates", nil, false))
+	if !ownerTpls.CanManageTemplates {
+		t.Fatal("expected owner canManageTemplates=true on /templates")
+	}
 	if hasTemplateCard(ownerTpls.Templates, deletedTplID) {
 		t.Fatalf("owner templates page leaked deleted-client template: %+v", ownerTpls.Templates)
 	}
@@ -666,8 +670,12 @@ func TestReportTemplateClientVisibilityChunkedActionsAndArchivedEdit(t *testing.
 		t.Fatalf("consultant dropdown leaked hidden or deleted-client template: %+v", consReports.Templates)
 	}
 	consTpls := decode[struct {
-		Templates []templateCard `json:"templates"`
+		Templates          []templateCard `json:"templates"`
+		CanManageTemplates bool           `json:"canManageTemplates"`
 	}](t, h.doAs(consultantCookie, "GET", "/api/app/reports/templates", nil, false))
+	if consTpls.CanManageTemplates {
+		t.Fatal("expected consultant canManageTemplates=false on /templates")
+	}
 	if !hasTemplateCard(consTpls.Templates, orgTplID) || !hasTemplateCard(consTpls.Templates, visibleTplID) {
 		t.Fatalf("consultant templates page missing visible templates: %+v", consTpls.Templates)
 	}

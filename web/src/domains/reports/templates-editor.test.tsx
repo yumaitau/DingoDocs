@@ -152,6 +152,41 @@ describe("TemplatesPage, NewTemplatePage, and TemplatePage", () => {
     ).toBeInTheDocument();
   });
 
+  it("hides report template management controls when canManageTemplates is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          canManageTemplates: false,
+          templates: [
+            {
+              id: "tpl-latest",
+              name: "Standard Pentest",
+              version: 3,
+              clientId: null,
+              supersededAt: null,
+              sections: [{ id: "s1", type: "cover" }],
+            },
+          ],
+        }),
+      ),
+    );
+
+    renderRoutes(
+      [{ path: "/templates", element: <TemplatesPage /> }],
+      "/templates",
+    );
+
+    expect(await screen.findByText("Standard Pentest")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Open template builder" }),
+    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "Edit layout" })).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Use as starting point" }),
+    ).toBeNull();
+  });
+
   it("prefills NewTemplatePage from ?copy, switches starters, and saves with redirect", async () => {
     const assign = vi
       .spyOn(browserNavigation, "assign")

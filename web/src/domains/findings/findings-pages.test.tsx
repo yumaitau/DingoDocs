@@ -1521,4 +1521,68 @@ describe("FindingsLibraryPage", () => {
       ).getByRole("link", { name: "Previous" }),
     ).toHaveAttribute("href", "/findings-library");
   });
+
+  it("hides template creation, revision, review, and matrix write forms when canManageTemplates is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          canManageTemplates: false,
+          templates: [
+            {
+              id: "tpl-ro",
+              stableKey: "weak-tls",
+              version: 1,
+              title: "Weak TLS configuration",
+              summary: "Legacy protocols are accepted.",
+              executiveDescription: null,
+              technicalDescription: "TLS 1.0 and 1.1 enabled.",
+              businessImpact: null,
+              technicalImpact: null,
+              likelihood: null,
+              severity: "medium",
+              riskRationale: null,
+              remediation: "Disable TLS 1.0 and 1.1.",
+              verificationSteps: null,
+              references: [],
+              tags: ["tls"],
+              assessmentTypes: ["Web application"],
+              mappings: [],
+              reviewStatus: "draft",
+              supersededAt: null,
+            },
+          ],
+          clients: [],
+          matrices: [
+            {
+              id: "m-1",
+              name: "Standard 5x5",
+              version: 2,
+              clientId: null,
+              isDefault: true,
+            },
+          ],
+          timeZone: "Australia/Sydney",
+          pagination: { page: 1, pageSize: 25, total: 1 },
+        }),
+      ),
+    );
+
+    renderRoutes(
+      [{ path: "/findings-library", element: <FindingsLibraryPage /> }],
+      "/findings-library",
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Weak TLS configuration" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Standard 5x5 · v2")).toBeInTheDocument();
+    expect(screen.queryByText("New finding template")).toBeNull();
+    expect(screen.queryByText("Risk matrix configuration")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Save risk matrix version" }),
+    ).toBeNull();
+    expect(screen.queryByText("Create revised version")).toBeNull();
+    expect(screen.queryByText("Independent review")).toBeNull();
+  });
 });

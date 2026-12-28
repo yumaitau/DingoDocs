@@ -111,6 +111,7 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 	}
 	var templates []Template
 	var matrices []RiskMatrix
+	var canManageTemplates bool
 	clients := []libraryClient{}
 	err = x.run(r, a, func(ctx context.Context) error {
 		var err error
@@ -137,7 +138,13 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		matrices, err = x.svc.ListVisibleRiskMatrices(ctx, a)
-		return err
+		if err != nil {
+			return err
+		}
+		if _, permErr := x.checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.TemplateManage, ""); permErr == nil {
+			canManageTemplates = true
+		}
+		return nil
 	})
 	if err != nil {
 		x.writeErr(w, r, err)
@@ -152,7 +159,8 @@ func (x *actions) library(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, LibraryData{
 		Templates: matches[first:min(first+libraryPageSize, len(matches))],
 		Clients:   clients, Matrices: matrices, TimeZone: a.TimeZone,
-		Pagination: LibraryPagination{Page: page, PageSize: libraryPageSize, Total: len(matches)},
+		CanManageTemplates: canManageTemplates,
+		Pagination:         LibraryPagination{Page: page, PageSize: libraryPageSize, Total: len(matches)},
 	})
 }
 
@@ -168,11 +176,12 @@ type LibraryPagination struct {
 
 // LibraryData is what the findings-library page rendered from.
 type LibraryData struct {
-	Templates  []Template        `json:"templates"`
-	Clients    []libraryClient   `json:"clients"`
-	Matrices   []RiskMatrix      `json:"matrices"`
-	TimeZone   string            `json:"timeZone"`
-	Pagination LibraryPagination `json:"pagination"`
+	Templates          []Template        `json:"templates"`
+	Clients            []libraryClient   `json:"clients"`
+	Matrices           []RiskMatrix      `json:"matrices"`
+	TimeZone           string            `json:"timeZone"`
+	CanManageTemplates bool              `json:"canManageTemplates"`
+	Pagination         LibraryPagination `json:"pagination"`
 }
 
 // FilterLibrary mirrors the findings-library page's in-memory filters.

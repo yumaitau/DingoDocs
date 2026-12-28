@@ -958,6 +958,7 @@ func (h *handlers) templatesPageData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cards := []templateCard{}
+	var canManageTemplates bool
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		var targs db.Args
 		tWhere := templateVisibilityWhere(actor, &targs)
@@ -997,6 +998,9 @@ where `+tWhere+` order by t.created_at desc, t.id desc`, targs.Values()...)
 			c.Sections = emptyList(def.Sections)
 			cards = append(cards, c)
 		}
+		if _, permErr := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.TemplateManage, ""); permErr == nil {
+			canManageTemplates = true
+		}
 		return nil
 	})
 	if err != nil {
@@ -1005,8 +1009,9 @@ where `+tWhere+` order by t.created_at desc, t.id desc`, targs.Values()...)
 	}
 	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, struct {
-		Templates []templateCard `json:"templates"`
-	}{cards})
+		Templates          []templateCard `json:"templates"`
+		CanManageTemplates bool           `json:"canManageTemplates"`
+	}{cards, canManageTemplates})
 }
 
 type newTemplatePage struct {

@@ -57,6 +57,7 @@ type LibraryData = {
     isDefault: boolean;
   }>;
   timeZone: string;
+  canManageTemplates?: boolean;
   pagination: { page: number; pageSize: number; total: number };
 };
 
@@ -111,6 +112,7 @@ export default function FindingsLibraryPage() {
   const clientNames = new Map(
     (data?.clients ?? []).map((client) => [client.id, client.name]),
   );
+  const canManageTemplates = data?.canManageTemplates ?? true;
   const listRef = useRef<HTMLElement>(null);
   const shownPage = useRef(page);
   useEffect(() => {
@@ -139,95 +141,124 @@ export default function FindingsLibraryPage() {
         description="Versioned, reviewed language and accessible risk models for consistent assessment findings."
       />
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.65fr)]">
-          <details className="self-start rounded-xl border bg-paper p-5">
-            <summary className="cursor-pointer">
-              <Plus className="mr-2 inline size-4" aria-hidden="true" />
-              <h2 className="inline font-semibold">New finding template</h2>
-            </summary>
-            <TemplateForm
-              onSubmit={createAction.onSubmit}
-              error={createAction.error}
-              pending={createAction.pending}
-              submit="Create draft template"
-              includeStableKey
-            />
-          </details>
+        {data && canManageTemplates ? (
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.65fr)]">
+            <details className="self-start rounded-xl border bg-paper p-5">
+              <summary className="cursor-pointer">
+                <Plus className="mr-2 inline size-4" aria-hidden="true" />
+                <h2 className="inline font-semibold">New finding template</h2>
+              </summary>
+              <TemplateForm
+                onSubmit={createAction.onSubmit}
+                error={createAction.error}
+                pending={createAction.pending}
+                submit="Create draft template"
+                includeStableKey
+              />
+            </details>
+            <details className="self-start rounded-xl border bg-paper p-5">
+              <summary className="cursor-pointer">
+                <SlidersHorizontal
+                  className="mr-2 inline size-4"
+                  aria-hidden="true"
+                />
+                <h2 className="inline font-semibold">
+                  Risk matrix configuration
+                </h2>
+              </summary>
+              <p className="mt-1 text-sm text-slate-500">
+                Store organisation-wide or client-specific likelihood/impact
+                ratings. Every colour must have a text label.
+              </p>
+              <form onSubmit={matrixAction.onSubmit} className="mt-4 space-y-3">
+                <Field label="Matrix name">
+                  <input
+                    className={field}
+                    name="name"
+                    minLength={2}
+                    maxLength={120}
+                    required
+                  />
+                </Field>
+                <Field label="Client scope">
+                  <select className={field} name="clientId" defaultValue="">
+                    <option value="">All clients</option>
+                    {data.clients.map((client) => (
+                      <option key={client.id} value={client.id}>
+                        {client.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Definition (JSON)">
+                  <textarea
+                    className={`${area} min-h-56 font-mono text-xs`}
+                    name="definition"
+                    required
+                    defaultValue={defaultMatrix}
+                  />
+                </Field>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="isDefault" />
+                  Default matrix for this scope
+                </label>
+                <ActionError error={matrixAction.error} />
+                <Button type="submit" disabled={matrixAction.pending}>
+                  Save risk matrix version
+                </Button>
+              </form>
+              {data.matrices.length ? (
+                <ul className="mt-5 divide-y border-t text-sm">
+                  {data.matrices.map((matrix) => (
+                    <li
+                      key={matrix.id}
+                      className="flex justify-between gap-3 py-2"
+                    >
+                      <span>
+                        {matrix.name} · v{matrix.version}
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        {matrix.clientId
+                          ? clientNames.get(matrix.clientId)
+                            ? `Client: ${clientNames.get(matrix.clientId)}`
+                            : "Client"
+                          : "Organisation"}
+                        {matrix.isDefault ? " · default" : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </details>
+          </div>
+        ) : data && data.matrices.length ? (
           <details className="self-start rounded-xl border bg-paper p-5">
             <summary className="cursor-pointer">
               <SlidersHorizontal
                 className="mr-2 inline size-4"
                 aria-hidden="true"
               />
-              <h2 className="inline font-semibold">
-                Risk matrix configuration
-              </h2>
+              <h2 className="inline font-semibold">Risk matrices</h2>
             </summary>
-            <p className="mt-1 text-sm text-slate-500">
-              Store organisation-wide or client-specific likelihood/impact
-              ratings. Every colour must have a text label.
-            </p>
-            <form onSubmit={matrixAction.onSubmit} className="mt-4 space-y-3">
-              <Field label="Matrix name">
-                <input
-                  className={field}
-                  name="name"
-                  minLength={2}
-                  maxLength={120}
-                  required
-                />
-              </Field>
-              <Field label="Client scope">
-                <select className={field} name="clientId" defaultValue="">
-                  <option value="">All clients</option>
-                  {data?.clients.map((client) => (
-                    <option key={client.id} value={client.id}>
-                      {client.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Definition (JSON)">
-                <textarea
-                  className={`${area} min-h-56 font-mono text-xs`}
-                  name="definition"
-                  required
-                  defaultValue={defaultMatrix}
-                />
-              </Field>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="isDefault" />
-                Default matrix for this scope
-              </label>
-              <ActionError error={matrixAction.error} />
-              <Button type="submit" disabled={matrixAction.pending}>
-                Save risk matrix version
-              </Button>
-            </form>
-            {data?.matrices.length ? (
-              <ul className="mt-5 divide-y border-t text-sm">
-                {data.matrices.map((matrix) => (
-                  <li
-                    key={matrix.id}
-                    className="flex justify-between gap-3 py-2"
-                  >
-                    <span>
-                      {matrix.name} · v{matrix.version}
-                    </span>
-                    <span className="text-xs text-slate-500">
-                      {matrix.clientId
-                        ? clientNames.get(matrix.clientId)
-                          ? `Client: ${clientNames.get(matrix.clientId)}`
-                          : "Client"
-                        : "Organisation"}
-                      {matrix.isDefault ? " · default" : ""}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <ul className="mt-4 divide-y border-t text-sm">
+              {data.matrices.map((matrix) => (
+                <li key={matrix.id} className="flex justify-between gap-3 py-2">
+                  <span>
+                    {matrix.name} · v{matrix.version}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {matrix.clientId
+                      ? clientNames.get(matrix.clientId)
+                        ? `Client: ${clientNames.get(matrix.clientId)}`
+                        : "Client"
+                      : "Organisation"}
+                    {matrix.isDefault ? " · default" : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
           </details>
-        </div>
+        ) : null}
 
         <section ref={listRef} className="scroll-mt-4">
           <form
@@ -333,7 +364,12 @@ export default function FindingsLibraryPage() {
               </div>
             ) : null}
             {data?.templates.map((row) => (
-              <TemplateRecord key={row.id} row={row} timeZone={data.timeZone} />
+              <TemplateRecord
+                key={row.id}
+                row={row}
+                timeZone={data.timeZone}
+                canManageTemplates={canManageTemplates}
+              />
             ))}
             {data && !data.templates.length ? (
               <div className="rounded-xl border bg-paper p-12 text-center text-sm text-slate-500">
@@ -409,9 +445,11 @@ function LibraryPages({
 function TemplateRecord({
   row,
   timeZone,
+  canManageTemplates,
 }: {
   row: Template;
   timeZone: string;
+  canManageTemplates: boolean;
 }) {
   const revise = useFormAction(
     `/api/app/findings/templates/${encodeURIComponent(row.id)}/revise`,
@@ -451,7 +489,13 @@ function TemplateRecord({
         <summary className="cursor-pointer px-5 py-3 text-sm font-medium">
           Details and review
         </summary>
-        <div className="grid grid-cols-1 gap-5 p-5 pt-2 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.5fr)]">
+        <div
+          className={cn(
+            "grid grid-cols-1 gap-5 p-5 pt-2",
+            canManageTemplates &&
+              "xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.5fr)]",
+          )}
+        >
           <div>
             <dl className="grid gap-3 text-sm sm:grid-cols-2">
               <Item
@@ -483,7 +527,7 @@ function TemplateRecord({
                 }
               />
             </dl>
-            {!row.supersededAt ? (
+            {canManageTemplates && !row.supersededAt ? (
               <details className="mt-4 rounded-lg border p-4">
                 <summary className="cursor-pointer font-medium">
                   Create revised version
@@ -498,11 +542,13 @@ function TemplateRecord({
               </details>
             ) : null}
           </div>
-          <ReviewControls
-            id={row.id}
-            status={row.reviewStatus}
-            superseded={Boolean(row.supersededAt)}
-          />
+          {canManageTemplates ? (
+            <ReviewControls
+              id={row.id}
+              status={row.reviewStatus}
+              superseded={Boolean(row.supersededAt)}
+            />
+          ) : null}
         </div>
       </details>
     </article>

@@ -36,11 +36,14 @@ export function TemplatesPage() {
   const { data, error } = useQuery({
     queryKey: ["reports", "templates"],
     queryFn: () =>
-      api<{ templates: TemplateCard[] }>("/api/app/reports/templates"),
+      api<{ templates: TemplateCard[]; canManageTemplates?: boolean }>(
+        "/api/app/reports/templates",
+      ),
   });
   throwIfNotFound(error);
 
   const templates = data?.templates ?? [];
+  const canManageTemplates = data?.canManageTemplates ?? true;
   const normalisedQuery = query.trim().toLowerCase();
   const filteredTemplates = templates.filter((template) => {
     if (versionFilter === "latest" && template.supersededAt) return false;
@@ -66,20 +69,22 @@ export function TemplatesPage() {
         description="Versioned organisation and client report structures, branding, approvals, signatures, and page furniture."
       />
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-        <section className="rounded-xl border bg-paper p-5">
-          <div className="flex items-center gap-2">
-            <Plus className="size-4" />
-            <h2 className="font-semibold">New report template</h2>
-          </div>
-          <p className="mt-2 text-sm text-slate-600">
-            Create reusable report layouts with drag-and-drop text, commands,
-            screenshots and engagement data. Start with the OSAI exam structure,
-            a professional pentest report, or a blank page.
-          </p>
-          <Button asChild className="mt-4">
-            <Link to="/templates/new">Open template builder</Link>
-          </Button>
-        </section>
+        {data && canManageTemplates ? (
+          <section className="rounded-xl border bg-paper p-5">
+            <div className="flex items-center gap-2">
+              <Plus className="size-4" />
+              <h2 className="font-semibold">New report template</h2>
+            </div>
+            <p className="mt-2 text-sm text-slate-600">
+              Create reusable report layouts with drag-and-drop text, commands,
+              screenshots and engagement data. Start with the OSAI exam
+              structure, a professional pentest report, or a blank page.
+            </p>
+            <Button asChild className="mt-4">
+              <Link to="/templates/new">Open template builder</Link>
+            </Button>
+          </section>
+        ) : null}
         {!data ? (
           <PageLoading />
         ) : (
@@ -169,24 +174,26 @@ export function TemplatesPage() {
                       </span>
                     ))}
                   </div>
-                  <div className="mt-5 flex gap-3">
-                    {!template.supersededAt && (
+                  {canManageTemplates ? (
+                    <div className="mt-5 flex gap-3">
+                      {!template.supersededAt && (
+                        <Button asChild variant="secondary">
+                          <Link
+                            to={`/templates/${encodeURIComponent(template.id)}`}
+                          >
+                            Edit layout
+                          </Link>
+                        </Button>
+                      )}
                       <Button asChild variant="secondary">
                         <Link
-                          to={`/templates/${encodeURIComponent(template.id)}`}
+                          to={`/templates/new?copy=${encodeURIComponent(template.id)}`}
                         >
-                          Edit layout
+                          Use as starting point
                         </Link>
                       </Button>
-                    )}
-                    <Button asChild variant="secondary">
-                      <Link
-                        to={`/templates/new?copy=${encodeURIComponent(template.id)}`}
-                      >
-                        Use as starting point
-                      </Link>
-                    </Button>
-                  </div>
+                    </div>
+                  ) : null}
                 </article>
               ))}
               {!templates.length ? (

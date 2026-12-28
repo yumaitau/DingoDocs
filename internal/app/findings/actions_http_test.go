@@ -1069,6 +1069,14 @@ func TestFindingsAndEvidenceEnforceActiveClient(t *testing.T) {
 		t.Fatalf("owner findings section => %d %s, want restricted evidence visible", rec.Code, rec.Body.String())
 	}
 
+	// Findings library reports canManageTemplates accurately per role.
+	if rec := f.get("/api/app/findings/library", owner); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"canManageTemplates":true`) {
+		t.Fatalf("owner library => %d %s, want canManageTemplates=true", rec.Code, rec.Body.String())
+	}
+	if rec := f.get("/api/app/findings/library", visConsultant); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"canManageTemplates":false`) {
+		t.Fatalf("consultant library => %d %s, want canManageTemplates=false", rec.Code, rec.Body.String())
+	}
+
 	// Unassigned consultant receives 404 before body validation on bulk-update.
 	if rec := f.act("/api/app/findings/engagements/"+visEng+"/bulk-update", unassigned, map[string]any{"status": "bogus"}); rec.Code != 404 {
 		t.Fatalf("unassigned bulk-update => %d %s, want 404 before validation", rec.Code, rec.Body.String())
