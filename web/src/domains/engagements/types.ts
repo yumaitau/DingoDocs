@@ -216,6 +216,7 @@ export type RunbookTemplate = {
   name: string;
   description: string | null;
   assessmentTypes: string[];
+  tags?: string[];
   version: number;
   status: string;
   steps: Array<{
@@ -223,6 +224,9 @@ export type RunbookTemplate = {
     position: number;
     title: string;
     procedure: string;
+    objective?: string | null;
+    expectedEvidence?: string | null;
+    required?: boolean;
   }>;
 };
 

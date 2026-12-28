@@ -14,6 +14,8 @@ Use **Imports & Exports** to stage scanner and platform exports across 21 suppor
 
 When an engagement has more than a dozen assets or evidence files, the lists for linking them gain a search box. The **Select** button beside it ticks every match, and items you have ticked stay selected when a search hides them.
 
+On **Runbooks**, **Edit** changes a draft directly. Editing a published runbook makes a new draft version; the published one stays in use until you publish that draft, and engagements keep the steps they already have.
+
 On **Schedule**, a recurring engagement's next occurrence starts with the same assets, team and scope. The scope arrives as a draft that must be approved again, and client portal access is granted afresh.
 
 On the **Methodology** tab, each runbook step shows its notes, linked finding, evidence and task, and who finished it and when, including on archived engagements. **Show outstanding steps only** hides finished steps.

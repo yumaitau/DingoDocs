@@ -76,6 +76,7 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/engagements/{id}/update-details", detached(h.updateEngagementDetails))
 	// runbooks.ts
 	g.Post(p+"/create-runbook-template", detached(h.createRunbookTemplate))
+	g.Post(p+"/revise-runbook-template", detached(h.reviseRunbookTemplate))
 	g.Post(p+"/publish-runbook-template", detached(h.publishRunbookTemplate))
 	g.Post(p+"/archive-runbook-template", detached(h.archiveRunbookTemplate))
 	g.Post(p+"/engagements/{id}/apply-runbook-template", detached(h.applyRunbookTemplate))
@@ -1353,14 +1354,26 @@ func (h *handlers) createRunbookTemplate(w http.ResponseWriter, r *http.Request)
 		h.fail(w, r, err)
 		return
 	}
+	template, err := readRunbookTemplate(in)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.CreateRunbookTemplate(ctx, a, template)
+		return err
+	})
+}
+
+// readRunbookTemplate reads the form that creates or revises a runbook.
+func readRunbookTemplate(in input) (TemplateInput, error) {
 	var val v
 	name := val.str(in, "name", strSpec{trim: true, min: 3, max: 160})
 	description := val.str(in, "description", strSpec{trim: true, max: 2_000, optional: true})
 	types := val.str(in, "assessmentTypes", strSpec{max: 10_000, optional: true})
 	tags := val.str(in, "tags", strSpec{max: 10_000, optional: true})
 	if err := val.err(); err != nil {
-		h.fail(w, r, err)
-		return
+		return TemplateInput{}, err
 	}
 	trimAll := func(values []string) []string {
 		for i := range values {
@@ -1372,6 +1385,7 @@ func (h *handlers) createRunbookTemplate(w http.ResponseWriter, r *http.Request)
 	objectives := trimAll(in.all("stepObjective"))
 	procedures := trimAll(in.all("stepProcedure"))
 	expected := trimAll(in.all("stepExpectedEvidence"))
+	optional := in.all("stepRequired")
 	at := func(values []string, i int) *string {
 		if i < len(values) {
 			return &values[i]
@@ -1387,7 +1401,8 @@ func (h *handlers) createRunbookTemplate(w http.ResponseWriter, r *http.Request)
 		if title == "" && procedure == "" {
 			continue
 		}
-		steps = append(steps, TemplateStepInput{Title: title, Objective: at(objectives, i), Procedure: procedure, ExpectedEvidence: at(expected, i)})
+		required := i >= len(optional) || optional[i] != "false"
+		steps = append(steps, TemplateStepInput{Title: title, Objective: at(objectives, i), Procedure: procedure, ExpectedEvidence: at(expected, i), Required: &required})
 	}
 	// z.array(step).min(1).max(50).parse(steps)
 	var sv v
@@ -1416,15 +1431,11 @@ func (h *handlers) createRunbookTemplate(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if err := sv.err(); err != nil {
-		h.fail(w, r, err)
-		return
+		return TemplateInput{}, err
 	}
-	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
-		_, err := h.s.CreateRunbookTemplate(ctx, a, TemplateInput{
-			Name: *name, Description: description, AssessmentTypes: list(deref(types)), Tags: list(deref(tags)), Steps: steps,
-		})
-		return err
-	})
+	return TemplateInput{
+		Name: *name, Description: description, AssessmentTypes: list(deref(types)), Tags: list(deref(tags)), Steps: steps,
+	}, nil
 }
 
 func (h *handlers) publishRunbookTemplate(w http.ResponseWriter, r *http.Request) {

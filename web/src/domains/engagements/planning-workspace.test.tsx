@@ -879,6 +879,71 @@ describe("Planning pages", () => {
     );
   });
 
+  it("edits a runbook with its steps, and explains new versions", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const step = (position: number, title: string, required = true) => ({
+      id: `s${position}`,
+      position,
+      title,
+      objective: null,
+      procedure: `Do ${title}`,
+      expectedEvidence: null,
+      required,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({ url, body: JSON.parse(String(init.body)) });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          templates: [
+            {
+              id: "rb-1",
+              name: "API review",
+              description: "How",
+              assessmentTypes: ["API"],
+              tags: ["owasp"],
+              version: 3,
+              status: "published",
+              steps: [step(1, "One"), step(2, "Two", false), step(3, "Three")],
+            },
+          ],
+          canManageTemplates: true,
+        });
+      }),
+    );
+    renderRoutes(
+      [{ path: "/runbooks", element: <RunbooksPage /> }],
+      "/runbooks",
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit API review v3" }),
+    );
+    expect(screen.getByText(/stays in use until you publish/)).toBeVisible();
+    const form = screen.getByRole("form", { name: "Edit API review" });
+    expect(within(form).getByLabelText("Name")).toHaveAttribute("readonly");
+    // Removing a step keeps the others with their own text.
+    fireEvent.click(
+      within(form).getByRole("button", { name: "Remove step 1" }),
+    );
+    fireEvent.change(within(form).getByLabelText("Step 2 title"), {
+      target: { value: "Three, revised" },
+    });
+    fireEvent.submit(form);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.url).toBe("/api/app/engagements/revise-runbook-template");
+    expect(posts[0]!.body).toMatchObject({
+      templateId: "rb-1",
+      name: "API review",
+      tags: "owasp",
+      stepTitle: ["Two", "Three, revised"],
+      stepProcedure: ["Do Two", "Do Three"],
+      stepRequired: ["false", "true"],
+    });
+  });
+
   it("hides runbook template management controls when canManageTemplates is false", async () => {
     vi.stubGlobal(
       "fetch",

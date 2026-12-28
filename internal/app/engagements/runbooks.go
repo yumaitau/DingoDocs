@@ -68,17 +68,8 @@ values ($1, $2, $3, $4, $5, $6, $7) returning `+templateColumns,
 		if err != nil {
 			return err
 		}
-		for i, step := range in.Steps {
-			required := true
-			if step.Required != nil {
-				required = *step.Required
-			}
-			if _, err := q.Exec(ctx, `insert into runbook_template_steps
-(organisation_id, template_id, position, title, objective, procedure, expected_evidence, required)
-values ($1, $2, $3, $4, $5, $6, $7, $8)`, a.OrganisationID, t.ID, i+1, step.Title, step.Objective, step.Procedure,
-				step.ExpectedEvidence, required); err != nil {
-				return err
-			}
+		if err := s.insertTemplateSteps(ctx, a.OrganisationID, t.ID, in.Steps); err != nil {
+			return err
 		}
 		out = t
 		return s.record(ctx, audit.Event{
@@ -115,6 +106,9 @@ where id = $2 and organisation_id = $3 and status = 'draft' and archived_at is n
 			return err
 		}
 		out = updated
+		if err := s.archivePublishedVersions(ctx, a, updated); err != nil {
+			return err
+		}
 		return s.record(ctx, audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "runbook_template.published",
 			TargetType: "runbook_template", TargetID: t.ID,
