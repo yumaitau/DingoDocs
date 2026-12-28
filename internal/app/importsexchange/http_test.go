@@ -348,6 +348,55 @@ func TestPageDataAndActions(t *testing.T) {
 		t.Fatalf("second apply: %d %s", rec.Code, rec.Body.String())
 	}
 
+	// Discarding an applied import is refused with 409.
+	rec = h.do("POST", "/api/app/importsexchange/imports/"+runID+"/discard", strings.NewReader(`{}`), map[string]string{"Cookie": consultant})
+	if rec.Code != 409 || !strings.Contains(rec.Body.String(), "Applied scanner imports cannot be discarded") {
+		t.Fatalf("discard applied: %d %s", rec.Code, rec.Body.String())
+	}
+	// Stage a fresh preview to exercise discard permissions, cascading item cleanup, evidence preservation, and audit logging.
+	discardUpload := upload(consultant, engagementID, "json", "stale-preview.json", `{"findings":[{"title":"Stale Preview Finding","severity":"low","host":"stale.invalid"}]}`)
+	if discardUpload.Code != 200 {
+		t.Fatalf("stale upload: %d %s", discardUpload.Code, discardUpload.Body.String())
+	}
+	var discardRes actionResult
+	_ = json.Unmarshal(discardUpload.Body.Bytes(), &discardRes)
+	discardRunID := strings.TrimPrefix(discardRes.Redirect, "/imports/")
+	sourceEvID := h.scalar(`select source_evidence_id::text from import_runs where id = $1`, discardRunID).(string)
+	// Reviewer assigned to the engagement (without finding:create) cannot discard an import preview (403).
+	reviewerID := h.user(org, "reviewer")
+	h.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'reviewer')`, org, engagementID, reviewerID)
+	reviewerCookie := h.cookie(reviewerID)
+	if rec := h.do("POST", "/api/app/importsexchange/imports/"+discardRunID+"/discard", strings.NewReader(`{}`), map[string]string{"Cookie": reviewerCookie}); rec.Code != 403 {
+		t.Fatalf("reviewer discard: %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	// Unassigned consultant cannot discard a preview on another engagement (404).
+	unassignedID := h.user(org, "consultant")
+	if rec := h.do("POST", "/api/app/importsexchange/imports/"+discardRunID+"/discard", strings.NewReader(`{}`), map[string]string{"Cookie": h.cookie(unassignedID)}); rec.Code != 404 {
+		t.Fatalf("unassigned discard: %d %s, want 404", rec.Code, rec.Body.String())
+	}
+	// Archived engagement blocks discard with 409.
+	h.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, engagementID)
+	if rec := h.do("POST", "/api/app/importsexchange/imports/"+discardRunID+"/discard", strings.NewReader(`{}`), map[string]string{"Cookie": consultant}); rec.Code != 409 {
+		t.Fatalf("archived discard: %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	h.exec(`update engagements set status = 'testing', archived_at = null where id = $1`, engagementID)
+	// Active discard succeeds, cascades import_items, preserves evidence, and audits import.discarded.
+	if rec := h.do("POST", "/api/app/importsexchange/imports/"+discardRunID+"/discard", strings.NewReader(`{}`), map[string]string{"Cookie": consultant}); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"redirect":"/imports"`) {
+		t.Fatalf("discard preview: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.do("POST", "/api/app/importsexchange/imports/"+discardRunID+"/discard", strings.NewReader(`{}`), map[string]string{"Cookie": consultant}); rec.Code != 404 {
+		t.Fatalf("double discard: %d %s, want 404", rec.Code, rec.Body.String())
+	}
+	if n := h.scalar(`select count(*) from import_items where import_run_id = $1`, discardRunID).(int64); n != 0 {
+		t.Fatalf("expected cascaded import_items deleted, got %d", n)
+	}
+	if n := h.scalar(`select count(*) from evidence where id = $1 and deleted_at is null`, sourceEvID).(int64); n != 1 {
+		t.Fatalf("expected uploaded source evidence preserved, got %d", n)
+	}
+	if n := h.scalar(`select count(*) from audit_events where organisation_id = $1 and action = 'import.discarded' and target_id = $2`, org, discardRunID).(int64); n != 1 {
+		t.Fatalf("expected 1 import.discarded audit event, got %d", n)
+	}
+
 	// organisation bundle import returns state, never throws
 	bundleUpload := func(cookie, content string) string {
 		var buf bytes.Buffer

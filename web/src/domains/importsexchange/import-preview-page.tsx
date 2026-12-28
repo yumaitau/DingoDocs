@@ -1,13 +1,15 @@
 // Port of src/app/(app)/imports/[id]/page.tsx.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { NotFound } from "@/app/router";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Loading } from "@/components/ui/loading";
 import { StatusPill } from "@/components/ui/status-pill";
 import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
+import { isSafeInternalPath } from "@/lib/internal-path";
 import { countLabel } from "@/lib/utils";
 import {
   endpoints,
@@ -22,6 +24,7 @@ const SEVERITY_OPTIONS = ["critical", "high", "medium", "low", "info"] as const;
 export default function ImportPreviewPage() {
   usePageTitle(null);
   const { id = "" } = useParams();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: importPreviewKey(id),
@@ -64,6 +67,24 @@ export default function ImportPreviewPage() {
         queryClient.invalidateQueries({ queryKey: importPreviewKey(id) }),
         queryClient.invalidateQueries({ queryKey: importsKey }),
       ]);
+    },
+  });
+  const discardInFlight = useRef(false);
+  const discard = useMutation({
+    mutationFn: () => action(endpoints.discardScannerImport(id), {}),
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey: importsKey });
+      const target =
+        result.redirect && isSafeInternalPath(result.redirect)
+          ? result.redirect
+          : "/imports";
+      navigate(target);
+    },
+    onError: (caught) => {
+      redirectOnAuthError(caught);
+    },
+    onSettled: () => {
+      discardInFlight.current = false;
     },
   });
   if (query.isPending) return <Loading />;
@@ -221,10 +242,32 @@ export default function ImportPreviewPage() {
                 ) : null}
                 <Button
                   type="submit"
-                  disabled={apply.isPending || checkedIds.size === 0}
+                  disabled={
+                    apply.isPending ||
+                    discard.isPending ||
+                    checkedIds.size === 0
+                  }
                 >
                   Import selected
                 </Button>
+                <ConfirmButton
+                  title="Discard import preview?"
+                  description={`Discarding ${preview.run.sourceFilename} removes its unapplied preview records. The uploaded source file remains preserved in internal evidence.`}
+                  confirmLabel="Discard preview"
+                  disabled={apply.isPending || discard.isPending}
+                  onConfirm={() => {
+                    if (
+                      discardInFlight.current ||
+                      discard.isPending ||
+                      apply.isPending
+                    )
+                      return;
+                    discardInFlight.current = true;
+                    discard.mutate();
+                  }}
+                >
+                  Discard preview
+                </ConfirmButton>
               </div>
             )}
           </div>
@@ -300,14 +343,18 @@ export default function ImportPreviewPage() {
               ) : null}
             </div>
           ) : null}
-          {apply.isError ? (
+          {apply.isError || discard.isError ? (
             <p
               role="alert"
               className="m-5 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"
             >
-              {apply.error instanceof ApiError
-                ? apply.error.message
-                : "Scanner import could not be applied"}
+              {apply.isError
+                ? apply.error instanceof ApiError
+                  ? apply.error.message
+                  : "Scanner import could not be applied"
+                : discard.error instanceof ApiError
+                  ? discard.error.message
+                  : "Scanner import preview could not be discarded"}
             </p>
           ) : null}
           {visibleItems.length > 0 ? (

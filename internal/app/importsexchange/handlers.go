@@ -612,6 +612,43 @@ func (h *handlers) applyScannerImportAction(w http.ResponseWriter, r *http.Reque
 	httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true})
 }
 
+// discardScannerImportAction deletes an unapplied scanner import preview.
+func (h *handlers) discardScannerImportAction(w http.ResponseWriter, r *http.Request) {
+	const fallback = "Scanner import preview could not be discarded"
+	httpx.NoStore(w)
+	organisation, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
+	runID, err := parseUUID(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
+	var engagementID string
+	err = h.d.Auth.RunInOrganisation(r.Context(), organisation, func(ctx context.Context) error {
+		run, _, err := h.svc.GetImportPreview(ctx, organisation, runID)
+		engagementID = run.EngagementID
+		return err
+	})
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
+	if err := h.svc.DiscardImportPreview(r.Context(), actor, runID); err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
+	httpx.NoStore(w)
+	httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true, Redirect: "/imports"})
+}
+
 // OrganisationImportState mirrors OrganisationImportState.
 type OrganisationImportState struct {
 	Message string `json:"message,omitempty"`

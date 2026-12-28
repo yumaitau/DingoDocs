@@ -28,6 +28,7 @@ func Register(r app.Router, d *app.Deps) error {
 	r.App.Get("/api/app/importsexchange/imports/{id}", h.importPreviewPage)
 	r.App.Post("/api/app/importsexchange/preview-scanner-import", detached(h.previewScannerImportAction))
 	r.App.Post("/api/app/importsexchange/imports/{id}/apply", detached(h.applyScannerImportAction))
+	r.App.Post("/api/app/importsexchange/imports/{id}/discard", detached(h.discardScannerImportAction))
 	r.App.Post("/api/app/importsexchange/import-organisation-bundle", detached(h.importOrganisationBundleAction))
 	return nil
 }

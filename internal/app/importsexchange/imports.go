@@ -402,6 +402,69 @@ func (s *service) ApplyScannerImport(ctx context.Context, actor authz.Actor, imp
 	return applied, nil
 }
 
+// DiscardImportPreview deletes an unapplied ("previewed") scanner import run
+// and cascades its staged items while keeping the uploaded source evidence.
+func (s *service) DiscardImportPreview(ctx context.Context, actor authz.Actor, importRunID string) error {
+	return s.d.DB.WithTenant(ctx, actor.OrganisationID, func(ctx context.Context) error {
+		return s.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := s.d.DB.Q(ctx)
+			var runEngagementID string
+			err := q.QueryRow(ctx, `select engagement_id from import_runs
+where id = $1 and organisation_id = $2 limit 1`, importRunID, actor.OrganisationID).Scan(&runEngagementID)
+			if isNoRows(err) {
+				return errExchangeScope()
+			}
+			if err != nil {
+				return err
+			}
+			var status string
+			var archivedAt *time.Time
+			err = q.QueryRow(ctx, `select e.status, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, runEngagementID, actor.OrganisationID).Scan(&status, &archivedAt)
+			if isNoRows(err) {
+				return errExchangeScope()
+			}
+			if err != nil {
+				return err
+			}
+			if err := s.d.Checker.AssertActorEngagementAccess(ctx, actor, runEngagementID); err != nil {
+				return err
+			}
+			run, err := scanRun(q.QueryRow(ctx, `select `+runColumns+` from import_runs
+where id = $1 and organisation_id = $2 limit 1 for update`, importRunID, actor.OrganisationID))
+			if isNoRows(err) {
+				return errExchangeScope()
+			}
+			if err != nil {
+				return err
+			}
+			if run.EngagementID != runEngagementID {
+				return errExchangeScope()
+			}
+			if run.Status != "previewed" {
+				return apperr.Conflict("Applied scanner imports cannot be discarded")
+			}
+			if err := assertWritable(status, archivedAt); err != nil {
+				return err
+			}
+			tag, err := q.Exec(ctx, `delete from import_runs
+where id = $1 and organisation_id = $2 and status = 'previewed'`, run.ID, actor.OrganisationID)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return errExchangeScope()
+			}
+			return insertAudit(ctx, s.d, auditRow{
+				OrganisationID: actor.OrganisationID, ActorID: actor.UserID, Action: "import.discarded",
+				TargetType: "import_run", TargetID: run.ID,
+				Metadata: orderedJSON("engagementId", run.EngagementID, "adapter", run.Adapter, "sourceFilename", run.SourceFilename),
+			})
+		})
+	})
+}
+
 type pendingItem struct {
 	row        Item
 	item       scanner.Item

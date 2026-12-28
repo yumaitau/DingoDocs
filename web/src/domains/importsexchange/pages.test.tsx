@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -198,8 +199,9 @@ describe("imports page", () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/imports/${runId}`),
     );
+    await screen.findByRole("heading", { name: "Import preview · JSON" });
     expect(attempts).toEqual([before, before]);
-    router.navigate("/imports");
+    await router.navigate("/imports");
     await screen.findByRole("heading", { name: "Imports and exports" });
     // After a successful preview the next form gets a new attempt id.
     expect(hidden()).not.toBe(before);
@@ -654,6 +656,158 @@ describe("import preview page", () => {
     expect(screen.getByRole("link", { name: "View" })).toHaveAttribute(
       "href",
       "/imports/0197f30f-122c-7000-8000-0000000000bb",
+    );
+    expect(
+      screen.getByRole("button", { name: "Discard nuclei-prod.jsonl" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Discard nmap-ext.xml" }),
+    ).toBeNull();
+  });
+
+  it("disables scanner preview when no active engagements exist", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({ engagements: [], adapters: ["json"], canExport: false }),
+      ),
+    );
+    renderAt("/imports");
+    expect(
+      await screen.findByText(
+        "No active engagements available for scanner imports.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Validate and preview" }),
+    ).toBeDisabled();
+  });
+
+  it("filters recent scanner imports and discards staged previews with confirmation", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === `/api/app/importsexchange/imports/${runId}/discard`) {
+        return json({ ok: true, redirect: "/imports" });
+      }
+      return json({
+        engagements: [
+          { id: engagementId, name: "Northstar", reference: "NS-1" },
+        ],
+        adapters: ["nuclei", "nmap"],
+        canExport: false,
+        timeZone: "Australia/Sydney",
+        recentRuns: [
+          {
+            id: runId,
+            engagementId,
+            engagementName: "Northstar",
+            engagementReference: "NS-1",
+            adapter: "nuclei",
+            sourceFilename: "nuclei-prod.jsonl",
+            status: "previewed",
+            summary: { total: 5, new: 4, duplicate: 1, selected: 4 },
+            createdAt: "2026-12-27T11:00:00.000Z",
+            appliedAt: null,
+          },
+          {
+            id: "0197f30f-122c-7000-8000-0000000000bb",
+            engagementId,
+            engagementName: "Northstar",
+            engagementReference: "NS-1",
+            adapter: "nmap",
+            sourceFilename: "nmap-ext.xml",
+            status: "applied",
+            summary: { total: 3, new: 3, duplicate: 0, selected: 2 },
+            createdAt: "2026-12-26T10:00:00.000Z",
+            appliedAt: "2026-12-26T10:05:00.000Z",
+          },
+        ],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderAt("/imports");
+    expect(await screen.findByText("nuclei-prod.jsonl")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("2 imports");
+
+    fireEvent.change(screen.getByLabelText("Import status"), {
+      target: { value: "applied" },
+    });
+    expect(screen.queryByText("nuclei-prod.jsonl")).toBeNull();
+    expect(screen.getByText("nmap-ext.xml")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Showing 1 of 2 imports",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("nuclei-prod.jsonl")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Discard nuclei-prod.jsonl" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Discard import preview?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Discard preview" }),
+    );
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([url]) =>
+            String(url) === `/api/app/importsexchange/imports/${runId}/discard`,
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("discards a preview from ImportPreviewPage and returns to /imports", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === `/api/app/importsexchange/imports/${runId}`) {
+        return json({
+          run: {
+            id: runId,
+            adapter: "nuclei",
+            sourceFilename: "nuclei-prod.jsonl",
+            sourceSha256: "abc123",
+            status: "previewed",
+            engagementId,
+            summary: { total: 1, new: 1, duplicate: 0, selected: 1 },
+          },
+          items: [
+            {
+              id: "0197f30f-122c-7000-8000-0000000000cc",
+              title: "Open admin endpoint",
+              severity: "high",
+              assetIdentifier: "api.example.test",
+              action: "create",
+              selected: true,
+            },
+          ],
+        });
+      }
+      if (url === `/api/app/importsexchange/imports/${runId}/discard`) {
+        return json({ ok: true, redirect: "/imports" });
+      }
+      return json({
+        engagements: [],
+        adapters: ["nuclei"],
+        canExport: false,
+        recentRuns: [],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const router = renderAt(`/imports/${runId}`);
+    expect(
+      await screen.findByRole("heading", { name: "Import preview · NUCLEI" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Discard preview" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Discard import preview?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Discard preview" }),
+    );
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/imports"),
     );
   });
 });
