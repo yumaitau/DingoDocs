@@ -314,8 +314,57 @@ describe("FindingsSection", () => {
         screen.getByRole("button", { name: "Apply bulk update" }),
       ).toBeDisabled(),
     );
+  });
 
-    // False positives: tick them, give a reason, confirm.
+  it("removes selected false positives with a reason, after asking", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({
+            url: String(input),
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          findings: [
+            sampleFinding({
+              id: findingIdOne,
+              identifier: "F-001",
+              title: "High issue",
+              severity: "high",
+              comparison: null,
+            }),
+            sampleFinding({
+              id: findingIdTwo,
+              identifier: "F-002",
+              title: "Low issue",
+              severity: "low",
+              comparison: null,
+            }),
+          ],
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+        });
+      }),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    expect(await screen.findByText("High issue")).toBeInTheDocument();
     fireEvent.click(screen.getAllByLabelText("Select")[0]);
     fireEvent.click(screen.getAllByLabelText("Select")[1]);
     fireEvent.click(screen.getByText("Remove selected findings"));
@@ -328,14 +377,14 @@ describe("FindingsSection", () => {
     fireEvent.click(
       within(removal).getByRole("button", { name: "Remove 2 findings" }),
     );
-    expect(posts).toHaveLength(2);
+    expect(posts).toHaveLength(0);
     fireEvent.click(
       within(
         screen.getByRole("dialog", { name: "Remove 2 findings?" }),
       ).getByRole("button", { name: "Remove" }),
     );
-    await waitFor(() => expect(posts).toHaveLength(3));
-    expect(posts[2]).toEqual({
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
       url: `/api/app/findings/engagements/${engagementProps.engagementId}/remove-findings`,
       body: { ids: [findingIdOne, findingIdTwo], reason: "False positive" },
     });

@@ -38,6 +38,7 @@ func Register(r app.Router, d *app.Deps) error {
 	r.App.Post("/api/app/portal/engagements/{id}/push-finding-to-jira", h.pushToJira)
 	r.App.Post("/api/app/portal/engagements/{id}/submit-remediation", h.submitRemediation)
 	r.App.Post("/api/app/portal/engagements/{id}/request-retest", h.requestRetest)
+	r.App.Post("/api/app/portal/engagements/{id}/cancel-retest", h.cancelOwnRetest)
 	r.App.Post("/api/app/portal/engagements/{id}/approve-report", h.approveReport)
 	r.App.Post("/api/app/portal/engagements/{id}/upload-remediation-evidence", h.uploadEvidence)
 
@@ -52,6 +53,7 @@ func Register(r app.Router, d *app.Deps) error {
 	r.App.Post("/api/app/portal/add-retest-note", h.addRetestNote)
 	r.App.Post("/api/app/portal/attach-retest-evidence", h.attachRetestEvidence)
 	r.App.Post("/api/app/portal/complete-retest", h.completeRetest)
+	r.App.Post("/api/app/portal/cancel-retest", h.cancelRetest)
 	r.App.Post("/api/app/portal/engagements/{id}/grant-access", h.grantAccess)
 	r.App.Post("/api/app/portal/engagements/{id}/revoke-access", h.revokeAccess)
 	r.App.Post("/api/app/portal/engagements/{id}/set-finding-visibility", h.setFindingVisibility)

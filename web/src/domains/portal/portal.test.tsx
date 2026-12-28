@@ -433,7 +433,7 @@ describe("portal engagement page", () => {
         completedAt: null,
       },
     ];
-    mockFetch(() => data);
+    const calls = mockFetch(() => data);
     renderAt(
       `/portal/engagements/${engagementId}`,
       "/portal/engagements/:id",
@@ -447,6 +447,27 @@ describe("portal engagement page", () => {
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Request retest" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel retest" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Cancel retest",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        calls
+          .filter((call) => call.init?.method === "POST")
+          .map((call) => [
+            call.url.pathname,
+            JSON.parse(String(call.init?.body)),
+          ]),
+      ).toEqual([
+        [
+          `/api/app/portal/engagements/${engagementId}/cancel-retest`,
+          { attemptId: "a1" },
+        ],
+      ]),
+    );
   });
 
   it("hides every write control for read-only grants", async () => {

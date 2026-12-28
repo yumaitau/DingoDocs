@@ -507,6 +507,7 @@ function FindingCard({
   const remediation = usePortalAction([queryKey]);
   const upload = usePortalAction([queryKey]);
   const retest = usePortalAction([queryKey]);
+  const cancelRetest = usePortalAction([queryKey]);
   const comment = usePortalAction([queryKey]);
   const jira = usePortalAction([queryKey]);
   const [jiraStatus, setJiraStatus] = useState<string | null>(null);
@@ -704,20 +705,37 @@ function FindingCard({
               </Button>
             </form>
             <form
-              onSubmit={retest.submit(`${base}/request-retest`, {
-                findingId: finding.id,
-              })}
+              onSubmit={
+                openRetest
+                  ? cancelRetest.submit(`${base}/cancel-retest`, {
+                      attemptId: openRetest.id,
+                    })
+                  : retest.submit(`${base}/request-retest`, {
+                      findingId: finding.id,
+                    })
+              }
               className="space-y-3 rounded-lg border p-4"
             >
               <h4 className="flex items-center gap-2 text-sm font-semibold">
                 <RefreshCcw className="size-4" /> Request retest
               </h4>
               {openRetest ? (
-                <p className="text-sm text-slate-600">
-                  {openRetest.scheduledFor
-                    ? `A retest is scheduled for ${formatDateTime(openRetest.scheduledFor, timeZone)}.`
-                    : "A retest has been requested. The assessment team will schedule it."}
-                </p>
+                <>
+                  <p className="text-sm text-slate-600">
+                    {openRetest.scheduledFor
+                      ? `A retest is scheduled for ${formatDateTime(openRetest.scheduledFor, timeZone)}.`
+                      : "A retest has been requested. The assessment team will schedule it."}
+                  </p>
+                  <ActionError error={cancelRetest.error} />
+                  <ConfirmButton
+                    title="Cancel this retest?"
+                    description="The assessment team is told. You can request another retest at any time."
+                    confirmLabel="Cancel retest"
+                    disabled={cancelRetest.pending}
+                  >
+                    Cancel retest
+                  </ConfirmButton>
+                </>
               ) : finding.status === "closed" ? (
                 <p className="text-sm text-slate-600">
                   This finding is closed, so it cannot be retested.

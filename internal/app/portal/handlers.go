@@ -765,6 +765,28 @@ func (h *handlers) attachRetestEvidence(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+func (h *handlers) cancelRetest(w http.ResponseWriter, r *http.Request) {
+	h.internalRetestAction(w, r, func(ctx context.Context, a authz.Actor, f form) ([]events.Event, error) {
+		return h.cancelRetestForm(ctx, a, "", f)
+	})
+}
+
+func (h *handlers) cancelOwnRetest(w http.ResponseWriter, r *http.Request) {
+	h.clientAction(w, r, h.cancelRetestForm)
+}
+
+func (h *handlers) cancelRetestForm(ctx context.Context, a authz.Actor, engagementID string, f form) ([]events.Event, error) {
+	attemptID, err := f.uuid("attemptId")
+	if err != nil {
+		return nil, err
+	}
+	reason, err := f.optionalText("reason", 5_000)
+	if err != nil {
+		return nil, err
+	}
+	return h.svc.CancelRetest(ctx, a, engagementID, attemptID, reason)
+}
+
 func (h *handlers) completeRetest(w http.ResponseWriter, r *http.Request) {
 	a, err := h.d.Auth.InternalContext(w, r)
 	if err != nil {

@@ -141,6 +141,15 @@ type lockedRetest struct {
 // retest_attempts (for update) in canonical lock order to prevent deadlocks
 // and race conditions with concurrent engagement archival.
 func (s *Service) lockOpenRetest(ctx context.Context, a Actor, engagementID, findingID, attemptID string) (lockedRetest, error) {
+	l, err := s.lockUnfinishedRetest(ctx, a, engagementID, findingID, attemptID)
+	if err == nil && !slices.Contains(retestableFindingStatuses, l.finding.Status) {
+		err = apperr.Conflict("A retest cannot be recorded for a " + l.finding.Status + " finding")
+	}
+	return l, err
+}
+
+// lockUnfinishedRetest is lockOpenRetest for any finding status.
+func (s *Service) lockUnfinishedRetest(ctx context.Context, a Actor, engagementID, findingID, attemptID string) (lockedRetest, error) {
 	var l lockedRetest
 	q := s.q(ctx)
 	var status string
@@ -177,10 +186,57 @@ where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.delete
 	if !slices.Contains(openRetestStatuses, l.attempt.Status) {
 		return l, apperr.Conflict("A " + l.attempt.Status + " retest cannot be changed")
 	}
-	if !slices.Contains(retestableFindingStatuses, l.finding.Status) {
-		return l, apperr.Conflict("A retest cannot be recorded for a " + l.finding.Status + " finding")
-	}
 	return l, nil
+}
+
+// CancelRetest closes a retest that will not go ahead, which lets another be
+// requested. The finding does not change. A reason is kept as a note that the
+// client can read. Staff need finding:approve; clients may cancel on findings
+// shared with them, and pass their engagement.
+func (s *Service) CancelRetest(ctx context.Context, a authz.Actor, engagementID, attemptID, reason string) ([]events.Event, error) {
+	pa := actorOf(a)
+	var current InternalRetest
+	var err error
+	if a.IsClient() {
+		if current, err = s.loadInternalRetest(ctx, pa, attemptID); err != nil {
+			return nil, err
+		}
+		if _, err = s.requireVisibleFinding(ctx, pa, current.Finding.ID, engagementID); err != nil {
+			return nil, err
+		}
+	} else if current, err = s.requireInternalRetest(ctx, pa, attemptID); err != nil {
+		return nil, err
+	}
+	f := current.Finding
+	err = s.D.DB.Tx(ctx, func(ctx context.Context) error {
+		q := s.q(ctx)
+		locked, err := s.lockUnfinishedRetest(ctx, pa, f.EngagementID, f.ID, attemptID)
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `update retest_attempts set status = 'cancelled' where id = $1 and organisation_id = $2`, attemptID, a.OrganisationID); err != nil {
+			return err
+		}
+		if reason != "" {
+			if _, err := q.Exec(ctx, `insert into retest_notes (organisation_id, retest_attempt_id, author_id, visibility, body) values ($1, $2, $3, 'client', $4)`,
+				a.OrganisationID, attemptID, a.UserID, reason); err != nil {
+				return err
+			}
+		}
+		return s.insertAudit(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "retest.cancelled", TargetType: "retest_attempt", TargetID: attemptID,
+			Metadata: map[string]any{"findingId": f.ID, "from": locked.attempt.Status, "byClient": a.IsClient()},
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return []events.Event{events.WithClientAudience(events.Event{
+		OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "retest.cancelled",
+		Title: "Retest cancelled for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=retesting",
+		EngagementID: f.EngagementID,
+		Payload:      map[string]any{"attemptId": attemptID, "findingId": f.ID, "identifier": f.Identifier},
+	})}, nil
 }
 
 func (s *Service) requireInternalAssignee(ctx context.Context, a Actor, userID string) error {

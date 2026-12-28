@@ -714,3 +714,68 @@ func TestStaffAndClientsAnswerEachOtherOnAFinding(t *testing.T) {
 	}
 	send("tester", staffPath, map[string]any{"engagementId": eng, "body": "Bad", "parentId": "nope"}, 400)
 }
+
+func TestARetestCanBeCancelled(t *testing.T) {
+	hf := setupHTTP(t)
+	ids := hf.ids
+	eng, finding := ids["engagementA"], ids["findingVisible"]
+	base := "/api/app/portal/engagements/" + eng
+	request := func() string {
+		t.Helper()
+		if rec := hf.do("client", "POST", base+"/request-retest", `{"findingId":"`+finding+`"}`, true); rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		return hf.scalar(t, `select id::text from retest_attempts where finding_id = $1 and status = 'requested'`, finding)
+	}
+	staff := func(attempt, reason string) *httptest.ResponseRecorder {
+		return hf.do("tester", "POST", "/api/app/portal/cancel-retest", `{"engagementId":"`+eng+`","attemptId":"`+attempt+`","reason":"`+reason+`"}`, true)
+	}
+	state := func(attempt string) string {
+		return hf.scalar(t, `select ra.status || '|' || f.status || '|' || coalesce((select string_agg(visibility || ':' || body, ',') from retest_notes n where n.retest_attempt_id = ra.id), '')
+from retest_attempts ra join findings f on f.id = ra.finding_id where ra.id = $1`, attempt)
+	}
+	status := hf.scalar(t, `select status::text from findings where id = $1`, finding)
+
+	// The client changes their mind, then asks again.
+	first := request()
+	if rec := hf.do("client", "POST", base+"/cancel-retest", `{"attemptId":"`+first+`"}`, true); rec.Code != 200 || state(first) != "cancelled|"+status+"|" {
+		t.Fatal(rec.Code, rec.Body.String(), state(first))
+	}
+	if rec := hf.do("client", "POST", base+"/cancel-retest", `{"attemptId":"`+first+`"}`, true); rec.Code != 409 {
+		t.Fatal("cancelled twice", rec.Code)
+	}
+	// Staff cancel with a reason, which the client can read.
+	second := request()
+	if rec := hf.do("client", "POST", "/api/app/portal/cancel-retest", `{"engagementId":"`+eng+`","attemptId":"`+second+`"}`, true); rec.Code != 403 {
+		t.Fatal("a client used the staff action", rec.Code)
+	}
+	if rec := hf.do("client", "POST", "/api/app/portal/engagements/"+portal.NewID()+"/cancel-retest", `{"attemptId":"`+second+`"}`, true); rec.Code != 404 {
+		t.Fatal("another engagement's page cancelled it", rec.Code)
+	}
+	hf.fx.Recorder.Events = nil
+	if rec := staff(second, "The fix is not deployed yet"); rec.Code != 200 || state(second) != "cancelled|"+status+"|client:The fix is not deployed yet" {
+		t.Fatal(rec.Code, rec.Body.String(), state(second))
+	}
+	if evs := hf.fx.Recorder.Events; len(evs) != 1 || evs[0].EventType != "retest.cancelled" || evs[0].ClientSafe == nil || !*evs[0].ClientSafe {
+		t.Fatalf("%+v", evs)
+	}
+	if rec := hf.do("client", "GET", base, "", false); !strings.Contains(rec.Body.String(), "The fix is not deployed yet") {
+		t.Fatal("the client cannot see why")
+	}
+	// An open retest on a finding closed since cannot be completed, but it can be cancelled.
+	third := request()
+	hf.fx.Exec(t, `update findings set status = 'closed' where id = $1`, finding)
+	if rec := staff(third, ""); rec.Code != 200 || state(third) != "cancelled|closed|" {
+		t.Fatal(rec.Code, rec.Body.String(), state(third))
+	}
+	if n := hf.scalar(t, `select count(*)::text from audit_events where action = 'retest.cancelled' and target_id = any($1)`, []string{first, second, third}); n != "3" {
+		t.Fatal(n)
+	}
+	// Clients with read-only access cannot cancel.
+	hf.fx.Exec(t, `update findings set status = 'published' where id = $1`, finding)
+	fourth := request()
+	hf.fx.Exec(t, `update engagement_contacts set access_level = 'read_only' where engagement_id = $1`, eng)
+	if rec := hf.do("client", "POST", base+"/cancel-retest", `{"attemptId":"`+fourth+`"}`, true); rec.Code == 200 {
+		t.Fatal("a read-only contact cancelled a retest")
+	}
+}

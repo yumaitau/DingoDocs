@@ -281,6 +281,38 @@ describe("RetestingSection", () => {
       expect(new Headers(c.init.headers).get("X-DingoDocs-Action")).toBe("1");
   });
 
+  it("cancels an unfinished retest with a reason, then offers no controls", async () => {
+    const first = retests.attempts[0];
+    const attempt = { ...first.attempt, status: "requested", outcome: null };
+    const calls = mockFetch({ ...retests, attempts: [{ ...first, attempt }] });
+    renderSection(<RetestingSection {...props} />);
+    fireEvent.change(
+      await screen.findByLabelText("Reason for the client (optional)"),
+      { target: { value: "Not deployed yet" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel retest" }));
+    expect(posts(calls)).toHaveLength(0);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Cancel retest",
+      }),
+    );
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0].url.pathname).toBe("/api/app/portal/cancel-retest");
+    expect(JSON.parse(String(posts(calls)[0].init.body))).toMatchObject({
+      attemptId: attempt.id,
+      reason: "Not deployed yet",
+    });
+    cleanup();
+    mockFetch({
+      ...retests,
+      attempts: [{ ...first, attempt: { ...attempt, status: "cancelled" } }],
+    });
+    renderSection(<RetestingSection {...props} />);
+    expect(await screen.findByText("cancelled")).toBeVisible();
+    expect(screen.queryByText("Retest controls")).toBeNull();
+  });
+
   it("shows the empty state", async () => {
     mockFetch({ ...retests, attempts: [], notes: [], attachments: [] });
     renderSection(<RetestingSection {...props} />);

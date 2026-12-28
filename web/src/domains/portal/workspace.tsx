@@ -77,6 +77,8 @@ function RetestAttempt({
   const note = usePortalAction(keys);
   const attach = usePortalAction(keys);
   const complete = usePortalAction(keys);
+  const cancel = usePortalAction(keys);
+  const unfinished = ["requested", "scheduled"].includes(attempt.status);
   const notes = retests.notes.filter(
     (item) => item.retestAttemptId === attempt.id,
   );
@@ -100,23 +102,28 @@ function RetestAttempt({
               : ""}
           </p>
         </div>
-        <StatusPill tone={attempt.status === "completed" ? "success" : "info"}>
+        <StatusPill
+          tone={
+            attempt.status === "completed"
+              ? "success"
+              : attempt.status === "cancelled"
+                ? "neutral"
+                : "info"
+          }
+        >
           {attempt.outcome ? humanise(attempt.outcome) : attempt.status}
         </StatusPill>
       </div>
       {attempt.notes ? (
         <p className="mt-3 text-sm text-slate-600">{attempt.notes}</p>
       ) : null}
-      {(retests.canManageRetests ?? true) ? (
-        <details
-          className="mt-4 rounded-lg border p-4"
-          open={attempt.status !== "completed"}
-        >
+      {(retests.canManageRetests ?? true) && attempt.status !== "cancelled" ? (
+        <details className="mt-4 rounded-lg border p-4" open={unfinished}>
           <summary className="cursor-pointer text-sm font-semibold">
             Retest controls
           </summary>
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
-            {attempt.status !== "completed" ? (
+            {unfinished ? (
               <form
                 onSubmit={schedule.submit(
                   "/api/app/portal/schedule-retest",
@@ -209,7 +216,7 @@ function RetestAttempt({
                 Attach
               </Button>
             </form>
-            {attempt.status !== "completed" ? (
+            {unfinished ? (
               <form
                 onSubmit={complete.submit(
                   "/api/app/portal/complete-retest",
@@ -244,6 +251,34 @@ function RetestAttempt({
                 <Button type="submit" disabled={complete.pending}>
                   Complete and create report revision
                 </Button>
+              </form>
+            ) : null}
+            {unfinished ? (
+              <form
+                onSubmit={cancel.submit(
+                  "/api/app/portal/cancel-retest",
+                  hidden,
+                )}
+                className="space-y-3 rounded-lg bg-muted p-4"
+              >
+                <h4 className="text-sm font-semibold">Cancel retest</h4>
+                <Field label="Reason for the client (optional)">
+                  <textarea
+                    className={area}
+                    name="reason"
+                    rows={2}
+                    maxLength={5000}
+                  />
+                </Field>
+                <ActionError error={cancel.error} />
+                <ConfirmButton
+                  title="Cancel this retest?"
+                  description="The finding keeps its status, the client is told, and a new retest can be requested."
+                  confirmLabel="Cancel retest"
+                  disabled={cancel.pending}
+                >
+                  Cancel retest
+                </ConfirmButton>
               </form>
             ) : null}
           </div>
