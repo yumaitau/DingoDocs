@@ -43,7 +43,7 @@ The runner builds the SPA (`scripts/build-web.sh`) and `bin/dingodocs` (`--reuse
 
 ## Evidence and limits
 
-`.e2e/report.json`, `.e2e/junit.xml`, `.e2e/summary.md` and failure traces under `.e2e/results/` are generated and ignored by Git. CI runs each viewport in a separate job/database and writes the Markdown report to the job summary. It follows the repository's policy of avoiding Actions artifact uploads because of organisation storage limits. The framework suppresses screenshots after secret input, including restored authenticated sessions; traces and assertions still run. Never publish generated credentials or storage files.
+`.e2e/report.json`, `.e2e/junit.xml`, `.e2e/summary.md` and failure traces under `.e2e/results/` are generated and ignored by Git. CI does not run this suite or the Playwright suites, so run them locally before pushing changes to pages or workflows they cover. The framework suppresses screenshots after secret input, including restored authenticated sessions; traces and assertions still run. Never publish generated credentials or storage files.
 
 Page coverage is not exhaustive state-space coverage. Option sweeps do not submit dangerous settings. Live OAuth/SSO identity providers, WebAuthn hardware, MFA recovery, real SMTP/SES, Jira/chat webhook delivery, external AI providers, production retention purges, every report/finding approval transition, annotation operation and retest outcome need additional isolated fixtures or configured providers. This suite must not be described as proving every feature works.
 
