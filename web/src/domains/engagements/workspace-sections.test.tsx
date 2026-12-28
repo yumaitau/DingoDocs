@@ -967,6 +967,72 @@ describe("Managed engagement workspace sections", () => {
     });
   });
 
+  it("adds several targets at once and says what was skipped", async () => {
+    const posts = stubWorkspaceApi(
+      sampleWorkspace({
+        currentScope: { id: "sv-1", version: 1, status: "draft" },
+        scopeVersions: [{ id: "sv-1", version: 1, status: "draft" }],
+      } as Partial<Workspace>),
+      { postBody: { ok: true, data: { added: 2, skipped: 1, assets: 1 } } },
+    );
+    mount(<EngagementWorkspaceSection {...baseProps} title="Scope" />);
+    fireEvent.click(await screen.findByText("Add several targets"));
+    const form = screen
+      .getByRole("button", { name: "Add targets" })
+      .closest("form")!;
+    fireEvent.change(within(form).getByLabelText("Targets, one per line"), {
+      target: { value: "10.0.0.1\n10.0.0.2" },
+    });
+    fireEvent.change(within(form).getByLabelText("Type"), {
+      target: { value: "Host" },
+    });
+    fireEvent.click(within(form).getByLabelText("Also add them to Assets"));
+    fireEvent.submit(form);
+    expect(
+      await screen.findByText(
+        "Added 2 targets and 1 asset. Skipped 1 already in this version.",
+      ),
+    ).toBeVisible();
+    expect(posts[0]).toMatchObject({
+      url: `/api/app/engagements/engagements/${engagementId}/add-scope-targets`,
+      body: {
+        scopeVersionId: "sv-1",
+        targets: "10.0.0.1\n10.0.0.2",
+        type: "Host",
+        createAssets: "on",
+      },
+    });
+  });
+
+  it("searches a long scope without losing an open edit", async () => {
+    stubWorkspaceApi(
+      sampleWorkspace({
+        currentScope: { id: "sv-1", version: 1, status: "draft" },
+        currentScopeItems: Array.from({ length: 12 }, (_, index) => ({
+          id: `item-${index}`,
+          name: `host-${index}`,
+          type: "Host",
+          value: `10.0.0.${index}`,
+          scopeStatus: "in_scope",
+          exclusionReason: null,
+          testingRestrictions: index === 3 ? "Weekends only" : null,
+        })),
+      } as Partial<Workspace>),
+    );
+    mount(<EngagementWorkspaceSection {...baseProps} title="Scope" />);
+    const search = await screen.findByLabelText("Search scope items");
+    const name = screen.getByDisplayValue("host-0");
+    fireEvent.change(name, { target: { value: "unsaved name" } });
+    fireEvent.change(search, { target: { value: "weekends" } });
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Showing 1 of 12 items",
+    );
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.getAllByRole("article")).toHaveLength(12);
+    expect(screen.getByDisplayValue("unsaved name")).toBe(name);
+  });
+
   it("keeps the row being edited when a filter would hide it", async () => {
     const asset = { type: "Host", criticality: "low" };
     stubWorkspaceApi(

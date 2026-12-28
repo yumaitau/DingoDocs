@@ -51,6 +51,7 @@ func (h *handlers) registerActions(r app.Router) {
 	// engagement-workspace.ts (bound engagementId)
 	g.Post(p+"/engagements/{id}/create-scope-draft", detached(h.createScopeDraft))
 	g.Post(p+"/engagements/{id}/add-scope-item", detached(h.addScopeItem))
+	g.Post(p+"/engagements/{id}/add-scope-targets", detached(h.addScopeTargets))
 	g.Post(p+"/engagements/{id}/approve-scope-version", detached(h.approveScopeVersion))
 	g.Post(p+"/engagements/{id}/update-scope-item", detached(h.updateScopeItem))
 	g.Post(p+"/engagements/{id}/delete-scope-item", detached(h.deleteScopeItem))

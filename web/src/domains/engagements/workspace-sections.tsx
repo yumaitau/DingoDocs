@@ -32,6 +32,7 @@ import type {
   LinkOption,
   RunbookStep,
   RunbookTemplate,
+  ScopeItem,
   Workspace,
 } from "./types";
 import {
@@ -541,7 +542,101 @@ function MethodologySection({
   );
 }
 
+function AddScopeTargets({
+  engagementId,
+  draftId,
+}: {
+  engagementId: string;
+  draftId: string;
+}) {
+  const [result, setResult] = useState<{
+    added: number;
+    skipped: number;
+    assets: number;
+  } | null>(null);
+  return (
+    <ActionDetails label="Add several targets">
+      <ActionForm
+        path={action(engagementId, "add-scope-targets")}
+        reset
+        onDone={(data) => setResult(data as typeof result)}
+        className="grid gap-3 sm:grid-cols-2"
+      >
+        <input type="hidden" name="scopeVersionId" value={draftId} />
+        <Field label="Targets, one per line" wide>
+          <textarea
+            className={`${area} font-mono`}
+            name="targets"
+            rows={6}
+            placeholder={"10.20.0.0/24\nPayments API | https://api.example.com"}
+            required
+          />
+        </Field>
+        <p className="text-xs text-slate-600 sm:col-span-2">
+          To give a target a name, write it before a | on the same line. All
+          targets are added as in scope with the details below. Any already in
+          this version are skipped.
+        </p>
+        <Field label="Type">
+          <input
+            className={field}
+            name="type"
+            placeholder="Host"
+            minLength={2}
+            maxLength={80}
+            required
+          />
+        </Field>
+        <Field label="Environment">
+          <input className={field} name="environment" maxLength={80} />
+        </Field>
+        <Field label="Testing restrictions" wide>
+          <textarea
+            className={area}
+            name="testingRestrictions"
+            rows={2}
+            maxLength={10000}
+          />
+        </Field>
+        <Field label="Approved methods (comma-separated)" wide>
+          <input className={field} name="approvedMethods" />
+        </Field>
+        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" name="createAssets" />
+          Also add them to Assets
+        </label>
+        <Button type="submit">Add targets</Button>
+      </ActionForm>
+      {result ? (
+        <p role="status" className="mt-3 text-sm text-slate-700">
+          Added {countLabel(result.added, "target")}
+          {result.assets ? ` and ${countLabel(result.assets, "asset")}` : ""}.
+          {result.skipped
+            ? ` Skipped ${result.skipped} already in this version.`
+            : ""}
+        </p>
+      ) : null}
+    </ActionDetails>
+  );
+}
+
 function ScopeSection({ workspace, engagementId }: SectionProps) {
+  const [search, setSearch] = useState("");
+  const needle = search.trim().toLowerCase();
+  const matches = (item: ScopeItem) =>
+    [
+      item.name,
+      item.value,
+      item.type,
+      item.environment ?? "",
+      item.testingRestrictions ?? "",
+      item.scopeStatus.replaceAll("_", " "),
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(needle);
+  const itemCount = workspace.currentScopeItems.length;
+  const shownCount = workspace.currentScopeItems.filter(matches).length;
   const current = workspace.currentScope;
   const draft = current?.status === "draft" ? current : null;
   const readOnly =
@@ -590,78 +685,85 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
         <div
           className={
             canManageScope && canEditEngagement
-              ? "grid grid-cols-1 gap-4 xl:grid-cols-2"
+              ? "grid grid-cols-1 items-start gap-4 xl:grid-cols-2"
               : "grid grid-cols-1 gap-4"
           }
         >
           {canManageScope ? (
-            <ActionDetails label="Add scope item" open>
-              <ActionForm
-                path={action(engagementId, "add-scope-item")}
-                reset
-                className="grid gap-3 sm:grid-cols-2"
-              >
-                <input type="hidden" name="scopeVersionId" value={draft.id} />
-                <Field label="Name">
-                  <input
-                    className={field}
-                    name="name"
-                    maxLength={160}
-                    required
-                  />
-                </Field>
-                <Field label="Type">
-                  <input
-                    className={field}
-                    name="type"
-                    placeholder="Web application"
-                    maxLength={80}
-                    required
-                  />
-                </Field>
-                <Field label="Target" wide>
-                  <input
-                    className={field}
-                    name="value"
-                    maxLength={2000}
-                    required
-                  />
-                </Field>
-                <Field label="Environment">
-                  <input className={field} name="environment" maxLength={80} />
-                </Field>
-                <Field label="Scope state">
-                  <select
-                    className={field}
-                    name="scopeStatus"
-                    defaultValue="in_scope"
-                  >
-                    <option value="in_scope">In scope</option>
-                    <option value="excluded">Excluded</option>
-                  </select>
-                </Field>
-                <Field label="Exclusion reason" wide>
-                  <textarea
-                    className={area}
-                    name="exclusionReason"
-                    rows={2}
-                    maxLength={10000}
-                  />
-                </Field>
-                <Field label="Testing restrictions" wide>
-                  <textarea
-                    className={area}
-                    name="testingRestrictions"
-                    rows={2}
-                    maxLength={10000}
-                  />
-                </Field>
-                <Field label="Approved methods (comma-separated)" wide>
-                  <input className={field} name="approvedMethods" />
-                </Field>
-                <Button type="submit">Add item</Button>
-              </ActionForm>
-            </ActionDetails>
+            <div className="space-y-4">
+              <ActionDetails label="Add scope item" open>
+                <ActionForm
+                  path={action(engagementId, "add-scope-item")}
+                  reset
+                  className="grid gap-3 sm:grid-cols-2"
+                >
+                  <input type="hidden" name="scopeVersionId" value={draft.id} />
+                  <Field label="Name">
+                    <input
+                      className={field}
+                      name="name"
+                      maxLength={160}
+                      required
+                    />
+                  </Field>
+                  <Field label="Type">
+                    <input
+                      className={field}
+                      name="type"
+                      placeholder="Web application"
+                      maxLength={80}
+                      required
+                    />
+                  </Field>
+                  <Field label="Target" wide>
+                    <input
+                      className={field}
+                      name="value"
+                      maxLength={2000}
+                      required
+                    />
+                  </Field>
+                  <Field label="Environment">
+                    <input
+                      className={field}
+                      name="environment"
+                      maxLength={80}
+                    />
+                  </Field>
+                  <Field label="Scope state">
+                    <select
+                      className={field}
+                      name="scopeStatus"
+                      defaultValue="in_scope"
+                    >
+                      <option value="in_scope">In scope</option>
+                      <option value="excluded">Excluded</option>
+                    </select>
+                  </Field>
+                  <Field label="Exclusion reason" wide>
+                    <textarea
+                      className={area}
+                      name="exclusionReason"
+                      rows={2}
+                      maxLength={10000}
+                    />
+                  </Field>
+                  <Field label="Testing restrictions" wide>
+                    <textarea
+                      className={area}
+                      name="testingRestrictions"
+                      rows={2}
+                      maxLength={10000}
+                    />
+                  </Field>
+                  <Field label="Approved methods (comma-separated)" wide>
+                    <input className={field} name="approvedMethods" />
+                  </Field>
+                  <Button type="submit">Add item</Button>
+                </ActionForm>
+              </ActionDetails>
+              <AddScopeTargets engagementId={engagementId} draftId={draft.id} />
+            </div>
           ) : null}
           {canEditEngagement ? (
             <div className="rounded-xl border bg-paper p-5">
@@ -684,9 +786,33 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
           ) : null}
         </div>
       ) : null}
+      {itemCount > 10 ? (
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4">
+          <label className="block min-w-52 flex-1 text-xs font-medium text-slate-600">
+            Search scope items
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Name, target, type, or restriction"
+              className={`mt-1 ${field}`}
+            />
+          </label>
+          <p role="status" className="text-xs text-slate-600">
+            {needle
+              ? `Showing ${shownCount} of ${countLabel(itemCount, "item")}`
+              : countLabel(itemCount, "item")}
+          </p>
+        </div>
+      ) : null}
       <RecordList empty="No scope items in this version.">
         {workspace.currentScopeItems.map((item) => (
-          <article key={item.id} className="border-b p-4 last:border-b-0">
+          // Hidden, not removed, so a search cannot discard an open edit.
+          <article
+            key={item.id}
+            hidden={!matches(item)}
+            className="border-b p-4 last:border-b-0"
+          >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h3 className="font-medium">{item.name}</h3>

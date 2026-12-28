@@ -111,7 +111,8 @@ export function ActionForm({
   children: ReactNode;
   className?: string;
   reset?: boolean;
-  onDone?: () => void;
+  /** Receives whatever the action returned as data. */
+  onDone?: (data?: unknown) => void;
   "aria-label"?: string;
 }) {
   const client = useQueryClient();
@@ -134,7 +135,7 @@ export function ActionForm({
       const result = await mutation.mutateAsync(formObject(form));
       await client.invalidateQueries({ queryKey: ["engagements"] });
       if (reset) form.reset();
-      onDone?.();
+      onDone?.(result.data);
       if (result.redirect && isSafeInternalPath(result.redirect))
         navigate(result.redirect);
     } catch (err) {
