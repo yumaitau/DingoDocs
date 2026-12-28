@@ -648,6 +648,8 @@ type EvidenceRow struct {
 	Version           int      `json:"version"`
 	SizeBytes         int64    `json:"sizeBytes"`
 	SHA256            string   `json:"sha256"`
+	// ClassificationChoices are the classifications the viewer may set.
+	ClassificationChoices []string `json:"classificationChoices"`
 }
 
 // EvidenceSectionData is what EvidenceSection rendered from.
@@ -667,6 +669,7 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 	var rows []Evidence
 	var assets []engagementAsset
 	var canUpload bool
+	var viewer EvidenceActor
 	err = x.run(r, a, func(ctx context.Context) error {
 		roles, err := x.checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
 		if err != nil {
@@ -677,6 +680,7 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		viewer = actor
 		if rows, err = x.evidence.ListEngagement(ctx, actor, engagementID); err != nil {
 			return err
 		}
@@ -692,6 +696,9 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 		data.Evidence[i] = EvidenceRow{ID: e.ID, OriginalFilename: e.OriginalFilename, MediaType: e.MediaType,
 			Classification: e.Classification, MalwareScanStatus: e.MalwareScanStatus, QuarantinedAt: e.QuarantinedAt,
 			Version: e.Version, SizeBytes: e.SizeBytes, SHA256: e.SHA256}
+		if canUpload && e.QuarantinedAt == nil && e.MalwareScanStatus != "infected" && e.MalwareScanStatus != "pending" {
+			data.Evidence[i].ClassificationChoices = classificationChoices(viewer, e.Classification)
+		}
 	}
 	httpx.NoStore(w)
 	httpx.WriteJSON(w, 200, data)

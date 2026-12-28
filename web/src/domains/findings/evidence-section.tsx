@@ -33,6 +33,7 @@ type EvidenceRow = {
   version: number;
   sizeBytes: number;
   sha256: string;
+  classificationChoices?: string[] | null;
 };
 
 type SectionData = {
@@ -207,6 +208,14 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                       <dd className="break-all font-mono">{row.sha256}</dd>
                     </div>
                   </dl>
+                  {row.classificationChoices?.length ? (
+                    <ClassificationForm
+                      key={row.classification}
+                      engagementId={engagementId}
+                      row={row}
+                      choices={row.classificationChoices}
+                    />
+                  ) : null}
                   {isBlocked ? (
                     <p
                       className={
@@ -286,6 +295,73 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
         </div>
       </section>
     </div>
+  );
+}
+
+function ClassificationForm({
+  engagementId,
+  row,
+  choices,
+}: {
+  engagementId: string;
+  row: EvidenceRow;
+  choices: string[];
+}) {
+  const [value, setValue] = useState(row.classification);
+  const save = useFormAction(
+    `/api/app/findings/evidence/${encodeURIComponent(row.id)}/classification`,
+    { engagementId },
+    { reset: false },
+  );
+  let effect =
+    "Only people with restricted-evidence access will be able to open this file.";
+  if (value === "client_visible")
+    effect =
+      "Everyone with portal access to this engagement will be able to open this file.";
+  else if (row.classification === "client_visible")
+    effect =
+      "The client will no longer see this file, here or in a report's evidence list. Screenshots placed in a report stay there.";
+  else if (value === "internal")
+    effect =
+      "Everyone on this engagement's team will be able to open this file.";
+  return (
+    <form onSubmit={save.onSubmit} className="mt-3">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs font-medium text-slate-600">
+          Who can see this file
+          <select
+            name="classification"
+            aria-label={`Classification of ${row.originalFilename}`}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            className="mt-1 block h-9 rounded-md border bg-paper px-2.5 text-sm"
+          >
+            {EVIDENCE_CLASSIFICATIONS.filter(
+              (option) =>
+                option === row.classification || choices.includes(option),
+            ).map((option) => (
+              <option key={option} value={option}>
+                {option.replaceAll("_", " ")}
+              </option>
+            ))}
+          </select>
+        </label>
+        {value !== row.classification ? (
+          <Button
+            type="submit"
+            size="sm"
+            className="h-9"
+            disabled={save.pending}
+          >
+            Change classification
+          </Button>
+        ) : null}
+      </div>
+      {value !== row.classification ? (
+        <p className="mt-2 text-xs text-slate-600">{effect}</p>
+      ) : null}
+      <ActionError error={save.error} />
+    </form>
   );
 }
 

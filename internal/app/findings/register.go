@@ -66,6 +66,7 @@ func Register(r app.Router, d *app.Deps) error {
 	r.App.Post("/api/app/findings/findings/{id}/assist", x.requestAssist)
 	r.App.Post("/api/app/findings/findings/{id}/assist/accept", x.acceptAssist)
 	r.App.Post("/api/app/findings/evidence/{id}/annotations", x.annotate)
+	r.App.Post("/api/app/findings/evidence/{id}/classification", x.classifyEvidence)
 
 	d.Services.SetFindings(&findingsPort{svc: svc})
 	d.Services.SetEvidence(ev)

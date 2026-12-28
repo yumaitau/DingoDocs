@@ -441,6 +441,62 @@ describe("findings workspace sections", () => {
     expect(screen.getByText("quarantined.png")).toBeVisible();
   });
 
+  it("changes who can see a file, and says what that means first", async () => {
+    const posts: Array<{ url: string; body: unknown }> = [];
+    let classification = "client_visible";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({ url, body: JSON.parse(String(init.body)) });
+          classification = "internal";
+          return Response.json({ ok: true });
+        }
+        return Response.json({
+          assets: [],
+          evidence: [
+            {
+              id: "ev-1",
+              originalFilename: "notes.txt",
+              mediaType: "text/plain",
+              classification,
+              malwareScanStatus: "clean",
+              version: 1,
+              sizeBytes: 128,
+              sha256: "a".repeat(64),
+              classificationChoices:
+                classification === "client_visible" ? ["internal"] : null,
+            },
+          ],
+        });
+      }),
+    );
+    mount(<EvidenceSection {...props} />);
+    const select = await screen.findByLabelText("Classification of notes.txt");
+    expect(
+      Array.from((select as HTMLSelectElement).options, (o) => o.value),
+    ).toEqual(["internal", "client_visible"]);
+    const button = { name: "Change classification" };
+    expect(screen.queryByRole("button", button)).toBeNull();
+    fireEvent.change(select, { target: { value: "internal" } });
+    expect(
+      screen.getByText(/The client will no longer see this file/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", button));
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Classification of notes.txt")).toBeNull(),
+    );
+    expect(posts).toEqual([
+      {
+        url: "/api/app/findings/evidence/ev-1/classification",
+        body: {
+          classification: "internal",
+          engagementId: props.engagementId,
+        },
+      },
+    ]);
+  });
+
   it("shows loading state and surfaces query errors on FindingsLibraryPage", async () => {
     let release!: () => void;
     vi.stubGlobal(

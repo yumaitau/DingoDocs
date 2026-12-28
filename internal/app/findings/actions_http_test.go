@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -441,7 +442,7 @@ values ($1,$2,$3,$4,'restricted.png','local',$5,'image/png',68,repeat('e',64),$6
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &ev)
 		allowed := map[string]bool{"id": true, "originalFilename": true, "mediaType": true, "classification": true,
-			"malwareScanStatus": true, "version": true, "sizeBytes": true, "sha256": true}
+			"malwareScanStatus": true, "version": true, "sizeBytes": true, "sha256": true, "classificationChoices": true}
 		for _, row := range ev.Evidence {
 			for k := range row {
 				if !allowed[k] {
@@ -627,6 +628,68 @@ values ($1,$2,$3,$4,'annotate-src.png','local',$5,'image/png',68,$6,$7,'internal
 		if f.count(`select count(*) from evidence where parent_id = $1 and original_filename = 'annotate-src-annotated.png' and version = 2`, evidenceID) != 1 ||
 			f.count(`select count(*) from evidence_annotations where source_evidence_id = $1`, evidenceID) != 1 {
 			t.Fatal("annotated version not created")
+		}
+	})
+
+	t.Run("a file's classification can be corrected", func(t *testing.T) {
+		add := func(name, classification, scan string) string {
+			id := f.id()
+			f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status)
+values ($1,$2,$3,$4,$5,'local',$6,'text/plain',10,$7,$8,$9::text::evidence_classification,$10)`, id, org, client, engagement, name, org+"/x/"+name, strings.Repeat("9", 64), ownerID, classification, scan)
+			return id
+		}
+		shared, pending := add("shared-by-mistake.txt", "client_visible", "clean"), add("waiting.txt", "client_visible", "pending")
+		set := func(cookie, id, eng, classification string) *httptest.ResponseRecorder {
+			return f.act(P+"/evidence/"+id+"/classification", cookie, map[string]any{"engagementId": eng, "classification": classification})
+		}
+		stored := func(id string) (out string) {
+			t.Helper()
+			if err := f.pool.QueryRow(context.Background(), `select classification::text from evidence where id = $1`, id).Scan(&out); err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		choices := func(cookie, id string) string {
+			t.Helper()
+			var page EvidenceSectionData
+			if err := json.Unmarshal(f.get(P+"/engagements/"+engagement+"/evidence", cookie).Body.Bytes(), &page); err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range page.Evidence {
+				if row.ID == id {
+					return strings.Join(row.ClassificationChoices, ",")
+				}
+			}
+			return "not listed"
+		}
+		if got := []string{choices(owner, shared), choices(consultant, shared), choices(readOnly, shared), choices(owner, pending)}; !slices.Equal(got, []string{"internal,client_visible,restricted", "internal", "not listed", ""}) {
+			t.Fatalf("%q", got)
+		}
+		wantAction(t, set(owner, shared, engagement, "public"), 400, "validation_error", "")
+		wantAction(t, set(readOnly, shared, engagement, "internal"), 403, "permission_denied", "")
+		wantAction(t, set(owner, shared, otherEngagement, "internal"), 422, "action_failed", "Evidence belongs to another engagement")
+		wantAction(t, set(consultant, shared, engagement, "restricted"), 403, "permission_denied", "")
+		// Anyone who can upload may take a file back from the client, but not share it again.
+		wantOK(t, set(consultant, shared, engagement, "internal"))
+		wantAction(t, set(consultant, shared, engagement, "client_visible"), 403, "permission_denied", "")
+		if stored(shared) != "internal" || choices(consultant, shared) != "" {
+			t.Fatal(stored(shared), choices(consultant, shared))
+		}
+		wantOK(t, set(owner, shared, engagement, "restricted"))
+		if choices(consultant, shared) != "not listed" {
+			t.Fatal("a consultant still sees the restricted file")
+		}
+		wantOK(t, set(owner, shared, engagement, "restricted")) // no change, no second record
+		if n := f.count(`select count(*) from audit_events where action = 'evidence.reclassified' and target_id = $1`, shared); n != 2 {
+			t.Fatal("audit", n)
+		}
+		f.exec(`update evidence set restrictions = jsonb_build_object('userIds', jsonb_build_array($2::text)) where id = $1`, shared, ownerID)
+		wantAction(t, set(owner, shared, engagement, "client_visible"), 422, "action_failed", "This file is limited to named people, so it cannot be shared with the client")
+		f.exec(`update engagements set archived_at = now() where id = $1`, engagement)
+		rec := set(owner, shared, engagement, "internal")
+		f.exec(`update engagements set archived_at = null where id = $1`, engagement)
+		if rec.Code == 200 || stored(shared) != "restricted" {
+			t.Fatal("changed on an archived engagement", rec.Code)
 		}
 	})
 
