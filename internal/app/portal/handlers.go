@@ -593,7 +593,7 @@ func (h *handlers) administrationSection(w http.ResponseWriter, r *http.Request)
 	}
 	var out *Administration
 	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
-		out, err = h.svc.GetAdministration(ctx, a.OrganisationID, id)
+		out, err = h.svc.GetAdministrationForActor(ctx, a, id)
 		return err
 	})
 	if err != nil {

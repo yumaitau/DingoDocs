@@ -1171,10 +1171,17 @@ func (h *handlers) engagementReportsData(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	out := []engagementReport{}
+	canCreateReport := false
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
-		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
+		roles, err := h.d.Checker.AssertEngagementAccess(ctx, actor.UserID, actor.OrganisationID, id)
+		if err != nil {
 			return err
 		}
+		eng, err := h.svc.requireEngagement(ctx, actor.OrganisationID, id)
+		if err != nil {
+			return err
+		}
+		canCreateReport = assertWritable(deref(eng.Status), eng.ArchivedAt) == nil && hasAnyPermission(roles, authz.FindingCreate)
 		rows, err := h.d.DB.Q(ctx).Query(ctx, `select r.id::text, r.title, r.status::text, r.created_at, r.updated_at from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -1194,6 +1201,7 @@ where r.organisation_id = $1 and r.engagement_id = $2 and e.deleted_at is null a
 	}
 	httpx.NoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, struct {
-		Reports []engagementReport `json:"reports"`
-	}{emptyList(out)})
+		Reports         []engagementReport `json:"reports"`
+		CanCreateReport bool               `json:"canCreateReport"`
+	}{emptyList(out), canCreateReport})
 }

@@ -822,6 +822,17 @@ func TestReportDiscussionCommentsPermissionsAndVisibility(t *testing.T) {
 		t.Fatalf("read_only listPage => canCreate=%v engagements=%+v", viewList.CanCreateReport, viewList.Engagements)
 	}
 
+	type engReportsResp struct {
+		Reports         []engagementReport `json:"reports"`
+		CanCreateReport bool               `json:"canCreateReport"`
+	}
+	if got := decode[engReportsResp](t, h.doAs(consCookie, "GET", "/api/app/reports/engagements/"+h.engagement+"/reports", nil, false)); !got.CanCreateReport {
+		t.Fatalf("consultant engagement reports canCreateReport = false, want true")
+	}
+	if got := decode[engReportsResp](t, h.doAs(revCookie, "GET", "/api/app/reports/engagements/"+h.engagement+"/reports", nil, false)); got.CanCreateReport {
+		t.Fatalf("reviewer engagement reports canCreateReport = true, want false")
+	}
+
 	ownerPage := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false))
 	if !ownerPage.CanEdit || !ownerPage.CanExport || !ownerPage.CanQueueGeneration || !ownerPage.CanCreateRevision {
 		t.Fatalf("owner report capabilities: %+v", ownerPage)

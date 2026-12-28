@@ -984,7 +984,51 @@ func panel[T any](h *handlers, w http.ResponseWriter, r *http.Request, load func
 }
 
 func (h *handlers) pageEngagementReports(w http.ResponseWriter, r *http.Request) {
-	panel(h, w, r, h.s.ListEngagementReports)
+	actor, id, ok := h.engagementID(w, r)
+	if !ok {
+		return
+	}
+	var out []reportRow
+	found := false
+	canCreateReport := false
+	err := h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		allowed, err := h.s.HasEngagementAccess(ctx, actorOf(actor), id)
+		if err != nil || !allowed {
+			return err
+		}
+		found = true
+		out, err = h.s.ListEngagementReports(ctx, actor.OrganisationID, id)
+		if err != nil {
+			return err
+		}
+		var writable bool
+		if err := h.d.DB.Q(ctx).QueryRow(ctx, `select (e.archived_at is null and e.status not in ('archived', 'cancelled'))
+from engagements e where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null`, id, actor.OrganisationID).Scan(&writable); err != nil {
+			return err
+		}
+		if writable {
+			roles, err := h.d.Checker.RolesForOperation(ctx, actor.UserID, actor.OrganisationID, id)
+			if err != nil {
+				return err
+			}
+			for _, role := range roles {
+				if authz.HasPermission(role, authz.FindingCreate) {
+					canCreateReport = true
+					break
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		h.pageError(w, r, err)
+		return
+	}
+	if !found {
+		h.pageError(w, r, apperr.NotFound(""))
+		return
+	}
+	h.writePage(w, map[string]any{"rows": out, "canCreateReport": canCreateReport})
 }
 
 func (h *handlers) pageEngagementQA(w http.ResponseWriter, r *http.Request) {

@@ -169,6 +169,7 @@ export type EngagementRetests = {
   }>;
   availableEvidence: Array<{ id: string; filename: string }>;
   members: Array<{ userId: string; name: string }>;
+  canManageRetests?: boolean;
 };
 
 export type PortalAdministration = {
@@ -199,4 +200,6 @@ export type PortalAdministration = {
     clientVisible: boolean;
   }>;
   availableMemberCount: number;
+  canManageAccess?: boolean;
+  canManageVisibility?: boolean;
 };

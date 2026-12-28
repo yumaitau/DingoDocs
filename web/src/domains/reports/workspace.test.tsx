@@ -117,5 +117,22 @@ describe("EngagementReportsSection", () => {
     ).toHaveAttribute("href", "/reports/rep-1");
     expect(screen.getByText("1 report")).toBeInTheDocument();
     expect(screen.getByText("published")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "New report" })).toHaveAttribute(
+      "href",
+      `/reports?engagementId=${encodeURIComponent(props.engagementId)}`,
+    );
+  });
+
+  it("hides report creation links when canCreateReport is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ reports: [], canCreateReport: false })),
+    );
+    mount(<EngagementReportsSection {...props} />);
+    expect(
+      await screen.findByText("No reports for this engagement yet"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "New report" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Create a report" })).toBeNull();
   });
 });

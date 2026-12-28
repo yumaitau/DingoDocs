@@ -547,6 +547,15 @@ func TestActionEndpointsWorkflows(t *testing.T) {
 	if schCons := e.do("GET", "/api/app/engagements/schedule", nil, e.sessionCookie(alex, org), ""); schCons.Status != 200 || schCons.Body["canCreateOccurrence"] != false {
 		t.Fatalf("consultant schedule canCreateOccurrence = %v, want false", schCons.Body["canCreateOccurrence"])
 	}
+	revUser := e.user("Panel Reviewer")
+	e.member(org, revUser, "reviewer")
+	e.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'reviewer')`, org, engID, revUser)
+	if repOwner := get("/engagements/" + engID + "/reports"); repOwner.Status != 200 || repOwner.Body["canCreateReport"] != true {
+		t.Fatalf("owner engagement reports canCreateReport = %v, want true (%d)", repOwner.Body["canCreateReport"], repOwner.Status)
+	}
+	if repRev := e.do("GET", "/api/app/engagements/engagements/"+engID+"/reports", nil, e.sessionCookie(revUser, org), ""); repRev.Status != 200 || repRev.Body["canCreateReport"] != false {
+		t.Fatalf("reviewer engagement reports canCreateReport = %v, want false (%d)", repRev.Body["canCreateReport"], repRev.Status)
+	}
 	if r := e.do("POST", "/api/app/engagements/update-program", map[string]any{"programId": programID, "name": "Unauthorised"}, e.sessionCookie(alex, org), ""); r.Status != 403 {
 		t.Fatalf("consultant update-program status = %d, want 403", r.Status)
 	}

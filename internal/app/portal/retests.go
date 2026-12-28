@@ -119,13 +119,17 @@ func (s *Service) requireInternalRetest(ctx context.Context, a Actor, attemptID 
 	return r, err
 }
 
-func hasEvidenceViewRestricted(roles []authz.Role) bool {
+func hasRolePermission(roles []authz.Role, p authz.Permission) bool {
 	for _, r := range roles {
-		if authz.HasPermission(r, authz.EvidenceViewRestricted) {
+		if authz.HasPermission(r, p) {
 			return true
 		}
 	}
 	return false
+}
+
+func hasEvidenceViewRestricted(roles []authz.Role) bool {
+	return hasRolePermission(roles, authz.EvidenceViewRestricted)
 }
 
 type lockedRetest struct {
@@ -500,11 +504,12 @@ type EngagementRetests struct {
 	Attachments       []RetestAttachment `json:"attachments"`
 	AvailableEvidence []EvidenceOption   `json:"availableEvidence"`
 	Members           []MemberOption     `json:"members"`
+	CanManageRetests  bool               `json:"canManageRetests"`
 }
 
 // GetEngagementRetests mirrors getEngagementRetests.
 func (s *Service) GetEngagementRetests(ctx context.Context, organisationID, engagementID string) (*EngagementRetests, error) {
-	return s.getEngagementRetests(ctx, organisationID, engagementID, "", true)
+	return s.getEngagementRetests(ctx, organisationID, engagementID, "", true, true)
 }
 
 // GetEngagementRetestsForActor loads engagement retests while enforcing the
@@ -514,23 +519,25 @@ func (s *Service) GetEngagementRetestsForActor(ctx context.Context, a authz.Acto
 	if err != nil {
 		return nil, err
 	}
-	return s.getEngagementRetests(ctx, a.OrganisationID, engagementID, a.UserID, hasEvidenceViewRestricted(roles))
+	return s.getEngagementRetests(ctx, a.OrganisationID, engagementID, a.UserID, hasEvidenceViewRestricted(roles), hasRolePermission(roles, authz.FindingApprove))
 }
 
-func (s *Service) getEngagementRetests(ctx context.Context, organisationID, engagementID, userID string, canViewRestricted bool) (*EngagementRetests, error) {
+func (s *Service) getEngagementRetests(ctx context.Context, organisationID, engagementID, userID string, canViewRestricted, canManageRetests bool) (*EngagementRetests, error) {
 	q := s.q(ctx)
 	out := &EngagementRetests{Attempts: []InternalRetest{}, Notes: []RetestNote{}, Attachments: []RetestAttachment{},
 		AvailableEvidence: []EvidenceOption{}, Members: []MemberOption{}}
-	var active bool
-	err := q.QueryRow(ctx, `select true from engagements e
+	var engStatus string
+	var archivedAt *time.Time
+	err := q.QueryRow(ctx, `select e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, engagementID, organisationID).Scan(&active)
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`, engagementID, organisationID).Scan(&engStatus, &archivedAt)
 	if db.IsNoRows(err) {
 		return out, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	out.CanManageRetests = canManageRetests && assertEngagementWritable(engStatus, archivedAt) == nil
 	rows, err := q.Query(ctx, `select `+attemptColumns("ra")+`, f.id, f.engagement_id, f.identifier, f.title, f.status::text, f.version, f.retest_status
 from retest_attempts ra
 join findings f on f.id = ra.finding_id and f.organisation_id = ra.organisation_id
@@ -689,22 +696,45 @@ type Administration struct {
 	Findings             []AdminFinding `json:"findings"`
 	Reports              []AdminReport  `json:"reports"`
 	AvailableMemberCount int            `json:"availableMemberCount"`
+	CanManageAccess      bool           `json:"canManageAccess"`
+	CanManageVisibility  bool           `json:"canManageVisibility"`
 }
 
 // GetAdministration mirrors getPortalAdministration.
 func (s *Service) GetAdministration(ctx context.Context, organisationID, engagementID string) (*Administration, error) {
+	return s.getAdministration(ctx, organisationID, engagementID, true, true)
+}
+
+// GetAdministrationForActor loads portal administration with permission-gated
+// capability flags for the caller on this engagement.
+func (s *Service) GetAdministrationForActor(ctx context.Context, a authz.Actor, engagementID string) (*Administration, error) {
+	roles, err := s.D.Checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	return s.getAdministration(ctx, a.OrganisationID, engagementID,
+		hasRolePermission(roles, authz.ClientManage),
+		hasRolePermission(roles, authz.FindingApprove))
+}
+
+func (s *Service) getAdministration(ctx context.Context, organisationID, engagementID string, canManageAccess, canManageVisibility bool) (*Administration, error) {
 	q := s.q(ctx)
 	out := &Administration{Contacts: []AdminContact{}, Grants: []AdminGrant{}, Findings: []AdminFinding{}, Reports: []AdminReport{}}
-	err := q.QueryRow(ctx, `select e.client_id from engagements e
+	var engStatus string
+	var archivedAt *time.Time
+	err := q.QueryRow(ctx, `select e.client_id, e.status::text, e.archived_at from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1`,
-		engagementID, organisationID).Scan(&out.ClientID)
+		engagementID, organisationID).Scan(&out.ClientID, &engStatus, &archivedAt)
 	if db.IsNoRows(err) {
 		return nil, authz.PortalNotFound()
 	}
 	if err != nil {
 		return nil, err
 	}
+	writable := assertEngagementWritable(engStatus, archivedAt) == nil
+	out.CanManageAccess = writable && canManageAccess
+	out.CanManageVisibility = writable && canManageVisibility
 	rows, err := q.Query(ctx, `select cc.id, cc.name, cc.email, cc.role from client_contacts cc
 join users u on u.id = cc.user_id
 where cc.organisation_id = $1 and cc.client_id = $2 and cc.user_id is not null and cc.deleted_at is null

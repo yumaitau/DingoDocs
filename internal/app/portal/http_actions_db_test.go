@@ -494,3 +494,70 @@ func TestPortalJiraPush(t *testing.T) {
 		}
 	})
 }
+
+func TestPortalWorkspaceSectionCapabilityFlags(t *testing.T) {
+	hf := setupHTTP(t)
+	ids := hf.ids
+	eng := ids["engagementA"]
+
+	consultant := "0197f30f-122c-7000-8000-00000000c001"
+	reviewer := "0197f30f-122c-7000-8000-00000000c002"
+	hf.fx.Exec(t, `insert into users (id, email, name) values ($1, 'cap-cons@test.invalid', 'Cap Consultant'), ($2, 'cap-rev@test.invalid', 'Cap Reviewer')`, consultant, reviewer)
+	t.Cleanup(func() {
+		hf.fx.Exec(t, `delete from users where id in ($1, $2)`, consultant, reviewer)
+	})
+	hf.fx.Exec(t, `insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'consultant'), ($1, $3, 'reviewer')`, ids["orgA"], consultant, reviewer)
+	hf.fx.Exec(t, `insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant'), ($1, $2, $4, 'reviewer')`, ids["orgA"], eng, consultant, reviewer)
+	hf.signIn(t, "cons", consultant)
+	hf.signIn(t, "rev", reviewer)
+
+	var admin portal.Administration
+	var retests portal.EngagementRetests
+
+	// Tester (organisation_owner) gets all capability flags on an active engagement.
+	rec := hf.do("tester", "GET", "/api/app/portal/engagements/"+eng+"/administration", "", false)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &admin) != nil || !admin.CanManageAccess || !admin.CanManageVisibility {
+		t.Fatalf("owner admin flags => %d %+v", rec.Code, admin)
+	}
+	rec = hf.do("tester", "GET", "/api/app/portal/engagements/"+eng+"/retests", "", false)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &retests) != nil || !retests.CanManageRetests {
+		t.Fatalf("owner retests flags => %d %+v", rec.Code, retests)
+	}
+
+	// Reviewer has finding:approve (visibility + retests) but not client:manage (grants).
+	admin = portal.Administration{}
+	rec = hf.do("rev", "GET", "/api/app/portal/engagements/"+eng+"/administration", "", false)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &admin) != nil || admin.CanManageAccess || !admin.CanManageVisibility {
+		t.Fatalf("reviewer admin flags => %d %+v", rec.Code, admin)
+	}
+	retests = portal.EngagementRetests{}
+	rec = hf.do("rev", "GET", "/api/app/portal/engagements/"+eng+"/retests", "", false)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &retests) != nil || !retests.CanManageRetests {
+		t.Fatalf("reviewer retests flags => %d %+v", rec.Code, retests)
+	}
+
+	// Consultant lacks both client:manage and finding:approve.
+	admin = portal.Administration{}
+	rec = hf.do("cons", "GET", "/api/app/portal/engagements/"+eng+"/administration", "", false)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &admin) != nil || admin.CanManageAccess || admin.CanManageVisibility {
+		t.Fatalf("consultant admin flags => %d %+v", rec.Code, admin)
+	}
+	retests = portal.EngagementRetests{}
+	rec = hf.do("cons", "GET", "/api/app/portal/engagements/"+eng+"/retests", "", false)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &retests) != nil || retests.CanManageRetests {
+		t.Fatalf("consultant retests flags => %d %+v", rec.Code, retests)
+	}
+
+	// Archived engagement clears all write flags even for organisation_owner.
+	hf.fx.Exec(t, `update engagements set status = 'archived', archived_at = now() where id = $1`, eng)
+	admin = portal.Administration{}
+	rec = hf.do("tester", "GET", "/api/app/portal/engagements/"+eng+"/administration", "", false)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &admin) != nil || admin.CanManageAccess || admin.CanManageVisibility {
+		t.Fatalf("archived owner admin flags => %d %+v", rec.Code, admin)
+	}
+	retests = portal.EngagementRetests{}
+	rec = hf.do("tester", "GET", "/api/app/portal/engagements/"+eng+"/retests", "", false)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &retests) != nil || retests.CanManageRetests {
+		t.Fatalf("archived owner retests flags => %d %+v", rec.Code, retests)
+	}
+}

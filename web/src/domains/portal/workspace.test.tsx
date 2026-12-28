@@ -528,4 +528,37 @@ describe("ClientPortalSection", () => {
       screen.getByText("No reports on this engagement yet."),
     ).toBeVisible();
   });
+
+  it("hides portal access, visibility, and retest controls when capability flags are false", async () => {
+    mockFetch({
+      ...administration,
+      canManageAccess: false,
+      canManageVisibility: false,
+    });
+    renderSection(<ClientPortalSection {...props} />);
+    expect(await screen.findByText("Portal Client")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Grant access" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Hide" })).toBeNull();
+    expect(screen.getByText("Shared")).toBeVisible();
+    expect(screen.getAllByText("Internal")).toHaveLength(3);
+    cleanup();
+
+    mockFetch({
+      ...retests,
+      canManageRetests: false,
+    });
+    renderSection(<RetestingSection {...props} />);
+    expect(
+      await screen.findByRole("heading", {
+        name: "Broken object level authorisation",
+      }),
+    ).toBeVisible();
+    expect(screen.queryByText("Retest controls")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save schedule" })).toBeNull();
+    expect(
+      screen.getByText("Retest is scheduled", { exact: false }),
+    ).toBeVisible();
+  });
 });

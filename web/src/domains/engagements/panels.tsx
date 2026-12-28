@@ -54,12 +54,13 @@ export function EngagementReportsSection({
   engagementId,
   timeZone,
 }: WorkspaceSectionProps) {
-  const data = usePageData<{ rows: ReportRow[] }>(
+  const data = usePageData<{ rows: ReportRow[]; canCreateReport?: boolean }>(
     `${P}/engagements/${encodeURIComponent(engagementId)}/reports`,
   );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const rows = data.data.rows;
+  const canCreateReport = data.data.canCreateReport ?? true;
   const newReportHref = `/reports?engagementId=${encodeURIComponent(engagementId)}`;
   return (
     <Stack>
@@ -68,7 +69,7 @@ export function EngagementReportsSection({
         description="Reports produced for this engagement."
         state={countLabel(rows.length, "report")}
         actions={
-          rows.length ? (
+          rows.length && canCreateReport ? (
             <Button asChild size="sm" variant="secondary">
               <Link to={newReportHref}>New report</Link>
             </Button>
@@ -124,12 +125,14 @@ export function EngagementReportsSection({
             <p className="mt-2 text-sm text-slate-500">
               No reports for this engagement yet
             </p>
-            <Link
-              to={newReportHref}
-              className="mt-3 inline-block text-sm font-medium text-[var(--harbour-700)] hover:underline"
-            >
-              Create a report
-            </Link>
+            {canCreateReport ? (
+              <Link
+                to={newReportHref}
+                className="mt-3 inline-block text-sm font-medium text-[var(--harbour-700)] hover:underline"
+              >
+                Create a report
+              </Link>
+            ) : null}
           </div>
         </section>
       )}

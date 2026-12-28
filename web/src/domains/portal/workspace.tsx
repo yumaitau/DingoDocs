@@ -107,142 +107,148 @@ function RetestAttempt({
       {attempt.notes ? (
         <p className="mt-3 text-sm text-slate-600">{attempt.notes}</p>
       ) : null}
-      <details
-        className="mt-4 rounded-lg border p-4"
-        open={attempt.status !== "completed"}
-      >
-        <summary className="cursor-pointer text-sm font-semibold">
-          Retest controls
-        </summary>
-        <div className="mt-4 grid gap-4 lg:grid-cols-2">
-          {attempt.status !== "completed" ? (
+      {(retests.canManageRetests ?? true) ? (
+        <details
+          className="mt-4 rounded-lg border p-4"
+          open={attempt.status !== "completed"}
+        >
+          <summary className="cursor-pointer text-sm font-semibold">
+            Retest controls
+          </summary>
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            {attempt.status !== "completed" ? (
+              <form
+                onSubmit={schedule.submit(
+                  "/api/app/portal/schedule-retest",
+                  hidden,
+                )}
+                className="space-y-3 rounded-lg bg-muted p-4"
+              >
+                <h4 className="text-sm font-semibold">Schedule and assign</h4>
+                <Field label="Assignee">
+                  <select
+                    key={attempt.assignedTo ?? ""}
+                    className={field}
+                    name="assignedTo"
+                    required
+                    defaultValue={attempt.assignedTo ?? ""}
+                  >
+                    <option value="">Select tester</option>
+                    {retests.members.map((member) => (
+                      <option key={member.userId} value={member.userId}>
+                        {member.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Scheduled for">
+                  <input
+                    className={field}
+                    type="datetime-local"
+                    name="scheduledFor"
+                    required
+                  />
+                </Field>
+                <ActionError error={schedule.error} />
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  disabled={schedule.pending}
+                >
+                  Save schedule
+                </Button>
+              </form>
+            ) : null}
             <form
-              onSubmit={schedule.submit(
-                "/api/app/portal/schedule-retest",
+              onSubmit={note.submit("/api/app/portal/add-retest-note", hidden)}
+              className="space-y-3 rounded-lg bg-muted p-4"
+            >
+              <h4 className="text-sm font-semibold">Add note</h4>
+              <Field label="Visibility">
+                <select
+                  className={field}
+                  name="visibility"
+                  defaultValue="internal"
+                >
+                  <option value="internal">Internal only</option>
+                  <option value="client">Shared with client</option>
+                </select>
+              </Field>
+              <Field label="Note">
+                <textarea className={area} name="body" required rows={3} />
+              </Field>
+              <ActionError error={note.error} />
+              <Button type="submit" variant="secondary" disabled={note.pending}>
+                Add note
+              </Button>
+            </form>
+            <form
+              onSubmit={attach.submit(
+                "/api/app/portal/attach-retest-evidence",
                 hidden,
               )}
               className="space-y-3 rounded-lg bg-muted p-4"
             >
-              <h4 className="text-sm font-semibold">Schedule and assign</h4>
-              <Field label="Assignee">
-                <select
-                  key={attempt.assignedTo ?? ""}
-                  className={field}
-                  name="assignedTo"
-                  required
-                  defaultValue={attempt.assignedTo ?? ""}
-                >
-                  <option value="">Select tester</option>
-                  {retests.members.map((member) => (
-                    <option key={member.userId} value={member.userId}>
-                      {member.name}
+              <h4 className="text-sm font-semibold">Attach evidence</h4>
+              <Field label="Evidence">
+                <select className={field} name="evidenceId" required>
+                  <option value="">Select evidence</option>
+                  {retests.availableEvidence.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.filename}
                     </option>
                   ))}
                 </select>
               </Field>
-              <Field label="Scheduled for">
-                <input
-                  className={field}
-                  type="datetime-local"
-                  name="scheduledFor"
-                  required
-                />
-              </Field>
-              <ActionError error={schedule.error} />
+              <ActionError error={attach.error} />
               <Button
                 type="submit"
                 variant="secondary"
-                disabled={schedule.pending}
+                disabled={attach.pending}
               >
-                Save schedule
+                Attach
               </Button>
             </form>
-          ) : null}
-          <form
-            onSubmit={note.submit("/api/app/portal/add-retest-note", hidden)}
-            className="space-y-3 rounded-lg bg-muted p-4"
-          >
-            <h4 className="text-sm font-semibold">Add note</h4>
-            <Field label="Visibility">
-              <select
-                className={field}
-                name="visibility"
-                defaultValue="internal"
+            {attempt.status !== "completed" ? (
+              <form
+                onSubmit={complete.submit(
+                  "/api/app/portal/complete-retest",
+                  hidden,
+                )}
+                className="space-y-3 rounded-lg bg-muted p-4"
               >
-                <option value="internal">Internal only</option>
-                <option value="client">Shared with client</option>
-              </select>
-            </Field>
-            <Field label="Note">
-              <textarea className={area} name="body" required rows={3} />
-            </Field>
-            <ActionError error={note.error} />
-            <Button type="submit" variant="secondary" disabled={note.pending}>
-              Add note
-            </Button>
-          </form>
-          <form
-            onSubmit={attach.submit(
-              "/api/app/portal/attach-retest-evidence",
-              hidden,
-            )}
-            className="space-y-3 rounded-lg bg-muted p-4"
-          >
-            <h4 className="text-sm font-semibold">Attach evidence</h4>
-            <Field label="Evidence">
-              <select className={field} name="evidenceId" required>
-                <option value="">Select evidence</option>
-                {retests.availableEvidence.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.filename}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <ActionError error={attach.error} />
-            <Button type="submit" variant="secondary" disabled={attach.pending}>
-              Attach
-            </Button>
-          </form>
-          {attempt.status !== "completed" ? (
-            <form
-              onSubmit={complete.submit(
-                "/api/app/portal/complete-retest",
-                hidden,
-              )}
-              className="space-y-3 rounded-lg bg-muted p-4"
-            >
-              <h4 className="text-sm font-semibold">Complete retest</h4>
-              <Field label="Outcome">
-                <select className={field} name="outcome" required>
-                  <option value="fixed">Fixed</option>
-                  <option value="partially_remediated">
-                    Partially remediated
-                  </option>
-                  <option value="not_remediated">Not remediated</option>
-                  <option value="risk_accepted">Risk accepted</option>
-                  <option value="unable_to_verify">Unable to verify</option>
-                </select>
-              </Field>
-              <Field label="Comparison with original finding">
-                <textarea
-                  className={area}
-                  name="comparison"
-                  required
-                  rows={3}
-                />
-              </Field>
-              <Field label="Outcome notes">
-                <textarea className={area} name="notes" rows={2} />
-              </Field>
-              <ActionError error={complete.error} />
-              <Button type="submit" disabled={complete.pending}>
-                Complete and create report revision
-              </Button>
-            </form>
-          ) : null}
-        </div>
-      </details>
+                <h4 className="text-sm font-semibold">Complete retest</h4>
+                <Field label="Outcome">
+                  <select className={field} name="outcome" required>
+                    <option value="fixed">Fixed</option>
+                    <option value="partially_remediated">
+                      Partially remediated
+                    </option>
+                    <option value="not_remediated">Not remediated</option>
+                    <option value="risk_accepted">Risk accepted</option>
+                    <option value="unable_to_verify">Unable to verify</option>
+                  </select>
+                </Field>
+                <Field label="Comparison with original finding">
+                  <textarea
+                    className={area}
+                    name="comparison"
+                    required
+                    rows={3}
+                  />
+                </Field>
+                <Field label="Outcome notes">
+                  <textarea className={area} name="notes" rows={2} />
+                </Field>
+                <ActionError error={complete.error} />
+                <Button type="submit" disabled={complete.pending}>
+                  Complete and create report revision
+                </Button>
+              </form>
+            ) : null}
+          </div>
+        </details>
+      ) : null}
       {attachments.length || notes.length ? (
         <div className="mt-4 grid gap-4 text-xs text-slate-600 sm:grid-cols-2">
           <div>
@@ -288,6 +294,8 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
   if (query.isError) throw query.error;
   if (!query.data) return <Loading />;
   const portal = query.data;
+  const canManageAccess = portal.canManageAccess ?? true;
+  const canManageVisibility = portal.canManageVisibility ?? true;
   const base = `/api/app/portal/engagements/${encodeURIComponent(engagementId)}`;
   return (
     <Stack>
@@ -296,59 +304,67 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
         description="Grant named contacts access, then explicitly share only published findings and permitted report versions."
         state={countLabel(portal.grants.length, "contact")}
       />
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <ActionDetails label="Grant contact access" open>
-          <form
-            onSubmit={grant.submit(`${base}/grant-access`)}
-            className="grid gap-3 sm:grid-cols-2"
-          >
-            <Field label="Client contact">
-              <select className={field} name="contactId" required>
-                <option value="">Select linked user</option>
-                {portal.contacts.map((contact) => (
-                  <option key={contact.id} value={contact.id}>
-                    {contact.name} ({contact.email})
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Access level">
-              <select
-                className={field}
-                name="accessLevel"
-                defaultValue="standard"
-              >
-                <option value="standard">Standard</option>
-                <option value="administrator">Administrator</option>
-                <option value="read_only">Read only</option>
-              </select>
-            </Field>
-            <Button
-              type="submit"
-              disabled={grant.pending || !portal.contacts.length}
+      <div
+        className={
+          canManageAccess
+            ? "grid grid-cols-1 gap-4 xl:grid-cols-2"
+            : "grid grid-cols-1 gap-4"
+        }
+      >
+        {canManageAccess ? (
+          <ActionDetails label="Grant contact access" open>
+            <form
+              onSubmit={grant.submit(`${base}/grant-access`)}
+              className="grid gap-3 sm:grid-cols-2"
             >
-              Grant access
-            </Button>
-            {portal.clientId ? (
-              <div className="flex items-center sm:justify-end">
-                <Link
-                  to={`/clients/${encodeURIComponent(portal.clientId)}`}
-                  className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
+              <Field label="Client contact">
+                <select className={field} name="contactId" required>
+                  <option value="">Select linked user</option>
+                  {portal.contacts.map((contact) => (
+                    <option key={contact.id} value={contact.id}>
+                      {contact.name} ({contact.email})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Access level">
+                <select
+                  className={field}
+                  name="accessLevel"
+                  defaultValue="standard"
                 >
-                  Manage client contacts
-                </Link>
-              </div>
-            ) : null}
-            {!portal.contacts.length ? (
-              <p className="text-xs text-slate-600 sm:col-span-2">
-                No linked portal contacts for this client yet. Add a contact on
-                the client record and link an active client portal account
-                before granting access.
-              </p>
-            ) : null}
-            <ActionError error={grant.error} />
-          </form>
-        </ActionDetails>
+                  <option value="standard">Standard</option>
+                  <option value="administrator">Administrator</option>
+                  <option value="read_only">Read only</option>
+                </select>
+              </Field>
+              <Button
+                type="submit"
+                disabled={grant.pending || !portal.contacts.length}
+              >
+                Grant access
+              </Button>
+              {portal.clientId ? (
+                <div className="flex items-center sm:justify-end">
+                  <Link
+                    to={`/clients/${encodeURIComponent(portal.clientId)}`}
+                    className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
+                  >
+                    Manage client contacts
+                  </Link>
+                </div>
+              ) : null}
+              {!portal.contacts.length ? (
+                <p className="text-xs text-slate-600 sm:col-span-2">
+                  No linked portal contacts for this client yet. Add a contact
+                  on the client record and link an active client portal account
+                  before granting access.
+                </p>
+              ) : null}
+              <ActionError error={grant.error} />
+            </form>
+          </ActionDetails>
+        ) : null}
         <div className="rounded-xl border bg-paper">
           <div className="border-b p-4">
             <h3 className="font-semibold">Authorised contacts</h3>
@@ -367,20 +383,22 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                       {item.email} · {item.accessLevel}
                     </p>
                   </div>
-                  <form
-                    onSubmit={revoke.submit(`${base}/revoke-access`, {
-                      grantId: item.id,
-                    })}
-                  >
-                    <ConfirmButton
-                      disabled={revoke.pending}
-                      title="Revoke portal access?"
-                      description={`${item.name} (${item.email}) will no longer see this engagement in the client portal.`}
-                      confirmLabel="Revoke access"
+                  {canManageAccess ? (
+                    <form
+                      onSubmit={revoke.submit(`${base}/revoke-access`, {
+                        grantId: item.id,
+                      })}
                     >
-                      Revoke
-                    </ConfirmButton>
-                  </form>
+                      <ConfirmButton
+                        disabled={revoke.pending}
+                        title="Revoke portal access?"
+                        description={`${item.name} (${item.email}) will no longer see this engagement in the client portal.`}
+                        confirmLabel="Revoke access"
+                      >
+                        Revoke
+                      </ConfirmButton>
+                    </form>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -417,35 +435,43 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                         {humanise(finding.status)}
                       </p>
                     </div>
-                    <form
-                      onSubmit={shareFinding.submit(
-                        `${base}/set-finding-visibility`,
-                        {
-                          findingId: finding.id,
-                        },
-                      )}
-                    >
-                      <input
-                        type="hidden"
-                        name="visible"
-                        value={finding.clientVisible ? "false" : "true"}
-                      />
-                      <Button
-                        type="submit"
-                        size="sm"
-                        variant={
-                          finding.clientVisible ? "secondary" : "primary"
-                        }
-                        disabled={shareFinding.pending || blocked}
-                        title={
-                          blocked
-                            ? "Publish this finding before sharing it with the client"
-                            : undefined
-                        }
+                    {canManageVisibility ? (
+                      <form
+                        onSubmit={shareFinding.submit(
+                          `${base}/set-finding-visibility`,
+                          {
+                            findingId: finding.id,
+                          },
+                        )}
                       >
-                        {finding.clientVisible ? "Hide" : "Share"}
-                      </Button>
-                    </form>
+                        <input
+                          type="hidden"
+                          name="visible"
+                          value={finding.clientVisible ? "false" : "true"}
+                        />
+                        <Button
+                          type="submit"
+                          size="sm"
+                          variant={
+                            finding.clientVisible ? "secondary" : "primary"
+                          }
+                          disabled={shareFinding.pending || blocked}
+                          title={
+                            blocked
+                              ? "Publish this finding before sharing it with the client"
+                              : undefined
+                          }
+                        >
+                          {finding.clientVisible ? "Hide" : "Share"}
+                        </Button>
+                      </form>
+                    ) : (
+                      <StatusPill
+                        tone={finding.clientVisible ? "success" : "neutral"}
+                      >
+                        {finding.clientVisible ? "Shared" : "Internal"}
+                      </StatusPill>
+                    )}
                   </li>
                 );
               })}
@@ -490,35 +516,45 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
                         {archived ? " · report archived" : ""}
                       </p>
                     </div>
-                    <form
-                      onSubmit={shareReport.submit(
-                        `${base}/set-report-visibility`,
-                        {
-                          reportVersionId: report.versionId,
-                        },
-                      )}
-                    >
-                      <input
-                        type="hidden"
-                        name="visible"
-                        value={report.clientVisible ? "false" : "true"}
-                      />
-                      <Button
-                        type="submit"
-                        size="sm"
-                        variant={report.clientVisible ? "secondary" : "primary"}
-                        disabled={shareReport.pending || blocked}
-                        title={
-                          blocked
-                            ? archived
-                              ? "Archived reports cannot be shared"
-                              : "Move this report to client review, approved, or published before sharing"
-                            : undefined
-                        }
+                    {canManageVisibility ? (
+                      <form
+                        onSubmit={shareReport.submit(
+                          `${base}/set-report-visibility`,
+                          {
+                            reportVersionId: report.versionId,
+                          },
+                        )}
                       >
-                        {report.clientVisible ? "Hide" : "Share"}
-                      </Button>
-                    </form>
+                        <input
+                          type="hidden"
+                          name="visible"
+                          value={report.clientVisible ? "false" : "true"}
+                        />
+                        <Button
+                          type="submit"
+                          size="sm"
+                          variant={
+                            report.clientVisible ? "secondary" : "primary"
+                          }
+                          disabled={shareReport.pending || blocked}
+                          title={
+                            blocked
+                              ? archived
+                                ? "Archived reports cannot be shared"
+                                : "Move this report to client review, approved, or published before sharing"
+                              : undefined
+                          }
+                        >
+                          {report.clientVisible ? "Hide" : "Share"}
+                        </Button>
+                      </form>
+                    ) : (
+                      <StatusPill
+                        tone={report.clientVisible ? "success" : "neutral"}
+                      >
+                        {report.clientVisible ? "Shared" : "Internal"}
+                      </StatusPill>
+                    )}
                   </li>
                 );
               })}

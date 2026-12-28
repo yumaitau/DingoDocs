@@ -10,10 +10,14 @@ import {
 
 const engagementId = "0197f30f-122c-7000-8000-000000000004";
 
-function renderTab(title: string, rows: unknown[]) {
+function renderTab(
+  title: string,
+  rows: unknown[],
+  extra?: Record<string, unknown>,
+) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     void input;
-    return new Response(JSON.stringify({ rows }), {
+    return new Response(JSON.stringify({ rows, ...extra }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -98,6 +102,25 @@ describe("engagement Reports / QA / Audit History tabs", () => {
     expect(
       screen.getByRole("link", { name: "New report" }).getAttribute("href"),
     ).toBe(`/reports?engagementId=${engagementId}`);
+  });
+
+  it("hides report creation links on the Reports tab when canCreateReport is false", async () => {
+    renderTab(
+      "Reports",
+      [
+        {
+          id: "r1",
+          title: "Final report",
+          status: "published",
+          updatedAt: "2026-10-01T00:00:00.000Z",
+        },
+      ],
+      { canCreateReport: false },
+    );
+    expect(
+      await screen.findByRole("link", { name: "Final report" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "New report" })).toBeNull();
   });
 
   it("lists QA findings linking to the findings tab", async () => {
