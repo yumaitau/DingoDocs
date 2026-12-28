@@ -2135,6 +2135,89 @@
             "description": "Engagement not found in the active tenant"
           }
         }
+      },
+      "patch": {
+        "summary": "Update an engagement's details",
+        "description": "Partial update. Omitted fields are unchanged; null clears a date or a text. At least one field besides version is required. Requires engagement:edit. Send version to refuse the update if the engagement changed since it was read.",
+        "security": [
+          {
+            "bearerAuth": [
+              "engagements:write"
+            ]
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEngagement"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Engagement updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "requestId"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Engagement"
+                    },
+                    "requestId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The X-Request-Id sent with the request, or null when none was sent. The X-Request-Id response header is always set."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError",
+            "description": "Engagement not found in the active tenant"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError",
+            "description": "The engagement is archived or cancelled, the reference is taken, or version is out of date"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLargeError"
+          }
+        }
       }
     },
     "/engagements/{id}/notes": {
@@ -3932,6 +4015,87 @@
           "objectives": {
             "type": "string",
             "maxLength": 10000
+          }
+        }
+      },
+      "UpdateEngagement": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 200
+          },
+          "reference": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+          },
+          "type": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+          },
+          "securityClassification": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+          },
+          "startDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "endDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Must be on or after startDate"
+          },
+          "reportingDeadline": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "objectives": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 10000
+          },
+          "assumptions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 10000
+          },
+          "constraints": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 10000
+          },
+          "dependencies": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 10000
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The version that was read"
           }
         }
       },

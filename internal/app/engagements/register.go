@@ -36,6 +36,7 @@ func Register(r app.Router, d *app.Deps) error {
 	r.Root.Get("/api/v1/engagements", h.listEngagementsV1)
 	r.Root.Post("/api/v1/engagements", detached(h.createEngagementV1))
 	r.Root.Get("/api/v1/engagements/{id}", h.getEngagementV1)
+	r.Root.Patch("/api/v1/engagements/{id}", detached(h.updateEngagementV1))
 	r.Root.Get("/api/v1/engagements/{id}/assets", h.listAssetsV1)
 	r.Root.Post("/api/v1/engagements/{id}/assets", detached(h.createAssetV1))
 	r.Root.Get("/api/v1/engagements/{id}/notes", h.listNotesV1)

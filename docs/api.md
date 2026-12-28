@@ -13,6 +13,8 @@ curl -H "Authorization: Bearer $DINGODOCS_API_KEY" \
   'https://dingodocs.example/api/v1/findings?page=1&pageSize=25&severity=high'
 ```
 
+`PATCH /api/v1/engagements/{id}` (`engagements:write`) changes an engagement's name, reference, type, classification, dates, reporting deadline, objectives, assumptions, constraints and dependencies. Omitted fields are unchanged and `null` clears a date or a text. Send the `version` you read to refuse the change if someone else edited it first.
+
 Tasks can be created and progressed with `tasks:write`. `PATCH /api/v1/tasks/{id}` (MCP `update_task`) accepts any of `status`, `priority`, `title`, `description`, `dueAt`, and `assigneeId`. Omitted fields are unchanged, `null` clears `description`, `dueAt`, or `assigneeId`, and an empty patch is a validation error. A task's assignee can change its status; every other change needs `scope:manage` on the engagement. Service-account keys follow the same rules as task creation. Tasks you cannot see return `404`, and tasks on archived or cancelled engagements return `409`.
 
 ```bash

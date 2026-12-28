@@ -126,3 +126,45 @@ func TestEngagementDetailsCanBeEdited(t *testing.T) {
 		t.Fatal(r.Status, string(r.Raw))
 	}
 }
+
+func TestPatchEngagementThroughTheAPI(t *testing.T) {
+	e := newEnv(t)
+	org, other := e.org(), e.org()
+	owner, consultant, stranger := e.user("Patch Owner"), e.user("Patch Consultant"), e.user("Patch Stranger")
+	e.member(org, owner, "organisation_owner")
+	e.member(org, consultant, "consultant")
+	e.member(other, stranger, "organisation_owner")
+	eng := e.engagement(org, e.client(org, "Harbour Patch Co"), "testing", "")
+	e.engagementMember(org, eng, consultant, "consultant")
+	e.exec(`update engagements set name = 'Before', reference = 'PATCH-1', start_date = '2026-03-02', end_date = '2026-03-13', objectives = 'Old', constraints = 'Keep' where id = $1`, eng)
+	path, cookies := "/api/v1/engagements/"+eng, e.sessionCookie(owner, org)
+	patch := func(body map[string]any) resp { return e.do("PATCH", path, body, cookies, "") }
+	row := func() string {
+		return e.scalar(`select concat_ws('|', name, reference, start_date, end_date, coalesce(objectives, 'none'), constraints, version) from engagements where id = $1`, eng).(string)
+	}
+
+	r := patch(map[string]any{"name": "After", "endDate": "2026-03-20", "objectives": nil, "version": 1})
+	data, _ := r.Body["data"].(map[string]any)
+	if r.Status != 200 || data["name"] != "After" || data["version"] != 2.0 || row() != "After|PATCH-1|2026-03-02|2026-03-20|none|Keep|2" {
+		t.Fatal(r.Status, string(r.Raw), row())
+	}
+	before := row()
+	for name, c := range map[string]struct {
+		body   map[string]any
+		status int
+	}{
+		"nothing to change": {map[string]any{"version": 2}, 400}, "end before the stored start": {map[string]any{"endDate": "2026-03-01"}, 400},
+		"null name": {map[string]any{"name": nil}, 400}, "stale version": {map[string]any{"name": "Late", "version": 1}, 409},
+		"bad date": {map[string]any{"startDate": "soon"}, 400},
+	} {
+		if r := patch(c.body); r.Status != c.status || row() != before {
+			t.Errorf("%s => %d %s, row %s", name, r.Status, r.Raw, row())
+		}
+	}
+	if r := e.do("PATCH", path, map[string]any{"name": "No"}, e.sessionCookie(consultant, org), ""); r.Status != 403 || row() != before {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if r := e.do("PATCH", path, map[string]any{"name": "No"}, e.sessionCookie(stranger, other), ""); (r.Status != 404 && r.Status != 403) || row() != before {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+}
