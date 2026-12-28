@@ -35,6 +35,7 @@ func (h *handlers) registerPages(r appRouter) {
 	g.Get(pagePrefix+"/engagements/{id}/workspace", h.pageWorkspace)
 	g.Get(pagePrefix+"/engagements/{id}/methodology", h.pageMethodology)
 	g.Get(pagePrefix+"/engagements/{id}/reports", h.pageEngagementReports)
+	g.Get(pagePrefix+"/engagements/{id}/time.csv", h.exportTime)
 	g.Get(pagePrefix+"/engagements/{id}/qa", h.pageEngagementQA)
 	g.Get(pagePrefix+"/engagements/{id}/audit", h.pageEngagementAudit)
 	g.Get(pagePrefix+"/schedule", h.pageSchedule)

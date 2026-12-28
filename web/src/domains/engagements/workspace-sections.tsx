@@ -6,7 +6,7 @@
 // Evidence (findings) and Retesting and Client Portal (portal, whose
 // client-portal.ts actions and services back those forms) are lazily
 // imported from web/src/domains/<owner>/workspace.tsx (ARCHITECTURE.md §9.2).
-import { CheckCircle2, Clock3, Plus } from "lucide-react";
+import { CheckCircle2, Clock3, Download, Plus } from "lucide-react";
 import { lazy, Suspense, useState, type ComponentType } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
@@ -2275,29 +2275,39 @@ function TimeSection({
         state={`${total.toFixed(2)} hours`}
       />
       {workspace.timeEntries.length ? (
-        <section
-          aria-label="Time summary"
-          className="grid gap-3 sm:grid-cols-3"
-        >
-          <div className="rounded-xl border bg-paper p-4">
-            <p className="text-xs font-medium text-slate-500">Total logged</p>
-            <p className="mt-1 text-lg font-semibold tabular-nums">
-              {total.toFixed(2)}h
-            </p>
-          </div>
-          <div className="rounded-xl border bg-paper p-4">
-            <p className="text-xs font-medium text-slate-500">Billable</p>
-            <p className="mt-1 text-lg font-semibold tabular-nums text-emerald-700">
-              {billableHours.toFixed(2)}h
-            </p>
-          </div>
-          <div className="rounded-xl border bg-paper p-4">
-            <p className="text-xs font-medium text-slate-500">Non-billable</p>
-            <p className="mt-1 text-lg font-semibold tabular-nums text-slate-700">
-              {nonBillableHours.toFixed(2)}h
-            </p>
-          </div>
-        </section>
+        <>
+          <section
+            aria-label="Time summary"
+            className="grid gap-3 sm:grid-cols-3"
+          >
+            <div className="rounded-xl border bg-paper p-4">
+              <p className="text-xs font-medium text-slate-500">Total logged</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">
+                {total.toFixed(2)}h
+              </p>
+            </div>
+            <div className="rounded-xl border bg-paper p-4">
+              <p className="text-xs font-medium text-slate-500">Billable</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums text-emerald-700">
+                {billableHours.toFixed(2)}h
+              </p>
+            </div>
+            <div className="rounded-xl border bg-paper p-4">
+              <p className="text-xs font-medium text-slate-500">Non-billable</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums text-slate-700">
+                {nonBillableHours.toFixed(2)}h
+              </p>
+            </div>
+          </section>
+          <Button asChild variant="secondary">
+            <a
+              href={`/api/app/engagements/engagements/${encodeURIComponent(engagementId)}/time.csv`}
+            >
+              <Download className="size-4" />
+              Download CSV
+            </a>
+          </Button>
+        </>
       ) : null}
       {canLog ? (
         <ActionDetails label="Log time" open>

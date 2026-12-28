@@ -1282,6 +1282,9 @@ describe("Managed engagement workspace sections", () => {
     expect(within(summary).getByText("4.75h")).toBeInTheDocument();
     expect(within(summary).getByText("3.50h")).toBeInTheDocument();
     expect(within(summary).getByText("1.25h")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Download CSV" }).getAttribute("href"),
+    ).toMatch(/^\/api\/app\/engagements\/engagements\/[^/]+\/time\.csv$/);
     expect(screen.getByText("3.5h · billable")).toBeInTheDocument();
     expect(screen.getByText("1.25h · non-billable")).toBeInTheDocument();
     expect(screen.getAllByText(/No description/)).toHaveLength(2);
