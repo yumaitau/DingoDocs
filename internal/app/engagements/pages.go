@@ -1159,8 +1159,12 @@ func (h *handlers) pageOpportunities(w http.ResponseWriter, r *http.Request) {
 	}
 	var rows []opportunityRow
 	var clients []idName
+	var canManage bool
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
+		if _, permErr := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.EngagementCreate, ""); permErr == nil {
+			canManage = true
+		}
 		var oargs db.Args
 		oOrg := oargs.Add(actor.OrganisationID)
 		oConds := []string{"o.organisation_id = " + oOrg, "o.deleted_at is null", "(o.client_id is null or c.id is not null)"}
@@ -1187,7 +1191,7 @@ where `+db.And(oConds...)+` order by o.name asc, o.id asc`, oargs.Values()...)
 		h.pageError(w, r, err)
 		return
 	}
-	h.writePage(w, map[string]any{"rows": rows, "clients": clients})
+	h.writePage(w, map[string]any{"rows": rows, "clients": clients, "canManage": canManage})
 }
 
 // ---- runbooks ------------------------------------------------------------

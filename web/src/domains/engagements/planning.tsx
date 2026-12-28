@@ -20,6 +20,7 @@ import {
 } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
@@ -933,10 +934,20 @@ type OpportunitiesData = {
     stage: string;
     value: string | null;
     sowTemplate: string | null;
+    clientId?: string | null;
     clientName: string | null;
   }>;
   clients: Array<{ id: string; name: string }>;
+  canManage?: boolean;
 };
+
+function convertOpportunityHref(row: OpportunitiesData["rows"][number]) {
+  const params = new URLSearchParams();
+  if (row.clientId) params.set("clientId", row.clientId);
+  if (row.name.trim()) params.set("name", row.name.trim());
+  const suffix = params.toString();
+  return suffix ? `/engagements/new?${suffix}` : "/engagements/new";
+}
 
 export function OpportunitiesPage() {
   usePageTitle(null);
@@ -945,7 +956,7 @@ export function OpportunitiesPage() {
   const data = usePageData<OpportunitiesData>(`${P}/opportunities`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
-  const { rows, clients } = data.data;
+  const { rows, clients, canManage = true } = data.data;
   const normalisedQuery = query.trim().toLowerCase();
   const filteredRows = rows.filter((row) => {
     if (stageFilter && row.stage !== stageFilter) return false;
@@ -1105,29 +1116,65 @@ export function OpportunitiesPage() {
                   <span className="text-sm tabular-nums text-slate-600">
                     {row.value ?? "Not set"}
                   </span>
-                  <ActionForm
-                    key={`${row.id}-${row.stage}`}
-                    path={`${P}/update-opportunity-stage`}
-                    reset={false}
-                    className="flex items-center gap-2"
-                  >
-                    <input type="hidden" name="opportunityId" value={row.id} />
-                    <select
-                      aria-label={`Stage for ${row.name}`}
-                      className={taskField}
-                      name="stage"
-                      defaultValue={row.stage}
-                    >
-                      {stages.map((stage) => (
-                        <option key={stage} value={stage}>
-                          {stage}
-                        </option>
-                      ))}
-                    </select>
-                    <Button type="submit" size="sm" variant="secondary">
-                      Update
-                    </Button>
-                  </ActionForm>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canManage && row.stage === "won" ? (
+                      <Button asChild size="sm" variant="secondary">
+                        <Link to={convertOpportunityHref(row)}>
+                          <Plus className="size-3.5" aria-hidden="true" />
+                          Create engagement
+                        </Link>
+                      </Button>
+                    ) : null}
+                    {canManage ? (
+                      <>
+                        <ActionForm
+                          key={`${row.id}-${row.stage}`}
+                          path={`${P}/update-opportunity-stage`}
+                          reset={false}
+                          className="flex items-center gap-2"
+                        >
+                          <input
+                            type="hidden"
+                            name="opportunityId"
+                            value={row.id}
+                          />
+                          <select
+                            aria-label={`Stage for ${row.name}`}
+                            className={taskField}
+                            name="stage"
+                            defaultValue={row.stage}
+                          >
+                            {stages.map((stage) => (
+                              <option key={stage} value={stage}>
+                                {stage}
+                              </option>
+                            ))}
+                          </select>
+                          <Button type="submit" size="sm" variant="secondary">
+                            Update
+                          </Button>
+                        </ActionForm>
+                        <ActionForm
+                          path={`${P}/delete-opportunity`}
+                          reset={false}
+                        >
+                          <input
+                            type="hidden"
+                            name="opportunityId"
+                            value={row.id}
+                          />
+                          <ConfirmButton
+                            title="Remove opportunity?"
+                            description={`Removing "${row.name}" archives it from the pre-sales pipeline.`}
+                            confirmLabel="Remove opportunity"
+                            aria-label={`Remove ${row.name}`}
+                          >
+                            Remove
+                          </ConfirmButton>
+                        </ActionForm>
+                      </>
+                    ) : null}
+                  </div>
                 </li>
               ))}
             </ul>

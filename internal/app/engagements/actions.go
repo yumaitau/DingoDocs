@@ -76,6 +76,7 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/assign-engagement-program", detached(h.assignEngagementProgram))
 	g.Post(p+"/create-opportunity", detached(h.createOpportunity))
 	g.Post(p+"/update-opportunity-stage", detached(h.updateOpportunityStage))
+	g.Post(p+"/delete-opportunity", detached(h.deleteOpportunity))
 	g.Post(p+"/save-view", detached(h.saveView))
 	g.Post(p+"/delete-view", detached(h.deleteView))
 	g.Post(p+"/upsert-sla-policy", detached(h.upsertSLAPolicy))
@@ -1675,6 +1676,67 @@ where `+db.And(conds...)+` limit 1 for update of o`, args.Values()...).Scan(&pre
 			TargetID:       *oppID,
 			PreviousValues: map[string]any{"stage": prevStage},
 			NewValues:      map[string]any{"stage": *stage},
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func (h *handlers) deleteOpportunity(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementCreate, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	oppID := val.str(in, "opportunityId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		var args db.Args
+		idArg := args.Add(*oppID)
+		orgArg := args.Add(actor.OrganisationID)
+		conds := []string{
+			"o.id = " + idArg,
+			"o.organisation_id = " + orgArg,
+			"o.deleted_at is null",
+			"(o.client_id is null or c.id is not null)",
+		}
+		if vis := authz.ClientVisibility(actor, "o.client_id", &args); vis != "" {
+			conds = append(conds, "(o.client_id is null or "+vis+")")
+		}
+		var name, stage string
+		err := q.QueryRow(ctx, `select o.name, o.stage from opportunities o
+left join clients c on c.id = o.client_id and c.organisation_id = `+orgArg+` and c.deleted_at is null
+where `+db.And(conds...)+` limit 1 for update of o`, args.Values()...).Scan(&name, &stage)
+		if db.IsNoRows(err) {
+			return errPlain("Opportunity not found")
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `update opportunities set deleted_at = now() where id = $1 and organisation_id = $2 and deleted_at is null`,
+			*oppID, actor.OrganisationID); err != nil {
+			return err
+		}
+		return h.s.record(ctx, auditInput{
+			OrganisationID: actor.OrganisationID,
+			ActorID:        actor.UserID,
+			Action:         "opportunity.deleted",
+			TargetType:     "opportunity",
+			TargetID:       *oppID,
+			PreviousValues: map[string]any{"name": name, "stage": stage},
 		})
 	})
 	if err != nil {

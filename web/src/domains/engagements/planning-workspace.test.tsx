@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -498,6 +499,7 @@ describe("Planning pages", () => {
                 stage: "won",
                 value: null,
                 sowTemplate: "Assess IAM and storage buckets",
+                clientId: "c-cloud",
                 clientName: null,
               },
               {
@@ -553,6 +555,33 @@ describe("Planning pages", () => {
     expect(screen.getByText("No client")).toBeInTheDocument();
     expect(screen.getByText("Not set")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("2 opportunities");
+    expect(
+      screen.getByRole("link", { name: /Create engagement/ }),
+    ).toHaveAttribute(
+      "href",
+      "/engagements/new?clientId=c-cloud&name=Cloud+review",
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove Cloud review" }),
+    );
+    const removeOppDialog = await screen.findByRole("dialog", {
+      name: "Remove opportunity?",
+    });
+    fireEvent.click(
+      within(removeOppDialog).getByRole("button", {
+        name: "Remove opportunity",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        oppPosts.some(
+          (p) =>
+            p.url.endsWith("/delete-opportunity") &&
+            p.body.opportunityId === "opp-1",
+        ),
+      ).toBe(true),
+    );
 
     fireEvent.change(screen.getByLabelText("Filter stage"), {
       target: { value: "lead" },

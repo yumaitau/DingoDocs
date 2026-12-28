@@ -1152,4 +1152,47 @@ func TestClientPageEngagementsAndPermissions(t *testing.T) {
 	}
 }
 
+func TestDeleteOpportunityPermissionsAndAudit(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner := e.user("Opp Owner")
+	consultant := e.user("Opp Consultant")
+	e.member(org, owner, "organisation_owner")
+	e.member(org, consultant, "consultant")
+	ownerCookies := e.sessionCookie(owner, org)
+	consultantCookies := e.sessionCookie(consultant, org)
+
+	clientID := e.client(org, "Harbour Pipeline Co")
+	oppID := httpx.NewUUID()
+	e.exec(`insert into opportunities (id, organisation_id, client_id, name, stage) values ($1, $2, $3, 'Q4 Red Team', 'won')`, oppID, org, clientID)
+
+	// Consultant lacks engagement:create permission (403) and sees canManage=false.
+	consPage := e.do("GET", "/api/app/engagements/opportunities", nil, consultantCookies, "")
+	if consPage.Status != 200 || consPage.Body["canManage"] != false {
+		t.Fatalf("consultant GET opportunities => %d %v, want canManage=false", consPage.Status, consPage.Body["canManage"])
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-opportunity", map[string]any{"opportunityId": oppID}, consultantCookies, ""); r.Status != 403 {
+		t.Fatalf("consultant delete opportunity => %d %s, want 403", r.Status, string(r.Raw))
+	}
+
+	// Owner sees canManage=true, deletes the opportunity, and audit event is written.
+	ownerPage := e.do("GET", "/api/app/engagements/opportunities", nil, ownerCookies, "")
+	if ownerPage.Status != 200 || ownerPage.Body["canManage"] != true {
+		t.Fatalf("owner GET opportunities => %d %v, want canManage=true", ownerPage.Status, ownerPage.Body["canManage"])
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-opportunity", map[string]any{"opportunityId": oppID}, ownerCookies, ""); r.Status != 200 {
+		t.Fatalf("owner delete opportunity => %d %s", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-opportunity", map[string]any{"opportunityId": oppID}, ownerCookies, ""); r.Status != 422 {
+		t.Fatalf("repeat delete opportunity => %d %s, want 422", r.Status, string(r.Raw))
+	}
+	after := e.do("GET", "/api/app/engagements/opportunities", nil, ownerCookies, "")
+	if rows := after.Body["rows"].([]any); len(rows) != 0 {
+		t.Fatalf("deleted opportunity still returned: %v", rows)
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'opportunity.deleted'`, org); n != int32(1) {
+		t.Fatalf("opportunity.deleted audit count = %v, want 1", n)
+	}
+}
+
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }
