@@ -619,4 +619,115 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     expect(screen.queryByText("Consultancy Standard")).toBeNull();
     expect(screen.getByText("Legacy Template")).toBeInTheDocument();
   });
+
+  it("hides New report and write/export/revision actions when the user lacks report permissions", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          timeZone: "Australia/Sydney",
+          reports: [
+            {
+              id: "rep-ro",
+              title: "Read-only Assessment Report",
+              status: "draft",
+              currentVersion: 1,
+              updatedAt: "2026-12-20T00:00:00Z",
+            },
+          ],
+          engagements: [],
+          templates: [{ id: "tpl-1", name: "Standard", version: 1 }],
+          canCreateReport: false,
+        }),
+      ),
+    );
+    renderRoutes("/reports", <ReportsPage />, "/reports");
+    expect(
+      await screen.findByText("Read-only Assessment Report"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "New report" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create report" })).toBeNull();
+    cleanup();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          timeZone: "Australia/Sydney",
+          report: {
+            id: "rep-ro",
+            title: "Read-only Assessment Report",
+            status: "draft",
+            engagementId: "eng-1",
+          },
+          current: {
+            id: "ver-1",
+            version: 1,
+            status: "draft",
+            immutable: false,
+            renderStatus: "completed",
+            renderError: null,
+            renderedAt: "2026-12-20T01:00:00Z",
+            checksum: "abc",
+            approvedAt: null,
+            createdAt: "2026-12-20T00:00:00Z",
+            exportFormats: { pdf: "available" },
+          },
+          versions: [
+            {
+              id: "ver-1",
+              version: 1,
+              status: "draft",
+              immutable: false,
+              renderStatus: "completed",
+              renderError: null,
+              renderedAt: "2026-12-20T01:00:00Z",
+              checksum: "abc",
+              approvedAt: null,
+              createdAt: "2026-12-20T00:00:00Z",
+              exportFormats: { pdf: "available" },
+            },
+          ],
+          transitions: [],
+          diff: null,
+          exam: null,
+          examIssues: [],
+          examStem: "OSAI-OS-XXXXX-Exam-Report",
+          guideUrl: "https://help.offsec.com/hc/en-us/articles/example",
+          formats: ["pdf"],
+          nextStatuses: [],
+          comments: [],
+          canEdit: false,
+          canExport: false,
+          canQueueGeneration: false,
+          canCreateRevision: false,
+          canComment: false,
+          canPostClientComment: false,
+        }),
+      ),
+    );
+    renderRoutes("/reports/rep-ro", <ReportPage />, "/reports/:id");
+    expect(
+      await screen.findByRole("heading", {
+        name: "Read-only Assessment Report",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Write report" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Refresh findings" }),
+    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "Live preview" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Queue generation" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "PDF" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Create new revision" }),
+    ).toBeNull();
+    expect(
+      screen.getByText(
+        "Export generation requires export permissions on an active engagement.",
+      ),
+    ).toBeInTheDocument();
+  });
 });

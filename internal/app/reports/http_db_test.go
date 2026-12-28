@@ -804,21 +804,45 @@ func TestReportDiscussionCommentsPermissionsAndVisibility(t *testing.T) {
 ($5, $2, 'report', $6, 'Unrelated report comment.', 'team', $4)`,
 		clientCommentID, h.orgA, reportID, clientUser, otherCommentID, otherReportID)
 
-	// Capability flags reflect engagement role permissions accurately.
+	// Capability flags on /reports and /reports/:id reflect engagement role permissions accurately.
+	ownerList := decode[listPage](t, h.do("GET", "/api/app/reports/reports", nil, false))
+	if !ownerList.CanCreateReport || len(ownerList.Engagements) == 0 {
+		t.Fatalf("owner listPage => canCreate=%v engagements=%+v", ownerList.CanCreateReport, ownerList.Engagements)
+	}
+	consList := decode[listPage](t, h.doAs(consCookie, "GET", "/api/app/reports/reports", nil, false))
+	if !consList.CanCreateReport || len(consList.Engagements) != 1 || consList.Engagements[0].ID != h.engagement {
+		t.Fatalf("consultant listPage => canCreate=%v engagements=%+v", consList.CanCreateReport, consList.Engagements)
+	}
+	revList := decode[listPage](t, h.doAs(revCookie, "GET", "/api/app/reports/reports", nil, false))
+	if revList.CanCreateReport || len(revList.Engagements) != 0 || len(revList.Reports) == 0 {
+		t.Fatalf("reviewer listPage => canCreate=%v engagements=%+v reports=%d", revList.CanCreateReport, revList.Engagements, len(revList.Reports))
+	}
+	viewList := decode[listPage](t, h.doAs(viewCookie, "GET", "/api/app/reports/reports", nil, false))
+	if viewList.CanCreateReport || len(viewList.Engagements) != 0 {
+		t.Fatalf("read_only listPage => canCreate=%v engagements=%+v", viewList.CanCreateReport, viewList.Engagements)
+	}
+
+	ownerPage := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if !ownerPage.CanEdit || !ownerPage.CanExport || !ownerPage.CanQueueGeneration || !ownerPage.CanCreateRevision {
+		t.Fatalf("owner report capabilities: %+v", ownerPage)
+	}
 	consPage := decode[reportPage](t, h.doAs(consCookie, "GET", "/api/app/reports/reports/"+reportID, nil, false))
-	if !consPage.CanComment || consPage.CanPostClientComment {
-		t.Fatalf("consultant capabilities: canComment=%v canPostClient=%v", consPage.CanComment, consPage.CanPostClientComment)
+	if !consPage.CanEdit || consPage.CanExport || consPage.CanQueueGeneration || consPage.CanCreateRevision || !consPage.CanComment || consPage.CanPostClientComment {
+		t.Fatalf("consultant capabilities: edit=%v export=%v queue=%v rev=%v comment=%v clientComment=%v",
+			consPage.CanEdit, consPage.CanExport, consPage.CanQueueGeneration, consPage.CanCreateRevision, consPage.CanComment, consPage.CanPostClientComment)
 	}
 	if len(consPage.Comments) != 1 || consPage.Comments[0].AuthorName == nil || *consPage.Comments[0].AuthorName != "Portal Client User" {
 		t.Fatalf("expected seeded client comment with authorName, got %+v", consPage.Comments)
 	}
 	revPage := decode[reportPage](t, h.doAs(revCookie, "GET", "/api/app/reports/reports/"+reportID, nil, false))
-	if !revPage.CanComment || !revPage.CanPostClientComment {
-		t.Fatalf("reviewer capabilities: canComment=%v canPostClient=%v", revPage.CanComment, revPage.CanPostClientComment)
+	if revPage.CanEdit || !revPage.CanExport || !revPage.CanQueueGeneration || revPage.CanCreateRevision || !revPage.CanComment || !revPage.CanPostClientComment {
+		t.Fatalf("reviewer capabilities: edit=%v export=%v queue=%v rev=%v comment=%v clientComment=%v",
+			revPage.CanEdit, revPage.CanExport, revPage.CanQueueGeneration, revPage.CanCreateRevision, revPage.CanComment, revPage.CanPostClientComment)
 	}
 	viewPage := decode[reportPage](t, h.doAs(viewCookie, "GET", "/api/app/reports/reports/"+reportID, nil, false))
-	if viewPage.CanComment || viewPage.CanPostClientComment {
-		t.Fatalf("viewer capabilities: canComment=%v canPostClient=%v", viewPage.CanComment, viewPage.CanPostClientComment)
+	if viewPage.CanEdit || viewPage.CanExport || viewPage.CanQueueGeneration || viewPage.CanCreateRevision || viewPage.CanComment || viewPage.CanPostClientComment {
+		t.Fatalf("viewer capabilities: edit=%v export=%v queue=%v rev=%v comment=%v clientComment=%v",
+			viewPage.CanEdit, viewPage.CanExport, viewPage.CanQueueGeneration, viewPage.CanCreateRevision, viewPage.CanComment, viewPage.CanPostClientComment)
 	}
 
 	commentPath := "/api/app/reports/reports/" + reportID + "/comments"
@@ -860,11 +884,17 @@ func TestReportDiscussionCommentsPermissionsAndVisibility(t *testing.T) {
 		t.Fatalf("consultant expected 4 visible comments (including own private note), got %d", len(afterCons.Comments))
 	}
 
-	// Archived engagement blocks commenting and clears capability flags.
+	// Archived engagement blocks mutations/transitions while preserving read-only export access for permitted roles.
 	h.exec(`update engagements set status = 'archived', archived_at = now() where id = $1`, h.engagement)
 	archivedPage := decode[reportPage](t, h.doAs(revCookie, "GET", "/api/app/reports/reports/"+reportID, nil, false))
-	if archivedPage.CanComment || archivedPage.CanPostClientComment {
-		t.Fatalf("archived engagement should not allow commenting: %+v", archivedPage)
+	if archivedPage.CanEdit || archivedPage.CanQueueGeneration || archivedPage.CanCreateRevision || archivedPage.CanComment || archivedPage.CanPostClientComment || len(archivedPage.NextStatuses) != 0 {
+		t.Fatalf("archived engagement should block mutations and transitions: %+v", archivedPage)
+	}
+	if !archivedPage.CanExport {
+		t.Fatalf("archived engagement should still allow DataExport downloads for reviewer")
+	}
+	if len(archivedPage.WorkflowNotes) == 0 || !strings.Contains(archivedPage.WorkflowNotes[0], "read-only") {
+		t.Fatalf("expected read-only workflow note on archived engagement, got %+v", archivedPage.WorkflowNotes)
 	}
 	if w := h.doAs(revCookie, "POST", commentPath, map[string]any{"body": "Too late", "visibility": "team"}, true); w.Code != 409 {
 		t.Fatalf("comment on archived engagement => %d %s, want 409", w.Code, w.Body.String())

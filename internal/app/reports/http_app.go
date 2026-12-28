@@ -609,15 +609,26 @@ type templateOption struct {
 	Version int    `json:"version"`
 }
 
+func rolesWithPermission(p authz.Permission) []string {
+	var out []string
+	for _, r := range authz.Roles {
+		if authz.HasPermission(r, p) {
+			out = append(out, string(r))
+		}
+	}
+	return out
+}
+
 type listPage struct {
-	TimeZone    string           `json:"timeZone"`
-	Reports     []listReport     `json:"reports"`
-	Engagements []optionRow      `json:"engagements"`
-	Templates   []templateOption `json:"templates"`
-	Query       string           `json:"query"`
-	Status      string           `json:"status"`
-	Statuses    []string         `json:"statuses"`
-	Pagination  reportPageMeta   `json:"pagination"`
+	TimeZone        string           `json:"timeZone"`
+	Reports         []listReport     `json:"reports"`
+	Engagements     []optionRow      `json:"engagements"`
+	Templates       []templateOption `json:"templates"`
+	Query           string           `json:"query"`
+	Status          string           `json:"status"`
+	Statuses        []string         `json:"statuses"`
+	Pagination      reportPageMeta   `json:"pagination"`
+	CanCreateReport bool             `json:"canCreateReport"`
 }
 
 type listReport struct {
@@ -702,9 +713,24 @@ where ` + where
 		}
 		out.Pagination = reportPageMeta{Page: pageNum, PageSize: reportsPageSize, Total: total}
 		var b db.Args
-		where = db.And("e.organisation_id = "+b.Add(actor.OrganisationID), "e.deleted_at is null",
-			"e.archived_at is null", "e.status not in ('archived', 'cancelled')",
-			authz.EngagementVisibility(actor, "e.id", &b))
+		engParts := []string{
+			"e.organisation_id = " + b.Add(actor.OrganisationID),
+			"e.deleted_at is null",
+			"e.archived_at is null",
+			"e.status not in ('archived', 'cancelled')",
+			authz.EngagementVisibility(actor, "e.id", &b),
+		}
+		if !authz.IsOrganisationWideRole(actor.Role) {
+			engParts = append(engParts, `exists (
+  select 1 from engagement_members em
+  where em.organisation_id = e.organisation_id
+    and em.engagement_id = e.id
+    and em.user_id = `+b.Add(actor.UserID)+`
+    and em.deleted_at is null
+    and em.role::text = any(`+b.Add(rolesWithPermission(authz.FindingCreate))+`::text[])
+)`)
+		}
+		where = db.And(engParts...)
 		rows, err = q.Query(ctx, `select e.id::text, e.name from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id and c.deleted_at is null
 where `+where+` order by e.created_at desc, e.id desc`, b.Values()...)
@@ -717,6 +743,7 @@ where `+where+` order by e.created_at desc, e.id desc`, b.Values()...)
 		}); err != nil {
 			return err
 		}
+		out.CanCreateReport = authz.IsOrganisationWideRole(actor.Role) || len(out.Engagements) > 0
 		var targs db.Args
 		tWhere := db.And(templateVisibilityWhere(actor, &targs), "t.superseded_at is null")
 		rows, err = q.Query(ctx, `select t.id::text, t.name, t.version from report_templates t
@@ -792,6 +819,10 @@ type reportPage struct {
 	NextStatuses         []string        `json:"nextStatuses"`
 	WorkflowNotes        []string        `json:"workflowNotes,omitempty"`
 	Comments             []reportComment `json:"comments"`
+	CanEdit              bool            `json:"canEdit"`
+	CanExport            bool            `json:"canExport"`
+	CanQueueGeneration   bool            `json:"canQueueGeneration"`
+	CanCreateRevision    bool            `json:"canCreateRevision"`
 	CanComment           bool            `json:"canComment"`
 	CanPostClientComment bool            `json:"canPostClientComment"`
 }
@@ -853,12 +884,23 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 		writeV1Error(w, r, err)
 		return
 	}
-	next, notes := permittedNextStatusesForActor(ws.Report.Status, roles, actor.UserID, ws.Current)
+	var next, notes []string
+	if writable {
+		next, notes = permittedNextStatusesForActor(ws.Report.Status, roles, actor.UserID, ws.Current)
+	} else {
+		next = []string{}
+		notes = []string{"This engagement is read-only. Reopen it to edit, generate, or transition this report."}
+	}
+	canExport := hasAnyPermission(roles, authz.DataExport)
 	out := reportPage{
 		TimeZone: actor.TimeZone, Report: ws.Report, Current: summarise(ws.Current), Versions: []versionSummary{},
 		Transitions: ws.Transitions, Exam: model.Exam, ExamIssues: []string{}, ExamStem: "OSAI-OS-XXXXX-Exam-Report",
 		GuideURL: OSAIGuideURL, Formats: Formats, NextStatuses: next, WorkflowNotes: notes,
 		Comments:             emptyList(comments),
+		CanEdit:              writable && hasAnyPermission(roles, authz.FindingCreate),
+		CanExport:            canExport,
+		CanQueueGeneration:   writable && canExport,
+		CanCreateRevision:    writable && hasAnyPermission(roles, authz.ReportPublish),
 		CanComment:           writable && hasAnyPermission(roles, authz.FindingCreate, authz.FindingApprove, authz.ReportPublish),
 		CanPostClientComment: writable && hasAnyPermission(roles, authz.FindingApprove),
 	}

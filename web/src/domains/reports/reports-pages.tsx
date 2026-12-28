@@ -142,6 +142,7 @@ type ListData = {
   templates: Array<{ id: string; name: string; version: number }>;
   statuses?: string[];
   pagination?: ReportPagination;
+  canCreateReport?: boolean;
 };
 
 function reportsHref(q: string, status: string, page?: number) {
@@ -200,6 +201,7 @@ export function ReportsPage() {
   };
   const lastPage = Math.ceil(pagination.total / pagination.pageSize);
   const hasFilters = Boolean(q || status);
+  const canCreateReport = data ? (data.canCreateReport ?? true) : false;
 
   function onFilterSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -216,81 +218,83 @@ export function ReportsPage() {
         description="Build, preview, review, approve, and publish immutable assessment reports."
       />
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-        <section className="rounded-xl border bg-paper p-5">
-          <div className="flex items-center gap-2">
-            <Plus className="size-4" />
-            <h2 className="font-semibold">New report</h2>
-          </div>
-          <form
-            onSubmit={(event) =>
-              void create.run(event, "/api/app/reports/create-report")
-            }
-            className="mt-4 grid gap-3 md:grid-cols-3"
-          >
-            <label className="text-sm font-medium">
-              Engagement
-              <select
-                key={defaultEngagementId}
-                className={field}
-                name="engagementId"
-                required
-                defaultValue={defaultEngagementId}
-              >
-                <option value="" disabled>
-                  Select engagement
-                </option>
-                {data?.engagements.map((engagement) => (
-                  <option key={engagement.id} value={engagement.id}>
-                    {engagement.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm font-medium">
-              Template
-              <select
-                className={field}
-                name="templateId"
-                required
-                defaultValue=""
-              >
-                <option value="" disabled>
-                  Select template
-                </option>
-                {data?.templates.map((template) => (
-                  <option key={template.id} value={template.id}>
-                    {template.name} · v{template.version}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm font-medium">
-              Report title
-              <input
-                className={field}
-                name="title"
-                required
-                minLength={2}
-                maxLength={240}
-                placeholder="Assessment report"
-              />
-            </label>
-            <Button
-              type="submit"
-              className="md:col-span-3 md:w-fit"
-              disabled={
-                !data?.engagements.length ||
-                !data?.templates.length ||
-                create.pending
-              }
-            >
-              Create report
-            </Button>
-            <div className="md:col-span-3">
-              <ActionError error={create.error} />
+        {canCreateReport ? (
+          <section className="rounded-xl border bg-paper p-5">
+            <div className="flex items-center gap-2">
+              <Plus className="size-4" />
+              <h2 className="font-semibold">New report</h2>
             </div>
-          </form>
-        </section>
+            <form
+              onSubmit={(event) =>
+                void create.run(event, "/api/app/reports/create-report")
+              }
+              className="mt-4 grid gap-3 md:grid-cols-3"
+            >
+              <label className="text-sm font-medium">
+                Engagement
+                <select
+                  key={defaultEngagementId}
+                  className={field}
+                  name="engagementId"
+                  required
+                  defaultValue={defaultEngagementId}
+                >
+                  <option value="" disabled>
+                    Select engagement
+                  </option>
+                  {data?.engagements.map((engagement) => (
+                    <option key={engagement.id} value={engagement.id}>
+                      {engagement.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-sm font-medium">
+                Template
+                <select
+                  className={field}
+                  name="templateId"
+                  required
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    Select template
+                  </option>
+                  {data?.templates.map((template) => (
+                    <option key={template.id} value={template.id}>
+                      {template.name} · v{template.version}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-sm font-medium">
+                Report title
+                <input
+                  className={field}
+                  name="title"
+                  required
+                  minLength={2}
+                  maxLength={240}
+                  placeholder="Assessment report"
+                />
+              </label>
+              <Button
+                type="submit"
+                className="md:col-span-3 md:w-fit"
+                disabled={
+                  !data?.engagements.length ||
+                  !data?.templates.length ||
+                  create.pending
+                }
+              >
+                Create report
+              </Button>
+              <div className="md:col-span-3">
+                <ActionError error={create.error} />
+              </div>
+            </form>
+          </section>
+        ) : null}
 
         <div ref={listRef} className="space-y-3">
           <form
@@ -424,7 +428,9 @@ export function ReportsPage() {
               <div className="p-14 text-center text-sm text-slate-500">
                 {hasFilters
                   ? "No reports match the active filter."
-                  : "No reports yet. Create one from an engagement and a versioned template."}
+                  : canCreateReport
+                    ? "No reports yet. Create one from an engagement and a versioned template."
+                    : "No reports yet."}
               </div>
             )}
           </div>
@@ -525,6 +531,10 @@ type ReportData = {
   nextStatuses: string[];
   workflowNotes?: string[];
   comments?: ReportComment[];
+  canEdit?: boolean;
+  canExport?: boolean;
+  canQueueGeneration?: boolean;
+  canCreateRevision?: boolean;
   canComment?: boolean;
   canPostClientComment?: boolean;
 };
@@ -801,6 +811,10 @@ export function ReportPage() {
     (version) => version.id !== current.id,
   );
   const workflowNotes = data.workflowNotes ?? [];
+  const canEdit = data.canEdit ?? true;
+  const canExport = data.canExport ?? true;
+  const canQueueGeneration = data.canQueueGeneration ?? true;
+  const canCreateRevision = data.canCreateRevision ?? true;
   return (
     <>
       <PageHeader
@@ -812,7 +826,8 @@ export function ReportPage() {
         ]}
         actions={
           <>
-            {!current.immutable &&
+            {canEdit &&
+              !current.immutable &&
               ["draft", "changes_requested"].includes(current.status) && (
                 <>
                   <Button asChild>
@@ -838,16 +853,18 @@ export function ReportPage() {
             >
               {report.status.replaceAll("_", " ")}
             </StatusPill>
-            <Button asChild variant="secondary">
-              <a
-                href={`/api/v1/reports/${encodedReportId}/preview`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <Eye className="size-4" />
-                Live preview
-              </a>
-            </Button>
+            {canExport ? (
+              <Button asChild variant="secondary">
+                <a
+                  href={`/api/v1/reports/${encodedReportId}/preview`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <Eye className="size-4" />
+                  Live preview
+                </a>
+              </Button>
+            ) : null}
           </>
         }
       />
@@ -909,39 +926,46 @@ export function ReportPage() {
               PDF, DOCX, HTML, Markdown, and JSON use the same immutable report
               model as live preview.
             </p>
-            <form
-              onSubmit={(event) =>
-                void generate.run(event, `${base}/queue-generation`)
-              }
-              className="mt-4 space-y-3"
-            >
-              <fieldset>
-                <legend className="text-sm font-medium">Formats</legend>
-                <div className="mt-2 flex flex-wrap gap-3">
-                  {data.formats.map((format) => (
-                    <label
-                      key={format}
-                      className="flex items-center gap-2 text-sm"
-                    >
-                      <input
-                        type="checkbox"
-                        name="formats"
-                        value={format}
-                        defaultChecked
-                      />
-                      {format.toUpperCase()}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <Button
-                type="submit"
-                disabled={current.immutable || generate.pending}
+            {canQueueGeneration ? (
+              <form
+                onSubmit={(event) =>
+                  void generate.run(event, `${base}/queue-generation`)
+                }
+                className="mt-4 space-y-3"
               >
-                Queue generation
-              </Button>
-              <ActionError error={generate.error} />
-            </form>
+                <fieldset>
+                  <legend className="text-sm font-medium">Formats</legend>
+                  <div className="mt-2 flex flex-wrap gap-3">
+                    {data.formats.map((format) => (
+                      <label
+                        key={format}
+                        className="flex items-center gap-2 text-sm"
+                      >
+                        <input
+                          type="checkbox"
+                          name="formats"
+                          value={format}
+                          defaultChecked
+                        />
+                        {format.toUpperCase()}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <Button
+                  type="submit"
+                  disabled={current.immutable || generate.pending}
+                >
+                  Queue generation
+                </Button>
+                <ActionError error={generate.error} />
+              </form>
+            ) : (
+              <p className="mt-4 text-xs text-slate-500">
+                Export generation requires export permissions on an active
+                engagement.
+              </p>
+            )}
             <div className="mt-5 rounded-lg bg-muted p-4 text-sm">
               <p>
                 <strong>Status:</strong>{" "}
@@ -956,7 +980,7 @@ export function ReportPage() {
                 </p>
               ) : null}
             </div>
-            {current.renderStatus === "completed" ? (
+            {current.renderStatus === "completed" && canExport ? (
               <div className="mt-4 flex flex-wrap gap-2">
                 {data.formats
                   .filter((format) => current.exportFormats[format])
@@ -1025,7 +1049,7 @@ export function ReportPage() {
                 </ul>
               </div>
             ) : null}
-            {current.immutable ? (
+            {current.immutable && canCreateRevision ? (
               <form
                 onSubmit={(event) =>
                   void revision.run(event, `${base}/create-revision`)
