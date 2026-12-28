@@ -1,8 +1,14 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { isValidElement } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
+import { GroupGuard } from "./guards";
 import { buildRoutes, RouteError } from "./router";
 
 function renderRouteError(errorToThrow: unknown, initial = "/reports/1?tab=x") {
@@ -80,27 +86,49 @@ describe("page errors", () => {
     const session = {
       user: { id: "u", name: "Owner Person", email: "owner@example.invalid" },
       session: { id: "s", expiresAt: "", createdAt: "" },
-      organisation: { organisationId: "o", slug: "o", name: "Acme Security" },
+      organisation: {
+        organisationId: "o",
+        slug: "o",
+        name: "Acme Security",
+        role: "organisation_owner",
+      },
       isClient: false,
       mfa: { inScope: false, satisfied: true, blocked: false },
     };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url.startsWith("/api/app/session")) return Response.json(session);
-        if (url.startsWith("/api/notifications"))
-          return Response.json({ notifications: [], unreadCount: 0 });
-        if (url.startsWith("/api/app/platform/team"))
-          return Response.json({ members: [] });
-        return Response.json(
-          { error: { code: "internal_error", message: "x" } },
-          { status: 500 },
-        );
-      }),
-    );
-    const router = createMemoryRouter(buildRoutes(), {
-      initialEntries: ["/clients"],
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.startsWith("/api/app/session")) return Response.json(session);
+      if (url.startsWith("/api/notifications"))
+        return Response.json({ notifications: [], unreadCount: 0 });
+      return Response.json(
+        { error: { code: "internal_error", message: "x" } },
+        { status: 500 },
+      );
     });
+    vi.stubGlobal("fetch", fetchMock);
+    const BrokenPage = () => {
+      useQuery({
+        queryKey: ["broken-page"],
+        queryFn: () => api("/api/app/engagements/clients"),
+        throwOnError: true,
+      });
+      return null;
+    };
+    const TeamStub = () => <p>Team loaded</p>;
+    const router = createMemoryRouter(
+      buildRoutes([
+        {
+          path: "/clients",
+          group: "app",
+          lazy: async () => ({ Component: BrokenPage }),
+        },
+        {
+          path: "/team",
+          group: "app",
+          lazy: async () => ({ Component: TeamStub }),
+        },
+      ]),
+      { initialEntries: ["/clients"] },
+    );
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -109,16 +137,40 @@ describe("page errors", () => {
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
-    // Pages load lazily, which can take seconds on a busy machine.
-    const patient = { timeout: 25_000 };
-    expect(await screen.findByRole("alert", {}, patient)).toHaveTextContent(
+    expect(await screen.findByRole("alert")).toHaveTextContent(
       "Something went wrong",
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/app/engagements/clients",
+      expect.anything(),
     );
     // The navigation is still there and leads away from the failed page.
     fireEvent.click(screen.getByRole("link", { name: "Team" }));
-    expect(
-      await screen.findByText("No team members.", {}, patient),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Team loaded")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("mounts the default app and portal route tables inside guarded error boundaries", () => {
+    const [root] = buildRoutes();
+    const pathsForGroup = (group: "app" | "portal") =>
+      (root?.children ?? [])
+        .filter(
+          (branch) =>
+            isValidElement<{ group: string }>(branch.element) &&
+            branch.element.type === GroupGuard &&
+            branch.element.props.group === group,
+        )
+        .flatMap((branch) =>
+          (branch.children ?? [])
+            .filter(
+              (nested) =>
+                isValidElement(nested.errorElement) &&
+                nested.errorElement.type === RouteError,
+            )
+            .flatMap((nested) => (nested.children ?? []).map((r) => r.path)),
+        );
+    expect(pathsForGroup("app")).toContain("/clients");
+    expect(pathsForGroup("app")).toContain("/team");
+    expect(pathsForGroup("portal")).toContain("/portal");
   });
 });

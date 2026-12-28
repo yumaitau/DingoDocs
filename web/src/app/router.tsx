@@ -115,30 +115,38 @@ function toRouteObject(route: DomainRoute): RouteObject {
   return { path: route.path, lazy: route.lazy };
 }
 
-function group(name: RouteGroup) {
-  return allRoutes.filter((route) => route.group === name).map(toRouteObject);
+function group(routes: readonly DomainRoute[], name: RouteGroup) {
+  return routes.filter((route) => route.group === name).map(toRouteObject);
 }
 
 /** Page errors render inside the shell, so its navigation keeps working. */
-function guarded(name: "app" | "portal"): RouteObject {
+function guarded(
+  routes: readonly DomainRoute[],
+  name: "app" | "portal",
+): RouteObject {
   return {
     element: <GroupGuard group={name} />,
-    children: [{ errorElement: <RouteError />, children: group(name) }],
+    children: [{ errorElement: <RouteError />, children: group(routes, name) }],
   };
 }
 
-export function buildRoutes(): RouteObject[] {
+export function buildRoutes(
+  routes: readonly DomainRoute[] = allRoutes,
+): RouteObject[] {
   return [
     {
       element: <Root />,
       errorElement: <RouteError />,
       hydrateFallbackElement: <Loading />,
       children: [
-        ...group("public"),
-        { element: <AuthLayout />, children: group("auth") },
-        guarded("app"),
-        guarded("portal"),
-        { element: <GroupGuard group="bare" />, children: group("bare") },
+        ...group(routes, "public"),
+        { element: <AuthLayout />, children: group(routes, "auth") },
+        guarded(routes, "app"),
+        guarded(routes, "portal"),
+        {
+          element: <GroupGuard group="bare" />,
+          children: group(routes, "bare"),
+        },
         { path: "*", element: <NotFound /> },
       ],
     },
