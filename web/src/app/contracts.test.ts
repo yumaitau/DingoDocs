@@ -1,7 +1,10 @@
 // Foundation contract checks: cross-domain UI exports the engagements
 // workspace lazily imports (ARCHITECTURE.md §9.2) and the shells/layouts
 // the router mounts. Owners may change implementations, not names.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// These load every page module, which can pass the default 5 s on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 describe("cross-domain UI contracts", () => {
   it("workspace sections exist with fixed names", async () => {
