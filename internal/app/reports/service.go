@@ -1121,7 +1121,7 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		ContactEmail:        branding.ContactEmail,
 		ContactPhone:        branding.ContactPhone,
 		DocumentControl: []ControlRow{
-			{"Document title", reportTitle},
+			{documentTitleLabel, reportTitle},
 			{"Version", strconv.Itoa(in.Version)},
 			{"Client", modelClientName},
 			{"Engagement", engagementName + " (" + engagementRef + ")"},
@@ -1323,8 +1323,8 @@ values ($1, $2, $3, 1, 'draft', $4, $5, $6) returning `+versionCols, versionID, 
 	return out, nil
 }
 
-// SaveDraft mirrors saveReportDraft.
-func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor, reportID, versionID, expectedRevision string, definition []byte, customCSS *string) (*DocumentModel, error) {
+// SaveDraft mirrors saveReportDraft. A nil title keeps the current one.
+func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor, reportID, versionID, expectedRevision string, definition []byte, customCSS, title *string) (*DocumentModel, error) {
 	def, err := ValidateTemplate(definition)
 	if err != nil {
 		return nil, err
@@ -1403,12 +1403,21 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		next.Theme.FooterLeft = def.Footer.Left
 		next.Theme.CustomCSS = customCSS
 		redactTheme(&next.Theme, v.RedactionTerms)
+		if title != nil && *title != r.Title {
+			next.Title = RedactReportText(*title, v.RedactionTerms)
+			for i, row := range next.DocumentControl {
+				if row.Field == documentTitleLabel {
+					next.DocumentControl[i].Value = next.Title
+				}
+			}
+			r.Title = *title
+		}
 		stored, _ := json.Marshal(next)
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, render_status = 'not_requested', render_error = null, rendered_at = null,
 export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $2 and organisation_id = $3`, stored, v.ID, a.OrganisationID); err != nil {
 			return err
 		}
-		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1 where id = $2 and organisation_id = $3`, s.now(), r.ID, a.OrganisationID); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1, title = $4 where id = $2 and organisation_id = $3`, s.now(), r.ID, a.OrganisationID, r.Title); err != nil {
 			return err
 		}
 		content = next
@@ -1417,6 +1426,9 @@ export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = nul
 	})
 	return content, err
 }
+
+// documentTitleLabel is the document control row that repeats the title.
+const documentTitleLabel = "Document title"
 
 func isAutomaticSummary(sct ModelSection, model *DocumentModel) bool {
 	if sct.Definition.Type != "executive_summary" {

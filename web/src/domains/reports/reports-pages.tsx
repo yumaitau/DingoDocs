@@ -1368,6 +1368,7 @@ export function EditReportPage() {
                 client.invalidateQueries({
                   queryKey: ["reports", "report", id],
                 }),
+                client.invalidateQueries({ queryKey: ["reports", "list"] }),
               ]);
             }}
             submitLabel="Save report draft"
@@ -1379,6 +1380,21 @@ export function EditReportPage() {
               name="expectedRevision"
               value={data.expectedRevision}
             />
+            <label className="block max-w-2xl text-sm font-medium">
+              Report title
+              <input
+                className={field}
+                name="title"
+                required
+                minLength={2}
+                maxLength={240}
+                defaultValue={data.report.title}
+              />
+              <span className="mt-1 block text-xs font-normal text-slate-600">
+                Clients see this on the report and in the portal. Text already
+                written in the sections keeps the wording it has.
+              </span>
+            </label>
           </ReportLayoutEditor>
         ) : (
           <section className="max-w-2xl rounded-xl border bg-paper p-5">

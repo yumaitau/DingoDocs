@@ -519,6 +519,51 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("saves a corrected report title with the draft", async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          saved.push(JSON.parse(String(init.body)));
+          return Response.json({ ok: true });
+        }
+        return Response.json({
+          report: { id: "rep-1", title: "Q4 API Penetraton Test" },
+          versionId: "v-1",
+          expectedRevision: "1",
+          editable: true,
+          definition: {
+            sections: [],
+            branding: {},
+            header: {},
+            footer: {},
+            typography: {},
+            classification: "Confidential",
+          },
+          customCss: "",
+        });
+      }),
+    );
+    renderRoutes(
+      "/reports/rep-1/edit",
+      <EditReportPage />,
+      "/reports/:id/edit",
+    );
+    fireEvent.change(await screen.findByLabelText(/^Report title/), {
+      target: { value: "Q4 API Penetration Test" },
+    });
+    fireEvent.submit(
+      screen.getByRole("form", { name: "Report layout editor" }),
+    );
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({
+      title: "Q4 API Penetration Test",
+      versionId: "v-1",
+      expectedRevision: "1",
+    });
+  });
+
   it("explains a locked report and links back to it instead of the editor", async () => {
     vi.stubGlobal(
       "fetch",

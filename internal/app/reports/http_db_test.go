@@ -233,6 +233,18 @@ func TestReportsHTTP(t *testing.T) {
 		t.Fatalf("stale save %d %s", w.Code, w.Body.String())
 	}
 
+	edit = decode[editPage](t, h.do("GET", "/api/app/reports/reports/"+reportID+"/edit", nil, false))
+	for title, want := range map[string]int{" ": 400, "Retitled report": 200} {
+		if w = h.do("POST", "/api/app/reports/reports/"+reportID+"/save-draft", map[string]any{
+			"versionId": edit.VersionID, "expectedRevision": edit.ExpectedRevision, "definition": string(mustJSON(edit.Definition)), "title": title,
+		}, true); w.Code != want {
+			t.Fatalf("title %q: %d %s", title, w.Code, w.Body.String())
+		}
+	}
+	if edit = decode[editPage](t, h.do("GET", "/api/app/reports/reports/"+reportID+"/edit", nil, false)); edit.Report.Title != "Retitled report" {
+		t.Fatalf("title %q", edit.Report.Title)
+	}
+
 	// Live preview: CSP + literal markup + embedded screenshot.
 	w = h.do("GET", "/api/v1/reports/"+reportID+"/preview", nil, false)
 	if w.Code != 200 || w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; sandbox" ||
@@ -266,7 +278,7 @@ func TestReportsHTTP(t *testing.T) {
 	for _, format := range Formats {
 		w := h.do("POST", "/api/v1/reports/"+reportID+"/exports/"+format, nil, false)
 		if w.Code != 200 || w.Header().Get("Content-Type") != MediaTypes[format] ||
-			w.Header().Get("Content-Disposition") != `attachment; filename="HTTP-report-v1.`+map[string]string{"markdown": "md"}[format]+orExt(format)+`"` {
+			w.Header().Get("Content-Disposition") != `attachment; filename="Retitled-report-v1.`+map[string]string{"markdown": "md"}[format]+orExt(format)+`"` {
 			t.Fatalf("download %s %d %v", format, w.Code, w.Header())
 		}
 		body := w.Body.Bytes()

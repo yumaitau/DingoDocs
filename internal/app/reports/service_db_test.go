@@ -342,7 +342,7 @@ func TestReportEngine(t *testing.T) {
 			var out *DocumentModel
 			err := f.in(org, func(ctx context.Context) error {
 				var err error
-				out, err = f.svc.SaveDraft(ctx, meta, a, draftID, draftVersion, rev, mustJSON(edited), nil)
+				out, err = f.svc.SaveDraft(ctx, meta, a, draftID, draftVersion, rev, mustJSON(edited), nil, nil)
 				return err
 			})
 			return out, err
@@ -362,6 +362,22 @@ func TestReportEngine(t *testing.T) {
 		}
 		_, err = save(f.orgA, author, "initial")
 		wantErr(t, err, "another window")
+		renamed := "Corrected assessment"
+		if err := f.in(f.orgA, func(ctx context.Context) (err error) {
+			saved, err = f.svc.SaveDraft(ctx, meta, author, draftID, draftVersion, *saved.EditRevision, mustJSON(edited), nil, &renamed)
+			return
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var listed string
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			return f.svc.q(ctx).QueryRow(ctx, `select title from reports where id = $1`, draftID).Scan(&listed)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if saved.Title != renamed || saved.DocumentControl[0].Value != renamed || listed != renamed {
+			t.Fatalf("title %q, document control %q, listed %q", saved.Title, saved.DocumentControl[0].Value, listed)
+		}
 		queue := func() {
 			if err := f.in(f.orgA, func(ctx context.Context) error {
 				_, err := f.svc.QueueGeneration(ctx, meta, author, draftID, []string{"html"})
@@ -482,7 +498,7 @@ func TestReportEngine(t *testing.T) {
 				return err
 			},
 			func(ctx context.Context) error {
-				_, err := f.svc.SaveDraft(ctx, meta, author, draft.Report.ID, draft.Version.ID, "initial", mustJSON(testDefinition()), nil)
+				_, err := f.svc.SaveDraft(ctx, meta, author, draft.Report.ID, draft.Version.ID, "initial", mustJSON(testDefinition()), nil, nil)
 				return err
 			},
 			func(ctx context.Context) error {
@@ -588,7 +604,7 @@ func TestReportEngine(t *testing.T) {
 		var saved *DocumentModel
 		if err := f.in(f.orgA, func(ctx context.Context) error {
 			var err error
-			saved, err = f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *fresh.EditRevision, mustJSON(layout), nil)
+			saved, err = f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *fresh.EditRevision, mustJSON(layout), nil, nil)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -601,7 +617,7 @@ func TestReportEngine(t *testing.T) {
 		layout.Footer.Left = ptr("Footer for ALPHA-HOST")
 		if err := f.in(f.orgA, func(ctx context.Context) error {
 			var err error
-			saved, err = f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *saved.EditRevision, mustJSON(layout), nil)
+			saved, err = f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *saved.EditRevision, mustJSON(layout), nil, nil)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -615,7 +631,7 @@ func TestReportEngine(t *testing.T) {
 		layout.Sections[0].Content = ptr("Approved custom narrative for NEW-SECRET")
 		if err := f.in(f.orgA, func(ctx context.Context) error {
 			var err error
-			saved, err = f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *saved.EditRevision, mustJSON(layout), nil)
+			saved, err = f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *saved.EditRevision, mustJSON(layout), nil, nil)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -630,7 +646,7 @@ func TestReportEngine(t *testing.T) {
 		f.exec(`update clients set report_preferences = '{"redactionTerms":"NEW-SECRET, REV-SECRET"}' where id = $1`, clientID)
 		layout.Sections[0].Content = ptr("Approved custom narrative for REV-SECRET")
 		if err := f.in(f.orgA, func(ctx context.Context) error {
-			_, err := f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *custom.EditRevision, mustJSON(layout), nil)
+			_, err := f.svc.SaveDraft(ctx, meta, author, c.Report.ID, c.Version.ID, *custom.EditRevision, mustJSON(layout), nil, nil)
 			return err
 		}); err != nil {
 			t.Fatal(err)

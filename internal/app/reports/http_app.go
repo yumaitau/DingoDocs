@@ -413,7 +413,13 @@ func (h *handlers) saveDraftAction(w http.ResponseWriter, r *http.Request) {
 			expected, _ := f.str("expectedRevision")
 			definition, hasDef := f.str("definition")
 			css, hasCSS := f.str("customCss")
+			title, hasTitle := f.str("title")
+			title = jsTrim(title)
 			switch {
+			case hasTitle && zodLen(title) < 2:
+				return "", nil, nil, issue("title", "Too small: expected string to have >=2 characters")
+			case hasTitle && zodLen(title) > 240:
+				return "", nil, nil, issue("title", "Too big: expected string to have <=240 characters")
 			case !zodUUIDPattern.MatchString(versionID):
 				return "", nil, nil, issue("versionId", "Invalid UUID")
 			case zodLen(expected) > 100:
@@ -423,11 +429,14 @@ func (h *handlers) saveDraftAction(w http.ResponseWriter, r *http.Request) {
 			case hasCSS && zodLen(css) > 50_000:
 				return "", nil, nil, issue("customCss", "Too big: expected string to have <=50000 characters")
 			}
-			var cssPtr *string
+			var cssPtr, titlePtr *string
 			if hasCSS {
 				cssPtr = &css
 			}
-			_, err := h.svc.SaveDraft(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, versionID, expected, []byte(definition), cssPtr)
+			if hasTitle {
+				titlePtr = &title
+			}
+			_, err := h.svc.SaveDraft(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, versionID, expected, []byte(definition), cssPtr, titlePtr)
 			return "", nil, nil, err
 		})
 }
