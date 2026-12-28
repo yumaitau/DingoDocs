@@ -226,7 +226,7 @@ array_to_string(compliance_tags, ','), array_to_string("references", ','), array
 		var emitted []string
 		for _, e := range f.events.Events[before:] {
 			emitted = append(emitted, e.EventType+":"+e.Payload["visibility"].(string))
-			if e.ActionURL != "/engagements/"+engagement+"?view=findings" || e.Title != "Comment on XSS-1" || e.EngagementID != engagement {
+			if e.ActionURL != "/engagements/"+engagement+"?view=findings&finding="+findingID || e.Title != "Comment on XSS-1" || e.EngagementID != engagement {
 				t.Fatalf("%+v", e)
 			}
 		}

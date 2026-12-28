@@ -24,7 +24,7 @@ Finding and section text can use Markdown: `**bold**`, `*italic*`, `` `code` ``,
 
 The report page lists **Findings in this report**: how many findings the current version includes, which of those are hidden from the client, which passed QA after the version was written, and which have not passed QA yet. Findings that are not shared in the client portal are left out of the client's preview and downloads, even when the report itself is shared.
 
-On the engagement's **Findings** tab, each finding shows what the client reported under **Client remediation**, and each comment shows who wrote it. In the portal, clients see the names of their own contacts, while your team appears as "Assessment team". A finding can have one open retest at a time; it is managed on the **Retesting** tab.
+On an engagement with more than three findings, the **Findings** tab lists them closed: select **Details** to open one. Links from the dashboard, analytics, search, QA and notifications open the finding they name. Each finding shows what the client reported under **Client remediation**, and each comment shows who wrote it. In the portal, clients see the names of their own contacts, while your team appears as "Assessment team". A finding can have one open retest at a time; it is managed on the **Retesting** tab.
 
 Exports leave out a section that has no content, along with its contents entry. Signature lines always print. An empty text section also prints when its title mentions a signature, sign-off, approval, acceptance or acknowledgement, or says "to be completed".
 

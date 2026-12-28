@@ -135,7 +135,7 @@ describe("engagement Reports / QA / Audit History tabs", () => {
     ]);
     const link = await screen.findByRole("link", { name: "F-001" });
     expect(link.getAttribute("href")).toBe(
-      `/engagements/${engagementId}?view=findings`,
+      `/engagements/${engagementId}?view=findings&finding=f1`,
     );
     expect(screen.getByText("ready for review")).toBeTruthy();
   });

@@ -56,7 +56,7 @@ export function EngagementQaSection({ engagementId }: WorkspaceSectionProps) {
               <div>
                 <h3 className="font-medium">
                   <Link
-                    to={`/engagements/${encodedEngagementId}?view=findings`}
+                    to={`/engagements/${encodedEngagementId}?view=findings&finding=${encodeURIComponent(finding.id)}`}
                     className="hover:underline"
                   >
                     {finding.identifier}

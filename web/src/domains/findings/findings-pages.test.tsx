@@ -1604,46 +1604,128 @@ describe("FindingsLibraryPage", () => {
     expect(screen.queryByText("Independent review")).toBeNull();
   });
 
-  it("gates FindingsSection authoring and workflow forms by role capability flags", async () => {
-    const sampleFinding = {
-      id: findingIdOne,
-      engagementId: engagementProps.engagementId,
-      identifier: "F-901",
-      title: "Gated finding check",
-      status: "ready_for_review",
-      severity: "high",
-      version: 1,
-      templateVersion: null,
-      approvedVersion: null,
-      cve: null,
-      epssScore: null,
-      kev: false,
-      cvssScore: null,
-      cvssVector: null,
-      likelihood: null,
-      impact: null,
-      cwe: null,
-      owasp: null,
-      attackTechniques: [],
-      complianceTags: [],
-      executiveSummary: "Summary",
-      technicalDetail: null,
-      reproductionSteps: null,
-      proofOfConcept: null,
-      businessImpact: null,
-      technicalImpact: null,
-      remediation: null,
-      verificationGuidance: null,
-      references: [],
-      mappings: [],
-      clientOwner: null,
-      dueAt: null,
-      evidenceIds: [],
-      comments: [],
-      remediationUpdates: [],
-      comparison: null,
-    };
+  const sampleFinding = {
+    id: findingIdOne,
+    engagementId: engagementProps.engagementId,
+    identifier: "F-901",
+    title: "Gated finding check",
+    status: "ready_for_review",
+    severity: "high",
+    version: 1,
+    templateVersion: null,
+    approvedVersion: null,
+    cve: null,
+    epssScore: null,
+    kev: false,
+    cvssScore: null,
+    cvssVector: null,
+    likelihood: null,
+    impact: null,
+    cwe: null,
+    owasp: null,
+    attackTechniques: [],
+    complianceTags: [],
+    executiveSummary: "Summary",
+    technicalDetail: null,
+    reproductionSteps: null,
+    proofOfConcept: null,
+    businessImpact: null,
+    technicalImpact: null,
+    remediation: null,
+    verificationGuidance: null,
+    references: [],
+    mappings: [],
+    clientOwner: null,
+    dueAt: null,
+    evidenceIds: [],
+    comments: [],
+    remediationUpdates: [],
+    comparison: null,
+  };
 
+  const renderFindings = (findings: object[], query = "") => {
+    let rows = findings;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          findings: rows,
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+          timeZone: "Australia/Sydney",
+        }),
+      ),
+    );
+    const view = renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}${query}`,
+    );
+    return { ...view, setRows: (next: object[]) => (rows = next) };
+  };
+  const manyFindings = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...sampleFinding,
+      id: `finding-${index + 1}`,
+      identifier: `F-${index + 1}`,
+      title: `Finding number ${index + 1}`,
+    }));
+  const details = (identifier: string) =>
+    screen.findByRole("button", { name: `Details for ${identifier}` });
+
+  it("keeps findings open on small engagements and compact on larger ones", async () => {
+    const { client, setRows } = renderFindings(manyFindings(3));
+    expect(await details("F-1")).toHaveAttribute("aria-expanded", "true");
+    // A fourth finding opens for editing and leaves the others open.
+    setRows(manyFindings(4));
+    await client.invalidateQueries({ queryKey: ["findings"] });
+    expect(await details("F-4")).toHaveAttribute("aria-expanded", "true");
+    expect(await details("F-1")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps unsaved edits when a finding is closed and reopened", async () => {
+    renderFindings(manyFindings(4));
+    const toggle = await details("F-2");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.getByRole("heading", { name: "Finding number 2" }),
+    ).toBeVisible();
+    expect(screen.queryByLabelText("Title")).toBeNull();
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Unsaved title" },
+    });
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText("Title")).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText("Title")).toBeVisible();
+    expect(screen.getByLabelText("Title")).toHaveValue("Unsaved title");
+  });
+
+  it("opens and scrolls to the finding a link points at", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this);
+    };
+    try {
+      renderFindings(manyFindings(6), "?view=findings&finding=finding-5");
+      const toggle = await details("F-5");
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      expect(await details("F-4")).toHaveAttribute("aria-expanded", "false");
+      expect(scrolled).toEqual([toggle.closest("article")]);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  it("gates FindingsSection authoring and workflow forms by role capability flags", async () => {
     // Reviewer: can approve/transition, cannot author/create/comment/link
     vi.stubGlobal(
       "fetch",

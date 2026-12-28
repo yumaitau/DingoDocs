@@ -434,7 +434,7 @@ where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.client
 				return err
 			}
 			title = "Comment on " + identifier
-			actionURL = "/engagements/" + engagementID + "?view=findings"
+			actionURL = "/engagements/" + engagementID + "?view=findings&finding=" + in.TargetID
 		} else {
 			err := q.QueryRow(ctx, `select r.engagement_id from reports r
 join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version and r.status <> 'archived' and rv.client_visible = true
@@ -595,7 +595,7 @@ values ($1, $2, $3, $4, $5, $6, $7, 'Client remediation update')`,
 	}
 	ev := events.Event{
 		OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "remediation.submitted",
-		Title: "Remediation submitted for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings",
+		Title: "Remediation submitted for " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings&finding=" + f.ID,
 		EngagementID: f.EngagementID,
 		Payload:      map[string]any{"updateId": update.ID, "findingId": f.ID, "identifier": f.Identifier, "status": in.Status},
 	}

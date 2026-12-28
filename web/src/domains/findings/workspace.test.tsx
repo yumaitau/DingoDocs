@@ -110,7 +110,7 @@ describe("findings workspace sections", () => {
       await screen.findByRole("link", { name: "WEB-001" }),
     ).toHaveAttribute(
       "href",
-      `/engagements/${props.engagementId}?view=findings`,
+      `/engagements/${props.engagementId}?view=findings&finding=f1`,
     );
     expect(screen.getByText("1 finding")).toBeInTheDocument();
     expect(screen.getByText("peer reviewed")).toBeInTheDocument();

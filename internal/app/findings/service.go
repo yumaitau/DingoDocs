@@ -1223,7 +1223,7 @@ func (s *Service) emitTransition(ctx context.Context, a Actor, f Finding) {
 	s.d.Events.Emit(ctx, events.Event{
 		OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "finding.transitioned",
 		Title:     fmt.Sprintf("Finding %s transitioned to %s", f.Identifier, f.Status),
-		ActionURL: "/engagements/" + f.EngagementID + "?view=findings", EngagementID: f.EngagementID,
+		ActionURL: "/engagements/" + f.EngagementID + "?view=findings&finding=" + f.ID, EngagementID: f.EngagementID,
 		Payload: map[string]any{"findingId": f.ID, "identifier": f.Identifier, "status": f.Status, "engagementId": f.EngagementID},
 	})
 }
@@ -1412,7 +1412,7 @@ returning `+commentColumns, a.OrganisationID, f.ID, body, visibility, a.UserID))
 	if visibility != "private" {
 		s.d.Events.Emit(ctx, events.Event{
 			OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "comment.created",
-			Title: "Comment on " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings",
+			Title: "Comment on " + f.Identifier, ActionURL: "/engagements/" + f.EngagementID + "?view=findings&finding=" + f.ID,
 			EngagementID: f.EngagementID,
 			Payload:      map[string]any{"commentId": c.ID, "targetType": "finding", "targetId": f.ID, "visibility": visibility},
 		})

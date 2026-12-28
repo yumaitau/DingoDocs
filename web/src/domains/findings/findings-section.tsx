@@ -1,15 +1,18 @@
 // Port of src/features/findings/findings-section.tsx.
 import { useQuery } from "@tanstack/react-query";
 import {
+  ChevronDown,
   GitCompareArrows,
   MessageSquareText,
   Plus,
   ShieldCheck,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
+import { countLabel } from "@/lib/utils";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { FindingAssistPanel } from "./assist-panel";
 import { MarkdownField } from "./markdown-field";
@@ -117,6 +120,9 @@ type SectionData = {
   canApproveFindings?: boolean;
 };
 
+/** Up to this many findings, every card starts open. */
+const openByDefaultLimit = 3;
+
 export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   const encodedEngagementId = encodeURIComponent(engagementId);
   const [search, setSearch] = useState("");
@@ -131,6 +137,24 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
         `/api/app/findings/engagements/${encodedEngagementId}/findings`,
       ),
   });
+  // A link to one finding (?finding=id) opens it and scrolls to it.
+  const linkedId = useSearchParams()[0].get("finding");
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  // Decided once per engagement, so adding a finding does not close the others.
+  const [first, setFirst] = useState<{
+    engagementId: string;
+    ids: Set<string>;
+  } | null>(null);
+  if (data && first?.engagementId !== engagementId) {
+    setFirst({ engagementId, ids: new Set(data.findings.map((f) => f.id)) });
+    setToggled({});
+  }
+  const isOpen = (id: string) =>
+    toggled[id] ??
+    (id === linkedId ||
+      !first ||
+      first.ids.size <= openByDefaultLimit ||
+      !first.ids.has(id));
   const create = useFormAction(
     `/api/app/findings/engagements/${encodedEngagementId}/findings`,
   );
@@ -450,6 +474,11 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
             canAuthor={canAuthor}
             canTransition={canTransition}
             timeZone={data.timeZone}
+            linked={finding.id === linkedId}
+            open={isOpen(finding.id)}
+            onOpenChange={(open) =>
+              setToggled((prev) => ({ ...prev, [finding.id]: open }))
+            }
           />
         ))}
         {!rows.length ? (
@@ -476,6 +505,9 @@ function FindingRecord({
   canAuthor,
   canTransition,
   timeZone,
+  linked,
+  open,
+  onOpenChange,
 }: {
   finding: FindingRow;
   engagementId: string;
@@ -486,7 +518,18 @@ function FindingRecord({
   canAuthor: boolean;
   canTransition: boolean;
   timeZone: string;
+  linked: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (linked) card.current?.scrollIntoView?.({ block: "start" });
+  }, [linked]);
+  // Closing a card only hides it, so unsaved edits are still there on reopening.
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
+  const bodyId = `finding-${finding.id}`;
   const base = `/api/app/findings/findings/${encodeURIComponent(finding.id)}`;
   const bound = { engagementId };
   const narrative = useFormAction(`${base}/narrative`, bound, { reset: false });
@@ -498,8 +541,10 @@ function FindingRecord({
     finding.evidenceIds.includes(item.id),
   );
   return (
-    <article className="rounded-xl border bg-paper">
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b p-5">
+    <article ref={card} className="scroll-mt-20 lg:scroll-mt-4 rounded-xl border bg-paper">
+      <header
+        className={`flex flex-wrap items-start justify-between gap-3 p-5 ${open ? "border-b" : ""}`}
+      >
         <div>
           <div className="flex flex-wrap items-center gap-2">
             {canTransition ? (
@@ -529,417 +574,455 @@ function FindingRecord({
             {finding.cve ? ` · ${finding.cve}` : ""}
             {finding.epssScore ? ` · EPSS ${finding.epssScore}` : ""}
             {finding.kev ? " · KEV" : ""}
+            {finding.remediationUpdates.length
+              ? ` · ${countLabel(finding.remediationUpdates.length, "client update")}`
+              : ""}
+            {finding.comments.length
+              ? ` · ${countLabel(finding.comments.length, "comment")}`
+              : ""}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <StatusPill tone={severityTone(finding.severity)}>
             {finding.severity}
           </StatusPill>
           <StatusPill tone="info">
             {finding.status.replaceAll("_", " ")}
           </StatusPill>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            aria-expanded={open}
+            aria-controls={opened ? bodyId : undefined}
+            aria-label={`Details for ${finding.identifier}`}
+            onClick={() => onOpenChange(!open)}
+          >
+            <ChevronDown
+              className={`size-4 ${open ? "rotate-180" : ""}`}
+              aria-hidden
+            />
+            Details
+          </Button>
         </div>
       </header>
-      <div className="grid grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.65fr)]">
-        <details open>
-          <summary className="cursor-pointer font-medium">
-            Authoring and scoring
-          </summary>
-          <form
-            key={`${finding.id}:${finding.version}`}
-            onSubmit={narrative.onSubmit}
-            className="mt-4 grid gap-3 sm:grid-cols-2"
-          >
-            <fieldset disabled={!canAuthor} className="contents">
-              <Field label="Title" wide>
-                <input
-                  className={field}
-                  name="title"
-                  minLength={2}
-                  maxLength={240}
-                  defaultValue={finding.title}
-                  required
-                />
-              </Field>
-              <Field label="Severity">
-                <select
-                  className={field}
-                  name="severity"
-                  defaultValue={finding.severity}
-                >
-                  {severities.map((item) => (
-                    <option key={item}>{item}</option>
-                  ))}
-                </select>
-              </Field>
-              <label className="flex items-center gap-2 text-sm sm:col-span-2">
-                <input type="checkbox" name="severityLocked" />
-                Lock severity (skip risk-matrix override)
-              </label>
-              <Field label="CVSS score">
-                <input
-                  className={field}
-                  name="cvssScore"
-                  inputMode="decimal"
-                  defaultValue={finding.cvssScore ?? ""}
-                  placeholder="Auto from vector if empty"
-                />
-              </Field>
-              <Field label="CVSS vector" wide>
-                <input
-                  className={field}
-                  name="cvssVector"
-                  maxLength={180}
-                  defaultValue={finding.cvssVector ?? ""}
-                  placeholder="CVSS:3.1/… or CVSS:4.0/…"
-                />
-              </Field>
-              <Field label="Likelihood">
-                <input
-                  className={field}
-                  name="likelihood"
-                  maxLength={120}
-                  defaultValue={finding.likelihood ?? ""}
-                />
-              </Field>
-              <Field label="Impact">
-                <input
-                  className={field}
-                  name="impact"
-                  maxLength={120}
-                  defaultValue={finding.impact ?? ""}
-                />
-              </Field>
-              <Field label="CWE">
-                <input
-                  className={field}
-                  name="cwe"
-                  defaultValue={finding.cwe ?? ""}
-                  placeholder="CWE-287"
-                />
-              </Field>
-              <Field label="OWASP">
-                <input
-                  className={field}
-                  name="owasp"
-                  defaultValue={finding.owasp ?? ""}
-                  placeholder="A01:2021"
-                />
-              </Field>
-              <Field label="ATT&CK techniques" wide>
-                <input
-                  className={field}
-                  name="attackTechniques"
-                  defaultValue={finding.attackTechniques.join(", ")}
-                  placeholder="T1190, T1059"
-                />
-              </Field>
-              <Field label="CVE">
-                <input
-                  className={field}
-                  name="cve"
-                  defaultValue={finding.cve ?? ""}
-                  placeholder="CVE-2024-1234"
-                />
-              </Field>
-              <fieldset className="sm:col-span-2">
-                <legend className="text-sm font-medium">Compliance tags</legend>
-                <div className="mt-2 flex flex-wrap gap-3">
-                  {complianceOptions.map((tag) => (
-                    <label
-                      key={tag}
-                      className="flex items-center gap-2 text-sm"
-                    >
-                      <input
-                        type="checkbox"
-                        name="complianceTags"
-                        value={tag}
-                        defaultChecked={finding.complianceTags.includes(tag)}
-                      />
-                      {tag}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <Area
-                label="Executive summary"
-                name="executiveSummary"
-                value={finding.executiveSummary}
-              />
-              <div className="sm:col-span-2">
-                <MarkdownField
-                  name="technicalDetail"
-                  label="Technical detail"
-                  defaultValue={finding.technicalDetail}
-                />
-              </div>
-              <Area
-                label="Reproduction steps"
-                name="reproductionSteps"
-                value={finding.reproductionSteps}
-              />
-              <Area
-                label="Proof of concept"
-                name="proofOfConcept"
-                value={finding.proofOfConcept}
-              />
-              <Area
-                label="Business impact"
-                name="businessImpact"
-                value={finding.businessImpact}
-              />
-              <Area
-                label="Technical impact"
-                name="technicalImpact"
-                value={finding.technicalImpact}
-              />
-              <div className="sm:col-span-2">
-                <MarkdownField
-                  name="remediation"
-                  label="Remediation"
-                  defaultValue={finding.remediation}
-                />
-              </div>
-              <Area
-                label="Verification guidance"
-                name="verificationGuidance"
-                value={finding.verificationGuidance}
-              />
-              <Area
-                label="References"
-                name="references"
-                value={finding.references.join("\n")}
-                hint="One URL or reference per line"
-              />
-              <Area
-                label="Framework mappings"
-                name="mappings"
-                value={mappingText(finding.mappings)}
-                hint="Framework | Reference | Optional title"
-              />
-              <Field label="Client owner">
-                <input
-                  className={field}
-                  name="clientOwner"
-                  defaultValue={finding.clientOwner ?? ""}
-                />
-              </Field>
-              <Field label="Due date">
-                <input
-                  className={field}
-                  name="dueAt"
-                  type="date"
-                  defaultValue={finding.dueAt?.slice(0, 10) ?? ""}
-                />
-              </Field>
-              {canAuthor ? (
-                <Field label="Change summary" wide>
+      {opened ? (
+        <div
+          id={bodyId}
+          hidden={!open}
+          className={`${open ? "grid" : "hidden"} grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.65fr)]`}
+        >
+          <details open>
+            <summary className="cursor-pointer font-medium">
+              Authoring and scoring
+            </summary>
+            <form
+              key={`${finding.id}:${finding.version}`}
+              onSubmit={narrative.onSubmit}
+              className="mt-4 grid gap-3 sm:grid-cols-2"
+            >
+              <fieldset disabled={!canAuthor} className="contents">
+                <Field label="Title" wide>
                   <input
                     className={field}
-                    name="changeSummary"
+                    name="title"
+                    minLength={2}
+                    maxLength={240}
+                    defaultValue={finding.title}
                     required
-                    minLength={3}
                   />
                 </Field>
-              ) : null}
-            </fieldset>
-            {canAuthor ? (
-              <>
+                <Field label="Severity">
+                  <select
+                    className={field}
+                    name="severity"
+                    defaultValue={finding.severity}
+                  >
+                    {severities.map((item) => (
+                      <option key={item}>{item}</option>
+                    ))}
+                  </select>
+                </Field>
+                <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                  <input type="checkbox" name="severityLocked" />
+                  Lock severity (skip risk-matrix override)
+                </label>
+                <Field label="CVSS score">
+                  <input
+                    className={field}
+                    name="cvssScore"
+                    inputMode="decimal"
+                    defaultValue={finding.cvssScore ?? ""}
+                    placeholder="Auto from vector if empty"
+                  />
+                </Field>
+                <Field label="CVSS vector" wide>
+                  <input
+                    className={field}
+                    name="cvssVector"
+                    maxLength={180}
+                    defaultValue={finding.cvssVector ?? ""}
+                    placeholder="CVSS:3.1/… or CVSS:4.0/…"
+                  />
+                </Field>
+                <Field label="Likelihood">
+                  <input
+                    className={field}
+                    name="likelihood"
+                    maxLength={120}
+                    defaultValue={finding.likelihood ?? ""}
+                  />
+                </Field>
+                <Field label="Impact">
+                  <input
+                    className={field}
+                    name="impact"
+                    maxLength={120}
+                    defaultValue={finding.impact ?? ""}
+                  />
+                </Field>
+                <Field label="CWE">
+                  <input
+                    className={field}
+                    name="cwe"
+                    defaultValue={finding.cwe ?? ""}
+                    placeholder="CWE-287"
+                  />
+                </Field>
+                <Field label="OWASP">
+                  <input
+                    className={field}
+                    name="owasp"
+                    defaultValue={finding.owasp ?? ""}
+                    placeholder="A01:2021"
+                  />
+                </Field>
+                <Field label="ATT&CK techniques" wide>
+                  <input
+                    className={field}
+                    name="attackTechniques"
+                    defaultValue={finding.attackTechniques.join(", ")}
+                    placeholder="T1190, T1059"
+                  />
+                </Field>
+                <Field label="CVE">
+                  <input
+                    className={field}
+                    name="cve"
+                    defaultValue={finding.cve ?? ""}
+                    placeholder="CVE-2024-1234"
+                  />
+                </Field>
+                <fieldset className="sm:col-span-2">
+                  <legend className="text-sm font-medium">
+                    Compliance tags
+                  </legend>
+                  <div className="mt-2 flex flex-wrap gap-3">
+                    {complianceOptions.map((tag) => (
+                      <label
+                        key={tag}
+                        className="flex items-center gap-2 text-sm"
+                      >
+                        <input
+                          type="checkbox"
+                          name="complianceTags"
+                          value={tag}
+                          defaultChecked={finding.complianceTags.includes(tag)}
+                        />
+                        {tag}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <Area
+                  label="Executive summary"
+                  name="executiveSummary"
+                  value={finding.executiveSummary}
+                />
                 <div className="sm:col-span-2">
-                  <ActionError error={narrative.error} />
+                  <MarkdownField
+                    name="technicalDetail"
+                    label="Technical detail"
+                    defaultValue={finding.technicalDetail}
+                  />
                 </div>
-                <Button
-                  type="submit"
-                  className="sm:col-span-2 sm:w-fit"
-                  disabled={narrative.pending}
-                >
-                  Save new version
-                </Button>
-              </>
-            ) : null}
-          </form>
-        </details>
-        <div className="space-y-4">
-          {comparison ? (
-            <section className="rounded-lg border border-blue-200 bg-blue-50 p-4">
-              <div className="flex items-center gap-2 font-medium text-blue-950">
-                <GitCompareArrows className="size-4" />
-                Template v{comparison.latest.version} available
-              </div>
-              <ul className="mt-2 text-xs text-blue-900">
-                {comparison.changes.map((change) => (
-                  <li key={change.field}>Changed: {change.field}</li>
-                ))}
-              </ul>
+                <Area
+                  label="Reproduction steps"
+                  name="reproductionSteps"
+                  value={finding.reproductionSteps}
+                />
+                <Area
+                  label="Proof of concept"
+                  name="proofOfConcept"
+                  value={finding.proofOfConcept}
+                />
+                <Area
+                  label="Business impact"
+                  name="businessImpact"
+                  value={finding.businessImpact}
+                />
+                <Area
+                  label="Technical impact"
+                  name="technicalImpact"
+                  value={finding.technicalImpact}
+                />
+                <div className="sm:col-span-2">
+                  <MarkdownField
+                    name="remediation"
+                    label="Remediation"
+                    defaultValue={finding.remediation}
+                  />
+                </div>
+                <Area
+                  label="Verification guidance"
+                  name="verificationGuidance"
+                  value={finding.verificationGuidance}
+                />
+                <Area
+                  label="References"
+                  name="references"
+                  value={finding.references.join("\n")}
+                  hint="One URL or reference per line"
+                />
+                <Area
+                  label="Framework mappings"
+                  name="mappings"
+                  value={mappingText(finding.mappings)}
+                  hint="Framework | Reference | Optional title"
+                />
+                <Field label="Client owner">
+                  <input
+                    className={field}
+                    name="clientOwner"
+                    defaultValue={finding.clientOwner ?? ""}
+                  />
+                </Field>
+                <Field label="Due date">
+                  <input
+                    className={field}
+                    name="dueAt"
+                    type="date"
+                    defaultValue={finding.dueAt?.slice(0, 10) ?? ""}
+                  />
+                </Field>
+                {canAuthor ? (
+                  <Field label="Change summary" wide>
+                    <input
+                      className={field}
+                      name="changeSummary"
+                      required
+                      minLength={3}
+                    />
+                  </Field>
+                ) : null}
+              </fieldset>
               {canAuthor ? (
-                <form onSubmit={applyTemplate.onSubmit} className="mt-3">
-                  <ActionError error={applyTemplate.error} />
+                <>
+                  <div className="sm:col-span-2">
+                    <ActionError error={narrative.error} />
+                  </div>
+                  <Button
+                    type="submit"
+                    className="sm:col-span-2 sm:w-fit"
+                    disabled={narrative.pending}
+                  >
+                    Save new version
+                  </Button>
+                </>
+              ) : null}
+            </form>
+          </details>
+          <div className="space-y-4">
+            {comparison ? (
+              <section className="rounded-lg border border-blue-200 bg-blue-50 p-4">
+                <div className="flex items-center gap-2 font-medium text-blue-950">
+                  <GitCompareArrows className="size-4" />
+                  Template v{comparison.latest.version} available
+                </div>
+                <ul className="mt-2 text-xs text-blue-900">
+                  {comparison.changes.map((change) => (
+                    <li key={change.field}>Changed: {change.field}</li>
+                  ))}
+                </ul>
+                {canAuthor ? (
+                  <form onSubmit={applyTemplate.onSubmit} className="mt-3">
+                    <ActionError error={applyTemplate.error} />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={applyTemplate.pending}
+                    >
+                      Apply latest approved template
+                    </Button>
+                  </form>
+                ) : null}
+              </section>
+            ) : null}
+            {canAuthor ? (
+              <FindingAssistPanel
+                images={images}
+                engagementId={engagementId}
+                findingId={finding.id}
+              />
+            ) : null}
+            {canTransition ? (
+              <TransitionForm
+                engagementId={engagementId}
+                findingId={finding.id}
+              />
+            ) : null}
+            <details className="rounded-lg border p-4">
+              <summary className="cursor-pointer font-medium">
+                Linked evidence and screenshots ({finding.evidenceIds.length})
+              </summary>
+              {canAuthor ? (
+                <form
+                  key={[...finding.evidenceIds].sort().join(",")}
+                  onSubmit={link.onSubmit}
+                  className="mt-3 space-y-3"
+                >
+                  <div className="max-h-44 space-y-2 overflow-y-auto">
+                    {evidence.map((item) => (
+                      <label
+                        key={item.id}
+                        className="flex items-start gap-2 text-sm"
+                      >
+                        <input
+                          type="checkbox"
+                          name="evidenceIds"
+                          value={item.id}
+                          defaultChecked={finding.evidenceIds.includes(item.id)}
+                        />
+                        <span>
+                          {item.originalFilename}
+                          <span className="block text-xs text-slate-500">
+                            v{item.version} · {item.classification}
+                          </span>
+                        </span>
+                      </label>
+                    ))}
+                    {!evidence.length ? (
+                      <p className="text-sm text-slate-500">
+                        Upload evidence first.
+                      </p>
+                    ) : null}
+                  </div>
+                  <ActionError error={link.error} />
                   <Button
                     type="submit"
                     size="sm"
-                    disabled={applyTemplate.pending}
+                    disabled={!evidence.length || link.pending}
                   >
-                    Apply latest approved template
+                    Link selected evidence
+                  </Button>
+                </form>
+              ) : (
+                <div className="mt-3 space-y-2">
+                  {linkedEvidence.length ? (
+                    <ul className="space-y-2 text-sm">
+                      {linkedEvidence.map((item) => (
+                        <li key={item.id}>
+                          {item.originalFilename}
+                          <span className="block text-xs text-slate-500">
+                            v{item.version} · {item.classification}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-slate-500">
+                      No evidence linked.
+                    </p>
+                  )}
+                </div>
+              )}
+            </details>
+            {finding.remediationUpdates.length ? (
+              <details open className="rounded-lg border p-4">
+                <summary className="cursor-pointer font-medium">
+                  Client remediation ({finding.remediationUpdates.length})
+                </summary>
+                <ul className="mt-3 space-y-2">
+                  {finding.remediationUpdates.map((update) => (
+                    <li
+                      key={update.id}
+                      className="rounded bg-muted p-3 text-sm"
+                    >
+                      <p className="font-medium first-letter:uppercase">
+                        {update.status.replaceAll("_", " ")}
+                      </p>
+                      {update.note ? (
+                        <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
+                          {update.note}
+                        </p>
+                      ) : null}
+                      <p className="mt-1 text-xs text-slate-600">
+                        {update.submittedByName ?? "Client contact"} ·{" "}
+                        {formatDateTime(update.createdAt, timeZone)}
+                        {update.owner ? ` · owner ${update.owner}` : ""}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+            <details className="rounded-lg border p-4">
+              <summary className="cursor-pointer font-medium">
+                Comments ({finding.comments.length})
+              </summary>
+              <div className="mt-3 space-y-2">
+                {threaded(finding.comments).map((item) => (
+                  <div
+                    key={item.id}
+                    className={`rounded bg-muted p-3 text-sm ${item.parentId ? "ml-4" : ""}`}
+                  >
+                    <p className="text-xs text-slate-600">
+                      <span className="font-medium text-slate-800">
+                        {item.authorName ?? "Former member"}
+                      </span>
+                      {item.fromClient ? " (client)" : ""} ·{" "}
+                      {formatDateTime(item.createdAt, timeZone)}
+                    </p>
+                    <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
+                      {item.body}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {item.visibility}
+                    </p>
+                  </div>
+                ))}
+                {!finding.comments.length && !canAuthor ? (
+                  <p className="text-sm text-slate-500">No comments yet.</p>
+                ) : null}
+              </div>
+              {canAuthor ? (
+                <form onSubmit={comment.onSubmit} className="mt-3 space-y-2">
+                  <textarea
+                    className={area}
+                    name="body"
+                    required
+                    placeholder="Review note or implementation comment"
+                  />
+                  <select
+                    className={field}
+                    name="visibility"
+                    defaultValue="team"
+                  >
+                    <option value="private">Private</option>
+                    <option value="team">Team</option>
+                    <option value="client">Client</option>
+                  </select>
+                  <ActionError error={comment.error} />
+                  <Button type="submit" size="sm" disabled={comment.pending}>
+                    <MessageSquareText className="size-4" />
+                    Add comment
                   </Button>
                 </form>
               ) : null}
-            </section>
-          ) : null}
-          {canAuthor ? (
-            <FindingAssistPanel
-              images={images}
-              engagementId={engagementId}
-              findingId={finding.id}
-            />
-          ) : null}
-          {canTransition ? (
-            <TransitionForm
-              engagementId={engagementId}
-              findingId={finding.id}
-            />
-          ) : null}
-          <details className="rounded-lg border p-4">
-            <summary className="cursor-pointer font-medium">
-              Linked evidence and screenshots ({finding.evidenceIds.length})
-            </summary>
-            {canAuthor ? (
-              <form
-                key={[...finding.evidenceIds].sort().join(",")}
-                onSubmit={link.onSubmit}
-                className="mt-3 space-y-3"
-              >
-                <div className="max-h-44 space-y-2 overflow-y-auto">
-                  {evidence.map((item) => (
-                    <label
-                      key={item.id}
-                      className="flex items-start gap-2 text-sm"
-                    >
-                      <input
-                        type="checkbox"
-                        name="evidenceIds"
-                        value={item.id}
-                        defaultChecked={finding.evidenceIds.includes(item.id)}
-                      />
-                      <span>
-                        {item.originalFilename}
-                        <span className="block text-xs text-slate-500">
-                          v{item.version} · {item.classification}
-                        </span>
-                      </span>
-                    </label>
-                  ))}
-                  {!evidence.length ? (
-                    <p className="text-sm text-slate-500">
-                      Upload evidence first.
-                    </p>
-                  ) : null}
-                </div>
-                <ActionError error={link.error} />
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!evidence.length || link.pending}
-                >
-                  Link selected evidence
-                </Button>
-              </form>
-            ) : (
-              <div className="mt-3 space-y-2">
-                {linkedEvidence.length ? (
-                  <ul className="space-y-2 text-sm">
-                    {linkedEvidence.map((item) => (
-                      <li key={item.id}>
-                        {item.originalFilename}
-                        <span className="block text-xs text-slate-500">
-                          v{item.version} · {item.classification}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-slate-500">No evidence linked.</p>
-                )}
-              </div>
-            )}
-          </details>
-          {finding.remediationUpdates.length ? (
-            <details open className="rounded-lg border p-4">
-              <summary className="cursor-pointer font-medium">
-                Client remediation ({finding.remediationUpdates.length})
-              </summary>
-              <ul className="mt-3 space-y-2">
-                {finding.remediationUpdates.map((update) => (
-                  <li key={update.id} className="rounded bg-muted p-3 text-sm">
-                    <p className="font-medium first-letter:uppercase">
-                      {update.status.replaceAll("_", " ")}
-                    </p>
-                    {update.note ? (
-                      <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
-                        {update.note}
-                      </p>
-                    ) : null}
-                    <p className="mt-1 text-xs text-slate-600">
-                      {update.submittedByName ?? "Client contact"} ·{" "}
-                      {formatDateTime(update.createdAt, timeZone)}
-                      {update.owner ? ` · owner ${update.owner}` : ""}
-                    </p>
-                  </li>
-                ))}
-              </ul>
             </details>
-          ) : null}
-          <details className="rounded-lg border p-4">
-            <summary className="cursor-pointer font-medium">
-              Comments ({finding.comments.length})
-            </summary>
-            <div className="mt-3 space-y-2">
-              {threaded(finding.comments).map((item) => (
-                <div
-                  key={item.id}
-                  className={`rounded bg-muted p-3 text-sm ${item.parentId ? "ml-4" : ""}`}
-                >
-                  <p className="text-xs text-slate-600">
-                    <span className="font-medium text-slate-800">
-                      {item.authorName ?? "Former member"}
-                    </span>
-                    {item.fromClient ? " (client)" : ""} ·{" "}
-                    {formatDateTime(item.createdAt, timeZone)}
-                  </p>
-                  <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
-                    {item.body}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {item.visibility}
-                  </p>
-                </div>
-              ))}
-              {!finding.comments.length && !canAuthor ? (
-                <p className="text-sm text-slate-500">No comments yet.</p>
-              ) : null}
-            </div>
-            {canAuthor ? (
-              <form onSubmit={comment.onSubmit} className="mt-3 space-y-2">
-                <textarea
-                  className={area}
-                  name="body"
-                  required
-                  placeholder="Review note or implementation comment"
-                />
-                <select className={field} name="visibility" defaultValue="team">
-                  <option value="private">Private</option>
-                  <option value="team">Team</option>
-                  <option value="client">Client</option>
-                </select>
-                <ActionError error={comment.error} />
-                <Button type="submit" size="sm" disabled={comment.pending}>
-                  <MessageSquareText className="size-4" />
-                  Add comment
-                </Button>
-              </form>
-            ) : null}
-          </details>
+          </div>
         </div>
-      </div>
+      ) : null}
     </article>
   );
 }

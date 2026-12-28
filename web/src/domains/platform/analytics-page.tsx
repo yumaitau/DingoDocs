@@ -630,7 +630,7 @@ export default function AnalyticsPage() {
                     <td className="px-4 py-3">
                       <Link
                         className="font-medium hover:underline"
-                        to={`/engagements/${encodeURIComponent(finding.engagementId)}?view=findings`}
+                        to={`/engagements/${encodeURIComponent(finding.engagementId)}?view=findings&finding=${encodeURIComponent(finding.id)}`}
                       >
                         {finding.title}
                       </Link>

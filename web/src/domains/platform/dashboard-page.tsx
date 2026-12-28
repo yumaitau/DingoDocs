@@ -307,7 +307,7 @@ export default function DashboardPage() {
                   <tr key={finding.id} className="hover:bg-[var(--harbour-50)]">
                     <td className="px-4 py-3">
                       <Link
-                        to={`/engagements/${encodeURIComponent(finding.engagementId)}?view=findings`}
+                        to={`/engagements/${encodeURIComponent(finding.engagementId)}?view=findings&finding=${encodeURIComponent(finding.id)}`}
                         className="group inline-flex items-baseline"
                       >
                         <span className="whitespace-nowrap font-mono text-xs text-slate-500">

@@ -189,7 +189,7 @@ describe("platform core pages", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /EXT-001.*Exposed admin portal/i }),
-    ).toHaveAttribute("href", "/engagements/eng-1?view=findings");
+    ).toHaveAttribute("href", "/engagements/eng-1?view=findings&finding=f-1");
   });
 
   it("submits analytics filters via SPA navigation, sanitises saved-view links, and redirects on mfa_required", async () => {

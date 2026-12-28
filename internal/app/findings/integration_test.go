@@ -553,7 +553,7 @@ values ($1,'scanner','dd_svc_',$2,$3,$4,'service',$5)`, orgA, authz.TokenHash(sv
 		}
 		found := false
 		for _, e := range f.events.Events {
-			if e.EventType == "finding.transitioned" && e.Payload["findingId"] == override.ID && e.ActionURL == "/engagements/"+engagement+"?view=findings" {
+			if e.EventType == "finding.transitioned" && e.Payload["findingId"] == override.ID && e.ActionURL == "/engagements/"+engagement+"?view=findings&finding="+override.ID {
 				found = true
 			}
 		}
