@@ -449,7 +449,9 @@ type AssetInput struct {
 	ScopeItemIDs                         []string
 }
 
-// CreateAsset mirrors createAsset.
+// CreateAsset mirrors createAsset. If an asset with the same identifier was
+// previously soft-deleted on this engagement, it is revived with the new
+// metadata and scope links so re-adding a removed asset works cleanly.
 func (s *Service) CreateAsset(ctx context.Context, a Actor, in AssetInput) (Asset, error) {
 	var out Asset
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
@@ -461,15 +463,40 @@ func (s *Service) CreateAsset(ctx context.Context, a Actor, in AssetInput) (Asse
 			return err
 		}
 		q := s.d.DB.Q(ctx)
-		asset, err := scanAsset(q.QueryRow(ctx, `insert into assets
+		var existingID string
+		var deletedAt *time.Time
+		err = q.QueryRow(ctx, `select id::text, deleted_at from assets
+where organisation_id = $1 and engagement_id = $2 and identifier = $3 limit 1 for update`,
+			a.OrganisationID, in.EngagementID, in.Identifier).Scan(&existingID, &deletedAt)
+		var asset Asset
+		if err == nil {
+			if deletedAt == nil {
+				return errTransition("An asset with this identifier already exists on this engagement")
+			}
+			asset, err = scanAsset(q.QueryRow(ctx, `update assets
+set deleted_at = null, name = $1, type = $2, environment = $3, owner = $4, criticality = $5, updated_at = now()
+where id = $6 and organisation_id = $7 and engagement_id = $8 returning `+assetColumns,
+				in.Name, in.Type, in.Environment, in.Owner, in.Criticality, existingID, a.OrganisationID, in.EngagementID))
+			if err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `delete from asset_scope_items where organisation_id = $1 and asset_id = $2`,
+				a.OrganisationID, asset.ID); err != nil {
+				return err
+			}
+		} else if !db.IsNoRows(err) {
+			return err
+		} else {
+			asset, err = scanAsset(q.QueryRow(ctx, `insert into assets
 (organisation_id, engagement_id, name, type, identifier, environment, owner, criticality)
 values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+assetColumns,
-			a.OrganisationID, in.EngagementID, in.Name, in.Type, in.Identifier, in.Environment, in.Owner, in.Criticality))
-		if db.IsUniqueViolation(err) {
-			return errTransition("An asset with this identifier already exists on this engagement")
-		}
-		if err != nil {
-			return err
+				a.OrganisationID, in.EngagementID, in.Name, in.Type, in.Identifier, in.Environment, in.Owner, in.Criticality))
+			if db.IsUniqueViolation(err) {
+				return errTransition("An asset with this identifier already exists on this engagement")
+			}
+			if err != nil {
+				return err
+			}
 		}
 		for _, id := range linked {
 			if _, err := q.Exec(ctx, `insert into asset_scope_items (organisation_id, asset_id, scope_item_id) values ($1, $2, $3)`,
@@ -484,6 +511,79 @@ values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+assetColumns,
 		})
 	})
 	return out, err
+}
+
+// UpdateAssetInput updates an existing engagement asset's metadata.
+type UpdateAssetInput struct {
+	EngagementID, AssetID, Name, Type, Identifier string
+	Environment, Owner, Criticality               *string
+}
+
+// UpdateAsset updates a non-deleted asset on a writable engagement and records
+// an audit event.
+func (s *Service) UpdateAsset(ctx context.Context, a Actor, in UpdateAssetInput) (Asset, error) {
+	var out Asset
+	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
+			return err
+		}
+		if !db.IsUUID(in.AssetID) {
+			return apperr.NotFound("Asset was not found")
+		}
+		asset, err := scanAsset(s.d.DB.Q(ctx).QueryRow(ctx, `update assets
+set name = $1, type = $2, identifier = $3, environment = $4, owner = $5, criticality = $6, updated_at = now()
+where id = $7 and organisation_id = $8 and engagement_id = $9 and deleted_at is null returning `+assetColumns,
+			in.Name, in.Type, in.Identifier, in.Environment, in.Owner, in.Criticality, in.AssetID, a.OrganisationID, in.EngagementID))
+		if db.IsUniqueViolation(err) {
+			return errTransition("An asset with this identifier already exists on this engagement")
+		}
+		if db.IsNoRows(err) {
+			return apperr.NotFound("Asset was not found")
+		}
+		if err != nil {
+			return err
+		}
+		out = asset
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "asset.updated",
+			TargetType: "asset", TargetID: asset.ID,
+			Metadata: map[string]any{"engagementId": in.EngagementID, "identifier": asset.Identifier},
+		})
+	})
+	return out, err
+}
+
+// DeleteAsset soft-deletes an asset on a writable engagement, detaches its
+// scope links, and records an audit event.
+func (s *Service) DeleteAsset(ctx context.Context, a Actor, engagementID, assetID string) error {
+	return s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a, engagementID, false); err != nil {
+			return err
+		}
+		if !db.IsUUID(assetID) {
+			return apperr.NotFound("Asset was not found")
+		}
+		q := s.d.DB.Q(ctx)
+		var name, identifier string
+		err := q.QueryRow(ctx, `update assets set deleted_at = now(), updated_at = now()
+where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null returning name, identifier`,
+			assetID, a.OrganisationID, engagementID).Scan(&name, &identifier)
+		if db.IsNoRows(err) {
+			return apperr.NotFound("Asset was not found")
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `delete from asset_scope_items where organisation_id = $1 and asset_id = $2`,
+			a.OrganisationID, assetID); err != nil {
+			return err
+		}
+		return s.record(ctx, audit.Event{
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "asset.deleted",
+			TargetType: "asset", TargetID: assetID,
+			Metadata: map[string]any{"engagementId": engagementID, "name": name, "identifier": identifier},
+		})
+	})
 }
 
 // ---- rules of engagement -------------------------------------------------

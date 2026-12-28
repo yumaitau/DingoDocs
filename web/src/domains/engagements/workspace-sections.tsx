@@ -598,6 +598,12 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
 function AssetsSection({ workspace, engagementId }: SectionProps) {
   const [search, setSearch] = useState("");
   const [criticalityFilter, setCriticalityFilter] = useState("");
+  const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
+  const readOnly =
+    Boolean(workspace.engagement.archivedAt) ||
+    workspace.engagement.status === "archived" ||
+    workspace.engagement.status === "cancelled";
+  const canManage = (workspace.canManageScope ?? true) && !readOnly;
   const needle = search.trim().toLowerCase();
   const hasFilter = Boolean(needle || criticalityFilter);
   const filteredAssets = hasFilter
@@ -625,59 +631,65 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
         description="Assets remain linked to the engagement and its versioned scope."
         state={countLabel(workspace.assets.length, "asset")}
       />
-      <ActionDetails label="Add asset" open>
-        <ActionForm
-          path={action(engagementId, "create-asset")}
-          reset
-          className="grid gap-3 sm:grid-cols-2"
-        >
-          <Field label="Name">
-            <input className={field} name="name" maxLength={160} required />
-          </Field>
-          <Field label="Type">
-            <input
-              className={field}
-              name="type"
-              placeholder="Application, host, API"
-              maxLength={80}
-              required
-            />
-          </Field>
-          <Field label="Identifier" wide>
-            <input
-              className={field}
-              name="identifier"
-              maxLength={2000}
-              required
-            />
-          </Field>
-          <Field label="Environment">
-            <input className={field} name="environment" maxLength={80} />
-          </Field>
-          <Field label="Owner">
-            <input className={field} name="owner" maxLength={160} />
-          </Field>
-          <Field label="Criticality">
-            <select className={field} name="criticality" defaultValue="medium">
-              <option>low</option>
-              <option>medium</option>
-              <option>high</option>
-              <option>critical</option>
-            </select>
-          </Field>
-          {workspace.currentScopeItems.length ? (
-            <CheckGroup
-              label="Linked scope items"
-              name="scopeItemIds"
-              options={workspace.currentScopeItems.map((item) => ({
-                value: item.id,
-                label: `${item.name} (${item.value})`,
-              }))}
-            />
-          ) : null}
-          <Button type="submit">Add asset</Button>
-        </ActionForm>
-      </ActionDetails>
+      {canManage ? (
+        <ActionDetails label="Add asset" open>
+          <ActionForm
+            path={action(engagementId, "create-asset")}
+            reset
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            <Field label="Name">
+              <input className={field} name="name" maxLength={160} required />
+            </Field>
+            <Field label="Type">
+              <input
+                className={field}
+                name="type"
+                placeholder="Application, host, API"
+                maxLength={80}
+                required
+              />
+            </Field>
+            <Field label="Identifier" wide>
+              <input
+                className={field}
+                name="identifier"
+                maxLength={2000}
+                required
+              />
+            </Field>
+            <Field label="Environment">
+              <input className={field} name="environment" maxLength={80} />
+            </Field>
+            <Field label="Owner">
+              <input className={field} name="owner" maxLength={160} />
+            </Field>
+            <Field label="Criticality">
+              <select
+                className={field}
+                name="criticality"
+                defaultValue="medium"
+              >
+                <option>low</option>
+                <option>medium</option>
+                <option>high</option>
+                <option>critical</option>
+              </select>
+            </Field>
+            {workspace.currentScopeItems.length ? (
+              <CheckGroup
+                label="Linked scope items"
+                name="scopeItemIds"
+                options={workspace.currentScopeItems.map((item) => ({
+                  value: item.id,
+                  label: `${item.name} (${item.value})`,
+                }))}
+              />
+            ) : null}
+            <Button type="submit">Add asset</Button>
+          </ActionForm>
+        </ActionDetails>
+      ) : null}
       {workspace.assets.length ? (
         <section
           aria-label="Asset filters"
@@ -751,37 +763,164 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
             asset.environment ? asset.environment : "",
             asset.owner ? `Owner: ${asset.owner}` : "",
           ].filter(Boolean);
+          const isEditing = canManage && editingAssetId === asset.id;
+          const standardCriticalities = ["low", "medium", "high", "critical"];
+          const customCriticality =
+            asset.criticality &&
+            !standardCriticalities.includes(asset.criticality)
+              ? asset.criticality
+              : null;
           return (
-            <article
-              key={asset.id}
-              className="flex flex-wrap items-center justify-between gap-3 border-b p-4 last:border-b-0"
-            >
-              <div>
-                <h3 className="font-medium">{asset.name}</h3>
-                <p className="mt-1 font-mono text-xs text-slate-500">
-                  {asset.identifier}
-                </p>
-                {metaParts.length ? (
-                  <p className="mt-1 text-xs text-slate-500">
-                    {metaParts.join(" · ")}
+            <article key={asset.id} className="border-b p-4 last:border-b-0">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-medium">{asset.name}</h3>
+                  <p className="mt-1 break-all font-mono text-xs text-slate-500">
+                    {asset.identifier}
                   </p>
-                ) : null}
+                  {metaParts.length ? (
+                    <p className="mt-1 text-xs text-slate-500">
+                      {metaParts.join(" · ")}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusPill tone="neutral">{asset.type}</StatusPill>
+                  {asset.criticality ? (
+                    <StatusPill
+                      tone={
+                        asset.criticality === "critical" ||
+                        asset.criticality === "high"
+                          ? "danger"
+                          : "info"
+                      }
+                    >
+                      {asset.criticality}
+                    </StatusPill>
+                  ) : null}
+                  {canManage ? (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        aria-label={`Edit ${asset.name}`}
+                        aria-expanded={isEditing}
+                        onClick={() =>
+                          setEditingAssetId(isEditing ? null : asset.id)
+                        }
+                      >
+                        {isEditing ? "Close" : "Edit"}
+                      </Button>
+                      <ActionForm
+                        path={action(engagementId, "delete-asset")}
+                        reset={false}
+                        onDone={() => {
+                          if (editingAssetId === asset.id) {
+                            setEditingAssetId(null);
+                          }
+                        }}
+                      >
+                        <input type="hidden" name="assetId" value={asset.id} />
+                        <ConfirmButton
+                          title="Remove asset?"
+                          description={`Remove ${asset.name} (${asset.identifier}) from this engagement?`}
+                          confirmLabel="Remove asset"
+                          aria-label={`Remove ${asset.name}`}
+                        >
+                          Remove
+                        </ConfirmButton>
+                      </ActionForm>
+                    </>
+                  ) : null}
+                </div>
               </div>
-              <div className="flex gap-2">
-                <StatusPill tone="neutral">{asset.type}</StatusPill>
-                {asset.criticality ? (
-                  <StatusPill
-                    tone={
-                      asset.criticality === "critical" ||
-                      asset.criticality === "high"
-                        ? "danger"
-                        : "info"
-                    }
-                  >
-                    {asset.criticality}
-                  </StatusPill>
-                ) : null}
-              </div>
+              {isEditing ? (
+                <ActionForm
+                  key={`${asset.id}:${asset.name}:${asset.type}:${asset.identifier}:${asset.environment ?? ""}:${asset.owner ?? ""}:${asset.criticality ?? ""}`}
+                  path={action(engagementId, "update-asset")}
+                  reset={false}
+                  onDone={() => setEditingAssetId(null)}
+                  aria-label={`Edit ${asset.name}`}
+                  className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
+                >
+                  <input type="hidden" name="assetId" value={asset.id} />
+                  <Field label="Name">
+                    <input
+                      className={field}
+                      name="name"
+                      maxLength={160}
+                      defaultValue={asset.name}
+                      required
+                    />
+                  </Field>
+                  <Field label="Type">
+                    <input
+                      className={field}
+                      name="type"
+                      maxLength={80}
+                      defaultValue={asset.type}
+                      required
+                    />
+                  </Field>
+                  <Field label="Identifier" wide>
+                    <input
+                      className={field}
+                      name="identifier"
+                      maxLength={2000}
+                      defaultValue={asset.identifier}
+                      required
+                    />
+                  </Field>
+                  <Field label="Environment">
+                    <input
+                      className={field}
+                      name="environment"
+                      maxLength={80}
+                      defaultValue={asset.environment ?? ""}
+                    />
+                  </Field>
+                  <Field label="Owner">
+                    <input
+                      className={field}
+                      name="owner"
+                      maxLength={160}
+                      defaultValue={asset.owner ?? ""}
+                    />
+                  </Field>
+                  <Field label="Criticality">
+                    <select
+                      className={field}
+                      name="criticality"
+                      defaultValue={asset.criticality ?? ""}
+                    >
+                      <option value="">Unspecified</option>
+                      {customCriticality ? (
+                        <option value={customCriticality}>
+                          {customCriticality}
+                        </option>
+                      ) : null}
+                      <option value="low">low</option>
+                      <option value="medium">medium</option>
+                      <option value="high">high</option>
+                      <option value="critical">critical</option>
+                    </select>
+                  </Field>
+                  <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                    <Button type="submit" size="sm">
+                      Save changes
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setEditingAssetId(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </ActionForm>
+              ) : null}
             </article>
           );
         })}

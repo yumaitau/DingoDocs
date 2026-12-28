@@ -1195,4 +1195,113 @@ func TestDeleteOpportunityPermissionsAndAudit(t *testing.T) {
 	}
 }
 
+func TestAssetUpdateAndDeletePermissionsAndAudit(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	consultant := e.user("Asset Consultant")
+	viewer := e.user("Asset ReadOnly")
+	e.member(org, consultant, "consultant")
+	e.member(org, viewer, "read_only")
+
+	clientID := e.client(org, "Harbour Assets Co")
+	engID := e.engagement(org, clientID, "testing", "")
+	e.engagementMember(org, engID, consultant, "consultant")
+	e.engagementMember(org, engID, viewer, "read_only")
+
+	consCookies := e.sessionCookie(consultant, org)
+	viewerCookies := e.sessionCookie(viewer, org)
+	base := "/api/app/engagements/engagements/" + engID
+
+	// Workspace exposes canManageScope accurately.
+	wsCons := e.do("GET", base+"/workspace", nil, consCookies, "")
+	if wsCons.Status != 200 || wsCons.Body["canManageScope"] != true || wsCons.Body["canEditEngagement"] != false {
+		t.Fatalf("consultant workspace capabilities => %d scope=%v edit=%v", wsCons.Status, wsCons.Body["canManageScope"], wsCons.Body["canEditEngagement"])
+	}
+	wsViewer := e.do("GET", base+"/workspace", nil, viewerCookies, "")
+	if wsViewer.Status != 200 || wsViewer.Body["canManageScope"] != false {
+		t.Fatalf("viewer workspace canManageScope => %d %v", wsViewer.Status, wsViewer.Body["canManageScope"])
+	}
+
+	// Create two assets.
+	if r := e.do("POST", base+"/create-asset", map[string]any{
+		"name": "Primary API", "type": "API", "identifier": "api.harbour.invalid",
+		"environment": "Production", "owner": "Core Team", "criticality": "high",
+	}, consCookies, ""); r.Status != 200 {
+		t.Fatalf("create first asset => %d %s", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/create-asset", map[string]any{
+		"name": "Admin Portal", "type": "Web application", "identifier": "admin.harbour.invalid",
+		"criticality": "critical",
+	}, consCookies, ""); r.Status != 200 {
+		t.Fatalf("create second asset => %d %s", r.Status, string(r.Raw))
+	}
+	assetID := stringify(e.scalar(`select id::text from assets where engagement_id = $1 and identifier = 'api.harbour.invalid'`, engID))
+
+	// Read-only member cannot update or delete assets (403).
+	if r := e.do("POST", base+"/update-asset", map[string]any{
+		"assetId": assetID, "name": "Tampered", "type": "API", "identifier": "api.harbour.invalid",
+	}, viewerCookies, ""); r.Status != 403 {
+		t.Fatalf("viewer update asset => %d %s, want 403", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/delete-asset", map[string]any{"assetId": assetID}, viewerCookies, ""); r.Status != 403 {
+		t.Fatalf("viewer delete asset => %d %s, want 403", r.Status, string(r.Raw))
+	}
+
+	// Updating to an existing active identifier returns 409 conflict.
+	if r := e.do("POST", base+"/update-asset", map[string]any{
+		"assetId": assetID, "name": "Primary API", "type": "API", "identifier": "admin.harbour.invalid",
+	}, consCookies, ""); r.Status != 409 {
+		t.Fatalf("duplicate identifier update => %d %s, want 409", r.Status, string(r.Raw))
+	}
+
+	// Consultant updates asset details and clears owner cleanly.
+	if r := e.do("POST", base+"/update-asset", map[string]any{
+		"assetId": assetID, "name": "Payments API", "type": "REST API", "identifier": "payments.harbour.invalid",
+		"environment": "Staging", "owner": "", "criticality": "critical",
+	}, consCookies, ""); r.Status != 200 {
+		t.Fatalf("consultant update asset => %d %s", r.Status, string(r.Raw))
+	}
+	if name := e.scalar(`select name from assets where id = $1`, assetID); name != "Payments API" {
+		t.Fatalf("updated asset name = %v, want Payments API", name)
+	}
+	if owner := e.scalar(`select owner from assets where id = $1`, assetID); owner != nil {
+		t.Fatalf("cleared owner = %v, want nil", owner)
+	}
+
+	// Consultant deletes the asset; repeat delete returns 404.
+	if r := e.do("POST", base+"/delete-asset", map[string]any{"assetId": assetID}, consCookies, ""); r.Status != 200 {
+		t.Fatalf("consultant delete asset => %d %s", r.Status, string(r.Raw))
+	}
+	if r := e.do("POST", base+"/delete-asset", map[string]any{"assetId": assetID}, consCookies, ""); r.Status != 404 {
+		t.Fatalf("repeat delete asset => %d %s, want 404", r.Status, string(r.Raw))
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'asset.updated'`, org); n != int32(1) {
+		t.Fatalf("asset.updated audit count = %v, want 1", n)
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where organisation_id = $1 and action = 'asset.deleted'`, org); n != int32(1) {
+		t.Fatalf("asset.deleted audit count = %v, want 1", n)
+	}
+
+	// Re-adding an asset with the previously deleted identifier revives it cleanly.
+	if r := e.do("POST", base+"/create-asset", map[string]any{
+		"name": "Payments API v2", "type": "API", "identifier": "payments.harbour.invalid",
+		"criticality": "medium",
+	}, consCookies, ""); r.Status != 200 {
+		t.Fatalf("re-create deleted asset => %d %s", r.Status, string(r.Raw))
+	}
+	if n := e.scalar(`select count(*)::int from assets where engagement_id = $1 and deleted_at is null`, engID); n != int32(2) {
+		t.Fatalf("active assets after revive = %v, want 2", n)
+	}
+
+	// Cancelled engagement blocks asset edits and deletion.
+	cancelledEng := e.engagement(org, clientID, "cancelled", "")
+	e.engagementMember(org, cancelledEng, consultant, "consultant")
+	cancelledAsset := httpx.NewUUID()
+	e.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier) values ($1, $2, $3, 'Frozen', 'API', 'frozen.invalid')`,
+		cancelledAsset, org, cancelledEng)
+	if r := e.do("POST", "/api/app/engagements/engagements/"+cancelledEng+"/delete-asset", map[string]any{"assetId": cancelledAsset}, consCookies, ""); r.Status != 409 {
+		t.Fatalf("delete on cancelled engagement => %d %s, want 409", r.Status, string(r.Raw))
+	}
+}
+
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }

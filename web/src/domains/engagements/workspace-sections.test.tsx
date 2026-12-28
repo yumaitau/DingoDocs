@@ -473,6 +473,82 @@ describe("Managed engagement workspace sections", () => {
       identifier: "billing.example.test",
       scopeItemIds: "scope-1",
     });
+
+    // Inline edit opens on demand, submits update-asset, and closes cleanly.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit Identity Provider" }),
+    );
+    const editForm = screen.getByRole("form", {
+      name: "Edit Identity Provider",
+    });
+    fireEvent.change(within(editForm).getByLabelText("Name"), {
+      target: { value: "SSO Identity Provider" },
+    });
+    fireEvent.change(within(editForm).getByLabelText("Environment"), {
+      target: { value: "Production" },
+    });
+    fireEvent.submit(editForm);
+
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/update-asset`,
+      body: {
+        assetId: "asset-1",
+        name: "SSO Identity Provider",
+        type: "API",
+        identifier: "idp.example.test",
+        environment: "Production",
+        owner: "",
+        criticality: "critical",
+      },
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("form", { name: "Edit Identity Provider" }),
+      ).toBeNull(),
+    );
+
+    // Confirmed asset removal posts to delete-asset.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove Identity Provider" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove asset?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Remove asset" }),
+    );
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts[2]).toEqual({
+      url: `/api/app/engagements/engagements/${engagementId}/delete-asset`,
+      body: { assetId: "asset-1" },
+    });
+
+    // When canManageScope is false, add/edit/remove controls stay hidden.
+    cleanup();
+    stubWorkspaceApi(
+      sampleWorkspace({
+        canManageScope: false,
+        assets: [
+          {
+            id: "asset-1",
+            name: "Identity Provider",
+            type: "API",
+            identifier: "idp.example.test",
+            criticality: "critical",
+          },
+        ],
+      }),
+    );
+    mount(<EngagementWorkspaceSection {...baseProps} title="Assets" />);
+    expect(await screen.findByText("Identity Provider")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add asset" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Edit Identity Provider" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Remove Identity Provider" }),
+    ).toBeNull();
   });
 
   it("renders RulesSection lifecycle from creation through approval and acknowledgement", async () => {

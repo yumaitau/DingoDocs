@@ -149,6 +149,7 @@ export type Task = {
 
 export type TimeEntry = {
   id: string;
+  userId?: string;
   category: string;
   hours: string;
   billable: boolean;
@@ -171,6 +172,8 @@ export type Workspace = {
   tasks: Task[];
   timeEntries: TimeEntry[];
   canManageMembers?: boolean;
+  canManageScope?: boolean;
+  canEditEngagement?: boolean;
 };
 
 export type RunbookStep = {

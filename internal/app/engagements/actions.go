@@ -53,6 +53,8 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/engagements/{id}/approve-scope-version", detached(h.approveScopeVersion))
 	g.Post(p+"/engagements/{id}/update-scope-item", detached(h.updateScopeItem))
 	g.Post(p+"/engagements/{id}/create-asset", detached(h.createAsset))
+	g.Post(p+"/engagements/{id}/update-asset", detached(h.updateAsset))
+	g.Post(p+"/engagements/{id}/delete-asset", detached(h.deleteAsset))
 	g.Post(p+"/engagements/{id}/create-rules-version", detached(h.createRulesVersion))
 	g.Post(p+"/engagements/{id}/approve-rules", detached(h.approveRules))
 	g.Post(p+"/engagements/{id}/acknowledge-rules", detached(h.acknowledgeRules))
@@ -810,6 +812,48 @@ func (h *handlers) createAsset(w http.ResponseWriter, r *http.Request) {
 			Criticality: crit, ScopeItemIDs: scopeIDs,
 		})
 		return err
+	})
+}
+
+func (h *handlers) updateAsset(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	assetID := val.str(in, "assetId", strSpec{uuid: true})
+	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	typ := val.str(in, "type", strSpec{trim: true, min: 2, max: 80})
+	identifier := val.str(in, "identifier", strSpec{trim: true, min: 1, max: 2_000})
+	env := val.str(in, "environment", strSpec{trim: true, max: 80, optional: true})
+	owner := val.str(in, "owner", strSpec{trim: true, max: 160, optional: true})
+	crit := val.str(in, "criticality", strSpec{trim: true, max: 40, optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		_, err := h.s.UpdateAsset(ctx, a, UpdateAssetInput{
+			EngagementID: id, AssetID: *assetID, Name: *name, Type: *typ, Identifier: *identifier,
+			Environment: emptyToNil(env), Owner: emptyToNil(owner), Criticality: emptyToNil(crit),
+		})
+		return err
+	})
+}
+
+func (h *handlers) deleteAsset(w http.ResponseWriter, r *http.Request) {
+	actor, id, in, good := h.workspaceAction(w, r, authz.ScopeManage)
+	if !good {
+		return
+	}
+	var val v
+	assetID := val.str(in, "assetId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
+		return h.s.DeleteAsset(ctx, a, id, *assetID)
 	})
 }
 
