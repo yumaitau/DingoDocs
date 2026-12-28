@@ -1059,7 +1059,7 @@ func (h *handlers) pageSchedule(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
-	orgCanEdit := authz.HasPermission(authz.Role(actor.Role), authz.EngagementEdit)
+	orgCanEdit := authz.IsOrganisationWideRole(actor.Role) && authz.HasPermission(authz.Role(actor.Role), authz.EngagementEdit)
 	canCreateOccurrence := authz.HasPermission(authz.Role(actor.Role), authz.EngagementCreate)
 	var rows []scheduleRow
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
@@ -1132,6 +1132,7 @@ type programEngagementRow struct {
 	ClientID   string  `json:"clientId"`
 	ClientName string  `json:"clientName"`
 	Archived   bool    `json:"archived,omitempty"`
+	CanEdit    bool    `json:"canEdit"`
 }
 
 type programsPage struct {
@@ -1171,6 +1172,27 @@ where `+pWhere+` order by p.name asc, p.id asc`, pargs.Values()...)
 		if page.Clients, err = collect(rows, err, scanIDName); err != nil {
 			return err
 		}
+		orgCanEdit := authz.IsOrganisationWideRole(actor.Role) && authz.HasPermission(authz.Role(actor.Role), authz.EngagementEdit)
+		engRoles := map[string]string{}
+		if !orgCanEdit {
+			mRows, err := q.Query(ctx, `select engagement_id::text, role::text from engagement_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null`, org, actor.UserID)
+			if err != nil {
+				return err
+			}
+			for mRows.Next() {
+				var eid, role string
+				if err := mRows.Scan(&eid, &role); err != nil {
+					mRows.Close()
+					return err
+				}
+				engRoles[eid] = role
+			}
+			mRows.Close()
+			if err := mRows.Err(); err != nil {
+				return err
+			}
+		}
 		var args db.Args
 		o := args.Add(org)
 		where := db.And("e.organisation_id = "+o, "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
@@ -1186,6 +1208,7 @@ where `+where+` order by e.name asc, e.id asc`, args.Values()...)
 				return x, err
 			}
 			x.Archived = !IsEngagementWritable(status, archivedAt)
+			x.CanEdit = !x.Archived && (orgCanEdit || authz.HasPermission(authz.Role(engRoles[x.ID]), authz.EngagementEdit))
 			return x, nil
 		}); err != nil {
 			return err
@@ -1351,14 +1374,32 @@ var boardTaskStatuses = []string{"backlog", "todo", "in_progress", "blocked", "d
 type taskListRow struct {
 	Task
 	EngagementName *string `json:"engagementName,omitempty"`
+	CanEdit        bool    `json:"canEdit"`
+	engWritable    bool
 }
 
 func scanTaskListRow(row pgx.Row) (taskListRow, error) {
 	var t taskListRow
+	var engStatus *string
+	var engArchivedAt *time.Time
 	err := row.Scan(&t.ID, &t.OrganisationID, &t.EngagementID, &t.FindingID, &t.Title, &t.Description, &t.Status,
 		&t.Priority, &t.AssigneeID, &t.DueAt, &t.ClientVisible, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt,
-		&t.EngagementName)
-	return t, err
+		&t.EngagementName, &engStatus, &engArchivedAt)
+	if err != nil {
+		return t, err
+	}
+	t.engWritable = t.EngagementID == nil || IsEngagementWritable(deref(engStatus), engArchivedAt)
+	return t, nil
+}
+
+func rolesWithPermission(p authz.Permission) []string {
+	var out []string
+	for _, r := range authz.Roles {
+		if authz.HasPermission(r, p) {
+			out = append(out, string(r))
+		}
+	}
+	return out
 }
 
 type tasksPage struct {
@@ -1458,10 +1499,11 @@ where ` + where
 
 			capArg := args.Add(taskBoardColumnCap)
 			rows, err := q.Query(ctx, `select id, organisation_id, engagement_id, finding_id, title, description, status, priority,
-assignee_id, due_at, client_visible, created_by, created_at, updated_at, engagement_name
+assignee_id, due_at, client_visible, created_by, created_at, updated_at, engagement_name, engagement_status, engagement_archived_at
 from (
 	select t.id, t.organisation_id, t.engagement_id, t.finding_id, t.title, t.description, t.status::text as status, t.priority::text as priority,
 		t.assignee_id, t.due_at, t.client_visible, t.created_by, t.created_at, t.updated_at, e.name as engagement_name,
+		e.status::text as engagement_status, e.archived_at as engagement_archived_at,
 		row_number() over (
 			partition by t.status
 			order by
@@ -1484,20 +1526,63 @@ order by case when status = 'done' then updated_at end desc nulls last, due_at a
 			offset := (pageNum - 1) * tasksPageSize
 			limitArg := args.Add(tasksPageSize)
 			offsetArg := args.Add(offset)
-			rows, err := q.Query(ctx, `select `+prefixColumns("t", taskColumns)+`, e.name`+from+
+			rows, err := q.Query(ctx, `select `+prefixColumns("t", taskColumns)+`, e.name, e.status::text, e.archived_at`+from+
 				` order by t.due_at asc nulls last, t.id asc limit `+limitArg+` offset `+offsetArg, args.Values()...)
 			if page.Rows, err = collect(rows, err, scanTaskListRow); err != nil {
 				return err
 			}
 			page.Pagination = &pageMeta{Page: pageNum, PageSize: tasksPageSize, Total: total}
 		}
+		orgWideScope := authz.IsOrganisationWideRole(actor.Role) && authz.HasPermission(authz.Role(actor.Role), authz.ScopeManage)
+		engRoles := map[string]string{}
+		if !orgWideScope {
+			mRows, err := q.Query(ctx, `select engagement_id::text, role::text from engagement_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null`, actor.OrganisationID, actor.UserID)
+			if err != nil {
+				return err
+			}
+			for mRows.Next() {
+				var eid, role string
+				if err := mRows.Scan(&eid, &role); err != nil {
+					mRows.Close()
+					return err
+				}
+				engRoles[eid] = role
+			}
+			mRows.Close()
+			if err := mRows.Err(); err != nil {
+				return err
+			}
+		}
+		for i := range page.Rows {
+			row := &page.Rows[i]
+			isAssignee := row.AssigneeID != nil && *row.AssigneeID == actor.UserID
+			hasScope := orgWideScope || (row.EngagementID != nil && authz.HasPermission(authz.Role(engRoles[*row.EngagementID]), authz.ScopeManage))
+			row.CanEdit = row.engWritable && (isAssignee || hasScope)
+		}
 		if page.Views, err = h.listViews(ctx, actor, "tasks"); err != nil {
 			return err
 		}
 		var eargs db.Args
-		ewhere := db.And("e.organisation_id = "+eargs.Add(actor.OrganisationID), "e.deleted_at is null", "c.deleted_at is null",
-			"e.archived_at is null", "e.status not in ('archived', 'cancelled')",
-			authz.EngagementVisibility(actor, "e.id", &eargs))
+		eparts := []string{
+			"e.organisation_id = " + eargs.Add(actor.OrganisationID),
+			"e.deleted_at is null",
+			"c.deleted_at is null",
+			"e.archived_at is null",
+			"e.status not in ('archived', 'cancelled')",
+			authz.EngagementVisibility(actor, "e.id", &eargs),
+		}
+		if !orgWideScope {
+			eparts = append(eparts, `exists (
+  select 1 from engagement_members em
+  where em.organisation_id = e.organisation_id
+    and em.engagement_id = e.id
+    and em.user_id = `+eargs.Add(actor.UserID)+`
+    and em.deleted_at is null
+    and em.role::text = any(`+eargs.Add(rolesWithPermission(authz.ScopeManage))+`::text[])
+)`)
+		}
+		ewhere := db.And(eparts...)
 		var first string
 		err = q.QueryRow(ctx, `select e.id from engagements e
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -1506,7 +1591,9 @@ where `+ewhere+` order by e.start_date asc, e.id asc limit 1`, eargs.Values()...
 		case err == nil:
 			page.NewTaskHref = "/engagements/" + first + "?view=tasks"
 		case db.IsNoRows(err):
-			page.NewTaskHref = "/engagements/new"
+			if authz.HasPermission(authz.Role(actor.Role), authz.EngagementCreate) {
+				page.NewTaskHref = "/engagements/new"
+			}
 		default:
 			return err
 		}

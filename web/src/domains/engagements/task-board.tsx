@@ -37,6 +37,7 @@ export type BoardTask = {
   priority: string;
   dueLabel: string;
   engagementName?: string | null;
+  canEdit?: boolean;
 };
 
 function isBoardStatus(value: string): value is BoardStatus {
@@ -216,7 +217,7 @@ function SortableTask({ task }: { task: BoardTask }) {
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: task.id });
+  } = useSortable({ id: task.id, disabled: task.canEdit === false });
   const style = {
     transform: transform
       ? `translate3d(${transform.x}px, ${transform.y}px, 0)`
@@ -284,10 +285,12 @@ export function TaskStatusSelect({
   taskId,
   status,
   statuses,
+  disabled = false,
 }: {
   taskId: string;
   status: string;
   statuses: readonly string[];
+  disabled?: boolean;
 }) {
   const client = useQueryClient();
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
@@ -303,9 +306,9 @@ export function TaskStatusSelect({
       <label className="block min-w-0">
         <span className="sr-only">Status</span>
         <select
-          className="h-9 w-full rounded-md border bg-paper px-2.5 text-sm outline-none focus:border-[var(--harbour-500)]"
+          className="h-9 w-full rounded-md border bg-paper px-2.5 text-sm outline-none focus:border-[var(--harbour-500)] disabled:cursor-not-allowed disabled:opacity-60"
           value={value}
-          disabled={pending}
+          disabled={pending || disabled}
           onChange={(event) => {
             if (inFlight.current) return;
             const nextStatus = event.target.value;

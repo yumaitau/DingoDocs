@@ -556,6 +556,23 @@ func TestActionEndpointsWorkflows(t *testing.T) {
 	if repRev := e.do("GET", "/api/app/engagements/engagements/"+engID+"/reports", nil, e.sessionCookie(revUser, org), ""); repRev.Status != 200 || repRev.Body["canCreateReport"] != false {
 		t.Fatalf("reviewer engagement reports canCreateReport = %v, want false (%d)", repRev.Body["canCreateReport"], repRev.Status)
 	}
+	if progCons := e.do("GET", "/api/app/engagements/programs", nil, e.sessionCookie(alex, org), ""); progCons.Status == 200 {
+		for _, raw := range progCons.Body["engagements"].([]any) {
+			if raw.(map[string]any)["canEdit"] != false {
+				t.Fatalf("consultant programs engagement canEdit = %v, want false", raw)
+			}
+		}
+	}
+	if taskRev := e.do("GET", "/api/app/engagements/tasks", nil, e.sessionCookie(revUser, org), ""); taskRev.Status != 200 || taskRev.Body["newTaskHref"] != "" {
+		t.Fatalf("reviewer tasks newTaskHref = %v, want empty (%d)", taskRev.Body["newTaskHref"], taskRev.Status)
+	} else {
+		for _, raw := range taskRev.Body["rows"].([]any) {
+			row := raw.(map[string]any)
+			if row["assigneeId"] != revUser && row["canEdit"] != false {
+				t.Fatalf("unassigned reviewer task canEdit = %v, want false", row)
+			}
+		}
+	}
 	if r := e.do("POST", "/api/app/engagements/update-program", map[string]any{"programId": programID, "name": "Unauthorised"}, e.sessionCookie(alex, org), ""); r.Status != 403 {
 		t.Fatalf("consultant update-program status = %d, want 403", r.Status)
 	}

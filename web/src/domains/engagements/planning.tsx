@@ -192,12 +192,14 @@ export function TasksPage() {
                 Board
               </Link>
             </Button>
-            <Button asChild>
-              <Link to={safeInternalPath(newTaskHref, "/engagements")}>
-                <Plus className="size-4" />
-                New task
-              </Link>
-            </Button>
+            {newTaskHref ? (
+              <Button asChild>
+                <Link to={safeInternalPath(newTaskHref, "/engagements")}>
+                  <Plus className="size-4" />
+                  New task
+                </Link>
+              </Button>
+            ) : null}
           </div>
         }
       />
@@ -350,6 +352,7 @@ export function TasksPage() {
                 status: task.status,
                 priority: task.priority,
                 engagementName: task.engagementName,
+                canEdit: task.canEdit,
                 dueLabel: task.dueAt
                   ? formatDateTime(task.dueAt, timeZone)
                   : "No due date",
@@ -409,6 +412,7 @@ export function TasksPage() {
                         taskId={task.id}
                         status={task.status}
                         statuses={statuses}
+                        disabled={task.canEdit === false}
                       />
                       <span className="text-xs text-slate-500">
                         {task.dueAt
@@ -710,6 +714,7 @@ type ProgramsData = {
     clientId?: string;
     clientName: string;
     archived?: boolean;
+    canEdit?: boolean;
   }>;
   canManage?: boolean;
 };
@@ -1036,6 +1041,7 @@ export function ProgramsPage() {
                 : programs;
               const disabled =
                 Boolean(engagement.archived) ||
+                engagement.canEdit === false ||
                 (!eligiblePrograms.length && !engagement.programId);
               return (
                 <li

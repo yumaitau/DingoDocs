@@ -148,6 +148,7 @@ export type Task = {
   priority: string;
   assigneeId: string | null;
   dueAt: string | null;
+  canEdit?: boolean;
 };
 
 export type TimeEntry = {

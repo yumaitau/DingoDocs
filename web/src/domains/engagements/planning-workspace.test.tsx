@@ -958,4 +958,76 @@ describe("EngagementPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/404 · Not found/)).toBeInTheDocument();
   });
+
+  it("gates TasksPage new task link and status selects and ProgramsPage engagement assignment on canEdit", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          board: false,
+          rows: [
+            {
+              id: "t-ro",
+              engagementId: "eng-1",
+              engagementName: "External perimeter",
+              title: "Review scope",
+              description: "Read-only task",
+              status: "todo",
+              priority: "normal",
+              assigneeId: null,
+              dueAt: null,
+              canEdit: false,
+            },
+          ],
+          views: [],
+          newTaskHref: "",
+          statuses: ["backlog", "todo", "in_progress", "blocked", "done"],
+          timeZone: "Australia/Sydney",
+        }),
+      ),
+    );
+    renderRoutes([{ path: "/tasks", element: <TasksPage /> }], "/tasks");
+    expect(await screen.findByText("Review scope")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "New task" })).toBeNull();
+    expect(screen.getByLabelText("Status")).toBeDisabled();
+    cleanup();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          programs: [
+            {
+              id: "prog-1",
+              name: "FY26 Assurance",
+              year: 2026,
+              clientId: "client-1",
+              clientName: "Northstar Bank",
+              engagementCount: 1,
+              findingCount: 0,
+            },
+          ],
+          clients: [{ id: "client-1", name: "Northstar Bank" }],
+          engagements: [
+            {
+              id: "eng-1",
+              name: "External perimeter",
+              programId: "prog-1",
+              clientId: "client-1",
+              clientName: "Northstar Bank",
+              canEdit: false,
+            },
+          ],
+          canManage: false,
+        }),
+      ),
+    );
+    renderRoutes(
+      [{ path: "/programs", element: <ProgramsPage /> }],
+      "/programs",
+    );
+    expect(await screen.findByText("External perimeter")).toBeInTheDocument();
+    expect(screen.getByLabelText("Program")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
 });
