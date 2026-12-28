@@ -145,10 +145,10 @@ func (c *Comments) subject(ctx context.Context, organisationID, targetType, targ
   client_visible and published_at is not null and status::text = any($3)
 from findings where id = $1 and organisation_id = $2 and deleted_at is null`, targetID, organisationID, visibleFindingStatuses).Scan(&s.label, &s.staffURL, &s.clientCanOpen)
 	case "report":
-		err = c.q(ctx).QueryRow(ctx, `select r.title, '/reports/' || r.id, r.status <> 'archived' and exists (select 1 from report_versions rv
-  where rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version and rv.client_visible
-    and rv.status::text in ('client_review', 'approved', 'published'))
-from reports r where r.id = $1 and r.organisation_id = $2`, targetID, organisationID).Scan(&s.label, &s.staffURL, &s.clientCanOpen)
+		err = c.q(ctx).QueryRow(ctx, `select `+issuedTitleSQL+`, '/reports/' || r.id, r.status <> 'archived' and rv.client_visible
+  and rv.status::text in ('client_review', 'approved', 'published')
+from reports r join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version
+where r.id = $1 and r.organisation_id = $2`, targetID, organisationID).Scan(&s.label, &s.staffURL, &s.clientCanOpen)
 	}
 	if db.IsNoRows(err) {
 		err = nil
@@ -209,6 +209,9 @@ values ($1, $2, $3, $4, $5, $6, $7) returning `+commentColumns, a.OrganisationID
 			return CommentRecord{}, nil, err
 		}
 		clientSafe := in.Visibility == "client" && subject.clientCanOpen
+		if clientSafe {
+			title = "Comment on " + subject.label
+		}
 		evs = append(evs, events.Event{
 			OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "comment.created",
 			Title: truncate160(title), ActionURL: in.ActionURL, EngagementID: engagementID, ClientSafe: &clientSafe,

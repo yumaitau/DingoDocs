@@ -155,12 +155,12 @@ order by identifier asc, id asc`, a.OrganisationID, engagementID, visibleFinding
 		return nil, err
 	}
 
-	rows, err = q.Query(ctx, `select r.id, r.title, r.status::text, rv.id, rv.version, rv.status::text,
+	rows, err = q.Query(ctx, `select r.id, `+issuedTitleSQL+`, r.status::text, rv.id, rv.version, `+issuedStatusSQL+`,
        coalesce(rv.content->>'editRevision', 'initial'), rv.published_at, rv.client_approved_at
 from reports r join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id
 where r.organisation_id = $1 and r.engagement_id = $2 and r.client_id = $3 and r.status <> 'archived'
   and rv.client_visible = true and rv.status::text = any($4)
-order by r.title asc, rv.version desc, rv.id desc`, a.OrganisationID, engagementID, grant.ClientID, portalReportStatuses)
+order by 2 asc, rv.version desc, rv.id desc`, a.OrganisationID, engagementID, grant.ClientID, portalReportStatuses)
 	if err != nil {
 		return nil, err
 	}
@@ -779,7 +779,7 @@ type ReportVersion struct {
 func (s *Service) GetReportVersion(ctx context.Context, a Actor, versionID string) (ReportVersion, error) {
 	var r ReportVersion
 	var reportClientID string
-	err := s.q(ctx).QueryRow(ctx, `select r.id, r.engagement_id, r.client_id, r.title, rv.id, rv.version, rv.status::text, rv.content, rv.export_keys
+	err := s.q(ctx).QueryRow(ctx, `select r.id, r.engagement_id, r.client_id, `+issuedTitleSQL+`, rv.id, rv.version, rv.status::text, rv.content, rv.export_keys
 from report_versions rv join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
 where rv.id = $1 and rv.organisation_id = $2 and r.status <> 'archived' and rv.client_visible = true and rv.status::text = any($3)
 limit 1`, versionID, a.OrganisationID, portalReportStatuses).

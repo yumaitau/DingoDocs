@@ -1875,3 +1875,54 @@ func TestPortalRetestRequestIsNotDuplicated(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Work on a revision must not show in the portal until it is issued.
+func TestPortalShowsReportsAsTheyWereIssued(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	v1, report := ids["reportPublishedVersion"], ids["reportPublished"]
+	f.exec(`update report_versions set content = content || '{"title":"Harbour review"}', client_visible = true, published_at = now() where id = $1`, v1)
+	seen := func() (title, status string) {
+		t.Helper()
+		for _, r := range f.mustPortal(f.client, ids["engagementA"]).Reports {
+			if r.VersionID == v1 {
+				return r.Title, r.VersionStatus
+			}
+		}
+		t.Fatal("the issued version is not listed")
+		return
+	}
+	search := func(query string) (hits int) {
+		t.Helper()
+		if err := f.in(f.client, func(ctx context.Context) error {
+			results, err := f.svc.ClientSearch(ctx, actorOf(f.client), query)
+			for _, r := range results {
+				if r.Type == "report" && r.ID == v1 {
+					hits++
+				}
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return hits
+	}
+	// Staff start a revision and rename it.
+	v2 := newID()
+	f.exec(`update report_versions set status = 'superseded' where id = $1`, v1)
+	f.exec(`insert into report_versions (id, organisation_id, report_id, version, status, content, created_by)
+select $1, organisation_id, report_id, version + 1, 'draft', content || '{"title":"Unannounced rename"}', created_by from report_versions where id = $2`, v2, v1)
+	f.exec(`update reports set title = 'Unannounced rename', status = 'draft', current_version = current_version + 1 where id = $1`, report)
+	if title, status := seen(); title != "Harbour review" || status != "published" {
+		t.Fatalf("the client sees %q, %s", title, status)
+	}
+	if search("harbour") != 1 || search("unannounced") != 0 {
+		t.Fatal("search uses the draft's title")
+	}
+	// Once the revision is issued, the old version really is superseded.
+	f.exec(`update report_versions set status = 'published', immutable = true, client_visible = true, published_at = now() where id = $1`, v2)
+	f.exec(`update reports set status = 'published' where id = $1`, report)
+	if title, status := seen(); title != "Harbour review" || status != "superseded" {
+		t.Fatalf("after issue the client sees %q, %s", title, status)
+	}
+}

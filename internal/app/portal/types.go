@@ -20,6 +20,16 @@ func actorOf(a authz.Actor) Actor { return Actor{OrganisationID: a.OrganisationI
 // Finding statuses a client may see (visibleFindingStatuses).
 var visibleFindingStatuses = authz.ClientFindingStatuses
 
+// Clients see a report as it was issued to them (rv joined to its report r).
+// Starting a revision renames the report and marks the last version superseded
+// at once, but neither means anything to a client until the revision is issued.
+const (
+	issuedTitleSQL  = `coalesce(nullif(rv.content->>'title', ''), r.title)`
+	issuedStatusSQL = `case when rv.status = 'superseded' and rv.published_at is not null and r.status <> 'superseded'
+  and not exists (select 1 from report_versions n where n.report_id = rv.report_id and n.organisation_id = rv.organisation_id
+    and n.version > rv.version and (n.immutable or n.client_visible)) then 'published' else rv.status::text end`
+)
+
 // Report version statuses the portal may show.
 var portalReportStatuses = []string{"client_review", "approved", "published", "superseded"}
 

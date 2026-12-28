@@ -1558,6 +1558,7 @@ values ($1, $2, $3, $4, 'draft', $5, $6, $7) returning `+versionCols, id, a.Orga
 // caller's transaction commits via the returned emit func.
 func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Actor, reportID, toStatus string, comment *string) (*ReportRow, func(context.Context), error) {
 	var updated *ReportRow
+	var printedTitle string
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
 		r, err := s.lockReportAndWritableEngagement(ctx, a.OrganisationID, reportID)
 		if err != nil {
@@ -1566,6 +1567,11 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 		v, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, true)
 		if err != nil {
 			return err
+		}
+		if printedTitle = r.Title; toStatus == "published" {
+			if m, err := parseModel(v.Content); err == nil && m.Title != "" {
+				printedTitle = m.Title
+			}
 		}
 		if !allowedTransition(r.Status, toStatus) {
 			return domainErr(fmt.Sprintf("Report cannot transition from %s to %s", r.Status, toStatus))
@@ -1641,7 +1647,8 @@ values ($1, $2, $3, $4, $5, $6, $7)`, a.OrganisationID, r.ID, v.ID, r.Status, to
 			Payload:   map[string]any{"reportId": updated.ID, "status": updated.Status, "engagementId": updated.EngagementID},
 		}
 		if published {
-			e.EventType, e.Title = "report.published", "Report published: "+updated.Title
+			// The title as printed, because clients are told too.
+			e.EventType, e.Title = "report.published", "Report published: "+printedTitle
 		} else {
 			e.EventType, e.Title = "report.transitioned", "Report transitioned to "+updated.Status+": "+updated.Title
 		}
