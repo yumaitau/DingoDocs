@@ -306,6 +306,17 @@ export const authClient = {
         body: { response: attestationToJSON(credential), name: opts.name },
       });
     },
+    updatePasskey(body: { id: string; name: string }) {
+      return authFetch<{ passkey: { id: string; name: string | null } }>(
+        "/passkey/update-passkey",
+        { body },
+      );
+    },
+    deletePasskey(body: { id: string }) {
+      return authFetch<{ status: boolean }>("/passkey/delete-passkey", {
+        body,
+      });
+    },
   },
   /** `$fetch` for plugin endpoints the client does not wrap (SSO discovery). */
   $fetch<T>(path: string, options: FetchOptions = {}) {

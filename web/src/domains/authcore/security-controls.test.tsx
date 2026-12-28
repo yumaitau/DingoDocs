@@ -456,4 +456,98 @@ describe("SecurityControls", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("lists, renames, and removes registered passkeys on AccountSecurityPage", async () => {
+    let passkeys = [
+      {
+        id: "pk-1",
+        name: "Work Laptop",
+        deviceType: "multiDevice",
+        backedUp: true,
+        createdAt: "2026-08-01T00:00:00.000Z",
+      },
+    ];
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        if (url.endsWith("/passkey/update-passkey")) {
+          passkeys = passkeys.map((pk) =>
+            pk.id === body.id ? { ...pk, name: body.name } : pk,
+          );
+          return new Response(JSON.stringify({ passkey: passkeys[0] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url.endsWith("/passkey/delete-passkey")) {
+          passkeys = passkeys.filter((pk) => pk.id !== body.id);
+          return new Response(JSON.stringify({ status: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            timeZone: "Australia/Sydney",
+            twoFactorEnabled: false,
+            devices: [],
+            passkeys,
+            currentSessionId: "s1",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    try {
+      renderWith(session(false), <AccountSecurityPage />);
+      expect(await screen.findByText("Work Laptop")).toBeVisible();
+      expect(screen.getByText(/Synced · added/)).toBeVisible();
+
+      // Rename the passkey
+      fireEvent.click(
+        screen.getByRole("button", { name: "Rename Work Laptop" }),
+      );
+      const renameInput = screen.getByLabelText("Rename Work Laptop");
+      fireEvent.change(renameInput, { target: { value: "YubiKey 5C" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("Passkey renamed.")).toBeVisible();
+      expect(await screen.findByText("YubiKey 5C")).toBeVisible();
+      expect(
+        calls.some(
+          (c) =>
+            c.url.endsWith("/passkey/update-passkey") &&
+            (c.body as { id: string; name: string }).name === "YubiKey 5C",
+        ),
+      ).toBe(true);
+
+      // Remove the passkey via confirmation dialog
+      fireEvent.click(
+        screen.getByRole("button", { name: "Remove YubiKey 5C" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Remove passkey?",
+      });
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Remove passkey" }),
+      );
+      expect(await screen.findByText("Passkey removed.")).toBeVisible();
+      expect(
+        await screen.findByText("No passkeys registered yet."),
+      ).toBeVisible();
+      expect(
+        calls.some(
+          (c) =>
+            c.url.endsWith("/passkey/delete-passkey") &&
+            (c.body as { id: string }).id === "pk-1",
+        ),
+      ).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

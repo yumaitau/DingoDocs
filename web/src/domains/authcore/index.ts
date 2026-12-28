@@ -7,4 +7,4 @@
 // - SecurityControls (src/app/(app)/account/security/security-controls.tsx),
 //   reused by the portal security page as `<SecurityControls />`.
 export { authClient, signIn, signOut, signUp } from "./auth-client";
-export { SecurityControls } from "./account-security-page";
+export { SecurityControls, type PasskeySummary } from "./account-security-page";

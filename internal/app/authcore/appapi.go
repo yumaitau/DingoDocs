@@ -116,10 +116,11 @@ func (a *appAPI) session(w http.ResponseWriter, r *http.Request) {
 // ---- /account/security page data ----
 
 type accountSecurityData struct {
-	TwoFactorEnabled bool     `json:"twoFactorEnabled"`
-	TimeZone         string   `json:"timeZone"`
-	Devices          []Device `json:"devices"`
-	CurrentSessionID string   `json:"currentSessionId"`
+	TwoFactorEnabled bool             `json:"twoFactorEnabled"`
+	TimeZone         string           `json:"timeZone"`
+	Devices          []Device         `json:"devices"`
+	Passkeys         []PasskeySummary `json:"passkeys"`
+	CurrentSessionID string           `json:"currentSessionId"`
 }
 
 // accountSecurity mirrors AccountSecurityPage (requireOrganisationContext;
@@ -136,12 +137,17 @@ func (a *appAPI) accountSecurity(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	passkeys, err := a.security.ListUserPasskeys(r.Context(), actor.UserID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	var twoFactor bool
 	if err := a.d.DB.System().QueryRow(r.Context(), `select two_factor_enabled from users where id = $1`, actor.UserID).Scan(&twoFactor); err != nil && !db.IsNoRows(err) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, accountSecurityData{TwoFactorEnabled: twoFactor, TimeZone: actor.TimeZone, Devices: devices, CurrentSessionID: actor.SessionID})
+	httpx.WriteJSON(w, http.StatusOK, accountSecurityData{TwoFactorEnabled: twoFactor, TimeZone: actor.TimeZone, Devices: devices, Passkeys: passkeys, CurrentSessionID: actor.SessionID})
 }
 
 // securityActor is requireOrganisationContext with the account-security

@@ -194,6 +194,16 @@ values ('portal-expired-idle', $1, now() - interval '5 minutes', now() + interva
 		if rec.Code != 200 || len(m["devices"].([]any)) != activeCount {
 			t.Fatalf("expected expired sessions to be excluded (want %d devices), got %d: %v", activeCount, len(m["devices"].([]any)), m)
 		}
+		// Portal security returns only the caller's own passkey summaries.
+		hf.fx.Exec(t, `insert into passkeys (user_id, name, public_key, credential_id, counter, device_type, backed_up, created_at)
+values ($1, 'Client YubiKey', 'pk-c1', 'cred-c1', 0, 'singleDevice', false, now()),
+       ($2, 'Tester Key', 'pk-t1', 'cred-t1', 0, 'multiDevice', true, now())`, ids["clientUser"], ids["tester"])
+		rec = hf.do("client", "GET", "/api/app/portal/security", "", false)
+		m = decodeBody(t, rec)
+		pks, _ := m["passkeys"].([]any)
+		if rec.Code != 200 || len(pks) != 1 || pks[0].(map[string]any)["name"] != "Client YubiKey" {
+			t.Fatalf("expected only clientUser passkey, got %d %v", rec.Code, m)
+		}
 	})
 
 	t.Run("remediation action persists and enforces CSRF", func(t *testing.T) {

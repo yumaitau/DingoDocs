@@ -40,6 +40,34 @@ type (
 	PendingInvitation = app.PendingInvitation
 )
 
+// PasskeySummary is the safe display metadata for a user's registered passkeys.
+type PasskeySummary struct {
+	ID         string  `json:"id"`
+	Name       *string `json:"name"`
+	DeviceType *string `json:"deviceType"`
+	BackedUp   bool    `json:"backedUp"`
+	CreatedAt  db.Time `json:"createdAt"`
+}
+
+// ListUserPasskeys lists the user's registered passkeys (passkeys: no RLS), newest first.
+func (s *AccountSecurity) ListUserPasskeys(ctx context.Context, userID string) ([]PasskeySummary, error) {
+	rows, err := s.d.DB.System().Query(ctx, `select id::text, name, device_type, backed_up, created_at
+from passkeys where user_id = $1 order by created_at desc, id desc`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PasskeySummary{}
+	for rows.Next() {
+		var p PasskeySummary
+		if err := rows.Scan(&p.ID, &p.Name, &p.DeviceType, &p.BackedUp, &p.CreatedAt.Time); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // ListUserDevices mirrors listUserDevices (sessions: no RLS).
 func (s *AccountSecurity) ListUserDevices(ctx context.Context, userID string) ([]Device, error) {
 	rows, err := s.d.DB.System().Query(ctx, `select id, user_agent, ip_address, created_at, updated_at, expires_at

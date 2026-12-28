@@ -619,6 +619,22 @@ func TestChangePasswordAndDevices(t *testing.T) {
 	if data.status != 200 || len(data.body["devices"].([]any)) != 2 {
 		t.Fatalf("devices %d %s", data.status, data.raw)
 	}
+	// Account security returns only the caller's own passkey summaries without leaking publicKey/credentialID.
+	otherUser := h.createUser(unique("chpw-other"), pw, true, false)
+	_, _ = h.pool.Exec(context.Background(), `insert into passkeys (user_id, name, public_key, credential_id, counter, device_type, backed_up, created_at)
+values ($1, 'Work Laptop', 'pk-secret-1', 'cred-secret-1', 0, 'multiDevice', true, now()),
+       ($2, 'Other User Key', 'pk-secret-2', 'cred-secret-2', 0, 'singleDevice', false, now())`, id, otherUser)
+	data = c.do("GET", "/api/app/authcore/account-security", nil, nil)
+	if data.status != 200 {
+		t.Fatalf("account-security with passkeys: %d %s", data.status, data.raw)
+	}
+	pks, hasPasskeys := data.body["passkeys"].([]any)
+	if !hasPasskeys || len(pks) != 1 || pks[0].(map[string]any)["name"] != "Work Laptop" {
+		t.Fatalf("expected only caller's passkey, got %s", data.raw)
+	}
+	if _, leaked := pks[0].(map[string]any)["publicKey"]; leaked {
+		t.Fatalf("passkey summary leaked publicKey: %s", data.raw)
+	}
 	current := ""
 	for _, d := range data.body["devices"].([]any) {
 		if dev := d.(map[string]any); dev["userAgent"] != "other-device" {

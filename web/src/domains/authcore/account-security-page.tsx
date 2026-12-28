@@ -24,10 +24,19 @@ type Device = {
   expiresAt: string;
 };
 
+export type PasskeySummary = {
+  id: string;
+  name: string | null;
+  deviceType: string | null;
+  backedUp: boolean;
+  createdAt: string;
+};
+
 type SecurityData = {
   twoFactorEnabled: boolean;
   timeZone: string;
   devices: Device[];
+  passkeys?: PasskeySummary[];
   currentSessionId: string;
 };
 
@@ -96,7 +105,11 @@ export default function AccountSecurityPage() {
       />
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         {data ? (
-          <SecurityControls twoFactorEnabled={data.twoFactorEnabled} />
+          <SecurityControls
+            twoFactorEnabled={data.twoFactorEnabled}
+            passkeys={data.passkeys}
+            timeZone={data.timeZone}
+          />
         ) : null}
         <section className="rounded-xl border bg-paper">
           <div className="border-b p-5">
@@ -240,8 +253,14 @@ type Area = "password" | "passkey" | "mfa" | "setup" | "codes";
  */
 export function SecurityControls({
   twoFactorEnabled: twoFactorEnabledProp,
+  passkeys,
+  timeZone = "Australia/Sydney",
+  onPasskeysChanged,
 }: {
   twoFactorEnabled?: boolean;
+  passkeys?: PasskeySummary[];
+  timeZone?: string;
+  onPasskeysChanged?: () => Promise<unknown> | void;
 } = {}) {
   const session = useSession();
   const twoFactorEnabled =
@@ -252,6 +271,9 @@ export function SecurityControls({
   const [area, setArea] = useState<Area>("password");
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
+  const [passkeyName, setPasskeyName] = useState("");
+  const [editingPasskeyId, setEditingPasskeyId] = useState<string | null>(null);
+  const [editingPasskeyName, setEditingPasskeyName] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [enrolment, setEnrolment] = useState<Enrolment | null>(null);
   const [verificationCode, setVerificationCode] = useState("");
@@ -282,18 +304,87 @@ export function SecurityControls({
   async function refresh() {
     await queryClient.invalidateQueries({ queryKey: accountSecurityKey });
     await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+    await onPasskeysChanged?.();
   }
 
-  async function addPasskey() {
+  async function addPasskey(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    if (inFlight.current) return;
+    const trimmed = passkeyName.trim();
+    begin("passkey");
+    try {
+      const result = await authClient.passkey.addPasskey({
+        name: trimmed || "DingoDocs",
+      });
+      if (result?.error) {
+        report(result.error.message ?? "Passkey registration failed", true);
+        return;
+      }
+      setPasskeyName("");
+      report("Passkey registered successfully.");
+      await refresh();
+    } catch {
+      report("Passkey registration was cancelled or failed.", true);
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
+  }
+
+  async function renamePasskey(event: FormEvent<HTMLFormElement>, id: string) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    const nextName = editingPasskeyName.trim();
+    if (!nextName) {
+      setArea("passkey");
+      report("Enter a passkey name.", true);
+      return;
+    }
+    begin("passkey");
+    try {
+      const result = await authClient.passkey.updatePasskey({
+        id,
+        name: nextName,
+      });
+      if (result.error) {
+        report(result.error.message ?? "Could not rename passkey.", true);
+        return;
+      }
+      setEditingPasskeyId(null);
+      setEditingPasskeyName("");
+      report("Passkey renamed.");
+      await refresh();
+    } catch {
+      report(
+        "Could not rename passkey. Check your connection and retry.",
+        true,
+      );
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
+  }
+
+  async function removePasskey(id: string) {
     if (inFlight.current) return;
     begin("passkey");
     try {
-      const result = await authClient.passkey.addPasskey({ name: "DingoDocs" });
-      if (result?.error)
-        report(result.error.message ?? "Passkey registration failed", true);
-      else report("Passkey registered successfully.");
+      const result = await authClient.passkey.deletePasskey({ id });
+      if (result.error) {
+        report(result.error.message ?? "Could not remove passkey.", true);
+        return;
+      }
+      if (editingPasskeyId === id) {
+        setEditingPasskeyId(null);
+        setEditingPasskeyName("");
+      }
+      report("Passkey removed.");
+      await refresh();
     } catch {
-      report("Passkey registration was cancelled or failed.", true);
+      report(
+        "Could not remove passkey. Check your connection and retry.",
+        true,
+      );
     } finally {
       inFlight.current = false;
       setPending(false);
@@ -518,10 +609,113 @@ export function SecurityControls({
         <p className="mt-1 text-sm text-slate-500">
           Register a platform authenticator or hardware security key.
         </p>
-        <Button className="mt-4" onClick={addPasskey} disabled={pending}>
-          Add passkey
-        </Button>
+        <form onSubmit={addPasskey} className="mt-4 flex flex-wrap gap-2">
+          <input
+            name="passkeyName"
+            type="text"
+            maxLength={100}
+            aria-label="Passkey name"
+            placeholder="e.g. Work laptop or YubiKey"
+            value={passkeyName}
+            onChange={(event) => setPasskeyName(event.target.value)}
+            className={textField}
+          />
+          <Button type="submit" disabled={pending}>
+            Add passkey
+          </Button>
+        </form>
         {notice("passkey")}
+        {passkeys !== undefined ? (
+          passkeys.length === 0 ? (
+            <p className="mt-4 border-t pt-3 text-xs text-slate-500">
+              No passkeys registered yet.
+            </p>
+          ) : (
+            <ul
+              aria-label="Registered passkeys"
+              className="mt-4 divide-y border-t"
+            >
+              {passkeys.map((passkey) => {
+                const label = passkey.name?.trim() || "Passkey";
+                const editing = editingPasskeyId === passkey.id;
+                return (
+                  <li key={passkey.id} className="py-3 text-sm">
+                    {editing ? (
+                      <form
+                        onSubmit={(event) =>
+                          void renamePasskey(event, passkey.id)
+                        }
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <input
+                          type="text"
+                          required
+                          maxLength={100}
+                          aria-label={`Rename ${label}`}
+                          value={editingPasskeyName}
+                          onChange={(event) =>
+                            setEditingPasskeyName(event.target.value)
+                          }
+                          className={textField}
+                        />
+                        <Button type="submit" size="sm" disabled={pending}>
+                          Save
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={pending}
+                          onClick={() => {
+                            setEditingPasskeyId(null);
+                            setEditingPasskeyName("");
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      </form>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium">{label}</p>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            {passkey.backedUp ? "Synced" : "Device-bound"} ·
+                            added {formatDateTime(passkey.createdAt, timeZone)}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            aria-label={`Rename ${label}`}
+                            disabled={pending}
+                            onClick={() => {
+                              setEditingPasskeyId(passkey.id);
+                              setEditingPasskeyName(label);
+                            }}
+                          >
+                            Rename
+                          </Button>
+                          <ConfirmButton
+                            title="Remove passkey?"
+                            description={`Removing "${label}" stops it from being used to sign in. This cannot be undone.`}
+                            confirmLabel="Remove passkey"
+                            aria-label={`Remove ${label}`}
+                            disabled={pending}
+                            onConfirm={() => void removePasskey(passkey.id)}
+                          >
+                            Remove
+                          </ConfirmButton>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        ) : null}
       </section>
       <section className="rounded-xl border bg-paper p-5">
         <h2 className="font-semibold">Multi-factor authentication</h2>

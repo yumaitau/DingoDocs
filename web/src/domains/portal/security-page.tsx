@@ -2,7 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { SecurityControls } from "@/domains/authcore";
+import { SecurityControls, type PasskeySummary } from "@/domains/authcore";
 import { action, api, ApiError, redirectOnAuthError } from "@/lib/api";
 import { describeBrowser } from "@/lib/browser";
 import { usePageTitle } from "@/lib/head";
@@ -24,9 +24,11 @@ export default function PortalSecurityPage() {
   const query = useQuery({
     queryKey: securityKey,
     queryFn: () =>
-      api<{ devices: Device[]; currentSessionId: string }>(
-        "/api/app/portal/security",
-      ),
+      api<{
+        devices: Device[];
+        passkeys?: PasskeySummary[];
+        currentSessionId: string;
+      }>("/api/app/portal/security"),
   });
   if (query.isError) throw query.error;
 
@@ -69,7 +71,13 @@ export default function PortalSecurityPage() {
           devices.
         </p>
       </div>
-      <SecurityControls />
+      <SecurityControls
+        passkeys={query.data?.passkeys}
+        timeZone={timeZone}
+        onPasskeysChanged={() =>
+          client.invalidateQueries({ queryKey: securityKey })
+        }
+      />
       <section className="rounded-xl border bg-paper">
         <div className="border-b p-5">
           <h2 className="font-semibold">Signed-in devices</h2>

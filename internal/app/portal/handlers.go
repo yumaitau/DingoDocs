@@ -167,7 +167,15 @@ type device struct {
 	ExpiresAt db.Time `json:"expiresAt"`
 }
 
-// securityPage: GET /api/app/portal/security (listUserDevices).
+type passkeySummary struct {
+	ID         string  `json:"id"`
+	Name       *string `json:"name"`
+	DeviceType *string `json:"deviceType"`
+	BackedUp   bool    `json:"backedUp"`
+	CreatedAt  db.Time `json:"createdAt"`
+}
+
+// securityPage: GET /api/app/portal/security (listUserDevices + user passkeys).
 func (h *handlers) securityPage(w http.ResponseWriter, r *http.Request) {
 	a, err := h.requireClientPage(w, r)
 	if err != nil {
@@ -195,7 +203,27 @@ from sessions where user_id = $1 and impersonated_by is null and expires_at > no
 		writeErr(w, r, err)
 		return
 	}
-	writeData(w, map[string]any{"devices": devices, "currentSessionId": a.SessionID})
+	pkRows, err := h.d.DB.System().Query(r.Context(), `select id::text, name, device_type, backed_up, created_at
+from passkeys where user_id = $1 order by created_at desc, id desc`, a.UserID)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	defer pkRows.Close()
+	passkeys := []passkeySummary{}
+	for pkRows.Next() {
+		var pk passkeySummary
+		if err := pkRows.Scan(&pk.ID, &pk.Name, &pk.DeviceType, &pk.BackedUp, &pk.CreatedAt); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		passkeys = append(passkeys, pk)
+	}
+	if err := pkRows.Err(); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	writeData(w, map[string]any{"devices": devices, "passkeys": passkeys, "currentSessionId": a.SessionID})
 }
 
 // revokeOwnSession mirrors revokeOwnSessionAction (src/server/actions/security.ts,
