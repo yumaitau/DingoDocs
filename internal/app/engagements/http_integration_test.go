@@ -529,6 +529,24 @@ func TestActionEndpointsWorkflows(t *testing.T) {
 	if cp := e.do("GET", "/api/app/engagements/programs", nil, e.sessionCookie(alex, org), ""); cp.Status != 200 || cp.Body["canManage"] != false {
 		t.Fatalf("consultant programs canManage = %v, want false (%d)", cp.Body["canManage"], cp.Status)
 	}
+	if clOwner := get("/clients"); clOwner.Body["canCreateClient"] != true {
+		t.Fatalf("owner clients canCreateClient = %v, want true", clOwner.Body["canCreateClient"])
+	}
+	if clCons := e.do("GET", "/api/app/engagements/clients", nil, e.sessionCookie(alex, org), ""); clCons.Status != 200 || clCons.Body["canCreateClient"] != false {
+		t.Fatalf("consultant clients canCreateClient = %v, want false", clCons.Body["canCreateClient"])
+	}
+	if engOwner := get("/engagements"); engOwner.Body["canCreateEngagement"] != true {
+		t.Fatalf("owner engagements canCreateEngagement = %v, want true", engOwner.Body["canCreateEngagement"])
+	}
+	if engCons := e.do("GET", "/api/app/engagements/engagements", nil, e.sessionCookie(alex, org), ""); engCons.Status != 200 || engCons.Body["canCreateEngagement"] != false {
+		t.Fatalf("consultant engagements canCreateEngagement = %v, want false", engCons.Body["canCreateEngagement"])
+	}
+	if schOwner := get("/schedule"); schOwner.Body["canCreateOccurrence"] != true {
+		t.Fatalf("owner schedule canCreateOccurrence = %v, want true", schOwner.Body["canCreateOccurrence"])
+	}
+	if schCons := e.do("GET", "/api/app/engagements/schedule", nil, e.sessionCookie(alex, org), ""); schCons.Status != 200 || schCons.Body["canCreateOccurrence"] != false {
+		t.Fatalf("consultant schedule canCreateOccurrence = %v, want false", schCons.Body["canCreateOccurrence"])
+	}
 	if r := e.do("POST", "/api/app/engagements/update-program", map[string]any{"programId": programID, "name": "Unauthorised"}, e.sessionCookie(alex, org), ""); r.Status != 403 {
 		t.Fatalf("consultant update-program status = %d, want 403", r.Status)
 	}

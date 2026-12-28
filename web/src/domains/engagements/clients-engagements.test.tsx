@@ -83,6 +83,17 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
         router.state.location.pathname + router.state.location.search,
       ).toBe("/clients"),
     );
+
+    cleanup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ rows: [], total: 0, canCreateClient: false }),
+      ),
+    );
+    renderRoutes([{ path: "/clients", element: <ClientsPage /> }], "/clients");
+    expect(await screen.findByText("No clients yet")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /New client/ })).toBeNull();
   });
 
   it("paginates ClientsPage across pages", async () => {
@@ -531,6 +542,20 @@ describe("EngagementsPage and NewEngagementPage", () => {
         router.state.location.pathname + router.state.location.search,
       ).toBe("/engagements"),
     );
+
+    cleanup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ rows: [], canCreateEngagement: false })),
+    );
+    renderRoutes(
+      [{ path: "/engagements", element: <EngagementsPage /> }],
+      "/engagements",
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Engagements" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /New engagement/ })).toBeNull();
   });
 
   it("renders pagination controls, range status, and client names across pages", async () => {

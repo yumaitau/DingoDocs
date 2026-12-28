@@ -451,6 +451,7 @@ type ScheduleRow = {
   recurrence: string | null;
   clientName: string;
   archived?: boolean;
+  canEdit?: boolean;
 };
 
 const scheduleField =
@@ -459,10 +460,14 @@ const scheduleField =
 export function SchedulePage() {
   usePageTitle(null);
   const [params] = useSearchParams();
-  const data = usePageData<{ rows: ScheduleRow[] }>(`${P}/schedule`);
+  const data = usePageData<{
+    rows: ScheduleRow[];
+    canCreateOccurrence?: boolean;
+  }>(`${P}/schedule`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const rows = data.data.rows;
+  const canCreateOccurrence = data.data.canCreateOccurrence ?? true;
   const anchor =
     parseMonth(params.get("month") ?? undefined) ?? startOfMonth(new Date());
   const monthStart = startOfMonth(anchor);
@@ -579,12 +584,18 @@ export function SchedulePage() {
                 Boolean(row.archived) ||
                 row.status === "archived" ||
                 row.status === "cancelled";
+              const editDisabled = readOnly || row.canEdit === false;
               const missingDates = !row.startDate || !row.endDate;
               const canCreateNext = Boolean(row.recurrence) && !missingDates;
               return (
                 <li
                   key={row.id}
-                  className="grid gap-3 p-4 lg:grid-cols-[minmax(0,1.4fr)_1fr_auto] lg:items-end"
+                  className={cn(
+                    "grid gap-3 p-4 lg:items-end",
+                    canCreateOccurrence
+                      ? "lg:grid-cols-[minmax(0,1.4fr)_1fr_auto]"
+                      : "lg:grid-cols-[minmax(0,1.4fr)_1fr]",
+                  )}
                 >
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -629,7 +640,7 @@ export function SchedulePage() {
                         className={scheduleField}
                         name="recurrence"
                         defaultValue={row.recurrence ?? ""}
-                        disabled={readOnly}
+                        disabled={editDisabled}
                       >
                         <option value="">None</option>
                         <option value="weekly">Weekly</option>
@@ -640,28 +651,30 @@ export function SchedulePage() {
                     <Button
                       type="submit"
                       variant="secondary"
-                      disabled={readOnly}
+                      disabled={editDisabled}
                     >
                       Save
                     </Button>
                   </ActionForm>
-                  <ActionForm path={`${P}/create-next-occurrence`}>
-                    <input type="hidden" name="engagementId" value={row.id} />
-                    <Button
-                      type="submit"
-                      variant="secondary"
-                      disabled={!canCreateNext}
-                      title={
-                        !row.recurrence
-                          ? "Set a recurrence cadence first"
-                          : missingDates
-                            ? "Set start and end dates on the engagement first"
-                            : undefined
-                      }
-                    >
-                      Create next
-                    </Button>
-                  </ActionForm>
+                  {canCreateOccurrence ? (
+                    <ActionForm path={`${P}/create-next-occurrence`}>
+                      <input type="hidden" name="engagementId" value={row.id} />
+                      <Button
+                        type="submit"
+                        variant="secondary"
+                        disabled={!canCreateNext}
+                        title={
+                          !row.recurrence
+                            ? "Set a recurrence cadence first"
+                            : missingDates
+                              ? "Set start and end dates on the engagement first"
+                              : undefined
+                        }
+                      >
+                        Create next
+                      </Button>
+                    </ActionForm>
+                  ) : null}
                 </li>
               );
             })}

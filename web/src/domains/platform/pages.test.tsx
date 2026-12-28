@@ -90,6 +90,27 @@ describe("platform core pages", () => {
     cleanup();
     mountRoute("/team", <TeamPage />);
     expect(await screen.findByText("No team members.")).toBeInTheDocument();
+
+    cleanup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          canManageUsers: false,
+          members: [
+            {
+              id: "u1",
+              name: "Alex Rivera",
+              email: "alex@example.test",
+              role: "consultant",
+            },
+          ],
+        }),
+      ),
+    );
+    mountRoute("/team", <TeamPage />);
+    expect(await screen.findByText("Alex Rivera")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Invite member/ })).toBeNull();
   });
 
   it("renders DashboardPage metrics, upcoming engagements, tasks, and recent findings", async () => {

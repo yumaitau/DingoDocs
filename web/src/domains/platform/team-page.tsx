@@ -11,6 +11,7 @@ import { field, PageLoading, titleCase, usePageData } from "./ui";
 
 type TeamData = {
   members: Array<{ id: string; name: string; email: string; role: string }>;
+  canManageUsers?: boolean;
 };
 
 export default function TeamPage() {
@@ -23,6 +24,7 @@ export default function TeamPage() {
   );
   if (!data) return <PageLoading />;
   const rows = data.members;
+  const canManageUsers = data.canManageUsers ?? true;
   const roles = Array.from(new Set(rows.map((member) => member.role))).sort();
   const needle = query.trim().toLowerCase();
   const hasFilter = needle !== "" || roleFilter !== "";
@@ -40,12 +42,14 @@ export default function TeamPage() {
         title="Team"
         description="Organisation membership, delivery roles, and secure invitations."
         actions={
-          <Button asChild>
-            <Link to="/settings#invite">
-              <Plus className="size-4" />
-              Invite member
-            </Link>
-          </Button>
+          canManageUsers ? (
+            <Button asChild>
+              <Link to="/settings#invite">
+                <Plus className="size-4" />
+                Invite member
+              </Link>
+            </Button>
+          ) : undefined
         }
       />
       <div className="space-y-4 px-4 py-6 sm:px-6 lg:px-8">

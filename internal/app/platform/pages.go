@@ -82,8 +82,9 @@ order by u.name asc, u.id asc`, actor.OrganisationID)
 	}
 	privateNoStore(w)
 	httpx.WriteJSON(w, http.StatusOK, struct {
-		Members []teamMember `json:"members"`
-	}{members})
+		Members        []teamMember `json:"members"`
+		CanManageUsers bool         `json:"canManageUsers"`
+	}{members, authz.HasPermission(authz.Role(actor.Role), authz.UserManage)})
 }
 
 type legalHoldView struct {

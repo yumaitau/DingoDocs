@@ -44,7 +44,11 @@ export function EngagementsPage() {
     ? rawFilter
     : "";
   const page = (params.get("page") ?? "").trim();
-  const data = usePageData<{ rows: Engagement[]; pagination?: Pagination }>(
+  const data = usePageData<{
+    rows: Engagement[];
+    pagination?: Pagination;
+    canCreateEngagement?: boolean;
+  }>(
     `${P}/engagements`,
     page
       ? { q: query, filter: activeFilter, page }
@@ -61,6 +65,7 @@ export function EngagementsPage() {
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const rows = data.data.rows;
+  const canCreateEngagement = data.data.canCreateEngagement ?? true;
   const pagination = data.data.pagination ?? {
     page: 1,
     pageSize: Math.max(rows.length, 25),
@@ -80,12 +85,14 @@ export function EngagementsPage() {
         title="Engagements"
         description="Plan, deliver, review, and close professional security assessments."
         actions={
-          <Button asChild>
-            <Link to="/engagements/new">
-              <Plus className="size-4" />
-              New engagement
-            </Link>
-          </Button>
+          canCreateEngagement ? (
+            <Button asChild>
+              <Link to="/engagements/new">
+                <Plus className="size-4" />
+                New engagement
+              </Link>
+            </Button>
+          ) : undefined
         }
       />
       <div className="px-4 py-6 sm:px-6 lg:px-8">

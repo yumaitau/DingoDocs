@@ -37,6 +37,7 @@ export function ClientsPage() {
     rows: Client[];
     total: number;
     pagination?: Pagination;
+    canCreateClient?: boolean;
   }>(`${P}/clients`, page ? { q: query, page } : { q: query }, {
     keepPreviousData: true,
   });
@@ -50,6 +51,7 @@ export function ClientsPage() {
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { rows, total } = data.data;
+  const canCreateClient = data.data.canCreateClient ?? true;
   const pagination = data.data.pagination ?? {
     page: 1,
     pageSize: Math.max(rows.length, 25),
@@ -76,12 +78,14 @@ export function ClientsPage() {
         title="Clients"
         description="Organisations whose assessment work and reporting you manage."
         actions={
-          <Button asChild>
-            <Link to="/clients/new">
-              <Plus className="size-4" />
-              New client
-            </Link>
-          </Button>
+          canCreateClient ? (
+            <Button asChild>
+              <Link to="/clients/new">
+                <Plus className="size-4" />
+                New client
+              </Link>
+            </Button>
+          ) : undefined
         }
       />
       <div ref={listRef} className="px-4 py-6 sm:px-6 lg:px-8">

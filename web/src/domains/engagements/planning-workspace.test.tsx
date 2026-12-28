@@ -383,6 +383,36 @@ describe("Planning pages", () => {
         ),
       ).toBe(true),
     );
+
+    cleanup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          canCreateOccurrence: false,
+          rows: [
+            {
+              id: "eng-ro",
+              name: "Read-only scheduled engagement",
+              status: "scheduled",
+              startDate: "2026-08-10",
+              endDate: "2026-08-14",
+              recurrence: "monthly",
+              clientName: "Northstar Bank",
+              canEdit: false,
+            },
+          ],
+        }),
+      ),
+    );
+    renderRoutes(
+      [{ path: "/schedule", element: <SchedulePage /> }],
+      "/schedule?month=2026-08",
+    );
+    expect(await screen.findByText("August 2026")).toBeInTheDocument();
+    expect(screen.getByLabelText("Recurrence")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Create next" })).toBeNull();
   });
 
   it("renders ProgramsPage roll-up counts, scopes program choices per client, disables archived rows, and submits program creation", async () => {

@@ -85,10 +85,11 @@ func (h *handlers) writePage(w http.ResponseWriter, v any) {
 const clientsPageSize = 25
 
 type clientsPage struct {
-	Rows       []Client `json:"rows"`
-	Total      int      `json:"total"`
-	Query      string   `json:"query"`
-	Pagination pageMeta `json:"pagination"`
+	Rows            []Client `json:"rows"`
+	Total           int      `json:"total"`
+	Query           string   `json:"query"`
+	Pagination      pageMeta `json:"pagination"`
+	CanCreateClient bool     `json:"canCreateClient"`
 }
 
 func (h *handlers) pageClients(w http.ResponseWriter, r *http.Request) {
@@ -139,10 +140,11 @@ func (h *handlers) pageClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writePage(w, clientsPage{
-		Rows:       out,
-		Total:      totalAll,
-		Query:      query,
-		Pagination: pageMeta{Page: pageNum, PageSize: clientsPageSize, Total: filteredTotal},
+		Rows:            out,
+		Total:           totalAll,
+		Query:           query,
+		Pagination:      pageMeta{Page: pageNum, PageSize: clientsPageSize, Total: filteredTotal},
+		CanCreateClient: authz.HasPermission(authz.Role(actor.Role), authz.ClientManage),
 	})
 }
 
@@ -327,10 +329,11 @@ type engagementListRow struct {
 }
 
 type engagementsPage struct {
-	Rows       []engagementListRow `json:"rows"`
-	Query      string              `json:"query"`
-	Filter     string              `json:"filter"`
-	Pagination pageMeta            `json:"pagination"`
+	Rows                []engagementListRow `json:"rows"`
+	Query               string              `json:"query"`
+	Filter              string              `json:"filter"`
+	Pagination          pageMeta            `json:"pagination"`
+	CanCreateEngagement bool                `json:"canCreateEngagement"`
 }
 
 func scanEngagementListRow(row pgx.Row) (engagementListRow, error) {
@@ -460,10 +463,11 @@ func (h *handlers) pageEngagements(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writePage(w, engagementsPage{
-		Rows:       out,
-		Query:      query,
-		Filter:     filter,
-		Pagination: pageMeta{Page: pageNum, PageSize: engagementsPageSize, Total: total},
+		Rows:                out,
+		Query:               query,
+		Filter:              filter,
+		Pagination:          pageMeta{Page: pageNum, PageSize: engagementsPageSize, Total: total},
+		CanCreateEngagement: authz.HasPermission(authz.Role(actor.Role), authz.EngagementCreate),
 	})
 }
 
@@ -1002,6 +1006,7 @@ type scheduleRow struct {
 	Recurrence *string  `json:"recurrence"`
 	ClientName string   `json:"clientName"`
 	Archived   bool     `json:"archived,omitempty"`
+	CanEdit    bool     `json:"canEdit"`
 }
 
 func (h *handlers) pageSchedule(w http.ResponseWriter, r *http.Request) {
@@ -1010,12 +1015,35 @@ func (h *handlers) pageSchedule(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
+	orgCanEdit := authz.HasPermission(authz.Role(actor.Role), authz.EngagementEdit)
+	canCreateOccurrence := authz.HasPermission(authz.Role(actor.Role), authz.EngagementCreate)
 	var rows []scheduleRow
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		engRoles := map[string]string{}
+		if !orgCanEdit {
+			mRows, err := q.Query(ctx, `select engagement_id::text, role::text from engagement_members
+where organisation_id = $1 and user_id = $2 and deleted_at is null`, actor.OrganisationID, actor.UserID)
+			if err != nil {
+				return err
+			}
+			for mRows.Next() {
+				var eid, role string
+				if err := mRows.Scan(&eid, &role); err != nil {
+					mRows.Close()
+					return err
+				}
+				engRoles[eid] = role
+			}
+			mRows.Close()
+			if err := mRows.Err(); err != nil {
+				return err
+			}
+		}
 		var args db.Args
 		org := args.Add(actor.OrganisationID)
 		where := db.And("e.organisation_id = "+org, "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
-		res, err := h.d.DB.Q(ctx).Query(ctx, `select e.id, e.name, e.status::text, e.start_date, e.end_date, e.recurrence, c.name, e.archived_at
+		res, err := q.Query(ctx, `select e.id, e.name, e.status::text, e.start_date, e.end_date, e.recurrence, c.name, e.archived_at
 from engagements e join clients c on c.id = e.client_id and c.organisation_id = `+org+`
 where `+where+` order by e.start_date asc, e.id asc`, args.Values()...)
 		rows, err = collect(res, err, func(row pgx.Row) (scheduleRow, error) {
@@ -1025,6 +1053,7 @@ where `+where+` order by e.start_date asc, e.id asc`, args.Values()...)
 				return x, err
 			}
 			x.Archived = !IsEngagementWritable(x.Status, archivedAt)
+			x.CanEdit = orgCanEdit || authz.HasPermission(authz.Role(engRoles[x.ID]), authz.EngagementEdit)
 			return x, nil
 		})
 		return err
@@ -1033,7 +1062,11 @@ where `+where+` order by e.start_date asc, e.id asc`, args.Values()...)
 		h.pageError(w, r, err)
 		return
 	}
-	h.writePage(w, map[string]any{"rows": rows, "today": time.Now().UTC().Format("2006-01-02")})
+	h.writePage(w, map[string]any{
+		"rows":                rows,
+		"today":               time.Now().UTC().Format("2006-01-02"),
+		"canCreateOccurrence": canCreateOccurrence,
+	})
 }
 
 // ---- programs ------------------------------------------------------------

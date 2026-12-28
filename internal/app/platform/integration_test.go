@@ -959,8 +959,14 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 		f.exec(`update users set banned = true, ban_expires = now() - interval '1 hour' where id = $1`, expiredBanUser)
 
 		resp, body := c.do("GET", "/api/app/platform/team", nil)
-		if resp.StatusCode != 200 {
+		if resp.StatusCode != 200 || !strings.Contains(string(body), `"canManageUsers":true`) {
 			t.Fatalf("team => %d %s", resp.StatusCode, string(body))
+		}
+		consID := f.user("Team Consultant Role Check")
+		f.member(org, consID, "consultant")
+		consClient := f.signedIn(consID)
+		if consResp, consBody := consClient.do("GET", "/api/app/platform/team", nil); consResp.StatusCode != 200 || !strings.Contains(string(consBody), `"canManageUsers":false`) {
+			t.Fatalf("consultant team => %d %s, want canManageUsers=false", consResp.StatusCode, string(consBody))
 		}
 		if strings.Contains(string(body), "DisabledTeamNeedle91") || strings.Contains(string(body), "BannedTeamNeedle91") {
 			t.Fatalf("disabled or actively banned member leaked into /team: %s", string(body))
