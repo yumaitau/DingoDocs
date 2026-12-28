@@ -501,6 +501,100 @@ describe("Planning pages", () => {
     );
   });
 
+  it("edits and removes programs inline and hides management controls when canManage is false", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let canManage = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({
+            url,
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          canManage,
+          programs: [
+            {
+              id: "prog-1",
+              name: "FY26 Assurance",
+              year: 2026,
+              clientId: "client-1",
+              clientName: "Northstar Bank",
+              engagementCount: 2,
+              findingCount: 5,
+            },
+          ],
+          clients: [{ id: "client-1", name: "Northstar Bank" }],
+          engagements: [],
+        });
+      }),
+    );
+
+    renderRoutes(
+      [{ path: "/programs", element: <ProgramsPage /> }],
+      "/programs",
+    );
+
+    expect(await screen.findByText("FY26 Assurance")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Program name")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit FY26 Assurance" }),
+    );
+    fireEvent.change(screen.getByLabelText("Program name"), {
+      target: { value: "FY27 Assurance" },
+    });
+    fireEvent.change(screen.getByLabelText("Program year"), {
+      target: { value: "2027" },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Save program" }).closest("form")!,
+    );
+    await waitFor(() =>
+      expect(posts).toContainEqual({
+        url: "/api/app/engagements/update-program",
+        body: { programId: "prog-1", name: "FY27 Assurance", year: "2027" },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Program name")).toBeNull(),
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove FY26 Assurance" }),
+    );
+    const removeDialog = await screen.findByRole("dialog", {
+      name: "Remove program?",
+    });
+    fireEvent.click(
+      within(removeDialog).getByRole("button", { name: "Remove program" }),
+    );
+    await waitFor(() =>
+      expect(posts).toContainEqual({
+        url: "/api/app/engagements/delete-program",
+        body: { programId: "prog-1" },
+      }),
+    );
+
+    cleanup();
+    canManage = false;
+    renderRoutes(
+      [{ path: "/programs", element: <ProgramsPage /> }],
+      "/programs",
+    );
+    expect(await screen.findByText("FY26 Assurance")).toBeInTheDocument();
+    expect(screen.queryByText("Create program")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Edit FY26 Assurance" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Remove FY26 Assurance" }),
+    ).toBeNull();
+  });
+
   it("renders OpportunitiesPage with Not set value fallback, filters, inline stage updates, and RunbooksPage publish action", async () => {
     const oppPosts: Array<{ url: string; body: Record<string, unknown> }> = [];
     vi.stubGlobal(

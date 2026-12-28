@@ -456,6 +456,8 @@ func TestActionsCannotReachAnotherOrganisation(t *testing.T) {
 		{"/set-engagement-recurrence", map[string]any{"engagementId": engA, "recurrence": "monthly"}},
 		{"/create-next-occurrence", map[string]any{"engagementId": engA}},
 		{"/create-program", map[string]any{"clientId": clientA, "name": "Hijack", "year": "2026"}},
+		{"/update-program", map[string]any{"programId": programA, "name": "Hijack", "year": "2027"}},
+		{"/delete-program", map[string]any{"programId": programA}},
 		{"/assign-engagement-program", map[string]any{"engagementId": engA, "programId": programA}},
 		{"/create-opportunity", map[string]any{"name": "Hijack", "clientId": clientA, "stage": "lead"}},
 		{"/upsert-sla-policy", map[string]any{"severity": "high", "days": "1", "clientId": clientA}},

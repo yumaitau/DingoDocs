@@ -522,6 +522,56 @@ func TestActionEndpointsWorkflows(t *testing.T) {
 	if r := post("/create-program", map[string]any{"clientId": clientID, "name": "Bad year", "year": "1999"}); r.Status != 400 {
 		t.Fatal(r.Status)
 	}
+	// program editing, deletion, permission gating, and engagement unlinking
+	if progs.Body["canManage"] != true {
+		t.Fatalf("owner programs canManage = %v, want true", progs.Body["canManage"])
+	}
+	if cp := e.do("GET", "/api/app/engagements/programs", nil, e.sessionCookie(alex, org), ""); cp.Status != 200 || cp.Body["canManage"] != false {
+		t.Fatalf("consultant programs canManage = %v, want false (%d)", cp.Body["canManage"], cp.Status)
+	}
+	if r := e.do("POST", "/api/app/engagements/update-program", map[string]any{"programId": programID, "name": "Unauthorised"}, e.sessionCookie(alex, org), ""); r.Status != 403 {
+		t.Fatalf("consultant update-program status = %d, want 403", r.Status)
+	}
+	if r := e.do("POST", "/api/app/engagements/delete-program", map[string]any{"programId": programID}, e.sessionCookie(alex, org), ""); r.Status != 403 {
+		t.Fatalf("consultant delete-program status = %d, want 403", r.Status)
+	}
+	if r := post("/update-program", map[string]any{"programId": programID, "name": "X"}); r.Status != 400 {
+		t.Fatalf("short update-program status = %d, want 400", r.Status)
+	}
+	if r := post("/update-program", map[string]any{"programId": programID, "name": "Army program", "year": "1999"}); r.Status != 400 {
+		t.Fatalf("bad year update-program status = %d, want 400", r.Status)
+	}
+	if r := post("/update-program", map[string]any{"programId": uuidV7(), "name": "Missing program"}); r.Status != 404 {
+		t.Fatalf("missing update-program status = %d, want 404", r.Status)
+	}
+	if r := post("/update-program", map[string]any{"programId": programID, "name": "Army FY27 Program", "year": "2027"}); r.Status != 200 {
+		t.Fatalf("update-program status = %d %s", r.Status, string(r.Raw))
+	}
+	if p := get("/programs").Body["programs"].([]any)[0].(map[string]any); p["name"] != "Army FY27 Program" || p["year"] != float64(2027) {
+		t.Fatalf("updated program mismatch: %v", p)
+	}
+	if r := post("/delete-program", map[string]any{"programId": uuidV7()}); r.Status != 404 {
+		t.Fatalf("missing delete-program status = %d, want 404", r.Status)
+	}
+	if r := post("/delete-program", map[string]any{"programId": programID}); r.Status != 200 {
+		t.Fatalf("delete-program status = %d %s", r.Status, string(r.Raw))
+	}
+	if r := post("/delete-program", map[string]any{"programId": programID}); r.Status != 404 {
+		t.Fatalf("double delete-program status = %d, want 404", r.Status)
+	}
+	afterDeleteProgs := get("/programs")
+	if len(afterDeleteProgs.Body["programs"].([]any)) != 0 {
+		t.Fatalf("deleted program still listed: %v", afterDeleteProgs.Body["programs"])
+	}
+	for _, rawEng := range afterDeleteProgs.Body["engagements"].([]any) {
+		engRow := rawEng.(map[string]any)
+		if engRow["id"] == engID && engRow["programId"] != nil {
+			t.Fatalf("expected active engagement unassigned after program deletion, got %v", engRow["programId"])
+		}
+	}
+	if n := e.scalar(`select count(*)::int from audit_events where target_type = 'program' and target_id = $1 and action in ('program.created', 'program.updated', 'program.deleted')`, programID); n != int32(3) {
+		t.Fatalf("expected 3 program audit events, got %v", n)
+	}
 	// team assignment for every engagement role
 	for _, role := range []string{"engagement_manager", "lead_consultant", "consultant", "reviewer", "read_only"} {
 		if r := post(base+"/assign-engagement-member", map[string]any{"userId": alex, "role": role}); r.Status != 200 {

@@ -83,6 +83,8 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/set-engagement-recurrence", detached(h.setEngagementRecurrence))
 	g.Post(p+"/create-next-occurrence", detached(h.createNextOccurrence))
 	g.Post(p+"/create-program", detached(h.createProgram))
+	g.Post(p+"/update-program", detached(h.updateProgram))
+	g.Post(p+"/delete-program", detached(h.deleteProgram))
 	g.Post(p+"/assign-engagement-program", detached(h.assignEngagementProgram))
 	g.Post(p+"/create-opportunity", detached(h.createOpportunity))
 	g.Post(p+"/update-opportunity-stage", detached(h.updateOpportunityStage))
@@ -1783,13 +1785,129 @@ func (h *handlers) createProgram(w http.ResponseWriter, r *http.Request) {
 		year = &n
 	}
 	err = h.tenant(r, actor, func(ctx context.Context) error {
-		q := h.d.DB.Q(ctx)
-		if err := h.requireClient(ctx, actor, *clientID); err != nil {
-			return err
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			if err := h.requireClient(ctx, actor, *clientID); err != nil {
+				return err
+			}
+			var id string
+			if err := q.QueryRow(ctx, `insert into programs (organisation_id, client_id, name, year) values ($1, $2, $3, $4) returning id::text`,
+				actor.OrganisationID, *clientID, *name, year).Scan(&id); err != nil {
+				return err
+			}
+			return h.s.record(ctx, auditEvent(actor, "program.created", "program", id, map[string]any{
+				"clientId": *clientID, "name": *name, "year": year,
+			}))
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func (h *handlers) updateProgram(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementCreate, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	programID := val.str(in, "programId", strSpec{uuid: true})
+	name := val.str(in, "name", strSpec{trim: true, min: 2, max: 160})
+	yearRaw := val.str(in, "year", strSpec{optional: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var year *int
+	if deref(yearRaw) != "" {
+		var yv v
+		n := yv.coerceInt(input{m: map[string]any{"year": *yearRaw}}, "year", 0, 2000, 2100)
+		if len(yv.issues) > 0 {
+			for i := range yv.issues {
+				yv.issues[i].Path = []any{}
+			}
+			h.fail(w, r, yv.err())
+			return
 		}
-		_, err := q.Exec(ctx, `insert into programs (organisation_id, client_id, name, year) values ($1, $2, $3, $4)`,
-			actor.OrganisationID, *clientID, *name, year)
-		return err
+		year = &n
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var prevName string
+			var prevYear *int
+			if err := q.QueryRow(ctx, `select name, year from programs where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`,
+				*programID, actor.OrganisationID).Scan(&prevName, &prevYear); db.IsNoRows(err) {
+				return apperr.NotFound("Program was not found")
+			} else if err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `update programs set name = $1, year = $2 where id = $3 and organisation_id = $4 and deleted_at is null`,
+				*name, year, *programID, actor.OrganisationID); err != nil {
+				return err
+			}
+			ev := auditEvent(actor, "program.updated", "program", *programID, nil)
+			ev.PreviousValues = map[string]any{"name": prevName, "year": prevYear}
+			ev.NewValues = map[string]any{"name": *name, "year": year}
+			return h.s.record(ctx, ev)
+		})
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	ok(w, "")
+}
+
+func (h *handlers) deleteProgram(w http.ResponseWriter, r *http.Request) {
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.EngagementCreate, "")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	in, err := decodeForm(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var val v
+	programID := val.str(in, "programId", strSpec{uuid: true})
+	if err := val.err(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	err = h.tenant(r, actor, func(ctx context.Context) error {
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var prevName string
+			var prevYear *int
+			if err := q.QueryRow(ctx, `select name, year from programs where id = $1 and organisation_id = $2 and deleted_at is null limit 1 for update`,
+				*programID, actor.OrganisationID).Scan(&prevName, &prevYear); db.IsNoRows(err) {
+				return apperr.NotFound("Program was not found")
+			} else if err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `update engagements set program_id = null, updated_at = now()
+where organisation_id = $1 and program_id = $2 and deleted_at is null and archived_at is null and status not in ('archived', 'cancelled')`,
+				actor.OrganisationID, *programID); err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `update programs set deleted_at = now() where id = $1 and organisation_id = $2 and deleted_at is null`,
+				*programID, actor.OrganisationID); err != nil {
+				return err
+			}
+			return h.s.record(ctx, auditEvent(actor, "program.deleted", "program", *programID, map[string]any{
+				"name": prevName, "year": prevYear,
+			}))
+		})
 	})
 	if err != nil {
 		h.fail(w, r, err)

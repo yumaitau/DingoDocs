@@ -698,6 +698,7 @@ type ProgramsData = {
     clientName: string;
     archived?: boolean;
   }>;
+  canManage?: boolean;
 };
 
 const wideField =
@@ -726,10 +727,12 @@ export function ProgramsPage() {
   usePageTitle(null);
   const [query, setQuery] = useState("");
   const [clientFilter, setClientFilter] = useState("");
+  const [editingProgramId, setEditingProgramId] = useState<string | null>(null);
   const data = usePageData<ProgramsData>(`${P}/programs`);
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { programs, clients, engagements } = data.data;
+  const canManage = data.data.canManage ?? true;
   const programNames = new Map(
     programs.map((program) => [program.id, program.name]),
   );
@@ -763,48 +766,53 @@ export function ProgramsPage() {
         description="Group engagements by client and year, then roll up finding volume."
       />
       <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-        <details className="rounded-xl border bg-paper" open={!programs.length}>
-          <summary className="flex cursor-pointer list-none items-center gap-2 p-5 font-semibold">
-            <Plus className="size-4" /> Create program
-          </summary>
-          <ActionForm
-            path={`${P}/create-program`}
-            reset
-            className="grid gap-4 border-t p-5 md:grid-cols-3"
+        {canManage ? (
+          <details
+            className="rounded-xl border bg-paper"
+            open={!programs.length}
           >
-            <SmallLabel text="Client">
-              <select className={wideField} name="clientId" required>
-                <option value="">Select client</option>
-                {clients.map((client) => (
-                  <option key={client.id} value={client.id}>
-                    {client.name}
-                  </option>
-                ))}
-              </select>
-            </SmallLabel>
-            <SmallLabel text="Name">
-              <input
-                className={wideField}
-                name="name"
-                required
-                maxLength={160}
-              />
-            </SmallLabel>
-            <SmallLabel text="Year">
-              <input
-                className={wideField}
-                name="year"
-                type="number"
-                min={2000}
-                max={2100}
-                placeholder={String(new Date().getFullYear())}
-              />
-            </SmallLabel>
-            <div className="md:col-span-3">
-              <Button type="submit">Create program</Button>
-            </div>
-          </ActionForm>
-        </details>
+            <summary className="flex cursor-pointer list-none items-center gap-2 p-5 font-semibold">
+              <Plus className="size-4" /> Create program
+            </summary>
+            <ActionForm
+              path={`${P}/create-program`}
+              reset
+              className="grid gap-4 border-t p-5 md:grid-cols-3"
+            >
+              <SmallLabel text="Client">
+                <select className={wideField} name="clientId" required>
+                  <option value="">Select client</option>
+                  {clients.map((client) => (
+                    <option key={client.id} value={client.id}>
+                      {client.name}
+                    </option>
+                  ))}
+                </select>
+              </SmallLabel>
+              <SmallLabel text="Name">
+                <input
+                  className={wideField}
+                  name="name"
+                  required
+                  maxLength={160}
+                />
+              </SmallLabel>
+              <SmallLabel text="Year">
+                <input
+                  className={wideField}
+                  name="year"
+                  type="number"
+                  min={2000}
+                  max={2100}
+                  placeholder={String(new Date().getFullYear())}
+                />
+              </SmallLabel>
+              <div className="md:col-span-3">
+                <Button type="submit">Create program</Button>
+              </div>
+            </ActionForm>
+          </details>
+        ) : null}
 
         {programs.length || engagements.length ? (
           <section
@@ -876,28 +884,108 @@ export function ProgramsPage() {
           {filteredPrograms.length ? (
             <ul className="divide-y">
               {filteredPrograms.map((program) => (
-                <li
-                  key={program.id}
-                  className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_120px_120px] sm:items-center"
-                >
-                  <div className="flex gap-3">
-                    <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-slate-500">
-                      <FolderKanban className="size-4" />
-                    </span>
-                    <div>
-                      <p className="text-sm font-medium">{program.name}</p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {program.clientName}
-                        {program.year ? ` · ${program.year}` : ""}
-                      </p>
+                <li key={program.id} className="p-4">
+                  {canManage && editingProgramId === program.id ? (
+                    <ActionForm
+                      path={`${P}/update-program`}
+                      reset={false}
+                      onDone={() => setEditingProgramId(null)}
+                      className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px_auto] sm:items-end"
+                    >
+                      <input
+                        type="hidden"
+                        name="programId"
+                        value={program.id}
+                      />
+                      <SmallLabel text="Program name">
+                        <input
+                          className={wideField}
+                          name="name"
+                          required
+                          minLength={2}
+                          maxLength={160}
+                          defaultValue={program.name}
+                        />
+                      </SmallLabel>
+                      <SmallLabel text="Program year">
+                        <input
+                          className={wideField}
+                          name="year"
+                          type="number"
+                          min={2000}
+                          max={2100}
+                          defaultValue={program.year ?? ""}
+                        />
+                      </SmallLabel>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button type="submit" size="sm">
+                          Save program
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setEditingProgramId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </ActionForm>
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px_120px_auto] sm:items-center">
+                      <div className="flex min-w-0 gap-3">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-slate-500">
+                          <FolderKanban className="size-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">
+                            {program.name}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {program.clientName}
+                            {program.year ? ` · ${program.year}` : ""}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-sm tabular-nums text-slate-600">
+                        {program.engagementCount} engagements
+                      </span>
+                      <span className="text-sm tabular-nums text-slate-600">
+                        {program.findingCount} findings
+                      </span>
+                      {canManage ? (
+                        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            aria-label={`Edit ${program.name}`}
+                            onClick={() => setEditingProgramId(program.id)}
+                          >
+                            Edit
+                          </Button>
+                          <ActionForm
+                            path={`${P}/delete-program`}
+                            reset={false}
+                          >
+                            <input
+                              type="hidden"
+                              name="programId"
+                              value={program.id}
+                            />
+                            <ConfirmButton
+                              title="Remove program?"
+                              description={`Removing ${program.name} unassigns any active engagements currently linked to it. Engagements and findings are not deleted.`}
+                              confirmLabel="Remove program"
+                              aria-label={`Remove ${program.name}`}
+                            >
+                              Remove
+                            </ConfirmButton>
+                          </ActionForm>
+                        </div>
+                      ) : null}
                     </div>
-                  </div>
-                  <span className="text-sm tabular-nums text-slate-600">
-                    {program.engagementCount} engagements
-                  </span>
-                  <span className="text-sm tabular-nums text-slate-600">
-                    {program.findingCount} findings
-                  </span>
+                  )}
                 </li>
               ))}
             </ul>

@@ -1061,6 +1061,7 @@ type programsPage struct {
 	Programs    []programRow           `json:"programs"`
 	Clients     []idName               `json:"clients"`
 	Engagements []programEngagementRow `json:"engagements"`
+	CanManage   bool                   `json:"canManage"`
 }
 
 func (h *handlers) pagePrograms(w http.ResponseWriter, r *http.Request) {
@@ -1096,8 +1097,10 @@ where `+pWhere+` order by p.name asc, p.id asc`, pargs.Values()...)
 		var args db.Args
 		o := args.Add(org)
 		where := db.And("e.organisation_id = "+o, "e.deleted_at is null", "c.deleted_at is null", authz.EngagementVisibility(actor, "e.id", &args))
-		rows, err = q.Query(ctx, `select e.id, e.name, e.program_id, e.client_id, c.name, e.status::text, e.archived_at from engagements e
-join clients c on c.id = e.client_id and c.organisation_id = `+o+` where `+where+` order by e.name asc, e.id asc`, args.Values()...)
+		rows, err = q.Query(ctx, `select e.id, e.name, case when p.id is not null then e.program_id else null end, e.client_id, c.name, e.status::text, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = `+o+`
+left join programs p on p.id = e.program_id and p.organisation_id = `+o+` and p.deleted_at is null
+where `+where+` order by e.name asc, e.id asc`, args.Values()...)
 		if page.Engagements, err = collect(rows, err, func(row pgx.Row) (programEngagementRow, error) {
 			var x programEngagementRow
 			var status string
@@ -1148,6 +1151,9 @@ where `+fWhere+` group by e.program_id`, fargs.Values()...)
 		for i := range page.Programs {
 			page.Programs[i].FindingCount = counts[page.Programs[i].ID]
 			page.Programs[i].EngagementCount = engagementCounts[page.Programs[i].ID]
+		}
+		if _, permErr := h.d.Checker.RequireActorPermission(ctx, actor.UserID, actor.OrganisationID, authz.EngagementCreate, ""); permErr == nil {
+			page.CanManage = true
 		}
 		return nil
 	})
