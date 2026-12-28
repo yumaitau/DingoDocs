@@ -19,7 +19,13 @@ import {
   EngagementQaSection,
   EngagementReportsSection,
 } from "./panels";
-import { allTaskStatuses, priorityTone, TaskStatusSelect } from "./task-board";
+import {
+  allTaskStatuses,
+  isOverdue,
+  OverdueLabel,
+  priorityTone,
+  TaskStatusSelect,
+} from "./task-board";
 import type {
   EngagementRunbook,
   LinkOption,
@@ -2105,6 +2111,12 @@ function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
                     {task.dueAt
                       ? ` · Due ${formatDateTime(task.dueAt, timeZone)}`
                       : ""}
+                    {isOverdue(task) ? (
+                      <span>
+                        {" "}
+                        · <OverdueLabel />
+                      </span>
+                    ) : null}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

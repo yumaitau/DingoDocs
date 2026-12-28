@@ -283,6 +283,76 @@ describe("Planning pages", () => {
     expect(requested.some((url) => url.includes("priority=high"))).toBe(true);
   });
 
+  it("marks overdue tasks, names the assignee, and filters to my tasks", async () => {
+    const requested: string[] = [];
+    const task = {
+      engagementId: null,
+      description: null,
+      priority: "normal",
+      assigneeId: null,
+      assigneeName: null,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        requested.push(input);
+        return jsonResponse({
+          board: input.includes("view=board"),
+          rows: [
+            {
+              ...task,
+              id: "late",
+              title: "Late task",
+              status: "todo",
+              assigneeId: "u1",
+              assigneeName: "Priya Tester",
+              dueAt: "2020-01-01T00:00:00.000Z",
+            },
+            {
+              ...task,
+              id: "finished",
+              title: "Finished task",
+              status: "done",
+              dueAt: "2020-01-01T00:00:00.000Z",
+            },
+            {
+              ...task,
+              id: "future",
+              title: "Future task",
+              status: "todo",
+              dueAt: "2999-01-01T00:00:00.000Z",
+            },
+          ],
+          views: [],
+          newTaskHref: "",
+          statuses: ["todo", "done"],
+          timeZone: "Australia/Sydney",
+        });
+      }),
+    );
+    const router = renderRoutes(
+      [{ path: "/tasks", element: <TasksPage /> }],
+      "/tasks?priority=normal&page=2",
+    );
+    const late = (await screen.findByText("Late task")).closest("li")!;
+    expect(late).toHaveTextContent("Assigned to Priya Tester");
+    expect(late).toHaveTextContent("Overdue");
+    expect(screen.getAllByText("Overdue")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("link", { name: "My tasks" }));
+    await waitFor(() => expect(requested.at(-1)).toMatch(/filter=mine/));
+    expect(router.state.location.search).toBe("?priority=normal&filter=mine");
+    fireEvent.click(await screen.findByRole("link", { name: "Board" }));
+    expect(await screen.findByRole("heading", { name: "Todo" })).toBeVisible();
+    expect(router.state.location.search).toBe(
+      "?view=board&priority=normal&filter=mine",
+    );
+    expect(screen.getAllByText("Overdue")).toHaveLength(1);
+    expect(screen.getByText("Priya Tester")).toBeVisible();
+    fireEvent.click(screen.getByRole("link", { name: "My tasks" }));
+    expect(router.state.location.search).toBe("?view=board&priority=normal");
+  });
+
   it("renders SchedulePage month navigation, Not set date fallbacks, and recurrence buttons", async () => {
     const calls: Array<{ url: string; method: string }> = [];
     vi.stubGlobal(

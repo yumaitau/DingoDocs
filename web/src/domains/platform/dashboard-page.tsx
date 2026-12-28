@@ -52,6 +52,7 @@ type DashboardData = {
     title: string;
     priority: string;
     dueLabel: string;
+    overdue?: boolean;
   }>;
 };
 
@@ -225,7 +226,7 @@ export default function DashboardPage() {
                 Your task queue
               </h2>
               <Link
-                to="/tasks"
+                to="/tasks?filter=mine"
                 className="text-xs font-medium text-[var(--harbour-700)] hover:underline"
               >
                 View all
@@ -240,7 +241,7 @@ export default function DashboardPage() {
                         to={
                           task.engagementId
                             ? `/engagements/${encodeURIComponent(task.engagementId)}?view=tasks`
-                            : "/tasks"
+                            : "/tasks?filter=mine"
                         }
                         className="flex items-start gap-3 rounded-lg p-3 hover:bg-muted"
                       >
@@ -255,7 +256,15 @@ export default function DashboardPage() {
                             </span>
                           ) : null}
                           <span className="mt-0.5 block text-xs text-slate-500">
-                            {task.dueLabel}
+                            {task.overdue ? (
+                              <>
+                                <span className="font-medium text-red-700">
+                                  Overdue
+                                </span>{" "}
+                                ·{" "}
+                              </>
+                            ) : null}
+                            <span>{task.dueLabel}</span>
                           </span>
                         </span>
                         <StatusPill

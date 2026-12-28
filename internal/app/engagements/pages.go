@@ -1408,6 +1408,7 @@ var boardTaskStatuses = []string{"backlog", "todo", "in_progress", "blocked", "d
 type taskListRow struct {
 	Task
 	EngagementName *string `json:"engagementName,omitempty"`
+	AssigneeName   *string `json:"assigneeName"`
 	CanEdit        bool    `json:"canEdit"`
 	engWritable    bool
 }
@@ -1418,7 +1419,7 @@ func scanTaskListRow(row pgx.Row) (taskListRow, error) {
 	var engArchivedAt *time.Time
 	err := row.Scan(&t.ID, &t.OrganisationID, &t.EngagementID, &t.FindingID, &t.Title, &t.Description, &t.Status,
 		&t.Priority, &t.AssigneeID, &t.DueAt, &t.ClientVisible, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt,
-		&t.EngagementName, &engStatus, &engArchivedAt)
+		&t.EngagementName, &engStatus, &engArchivedAt, &t.AssigneeName)
 	if err != nil {
 		return t, err
 	}
@@ -1446,6 +1447,7 @@ type tasksPage struct {
 	Query          string         `json:"query"`
 	StatusFilter   string         `json:"status"`
 	PriorityFilter string         `json:"priority"`
+	Filter         string         `json:"filter"`
 	Pagination     *pageMeta      `json:"pagination,omitempty"`
 	ColumnCounts   map[string]int `json:"columnCounts,omitempty"`
 	ColumnLimit    int            `json:"columnLimit,omitempty"`
@@ -1468,6 +1470,10 @@ func (h *handlers) pageTasks(w http.ResponseWriter, r *http.Request) {
 	if board || !slices.Contains(openTaskStatuses, statusFilter) {
 		statusFilter = ""
 	}
+	filter := strings.TrimSpace(r.URL.Query().Get("filter"))
+	if filter != "mine" {
+		filter = ""
+	}
 	reqPage := parsePageParam(r.URL.Query().Get("page"))
 	page := tasksPage{
 		Board:          board,
@@ -1476,6 +1482,7 @@ func (h *handlers) pageTasks(w http.ResponseWriter, r *http.Request) {
 		Query:          query,
 		StatusFilter:   statusFilter,
 		PriorityFilter: priorityFilter,
+		Filter:         filter,
 		TimeZone:       actor.TimeZone,
 	}
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
@@ -1496,6 +1503,9 @@ func (h *handlers) pageTasks(w http.ResponseWriter, r *http.Request) {
 		if priorityFilter != "" {
 			parts = append(parts, "t.priority::text = "+args.Add(priorityFilter))
 		}
+		if filter == "mine" {
+			parts = append(parts, "t.assignee_id = "+args.Add(actor.UserID))
+		}
 		if query != "" {
 			pat := args.Add(ilikePattern(query))
 			parts = append(parts, "(t.title ilike "+pat+` escape '\' or coalesce(t.description, '') ilike `+pat+` escape '\' or coalesce(e.name, '') ilike `+pat+` escape '\')`)
@@ -1504,6 +1514,7 @@ func (h *handlers) pageTasks(w http.ResponseWriter, r *http.Request) {
 		from := ` from tasks t
 left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id
 left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+left join users u on u.id = t.assignee_id
 where ` + where
 
 		if board {
@@ -1533,11 +1544,11 @@ where ` + where
 
 			capArg := args.Add(taskBoardColumnCap)
 			rows, err := q.Query(ctx, `select id, organisation_id, engagement_id, finding_id, title, description, status, priority,
-assignee_id, due_at, client_visible, created_by, created_at, updated_at, engagement_name, engagement_status, engagement_archived_at
+assignee_id, due_at, client_visible, created_by, created_at, updated_at, engagement_name, engagement_status, engagement_archived_at, assignee_name
 from (
 	select t.id, t.organisation_id, t.engagement_id, t.finding_id, t.title, t.description, t.status::text as status, t.priority::text as priority,
 		t.assignee_id, t.due_at, t.client_visible, t.created_by, t.created_at, t.updated_at, e.name as engagement_name,
-		e.status::text as engagement_status, e.archived_at as engagement_archived_at,
+		e.status::text as engagement_status, e.archived_at as engagement_archived_at, u.name as assignee_name,
 		row_number() over (
 			partition by t.status
 			order by
@@ -1560,7 +1571,7 @@ order by case when status = 'done' then updated_at end desc nulls last, due_at a
 			offset := (pageNum - 1) * tasksPageSize
 			limitArg := args.Add(tasksPageSize)
 			offsetArg := args.Add(offset)
-			rows, err := q.Query(ctx, `select `+prefixColumns("t", taskColumns)+`, e.name, e.status::text, e.archived_at`+from+
+			rows, err := q.Query(ctx, `select `+prefixColumns("t", taskColumns)+`, e.name, e.status::text, e.archived_at, u.name`+from+
 				` order by t.due_at asc nulls last, t.id asc limit `+limitArg+` offset `+offsetArg, args.Values()...)
 			if page.Rows, err = collect(rows, err, scanTaskListRow); err != nil {
 				return err

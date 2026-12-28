@@ -36,9 +36,25 @@ export type BoardTask = {
   status: string;
   priority: string;
   dueLabel: string;
+  overdue?: boolean;
+  assigneeName?: string | null;
   engagementName?: string | null;
   canEdit?: boolean;
 };
+
+/** Whether an unfinished task is past its due date. */
+export function isOverdue(task: { dueAt: string | null; status: string }) {
+  return (
+    task.dueAt !== null &&
+    task.status !== "done" &&
+    task.status !== "cancelled" &&
+    new Date(task.dueAt).getTime() < Date.now()
+  );
+}
+
+export function OverdueLabel() {
+  return <span className="font-medium text-red-700">Overdue</span>;
+}
 
 function isBoardStatus(value: string): value is BoardStatus {
   return (columns as readonly string[]).includes(value);
@@ -268,6 +284,11 @@ function TaskCard({
           {task.engagementName}
         </p>
       ) : null}
+      {task.assigneeName ? (
+        <p className="mt-0.5 truncate text-[11px] text-slate-600">
+          {task.assigneeName}
+        </p>
+      ) : null}
       <p className="mt-1 line-clamp-2 text-xs text-slate-600">
         {task.description || "No description"}
       </p>
@@ -275,7 +296,14 @@ function TaskCard({
         <StatusPill tone={priorityTone(task.priority)}>
           {task.priority}
         </StatusPill>
-        <span className="text-[11px] text-slate-600">{task.dueLabel}</span>
+        <span className="text-[11px] text-slate-600">
+          {task.overdue ? (
+            <>
+              <OverdueLabel /> ·{" "}
+            </>
+          ) : null}
+          <span>{task.dueLabel}</span>
+        </span>
       </div>
     </article>
   );

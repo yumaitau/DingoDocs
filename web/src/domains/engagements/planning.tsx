@@ -25,7 +25,12 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
 import { cn, formatDate } from "@/lib/utils";
-import { TaskBoard, TaskStatusSelect } from "./task-board";
+import {
+  isOverdue,
+  OverdueLabel,
+  TaskBoard,
+  TaskStatusSelect,
+} from "./task-board";
 import type { Pagination, RunbookTemplate, Task } from "./types";
 import {
   ActionForm,
@@ -68,7 +73,7 @@ const DEFAULT_TASK_PRIORITIES = ["low", "normal", "high", "urgent"] as const;
 
 type TasksData = {
   board: boolean;
-  rows: Task[];
+  rows: Array<Task & { assigneeName?: string | null }>;
   views: Array<{ id: string; name: string; filters: Record<string, unknown> }>;
   newTaskHref: string;
   statuses: string[];
@@ -86,12 +91,14 @@ function tasksHref({
   q,
   priority,
   status,
+  mine,
   page,
 }: {
   board: boolean;
   q: string;
   priority: string;
   status: string;
+  mine: boolean;
   page?: number;
 }) {
   const params = new URLSearchParams();
@@ -99,6 +106,7 @@ function tasksHref({
   if (q) params.set("q", q);
   if (priority) params.set("priority", priority);
   if (!board && status) params.set("status", status);
+  if (mine) params.set("filter", "mine");
   if (!board && page && page > 1) params.set("page", String(page));
   const suffix = params.toString();
   return suffix ? `/tasks?${suffix}` : "/tasks";
@@ -123,11 +131,13 @@ export function TasksPage() {
       : "";
   const page = !board ? (params.get("page") ?? "").trim() : "";
 
+  const mine = params.get("filter") === "mine";
   const requestQuery: Record<string, string> = {};
   if (board) requestQuery.view = "board";
   if (q) requestQuery.q = q;
   if (priority) requestQuery.priority = priority;
   if (status) requestQuery.status = status;
+  if (mine) requestQuery.filter = "mine";
   if (page) requestQuery.page = page;
 
   const data = usePageData<TasksData>(`${P}/tasks`, requestQuery, {
@@ -150,12 +160,13 @@ export function TasksPage() {
     pageSize: Math.max(rows.length, 25),
     total: rows.length,
   };
-  const hasFilters = Boolean(q || priority || status);
+  const hasFilters = Boolean(q || priority || status || mine);
   const filterSnapshot: Record<string, string> = {};
   if (board) filterSnapshot.view = "board";
   if (q) filterSnapshot.q = q;
   if (priority) filterSnapshot.priority = priority;
   if (status) filterSnapshot.status = status;
+  if (mine) filterSnapshot.filter = "mine";
 
   function onFilterSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -169,6 +180,7 @@ export function TasksPage() {
         q: nextQ,
         priority: nextPriority,
         status: nextStatus,
+        mine,
       }),
     );
   }
@@ -181,13 +193,17 @@ export function TasksPage() {
         actions={
           <div className="flex flex-wrap gap-2">
             <Button asChild variant={board ? "secondary" : "primary"}>
-              <Link to={tasksHref({ board: false, q, priority, status: "" })}>
+              <Link
+                to={tasksHref({ board: false, q, priority, status: "", mine })}
+              >
                 <List className="size-4" />
                 List
               </Link>
             </Button>
             <Button asChild variant={board ? "primary" : "secondary"}>
-              <Link to={tasksHref({ board: true, q, priority, status: "" })}>
+              <Link
+                to={tasksHref({ board: true, q, priority, status: "", mine })}
+              >
                 <LayoutGrid className="size-4" />
                 Board
               </Link>
@@ -336,6 +352,18 @@ export function TasksPage() {
               Reset
             </Link>
           ) : null}
+          <Link
+            to={tasksHref({ board, q, priority, status, mine: !mine })}
+            aria-current={mine ? "true" : undefined}
+            className={cn(
+              "inline-flex min-h-9 items-center rounded-md border px-3 text-xs font-medium sm:ml-auto",
+              mine
+                ? "border-[var(--harbour-500)] bg-[var(--harbour-50)] text-[var(--harbour-700)]"
+                : "bg-paper hover:bg-muted",
+            )}
+          >
+            My tasks
+          </Link>
         </form>
 
         {board ? (
@@ -353,6 +381,8 @@ export function TasksPage() {
                 priority: task.priority,
                 engagementName: task.engagementName,
                 canEdit: task.canEdit,
+                assigneeName: task.assigneeName,
+                overdue: isOverdue(task),
                 dueLabel: task.dueAt
                   ? formatDateTime(task.dueAt, timeZone)
                   : "No due date",
@@ -387,6 +417,11 @@ export function TasksPage() {
                           <p className="mt-1 text-xs text-slate-500">
                             {task.description ?? "No description"}
                           </p>
+                          <p className="mt-1 text-xs text-slate-600">
+                            {task.assigneeName
+                              ? `Assigned to ${task.assigneeName}`
+                              : "Unassigned"}
+                          </p>
                           {task.engagementId && task.engagementName ? (
                             <Link
                               to={`/engagements/${encodeURIComponent(task.engagementId)}?view=tasks`}
@@ -414,11 +449,18 @@ export function TasksPage() {
                         statuses={statuses}
                         disabled={task.canEdit === false}
                       />
-                      <span className="text-xs text-slate-500">
-                        {task.dueAt
-                          ? formatDateTime(task.dueAt, timeZone)
-                          : "No due date"}
-                      </span>
+                      <div className="text-xs text-slate-500">
+                        {isOverdue(task) ? (
+                          <p>
+                            <OverdueLabel />
+                          </p>
+                        ) : null}
+                        <span>
+                          {task.dueAt
+                            ? formatDateTime(task.dueAt, timeZone)
+                            : "No due date"}
+                        </span>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -434,7 +476,14 @@ export function TasksPage() {
               pagination={pagination}
               label="Task pages"
               pageHref={(target) =>
-                tasksHref({ board: false, q, priority, status, page: target })
+                tasksHref({
+                  board: false,
+                  q,
+                  priority,
+                  status,
+                  mine,
+                  page: target,
+                })
               }
             />
           </div>

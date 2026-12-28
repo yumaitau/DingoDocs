@@ -183,7 +183,7 @@ describe("platform core pages", () => {
     ).toHaveAttribute("href", "/engagements/eng-1?view=tasks");
     expect(
       screen.getByRole("link", { name: /Quarterly review/i }),
-    ).toHaveAttribute("href", "/tasks");
+    ).toHaveAttribute("href", "/tasks?filter=mine");
     expect(
       screen.getByText("Harbour Bank · External Perimeter"),
     ).toBeInTheDocument();

@@ -59,6 +59,7 @@ type dashboardTask struct {
 	DueAt          *db.Time `json:"dueAt"`
 	// DueLabel is "Due <formatDateTime>" or "No due date".
 	DueLabel string `json:"dueLabel"`
+	Overdue  bool   `json:"overdue"`
 }
 
 type dashboardData struct {
@@ -201,7 +202,7 @@ where `+where+` order by f.updated_at desc, f.id desc limit 5`, a.Values()...)
 
 	{
 		var a db.Args
-		where := db.And("t.organisation_id = "+a.Add(org), "t.status in ('todo','in_progress','blocked')",
+		where := db.And("t.organisation_id = "+a.Add(org), "t.status in ('todo','in_progress','blocked')", "t.assignee_id = "+a.Add(actor.UserID),
 			"(t.engagement_id is null or (e.id is not null and e.deleted_at is null and c.id is not null and c.deleted_at is null))",
 			authz.EngagementVisibility(actor, "t.engagement_id", &a))
 		rows, err := q.Query(ctx, `select t.id, t.engagement_id::text, e.name, t.title, t.status::text, t.priority::text, t.due_at
@@ -223,6 +224,7 @@ where `+where+` order by t.due_at asc nulls last, t.id asc limit 5`, a.Values().
 			if due != nil {
 				t.DueAt = &db.Time{Time: *due}
 				t.DueLabel = "Due " + FormatDateTime(due, actor.TimeZone)
+				t.Overdue = due.Before(now) // these tasks are all open
 			}
 			out.AssignedTasks = append(out.AssignedTasks, t)
 		}

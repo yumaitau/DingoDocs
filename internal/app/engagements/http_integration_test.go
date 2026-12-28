@@ -1165,6 +1165,20 @@ values ($1, $2, $3, 'Undated urgent blocker', 'Awaiting VPN firewall rule', 'blo
 		t.Fatalf("tasks list filtered => %d %s", tFiltered.Status, string(tFiltered.Raw))
 	}
 
+	// "My tasks" keeps to the caller's tasks in the list and on the board.
+	e.exec(`update tasks set assignee_id = $1 where id = $2`, owner, undatedBlockedID)
+	for _, view := range []string{"", "&view=board"} {
+		mine := e.do("GET", "/api/app/engagements/tasks?filter=mine"+view, nil, ownerCookies, "")
+		rows := mine.Body["rows"].([]any)
+		if mine.Status != 200 || len(rows) != 1 || rows[0].(map[string]any)["id"] != undatedBlockedID || rows[0].(map[string]any)["assigneeName"] != "Scale Owner" {
+			t.Fatalf("my tasks %q => %d %s", view, mine.Status, string(mine.Raw))
+		}
+	}
+	unknown := e.do("GET", "/api/app/engagements/tasks?filter=everything", nil, ownerCookies, "")
+	if int(unknown.Body["pagination"].(map[string]any)["total"].(float64)) != 30 {
+		t.Fatalf("unknown filter => %s", string(unknown.Raw))
+	}
+
 	// Seed 28 additional clients (30 total) and verify /clients pagination & search.
 	for i := 1; i <= 28; i++ {
 		e.client(org, fmt.Sprintf("Paged Client %02d", i))

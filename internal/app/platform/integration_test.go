@@ -1048,8 +1048,11 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 		deletedTaskID, activeTaskID, activeFindingID := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
 		f.exec(`insert into tasks (id, organisation_id, engagement_id, assignee_id, title, status, due_at) values
 ($1,$2,$3,$4,'Hidden Deleted Eng Task 99','todo',now() - interval '1 day'),
-($5,$2,$6,$4,'Visible Active Eng Task 99','todo',now() + interval '1 day')`,
-			deletedTaskID, org, deletedEng, owner, activeTaskID, activeUpcoming)
+($5,$2,$6,$4,'Visible Active Eng Task 99','todo',now() + interval '1 day'),
+($7,$2,$6,$4,'My Late Task 99','todo',now() - interval '1 day'),
+($8,$2,$6,null,'Unassigned Late Task 99','todo',now() - interval '1 day'),
+($9,$2,$6,$10,'Colleague Late Task 99','todo',now() - interval '1 day')`,
+			deletedTaskID, org, deletedEng, owner, activeTaskID, activeUpcoming, httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID(), f.user("Dashboard Colleague"))
 		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, severity, status, author_id) values
 ($1,$2,$3,'DASH-099','Dashboard Context Finding','high','draft',$4)`,
 			activeFindingID, org, activeUpcoming, owner)
@@ -1094,6 +1097,16 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 			if rf.ID == activeFindingID && rf.EngagementName == "Active Upcoming 99" && rf.ClientName == "Dash Client" {
 				sawFindingContext = true
 			}
+		}
+		// "Your task queue" is the caller's own tasks, with late ones flagged.
+		overdue := map[string]bool{}
+		for _, tk := range dashResp.AssignedTasks {
+			overdue[tk.Title] = tk.Overdue
+		}
+		_, sawUnassigned := overdue["Unassigned Late Task 99"]
+		_, sawColleague := overdue["Colleague Late Task 99"]
+		if !overdue["My Late Task 99"] || overdue["Visible Active Eng Task 99"] || sawUnassigned || sawColleague {
+			t.Fatalf("task queue = %+v", dashResp.AssignedTasks)
 		}
 		if !sawTaskContext || !sawFindingContext {
 			t.Fatalf("expected engagement context on dashboard tasks and findings: tasks=%+v findings=%+v", dashResp.AssignedTasks, dashResp.RecentFindings)
