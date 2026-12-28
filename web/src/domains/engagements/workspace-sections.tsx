@@ -188,13 +188,19 @@ type MethodologyData = {
   };
 };
 
-function MethodologySection({ engagementId }: SectionProps) {
+function MethodologySection({ workspace, engagementId }: SectionProps) {
   const data = usePageData<MethodologyData>(
     `${P}/engagements/${encodeURIComponent(engagementId)}/methodology`,
   );
   if (data.isPending) return <Loading />;
   if (data.isError) return <LoadError error={data.error} />;
   const { runbooks, templates, links } = data.data;
+  const readOnly =
+    Boolean(workspace.engagement.archivedAt) ||
+    workspace.engagement.status === "archived" ||
+    workspace.engagement.status === "cancelled";
+  const canApplyRunbook = (workspace.canEditEngagement ?? true) && !readOnly;
+  const canUpdateStep = (workspace.canManageScope ?? true) && !readOnly;
   return (
     <Stack>
       <SectionHeader
@@ -202,31 +208,33 @@ function MethodologySection({ engagementId }: SectionProps) {
         description="Apply a published procedure, record execution status, and connect each test to its evidence, finding, or follow-up task."
         state={`${runbooks.length} applied`}
       />
-      <ActionDetails label="Apply published runbook" open={!runbooks.length}>
-        {templates.length ? (
-          <ActionForm
-            path={action(engagementId, "apply-runbook-template")}
-            className="flex flex-col gap-3 sm:flex-row sm:items-end"
-          >
-            <Field label="Runbook">
-              <select className={field} name="templateId" required>
-                <option value="">Select procedure</option>
-                {templates.map((template) => (
-                  <option key={template.id} value={template.id}>
-                    {template.name} · v{template.version} ·{" "}
-                    {template.steps.length} steps
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Button type="submit">Apply snapshot</Button>
-          </ActionForm>
-        ) : (
-          <p className="text-sm text-slate-500">
-            Publish a reusable procedure in Runbooks before applying it here.
-          </p>
-        )}
-      </ActionDetails>
+      {canApplyRunbook ? (
+        <ActionDetails label="Apply published runbook" open={!runbooks.length}>
+          {templates.length ? (
+            <ActionForm
+              path={action(engagementId, "apply-runbook-template")}
+              className="flex flex-col gap-3 sm:flex-row sm:items-end"
+            >
+              <Field label="Runbook">
+                <select className={field} name="templateId" required>
+                  <option value="">Select procedure</option>
+                  {templates.map((template) => (
+                    <option key={template.id} value={template.id}>
+                      {template.name} · v{template.version} ·{" "}
+                      {template.steps.length} steps
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Button type="submit">Apply snapshot</Button>
+            </ActionForm>
+          ) : (
+            <p className="text-sm text-slate-500">
+              Publish a reusable procedure in Runbooks before applying it here.
+            </p>
+          )}
+        </ActionDetails>
+      ) : null}
 
       {runbooks.map((runbook) => {
         const terminal = runbook.steps.filter((step) =>
@@ -280,90 +288,94 @@ function MethodologySection({ engagementId }: SectionProps) {
                       {step.status.replaceAll("_", " ")}
                     </StatusPill>
                   </div>
-                  <details className="mt-4 rounded-lg border bg-[var(--mist)]">
-                    <summary className="cursor-pointer p-3 text-sm font-medium">
-                      Update execution record
-                    </summary>
-                    <ActionForm
-                      key={`${step.id}-${step.status}-${step.notes ?? ""}-${step.findingId ?? ""}-${step.evidenceId ?? ""}-${step.taskId ?? ""}`}
-                      path={action(
-                        engagementId,
-                        `runbook-steps/${encodeURIComponent(step.id)}/update`,
-                      )}
-                      reset={false}
-                      className="grid gap-3 border-t p-4 lg:grid-cols-2"
-                    >
-                      <Field label="Execution status">
-                        <select
-                          className={field}
-                          name="status"
-                          defaultValue={step.status}
-                        >
-                          <option value="not_started">Not started</option>
-                          <option value="in_progress">In progress</option>
-                          <option value="completed">Completed</option>
-                          <option value="blocked">Blocked</option>
-                          <option value="not_applicable">Not applicable</option>
-                        </select>
-                      </Field>
-                      <Field label="Testing notes">
-                        <textarea
-                          className={area}
-                          name="notes"
-                          rows={3}
-                          maxLength={10000}
-                          defaultValue={step.notes ?? ""}
-                        />
-                      </Field>
-                      <Field label="Linked finding">
-                        <select
-                          className={field}
-                          name="findingId"
-                          defaultValue={step.findingId ?? ""}
-                        >
-                          <option value="">None</option>
-                          {links.findings.map((finding) => (
-                            <option key={finding.id} value={finding.id}>
-                              {finding.title
-                                ? `${finding.label} · ${finding.title}`
-                                : finding.label}
+                  {canUpdateStep ? (
+                    <details className="mt-4 rounded-lg border bg-[var(--mist)]">
+                      <summary className="cursor-pointer p-3 text-sm font-medium">
+                        Update execution record
+                      </summary>
+                      <ActionForm
+                        key={`${step.id}-${step.status}-${step.notes ?? ""}-${step.findingId ?? ""}-${step.evidenceId ?? ""}-${step.taskId ?? ""}`}
+                        path={action(
+                          engagementId,
+                          `runbook-steps/${encodeURIComponent(step.id)}/update`,
+                        )}
+                        reset={false}
+                        className="grid gap-3 border-t p-4 lg:grid-cols-2"
+                      >
+                        <Field label="Execution status">
+                          <select
+                            className={field}
+                            name="status"
+                            defaultValue={step.status}
+                          >
+                            <option value="not_started">Not started</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="completed">Completed</option>
+                            <option value="blocked">Blocked</option>
+                            <option value="not_applicable">
+                              Not applicable
                             </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label="Linked evidence">
-                        <select
-                          className={field}
-                          name="evidenceId"
-                          defaultValue={step.evidenceId ?? ""}
-                        >
-                          <option value="">None</option>
-                          {links.evidence.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.label}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label="Linked task">
-                        <select
-                          className={field}
-                          name="taskId"
-                          defaultValue={step.taskId ?? ""}
-                        >
-                          <option value="">None</option>
-                          {links.tasks.map((task) => (
-                            <option key={task.id} value={task.id}>
-                              {task.label}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <div className="flex items-end">
-                        <Button type="submit">Save execution record</Button>
-                      </div>
-                    </ActionForm>
-                  </details>
+                          </select>
+                        </Field>
+                        <Field label="Testing notes">
+                          <textarea
+                            className={area}
+                            name="notes"
+                            rows={3}
+                            maxLength={10000}
+                            defaultValue={step.notes ?? ""}
+                          />
+                        </Field>
+                        <Field label="Linked finding">
+                          <select
+                            className={field}
+                            name="findingId"
+                            defaultValue={step.findingId ?? ""}
+                          >
+                            <option value="">None</option>
+                            {links.findings.map((finding) => (
+                              <option key={finding.id} value={finding.id}>
+                                {finding.title
+                                  ? `${finding.label} · ${finding.title}`
+                                  : finding.label}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <Field label="Linked evidence">
+                          <select
+                            className={field}
+                            name="evidenceId"
+                            defaultValue={step.evidenceId ?? ""}
+                          >
+                            <option value="">None</option>
+                            {links.evidence.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.label}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <Field label="Linked task">
+                          <select
+                            className={field}
+                            name="taskId"
+                            defaultValue={step.taskId ?? ""}
+                          >
+                            <option value="">None</option>
+                            {links.tasks.map((task) => (
+                              <option key={task.id} value={task.id}>
+                                {task.label}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <div className="flex items-end">
+                          <Button type="submit">Save execution record</Button>
+                        </div>
+                      </ActionForm>
+                    </details>
+                  ) : null}
                 </li>
               ))}
             </ol>
@@ -388,6 +400,7 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
     workspace.engagement.status === "archived" ||
     workspace.engagement.status === "cancelled";
   const canManageScope = (workspace.canManageScope ?? true) && !readOnly;
+  const canEditEngagement = (workspace.canEditEngagement ?? true) && !readOnly;
   return (
     <Stack>
       <SectionHeader
@@ -400,109 +413,128 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
         }
       />
       {!draft ? (
-        <ActionDetails label={current ? "Create new version" : "Create scope"}>
-          <ActionForm
-            path={action(engagementId, "create-scope-draft")}
-            className="space-y-3"
+        canManageScope ? (
+          <ActionDetails
+            label={current ? "Create new version" : "Create scope"}
           >
-            <Field label="Change summary">
-              <input
-                className={field}
-                name="changeSummary"
-                required
-                minLength={3}
-                maxLength={500}
-              />
-            </Field>
-            <Button type="submit">
-              <Plus className="size-4" />
-              Create draft
-            </Button>
-          </ActionForm>
-        </ActionDetails>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <ActionDetails label="Add scope item" open>
             <ActionForm
-              path={action(engagementId, "add-scope-item")}
-              reset
-              className="grid gap-3 sm:grid-cols-2"
+              path={action(engagementId, "create-scope-draft")}
+              className="space-y-3"
             >
-              <input type="hidden" name="scopeVersionId" value={draft.id} />
-              <Field label="Name">
-                <input className={field} name="name" maxLength={160} required />
-              </Field>
-              <Field label="Type">
+              <Field label="Change summary">
                 <input
                   className={field}
-                  name="type"
-                  placeholder="Web application"
-                  maxLength={80}
+                  name="changeSummary"
                   required
+                  minLength={3}
+                  maxLength={500}
                 />
               </Field>
-              <Field label="Target" wide>
-                <input
-                  className={field}
-                  name="value"
-                  maxLength={2000}
-                  required
-                />
-              </Field>
-              <Field label="Environment">
-                <input className={field} name="environment" maxLength={80} />
-              </Field>
-              <Field label="Scope state">
-                <select
-                  className={field}
-                  name="scopeStatus"
-                  defaultValue="in_scope"
-                >
-                  <option value="in_scope">In scope</option>
-                  <option value="excluded">Excluded</option>
-                </select>
-              </Field>
-              <Field label="Exclusion reason" wide>
-                <textarea
-                  className={area}
-                  name="exclusionReason"
-                  rows={2}
-                  maxLength={10000}
-                />
-              </Field>
-              <Field label="Testing restrictions" wide>
-                <textarea
-                  className={area}
-                  name="testingRestrictions"
-                  rows={2}
-                  maxLength={10000}
-                />
-              </Field>
-              <Field label="Approved methods (comma-separated)" wide>
-                <input className={field} name="approvedMethods" />
-              </Field>
-              <Button type="submit">Add item</Button>
-            </ActionForm>
-          </ActionDetails>
-          <div className="rounded-xl border bg-paper p-5">
-            <h3 className="font-semibold">Approve version {draft.version}</h3>
-            <p className="mt-1 text-sm text-slate-500">
-              Approval freezes this version. Further changes create another
-              version.
-            </p>
-            <ActionForm
-              path={action(engagementId, "approve-scope-version")}
-              className="mt-4"
-            >
-              <input type="hidden" name="scopeVersionId" value={draft.id} />
               <Button type="submit">
-                <CheckCircle2 className="size-4" />
-                Approve scope
+                <Plus className="size-4" />
+                Create draft
               </Button>
             </ActionForm>
-          </div>
+          </ActionDetails>
+        ) : null
+      ) : canManageScope || canEditEngagement ? (
+        <div
+          className={
+            canManageScope && canEditEngagement
+              ? "grid grid-cols-1 gap-4 xl:grid-cols-2"
+              : "grid grid-cols-1 gap-4"
+          }
+        >
+          {canManageScope ? (
+            <ActionDetails label="Add scope item" open>
+              <ActionForm
+                path={action(engagementId, "add-scope-item")}
+                reset
+                className="grid gap-3 sm:grid-cols-2"
+              >
+                <input type="hidden" name="scopeVersionId" value={draft.id} />
+                <Field label="Name">
+                  <input
+                    className={field}
+                    name="name"
+                    maxLength={160}
+                    required
+                  />
+                </Field>
+                <Field label="Type">
+                  <input
+                    className={field}
+                    name="type"
+                    placeholder="Web application"
+                    maxLength={80}
+                    required
+                  />
+                </Field>
+                <Field label="Target" wide>
+                  <input
+                    className={field}
+                    name="value"
+                    maxLength={2000}
+                    required
+                  />
+                </Field>
+                <Field label="Environment">
+                  <input className={field} name="environment" maxLength={80} />
+                </Field>
+                <Field label="Scope state">
+                  <select
+                    className={field}
+                    name="scopeStatus"
+                    defaultValue="in_scope"
+                  >
+                    <option value="in_scope">In scope</option>
+                    <option value="excluded">Excluded</option>
+                  </select>
+                </Field>
+                <Field label="Exclusion reason" wide>
+                  <textarea
+                    className={area}
+                    name="exclusionReason"
+                    rows={2}
+                    maxLength={10000}
+                  />
+                </Field>
+                <Field label="Testing restrictions" wide>
+                  <textarea
+                    className={area}
+                    name="testingRestrictions"
+                    rows={2}
+                    maxLength={10000}
+                  />
+                </Field>
+                <Field label="Approved methods (comma-separated)" wide>
+                  <input className={field} name="approvedMethods" />
+                </Field>
+                <Button type="submit">Add item</Button>
+              </ActionForm>
+            </ActionDetails>
+          ) : null}
+          {canEditEngagement ? (
+            <div className="rounded-xl border bg-paper p-5">
+              <h3 className="font-semibold">Approve version {draft.version}</h3>
+              <p className="mt-1 text-sm text-slate-500">
+                Approval freezes this version. Further changes create another
+                version.
+              </p>
+              <ActionForm
+                path={action(engagementId, "approve-scope-version")}
+                className="mt-4"
+              >
+                <input type="hidden" name="scopeVersionId" value={draft.id} />
+                <Button type="submit">
+                  <CheckCircle2 className="size-4" />
+                  Approve scope
+                </Button>
+              </ActionForm>
+            </div>
+          ) : null}
         </div>
-      )}
+      ) : null}
       <RecordList empty="No scope items in this version.">
         {workspace.currentScopeItems.map((item) => (
           <article key={item.id} className="border-b p-4 last:border-b-0">
@@ -547,7 +579,7 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
                 Reason: {item.exclusionReason}
               </p>
             ) : null}
-            {draft ? (
+            {draft && canManageScope ? (
               <details className="mt-3 rounded-md border p-3">
                 <summary className="cursor-pointer text-sm font-medium">
                   Edit item
@@ -959,10 +991,21 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
 
 function RulesSection({ workspace, engagementId, userId }: SectionProps) {
   const latest = workspace.rules[0];
+  const readOnly =
+    Boolean(workspace.engagement.archivedAt) ||
+    workspace.engagement.status === "archived" ||
+    workspace.engagement.status === "cancelled";
+  const canManageScope = (workspace.canManageScope ?? true) && !readOnly;
+  const canEditEngagement = (workspace.canEditEngagement ?? true) && !readOnly;
   const acknowledged = latest
     ? workspace.ruleAcknowledgements.some(
         (entry) => entry.rulesId === latest.id && entry.userId === userId,
       )
+    : false;
+  const showRulesAction = latest
+    ? !latest.approvedAt
+      ? canEditEngagement
+      : acknowledged || canManageScope
     : false;
   return (
     <Stack>
@@ -1003,24 +1046,26 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
               value={latest.escalationProcedure ?? "Not specified"}
             />
           </dl>
-          <div className="mt-4 flex flex-wrap gap-2">
-            {!latest.approvedAt ? (
-              <ActionForm path={action(engagementId, "approve-rules")}>
-                <input type="hidden" name="rulesId" value={latest.id} />
-                <Button type="submit">Approve rules</Button>
-              </ActionForm>
-            ) : !acknowledged ? (
-              <ActionForm path={action(engagementId, "acknowledge-rules")}>
-                <input type="hidden" name="rulesId" value={latest.id} />
-                <Button type="submit">Acknowledge rules</Button>
-              </ActionForm>
-            ) : (
-              <StatusPill tone="success">Acknowledged</StatusPill>
-            )}
-          </div>
+          {showRulesAction ? (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {!latest.approvedAt ? (
+                <ActionForm path={action(engagementId, "approve-rules")}>
+                  <input type="hidden" name="rulesId" value={latest.id} />
+                  <Button type="submit">Approve rules</Button>
+                </ActionForm>
+              ) : !acknowledged ? (
+                <ActionForm path={action(engagementId, "acknowledge-rules")}>
+                  <input type="hidden" name="rulesId" value={latest.id} />
+                  <Button type="submit">Acknowledge rules</Button>
+                </ActionForm>
+              ) : (
+                <StatusPill tone="success">Acknowledged</StatusPill>
+              )}
+            </div>
+          ) : null}
         </article>
       ) : null}
-      {latest?.approvedAt || !latest ? (
+      {(latest?.approvedAt || !latest) && canManageScope ? (
         <ActionDetails
           label={latest ? "Create new version" : "Create rules"}
           open={!latest}

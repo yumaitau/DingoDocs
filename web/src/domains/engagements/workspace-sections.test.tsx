@@ -1469,4 +1469,179 @@ describe("Managed engagement workspace sections", () => {
       screen.getByText("Verified SSO redirect handling."),
     ).toBeInTheDocument();
   });
+
+  it("gates Scope, Rules of Engagement, and Methodology controls on canManageScope, canEditEngagement, and archived status", async () => {
+    const methodologyPayload = {
+      runbooks: [
+        {
+          id: "erb-1",
+          templateName: "Web App Baseline",
+          templateVersion: 1,
+          status: "in_progress",
+          steps: [
+            {
+              id: "step-1",
+              position: 1,
+              title: "Check auth headers",
+              objective: "Verify session hardening",
+              procedure: "Inspect Set-Cookie attributes.",
+              expectedEvidence: "HTTP response capture",
+              status: "not_started",
+              notes: null,
+              findingId: null,
+              evidenceId: null,
+              taskId: null,
+            },
+          ],
+        },
+      ],
+      templates: [
+        {
+          id: "rt-1",
+          name: "Web App Baseline",
+          version: 1,
+          status: "published",
+          steps: [
+            { id: "ts-1", position: 1, title: "Step 1", procedure: "Do 1" },
+          ],
+        },
+      ],
+      links: { findings: [], evidence: [], tasks: [] },
+    };
+
+    // Consultant: canManageScope=true, canEditEngagement=false
+    const consultantWs = sampleWorkspace({
+      canManageScope: true,
+      canEditEngagement: false,
+      currentScope: {
+        id: "sv-1",
+        version: 1,
+        status: "draft",
+        changeSummary: "Initial",
+        createdBy: "user-1",
+      },
+      currentScopeItems: [
+        {
+          id: "si-1",
+          name: "Customer API",
+          type: "API",
+          value: "https://api.example.test",
+          scopeStatus: "in_scope",
+          exclusionReason: null,
+          testingRestrictions: null,
+        },
+      ],
+      rules: [
+        {
+          id: "r-1",
+          version: 1,
+          approvedAt: null,
+          permittedTestTimes: "Business hours",
+          sourceIpAddresses: ["203.0.113.10"],
+          approvedTooling: ["Burp"],
+          prohibitedTechniques: ["DoS"],
+          stopTestingProcedure: "Call SOC",
+          escalationProcedure: "Email CISO",
+        },
+      ],
+    });
+
+    stubWorkspaceApi(consultantWs, { methodology: methodologyPayload });
+    mount(<EngagementWorkspaceSection {...baseProps} title="Scope" />);
+    expect(await screen.findByText("Add scope item")).toBeInTheDocument();
+    expect(screen.getByText("Edit item")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve scope" })).toBeNull();
+
+    cleanup();
+    stubWorkspaceApi(consultantWs, { methodology: methodologyPayload });
+    mount(
+      <EngagementWorkspaceSection {...baseProps} title="Rules of Engagement" />,
+    );
+    expect(await screen.findByText("Business hours")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve rules" })).toBeNull();
+
+    cleanup();
+    stubWorkspaceApi(consultantWs, { methodology: methodologyPayload });
+    mount(<EngagementWorkspaceSection {...baseProps} title="Methodology" />);
+    expect(await screen.findByText("Web App Baseline")).toBeInTheDocument();
+    expect(screen.queryByText("Apply published runbook")).toBeNull();
+    expect(screen.getByText("Update execution record")).toBeInTheDocument();
+
+    // Read-only reviewer: canManageScope=false, canEditEngagement=false
+    const viewerWs = sampleWorkspace({
+      canManageScope: false,
+      canEditEngagement: false,
+      currentScope: consultantWs.currentScope,
+      currentScopeItems: consultantWs.currentScopeItems,
+      rules: [
+        {
+          ...consultantWs.rules[0],
+          approvedAt: "2026-08-01T00:00:00Z",
+        },
+      ],
+    });
+
+    cleanup();
+    stubWorkspaceApi(viewerWs, { methodology: methodologyPayload });
+    mount(<EngagementWorkspaceSection {...baseProps} title="Scope" />);
+    expect(await screen.findByText("Customer API")).toBeInTheDocument();
+    expect(screen.queryByText("Add scope item")).toBeNull();
+    expect(screen.queryByText("Edit item")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve scope" })).toBeNull();
+
+    cleanup();
+    stubWorkspaceApi(viewerWs, { methodology: methodologyPayload });
+    mount(
+      <EngagementWorkspaceSection {...baseProps} title="Rules of Engagement" />,
+    );
+    expect(await screen.findByText("Business hours")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Acknowledge rules" }),
+    ).toBeNull();
+    expect(screen.queryByText("Create new version")).toBeNull();
+
+    cleanup();
+    stubWorkspaceApi(viewerWs, { methodology: methodologyPayload });
+    mount(<EngagementWorkspaceSection {...baseProps} title="Methodology" />);
+    expect(await screen.findByText("Web App Baseline")).toBeInTheDocument();
+    expect(screen.queryByText("Apply published runbook")).toBeNull();
+    expect(screen.queryByText("Update execution record")).toBeNull();
+
+    // Archived engagement: hides write/approve controls even when flags are true
+    const archivedWs = sampleWorkspace({
+      engagement: sampleEngagement({
+        status: "archived",
+        archivedAt: "2026-09-01T00:00:00Z",
+      }),
+      canManageScope: true,
+      canEditEngagement: true,
+      rules: [
+        {
+          ...consultantWs.rules[0],
+          approvedAt: "2026-08-01T00:00:00Z",
+        },
+      ],
+      ruleAcknowledgements: [
+        {
+          rulesId: "r-1",
+          userId: baseProps.userId,
+        },
+      ],
+    });
+
+    cleanup();
+    stubWorkspaceApi(archivedWs, { methodology: methodologyPayload });
+    mount(
+      <EngagementWorkspaceSection {...baseProps} title="Rules of Engagement" />,
+    );
+    expect(await screen.findByText("Acknowledged")).toBeInTheDocument();
+    expect(screen.queryByText("Create new version")).toBeNull();
+
+    cleanup();
+    stubWorkspaceApi(archivedWs, { methodology: methodologyPayload });
+    mount(<EngagementWorkspaceSection {...baseProps} title="Methodology" />);
+    expect(await screen.findByText("Web App Baseline")).toBeInTheDocument();
+    expect(screen.queryByText("Apply published runbook")).toBeNull();
+    expect(screen.queryByText("Update execution record")).toBeNull();
+  });
 });
