@@ -897,6 +897,15 @@ describe("Managed engagement workspace sections", () => {
       screen.getByText("Snapshot v1 · 1/2 steps complete"),
     ).toBeInTheDocument();
 
+    // What was recorded shows without opening the edit form.
+    expect(
+      screen.getByText("TLS 1.3 enforced", { selector: "p" }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "tls-scan.txt" })).toHaveAttribute(
+      "href",
+      `/engagements/${engagementId}?view=evidence`,
+    );
+
     // Finding options omit dangling separator when title is missing.
     expect(
       screen.getAllByRole("option", { name: "F-001 · Session fixation" }),
@@ -943,6 +952,59 @@ describe("Managed engagement workspace sections", () => {
         taskId: "",
       },
     });
+  });
+
+  it("keeps a link the user cannot open, and can hide finished steps", async () => {
+    const step = {
+      objective: null,
+      procedure: "Do it.",
+      expectedEvidence: null,
+      notes: null,
+      findingId: null,
+      evidenceId: null,
+      taskId: null,
+    };
+    const posts = stubWorkspaceApi(sampleWorkspace(), {
+      methodology: {
+        templates: [],
+        runbooks: [
+          {
+            id: "rb-1",
+            templateName: "Web Baseline",
+            templateVersion: 1,
+            status: "in_progress",
+            steps: Array.from({ length: 6 }, (_, index) => ({
+              ...step,
+              id: `step-${index}`,
+              position: index + 1,
+              title: `Step title ${index + 1}`,
+              status: index ? "not_started" : "completed",
+              evidenceId: index ? null : "ev-hidden",
+              completedAt: index ? null : "2026-12-01T00:00:00.000Z",
+            })),
+          },
+        ],
+        links: { findings: [], evidence: [], tasks: [] },
+      },
+    });
+    mount(<EngagementWorkspaceSection {...baseProps} title="Methodology" />);
+    expect(
+      await screen.findByText("Evidence: linked, but not available to you"),
+    ).toBeVisible();
+    expect(screen.getByText(/^Completed 1 Dec 2026/)).toBeVisible();
+    fireEvent.submit(
+      screen
+        .getAllByRole("button", { name: "Save execution record" })[0]!
+        .closest("form")!,
+    );
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toMatchObject({ evidenceId: "ev-hidden" });
+
+    fireEvent.click(
+      screen.getByLabelText("Show outstanding steps only (5 of 6)"),
+    );
+    expect(screen.queryByText("1. Step title 1")).toBeNull();
+    expect(screen.getByText("2. Step title 2")).toBeVisible();
   });
 
   it("renders Notes, Timeline, Tasks, and Time Tracking sections and submits each form", async () => {

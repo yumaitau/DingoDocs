@@ -62,6 +62,12 @@ func decodeInput(r *http.Request, optional bool) (input, error) {
 	return input{m: obj}, nil
 }
 
+// has reports whether the caller sent key at all, even as null.
+func (in input) has(key string) bool {
+	_, ok := in.m[key]
+	return ok
+}
+
 // get mirrors Object.fromEntries(formData): repeated fields keep the LAST
 // value. Returns (nil, false) when absent.
 func (in input) get(key string) (any, bool) {

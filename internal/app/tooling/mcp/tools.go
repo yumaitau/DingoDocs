@@ -511,7 +511,7 @@ var Tools = []*Tool{
 	},
 	{
 		Name: "complete_runbook_step", Title: "Complete a runbook step",
-		Description:    "Update an engagement runbook step status (defaults to completed) with optional notes and links. Does not delete runbooks.",
+		Description:    "Update an engagement runbook step status (defaults to completed) with optional notes and links. Notes and links that are left out stay as they were; pass null to remove a link. Does not delete runbooks.",
 		RequiredScopes: []string{"engagements:write"}, Annotations: writes,
 		InputSchema: Obj(
 			F("engagementId", uuid()),

@@ -8,6 +8,7 @@
 // imported from web/src/domains/<owner>/workspace.tsx (ARCHITECTURE.md §9.2).
 import { CheckCircle2, Clock3, Download, Plus } from "lucide-react";
 import { lazy, Suspense, useState, type ComponentType } from "react";
+import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -29,6 +30,7 @@ import {
 import type {
   EngagementRunbook,
   LinkOption,
+  RunbookStep,
   RunbookTemplate,
   Workspace,
 } from "./types";
@@ -194,7 +196,118 @@ type MethodologyData = {
   };
 };
 
-function MethodologySection({ workspace, engagementId }: SectionProps) {
+const finishedStep = (step: RunbookStep) =>
+  ["completed", "not_applicable"].includes(step.status);
+
+/** What was recorded against a step, for everyone who can see it. */
+function StepRecord({
+  step,
+  links,
+  completedBy,
+  engagementId,
+  timeZone,
+}: {
+  step: RunbookStep;
+  links: MethodologyData["links"];
+  completedBy?: string;
+  engagementId: string;
+  timeZone: string;
+}) {
+  const view = (name: string) =>
+    `/engagements/${encodeURIComponent(engagementId)}?view=${name}`;
+  const linked = [
+    {
+      kind: "Finding",
+      id: step.findingId,
+      options: links.findings,
+      to: `${view("findings")}&finding=${encodeURIComponent(step.findingId ?? "")}`,
+    },
+    {
+      kind: "Evidence",
+      id: step.evidenceId,
+      options: links.evidence,
+      to: view("evidence"),
+    },
+    {
+      kind: "Task",
+      id: step.taskId,
+      options: links.tasks,
+      to: view("tasks"),
+    },
+  ].filter((item) => item.id);
+  const completedAt = finishedStep(step) ? step.completedAt : null;
+  if (!step.notes && !linked.length && !completedAt) return null;
+  return (
+    <div className="mt-3 max-w-3xl space-y-2 rounded-lg bg-muted p-3 text-sm">
+      {step.notes ? (
+        <p className="whitespace-pre-wrap wrap-anywhere">{step.notes}</p>
+      ) : null}
+      {linked.length ? (
+        <ul className="space-y-1">
+          {linked.map(({ kind, id, options, to }) => {
+            const option = options.find((item) => item.id === id);
+            return (
+              <li key={kind}>
+                {kind}:{" "}
+                {option ? (
+                  <Link
+                    to={to}
+                    className="font-medium text-[var(--harbour-700)] hover:underline"
+                  >
+                    {linkLabel(option)}
+                  </Link>
+                ) : (
+                  "linked, but not available to you"
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {completedAt ? (
+        <p className="text-xs text-slate-600">
+          {step.status === "completed" ? "Completed" : "Marked not applicable"}{" "}
+          {formatDateTime(completedAt, timeZone)}
+          {completedBy ? ` by ${completedBy}` : ""}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function linkLabel(option: LinkOption) {
+  return option.title ? `${option.label} · ${option.title}` : option.label;
+}
+
+/** Drop-down options, including a current link the user cannot open. */
+function LinkOptions({
+  options,
+  current,
+}: {
+  options: LinkOption[];
+  current: string | null;
+}) {
+  return (
+    <>
+      <option value="">None</option>
+      {current && !options.some((option) => option.id === current) ? (
+        <option value={current}>Keep the current link</option>
+      ) : null}
+      {options.map((option) => (
+        <option key={option.id} value={option.id}>
+          {linkLabel(option)}
+        </option>
+      ))}
+    </>
+  );
+}
+
+function MethodologySection({
+  workspace,
+  engagementId,
+  timeZone,
+}: SectionProps) {
+  const [outstandingOnly, setOutstandingOnly] = useState(false);
   const data = usePageData<MethodologyData>(
     `${P}/engagements/${encodeURIComponent(engagementId)}/methodology`,
   );
@@ -207,6 +320,15 @@ function MethodologySection({ workspace, engagementId }: SectionProps) {
     workspace.engagement.status === "cancelled";
   const canApplyRunbook = (workspace.canEditEngagement ?? true) && !readOnly;
   const canUpdateStep = (workspace.canManageScope ?? true) && !readOnly;
+  const memberNames = new Map(
+    [...workspace.availableMembers, ...workspace.members].map((member) => [
+      member.userId,
+      member.name,
+    ]),
+  );
+  const allSteps = runbooks.flatMap((runbook) => runbook.steps);
+  const stepCount = allSteps.length;
+  const finishedCount = allSteps.filter(finishedStep).length;
   return (
     <Stack>
       <SectionHeader
@@ -242,10 +364,23 @@ function MethodologySection({ workspace, engagementId }: SectionProps) {
         </ActionDetails>
       ) : null}
 
+      {finishedCount && stepCount > 5 ? (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={outstandingOnly}
+            onChange={(event) => setOutstandingOnly(event.target.checked)}
+          />
+          Show outstanding steps only ({stepCount - finishedCount} of{" "}
+          {stepCount})
+        </label>
+      ) : null}
+
       {runbooks.map((runbook) => {
-        const terminal = runbook.steps.filter((step) =>
-          ["completed", "not_applicable"].includes(step.status),
-        ).length;
+        const terminal = runbook.steps.filter(finishedStep).length;
+        const steps = outstandingOnly
+          ? runbook.steps.filter((step) => !finishedStep(step))
+          : runbook.steps;
         const progress = runbook.steps.length
           ? Math.round((terminal / runbook.steps.length) * 100)
           : 0;
@@ -269,7 +404,12 @@ function MethodologySection({ workspace, engagementId }: SectionProps) {
               </div>
             </div>
             <ol className="divide-y">
-              {runbook.steps.map((step) => (
+              {!steps.length && runbook.steps.length ? (
+                <li className="p-5 text-sm text-slate-600">
+                  Every step in this runbook is finished.
+                </li>
+              ) : null}
+              {steps.map((step) => (
                 <li key={step.id} className="p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="max-w-3xl">
@@ -294,6 +434,17 @@ function MethodologySection({ workspace, engagementId }: SectionProps) {
                       {step.status.replaceAll("_", " ")}
                     </StatusPill>
                   </div>
+                  <StepRecord
+                    step={step}
+                    links={links}
+                    completedBy={
+                      step.completedBy
+                        ? memberNames.get(step.completedBy)
+                        : undefined
+                    }
+                    engagementId={engagementId}
+                    timeZone={timeZone}
+                  />
                   {canUpdateStep ? (
                     <details className="mt-4 rounded-lg border bg-[var(--mist)]">
                       <summary className="cursor-pointer p-3 text-sm font-medium">
@@ -338,14 +489,10 @@ function MethodologySection({ workspace, engagementId }: SectionProps) {
                             name="findingId"
                             defaultValue={step.findingId ?? ""}
                           >
-                            <option value="">None</option>
-                            {links.findings.map((finding) => (
-                              <option key={finding.id} value={finding.id}>
-                                {finding.title
-                                  ? `${finding.label} · ${finding.title}`
-                                  : finding.label}
-                              </option>
-                            ))}
+                            <LinkOptions
+                              options={links.findings}
+                              current={step.findingId}
+                            />
                           </select>
                         </Field>
                         <Field label="Linked evidence">
@@ -354,12 +501,10 @@ function MethodologySection({ workspace, engagementId }: SectionProps) {
                             name="evidenceId"
                             defaultValue={step.evidenceId ?? ""}
                           >
-                            <option value="">None</option>
-                            {links.evidence.map((item) => (
-                              <option key={item.id} value={item.id}>
-                                {item.label}
-                              </option>
-                            ))}
+                            <LinkOptions
+                              options={links.evidence}
+                              current={step.evidenceId}
+                            />
                           </select>
                         </Field>
                         <Field label="Linked task">
@@ -368,12 +513,10 @@ function MethodologySection({ workspace, engagementId }: SectionProps) {
                             name="taskId"
                             defaultValue={step.taskId ?? ""}
                           >
-                            <option value="">None</option>
-                            {links.tasks.map((task) => (
-                              <option key={task.id} value={task.id}>
-                                {task.label}
-                              </option>
-                            ))}
+                            <LinkOptions
+                              options={links.tasks}
+                              current={step.taskId}
+                            />
                           </select>
                         </Field>
                         <div className="flex items-end">
@@ -1327,7 +1470,9 @@ function NotesSection({
               <select className={field} name="visibility">
                 <option value="private">Private</option>
                 <option value="team">Team</option>
-                <option value="client">Client visible</option>
+                {workspace.canApproveFindings === false ? null : (
+                  <option value="client">Client visible</option>
+                )}
               </select>
             </Field>
             <Field label="Title" wide>
@@ -1686,10 +1831,12 @@ function TimelineSection({
                 placeholder="T1566, T1566.001"
               />
             </Field>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="clientVisible" />
-              Client visible
-            </label>
+            {workspace.canApproveFindings === false ? null : (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="clientVisible" />
+                Client visible
+              </label>
+            )}
             <Button type="submit">Add event</Button>
           </ActionForm>
         </ActionDetails>

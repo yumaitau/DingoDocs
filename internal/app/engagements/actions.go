@@ -1541,6 +1541,7 @@ func (h *handlers) updateEngagementRunbookStep(w http.ResponseWriter, r *http.Re
 	h.finish(w, r, actor, func(ctx context.Context, a Actor) error {
 		_, err := h.s.UpdateEngagementRunbookStep(ctx, a, StepUpdate{
 			EngagementID: id, StepID: stepID, Status: *status, Notes: notes, FindingID: findingID, EvidenceID: evidenceID, TaskID: taskID,
+			KeepFinding: !in.has("findingId"), KeepEvidence: !in.has("evidenceId"), KeepTask: !in.has("taskId"),
 		})
 		return err
 	})

@@ -283,11 +283,13 @@ values ($1, $2, $3, $4, $5, $6, $7, $8)`, a.OrganisationID, runbook.ID, st.Posit
 
 // StepUpdate mirrors updateEngagementRunbookStep input. Notes nil means
 // "leave unchanged" (Drizzle skips undefined); FindingID/EvidenceID/TaskID
-// nil means null.
+// nil means null, unless the matching Keep field says the caller did not
+// mention the link, which leaves it unchanged.
 type StepUpdate struct {
-	EngagementID, StepID, Status  string
-	Notes                         *string
-	FindingID, EvidenceID, TaskID *string
+	EngagementID, StepID, Status        string
+	Notes                               *string
+	FindingID, EvidenceID, TaskID       *string
+	KeepFinding, KeepEvidence, KeepTask bool
 }
 
 // UpdateEngagementRunbookStep mirrors updateEngagementRunbookStep.
@@ -341,18 +343,32 @@ where id = $1 and organisation_id = $2 and engagement_runbook_id = $3 limit 1 fo
 		if err != nil {
 			return err
 		}
+		if in.KeepFinding {
+			in.FindingID = current.FindingID
+		}
+		if in.KeepEvidence {
+			in.EvidenceID = current.EvidenceID
+		}
+		if in.KeepTask {
+			in.TaskID = current.TaskID
+		}
 		canViewRestricted := false
-		if in.EvidenceID != nil && *in.EvidenceID != "" {
+		if in.EvidenceID != nil && *in.EvidenceID != "" && *in.EvidenceID != deref(current.EvidenceID) {
 			var err error
 			if canViewRestricted, err = s.actorCanViewRestricted(ctx, a, in.EngagementID); err != nil {
 				return err
 			}
 		}
 		for _, link := range []struct {
-			table   string
-			id      *string
-			deleted bool
-		}{{"findings", in.FindingID, true}, {"evidence", in.EvidenceID, true}, {"tasks", in.TaskID, false}} {
+			table       string
+			id, current *string
+			deleted     bool
+		}{{"findings", in.FindingID, current.FindingID, true}, {"evidence", in.EvidenceID, current.EvidenceID, true}, {"tasks", in.TaskID, current.TaskID, false}} {
+			// A link that stays as it was needs no access: the caller may be
+			// unable to open evidence that someone else linked.
+			if link.id != nil && *link.id == deref(link.current) {
+				continue
+			}
 			if err := s.validateLink(ctx, q, link.table, link.id, link.deleted, a, canViewRestricted, in.EngagementID); err != nil {
 				return err
 			}
@@ -363,6 +379,10 @@ where id = $1 and organisation_id = $2 and engagement_runbook_id = $3 limit 1 fo
 		var completedAt *time.Time
 		if completed {
 			completedBy, completedAt = &a.UserID, &now
+			// Later edits do not change who finished the step, or when.
+			if current.CompletedAt != nil && current.Status == in.Status {
+				completedBy, completedAt = current.CompletedBy, &current.CompletedAt.Time
+			}
 		}
 		var args db.Args
 		sets := []string{"status = " + args.Add(in.Status)}

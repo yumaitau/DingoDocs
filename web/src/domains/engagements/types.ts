@@ -193,6 +193,8 @@ export type RunbookStep = {
   findingId: string | null;
   evidenceId: string | null;
   taskId: string | null;
+  completedBy?: string | null;
+  completedAt?: string | null;
 };
 
 export type EngagementRunbook = {

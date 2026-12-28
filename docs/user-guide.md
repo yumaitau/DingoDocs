@@ -12,6 +12,8 @@ Use **Imports & Exports** to stage scanner and platform exports across 21 suppor
 
 When an engagement has more than a dozen assets or evidence files, the lists for linking them gain a search box. The **Select** button beside it ticks every match, and items you have ticked stay selected when a search hides them.
 
+On the **Methodology** tab, each runbook step shows its notes, linked finding, evidence and task, and who finished it and when, including on archived engagements. **Show outstanding steps only** hides finished steps.
+
 On the **Tasks** page, **My tasks** shows only tasks assigned to you, in the list or on the board, and unfinished tasks past their due date are marked **Overdue**. **Your task queue** on the dashboard lists your own next five tasks.
 
 The command palette searches clients, engagements, findings, templates, assets, scope, evidence metadata, reports, notes, tasks, and people using PostgreSQL full-text search. Client portal search is intentionally narrower: it searches only authorised engagements and explicitly published/client-visible records.

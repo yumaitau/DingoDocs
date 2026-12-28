@@ -1977,7 +1977,7 @@
     "/engagements/{id}/runbook-steps/{stepId}": {
       "post": {
         "summary": "Update an engagement runbook step",
-        "description": "Requires scope:manage. Service-account keys are refused. The body is optional; without one the step is marked completed.",
+        "description": "Requires scope:manage. Service-account keys are refused. The body is optional; without a status the step is marked completed. Notes and links that are left out stay as they were; send null to remove a link.",
         "security": [
           {
             "bearerAuth": [

@@ -1272,7 +1272,7 @@
   {
     "name": "complete_runbook_step",
     "title": "Complete a runbook step",
-    "description": "Update an engagement runbook step status (defaults to completed) with optional notes and links. Does not delete runbooks.",
+    "description": "Update an engagement runbook step status (defaults to completed) with optional notes and links. Notes and links that are left out stay as they were; pass null to remove a link. Does not delete runbooks.",
     "inputSchema": {
       "type": "object",
       "properties": {

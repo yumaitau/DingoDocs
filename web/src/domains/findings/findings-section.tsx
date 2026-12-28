@@ -485,6 +485,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
               onToggleSelect={toggleSelect}
               canAuthor={canAuthor}
               canTransition={canTransition}
+              canApprove={canApprove}
               timeZone={data.timeZone}
               linked={finding.id === linkedId}
               open={isOpen(finding.id)}
@@ -516,6 +517,7 @@ function FindingRecord({
   onToggleSelect,
   canAuthor,
   canTransition,
+  canApprove,
   timeZone,
   linked,
   open,
@@ -531,6 +533,7 @@ function FindingRecord({
   onToggleSelect: (findingId: string) => void;
   canAuthor: boolean;
   canTransition: boolean;
+  canApprove: boolean;
   timeZone: string;
   linked: boolean;
   open: boolean;
@@ -1022,7 +1025,7 @@ function FindingRecord({
                   >
                     <option value="private">Private</option>
                     <option value="team">Team</option>
-                    <option value="client">Client</option>
+                    {canApprove ? <option value="client">Client</option> : null}
                   </select>
                   <ActionError error={comment.error} />
                   <Button type="submit" size="sm" disabled={comment.pending}>

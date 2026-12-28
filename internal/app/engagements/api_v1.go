@@ -580,6 +580,7 @@ func (h *handlers) updateRunbookStepV1(w http.ResponseWriter, r *http.Request) {
 		}
 		step, err = h.s.UpdateEngagementRunbookStep(ctx, actorOf(actor), StepUpdate{
 			EngagementID: id, StepID: stepID, Status: status, Notes: notes, FindingID: findingID, EvidenceID: evidenceID, TaskID: taskID,
+			KeepFinding: !in.has("findingId"), KeepEvidence: !in.has("evidenceId"), KeepTask: !in.has("taskId"),
 		})
 		return err
 	})
