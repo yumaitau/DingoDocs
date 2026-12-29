@@ -1774,6 +1774,48 @@ values ($1, $2, $3, 'EMP-001', 'New Finding', 'high', 'qa_approved', $4)`, findi
 			t.Fatalf("changes_requested left stale approvals: approvedBy=%v approvedAt=%v clientApprovedBy=%v clientApprovedAt=%v", appBy, appAt, clientAppBy, clientAppAt)
 		}
 	})
+
+	t.Run("Transition notifications use redacted title when redaction terms apply", func(t *testing.T) {
+		var emitted []events.Event
+		origEvents := f.svc.Events
+		f.svc.Events = func() events.Emitter {
+			return captureEmitter{fn: func(ev events.Event) { emitted = append(emitted, ev) }}
+		}
+		defer func() { f.svc.Events = origEvents }()
+
+		var repID string
+		var emit func(context.Context)
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			def := testDefinition()
+			def.Variables = map[string]string{"redactionTerms": "SecretKangaroo"}
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Redacted Notif Tpl", "", mustJSON(def), nil)
+			if err != nil {
+				return err
+			}
+			c, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "SecretKangaroo Q1 Report", "")
+			if err != nil {
+				return err
+			}
+			repID = c.Report.ID
+			_, emit, err = f.svc.Transition(ctx, meta, author, repID, "internal_review", ptr("Check redaction"))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if emit != nil {
+			emit(context.Background())
+		}
+		if len(emitted) == 0 {
+			t.Fatal("expected report.transitioned event to be emitted")
+		}
+		if strings.Contains(emitted[0].Title, "SecretKangaroo") || !strings.Contains(emitted[0].Title, "[REDACTED]") {
+			t.Fatalf("report.transitioned leaked unredacted title: %q", emitted[0].Title)
+		}
+	})
 }
+
+type captureEmitter struct{ fn func(events.Event) }
+
+func (c captureEmitter) Emit(_ context.Context, ev events.Event) { c.fn(ev) }
 
 var errRollBack = errors.New("roll back")

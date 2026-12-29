@@ -133,13 +133,14 @@ type ssoView struct {
 }
 
 type settingsData struct {
-	OrganisationName   string               `json:"organisationName"`
-	UserID             string               `json:"userId"`
-	GrantableRoles     []string             `json:"grantableRoles"`
-	Members            []orgUser            `json:"members"`
-	PendingInvitations []pendingInvitation  `json:"pendingInvitations"`
-	RetentionPreview   []retentionCandidate `json:"retentionPreview"`
-	RetentionBytes     int64                `json:"retentionBytes"`
+	OrganisationName      string               `json:"organisationName"`
+	OrganisationUpdatedAt *db.Time             `json:"organisationUpdatedAt,omitempty"`
+	UserID                string               `json:"userId"`
+	GrantableRoles        []string             `json:"grantableRoles"`
+	Members               []orgUser            `json:"members"`
+	PendingInvitations    []pendingInvitation  `json:"pendingInvitations"`
+	RetentionPreview      []retentionCandidate `json:"retentionPreview"`
+	RetentionBytes        int64                `json:"retentionBytes"`
 	// RetentionBytesLabel is bytes.toLocaleString() (en-US grouping).
 	RetentionBytesLabel string           `json:"retentionBytesLabel"`
 	ActiveHolds         []legalHoldView  `json:"activeHolds"`
@@ -256,9 +257,14 @@ order by h.created_at desc, h.id desc`, actor.OrganisationID)
 			return err
 		}
 		var region *string
-		err = q.QueryRow(ctx, `select data_region, security_policy from organisations where id = $1 and deleted_at is null limit 1`, actor.OrganisationID).Scan(&region, &policyRaw)
+		var orgUpdatedAt time.Time
+		err = q.QueryRow(ctx, `select data_region, security_policy, updated_at from organisations where id = $1 and deleted_at is null limit 1`, actor.OrganisationID).Scan(&region, &policyRaw, &orgUpdatedAt)
 		if err != nil && !db.IsNoRows(err) {
 			return err
+		}
+		if err == nil && !orgUpdatedAt.IsZero() {
+			t := db.Time{Time: orgUpdatedAt}
+			data.OrganisationUpdatedAt = &t
 		}
 		data.DataRegion = "ap-southeast-2"
 		if region != nil {

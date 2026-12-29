@@ -94,6 +94,7 @@ export type Asset = {
   environment?: string | null;
   owner?: string | null;
   criticality: string | null;
+  updatedAt?: string;
 };
 
 export type Rules = {

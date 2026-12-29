@@ -37,6 +37,16 @@ Members who are deactivated, banned, or force-logged-out (until that point in ti
 
 The old shared endpoint `/api/auth/saml/acs` now returns `410 Gone`. Replace it in the IdP with the organisation's own ACS URL. SAML Single Logout is not supported: signing out of the IdP does not end DingoDocs sessions, so use force logout or SCIM deactivation to remove access.
 
+## SCIM 2.0 provisioning
+
+Create a bearer token under **Settings → Security and operations → SCIM 2.0** (shown once; SHA-256 hashed at rest; creating a new token revokes the previous one) and verify every managed email domain with the displayed DNS TXT record. DingoDocs exposes RFC 7644 endpoints under `/api/scim/v2/Users`, `/api/scim/v2/Users/{id}`, `/api/scim/v2/Groups`, and `/api/scim/v2/Groups/{id}` (supporting both `PATCH /api/scim/v2/Groups/{id}` for Entra ID / Okta and `PATCH /api/scim/v2/Groups` with `id` or `displayName` in the JSON body). SCIM can never grant or modify `organisation_owner` or `platform_administrator`, and cannot deactivate the last active organisation owner. Deactivating a user through SCIM immediately revokes their active sessions, personal API keys, and pending invitations for that organisation.
+
+Concurrent saves on **Settings → Security and operations** (MFA policy, data region, and per-organisation SSO/SCIM group mappings) send `expectedUpdatedAt`: if another administrator saved changes while your page was open, your save is refused with a reload notice rather than silently overwriting their policy.
+
+## Air-gapped deployments
+
+In environments without outbound internet access to `api.pwnedpasswords.com`, set `PASSWORD_BREACH_CHECK=false` in the server environment so account registration, password changes, and password resets do not fail closed with HTTP `500`. DingoDocs logs a startup warning (`config.password_breach_check_disabled`) in production when the check is disabled. Keep `PASSWORD_BREACH_CHECK=true` (the default) on internet-connected deployments.
+
 ## Invitations lifecycle
 
 Organisation owners and administrators (`user:manage`) send and withdraw invitations from **Settings → Security and operations** (or **Team**).

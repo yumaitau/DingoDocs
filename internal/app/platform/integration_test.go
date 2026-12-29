@@ -729,9 +729,28 @@ values ($1, $2, 'audit.scale.test', 'engagement', $3, now() - ($4 * interval '1 
 		if resp.StatusCode != 200 || !strings.Contains(string(body), `"dataRegion":"ap-southeast-2"`) || !strings.Contains(string(body), "/api/auth/sso/saml/platform-"+org+"/acs") {
 			t.Fatal(resp.StatusCode, string(body))
 		}
-		_, body = c.do("POST", "/api/app/platform/save-mfa-policy", map[string]any{"mfaMode": "admin_required", "mfaGracePeriodDays": "7"})
+		var initialSettings struct {
+			OrganisationUpdatedAt string `json:"organisationUpdatedAt"`
+		}
+		if err := json.Unmarshal(body, &initialSettings); err != nil || initialSettings.OrganisationUpdatedAt == "" {
+			t.Fatalf("settings missing organisationUpdatedAt: %v %s", err, string(body))
+		}
+		_, body = c.do("POST", "/api/app/platform/save-mfa-policy", map[string]any{"mfaMode": "admin_required", "mfaGracePeriodDays": "7", "expectedUpdatedAt": initialSettings.OrganisationUpdatedAt})
 		if !strings.Contains(string(body), "MFA requirement saved.") {
 			t.Fatal(string(body))
+		}
+		// Reusing the stale organisationUpdatedAt is refused on MFA, data region, and SSO policy saves.
+		_, body = c.do("POST", "/api/app/platform/save-mfa-policy", map[string]any{"mfaMode": "optional", "mfaGracePeriodDays": "0", "expectedUpdatedAt": initialSettings.OrganisationUpdatedAt})
+		if !strings.Contains(string(body), "Organisation settings changed in another window") {
+			t.Fatalf("stale save-mfa-policy was not refused: %s", string(body))
+		}
+		resp, body = c.do("POST", "/api/app/platform/update-data-region", map[string]any{"dataRegion": "us-east-1", "expectedUpdatedAt": initialSettings.OrganisationUpdatedAt})
+		if resp.StatusCode != 409 || !strings.Contains(string(body), "Organisation settings changed in another window") {
+			t.Fatalf("stale update-data-region => %d %s, want 409", resp.StatusCode, string(body))
+		}
+		_, body = c.do("POST", "/api/app/platform/save-sso-policy", map[string]any{"protocol": "oidc", "issuer": "https://stale.example", "clientId": "stale", "expectedUpdatedAt": initialSettings.OrganisationUpdatedAt})
+		if !strings.Contains(string(body), "Organisation settings changed in another window") {
+			t.Fatalf("stale save-sso-policy was not refused: %s", string(body))
 		}
 		_, body = c.do("POST", "/api/app/platform/save-mfa-policy", map[string]any{"mfaMode": "admin_required", "mfaGracePeriodDays": "45"})
 		if !strings.Contains(string(body), "Grace period must be between 0 and 30 days") {

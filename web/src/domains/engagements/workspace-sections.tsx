@@ -1219,7 +1219,7 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
               </div>
               {isEditing ? (
                 <ActionForm
-                  key={`${asset.id}:${asset.name}:${asset.type}:${asset.identifier}:${asset.environment ?? ""}:${asset.owner ?? ""}:${asset.criticality ?? ""}`}
+                  key={`${asset.id}:${asset.updatedAt ?? ""}:${asset.name}:${asset.type}:${asset.identifier}:${asset.environment ?? ""}:${asset.owner ?? ""}:${asset.criticality ?? ""}`}
                   path={action(engagementId, "update-asset")}
                   reset={false}
                   onDone={() => setEditingAssetId(null)}
@@ -1227,6 +1227,13 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
                   className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
                 >
                   <input type="hidden" name="assetId" value={asset.id} />
+                  {asset.updatedAt ? (
+                    <input
+                      type="hidden"
+                      name="expectedUpdatedAt"
+                      value={asset.updatedAt}
+                    />
+                  ) : null}
                   <Field label="Name">
                     <input
                       className={field}

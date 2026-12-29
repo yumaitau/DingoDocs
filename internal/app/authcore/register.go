@@ -7,6 +7,7 @@
 package authcore
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -53,6 +54,10 @@ func NewEngine(d *app.Deps) (*Engine, error) {
 		}
 	}
 	httpClient := hibpClient(d.Config.Get("NODE_EXTRA_CA_CERTS"))
+	passwordCheck := pwnedPasswordsWith(httpClient)
+	if strings.EqualFold(strings.TrimSpace(d.Config.Get("PASSWORD_BREACH_CHECK")), "false") {
+		passwordCheck = func(context.Context, string) (bool, error) { return false, nil }
+	}
 	env := d.Config.Env
 	e := &Engine{
 		d:                        d,
@@ -69,7 +74,7 @@ func NewEngine(d *app.Deps) (*Engine, error) {
 		rpID:                     rpID,
 		limiter:                  newRateLimiter(),
 		now:                      time.Now,
-		isPasswordCompromised:    pwnedPasswordsWith(httpClient),
+		isPasswordCompromised:    passwordCheck,
 		providers:                providers,
 		endSession:               newEndSessionResolver(httpClient),
 	}

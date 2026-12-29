@@ -1510,6 +1510,31 @@ values ($1,$2,$3,'INF-1','Quarantine link check','high',$4)`, linkFinding, orgA,
 			t.Fatalf("clean scan cleared manual quarantine: stillQuarantined=%v err=%v", stillQuarantined, err)
 		}
 
+		// Nonsense 200 responses without a boolean clean field must fail/retry and keep evidence pending (never quarantine as infected).
+		for _, body := range []string{`{}`, `{"ok":true}`, `{"clean":null}`} {
+			pendingEv, err := f.ev.UploadBytes(ctx, actor, UploadInput{
+				EngagementID: engagementA, Filename: "pending-" + f.id()[:8] + ".txt", MediaType: "text/plain",
+				Bytes: []byte("pending body " + body + f.id()), Classification: "internal",
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.ev.HTTPClient = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+			})}
+			if err := f.ev.ScanJobForOrg(ctx, orgA, pendingEv.ID); err == nil {
+				t.Fatalf("expected error for malformed scanner body %s, got nil", body)
+			}
+			var scanStatus string
+			var qAt *time.Time
+			if err := f.pool.QueryRow(ctx, `select malware_scan_status, quarantined_at from evidence where id = $1`, pendingEv.ID).Scan(&scanStatus, &qAt); err != nil {
+				t.Fatal(err)
+			}
+			if scanStatus != "pending" || qAt != nil {
+				t.Fatalf("malformed scanner body %s mutated evidence to status=%q quarantined=%v", body, scanStatus, qAt)
+			}
+		}
+
 		// HTTP upload enforces restrictionReason length bound (max 500 chars).
 		f.member(orgA, actorID, "organisation_owner")
 		cookie := f.session(actorID)

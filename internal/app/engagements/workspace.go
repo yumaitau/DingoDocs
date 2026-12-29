@@ -564,10 +564,11 @@ values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+assetColumns,
 type UpdateAssetInput struct {
 	EngagementID, AssetID, Name, Type, Identifier string
 	Environment, Owner, Criticality               *string
+	ExpectedUpdatedAt                             *time.Time
 }
 
 // UpdateAsset updates a non-deleted asset on a writable engagement and records
-// an audit event.
+// an audit event. When ExpectedUpdatedAt is set, refuses stale edits.
 func (s *Service) UpdateAsset(ctx context.Context, a Actor, in UpdateAssetInput) (Asset, error) {
 	var out Asset
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
@@ -577,8 +578,20 @@ func (s *Service) UpdateAsset(ctx context.Context, a Actor, in UpdateAssetInput)
 		if !db.IsUUID(in.AssetID) {
 			return apperr.NotFound("Asset was not found")
 		}
-		asset, err := scanAsset(s.d.DB.Q(ctx).QueryRow(ctx, `update assets
-set name = $1, type = $2, identifier = $3, environment = $4, owner = $5, criticality = $6, updated_at = now()
+		q := s.d.DB.Q(ctx)
+		var currentUpdatedAt time.Time
+		if err := q.QueryRow(ctx, `select updated_at from assets where id = $1 and organisation_id = $2 and engagement_id = $3 and deleted_at is null limit 1 for update`,
+			in.AssetID, a.OrganisationID, in.EngagementID).Scan(&currentUpdatedAt); err != nil {
+			if db.IsNoRows(err) {
+				return apperr.NotFound("Asset was not found")
+			}
+			return err
+		}
+		if in.ExpectedUpdatedAt != nil && db.JSTime(currentUpdatedAt) != db.JSTime(*in.ExpectedUpdatedAt) {
+			return apperr.Conflict("This asset changed in another window. Reload before saving.")
+		}
+		asset, err := scanAsset(q.QueryRow(ctx, `update assets
+set name = $1, type = $2, identifier = $3, environment = $4, owner = $5, criticality = $6, updated_at = greatest(now(), updated_at + interval '1 millisecond')
 where id = $7 and organisation_id = $8 and engagement_id = $9 and deleted_at is null returning `+assetColumns,
 			in.Name, in.Type, in.Identifier, in.Environment, in.Owner, in.Criticality, in.AssetID, a.OrganisationID, in.EngagementID))
 		if db.IsUniqueViolation(err) {

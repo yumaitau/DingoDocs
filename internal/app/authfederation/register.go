@@ -184,6 +184,8 @@ func Register(r app.Router, d *app.Deps) error {
 	root.Delete("/api/scim/v2/Users/{id}", h.scimDeleteUser)
 	root.Get("/api/scim/v2/Groups", h.scimListGroups)
 	root.Patch("/api/scim/v2/Groups", h.scimPatchGroup)
+	root.Get("/api/scim/v2/Groups/{id}", h.scimGetGroup)
+	root.Patch("/api/scim/v2/Groups/{id}", h.scimPatchGroup)
 
 	// SPA data + server-action replacements.
 	app := r.App

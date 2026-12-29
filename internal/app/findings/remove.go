@@ -87,6 +87,136 @@ from findings f where f.organisation_id = $1 and f.engagement_id = $2 and f.id =
 	})
 }
 
+// RemovedFinding is the compact summary shown in the Removed findings panel
+// so a tester can recover an accidentally removed draft finding.
+type RemovedFinding struct {
+	ID         string  `json:"id"`
+	Identifier string  `json:"identifier"`
+	Title      string  `json:"title"`
+	Severity   string  `json:"severity"`
+	Status     string  `json:"status"`
+	DeletedAt  db.Time `json:"deletedAt"`
+	CanRestore bool    `json:"canRestore"`
+}
+
+// ListRemoved returns soft-deleted findings on an engagement, newest first.
+func (s *Service) ListRemoved(ctx context.Context, organisationID, engagementID string, canAuthor, canApprove bool) ([]RemovedFinding, error) {
+	if !canAuthor && !canApprove {
+		return []RemovedFinding{}, nil
+	}
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select id, identifier, title, severity::text, status::text, deleted_at
+from findings
+where organisation_id = $1 and engagement_id = $2 and deleted_at is not null
+order by deleted_at desc, id desc`, organisationID, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RemovedFinding{}
+	for rows.Next() {
+		var r RemovedFinding
+		if err := rows.Scan(&r.ID, &r.Identifier, &r.Title, &r.Severity, &r.Status, &r.DeletedAt); err != nil {
+			return nil, err
+		}
+		r.CanRestore = canApprove || (canAuthor && slices.Contains(editableStatuses, r.Status))
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// Restore clears deleted_at on soft-deleted findings of a writable engagement.
+// Findings that were in review when removed require finding:approve to restore.
+func (s *Service) Restore(ctx context.Context, a Actor, engagementID string, ids []string, canApprove bool) error {
+	ids = uniqueStrings(ids)
+	switch {
+	case len(ids) == 0:
+		return fail("Select at least one finding")
+	case len(ids) > 100:
+		return fail("Up to 100 findings can be restored at a time")
+	case !allUUIDs(ids):
+		return errInvalidUUID
+	}
+	return s.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.requireEngagement(ctx, a.OrganisationID, engagementID); err != nil {
+			return err
+		}
+		q := s.d.DB.Q(ctx)
+		rows, err := q.Query(ctx, `select id, identifier, status::text
+from findings
+where organisation_id = $1 and engagement_id = $2 and id = any($3::uuid[]) and deleted_at is not null
+order by id for update`, a.OrganisationID, engagementID, ids)
+		if err != nil {
+			return err
+		}
+		type candidate struct {
+			id, identifier, status string
+		}
+		var list []candidate
+		for rows.Next() {
+			var c candidate
+			if err := rows.Scan(&c.id, &c.identifier, &c.status); err != nil {
+				rows.Close()
+				return err
+			}
+			list = append(list, c)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(list) != len(ids) {
+			return ScopeError("")
+		}
+		for _, c := range list {
+			if !canApprove && !slices.Contains(editableStatuses, c.status) {
+				return fail(c.identifier + " was in review when removed. Ask someone who can approve findings to restore it.")
+			}
+		}
+		if _, err := q.Exec(ctx, `update findings set deleted_at = null, updated_at = now() where organisation_id = $1 and id = any($2::uuid[])`, a.OrganisationID, ids); err != nil {
+			return err
+		}
+		for _, c := range list {
+			if err := s.audit(ctx, a, auditRow{
+				Action: "finding.restored", TargetType: "finding", TargetID: c.id,
+				Metadata: map[string]any{"engagementId": engagementID, "identifier": c.identifier, "status": c.status},
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// POST /api/app/findings/engagements/{id}/restore-findings
+func (x *actions) restoreFindings(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
+	engagementID := chi.URLParam(r, "id")
+	if !db.IsUUID(engagementID) {
+		x.writeErr(w, r, idValidation("engagementId"))
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
+	a, roles, err := x.auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
+	if err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
+	if err := x.run(r, a, func(ctx context.Context) error {
+		return x.svc.Restore(ctx, actorOf(a), engagementID, f.all("ids"), rolesHavePermission(roles, authz.FindingApprove))
+	}); err != nil {
+		x.fail(w, r, err, "Findings could not be restored")
+		return
+	}
+	ok(w, nil)
+}
+
 // POST /api/app/findings/engagements/{id}/remove-findings
 func (x *actions) removeFindings(w http.ResponseWriter, r *http.Request) {
 	if _, err := x.auth.InternalContext(w, r); err != nil {

@@ -390,6 +390,62 @@ describe("FindingsSection", () => {
     });
   });
 
+  it("shows removed findings and lets an author restore a soft-deleted draft", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({
+            url: String(input),
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          findings: [],
+          removedFindings: [
+            {
+              id: findingIdOne,
+              identifier: "F-001",
+              title: "Accidental deletion",
+              severity: "medium",
+              status: "draft",
+              deletedAt: "2026-12-29T12:00:00.000Z",
+              canRestore: true,
+            },
+          ],
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+          timeZone: "Australia/Sydney",
+          canAuthorFindings: true,
+          canApproveFindings: false,
+        });
+      }),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+    fireEvent.click(await screen.findByText("Removed findings (1)"));
+    expect(screen.getByText("Accidental deletion")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: `/api/app/findings/engagements/${engagementProps.engagementId}/restore-findings`,
+      body: { ids: findingIdOne },
+    });
+  });
+
   it("preserves bulk selections across severity filters and supports Select visible and Clear selection", async () => {
     const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
     vi.stubGlobal(

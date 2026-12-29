@@ -211,6 +211,14 @@ func (c *Config) ProductionWarnings() []Warning {
 			},
 		})
 	}
+	if strings.EqualFold(strings.TrimSpace(c.getenv("PASSWORD_BREACH_CHECK")), "false") {
+		out = append(out, Warning{
+			Event: "config.password_breach_check_disabled",
+			Fields: map[string]any{
+				"detail": "PASSWORD_BREACH_CHECK is false; external Pwned Passwords breach checks are skipped (intended for air-gapped deployments)",
+			},
+		})
+	}
 	return out
 }
 

@@ -482,6 +482,7 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 // FindingsSectionData is what FindingsSection rendered from.
 type FindingsSectionData struct {
 	Findings           []FindingView             `json:"findings"`
+	RemovedFindings    []RemovedFinding          `json:"removedFindings,omitempty"`
 	Templates          []TemplateOption          `json:"templates"`
 	Evidence           []EvidenceOption          `json:"evidence"`
 	Assets             []engagementAsset         `json:"assets"`
@@ -597,6 +598,9 @@ func (x *actions) findingsSection(w http.ResponseWriter, r *http.Request) {
 			data.Findings = append(data.Findings, FindingView{EngagementFinding: f, Comparison: cmp})
 		}
 		data.QaIssues = LintFindings(qaInputs(rows), ids)
+		if data.RemovedFindings, err = x.svc.ListRemoved(ctx, a.OrganisationID, engagementID, data.CanAuthorFindings, data.CanApproveFindings); err != nil {
+			return err
+		}
 		data.Assets, err = x.engagementAssets(ctx, a.OrganisationID, engagementID)
 		return err
 	})

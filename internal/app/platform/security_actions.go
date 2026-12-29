@@ -335,19 +335,28 @@ func (h *handler) updateDataRegion(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteActionError(w, r, err, "")
 		return
 	}
+	expectedUpdatedAt, err := optionalExpectedUpdatedAt(f)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, "")
+		return
+	}
 	ctx := r.Context()
 	var previous *string
 	// organisations has no RLS: owner transaction like db.transaction().
 	err = h.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
-		err := q.QueryRow(ctx, `select data_region from organisations where id = $1 and deleted_at is null limit 1 for update`, actor.OrganisationID).Scan(&previous)
+		var updatedAt time.Time
+		err := q.QueryRow(ctx, `select data_region, updated_at from organisations where id = $1 and deleted_at is null limit 1 for update`, actor.OrganisationID).Scan(&previous, &updatedAt)
 		if db.IsNoRows(err) {
 			return apperr.Domain("Organisation was not found")
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := q.Exec(ctx, `update organisations set data_region = $2, updated_at = now() where id = $1 and deleted_at is null`, actor.OrganisationID, region); err != nil {
+		if expectedUpdatedAt != nil && db.JSTime(updatedAt) != db.JSTime(*expectedUpdatedAt) {
+			return apperr.Conflict(staleSettingsError)
+		}
+		if _, err := q.Exec(ctx, `update organisations set data_region = $2, updated_at = greatest(now(), updated_at + interval '1 millisecond') where id = $1 and deleted_at is null`, actor.OrganisationID, region); err != nil {
 			return err
 		}
 		return h.d.Audit.Record(ctx, audit_meta(r), auditEvent(actor, "organisation.data_region.updated", map[string]any{"from": previous, "to": region}, nil, nil).Event)
@@ -365,20 +374,42 @@ var mfaModes = []string{"optional", "admin_required", "all_users_required"}
 // object so keys we don't touch survive byte-for-byte.
 type securityPolicy = orderedObject
 
-func (h *handler) lockPolicy(ctx context.Context, organisationID string) (securityPolicy, error) {
+const staleSettingsError = "Organisation settings changed in another window. Reload before saving."
+
+func optionalExpectedUpdatedAt(f form) (*time.Time, error) {
+	raw, ok := f.orEmpty("expectedUpdatedAt")
+	if !ok {
+		return nil, nil
+	}
+	raw = trimJS(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return nil, fieldErr("expectedUpdatedAt", "Invalid timestamp")
+	}
+	return &t, nil
+}
+
+func (h *handler) lockPolicy(ctx context.Context, organisationID string, expectedUpdatedAt *time.Time) (securityPolicy, error) {
 	var raw []byte
-	err := h.d.DB.Q(ctx).QueryRow(ctx, `select security_policy from organisations where id = $1 and deleted_at is null limit 1 for update`, organisationID).Scan(&raw)
+	var updatedAt time.Time
+	err := h.d.DB.Q(ctx).QueryRow(ctx, `select security_policy, updated_at from organisations where id = $1 and deleted_at is null limit 1 for update`, organisationID).Scan(&raw, &updatedAt)
 	if db.IsNoRows(err) {
 		return nil, apperr.Domain("Organisation was not found")
 	}
 	if err != nil {
 		return nil, err
 	}
+	if expectedUpdatedAt != nil && db.JSTime(updatedAt) != db.JSTime(*expectedUpdatedAt) {
+		return nil, apperr.Conflict(staleSettingsError)
+	}
 	return parseOrdered(raw), nil
 }
 
 func (h *handler) savePolicy(ctx context.Context, organisationID string, p securityPolicy) error {
-	_, err := h.d.DB.Q(ctx).Exec(ctx, `update organisations set security_policy = $2, updated_at = now() where id = $1 and deleted_at is null`, organisationID, p.JSON())
+	_, err := h.d.DB.Q(ctx).Exec(ctx, `update organisations set security_policy = $2, updated_at = greatest(now(), updated_at + interval '1 millisecond') where id = $1 and deleted_at is null`, organisationID, p.JSON())
 	return err
 }
 
@@ -414,9 +445,13 @@ func (h *handler) saveMFAPolicy(w http.ResponseWriter, r *http.Request) {
 		if msg != "" {
 			return stateResult{Error: msg}
 		}
+		expectedUpdatedAt, err := optionalExpectedUpdatedAt(f)
+		if err != nil {
+			return stateResult{Error: userFacing(err, "Could not save MFA requirement")}
+		}
 		var previous securityPolicy
 		err = h.d.DB.Tx(db.WithoutScope(r.Context()), func(ctx context.Context) error {
-			current, err := h.lockPolicy(ctx, actor.OrganisationID)
+			current, err := h.lockPolicy(ctx, actor.OrganisationID, expectedUpdatedAt)
 			if err != nil {
 				return err
 			}
@@ -1038,9 +1073,13 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 				return fail(err)
 			}
 		}
+		expectedUpdatedAt, err := optionalExpectedUpdatedAt(f)
+		if err != nil {
+			return fail(err)
+		}
 		var before, after securityPolicy
 		err = h.d.DB.Tx(db.WithoutScope(r.Context()), func(ctx context.Context) error {
-			current, err := h.lockPolicy(ctx, actor.OrganisationID)
+			current, err := h.lockPolicy(ctx, actor.OrganisationID, expectedUpdatedAt)
 			if err != nil {
 				return err
 			}

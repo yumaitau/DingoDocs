@@ -408,7 +408,7 @@
   {
     "name": "update_finding_write_up",
     "title": "Update a finding write-up",
-    "description": "Apply a partial write-up update to a draft or in-progress finding and record a required change summary.",
+    "description": "Apply a partial write-up update to a draft or in-progress finding and record a required change summary. Pass expectedVersion from get_finding to refuse stale edits when someone else updated the finding first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -558,6 +558,12 @@
           "type": "string",
           "minLength": 3,
           "maxLength": 500
+        },
+        "expectedVersion": {
+          "description": "The version that was read; refuses the update if someone else edited the finding first",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
         }
       },
       "required": [

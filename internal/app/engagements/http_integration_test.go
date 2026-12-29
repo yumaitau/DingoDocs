@@ -1456,11 +1456,19 @@ func TestAssetUpdateAndDeletePermissionsAndAudit(t *testing.T) {
 	}
 
 	// Consultant updates asset details and clears owner cleanly.
+	staleUpdatedAt := stringify(e.scalar(`select to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') from assets where id = $1`, assetID))
 	if r := e.do("POST", base+"/update-asset", map[string]any{
 		"assetId": assetID, "name": "Payments API", "type": "REST API", "identifier": "payments.harbour.invalid",
-		"environment": "Staging", "owner": "", "criticality": "critical",
+		"environment": "Staging", "owner": "", "criticality": "critical", "expectedUpdatedAt": staleUpdatedAt,
 	}, consCookies, ""); r.Status != 200 {
 		t.Fatalf("consultant update asset => %d %s", r.Status, string(r.Raw))
+	}
+	// Stale expectedUpdatedAt is refused with 409 conflict without overwriting the newer save.
+	if r := e.do("POST", base+"/update-asset", map[string]any{
+		"assetId": assetID, "name": "Stale Overwrite", "type": "REST API", "identifier": "payments.harbour.invalid",
+		"expectedUpdatedAt": staleUpdatedAt,
+	}, consCookies, ""); r.Status != 409 || !strings.Contains(string(r.Raw), "This asset changed in another window") {
+		t.Fatalf("stale asset update => %d %s, want 409 conflict", r.Status, string(r.Raw))
 	}
 	if name := e.scalar(`select name from assets where id = $1`, assetID); name != "Payments API" {
 		t.Fatalf("updated asset name = %v, want Payments API", name)

@@ -388,3 +388,32 @@ func TestIntSchemaParsingAndJSONSchema(t *testing.T) {
 		t.Errorf("Stdio schema:\n got: %s\nwant: %s", stdioSchema, wantStdio)
 	}
 }
+
+func TestUpdateFindingWriteUpExpectedVersion(t *testing.T) {
+	var tool *Tool
+	for _, item := range Tools {
+		if item.Name == "update_finding_write_up" {
+			tool = item
+			break
+		}
+	}
+	if tool == nil {
+		t.Fatal("update_finding_write_up not found")
+	}
+	const fid = "00000000-0000-4000-8000-000000000002"
+	valid, _ := jsonv.Decode([]byte(`{"findingId":"` + fid + `","changeSummary":"Refine remediation","expectedVersion":3}`))
+	parsed, iss := tool.InputSchema.Parse(valid)
+	if iss != nil {
+		t.Fatalf("valid expectedVersion rejected: %+v", iss)
+	}
+	obj := parsed.(*jsonv.Object)
+	if v, ok := obj.Get("expectedVersion"); !ok || jsonv.Stringify(v, "") != "3" {
+		t.Fatalf("expectedVersion not preserved: %v %v", v, ok)
+	}
+	for _, bad := range []string{`0`, `-1`, `"3"`, `1.5`} {
+		raw, _ := jsonv.Decode([]byte(`{"findingId":"` + fid + `","changeSummary":"Refine remediation","expectedVersion":` + bad + `}`))
+		if _, iss := tool.InputSchema.Parse(raw); len(iss) == 0 {
+			t.Fatalf("expected validation error for expectedVersion=%s", bad)
+		}
+	}
+}

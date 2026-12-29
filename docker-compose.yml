@@ -11,6 +11,7 @@ services:
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-http://localhost:3000}
       REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-true}
+      PASSWORD_BREACH_CHECK: ${PASSWORD_BREACH_CHECK:-true}
       SIGN_UP_MODE: ${SIGN_UP_MODE:-open}
       BETTER_AUTH_ADMIN_USER_IDS: ${BETTER_AUTH_ADMIN_USER_IDS:-}
       INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:?Set INTEGRATION_ENCRYPTION_KEY in .env}
@@ -28,12 +29,12 @@ services:
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-smtp}
       EMAIL_FROM: ${EMAIL_FROM:-DingoDocs <noreply@localhost>}
       SES_REGION: ${SES_REGION:-}
-      # Defaults to the bundled Mailpit container; set COMPOSE_SMTP_HOST for an external relay.
+      # Defaults to the bundled Mailpit container (no STARTTLS); set COMPOSE_SMTP_HOST and SMTP_REQUIRE_TLS=true for an external relay.
       SMTP_HOST: ${COMPOSE_SMTP_HOST:-mailpit}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_FROM: ${SMTP_FROM:-DingoDocs <noreply@localhost>}
       SMTP_SECURE: ${SMTP_SECURE:-false}
-      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-true}
+      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-false}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       CRON_TIMEZONE: ${CRON_TIMEZONE:-Australia/Sydney}
@@ -44,6 +45,8 @@ services:
       LANGUAGE_TOOL_URL: ${LANGUAGE_TOOL_URL:-}
       SIEM_WEBHOOK_URL: ${SIEM_WEBHOOK_URL:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-dingodocs}
     ports:
       - "${APP_BIND_ADDRESS:-127.0.0.1}:3000:3000"
     volumes:

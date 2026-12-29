@@ -15,6 +15,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dingodocs/internal/app"
+	"dingodocs/internal/auth/session"
+	"dingodocs/internal/config"
 )
 
 type fixtures struct {
@@ -513,5 +517,25 @@ func TestEscapeLikePattern(t *testing.T) {
 	}
 	if got := escapeLikePattern("plain@example.test"); got != "plain@example.test" {
 		t.Fatalf("escapeLikePattern = %q", got)
+	}
+}
+
+func TestPasswordBreachCheckOptOut(t *testing.T) {
+	cfg, err := config.FromEnv(func(k string) string {
+		if k == "PASSWORD_BREACH_CHECK" {
+			return "false"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEngine(&app.Deps{Config: cfg, Sessions: &session.Store{Secret: cfg.AuthSecret, Names: session.Names(cfg.SecureCookies)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compromised, err := e.isPasswordCompromised(context.Background(), "password123")
+	if err != nil || compromised {
+		t.Fatalf("expected breach check opt-out to bypass external HIBP lookup, got compromised=%v err=%v", compromised, err)
 	}
 }

@@ -24,6 +24,7 @@ const A = (name: string) => `/api/app/platform/${name}`;
 
 type SettingsData = {
   organisationName: string;
+  organisationUpdatedAt?: string;
   userId: string;
   grantableRoles: string[];
   members: Array<{
@@ -230,6 +231,7 @@ export default function SettingsPage() {
             <MfaPolicyForm
               mfaMode={data.mfaMode ?? undefined}
               mfaGracePeriodDays={data.mfaGracePeriodDays ?? undefined}
+              expectedUpdatedAt={data.organisationUpdatedAt}
             />
           </div>
         </section>
@@ -521,10 +523,17 @@ export default function SettingsPage() {
             caller supplies it; buckets are not moved.
           </p>
           <form
-            key={data.dataRegion}
+            key={`${data.dataRegion}:${data.organisationUpdatedAt ?? ""}`}
             onSubmit={region.onSubmit}
             className="mt-4 flex gap-2"
           >
+            {data.organisationUpdatedAt ? (
+              <input
+                type="hidden"
+                name="expectedUpdatedAt"
+                value={data.organisationUpdatedAt}
+              />
+            ) : null}
             <label className="min-w-0 flex-1">
               <span className="sr-only">Data region</span>
               <input
@@ -607,6 +616,7 @@ export default function SettingsPage() {
               jitProvisioning={data.sso.jitProvisioning}
               allowIdpInitiated={data.sso.allowIdpInitiated}
               idpEnforcesMfa={data.sso.idpEnforcesMfa}
+              expectedUpdatedAt={data.organisationUpdatedAt}
             />
           </div>
         </section>
@@ -839,9 +849,11 @@ const mfaModeLabels: Record<(typeof MFA_MODES)[number], string> = {
 export function MfaPolicyForm({
   mfaMode,
   mfaGracePeriodDays,
+  expectedUpdatedAt,
 }: {
   mfaMode?: string;
   mfaGracePeriodDays?: number;
+  expectedUpdatedAt?: string;
 }) {
   const save = useStateAction(A("save-mfa-policy"), queryKey, {
     alsoInvalidate: [sessionQueryKey],
@@ -851,10 +863,17 @@ export function MfaPolicyForm({
   return (
     <div>
       <form
-        key={`${current}:${graceDays}`}
+        key={`${current}:${graceDays}:${expectedUpdatedAt ?? ""}`}
         onSubmit={save.onSubmit}
         className="space-y-3"
       >
+        {expectedUpdatedAt ? (
+          <input
+            type="hidden"
+            name="expectedUpdatedAt"
+            value={expectedUpdatedAt}
+          />
+        ) : null}
         <label className="block text-sm font-medium">
           Requirement
           <select
@@ -974,6 +993,7 @@ export function SsoPolicyForm({
   jitProvisioning,
   allowIdpInitiated,
   idpEnforcesMfa,
+  expectedUpdatedAt,
 }: {
   protocol?: "oidc" | "saml";
   issuer?: string;
@@ -987,6 +1007,7 @@ export function SsoPolicyForm({
   jitProvisioning?: boolean;
   allowIdpInitiated?: boolean;
   idpEnforcesMfa?: boolean;
+  expectedUpdatedAt?: string;
 }) {
   const save = useStateAction(A("save-sso-policy"), queryKey);
   const formKey = JSON.stringify({
@@ -1002,10 +1023,18 @@ export function SsoPolicyForm({
     jitProvisioning,
     allowIdpInitiated,
     idpEnforcesMfa,
+    expectedUpdatedAt,
   });
   return (
     <div>
       <form key={formKey} onSubmit={save.onSubmit} className="space-y-3">
+        {expectedUpdatedAt ? (
+          <input
+            type="hidden"
+            name="expectedUpdatedAt"
+            value={expectedUpdatedAt}
+          />
+        ) : null}
         <label className="block text-sm font-medium">
           Protocol
           <select

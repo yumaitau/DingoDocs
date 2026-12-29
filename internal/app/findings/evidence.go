@@ -757,18 +757,22 @@ where id = $2 and organisation_id = $3 and deleted_at is null`, result, evidence
 		return fmt.Errorf("Malware scanner returned %d", resp.StatusCode)
 	}
 	var result struct {
-		Clean     bool    `json:"clean"`
+		Clean     *bool   `json:"clean"`
 		Engine    *string `json:"engine"`
 		Signature *string `json:"signature"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
 		return err
 	}
+	if result.Clean == nil {
+		return errors.New("Malware scanner response did not include a boolean clean field")
+	}
+	clean := *result.Clean
 	return s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
 		tx := s.d.DB.Q(ctx)
 		status := "clean"
 		var quarantined any
-		if !result.Clean {
+		if !clean {
 			status, quarantined = "infected", time.Now()
 		}
 		scan := map[string]any{"scannedAt": db.JSTime(time.Now())}
@@ -785,7 +789,7 @@ where id = $4 and organisation_id = $5 and deleted_at is null`,
 		if err != nil {
 			return err
 		}
-		if result.Clean || tag.RowsAffected() == 0 {
+		if clean || tag.RowsAffected() == 0 {
 			return nil
 		}
 		meta := map[string]any{}

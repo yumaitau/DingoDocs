@@ -121,8 +121,19 @@ export type FindingRow = {
   } | null;
 };
 
+type RemovedFindingRow = {
+  id: string;
+  identifier: string;
+  title: string;
+  severity: string;
+  status: string;
+  deletedAt: string;
+  canRestore: boolean;
+};
+
 type SectionData = {
   findings: FindingRow[];
+  removedFindings?: RemovedFindingRow[];
   templates: Array<{ id: string; title: string; version: number }>;
   evidence: Array<{
     id: string;
@@ -645,6 +656,14 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
           </div>
         ) : null}
       </div>
+
+      {data.removedFindings && data.removedFindings.length > 0 ? (
+        <RemovedFindingsPanel
+          engagementId={engagementId}
+          items={data.removedFindings}
+          timeZone={data.timeZone}
+        />
+      ) : null}
     </div>
   );
 }
@@ -1431,7 +1450,7 @@ function RemoveFindings({
       <ActionError error={remove.error} />
       <ConfirmButton
         title={`Remove ${subject}?`}
-        description="This cannot be undone. The identifier is not used again, and later scans will skip the same scanner record."
+        description="Removed findings are hidden from the engagement and reports. You can restore them from Removed findings below; while removed, the identifier stays reserved and later scans skip the same scanner record."
         confirmLabel="Remove"
         className="w-fit"
         disabled={remove.pending || ids.length === 0}
@@ -1439,6 +1458,73 @@ function RemoveFindings({
         Remove {subject}
       </ConfirmButton>
     </form>
+  );
+}
+
+function RemovedFindingsPanel({
+  engagementId,
+  items,
+  timeZone,
+}: {
+  engagementId: string;
+  items: RemovedFindingRow[];
+  timeZone: string;
+}) {
+  const restore = useFormAction(
+    `/api/app/findings/engagements/${encodeURIComponent(engagementId)}/restore-findings`,
+  );
+  return (
+    <details className="rounded-xl border bg-paper p-4">
+      <summary className="cursor-pointer text-sm font-semibold">
+        Removed findings ({items.length})
+      </summary>
+      <p className="mt-1 text-sm text-slate-500">
+        Soft-deleted draft and review findings stay here so accidental removals
+        can be restored with their narrative and links intact.
+      </p>
+      <ActionError error={restore.error} />
+      <ul className="mt-3 divide-y">
+        {items.map((item) => (
+          <li
+            key={item.id}
+            className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs text-slate-600">
+                  {item.identifier}
+                </span>
+                <span className="font-medium">{item.title}</span>
+                <StatusPill tone={severityTone(item.severity)}>
+                  {item.severity}
+                </StatusPill>
+                <StatusPill>{item.status.replaceAll("_", " ")}</StatusPill>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Removed {formatDateTime(item.deletedAt, timeZone)}
+              </p>
+            </div>
+            {item.canRestore ? (
+              <form onSubmit={restore.onSubmit}>
+                <input type="hidden" name="ids" value={item.id} />
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="secondary"
+                  disabled={restore.pending}
+                >
+                  Restore
+                </Button>
+              </form>
+            ) : (
+              <span className="text-xs text-slate-500">
+                Approver required to restore
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

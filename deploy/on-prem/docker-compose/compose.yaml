@@ -42,6 +42,7 @@ services:
       TRUSTED_ORIGINS: https://${DINGODOCS_DOMAIN}
       SIGN_UP_MODE: ${SIGN_UP_MODE:-invite}
       REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-true}
+      PASSWORD_BREACH_CHECK: ${PASSWORD_BREACH_CHECK:-true}
       STORAGE_PROVIDER: minio
       S3_ENDPOINT: http://minio:9000
       S3_REGION: on-prem
@@ -54,6 +55,7 @@ services:
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-true}
       SMTP_FROM: ${SMTP_FROM:-DingoDocs <noreply@example.com>}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
@@ -61,6 +63,9 @@ services:
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-104857600}
       AI_ENABLED: ${AI_ENABLED:-false}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-dingodocs}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -114,10 +119,19 @@ services:
 
   minio-init:
     # One-shot: silo's /data is root-owned, so a fresh minio_data volume is not
-    # writable by the non-root server. Hand the volume root to uid 65532 (the
+    # writable by the non-root server and lacks the default bucket directory.
+    # Create the bucket folder if missing and hand ownership to uid 65532 (the
     # uid the earlier Chainguard image used, so existing volumes keep working).
     image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
-    entrypoint: ["sh", "-c", "chown 65532:65532 /data"]
+    environment:
+      S3_BUCKET: ${S3_BUCKET:-dingodocs-evidence}
+    entrypoint:
+      [
+        "sh",
+        "-eu",
+        "-c",
+        'mkdir -p "/data/$$S3_BUCKET" && chown 65532:65532 /data "/data/$$S3_BUCKET"',
+      ]
     user: "0:0"
     cap_drop:
       - ALL

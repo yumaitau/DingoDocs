@@ -35,9 +35,10 @@ type state struct {
 	registry *jobs.Registry
 	delivery *jobs.Delivery
 
-	mu      sync.Mutex
-	runtime *jobs.Runtime
-	ctx     context.Context // Start's context (dispatcher lifetime)
+	mu           sync.Mutex
+	runtime      *jobs.Runtime
+	ctx          context.Context // Start's context (dispatcher lifetime)
+	otelShutdown func(context.Context) error
 }
 
 var (
@@ -202,6 +203,11 @@ func (l *Licence) Release() {
 // promptly; background work stops when ctx is done.
 func Start(ctx context.Context, d *app.Deps) error {
 	st := getState(d)
+	if shutdown := telemetry.Setup(ctx, d.Config.Get); shutdown != nil {
+		st.mu.Lock()
+		st.otelShutdown = shutdown
+		st.mu.Unlock()
+	}
 
 	if d.Config.Get("JOB_RUNTIME") == "disabled" {
 		logx.Warn("job.worker_disabled", map[string]any{"reason": "JOB_RUNTIME=disabled"})
@@ -230,9 +236,16 @@ func Stop(d *app.Deps, timeout time.Duration) {
 	st.mu.Lock()
 	rt := st.runtime
 	st.runtime = nil
+	otelShutdown := st.otelShutdown
+	st.otelShutdown = nil
 	st.mu.Unlock()
 	if rt != nil {
 		rt.Stop(timeout)
+	}
+	if otelShutdown != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = otelShutdown(shutCtx)
+		cancel()
 	}
 }
 

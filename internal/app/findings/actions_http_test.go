@@ -713,13 +713,43 @@ values ($1,$2,$3,$4,'Scanner noise','low',$5::text::finding_status, case when $6
 		}
 		wantOK(t, remove(consultant, engagement, map[string]any{"ids": []string{one, two}, "reason": " False positive "}))
 		wantOK(t, remove(owner, engagement, map[string]any{"ids": reviewed}))
-		if live() != 2 || strings.Contains(f.get(P+"/engagements/"+engagement+"/findings", owner).Body.String(), "NOISE-1") {
-			t.Fatal("removed findings are still there", live())
+		var secData FindingsSectionData
+		if err := json.Unmarshal(f.get(P+"/engagements/"+engagement+"/findings", owner).Body.Bytes(), &secData); err != nil {
+			t.Fatal(err)
+		}
+		if live() != 2 {
+			t.Fatal("removed findings are still live", live())
+		}
+		for _, row := range secData.Findings {
+			if row.Identifier == "NOISE-1" || row.Identifier == "NOISE-2" || row.Identifier == "NOISE-3" {
+				t.Fatalf("removed finding %s still in active findings list", row.Identifier)
+			}
+		}
+		if len(secData.RemovedFindings) != 3 {
+			t.Fatalf("expected 3 removed findings in findingsSection, got %d", len(secData.RemovedFindings))
 		}
 		if n := f.count(`select count(*) from audit_events where action = 'finding.removed' and target_id = any($1) and metadata->>'reason' = 'False positive'`, []string{one, two}); n != 2 {
 			t.Fatal("audit", n)
 		}
 		wantAction(t, remove(owner, engagement, map[string]any{"ids": one}), 422, "action_failed", "Finding record is not available in the active organisation")
+
+		// Accidentally removed findings can be restored (approver required for findings that were in review).
+		restore := func(cookie, eng string, body map[string]any) *httptest.ResponseRecorder {
+			return f.act(P+"/engagements/"+eng+"/restore-findings", cookie, body)
+		}
+		wantAction(t, restore(readOnly, engagement, map[string]any{"ids": one}), 403, "permission_denied", "")
+		wantAction(t, restore(owner, otherEngagement, map[string]any{"ids": one}), 422, "action_failed", "Finding record is not available in the active organisation")
+		wantAction(t, restore(consultant, engagement, map[string]any{"ids": reviewed}), 422, "action_failed", "NOISE-3 was in review when removed. Ask someone who can approve findings to restore it.")
+		wantOK(t, restore(consultant, engagement, map[string]any{"ids": one}))
+		wantOK(t, restore(owner, engagement, map[string]any{"ids": reviewed}))
+		if live() != 4 {
+			t.Fatalf("expected 4 live findings after restoring NOISE-1 and NOISE-3, got %d", live())
+		}
+		if n := f.count(`select count(*) from audit_events where action = 'finding.restored' and target_id = any($1)`, []string{one, reviewed}); n != 2 {
+			t.Fatalf("expected 2 finding.restored audits, got %d", n)
+		}
+		// Remove them again so downstream test assertions see the original state.
+		wantOK(t, remove(owner, engagement, map[string]any{"ids": []string{one, reviewed}}))
 	})
 
 	t.Run("a file's classification can be corrected", func(t *testing.T) {

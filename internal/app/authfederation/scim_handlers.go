@@ -252,6 +252,21 @@ func (h *handler) scimListGroups(w http.ResponseWriter, r *http.Request) {
 	writeScimJSON(w, 200, ListScimGroups(sc.SecurityPolicy))
 }
 
+func (h *handler) scimGetGroup(w http.ResponseWriter, r *http.Request) {
+	sc, ok := h.scimContext(w, r)
+	if !ok {
+		return
+	}
+	id := chi.URLParam(r, "id")
+	for _, g := range ListScimGroups(sc.SecurityPolicy).Resources {
+		if g.ID == id {
+			writeScimJSON(w, 200, g)
+			return
+		}
+	}
+	WriteScimError(w, 404, "Group not found", "")
+}
+
 func (h *handler) scimPatchGroup(w http.ResponseWriter, r *http.Request) {
 	sc, ok := h.scimContext(w, r)
 	if !ok {
@@ -267,11 +282,13 @@ func (h *handler) scimPatchGroup(w http.ResponseWriter, r *http.Request) {
 		WriteScimError(w, 400, "SCIM group patch failed", "")
 		return
 	}
-	groupID := ""
-	if body.ID != nil {
-		groupID = *body.ID
-	} else if body.DisplayName != nil {
-		groupID = *body.DisplayName
+	groupID := chi.URLParam(r, "id")
+	if groupID == "" {
+		if body.ID != nil {
+			groupID = *body.ID
+		} else if body.DisplayName != nil {
+			groupID = *body.DisplayName
+		}
 	}
 	if groupID == "" {
 		WriteScimError(w, 400, "Group id or displayName required", "")

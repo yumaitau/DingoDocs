@@ -58,6 +58,7 @@ func Register(r app.Router, d *app.Deps) error {
 	r.App.Post("/api/app/findings/engagements/{id}/bulk-update", x.bulkUpdate)
 	r.App.Post("/api/app/findings/engagements/{id}/qa-lint", x.qaLint)
 	r.App.Post("/api/app/findings/engagements/{id}/remove-findings", x.removeFindings)
+	r.App.Post("/api/app/findings/engagements/{id}/restore-findings", x.restoreFindings)
 	r.App.Post("/api/app/findings/findings/{id}/narrative", x.updateNarrative)
 	r.App.Post("/api/app/findings/findings/{id}/transition", x.transition)
 	r.App.Post("/api/app/findings/findings/{id}/comments", x.addComment)

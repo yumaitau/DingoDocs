@@ -953,6 +953,16 @@ func (h *handlers) updateAsset(w http.ResponseWriter, r *http.Request) {
 	env := val.str(in, "environment", strSpec{trim: true, max: 80, optional: true})
 	owner := val.str(in, "owner", strSpec{trim: true, max: 160, optional: true})
 	crit := val.str(in, "criticality", strSpec{trim: true, max: 40, optional: true})
+	rawExpected := val.str(in, "expectedUpdatedAt", strSpec{trim: true, max: 64, optional: true})
+	var expectedUpdatedAt *time.Time
+	if rawExpected != nil && *rawExpected != "" {
+		t, err := time.Parse(time.RFC3339Nano, *rawExpected)
+		if err != nil {
+			val.add([]any{"expectedUpdatedAt"}, "invalid_value", "Invalid timestamp")
+		} else {
+			expectedUpdatedAt = &t
+		}
+	}
 	if err := val.err(); err != nil {
 		h.fail(w, r, err)
 		return
@@ -961,6 +971,7 @@ func (h *handlers) updateAsset(w http.ResponseWriter, r *http.Request) {
 		_, err := h.s.UpdateAsset(ctx, a, UpdateAssetInput{
 			EngagementID: id, AssetID: *assetID, Name: *name, Type: *typ, Identifier: *identifier,
 			Environment: emptyToNil(env), Owner: emptyToNil(owner), Criticality: emptyToNil(crit),
+			ExpectedUpdatedAt: expectedUpdatedAt,
 		})
 		return err
 	})

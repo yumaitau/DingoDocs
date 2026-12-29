@@ -119,7 +119,7 @@ func TestConfigValidationAndAccessors(t *testing.T) {
 		}
 	}
 
-	// Production warnings surface insecure HTTP auth URL, example DB password, remote sslmode=disable, and disabled email verification.
+	// Production warnings surface insecure HTTP auth URL, example DB password, remote sslmode=disable, disabled email verification, and disabled password breach check.
 	warnCfg, err := FromEnv(env(map[string]string{
 		"NODE_ENV":                   "production",
 		"DATABASE_URL":               "postgres://dingodocs:dingodocs@db.corp.internal:5432/dingodocs?sslmode=disable",
@@ -127,13 +127,14 @@ func TestConfigValidationAndAccessors(t *testing.T) {
 		"BETTER_AUTH_SECRET":         authSecret,
 		"INTEGRATION_ENCRYPTION_KEY": integrationKey,
 		"REQUIRE_EMAIL_VERIFICATION": "false",
+		"PASSWORD_BREACH_CHECK":      "false",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	warns := warnCfg.ProductionWarnings()
-	if len(warns) != 4 {
-		t.Fatalf("expected 4 production warnings, got %d: %+v", len(warns), warns)
+	if len(warns) != 5 {
+		t.Fatalf("expected 5 production warnings, got %d: %+v", len(warns), warns)
 	}
 	if !valid.Bool("AI_ENABLED") || valid.Bool("OTHER_FLAG") {
 		t.Fatal("Bool must require exact string true")

@@ -496,6 +496,19 @@ select $1, email, 'consultant', gen_random_uuid()::text, now() + interval '1 day
 		if r.Code != 200 || r.Body.String() != `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"id":"TGVhZHM","displayName":"Leads","members":[{"value":"`+ids["outsider"]+`"}],"meta":{"resourceType":"Group"}}` {
 			t.Fatal(r.Body.String())
 		}
+		// RFC 7644 standard /Groups/{id} GET and PATCH (Entra ID / Okta).
+		if r := e.do("GET", "/api/scim/v2/Groups/TGVhZHM", "", auth); r.Code != 200 || r.Body.String() != `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"id":"TGVhZHM","displayName":"Leads","meta":{"resourceType":"Group"}}` {
+			t.Fatalf("GET /Groups/{id} => %d %s", r.Code, r.Body.String())
+		}
+		if r := e.do("GET", "/api/scim/v2/Groups/unknown-group", "", auth); r.Code != 404 {
+			t.Fatalf("GET unknown /Groups/{id} => %d %s, want 404", r.Code, r.Body.String())
+		}
+		if r := e.do("PATCH", "/api/scim/v2/Groups/TGVhZHM", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Add","path":"members","value":[{"value":"`+ids["outsider"]+`"}]}]}`, auth); r.Code != 200 || !strings.Contains(r.Body.String(), `"displayName":"Leads"`) || !strings.Contains(r.Body.String(), ids["outsider"]) {
+			t.Fatalf("PATCH /Groups/{id} => %d %s", r.Code, r.Body.String())
+		}
+		if r := e.do("PATCH", "/api/scim/v2/Groups/T3duZXJz", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Add","path":"members","value":[{"value":"`+ids["outsider"]+`"}]}]}`, auth); r.Code != 200 || strings.Contains(r.Body.String(), `"members"`) {
+			t.Fatalf("protected group PATCH /Groups/{id} must ignore role elevation: %d %s", r.Code, r.Body.String())
+		}
 		// A replaced token stops working.
 		_, token2, _, _ := svc.CreateScimToken(ctx, ids["orgA"], ids["owner"])
 		if r := e.do("GET", "/api/scim/v2/Groups", "", auth); r.Code != 401 {

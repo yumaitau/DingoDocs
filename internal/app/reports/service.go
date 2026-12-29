@@ -1814,10 +1814,9 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 			return err
 		}
 		clientVisible = v.ClientVisible
-		if printedTitle = r.Title; toStatus == "published" {
-			if m, err := parseModel(v.Content); err == nil && m.Title != "" {
-				printedTitle = m.Title
-			}
+		printedTitle = r.Title
+		if m, err := parseModel(v.Content); err == nil && m.Title != "" {
+			printedTitle = m.Title
 		}
 		if !allowedTransition(r.Status, toStatus) {
 			return domainErr(fmt.Sprintf("Report cannot transition from %s to %s", r.Status, toStatus))
@@ -1904,7 +1903,7 @@ values ($1, $2, $3, $4, $5, $6, $7)`, a.OrganisationID, r.ID, v.ID, r.Status, to
 			safe := clientVisible
 			e.EventType, e.Title, e.ClientSafe = "report.published", "Report published: "+printedTitle, &safe
 		} else {
-			e.EventType, e.Title = "report.transitioned", "Report transitioned to "+updated.Status+": "+updated.Title
+			e.EventType, e.Title = "report.transitioned", "Report transitioned to "+updated.Status+": "+printedTitle
 		}
 		s.Events().Emit(ctx, e)
 	}

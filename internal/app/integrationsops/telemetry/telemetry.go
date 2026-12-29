@@ -1,8 +1,6 @@
-// Package telemetry ports src/lib/observability/telemetry.ts (withSpan).
-// Like the Node app, which depended only on @opentelemetry/api and never
-// registered an SDK, spans go to the global tracer provider (a no-op unless
-// something installs one); OTEL_EXPORTER_OTLP_ENDPOINT stays inert, as it
-// was in TS. Tests install an SDK provider to observe spans.
+// Package telemetry provides OpenTelemetry span instrumentation (WithSpan)
+// and optional OTLP/HTTP JSON trace export when OTEL_EXPORTER_OTLP_ENDPOINT
+// is configured. When unset, spans go to the global no-op tracer provider.
 package telemetry
 
 import (

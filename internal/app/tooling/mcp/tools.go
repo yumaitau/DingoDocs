@@ -229,11 +229,12 @@ var Tools = []*Tool{
 	},
 	{
 		Name: "update_finding_write_up", Title: "Update a finding write-up",
-		Description:    "Apply a partial write-up update to a draft or in-progress finding and record a required change summary.",
+		Description:    "Apply a partial write-up update to a draft or in-progress finding and record a required change summary. Pass expectedVersion from get_finding to refuse stale edits when someone else updated the finding first.",
 		RequiredScopes: []string{"findings:write"}, Annotations: writes,
 		InputSchema: findingWriteUp().Omit("engagementId", "identifier", "assetIds").Partial().Extend(
 			F("findingId", uuid()),
 			F("changeSummary", Str().Trim().Min(3).Max(500)),
+			F("expectedVersion", Int().Min(1).Max(1<<31-1).Opt().Describe("The version that was read; refuses the update if someone else edited the finding first")),
 		),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
 			return api.UpdateFinding(ctx, argString(in, "findingId"), withoutKey(in, "findingId"))
