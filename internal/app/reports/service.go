@@ -513,15 +513,24 @@ func (s *Service) CreateTemplate(ctx context.Context, meta audit.RequestMeta, a 
 			return err
 		}
 		var latest int
-		err := q.QueryRow(ctx, `select version from report_templates where organisation_id = $1 and name = $2 order by version desc limit 1 for update`, a.OrganisationID, name).Scan(&latest)
+		var latestClientID *string
+		err := q.QueryRow(ctx, `select version, client_id::text from report_templates where organisation_id = $1 and name = $2 order by version desc limit 1 for update`, a.OrganisationID, name).Scan(&latest, &latestClientID)
 		if err != nil && !db.IsNoRows(err) {
 			return err
+		}
+		if latest > 0 && deref(latestClientID) != clientID {
+			return domainErr("A report template with this name already exists for a different scope. Choose a different name.")
 		}
 		row, err = scanTemplate(q.QueryRow(ctx, `insert into report_templates (organisation_id, client_id, name, version, definition, custom_css, created_by)
 values ($1, $2, $3, $4, $5, $6, $7) returning `+templateCols,
 			a.OrganisationID, nullable(clientID), name, latest+1, stored, customCSS, a.UserID))
 		if err != nil {
 			return err
+		}
+		if latest > 0 {
+			if _, err := q.Exec(ctx, `update report_templates set superseded_at = $1 where organisation_id = $2 and name = $3 and id <> $4 and superseded_at is null`, s.now(), a.OrganisationID, name, row.ID); err != nil {
+				return err
+			}
 		}
 		var client any
 		if clientID != "" {
@@ -1125,7 +1134,7 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 			{"Version", strconv.Itoa(in.Version)},
 			{"Client", modelClientName},
 			{"Engagement", engagementName + " (" + engagementRef + ")"},
-			{"Classification", def.Classification},
+			{documentClassificationLabel, def.Classification},
 			{"Date of issue", generatedDate},
 			{"Testing window", testingWindow},
 			{"Prepared by", or(branding.PreparedBy, organisationName)},
@@ -1365,7 +1374,14 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		next := current.clone()
 		next.EditRevision = ptr(uuid.NewString())
 		next.Exam = def.Exam
-		next.Classification = def.Classification
+		next.Classification = RedactReportText(def.Classification, v.RedactionTerms)
+		if next.Classification != current.Classification {
+			for i, row := range next.DocumentControl {
+				if row.Field == documentClassificationLabel {
+					next.DocumentControl[i].Value = next.Classification
+				}
+			}
+		}
 		if deref(def.Branding.OrganisationName) != "" {
 			next.OrganisationName = *def.Branding.OrganisationName
 		}
@@ -1400,6 +1416,11 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		next.Theme.AccentColour = def.Branding.AccentColour
 		next.Theme.HeaderLeft = def.Header.Left
 		next.Theme.HeaderRight = def.Header.Right
+		if next.Classification != current.Classification &&
+			deref(def.Header.Right) == current.Classification &&
+			deref(current.Theme.HeaderRight) == current.Classification {
+			next.Theme.HeaderRight = ptr(next.Classification)
+		}
 		next.Theme.FooterLeft = def.Footer.Left
 		next.Theme.CustomCSS = customCSS
 		redactTheme(&next.Theme, v.RedactionTerms)
@@ -1427,8 +1448,12 @@ export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = nul
 	return content, err
 }
 
-// documentTitleLabel is the document control row that repeats the title.
-const documentTitleLabel = "Document title"
+// documentTitleLabel and documentClassificationLabel are the document control
+// rows that mirror the report title and classification.
+const (
+	documentTitleLabel          = "Document title"
+	documentClassificationLabel = "Classification"
+)
 
 func isAutomaticSummary(sct ModelSection, model *DocumentModel) bool {
 	if sct.Definition.Type != "executive_summary" {
@@ -1532,7 +1557,12 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 			content.Exam = previous.Exam
 			content.Theme = previous.Theme
 			redactTheme(&content.Theme, terms)
-			content.Classification = previous.Classification
+			content.Classification = RedactReportText(previous.Classification, terms)
+			for i, row := range content.DocumentControl {
+				if row.Field == documentClassificationLabel {
+					content.DocumentControl[i].Value = content.Classification
+				}
+			}
 			content.OrganisationName = previous.OrganisationName
 			content.EditRevision = ptr(uuid.NewString())
 		}
@@ -1753,11 +1783,20 @@ func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a
 			return err
 		}
 		v, err := scanVersion(s.q(ctx).QueryRow(ctx, `select `+versionCols+` from report_versions where report_id = $1 and version = $2 and organisation_id = $3 for update`, r.ID, r.CurrentVersion, a.OrganisationID))
-		if db.IsNoRows(err) || (err == nil && (v.Immutable || v.Status == "superseded" || v.Status == "archived" || r.Status == "superseded" || r.Status == "archived")) {
-			return domainErr("Published report versions are immutable")
+		if db.IsNoRows(err) {
+			return ScopeError("Report version was not found")
 		}
 		if err != nil {
 			return err
+		}
+		if v.Status == "archived" || r.Status == "archived" {
+			return domainErr("Archived report versions cannot generate exports")
+		}
+		if v.Status == "superseded" || r.Status == "superseded" {
+			return domainErr("Superseded report versions cannot generate exports")
+		}
+		if v.Immutable {
+			return domainErr("Published report versions are immutable")
 		}
 		if v.RenderStatus == "queued" || v.RenderStatus == "running" {
 			return domainErr("Report generation is already in progress")

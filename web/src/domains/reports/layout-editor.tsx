@@ -207,7 +207,14 @@ export function ReportLayoutEditor({
               className={field}
               value={definition.classification}
               onChange={(e) =>
-                setDefinition((d) => ({ ...d, classification: e.target.value }))
+                setDefinition((d) => ({
+                  ...d,
+                  classification: e.target.value,
+                  header:
+                    d.header.right === d.classification
+                      ? { ...d.header, right: e.target.value }
+                      : d.header,
+                }))
               }
             />
           </label>

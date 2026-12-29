@@ -1049,8 +1049,8 @@ export function ReportPage() {
               <h2 className="font-semibold">Server-side exports</h2>
             </div>
             <p className="mt-1 text-sm text-slate-500">
-              PDF, DOCX, HTML, Markdown, and JSON use the same immutable report
-              model as live preview.
+              PDF, DOCX, XLSX, PPTX, HTML, Markdown, and JSON use the same
+              immutable report model as live preview.
             </p>
             {canQueueGeneration ? (
               <form
@@ -1080,7 +1080,14 @@ export function ReportPage() {
                 </fieldset>
                 <Button
                   type="submit"
-                  disabled={current.immutable || generate.pending}
+                  disabled={
+                    current.immutable ||
+                    current.status === "archived" ||
+                    current.status === "superseded" ||
+                    report.status === "archived" ||
+                    report.status === "superseded" ||
+                    generate.pending
+                  }
                 >
                   Queue generation
                 </Button>
@@ -1088,8 +1095,12 @@ export function ReportPage() {
               </form>
             ) : (
               <p className="mt-4 text-xs text-slate-500">
-                Export generation requires export permissions on an active
-                engagement.
+                {current.status === "archived" || report.status === "archived"
+                  ? "Archived report versions cannot generate exports."
+                  : current.status === "superseded" ||
+                      report.status === "superseded"
+                    ? "Superseded report versions cannot generate exports."
+                    : "Export generation requires export permissions on an active engagement."}
               </p>
             )}
             <div className="mt-5 rounded-lg bg-muted p-4 text-sm">

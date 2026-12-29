@@ -869,4 +869,64 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("explains why archived report drafts cannot generate exports and lists all export formats", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          timeZone: "Australia/Sydney",
+          report: {
+            id: "rep-arch",
+            title: "Discarded Draft Report",
+            engagementId: "eng-1",
+            kind: "pentest",
+            status: "archived",
+          },
+          current: {
+            id: "ver-arch",
+            version: 1,
+            status: "archived",
+            immutable: false,
+            clientVisible: false,
+            renderStatus: "not_requested",
+            renderError: null,
+            renderedAt: null,
+            exportFormats: {},
+          },
+          versions: [],
+          transitions: [],
+          exam: null,
+          examIssues: [],
+          examStem: "",
+          guideUrl: "",
+          formats: ["pdf", "docx", "xlsx", "pptx", "html", "markdown", "json"],
+          nextStatuses: [],
+          workflowNotes: [],
+          comments: [],
+          canEdit: false,
+          canExport: true,
+          canQueueGeneration: false,
+          canCreateRevision: false,
+          canComment: false,
+          canPostClientComment: false,
+        }),
+      ),
+    );
+    renderRoutes("/reports/rep-arch", <ReportPage />, "/reports/:id");
+    expect(
+      await screen.findByRole("heading", { name: "Discarded Draft Report" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "PDF, DOCX, XLSX, PPTX, HTML, Markdown, and JSON use the same immutable report model as live preview.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Queue generation" }),
+    ).toBeNull();
+    expect(
+      screen.getByText("Archived report versions cannot generate exports."),
+    ).toBeInTheDocument();
+  });
 });

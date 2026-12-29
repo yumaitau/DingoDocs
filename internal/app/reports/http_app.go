@@ -933,12 +933,14 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 		TimeZone: actor.TimeZone, Report: ws.Report, Current: summarise(ws.Current), Versions: []versionSummary{},
 		Transitions: ws.Transitions, Exam: model.Exam, ExamIssues: []string{}, ExamStem: "OSAI-OS-XXXXX-Exam-Report",
 		GuideURL: OSAIGuideURL, Formats: Formats, NextStatuses: next, WorkflowNotes: notes,
-		Comments:           emptyList(comments),
-		Findings:           coverage,
-		CanEdit:            writable && hasAnyPermission(roles, authz.FindingCreate),
-		CanExport:          canExport,
-		CanQueueGeneration: writable && canExport,
-		CanCreateRevision:  writable && hasAnyPermission(roles, authz.ReportPublish),
+		Comments:  emptyList(comments),
+		Findings:  coverage,
+		CanEdit:   writable && hasAnyPermission(roles, authz.FindingCreate),
+		CanExport: canExport,
+		CanQueueGeneration: writable && canExport &&
+			ws.Current.Status != "archived" && ws.Current.Status != "superseded" &&
+			ws.Report.Status != "archived" && ws.Report.Status != "superseded",
+		CanCreateRevision: writable && hasAnyPermission(roles, authz.ReportPublish),
 		CanDiscard: writable && discardable(ws.Current) && hasAnyPermission(roles, authz.FindingCreate) &&
 			(len(ws.Versions) < 2 || hasAnyPermission(roles, authz.ReportPublish)),
 		CanComment:           writable && hasAnyPermission(roles, authz.FindingCreate, authz.FindingApprove, authz.ReportPublish),

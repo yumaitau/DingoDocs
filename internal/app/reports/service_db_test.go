@@ -1415,6 +1415,142 @@ and wait_event_type = 'Lock' and query ilike '%update report_versions%'`).Scan(&
 			t.Fatalf("shared publish should set ClientSafe=true, got %v", safe)
 		}
 	})
+
+	t.Run("CreateTemplate supersedes prior versions and rejects cross-scope name collisions", func(t *testing.T) {
+		name := "Scoped Template " + uuid.NewString()[:8]
+		var v1, v2 *TemplateRow
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			v1, err = f.svc.CreateTemplate(ctx, meta, author, name, "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			v2, err = f.svc.CreateTemplate(ctx, meta, author, name, "", mustJSON(testDefinition()), nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if v1.Version != 1 || v2.Version != 2 {
+			t.Fatalf("versions = %d, %d, want 1, 2", v1.Version, v2.Version)
+		}
+		var activeCount int
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			return f.svc.q(ctx).QueryRow(ctx, `select count(*) from report_templates where organisation_id = $1 and name = $2 and superseded_at is null`, f.orgA, name).Scan(&activeCount)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if activeCount != 1 {
+			t.Fatalf("active templates with name %q = %d, want 1", name, activeCount)
+		}
+		err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.CreateTemplate(ctx, meta, author, name, f.client, mustJSON(testDefinition()), nil)
+			return err
+		})
+		wantErr(t, err, "different scope")
+	})
+
+	t.Run("SaveDraft syncs classification across DocumentControl, matching HeaderRight, and revisions", func(t *testing.T) {
+		var repID, verID string
+		var created *DocumentModel
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tplDef := testDefinition()
+			tplDef.Header.Right = ptr("{{report.classification}}")
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Classification Sync Tpl", "", mustJSON(tplDef), nil)
+			if err != nil {
+				return err
+			}
+			c, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Classification Sync Report", "")
+			if err != nil {
+				return err
+			}
+			repID, verID, created = c.Report.ID, c.Version.ID, c.Model
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		findControl := func(m *DocumentModel, field string) string {
+			for _, row := range m.DocumentControl {
+				if row.Field == field {
+					return row.Value
+				}
+			}
+			return ""
+		}
+		if got := findControl(created, "Classification"); got != "Confidential" {
+			t.Fatalf("initial classification control = %q, want Confidential", got)
+		}
+
+		edited := testDefinition()
+		edited.Classification = "TLP:AMBER"
+		edited.Header.Right = created.Theme.HeaderRight
+		var saved *DocumentModel
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			saved, err = f.svc.SaveDraft(ctx, meta, author, repID, verID, "initial", mustJSON(edited), nil, nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if saved.Classification != "TLP:AMBER" || findControl(saved, "Classification") != "TLP:AMBER" || deref(saved.Theme.HeaderRight) != "TLP:AMBER" {
+			t.Fatalf("classification sync failed: cls=%q control=%q headerRight=%q", saved.Classification, findControl(saved, "Classification"), deref(saved.Theme.HeaderRight))
+		}
+
+		// Custom running header is preserved when classification changes again.
+		edited2 := testDefinition()
+		edited2.Classification = "TLP:RED"
+		edited2.Header.Right = ptr("Custom Header")
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			saved, err = f.svc.SaveDraft(ctx, meta, author, repID, verID, *saved.EditRevision, mustJSON(edited2), nil, nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if findControl(saved, "Classification") != "TLP:RED" || deref(saved.Theme.HeaderRight) != "Custom Header" {
+			t.Fatalf("custom header preservation failed: control=%q headerRight=%q", findControl(saved, "Classification"), deref(saved.Theme.HeaderRight))
+		}
+
+		// Creating a revision after publication carries the edited classification into DocumentControl.
+		f.exec(`update reports set status = 'published' where id = $1`, repID)
+		f.exec(`update report_versions set status = 'published', immutable = true where id = $1`, verID)
+		var revModel *DocumentModel
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			v, err := f.svc.CreateRevision(ctx, meta, f.actor(f.approver), repID)
+			if err != nil {
+				return err
+			}
+			revModel, err = parseModel(v.Content)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if revModel.Classification != "TLP:RED" || findControl(revModel, "Classification") != "TLP:RED" {
+			t.Fatalf("revision classification control = %q (cls=%q), want TLP:RED", findControl(revModel, "Classification"), revModel.Classification)
+		}
+	})
+
+	t.Run("QueueGeneration rejects discarded archived draft with an archived-specific error", func(t *testing.T) {
+		var repID string
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Discarded Queue Tpl", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			c, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Discarded Draft", "")
+			if err != nil {
+				return err
+			}
+			repID = c.Report.ID
+			return f.svc.DiscardDraft(ctx, meta, author, repID, false)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.QueueGeneration(ctx, meta, author, repID, []string{"html"})
+			return err
+		})
+		wantErr(t, err, "Archived report versions cannot generate exports")
+	})
 }
 
 var errRollBack = errors.New("roll back")

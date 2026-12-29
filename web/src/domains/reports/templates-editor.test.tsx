@@ -368,4 +368,69 @@ describe("ReportLayoutEditor", () => {
       expect(assign).toHaveBeenCalledWith(expect.stringContaining("/sign-in")),
     );
   });
+
+  it("keeps header.right in sync with classification across saves without clobbering custom headers", async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const draftDef = {
+      ...sampleDefinition(),
+      classification: "Confidential",
+      header: { left: "Yuma Security", right: "Confidential" },
+    };
+
+    render(
+      <ReportLayoutEditor
+        initialDefinition={draftDef}
+        onSave={async (payload) => {
+          saved.push(
+            JSON.parse(String(payload.definition)) as Record<string, unknown>,
+          );
+        }}
+        submitLabel="Save draft"
+      />,
+    );
+
+    const clsInput = screen.getByLabelText("Classification");
+    const form = screen.getByRole("form", { name: "Report layout editor" });
+
+    fireEvent.change(clsInput, { target: { value: "TLP:AMBER" } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect((saved[0].header as { right?: string }).right).toBe("TLP:AMBER");
+
+    // Second save in the same mounted editor keeps header.right aligned.
+    fireEvent.change(clsInput, { target: { value: "TLP:RED" } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect((saved[1].header as { right?: string }).right).toBe("TLP:RED");
+
+    cleanup();
+
+    // Template placeholders or custom headers stay untouched.
+    const savedCustom: Array<Record<string, unknown>> = [];
+    render(
+      <ReportLayoutEditor
+        initialDefinition={{
+          ...sampleDefinition(),
+          classification: "Confidential",
+          header: { left: "Yuma Security", right: "{{report.classification}}" },
+        }}
+        onSave={async (payload) => {
+          savedCustom.push(
+            JSON.parse(String(payload.definition)) as Record<string, unknown>,
+          );
+        }}
+        submitLabel="Save template"
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Classification"), {
+      target: { value: "TLP:GREEN" },
+    });
+    fireEvent.submit(
+      screen.getByRole("form", { name: "Report layout editor" }),
+    );
+    await waitFor(() => expect(savedCustom).toHaveLength(1));
+    expect((savedCustom[0].header as { right?: string }).right).toBe(
+      "{{report.classification}}",
+    );
+  });
 });
