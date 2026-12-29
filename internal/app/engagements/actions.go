@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -1600,7 +1601,7 @@ func (h *handlers) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 	ok(w, "")
 }
 
-var recurrenceValues = []string{"weekly", "monthly", "quarterly", ""}
+var recurrenceValues = []string{"weekly", "monthly", "quarterly", "yearly", ""}
 
 func (h *handlers) setEngagementRecurrence(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
@@ -1663,6 +1664,8 @@ func addPeriod(isoDate, recurrence string) string {
 		return d.AddDate(0, 0, 7).Format("2006-01-02")
 	case "monthly":
 		months = 1
+	case "yearly":
+		months = 12
 	}
 	next := d.AddDate(0, months, 0)
 	if next.Day() != d.Day() {
@@ -1707,7 +1710,7 @@ where `+where+` limit 1 for share of e, c`, args.Values()...))
 				return err
 			}
 			rec := deref(src.Recurrence)
-			if rec != "weekly" && rec != "monthly" && rec != "quarterly" {
+			if rec == "" || !slices.Contains(recurrenceValues, rec) {
 				return errPlain("Engagement has no recurrence")
 			}
 			if src.StartDate == nil || src.EndDate == nil {

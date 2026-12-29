@@ -243,6 +243,8 @@ func TestAddPeriod(t *testing.T) {
 		{"2026-12-31", "monthly"}:   "2027-01-31",
 		{"2026-01-01", "weekly"}:    "2026-01-08",
 		{"2026-11-15", "quarterly"}: "2027-02-15",
+		{"2026-12-14", "yearly"}:    "2027-12-14",
+		{"2028-02-29", "yearly"}:    "2029-02-28",
 	} {
 		if got := addPeriod(in[0], in[1]); got != want {
 			t.Fatal(in, got)

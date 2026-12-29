@@ -627,7 +627,7 @@ export function SchedulePage() {
           <div className="border-b px-4 py-3">
             <h3 className="text-sm font-semibold">Recurrence</h3>
             <p className="mt-1 text-xs text-slate-500">
-              Set weekly, monthly, or quarterly cadence. Create the next
+              Set weekly, monthly, quarterly, or yearly cadence. Create the next
               occurrence as a proposed engagement with shifted dates. It starts
               with the current assets, team, and scope, which needs approval
               again.
@@ -701,6 +701,7 @@ export function SchedulePage() {
                         <option value="weekly">Weekly</option>
                         <option value="monthly">Monthly</option>
                         <option value="quarterly">Quarterly</option>
+                        <option value="yearly">Yearly</option>
                       </select>
                     </label>
                     <Button

@@ -61,9 +61,15 @@ left join scope_items i on i.id = l.scope_item_id and i.engagement_id = a.engage
 	}
 	// With no scope or assets there is nothing to carry, and that is fine.
 	bare := e.engagement(org, client, "testing", "")
-	e.exec(`update engagements set recurrence = 'weekly', start_date = '2026-01-05', end_date = '2026-01-06' where id = $1`, bare)
+	e.exec(`update engagements set start_date = '2026-01-05', end_date = '2026-01-06' where id = $1`, bare)
+	if r := e.do("POST", "/api/app/engagements/set-engagement-recurrence", map[string]any{"engagementId": bare, "recurrence": "yearly"}, e.sessionCookie(owner, org), ""); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
 	if r := e.do("POST", "/api/app/engagements/create-next-occurrence", map[string]any{"engagementId": bare}, e.sessionCookie(owner, org), ""); r.Status != 200 {
 		t.Fatal(r.Status, string(r.Raw))
+	}
+	if got := e.scalar(`select string_agg(start_date::text, ',' order by start_date) from engagements where organisation_id = $1 and recurrence = 'yearly'`, org); got != "2026-01-05,2027-01-05" {
+		t.Fatal("yearly occurrence", got)
 	}
 	if n := e.scalar(`select count(*)::int from scope_versions where organisation_id = $1`, org); n != int32(3) {
 		t.Fatal("an empty scope version was created", n)
