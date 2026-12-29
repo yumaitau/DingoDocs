@@ -387,7 +387,43 @@ func (c *Client) CaptureEvidence(ctx context.Context, input *jsonv.Object) (any,
 	if err != nil {
 		return nil, err
 	}
-	return c.request(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/evidence", "POST", body, contentType)
+	status, parsed, err := c.requestRaw(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/evidence", "POST", body, contentType)
+	if err != nil {
+		return nil, err
+	}
+	obj, isObj := parsed.(*jsonv.Object)
+	if status < 200 || status >= 300 {
+		if isObj {
+			if msg := apiErrorMessage(obj); msg != "" {
+				return nil, errors.New(msg)
+			}
+			if msg := uploadResultError(obj); msg != "" {
+				return nil, errors.New(msg)
+			}
+		}
+		return nil, fmt.Errorf("DingoDocs API request failed with %d", status)
+	}
+	if !isObj {
+		return nil, errors.New("DingoDocs API returned an invalid response")
+	}
+	if data, has := obj.Get("data"); has {
+		return data, nil
+	}
+	if results, has := obj.Get("results"); has {
+		if arr, isArr := results.([]any); isArr && len(arr) == 1 {
+			if item, isItem := arr[0].(*jsonv.Object); isItem {
+				if okVal, hasOK := item.Get("ok"); hasOK && !jsonv.Truthy(okVal) {
+					if msg, _ := item.Get("error"); jsonv.Truthy(msg) {
+						return nil, errors.New(jsonv.JSString(msg))
+					}
+					return nil, errors.New("Evidence upload failed")
+				}
+				return item, nil
+			}
+		}
+		return results, nil
+	}
+	return nil, errors.New("DingoDocs API returned an invalid response")
 }
 
 func (c *Client) LinkEvidence(ctx context.Context, findingID string, evidenceIDs []any) (any, error) {
@@ -474,7 +510,37 @@ func (c *Client) jsonRequest(ctx context.Context, path, method string, body *jso
 	return c.request(ctx, path, method, []byte(jsonv.Stringify(body, "")), "application/json")
 }
 
-func (c *Client) request(ctx context.Context, path, method string, body []byte, contentType string) (any, error) {
+func apiErrorMessage(obj *jsonv.Object) string {
+	if e, has := obj.Get("error"); has {
+		if eo, isEO := e.(*jsonv.Object); isEO {
+			if msg, _ := eo.Get("message"); jsonv.Truthy(msg) {
+				return jsonv.JSString(msg)
+			}
+		}
+	}
+	return ""
+}
+
+func uploadResultError(obj *jsonv.Object) string {
+	results, has := obj.Get("results")
+	if !has {
+		return ""
+	}
+	arr, isArr := results.([]any)
+	if !isArr || len(arr) == 0 {
+		return ""
+	}
+	item, isItem := arr[0].(*jsonv.Object)
+	if !isItem {
+		return ""
+	}
+	if msg, _ := item.Get("error"); jsonv.Truthy(msg) {
+		return jsonv.JSString(msg)
+	}
+	return ""
+}
+
+func (c *Client) requestRaw(ctx context.Context, path, method string, body []byte, contentType string) (int, any, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -482,7 +548,7 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 	base := trailingSlashes.ReplaceAllString(c.BaseURL, "")
 	req, err := http.NewRequestWithContext(ctx, method, base+"/api/v1/"+path, reader)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	req.Header.Set("X-DingoDocs-Source", "mcp")
@@ -498,35 +564,39 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 		var ue *url.Error
 		var ne net.Error
 		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ue) && ue.Timeout()) || (errors.As(err, &ne) && ne.Timeout()) {
-			return nil, errors.New("The operation was aborted due to timeout")
+			return 0, nil, errors.New("The operation was aborted due to timeout")
 		}
-		return nil, errors.New("fetch failed")
+		return 0, nil, errors.New("fetch failed")
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxAPIResponseBytes+1))
 	if err != nil {
-		return nil, errors.New("fetch failed")
+		return 0, nil, errors.New("fetch failed")
 	}
 	if len(raw) > maxAPIResponseBytes {
-		return nil, errors.New("DingoDocs API response exceeded size limit")
+		return 0, nil, errors.New("DingoDocs API response exceeded size limit")
 	}
 	parsed, perr := jsonv.Decode(raw)
 	if perr != nil {
 		parsed = nil
 	}
-	ok := res.StatusCode >= 200 && res.StatusCode < 300
+	return res.StatusCode, parsed, nil
+}
+
+func (c *Client) request(ctx context.Context, path, method string, body []byte, contentType string) (any, error) {
+	status, parsed, err := c.requestRaw(ctx, path, method, body, contentType)
+	if err != nil {
+		return nil, err
+	}
+	ok := status >= 200 && status < 300
 	obj, isObj := parsed.(*jsonv.Object)
 	if !ok {
 		if isObj {
-			if e, has := obj.Get("error"); has {
-				if eo, isEO := e.(*jsonv.Object); isEO {
-					if msg, _ := eo.Get("message"); jsonv.Truthy(msg) {
-						return nil, errors.New(jsonv.JSString(msg))
-					}
-				}
+			if msg := apiErrorMessage(obj); msg != "" {
+				return nil, errors.New(msg)
 			}
 		}
-		return nil, fmt.Errorf("DingoDocs API request failed with %d", res.StatusCode)
+		return nil, fmt.Errorf("DingoDocs API request failed with %d", status)
 	}
 	if !isObj {
 		return nil, errors.New("DingoDocs API returned an invalid response")

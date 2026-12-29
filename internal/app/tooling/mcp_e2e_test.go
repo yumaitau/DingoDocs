@@ -438,3 +438,112 @@ values ($1, $2, $3, 'consultant')`, seed.OrganisationID, engID, consultantID); e
 		t.Fatalf("archived engagement mutated: %q", got)
 	}
 }
+
+func TestMCPCapturesAndAttachesEvidenceAgainstDatabase(t *testing.T) {
+	pool, url := testdb.Open(t)
+	ctx := context.Background()
+	database := db.New(pool)
+	if err := seed.Run(ctx, database, seed.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	base := serveMCP(t, database, url, func(*http.Request) {})
+
+	var engID string
+	if err := pool.QueryRow(ctx, `insert into engagements (organisation_id, client_id, name, reference, type, security_classification, status)
+values ($1, $2, 'MCP Evidence Eng', 'MCP-EV-1', 'Web Assessment', 'Internal', 'testing')
+returning id`, seed.OrganisationID, seed.ClientID).Scan(&engID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from finding_evidence where finding_id in (select id from findings where engagement_id = $1)`, engID)
+		_, _ = pool.Exec(context.Background(), `delete from findings where engagement_id = $1`, engID)
+		_, _ = pool.Exec(context.Background(), `delete from evidence where engagement_id = $1`, engID)
+		_, _ = pool.Exec(context.Background(), `delete from engagements where id = $1`, engID)
+	})
+
+	ownerKey, _ := seedOwnerKey(t, pool, "evidence:write", "findings:write")
+
+	call := func(tool string, arguments map[string]any) (string, bool) {
+		t.Helper()
+		request, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": arguments}})
+		code, body := postMCP(t, base, "Bearer "+ownerKey, string(request))
+		if code != 200 {
+			t.Fatalf("%s HTTP %d: %s", tool, code, body)
+		}
+		var out struct {
+			Result struct {
+				Content []struct{ Text string }
+				IsError bool
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &out); err != nil {
+			t.Fatalf("decode %s: %v (%s)", tool, err, body)
+		}
+		text := ""
+		if len(out.Result.Content) > 0 {
+			text = out.Result.Content[0].Text
+		}
+		return text, out.Result.IsError
+	}
+
+	// 1. Capture text evidence via real /api/v1/engagements/{id}/evidence {"results":[...]} envelope.
+	text, isError := call("capture_evidence", map[string]any{
+		"engagementId":   engID,
+		"classification": "internal",
+		"filename":       "nmap-output.txt",
+		"mediaType":      "text/plain",
+		"content":        "PORT STATE SERVICE\n443/tcp open https\n",
+	})
+	if isError {
+		t.Fatalf("capture_evidence failed: %s", text)
+	}
+	var captured struct {
+		OK       bool   `json:"ok"`
+		ID       string `json:"id"`
+		Filename string `json:"filename"`
+		SHA256   string `json:"sha256"`
+		Version  int    `json:"version"`
+	}
+	if err := json.Unmarshal([]byte(text), &captured); err != nil {
+		t.Fatalf("decode capture_evidence result: %v (%s)", err, text)
+	}
+	if !captured.OK || captured.ID == "" || captured.Filename != "nmap-output.txt" || captured.SHA256 == "" || captured.Version != 1 {
+		t.Fatalf("unexpected capture_evidence payload: %+v", captured)
+	}
+
+	// 2. Duplicate upload surfaces the real upload error from results[0].error instead of a generic 400.
+	dupText, dupErr := call("capture_evidence", map[string]any{
+		"engagementId":   engID,
+		"classification": "internal",
+		"filename":       "nmap-output.txt",
+		"mediaType":      "text/plain",
+		"content":        "PORT STATE SERVICE\n443/tcp open https\n",
+	})
+	if !dupErr || !strings.Contains(strings.ToLower(dupText), "duplicate") {
+		t.Fatalf("duplicate capture_evidence = (%v, %q), want duplicate error", dupErr, dupText)
+	}
+
+	// 3. Attach the captured evidence ID to a draft finding end-to-end.
+	createText, createErr := call("create_finding_write_up", map[string]any{
+		"engagementId": engID,
+		"identifier":   "MCP-EV-001",
+		"title":        "Open HTTPS service",
+		"severity":     "informational",
+	})
+	if createErr {
+		t.Fatalf("create_finding_write_up failed: %s", createText)
+	}
+	var createdFinding struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(createText), &createdFinding); err != nil || createdFinding.ID == "" {
+		t.Fatalf("decode finding: %v (%s)", err, createText)
+	}
+	attachText, attachErr := call("attach_evidence_to_finding", map[string]any{
+		"findingId":   createdFinding.ID,
+		"evidenceIds": []string{captured.ID},
+	})
+	if attachErr {
+		t.Fatalf("attach_evidence_to_finding failed: %s", attachText)
+	}
+}
