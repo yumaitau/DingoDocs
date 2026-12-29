@@ -933,6 +933,8 @@ function ReportTemplateCard({
   availableTemplates,
   expectedRevision,
   templateSwitchUndo,
+  canEdit,
+  isRendering,
   canSwitch,
   timeZone,
   queryKey,
@@ -943,11 +945,14 @@ function ReportTemplateCard({
   availableTemplates?: TemplateRef[];
   expectedRevision?: string;
   templateSwitchUndo?: TemplateSwitchUndoSummary | null;
+  canEdit: boolean;
+  isRendering: boolean;
   canSwitch: boolean;
   timeZone: string;
   queryKey: unknown[];
 }) {
   const client = useQueryClient();
+  const previewRef = useRef<HTMLDivElement | null>(null);
   const options = availableTemplates ?? [];
   const newerRevision = currentTemplate
     ? options.find(
@@ -971,10 +976,19 @@ function ReportTemplateCard({
   const [undoError, setUndoError] = useState<unknown>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (preview) {
+      previewRef.current?.focus();
+    }
+  }, [preview]);
+
   async function refreshReportQueries() {
+    // Drop any cached edit-page query so opening Write report after a switch or
+    // undo always loads the fresh merged definition instead of mounting stale
+    // sections into editor state.
+    client.removeQueries({ queryKey: ["reports", "edit", reportId] });
     await Promise.all([
       client.invalidateQueries({ queryKey }),
-      client.invalidateQueries({ queryKey: ["reports", "edit", reportId] }),
       client.invalidateQueries({ queryKey: ["reports", "list"] }),
     ]);
   }
@@ -1010,7 +1024,7 @@ function ReportTemplateCard({
       });
       setPreview(null);
       setStatusMessage(
-        `Switched template to ${preview.targetTemplate.name} (v${preview.targetTemplate.version}). All written prose was kept.`,
+        `Switched template to ${preview.targetTemplate.name} (v${preview.targetTemplate.version}). Authored prose and screenshots were kept.`,
       );
       await refreshReportQueries();
     } catch (err) {
@@ -1084,7 +1098,8 @@ function ReportTemplateCard({
               {templateSwitchUndo.toTemplate.version}
             </strong>{" "}
             ({formatDateTime(templateSwitchUndo.switchedAt, timeZone)}). Undo is
-            available until you edit the draft or submit it for review.
+            available until you edit the draft, refresh findings, or publish the
+            report.
           </p>
           <Button
             type="button"
@@ -1122,9 +1137,10 @@ function ReportTemplateCard({
               </select>
             </label>
             <p className="text-xs text-slate-500">
-              Preview what changes before applying. Every word already written
-              is kept, and you can undo the switch before editing or submitting
-              for review.
+              Preview what changes before applying. Authored prose, renamed
+              headings, and uploaded screenshots are kept while untouched
+              template boilerplate updates to the target template. You can undo
+              the switch before editing, refreshing findings, or publishing.
             </p>
             <Button
               type="button"
@@ -1138,8 +1154,11 @@ function ReportTemplateCard({
             <ActionError error={previewError} />
             {preview ? (
               <div
+                ref={previewRef}
+                role="region"
+                tabIndex={-1}
                 aria-label="Template switch preview"
-                className="space-y-3 rounded-lg border bg-muted/60 p-3 text-xs text-slate-800"
+                className="space-y-3 rounded-lg border bg-muted/60 p-3 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-[var(--harbour-500)]"
               >
                 <p className="font-semibold">
                   Preview: {preview.targetTemplate.name} · v
@@ -1258,8 +1277,11 @@ function ReportTemplateCard({
         )
       ) : (
         <p className="mt-2 text-xs text-slate-500">
-          Published, shared, or in-review versions stay locked to their
-          template.
+          {!canEdit
+            ? "You do not have permission to change this report's template."
+            : isRendering
+              ? "Wait for report generation to finish before changing the template."
+              : "Published, shared, or in-review versions stay locked to their template."}
         </p>
       )}
     </section>
@@ -1676,6 +1698,11 @@ export function ReportPage() {
             availableTemplates={data.availableTemplates}
             expectedRevision={data.expectedRevision}
             templateSwitchUndo={data.templateSwitchUndo}
+            canEdit={canEdit}
+            isRendering={
+              current.renderStatus === "queued" ||
+              current.renderStatus === "running"
+            }
             canSwitch={
               canEdit &&
               !current.immutable &&

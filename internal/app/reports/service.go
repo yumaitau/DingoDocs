@@ -252,19 +252,21 @@ type VersionRow struct {
 	ClientApprovedAt   *db.Time          `json:"clientApprovedAt"`
 	PublishedAt        *db.Time          `json:"publishedAt"`
 	CreatedAt          db.Time           `json:"createdAt"`
+	TemplateID         *string           `json:"templateId"`
+	TemplateVersion    *int              `json:"templateVersion"`
 	TemplateSwitchUndo json.RawMessage   `json:"-"`
 }
 
-const versionCols = `id::text, organisation_id::text, report_id::text, version, status::text, content, redaction_terms, immutable, client_visible, storage_key_pdf, storage_key_docx, export_keys, export_checksums, render_status, render_error, rendered_at, checksum, created_by::text, approved_by::text, approved_at, client_approved_by::text, client_approved_at, published_at, created_at, template_switch_undo`
+const versionCols = `id::text, organisation_id::text, report_id::text, version, status::text, content, redaction_terms, immutable, client_visible, storage_key_pdf, storage_key_docx, export_keys, export_checksums, render_status, render_error, rendered_at, checksum, created_by::text, approved_by::text, approved_at, client_approved_by::text, client_approved_at, published_at, created_at, template_id::text, template_version, template_switch_undo`
 
-const versionColsV = `v.id::text, v.organisation_id::text, v.report_id::text, v.version, v.status::text, v.content, v.redaction_terms, v.immutable, v.client_visible, v.storage_key_pdf, v.storage_key_docx, v.export_keys, v.export_checksums, v.render_status, v.render_error, v.rendered_at, v.checksum, v.created_by::text, v.approved_by::text, v.approved_at, v.client_approved_by::text, v.client_approved_at, v.published_at, v.created_at, v.template_switch_undo`
+const versionColsV = `v.id::text, v.organisation_id::text, v.report_id::text, v.version, v.status::text, v.content, v.redaction_terms, v.immutable, v.client_visible, v.storage_key_pdf, v.storage_key_docx, v.export_keys, v.export_checksums, v.render_status, v.render_error, v.rendered_at, v.checksum, v.created_by::text, v.approved_by::text, v.approved_at, v.client_approved_by::text, v.client_approved_at, v.published_at, v.created_at, v.template_id::text, v.template_version, v.template_switch_undo`
 
 func scanVersion(row pgx.Row) (*VersionRow, error) {
 	var v VersionRow
 	var content, keys, sums, undo []byte
 	err := row.Scan(&v.ID, &v.OrganisationID, &v.ReportID, &v.Version, &v.Status, &content, &v.RedactionTerms, &v.Immutable, &v.ClientVisible,
 		&v.StorageKeyPDF, &v.StorageKeyDOCX, &keys, &sums, &v.RenderStatus, &v.RenderError, &v.RenderedAt, &v.Checksum,
-		&v.CreatedBy, &v.ApprovedBy, &v.ApprovedAt, &v.ClientApprovedBy, &v.ClientApprovedAt, &v.PublishedAt, &v.CreatedAt, &undo)
+		&v.CreatedBy, &v.ApprovedBy, &v.ApprovedAt, &v.ClientApprovedBy, &v.ClientApprovedAt, &v.PublishedAt, &v.CreatedAt, &v.TemplateID, &v.TemplateVersion, &undo)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +284,7 @@ func scanVersionWithClient(row pgx.Row) (*VersionRow, string, error) {
 	var clientID string
 	err := row.Scan(&v.ID, &v.OrganisationID, &v.ReportID, &v.Version, &v.Status, &content, &v.RedactionTerms, &v.Immutable, &v.ClientVisible,
 		&v.StorageKeyPDF, &v.StorageKeyDOCX, &keys, &sums, &v.RenderStatus, &v.RenderError, &v.RenderedAt, &v.Checksum,
-		&v.CreatedBy, &v.ApprovedBy, &v.ApprovedAt, &v.ClientApprovedBy, &v.ClientApprovedAt, &v.PublishedAt, &v.CreatedAt, &undo, &clientID)
+		&v.CreatedBy, &v.ApprovedBy, &v.ApprovedAt, &v.ClientApprovedBy, &v.ClientApprovedAt, &v.PublishedAt, &v.CreatedAt, &v.TemplateID, &v.TemplateVersion, &undo, &clientID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1374,8 +1376,8 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning `+reportCols,
 			return err
 		}
 		content, _ := json.Marshal(model)
-		v, err := scanVersion(s.q(ctx).QueryRow(ctx, `insert into report_versions (id, organisation_id, report_id, version, status, content, redaction_terms, created_by)
-values ($1, $2, $3, 1, 'draft', $4, $5, $6) returning `+versionCols, versionID, a.OrganisationID, reportID, content, terms, a.UserID))
+		v, err := scanVersion(s.q(ctx).QueryRow(ctx, `insert into report_versions (id, organisation_id, report_id, version, status, content, redaction_terms, created_by, template_id, template_version)
+values ($1, $2, $3, 1, 'draft', $4, $5, $6, $7, $8) returning `+versionCols, versionID, a.OrganisationID, reportID, content, terms, a.UserID, t.ID, t.Version))
 		if err != nil {
 			return err
 		}
@@ -1721,8 +1723,8 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 			return err
 		}
 		stored, _ := json.Marshal(content)
-		out, err = scanVersion(s.q(ctx).QueryRow(ctx, `insert into report_versions (id, organisation_id, report_id, version, status, content, redaction_terms, created_by)
-values ($1, $2, $3, $4, 'draft', $5, $6, $7) returning `+versionCols, id, a.OrganisationID, r.ID, version, stored, terms, a.UserID))
+		out, err = scanVersion(s.q(ctx).QueryRow(ctx, `insert into report_versions (id, organisation_id, report_id, version, status, content, redaction_terms, created_by, template_id, template_version)
+values ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9) returning `+versionCols, id, a.OrganisationID, r.ID, version, stored, terms, a.UserID, r.TemplateID, r.TemplateVersion))
 		if err != nil {
 			return err
 		}
@@ -1765,14 +1767,17 @@ func (s *Service) DiscardDraft(ctx context.Context, meta audit.RequestMeta, a Ac
 		// tell what it was, so then it stays.
 		var previousID, previousStatus, previousTitle string
 		var previousVersion int
+		var previousTemplateID *string
+		var previousTemplateVersion *int
 		err = q.QueryRow(ctx, `select v.id::text, v.version, coalesce((select t.to_status::text from report_transitions t
   where t.report_version_id = v.id and t.organisation_id = v.organisation_id order by t.created_at desc, t.id desc limit 1), 'published'),
-  case when coalesce(cardinality(v.redaction_terms), 0) = 0 then coalesce(v.content->>'title', '') else '' end
+  case when coalesce(cardinality(v.redaction_terms), 0) = 0 then coalesce(v.content->>'title', '') else '' end,
+  v.template_id::text, v.template_version
 from report_versions v where v.report_id = $1 and v.organisation_id = $2 and v.version < $3 order by v.version desc limit 1 for update of v`,
-			r.ID, a.OrganisationID, v.Version).Scan(&previousID, &previousVersion, &previousStatus, &previousTitle)
+			r.ID, a.OrganisationID, v.Version).Scan(&previousID, &previousVersion, &previousStatus, &previousTitle, &previousTemplateID, &previousTemplateVersion)
 		if db.IsNoRows(err) {
 			for _, sql := range []string{
-				`update report_versions set status = 'archived' where report_id = $1 and organisation_id = $2`,
+				`update report_versions set status = 'archived', template_switch_undo = null where report_id = $1 and organisation_id = $2`,
 				`update reports set status = 'archived', updated_at = now() where id = $1 and organisation_id = $2`,
 			} {
 				if _, err := q.Exec(ctx, sql, r.ID, a.OrganisationID); err != nil {
@@ -1793,8 +1798,8 @@ from report_versions v where v.report_id = $1 and v.organisation_id = $2 and v.v
 		if _, err := q.Exec(ctx, `update report_versions set status = $1 where id = $2 and organisation_id = $3`, previousStatus, previousID, a.OrganisationID); err != nil {
 			return err
 		}
-		if _, err := q.Exec(ctx, `update reports set current_version = $1, status = $2, title = coalesce(nullif($5, ''), title), updated_at = now() where id = $3 and organisation_id = $4`,
-			previousVersion, previousStatus, r.ID, a.OrganisationID, previousTitle); err != nil {
+		if _, err := q.Exec(ctx, `update reports set current_version = $1, status = $2, title = coalesce(nullif($5, ''), title), template_id = $6, template_version = $7, updated_at = now() where id = $3 and organisation_id = $4`,
+			previousVersion, previousStatus, r.ID, a.OrganisationID, previousTitle, previousTemplateID, previousTemplateVersion); err != nil {
 			return err
 		}
 		return s.audit(ctx, meta, a, "report.draft_discarded", "report", r.ID, map[string]any{"version": v.Version, "restoredVersion": previousVersion}, nil, nil)
@@ -1865,8 +1870,9 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 				publishedAt = now
 			}
 		}
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5, client_approved_by = $6, client_approved_at = $7 where id = $8 and organisation_id = $9`,
-			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, clientApprovedBy, clientApprovedAt, v.ID, a.OrganisationID); err != nil {
+		clearUndo := toStatus == "published" || toStatus == "archived"
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5, client_approved_by = $6, client_approved_at = $7, template_switch_undo = case when $10 then null else template_switch_undo end where id = $8 and organisation_id = $9`,
+			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, clientApprovedBy, clientApprovedAt, v.ID, a.OrganisationID, clearUndo); err != nil {
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `insert into report_transitions (organisation_id, report_id, report_version_id, from_status, to_status, actor_id, comment)

@@ -34,8 +34,9 @@ func TestTemplateSwitchPreviewApplyUndoAndGuards(t *testing.T) {
 		secC("exec", "executive_summary", "Executive summary", ""),
 		secC("scope-prose", "prose", "Assessment Notes", ""),
 		secC("custom-notes", "prose", "Late Afternoon Walkthrough", ""),
-		{ID: "proof-img", Type: "image", Title: ptr("Exploitation Screenshot"), Options: map[string]any{"imageDataUri": tinyPNG}},
+		{ID: "proof-img", Type: "image", Title: ptr("Exploitation Screenshot"), Options: map[string]any{"imageDataUri": ""}},
 		{ID: "poc-code", Type: "code", Title: ptr("Proof Script"), Content: ptr("curl -i https://example.test/api"), Options: map[string]any{"language": "bash"}},
+		secC("untouched-boilerplate", "prose", "Boilerplate Notice", "Original v1 boilerplate text that was never edited."),
 		sec("empty-unused", "appendix", "Unused Appendix"),
 		sec("findings", "findings", "Findings"),
 	}
@@ -83,7 +84,7 @@ func TestTemplateSwitchPreviewApplyUndoAndGuards(t *testing.T) {
 	}
 
 	// Author rich content across executive_summary, matched (type, title) prose, unmatched custom prose,
-	// embedded image (without caption), and code block via SaveDraft.
+	// embedded image (without caption), and code block via SaveDraft, leaving untouched-boilerplate untouched.
 	draftDef := srcDef
 	draftDef.Sections = []SectionDefinition{
 		secC("exec", "executive_summary", "Executive summary", "Bespoke executive summary written by Riley with NewSecretToken redacted later."),
@@ -91,6 +92,7 @@ func TestTemplateSwitchPreviewApplyUndoAndGuards(t *testing.T) {
 		secC("custom-notes", "prose", "Late Afternoon Walkthrough", "Unmatched custom tester walkthrough that must never be dropped."),
 		{ID: "proof-img", Type: "image", Title: ptr("Exploitation Screenshot"), Options: map[string]any{"imageDataUri": tinyPNG}},
 		{ID: "poc-code", Type: "code", Title: ptr("Proof Script"), Content: ptr("curl -sS https://banking.example/transfer"), Options: map[string]any{"language": "bash"}},
+		secC("untouched-boilerplate", "prose", "Boilerplate Notice", "Original v1 boilerplate text that was never edited."),
 		sec("empty-unused", "appendix", "Unused Appendix"),
 		sec("findings", "findings", "Findings"),
 	}
@@ -133,8 +135,9 @@ func TestTemplateSwitchPreviewApplyUndoAndGuards(t *testing.T) {
 	if len(preview.PreservedCustomSections) != 2 {
 		t.Fatalf("expected 2 preserved custom sections (custom-notes, poc-code), got %+v", preview.PreservedCustomSections)
 	}
-	if len(preview.RemovedEmptySections) != 1 || preview.RemovedEmptySections[0].ID != "empty-unused" {
-		t.Fatalf("expected empty-unused removed, got %+v", preview.RemovedEmptySections)
+	// Untouched template boilerplate (untouched-boilerplate) and empty-unused should both be dropped cleanly, not appended as fake custom sections.
+	if len(preview.RemovedEmptySections) != 2 {
+		t.Fatalf("expected 2 removed empty/untouched sections (untouched-boilerplate, empty-unused), got %+v", preview.RemovedEmptySections)
 	}
 	if len(preview.RedactionTermsAdded) != 1 || preview.RedactionTermsAdded[0] != "NewSecretToken" {
 		t.Fatalf("expected NewSecretToken added, got %+v", preview.RedactionTermsAdded)
@@ -341,5 +344,143 @@ func TestTemplateSwitchPreviewApplyUndoAndGuards(t *testing.T) {
 	}
 	if switchedAudit != 2 || undoneAudit != 1 {
 		t.Fatalf("audit counts switched=%d undone=%d, want 2 and 1", switchedAudit, undoneAudit)
+	}
+}
+
+func TestTemplateSwitchBoilerplateUpgradeAndDiscardRevisionRestoresTemplate(t *testing.T) {
+	hf := newHTTPFixture(t)
+	meta := audit.RequestMeta{}
+	author := hf.actor(hf.author)
+	reviewer := hf.actor(hf.qa)
+	approver := hf.actor(hf.approver)
+
+	v1Def := testDefinition()
+	v1Def.Sections = []SectionDefinition{
+		secC("conf", "confidentiality", "Confidentiality", "Old v1 confidentiality boilerplate."),
+		secC("notes", "prose", "Tester Notes", "Default starter note."),
+		sec("findings", "findings", "Findings"),
+	}
+	v2Def := testDefinition()
+	v2Def.Sections = []SectionDefinition{
+		secC("conf", "confidentiality", "Confidentiality", "Updated v2 confidentiality wording."),
+		secC("notes", "prose", "Tester Notes", "Default starter note."),
+		sec("findings", "findings", "Findings"),
+	}
+	otherDef := testDefinition()
+	otherDef.Sections = []SectionDefinition{
+		secC("conf", "prose", "Different Type Same ID", "Prose sharing ID with confidentiality."),
+		sec("findings", "findings", "Findings"),
+	}
+
+	var tplV1, tplV2, tplOther *TemplateRow
+	var created *Created
+	if err := hf.in(hf.orgA, func(ctx context.Context) error {
+		var err error
+		tplV1, err = hf.svc.CreateTemplate(ctx, meta, author, "Revision Test", "", mustJSON(v1Def), nil)
+		if err != nil {
+			return err
+		}
+		created, err = hf.svc.CreateReport(ctx, meta, author, hf.engagement, tplV1.ID, "Revision Template Report", "")
+		if err != nil {
+			return err
+		}
+		tplV2, err = hf.svc.ReviseTemplate(ctx, meta, author, tplV1.ID, mustJSON(v2Def), nil)
+		if err != nil {
+			return err
+		}
+		tplOther, err = hf.svc.CreateTemplate(ctx, meta, author, "Other Template", "", mustJSON(otherDef), nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Author renames "Tester Notes" heading and writes prose, while leaving "conf" boilerplate untouched.
+	edited := v1Def
+	edited.Sections = []SectionDefinition{
+		secC("conf", "confidentiality", "Confidentiality", "Old v1 confidentiality boilerplate."),
+		secC("notes", "prose", "Renamed Author Heading", "Author prose that must survive v1 to v2."),
+		sec("findings", "findings", "Findings"),
+	}
+	var afterSave *DocumentModel
+	if err := hf.in(hf.orgA, func(ctx context.Context) error {
+		var err error
+		afterSave, err = hf.svc.SaveDraft(ctx, meta, author, created.Report.ID, created.Version.ID, or(created.Model.EditRevision, "initial"), mustJSON(edited), nil, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Switch v1 -> v2: untouched "conf" MUST adopt v2's updated wording, while "notes" MUST keep author's renamed heading and prose.
+	var afterUpgrade *DocumentModel
+	if err := hf.in(hf.orgA, func(ctx context.Context) error {
+		var err error
+		afterUpgrade, err = hf.svc.SwitchTemplate(ctx, meta, author, created.Report.ID, tplV2.ID, or(afterSave.EditRevision, "initial"))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]ModelSection{}
+	for _, s := range afterUpgrade.Sections {
+		byID[s.Definition.ID] = s
+	}
+	if deref(byID["conf"].Content) != "Updated v2 confidentiality wording." {
+		t.Fatalf("expected updated v2 boilerplate, got %q", deref(byID["conf"].Content))
+	}
+	if deref(byID["notes"].Definition.Title) != "Renamed Author Heading" || deref(byID["notes"].Content) != "Author prose that must survive v1 to v2." {
+		t.Fatalf("expected renamed heading + authored prose preserved, got title=%q content=%q",
+			deref(byID["notes"].Definition.Title), deref(byID["notes"].Content))
+	}
+
+	// Publish v1 on tplV2 -> verify template_switch_undo is cleared on publish.
+	if err := hf.in(hf.orgA, func(ctx context.Context) error {
+		if _, _, err := hf.svc.Transition(ctx, meta, author, created.Report.ID, "internal_review", nil); err != nil {
+			return err
+		}
+		if _, _, err := hf.svc.Transition(ctx, meta, reviewer, created.Report.ID, "qa_approved", nil); err != nil {
+			return err
+		}
+		if _, _, err := hf.svc.Transition(ctx, meta, approver, created.Report.ID, "approved", nil); err != nil {
+			return err
+		}
+		// Mark render_status completed so Transition("published") succeeds.
+		if _, err := hf.svc.q(ctx).Exec(ctx, `update report_versions set render_status = 'completed' where id = $1 and organisation_id = $2`, created.Version.ID, hf.orgA); err != nil {
+			return err
+		}
+		if _, _, err := hf.svc.Transition(ctx, meta, approver, created.Report.ID, "published", nil); err != nil {
+			return err
+		}
+		ws, err := hf.svc.GetWorkspace(ctx, hf.orgA, created.Report.ID)
+		if err != nil {
+			return err
+		}
+		if len(ws.Current.TemplateSwitchUndo) != 0 && string(ws.Current.TemplateSwitchUndo) != "null" {
+			t.Fatalf("expected template_switch_undo cleared on publish, got %s", string(ws.Current.TemplateSwitchUndo))
+		}
+		// Create revision v2, switch v2 to tplOther, then discard revision v2 -> reports.template_id MUST revert to tplV2!
+		rev2, err := hf.svc.CreateRevision(ctx, meta, author, created.Report.ID)
+		if err != nil {
+			return err
+		}
+		m2, err := parseModel(rev2.Content)
+		if err != nil {
+			return err
+		}
+		if _, err := hf.svc.SwitchTemplate(ctx, meta, author, created.Report.ID, tplOther.ID, or(m2.EditRevision, "initial")); err != nil {
+			return err
+		}
+		if err := hf.svc.DiscardDraft(ctx, meta, approver, created.Report.ID, true); err != nil {
+			return err
+		}
+		wsAfterDiscard, err := hf.svc.GetWorkspace(ctx, hf.orgA, created.Report.ID)
+		if err != nil {
+			return err
+		}
+		if deref(wsAfterDiscard.Report.TemplateID) != tplV2.ID || wsAfterDiscard.Report.TemplateVersion == nil || *wsAfterDiscard.Report.TemplateVersion != tplV2.Version {
+			t.Fatalf("after discarding switched revision, report template = (%v, %v), want (%s, %d)",
+				wsAfterDiscard.Report.TemplateID, wsAfterDiscard.Report.TemplateVersion, tplV2.ID, tplV2.Version)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

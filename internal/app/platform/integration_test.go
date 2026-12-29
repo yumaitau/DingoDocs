@@ -614,16 +614,31 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 	})
 
 	t.Run("clients get links they can open", func(t *testing.T) {
-		contact, engagement, report := f.user("Portal Person"), httpx.NewUUID(), httpx.NewUUID()
+		contact, engagement, report, unsharedReport, archivedReport := f.user("Portal Person"), httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
 		contactRec := httpx.NewUUID()
 		f.member(org, contact, "client_user")
 		f.exec(`insert into client_contacts (id, organisation_id, client_id, name, email, user_id) values ($1,$2,$3,'Portal Person','portal-links@example.test',$4)`, contactRec, org, clientID, contact)
 		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1,$2,$3,'Portal links','LINKS-1','Web')`, engagement, org, clientID)
 		f.exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level) values ($1,$2,$3,'standard')`, org, engagement, contactRec)
-		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, created_by) values ($1,$2,$3,$4,'Final report',$5)`, report, org, clientID, engagement, owner)
+		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, status, created_by) values
+($1,$4,$5,$6,'Final report','published',$7),
+($2,$4,$5,$6,'Unshared draft report','draft',$7),
+($3,$4,$5,$6,'Archived shared report','archived',$7)`, report, unsharedReport, archivedReport, org, clientID, engagement, owner)
+		f.exec(`insert into report_versions (organisation_id, report_id, version, status, content, client_visible, created_by) values
+($1,$2,1,'published','{}'::jsonb,true,$5),
+($1,$3,1,'draft','{}'::jsonb,false,$5),
+($1,$4,1,'published','{}'::jsonb,true,$5)`, org, report, unsharedReport, archivedReport, owner)
 		page := "/portal/engagements/" + engagement
-		for title, url := range map[string]any{"finding": "/engagements/" + engagement + "?view=findings", "report": "/reports/" + report,
-			"portal": page, "gone": "/reports/" + httpx.NewUUID(), "staff": "/team", "none": nil} {
+		for title, url := range map[string]any{
+			"finding":  "/engagements/" + engagement + "?view=findings",
+			"report":   "/reports/" + report,
+			"portal":   page,
+			"unshared": "/reports/" + unsharedReport,
+			"archived": "/reports/" + archivedReport,
+			"gone":     "/reports/" + httpx.NewUUID(),
+			"staff":    "/team",
+			"none":     nil,
+		} {
 			f.exec(`insert into notifications (organisation_id, user_id, event_type, title, action_url) values ($1,$2,'report.published',$3,$4)`, org, contact, title, url)
 		}
 		var inbox inbox
@@ -644,7 +659,8 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 		repA := httpx.NewUUID()
 		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values
 ($1,$3,$4,'Engagement Alpha','ENG-A','Web'),($2,$3,$4,'Engagement Beta','ENG-B','Web')`, engA, engB, org, clientID)
-		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, created_by) values ($1,$2,$3,$4,'Alpha Report',$5)`, repA, org, clientID, engA, owner)
+		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, status, created_by) values ($1,$2,$3,$4,'Alpha Report','published',$5)`, repA, org, clientID, engA, owner)
+		f.exec(`insert into report_versions (organisation_id, report_id, version, status, content, client_visible, created_by) values ($1,$2,1,'published','{}'::jsonb,true,$3)`, org, repA, owner)
 
 		// Assign consultant 'other' to engA and insert notifications for engA, repA, and org-level /team.
 		f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1,$2,$3,'consultant')`, org, engA, other)
@@ -679,7 +695,7 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 			t.Fatalf("expected hidden notifications to stay unread, got %d (err=%v)", stillUnread, err)
 		}
 
-		// Revoking a client contact's portal grant immediately hides notifications for that engagement.
+		// Revoking a client contact's portal grant or unsharing a report immediately hides those notifications.
 		portalUser, portalContact := f.user("Revoked Portal Contact"), httpx.NewUUID()
 		f.member(org, portalUser, "client_user")
 		f.exec(`insert into client_contacts (id, organisation_id, client_id, name, email, user_id) values ($1,$2,$3,'Revoked Portal Contact','revoked-portal@example.test',$4)`, portalContact, org, clientID, portalUser)
@@ -694,6 +710,13 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 		resp, body = portalClient.do("GET", "/api/notifications", nil)
 		if err := json.Unmarshal(body, &box); err != nil || resp.StatusCode != 200 || box.UnreadCount != 2 || len(box.Notifications) != 2 {
 			t.Fatalf("portal contact expected 2 granted notifications, got %d %s", resp.StatusCode, string(body))
+		}
+
+		// Unsharing repA immediately hides the report notification while keeping the engagement notification.
+		f.exec(`update report_versions set client_visible = false where organisation_id = $1 and report_id = $2`, org, repA)
+		resp, body = portalClient.do("GET", "/api/notifications", nil)
+		if err := json.Unmarshal(body, &box); err != nil || resp.StatusCode != 200 || box.UnreadCount != 1 || len(box.Notifications) != 1 {
+			t.Fatalf("unshared report notification still visible to client: %d %s", resp.StatusCode, string(body))
 		}
 
 		f.exec(`delete from engagement_contacts where organisation_id = $1 and engagement_id = $2 and contact_id = $3`, org, engA, portalContact)

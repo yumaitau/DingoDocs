@@ -66,6 +66,9 @@ func notificationVisibilitySQL(actor authz.Actor, args *db.Args) string {
 			`join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id and e.client_id = cc.client_id ` +
 			`join clients c on c.id = cc.client_id and c.organisation_id = cc.organisation_id ` +
 			`where r.organisation_id = ` + org + ` and r.id::text = ` + notifReportRef + ` and cc.user_id = ` + usr + ` ` +
+			`and r.status <> 'archived' ` +
+			`and exists (select 1 from report_versions rv where rv.report_id = r.id and rv.organisation_id = r.organisation_id ` +
+			`and rv.client_visible = true and rv.status::text in ('client_review', 'approved', 'published', 'superseded')) ` +
 			`and cc.deleted_at is null and c.deleted_at is null and e.deleted_at is null and e.archived_at is null` +
 			`)))`
 	}

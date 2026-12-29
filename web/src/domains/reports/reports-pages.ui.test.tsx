@@ -1091,4 +1091,152 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     );
     await waitFor(() => expect(undone).toBe(true));
   });
+
+  it("drops cached EditReportPage data after a template switch so stale sections cannot overwrite the switched draft", async () => {
+    let switched = false;
+    let editFetchCount = 0;
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input.endsWith("/edit")) {
+          editFetchCount++;
+          return Response.json({
+            report: {
+              id: "rep-cache",
+              title: "Cached Draft",
+              engagementId: "eng-1",
+              status: "draft",
+            },
+            versionId: "ver-1",
+            expectedRevision: switched ? "rev-2" : "rev-1",
+            editable: true,
+            customCss: "",
+            definition: {
+              classification: switched ? "RESTRICTED" : "CONFIDENTIAL",
+              branding: { primaryColour: "#0f172a", accentColour: "#1d4ed8" },
+              typography: {
+                bodyFont: "Inter",
+                headingFont: "Inter",
+                bodySize: 11,
+              },
+              sections: [
+                {
+                  id: switched ? "exec-new" : "exec-old",
+                  type: "prose",
+                  title: switched
+                    ? "New Switched Section"
+                    : "Old Stale Section",
+                  content: switched ? "Fresh switched body" : "Old cached body",
+                },
+              ],
+            },
+          });
+        }
+        if (input.includes("/template-switch-preview?templateId=tpl-b")) {
+          return Response.json({
+            currentTemplate: { id: "tpl-a", name: "Template A", version: 1 },
+            targetTemplate: { id: "tpl-b", name: "Template B", version: 1 },
+            expectedRevision: "rev-1",
+            keptSections: [],
+            addedSections: [],
+            preservedCustomSections: [],
+            removedEmptySections: [],
+            styleChanges: [],
+            redactionTermsAdded: [],
+            totalPreservedWords: 0,
+          });
+        }
+        if (init?.method === "POST" && input.endsWith("/switch-template")) {
+          switched = true;
+          return Response.json({ ok: true });
+        }
+        return Response.json({
+          timeZone: "Australia/Sydney",
+          report: {
+            id: "rep-cache",
+            title: "Cached Draft",
+            engagementId: "eng-1",
+            kind: "pentest",
+            status: "draft",
+          },
+          current: {
+            id: "ver-1",
+            version: 1,
+            status: "draft",
+            immutable: false,
+            clientVisible: false,
+            renderStatus: "not_requested",
+            renderError: null,
+            renderedAt: null,
+            exportFormats: {},
+          },
+          currentTemplate: switched
+            ? { id: "tpl-b", name: "Template B", version: 1 }
+            : { id: "tpl-a", name: "Template A", version: 1 },
+          availableTemplates: [{ id: "tpl-b", name: "Template B", version: 1 }],
+          expectedRevision: switched ? "rev-2" : "rev-1",
+          templateSwitchUndo: null,
+          versions: [],
+          transitions: [],
+          exam: null,
+          examIssues: [],
+          examStem: "",
+          guideUrl: "",
+          formats: ["pdf"],
+          nextStatuses: [],
+          workflowNotes: [],
+          comments: [],
+          canEdit: true,
+          canExport: true,
+          canQueueGeneration: true,
+          canCreateRevision: false,
+          canComment: false,
+          canPostClientComment: false,
+        });
+      }),
+    );
+
+    // Pre-populate the edit query cache as if the user opened Write report first.
+    await queryClient.fetchQuery({
+      queryKey: ["reports", "edit", "rep-cache"],
+      queryFn: async () => {
+        const res = await fetch("/api/app/reports/reports/rep-cache/edit");
+        return res.json();
+      },
+    });
+    expect(editFetchCount).toBe(1);
+    expect(
+      queryClient.getQueryData(["reports", "edit", "rep-cache"]),
+    ).toBeDefined();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reports/rep-cache"]}>
+          <Routes>
+            <Route path="/reports/:id" element={<ReportPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/Template A · v1/)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview template switch" }),
+    );
+    expect(
+      await screen.findByRole("region", { name: "Template switch preview" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Apply template" }));
+    await waitFor(() => expect(switched).toBe(true));
+
+    // Cached edit query MUST be removed so reopening Write report cannot mount stale sections.
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(["reports", "edit", "rep-cache"]),
+      ).toBeUndefined(),
+    );
+  });
 });

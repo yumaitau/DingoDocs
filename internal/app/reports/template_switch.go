@@ -155,6 +155,22 @@ func (s *Service) loadTemplateRef(ctx context.Context, organisationID string, id
 	return &TemplateRef{ID: *id, Name: name, Version: ver}
 }
 
+func (s *Service) loadBaselineModel(ctx context.Context, in buildInput, currentTemplateID *string) *DocumentModel {
+	if currentTemplateID == nil || *currentTemplateID == "" {
+		return nil
+	}
+	curTpl, err := s.requireTemplate(ctx, in.OrganisationID, *currentTemplateID)
+	if err != nil {
+		return nil
+	}
+	in.Template = curTpl
+	baseline, _, err := s.buildModel(ctx, in)
+	if err != nil {
+		return nil
+	}
+	return baseline
+}
+
 func wordCount(text string) int {
 	return len(strings.Fields(text))
 }
@@ -184,17 +200,72 @@ func isNarrativeSectionType(secType string) bool {
 	}
 }
 
-func hasWrittenContent(s ModelSection, model *DocumentModel) bool {
-	if s.Definition.Type == "image" && SafeReportImage(s.Definition.Options["imageDataUri"]) != "" {
+func isStructuralSectionType(secType string) bool {
+	switch secType {
+	case "cover", "document_control", "table_of_contents", "page_break",
+		"findings", "scope", "assets", "chart", "risk_matrix", "evidence",
+		"severity_ratings", "recommendations", "compliance":
 		return true
+	default:
+		return false
+	}
+}
+
+func findBaselineSection(baseline *DocumentModel, sec ModelSection) *ModelSection {
+	if baseline == nil {
+		return nil
+	}
+	for i := range baseline.Sections {
+		if baseline.Sections[i].Definition.ID == sec.Definition.ID && baseline.Sections[i].Definition.Type == sec.Definition.Type {
+			return &baseline.Sections[i]
+		}
+	}
+	return nil
+}
+
+// isAuthoredSectionContent distinguishes author-written text or uploaded
+// screenshots from untouched boilerplate inherited from the report's previous
+// template, so moving v1 -> v2 picks up revised template wording while keeping
+// every author edit.
+func isAuthoredSectionContent(s ModelSection, current, baseline *DocumentModel) bool {
+	base := findBaselineSection(baseline, s)
+	if s.Definition.Type == "image" {
+		curImg := SafeReportImage(s.Definition.Options["imageDataUri"])
+		baseImg := ""
+		if base != nil {
+			baseImg = SafeReportImage(base.Definition.Options["imageDataUri"])
+		}
+		if curImg != "" && curImg != baseImg {
+			return true
+		}
+		curCap := strings.TrimSpace(deref(s.Content))
+		baseCap := ""
+		if base != nil {
+			baseCap = strings.TrimSpace(deref(base.Content))
+		}
+		return curCap != "" && curCap != baseCap
 	}
 	if s.Content == nil || strings.TrimSpace(*s.Content) == "" {
 		return false
 	}
-	if isAutomaticSummary(s, model) {
+	if isAutomaticSummary(s, current) {
+		return false
+	}
+	if base != nil && strings.TrimSpace(deref(base.Content)) == strings.TrimSpace(*s.Content) {
 		return false
 	}
 	return true
+}
+
+func hasAuthoredTitle(s ModelSection, baseline *DocumentModel) bool {
+	if baseline == nil || s.Definition.Title == nil || strings.TrimSpace(*s.Definition.Title) == "" {
+		return false
+	}
+	base := findBaselineSection(baseline, s)
+	if base == nil {
+		return false
+	}
+	return strings.TrimSpace(*s.Definition.Title) != strings.TrimSpace(deref(base.Definition.Title))
 }
 
 func cloneOptionsMap(in map[string]any) map[string]any {
@@ -270,11 +341,28 @@ func redactRecommendationList(recs []Recommendation, terms []string) []Recommend
 	return out
 }
 
+// validateMergedSections checks the merged section list against the same
+// 400-block, unique-ID, and aggregate image-pixel limits enforced by SaveDraft,
+// so switching templates cannot create a draft that later fails to save.
+func validateMergedSections(sections []ModelSection) error {
+	defs := make([]SectionDefinition, len(sections))
+	ids := make(map[string]bool, len(sections))
+	for i, s := range sections {
+		if strings.TrimSpace(s.Definition.ID) == "" || ids[s.Definition.ID] {
+			return domainErr("Report section identifiers must be unique")
+		}
+		ids[s.Definition.ID] = true
+		defs[i] = s.Definition
+	}
+	_, err := ParseReportSections(defs)
+	return err
+}
+
 // mergeTemplateSwitch builds the switched DocumentModel and its human-readable
-// preview diff while guaranteeing that every word already written in current is
-// preserved (either inside the matched target section or appended as a
-// preserved custom section).
-func mergeTemplateSwitch(current, fresh *DocumentModel, currentTerms, mergedTerms []string, currentRef *TemplateRef, targetRef TemplateRef) (*DocumentModel, TemplateSwitchPreview) {
+// preview diff while preserving author-written prose, custom section titles,
+// and embedded screenshots (updating untouched boilerplate from the previous
+// template to the target template's wording).
+func mergeTemplateSwitch(current, fresh, baseline *DocumentModel, currentTerms, mergedTerms []string, currentRef *TemplateRef, targetRef TemplateRef) (*DocumentModel, TemplateSwitchPreview) {
 	preview := TemplateSwitchPreview{
 		CurrentTemplate:         currentRef,
 		TargetTemplate:          targetRef,
@@ -298,13 +386,16 @@ func mergeTemplateSwitch(current, fresh *DocumentModel, currentTerms, mergedTerm
 	}
 
 	// Match existing sections to target sections in two passes:
-	// 1. Exact Definition.ID match.
+	// 1. Exact (Definition.ID, Definition.Type) match so an image and prose block
+	//    sharing an ID never collide.
 	// 2. Unique executive_summary match or case-insensitive (type, title) match
 	//    for narrative/written sections.
 	matchedExisting := make([]bool, len(current.Sections))
 	targetToExisting := make([]int, len(fresh.Sections))
-	for i := range targetToExisting {
+	targetTypes := map[string]bool{}
+	for i, ts := range fresh.Sections {
 		targetToExisting[i] = -1
+		targetTypes[ts.Definition.Type] = true
 	}
 
 	for ti, ts := range fresh.Sections {
@@ -312,7 +403,7 @@ func mergeTemplateSwitch(current, fresh *DocumentModel, currentTerms, mergedTerm
 			if matchedExisting[ei] {
 				continue
 			}
-			if es.Definition.ID == ts.Definition.ID {
+			if es.Definition.ID == ts.Definition.ID && es.Definition.Type == ts.Definition.Type {
 				matchedExisting[ei] = true
 				targetToExisting[ti] = ei
 				break
@@ -408,7 +499,11 @@ func mergeTemplateSwitch(current, fresh *DocumentModel, currentTerms, mergedTerm
 
 		es := current.Sections[ei]
 		out := ts
-		if hasWrittenContent(es, current) {
+		if hasAuthoredTitle(es, baseline) {
+			titleCopy := *es.Definition.Title
+			out.Definition.Title = &titleCopy
+		}
+		if isAuthoredSectionContent(es, current, baseline) {
 			words := 0
 			if es.Content != nil && strings.TrimSpace(*es.Content) != "" {
 				content := *es.Content
@@ -466,14 +561,23 @@ func mergeTemplateSwitch(current, fresh *DocumentModel, currentTerms, mergedTerm
 		usedIDs[out.Definition.ID] = true
 	}
 
-	// Preserve every unmatched existing section that contains written words so
-	// switching templates never loses authored prose.
+	// Preserve every unmatched existing section containing author-written prose
+	// or an author-uploaded image so switching templates does not drop authored
+	// work. If an unmatched structural section (such as findings or scope) had
+	// custom intro text and the target already contains that structural block,
+	// preserve the text as a prose section instead of duplicating its table.
 	for ei, es := range current.Sections {
 		if matchedExisting[ei] {
 			continue
 		}
-		if hasWrittenContent(es, current) {
+		if isAuthoredSectionContent(es, current, baseline) {
 			kept := es
+			if isStructuralSectionType(kept.Definition.Type) && targetTypes[kept.Definition.Type] {
+				title := sectionLabel(kept)
+				kept.Definition.Type = "prose"
+				kept.Definition.Title = &title
+				kept.Definition.Options = nil
+			}
 			if usedIDs[kept.Definition.ID] {
 				baseID := kept.Definition.ID
 				for n := 1; ; n++ {
@@ -511,10 +615,19 @@ func mergeTemplateSwitch(current, fresh *DocumentModel, currentTerms, mergedTerm
 		preview.StyleChanges = append(preview.StyleChanges, msg)
 	}
 	if current.Classification != next.Classification {
-		addStyle(fmt.Sprintf("Classification: %s -> %s", orDefault(current.Classification, "none"), orDefault(next.Classification, "none")))
+		addStyle(fmt.Sprintf("Classification changes: %s -> %s (verify before export)", orDefault(current.Classification, "none"), orDefault(next.Classification, "none")))
 	}
 	if current.OrganisationName != next.OrganisationName {
 		addStyle(fmt.Sprintf("Cover organisation name: %s -> %s", current.OrganisationName, next.OrganisationName))
+	}
+	if deref(current.Tagline) != deref(next.Tagline) {
+		addStyle("Cover tagline updated")
+	}
+	if deref(current.LogoDataURI) != deref(next.LogoDataURI) || deref(current.ClientLogoDataURI) != deref(next.ClientLogoDataURI) {
+		addStyle("Cover logos updated")
+	}
+	if deref(current.Address) != deref(next.Address) {
+		addStyle("Cover address updated")
 	}
 	if current.Theme.PrimaryColour != next.Theme.PrimaryColour || current.Theme.AccentColour != next.Theme.AccentColour {
 		addStyle(fmt.Sprintf("Brand colours: %s / %s -> %s / %s",
@@ -529,6 +642,9 @@ func mergeTemplateSwitch(current, fresh *DocumentModel, currentTerms, mergedTerm
 	if deref(current.Theme.PageSize) != deref(next.Theme.PageSize) {
 		addStyle(fmt.Sprintf("Page size: %s -> %s", orDefault(deref(current.Theme.PageSize), "LETTER"), orDefault(deref(next.Theme.PageSize), "LETTER")))
 	}
+	if current.Theme.ShowPageNumbers != next.Theme.ShowPageNumbers {
+		addStyle("Page numbering updated")
+	}
 	if deref(current.Theme.HeaderLeft) != deref(next.Theme.HeaderLeft) || deref(current.Theme.HeaderRight) != deref(next.Theme.HeaderRight) || deref(current.Theme.FooterLeft) != deref(next.Theme.FooterLeft) {
 		addStyle("Running headers or footer updated")
 	}
@@ -537,6 +653,9 @@ func mergeTemplateSwitch(current, fresh *DocumentModel, currentTerms, mergedTerm
 	}
 	if deref(current.Theme.CustomCSS) != deref(next.Theme.CustomCSS) {
 		addStyle("Custom CSS updated")
+	}
+	if !slices.Equal(current.Contacts, next.Contacts) {
+		addStyle("Report contact details updated")
 	}
 	if !slices.Equal(current.Signatures, next.Signatures) {
 		addStyle(fmt.Sprintf("Signature blocks: %d -> %d", len(current.Signatures), len(next.Signatures)))
@@ -547,7 +666,7 @@ func mergeTemplateSwitch(current, fresh *DocumentModel, currentTerms, mergedTerm
 		addStyle("Added exam submission metadata")
 	}
 	if len(preview.RedactionTermsAdded) > 0 {
-		addStyle(fmt.Sprintf("Added %d redaction term(s) from target template", len(preview.RedactionTermsAdded)))
+		addStyle(fmt.Sprintf("Added %d redaction term(s) from target template (matching words in preserved sections will be redacted)", len(preview.RedactionTermsAdded)))
 	}
 
 	return next, preview
@@ -582,21 +701,27 @@ func (s *Service) PreviewTemplateSwitch(ctx context.Context, a Actor, reportID, 
 	if err != nil {
 		return nil, err
 	}
-	freshModel, mergedTerms, err := s.buildModel(ctx, buildInput{
+	bi := buildInput{
 		PreviousTerms: v.RedactionTerms, OrganisationID: a.OrganisationID, ReportID: r.ID,
 		ReportVersionID: v.ID, Version: v.Version, Title: r.Title, Engagement: e, Template: target, Kind: r.Kind,
-	})
+	}
+	freshModel, mergedTerms, err := s.buildModel(ctx, bi)
 	if err != nil {
 		return nil, err
 	}
+	baselineModel := s.loadBaselineModel(ctx, bi, r.TemplateID)
 	currentRef := s.loadTemplateRef(ctx, a.OrganisationID, r.TemplateID, r.TemplateVersion)
 	targetRef := TemplateRef{ID: target.ID, Name: target.Name, Version: target.Version}
-	_, preview := mergeTemplateSwitch(currentModel, freshModel, v.RedactionTerms, mergedTerms, currentRef, targetRef)
+	merged, preview := mergeTemplateSwitch(currentModel, freshModel, baselineModel, v.RedactionTerms, mergedTerms, currentRef, targetRef)
+	if err := validateMergedSections(merged.Sections); err != nil {
+		return nil, err
+	}
 	return &preview, nil
 }
 
 // SwitchTemplate moves an editable draft report to a revised or different
-// template, keeping every written word and saving a reversible undo snapshot.
+// template, keeping authored prose and screenshots and saving a reversible undo
+// snapshot.
 func (s *Service) SwitchTemplate(ctx context.Context, meta audit.RequestMeta, a Actor, reportID, targetTemplateID, expectedRevision string) (*DocumentModel, error) {
 	var out *DocumentModel
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
@@ -626,16 +751,21 @@ func (s *Service) SwitchTemplate(ctx context.Context, meta audit.RequestMeta, a 
 		if err != nil {
 			return err
 		}
-		freshModel, mergedTerms, err := s.buildModel(ctx, buildInput{
+		bi := buildInput{
 			PreviousTerms: v.RedactionTerms, OrganisationID: a.OrganisationID, ReportID: r.ID,
 			ReportVersionID: v.ID, Version: v.Version, Title: r.Title, Engagement: e, Template: target, Kind: r.Kind,
-		})
+		}
+		freshModel, mergedTerms, err := s.buildModel(ctx, bi)
 		if err != nil {
 			return err
 		}
+		baselineModel := s.loadBaselineModel(ctx, bi, r.TemplateID)
 		currentRef := s.loadTemplateRef(ctx, a.OrganisationID, r.TemplateID, r.TemplateVersion)
 		targetRef := TemplateRef{ID: target.ID, Name: target.Name, Version: target.Version}
-		merged, preview := mergeTemplateSwitch(currentModel, freshModel, v.RedactionTerms, mergedTerms, currentRef, targetRef)
+		merged, preview := mergeTemplateSwitch(currentModel, freshModel, baselineModel, v.RedactionTerms, mergedTerms, currentRef, targetRef)
+		if err := validateMergedSections(merged.Sections); err != nil {
+			return err
+		}
 		newEditRev := uuid.NewString()
 		merged.EditRevision = &newEditRev
 
@@ -666,11 +796,11 @@ func (s *Service) SwitchTemplate(ctx context.Context, meta audit.RequestMeta, a 
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions
-set content = $1, redaction_terms = $2, template_switch_undo = $3,
+set content = $1, redaction_terms = $2, template_id = $3, template_version = $4, template_switch_undo = $5,
     render_status = 'not_requested', render_error = null, rendered_at = null,
     export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
     approved_by = null, approved_at = null, client_approved_by = null, client_approved_at = null
-where id = $4 and organisation_id = $5`, stored, mergedTerms, undoJSON, v.ID, a.OrganisationID); err != nil {
+where id = $6 and organisation_id = $7`, stored, mergedTerms, target.ID, target.Version, undoJSON, v.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update reports
@@ -739,11 +869,11 @@ func (s *Service) UndoTemplateSwitch(ctx context.Context, meta audit.RequestMeta
 		}
 		now := s.now()
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions
-set content = $1, redaction_terms = $2, template_switch_undo = null,
+set content = $1, redaction_terms = $2, template_id = $3, template_version = $4, template_switch_undo = null,
     render_status = 'not_requested', render_error = null, rendered_at = null,
     export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
     approved_by = null, approved_at = null, client_approved_by = null, client_approved_at = null
-where id = $3 and organisation_id = $4`, stored, prevTerms, v.ID, a.OrganisationID); err != nil {
+where id = $5 and organisation_id = $6`, stored, prevTerms, undo.FromTemplateID, undo.FromTemplateVersion, v.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update reports
