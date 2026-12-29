@@ -25,7 +25,7 @@ DATABASE_URL="$DATABASE_URL" dingodocs migrate status
 
 Database migrations are forward-only; DingoDocs does not run down-migrations against production data.
 
-- **When the new release added only backward-compatible nullable columns or indexes** (for example `0018_finding_severity_locked`, `0019_oplog_timeline`, and `0020_report_template_switch_undo`) and no irreversible data transformation occurred:
+- **When the new release added only backward-compatible nullable columns or indexes** (for example `0018_finding_severity_locked`, `0019_oplog_timeline`, `0020_report_template_switch_undo`, and `0021_report_review_baseline`) and no irreversible data transformation occurred:
   1. Stop the new application instances.
   2. Redeploy the previous pinned image digest or binary.
   3. Verify `GET /api/ready`, sign-in, evidence downloads, and report exports.
@@ -58,11 +58,12 @@ Preserve remaining objects with active holds. Reconcile mismatches with the reco
 
 Migration 0017 snapshots the currently configured redaction terms for each report's current version (reading `report_templates.definition->'variables'->>'redactionTerms'` or `clients.report_preferences->>'redactionTerms'`). Earlier releases did not record terms removed before the upgrade. Restore any such terms to the effective report configuration before refreshing or creating revisions. Each new snapshot carries its effective terms forward, including terms later removed from the defaults. An already delivered copy keeps its original contents.
 
-### Finding severity lock, oplog timeline, and draft template switching (migrations 0018 to 0020)
+### Finding severity lock, oplog timeline, draft template switching, and review diff baseline (migrations 0018 to 0021)
 
 - **Migration 0018 (`0018_finding_severity_locked.sql`)** adds `severity_locked boolean NOT NULL DEFAULT false` to `findings`. Existing findings keep their severity with `severity_locked = false`.
 - **Migration 0019 (`0019_oplog_timeline.sql`)** adds nine nullable oplog and purple-team detection columns (`ended_at`, `operator`, `source_host`, `destination_host`, `tool`, `command_output`, `detection_status`, `detection_notes`, `time_to_detect_seconds`) to `timeline_events`. Existing timeline events are preserved unchanged with `NULL` in the new fields.
 - **Migration 0020 (`0020_report_template_switch_undo.sql`)** adds nullable `template_id` (`uuid REFERENCES report_templates(id) ON DELETE SET NULL`), `template_version` (`integer`), and `template_switch_undo` (`jsonb`) columns to `report_versions`, backfilling `template_id` and `template_version` from `reports` for existing versions so discarding a switched draft revision restores the previous version's template. Rollback metadata is never included in report exports or client portal responses and is cleared automatically on publication or archive.
+- **Migration 0021 (`0021_report_review_baseline.sql`)** adds nullable `review_baseline jsonb` to `report_versions`. Existing report versions default to `NULL` with zero downtime; the column stores a pre-edit snapshot when a reviewer transitions a draft to `changes_requested` so the UI can show **Changes since last review request**, and is cleared automatically when the version is published, archived, or discarded. It is never emitted in exports or client portal responses.
 
 ### Security hardening notes (late December 2026)
 
@@ -75,3 +76,5 @@ Deployments upgrading from builds before late December 2026 should review these 
 - **Application-clock session revocation on member removal:** Removing a member now records session revocation using the application clock so sessions created immediately before removal cannot remain valid if the member is later re-invited. No database migration is required.
 - **Report screenshot decoding and metadata redaction:** Saving a report template or draft now validates embedded PNG/JPEG data URIs (rejecting truncated or corrupt images and templates exceeding the 64 MP aggregate pixel cap immediately) and normalises 16-bit or interlaced PNGs on export. Report redaction terms (`redactionTerms`) now also scrub cover branding, classification, document control, contacts, signatures, exam candidate fields, and finding CWE/OWASP/CVE/ATT&CK/mapping fields across all seven export formats.
 - **Organisation exports strip SCIM domain verification tokens:** `POST /api/exports/organisation` (`mode=data` and `mode=migration`) now removes `securityPolicy.scimDomains[*].token` alongside `securityPolicy.sso.clientSecretEncrypted`. Domain names and verification timestamps are preserved.
+- **Sandboxed evidence preview and attachment enforcement for PDFs and binary archives:** `GET /api/v1/evidence/{id}/preview` now sends `Content-Security-Policy` with the `sandbox` directive and forces `Content-Disposition: attachment` (preserving the real `Content-Type`) for `application/pdf`, `application/zip`, `application/vnd.tcpdump.pcap`, and `application/octet-stream` files. The Evidence register hides the inline **Preview** link on those media types while keeping **Download**.
+- **Evidence upload default classification for non-restricted accounts and MCP:** Uploading evidence via `POST /api/v1/engagements/{id}/evidence` without a `classification` field now defaults to `internal` for callers without `evidence:view_restricted` (such as consultants and service accounts) instead of `restricted`, and explicitly refuses `classification=restricted` without `evidence:view_restricted`. MCP `capture_evidence` now defaults `classification` to `internal`. Existing automation using a personal key owned by an admin or lead consultant that expects `restricted` via MCP should pass `classification: "restricted"` explicitly.
