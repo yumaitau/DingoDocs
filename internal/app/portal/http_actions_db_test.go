@@ -275,7 +275,12 @@ values ($1, 'finding', $2, 'mention', 'client', $3, $4)`, ids["orgA"], ids["find
 		if _, msg := errorOf(t, rec); rec.Code != 422 || msg != "Client portal access is required" {
 			t.Fatal(rec.Code, rec.Body.String())
 		}
+		hf.fx.Recorder.Events = nil
 		rec = hf.multipart("client", path, map[string]string{"findingId": ids["findingVisible"]}, []byte("proof"))
+		if evs := hf.fx.Recorder.Events; len(evs) != 1 || evs[0].EventType != "remediation.evidence_uploaded" ||
+			evs[0].EngagementID != eng || strings.Contains(evs[0].Title, "proof.txt") {
+			t.Fatalf("the team is not told about the upload: %+v", evs)
+		}
 		if rec.Code != 200 || len(hf.evidence.Uploaded) != 1 {
 			t.Fatal(rec.Code, rec.Body.String())
 		}

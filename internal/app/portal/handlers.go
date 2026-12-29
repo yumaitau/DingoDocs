@@ -615,15 +615,25 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		writeActionErr(w, r, err)
 		return
 	}
+	var identifier string
 	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
-		_, err := h.d.DB.Q(ctx).Exec(ctx, `insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1, $2, $3) on conflict do nothing`,
-			a.OrganisationID, uploaded.ID, findingID)
-		return err
+		if _, err := h.d.DB.Q(ctx).Exec(ctx, `insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1, $2, $3) on conflict do nothing`,
+			a.OrganisationID, uploaded.ID, findingID); err != nil {
+			return err
+		}
+		return h.d.DB.Q(ctx).QueryRow(ctx, `select identifier from findings where id = $1 and organisation_id = $2`, findingID, a.OrganisationID).Scan(&identifier)
 	})
 	if err != nil {
 		writeActionErr(w, r, err)
 		return
 	}
+	// The file name stays out of the title: it travels to chat channels.
+	h.emit(r.Context(), []events.Event{{
+		OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "remediation.evidence_uploaded",
+		Title: "Remediation evidence for " + identifier, EngagementID: engagementID,
+		ActionURL: "/engagements/" + engagementID + "?view=findings&finding=" + findingID,
+		Payload:   map[string]any{"findingId": findingID, "identifier": identifier, "evidenceId": uploaded.ID},
+	}})
 	writeOK(w, nil)
 }
 
