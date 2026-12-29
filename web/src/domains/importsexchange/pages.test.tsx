@@ -986,4 +986,53 @@ describe("import preview page", () => {
     ).toBeNull();
     expect(screen.getByLabelText("Import Open admin endpoint")).toBeDisabled();
   });
+
+  it("filters informational scanner records on the import preview page", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          run: {
+            id: runId,
+            adapter: "nuclei",
+            sourceFilename: "scan.jsonl",
+            sourceSha256: "abc123",
+            status: "previewed",
+            engagementId,
+            summary: { total: 2, new: 2, duplicate: 0, selected: 1 },
+          },
+          items: [
+            {
+              id: "i-high",
+              title: "SQL injection",
+              severity: "high",
+              assetIdentifier: "app.example.test",
+              action: "create",
+              selected: true,
+            },
+            {
+              id: "i-info",
+              title: "Server banner disclosed",
+              severity: "informational",
+              assetIdentifier: "app.example.test",
+              action: "create",
+              selected: false,
+            },
+          ],
+          canManage: true,
+        }),
+      ),
+    );
+
+    renderAt(`/imports/${runId}`);
+    expect(await screen.findByText("SQL injection")).toBeInTheDocument();
+    expect(screen.getByText("Server banner disclosed")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter severity"), {
+      target: { value: "informational" },
+    });
+
+    expect(screen.queryByText("SQL injection")).toBeNull();
+    expect(screen.getByText("Server banner disclosed")).toBeInTheDocument();
+  });
 });

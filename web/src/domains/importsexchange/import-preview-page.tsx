@@ -19,7 +19,13 @@ import {
 } from "./api";
 import { PageHeader } from "./page-header";
 
-const SEVERITY_OPTIONS = ["critical", "high", "medium", "low", "info"] as const;
+const SEVERITY_OPTIONS = [
+  "critical",
+  "high",
+  "medium",
+  "low",
+  "informational",
+] as const;
 
 export default function ImportPreviewPage() {
   usePageTitle(null);
