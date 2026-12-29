@@ -25,7 +25,7 @@ DATABASE_URL="$DATABASE_URL" dingodocs migrate status
 
 Database migrations are forward-only; DingoDocs does not run down-migrations against production data.
 
-- **When the new release added only backward-compatible nullable columns or indexes** (for example `0018_finding_severity_locked` and `0019_oplog_timeline`) and no irreversible data transformation occurred:
+- **When the new release added only backward-compatible nullable columns or indexes** (for example `0018_finding_severity_locked`, `0019_oplog_timeline`, and `0020_report_template_switch_undo`) and no irreversible data transformation occurred:
   1. Stop the new application instances.
   2. Redeploy the previous pinned image digest or binary.
   3. Verify `GET /api/ready`, sign-in, evidence downloads, and report exports.
@@ -58,14 +58,17 @@ Preserve remaining objects with active holds. Reconcile mismatches with the reco
 
 Migration 0017 snapshots the currently configured redaction terms for each report's current version (reading `report_templates.definition->'variables'->>'redactionTerms'` or `clients.report_preferences->>'redactionTerms'`). Earlier releases did not record terms removed before the upgrade. Restore any such terms to the effective report configuration before refreshing or creating revisions. Each new snapshot carries its effective terms forward, including terms later removed from the defaults. An already delivered copy keeps its original contents.
 
-### Finding severity lock and red-team oplog timeline (migrations 0018 and 0019)
+### Finding severity lock, oplog timeline, and draft template switching (migrations 0018 to 0020)
 
 - **Migration 0018 (`0018_finding_severity_locked.sql`)** adds `severity_locked boolean NOT NULL DEFAULT false` to `findings`. Existing findings keep their severity with `severity_locked = false`.
 - **Migration 0019 (`0019_oplog_timeline.sql`)** adds nine nullable oplog and purple-team detection columns (`ended_at`, `operator`, `source_host`, `destination_host`, `tool`, `command_output`, `detection_status`, `detection_notes`, `time_to_detect_seconds`) to `timeline_events`. Existing timeline events are preserved unchanged with `NULL` in the new fields.
+- **Migration 0020 (`0020_report_template_switch_undo.sql`)** adds nullable `template_switch_undo jsonb` to `report_versions` to hold the reversible pre-switch draft snapshot when an author moves an editable draft report to a revised or different template. Existing report versions are preserved unchanged with `NULL` in the new column, and rollback metadata is never included in report exports or client portal responses.
 
 ### Security hardening notes (late December 2026)
 
 Deployments upgrading from builds before late December 2026 should review these behavioural changes before cutover:
+
+- **Live engagement and portal access checks on notification inbox:** `GET /api/notifications` and `POST /api/notifications` now re-verify current engagement membership (for staff) and active portal grants (for client contacts) on every read and mark-read request, hiding notifications for engagements, reports, or clients the actor can no longer access. No database migration is required.
 
 - **Cross-origin session-cookie CSRF checks on `/api/v1` and non-`/api/app` routes:** Mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) authenticated via browser session cookies outside `/api/app` (including `/api/v1/*`, `/api/exports/organisation`, and `/api/notifications`) now refuse cross-origin requests where `Origin` or `Sec-Fetch-Site` does not match the application origin. Requests using `Authorization: Bearer <token>` API keys are unaffected. Confirm that `BETTER_AUTH_URL` and `TRUSTED_ORIGINS` match the exact public `https://` origin terminated by your reverse proxy so legitimate same-origin browser calls are not rejected.
 - **Page-identity verification (`X-DingoDocs-User` and `X-DingoDocs-Organisation`):** The SPA sends the active user and organisation IDs loaded by the page on mutating actions. If someone signs out and signs in as another account (or switches organisations) in another tab, saving from the stale tab is refused rather than writing under the new account. Reload the tab to continue under the current account.

@@ -19,7 +19,19 @@ curl -H "Authorization: Bearer $DINGODOCS_API_KEY" \
 
 ### Optimistic concurrency policy (omitting vs supplying version guards)
 
-Browser edit forms always send the version or timestamp they loaded (`version` on engagement details, `expectedVersion` on finding narratives, `expectedUpdatedAt` on engagement assets and organisation settings, and `expectedRevision` on report drafts) and refuse stale saves with a reload notice (`409` or `422`). REST (`/api/v1`) and MCP callers (`update_engagement`, `update_finding_write_up`) may **omit** `version` / `expectedVersion` for backwards-compatible last-write-wins automation, or **pass** the version returned by `GET` (`get_engagement` / `get_finding`) to guarantee they never overwrite a newer human or agent edit. Callers sharing an engagement with live testers should always pass `expectedVersion`.
+Browser edit forms always send the version or timestamp they loaded (`version` on engagement details, `expectedVersion` on finding narratives, `expectedUpdatedAt` on engagement assets and organisation settings, and `expectedRevision` on report drafts and template switches) and refuse stale saves with a reload notice (`409` or `422`). REST (`/api/v1`) and MCP callers (`update_engagement`, `update_finding_write_up`) may **omit** `version` / `expectedVersion` for backwards-compatible last-write-wins automation, or **pass** the version returned by `GET` (`get_engagement` / `get_finding`) to guarantee they never overwrite a newer human or agent edit. Callers sharing an engagement with live testers should always pass `expectedVersion`.
+
+### Report template switching (app endpoints)
+
+Editable draft reports (`draft` or `changes_requested`, not immutable or client-visible, and not currently rendering) expose three session-authenticated app endpoints requiring `finding:create` on the engagement:
+
+- `GET /api/app/reports/reports/{id}/template-switch-preview?templateId=<uuid>` returns a non-destructive `TemplateSwitchPreview` listing kept, added, preserved custom, and removed empty sections, preserved word counts, branding/style differences, added redaction terms, and the current `expectedRevision`.
+- `POST /api/app/reports/reports/{id}/switch-template` (`{ templateId, expectedRevision }`) applies the target template while preserving written prose, embedded images, and the current findings/scope/evidence snapshot, storing a reversible server-side rollback snapshot in `report_versions.template_switch_undo` (never emitted in exports) and auditing `report.template_switched`. Refuses superseded templates, other clients' templates, stale revisions, and locked/in-review/published reports (`422` or `404`).
+- `POST /api/app/reports/reports/{id}/undo-template-switch` (`{ expectedRevision }`) restores the exact pre-switch template, content, and redaction terms while no subsequent draft edit or finding refresh has occurred, auditing `report.template_switch_undone`.
+
+### Notification inbox access scoping
+
+`GET /api/notifications` and `POST /api/notifications` enforce live access on every request. Engagement, report, and client-scoped notifications are filtered against the actor's current engagement membership (`authz.EngagementVisibility` / `authz.ClientVisibility` for staff) or active portal grant (`engagement_contacts` for client users), so removing a tester from an engagement or revoking a client portal grant hides historical notifications and excludes them from `unreadCount` and mark-all-read operations immediately.
 
 Tasks can be created and progressed with `tasks:write`. `PATCH /api/v1/tasks/{id}` (MCP `update_task`) accepts any of `status`, `priority`, `title`, `description`, `dueAt`, and `assigneeId`. Omitted fields are unchanged, `null` clears `description`, `dueAt`, or `assigneeId`, and an empty patch is a validation error. A task's assignee can change its status; every other change needs `scope:manage` on the engagement. Service-account keys follow the same rules as task creation. Tasks you cannot see return `404`, and tasks on archived or cancelled engagements return `409`.
 

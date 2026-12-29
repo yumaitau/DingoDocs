@@ -31,20 +31,85 @@ type inbox struct {
 // portalLink is where a client reads what a notification is about. Events link
 // to staff pages, which clients cannot open.
 const portalLink = `case when action_url like '/portal%' then action_url else coalesce('/portal/engagements/' || coalesce(
-  substring(action_url from '^/engagements/([0-9a-f-]{36})'),
+  lower(substring(action_url from '^/engagements/([0-9a-fA-F-]{36})')),
   (select r.engagement_id::text from reports r where r.organisation_id = notifications.organisation_id
-    and r.id::text = substring(action_url from '^/reports/([0-9a-f-]{36})'))), '/portal') end`
+    and r.id::text = lower(substring(action_url from '^/reports/([0-9a-fA-F-]{36})')))), '/portal') end`
+
+const (
+	notifEngagementRef = `lower(substring(notifications.action_url from '^/(?:portal/)?engagements/([0-9a-fA-F-]{36})'))`
+	notifReportRef     = `lower(substring(notifications.action_url from '^/reports/([0-9a-fA-F-]{36})'))`
+	notifClientRef     = `lower(substring(notifications.action_url from '^/clients/([0-9a-fA-F-]{36})'))`
+)
+
+// notificationVisibilitySQL ensures inbox queries never expose historical
+// notifications for engagements, reports, or clients the actor can no longer
+// access (for example after being removed from an engagement team or having a
+// client portal grant revoked).
+func notificationVisibilitySQL(actor authz.Actor, args *db.Args) string {
+	org := args.Add(actor.OrganisationID)
+	if actor.IsClient() {
+		usr := args.Add(actor.UserID)
+		return `(` +
+			`notifications.action_url is null or notifications.action_url = '/portal' ` +
+			`or (notifications.action_url ~* '^/(?:portal/)?engagements/[0-9a-f-]{36}' and exists (` +
+			`select 1 from client_contacts cc ` +
+			`join engagement_contacts ec on ec.contact_id = cc.id and ec.organisation_id = cc.organisation_id ` +
+			`join engagements e on e.id = ec.engagement_id and e.organisation_id = ec.organisation_id and e.client_id = cc.client_id ` +
+			`join clients c on c.id = cc.client_id and c.organisation_id = cc.organisation_id ` +
+			`where cc.organisation_id = ` + org + ` and cc.user_id = ` + usr + ` and e.id::text = ` + notifEngagementRef + ` ` +
+			`and cc.deleted_at is null and c.deleted_at is null and e.deleted_at is null and e.archived_at is null` +
+			`)) ` +
+			`or (notifications.action_url ~* '^/reports/[0-9a-f-]{36}' and exists (` +
+			`select 1 from reports r ` +
+			`join engagement_contacts ec on ec.engagement_id = r.engagement_id and ec.organisation_id = r.organisation_id ` +
+			`join client_contacts cc on cc.id = ec.contact_id and cc.organisation_id = ec.organisation_id ` +
+			`join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id and e.client_id = cc.client_id ` +
+			`join clients c on c.id = cc.client_id and c.organisation_id = cc.organisation_id ` +
+			`where r.organisation_id = ` + org + ` and r.id::text = ` + notifReportRef + ` and cc.user_id = ` + usr + ` ` +
+			`and cc.deleted_at is null and c.deleted_at is null and e.deleted_at is null and e.archived_at is null` +
+			`)))`
+	}
+
+	engVis := authz.EngagementVisibility(actor, "e.id", args)
+	engWhere := `e.organisation_id = ` + org + ` and e.deleted_at is null and c.deleted_at is null`
+	if engVis != "" {
+		engWhere += ` and ` + engVis
+	}
+	clientVis := authz.ClientVisibility(actor, "c.id", args)
+	clientWhere := `c.organisation_id = ` + org + ` and c.deleted_at is null`
+	if clientVis != "" {
+		clientWhere += ` and ` + clientVis
+	}
+	return `case ` +
+		`when notifications.action_url ~* '^/(?:portal/)?engagements/' then ` +
+		`(` + notifEngagementRef + ` is not null and exists (` +
+		`select 1 from engagements e join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id ` +
+		`where e.id::text = ` + notifEngagementRef + ` and ` + engWhere + `)) ` +
+		`when notifications.action_url ~* '^/reports/' then ` +
+		`(` + notifReportRef + ` is not null and exists (` +
+		`select 1 from reports r join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id ` +
+		`join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id ` +
+		`where r.organisation_id = ` + org + ` and r.id::text = ` + notifReportRef + ` and ` + engWhere + `)) ` +
+		`when notifications.action_url ~* '^/clients/[0-9a-f-]{36}' then ` +
+		`exists (select 1 from clients c where c.id::text = ` + notifClientRef + ` and ` + clientWhere + `) ` +
+		`else true end`
+}
 
 func (h *handler) loadInbox(ctx context.Context, actor authz.Actor) (inbox, error) {
-	userID, organisationID := actor.UserID, actor.OrganisationID
 	link := "action_url"
 	if actor.IsClient() {
 		link = portalLink
 	}
 	q := h.d.DB.Q(ctx)
+	var listArgs db.Args
+	listWhere := db.And(
+		"organisation_id = "+listArgs.Add(actor.OrganisationID),
+		"user_id = "+listArgs.Add(actor.UserID),
+		notificationVisibilitySQL(actor, &listArgs),
+	)
 	rows, err := q.Query(ctx, `select id, title, event_type, `+link+`, read_at, created_at
-from notifications where organisation_id = $1 and user_id = $2
-order by created_at desc, id desc limit 20`, organisationID, userID)
+from notifications where `+listWhere+`
+order by created_at desc, id desc limit 20`, listArgs.Values()...)
 	if err != nil {
 		return inbox{}, err
 	}
@@ -64,8 +129,14 @@ order by created_at desc, id desc limit 20`, organisationID, userID)
 	if err := rows.Err(); err != nil {
 		return inbox{}, err
 	}
-	err = q.QueryRow(ctx, `select count(*)::int from notifications
-where organisation_id = $1 and user_id = $2 and read_at is null`, organisationID, userID).Scan(&out.UnreadCount)
+	var countArgs db.Args
+	countWhere := db.And(
+		"organisation_id = "+countArgs.Add(actor.OrganisationID),
+		"user_id = "+countArgs.Add(actor.UserID),
+		"read_at is null",
+		notificationVisibilitySQL(actor, &countArgs),
+	)
+	err = q.QueryRow(ctx, `select count(*)::int from notifications where `+countWhere, countArgs.Values()...).Scan(&out.UnreadCount)
 	return out, err
 }
 
@@ -154,13 +225,18 @@ func (h *handler) markNotifications(w http.ResponseWriter, r *http.Request) {
 	var result inbox
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
-		if body.All != nil && *body.All {
-			_, err = q.Exec(ctx, `update notifications set read_at = $3
-where organisation_id = $1 and user_id = $2 and read_at is null`, actor.OrganisationID, actor.UserID, now)
-		} else {
-			_, err = q.Exec(ctx, `update notifications set read_at = $4
-where organisation_id = $1 and user_id = $2 and read_at is null and id = $3`, actor.OrganisationID, actor.UserID, *body.ID, now)
+		var args db.Args
+		readAtParam := args.Add(now)
+		conds := []string{
+			"organisation_id = " + args.Add(actor.OrganisationID),
+			"user_id = " + args.Add(actor.UserID),
+			"read_at is null",
+			notificationVisibilitySQL(actor, &args),
 		}
+		if body.All == nil || !*body.All {
+			conds = append(conds, "id = "+args.Add(*body.ID))
+		}
+		_, err = q.Exec(ctx, `update notifications set read_at = `+readAtParam+` where `+db.And(conds...), args.Values()...)
 		if err != nil {
 			return err
 		}

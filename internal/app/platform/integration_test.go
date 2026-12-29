@@ -615,24 +615,91 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 
 	t.Run("clients get links they can open", func(t *testing.T) {
 		contact, engagement, report := f.user("Portal Person"), httpx.NewUUID(), httpx.NewUUID()
+		contactRec := httpx.NewUUID()
 		f.member(org, contact, "client_user")
+		f.exec(`insert into client_contacts (id, organisation_id, client_id, name, email, user_id) values ($1,$2,$3,'Portal Person','portal-links@example.test',$4)`, contactRec, org, clientID, contact)
 		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1,$2,$3,'Portal links','LINKS-1','Web')`, engagement, org, clientID)
+		f.exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level) values ($1,$2,$3,'standard')`, org, engagement, contactRec)
 		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, created_by) values ($1,$2,$3,$4,'Final report',$5)`, report, org, clientID, engagement, owner)
 		page := "/portal/engagements/" + engagement
 		for title, url := range map[string]any{"finding": "/engagements/" + engagement + "?view=findings", "report": "/reports/" + report,
-			"portal": page, "gone": "/reports/" + httpx.NewUUID(), "none": nil} {
+			"portal": page, "gone": "/reports/" + httpx.NewUUID(), "staff": "/team", "none": nil} {
 			f.exec(`insert into notifications (organisation_id, user_id, event_type, title, action_url) values ($1,$2,'report.published',$3,$4)`, org, contact, title, url)
 		}
 		var inbox inbox
 		resp, body := f.signedIn(contact).do("GET", "/api/notifications", nil)
-		if err := json.Unmarshal(body, &inbox); err != nil || resp.StatusCode != 200 || len(inbox.Notifications) != 5 {
+		if err := json.Unmarshal(body, &inbox); err != nil || resp.StatusCode != 200 || len(inbox.Notifications) != 4 || inbox.UnreadCount != 4 {
 			t.Fatal(resp.StatusCode, string(body), err)
 		}
-		want := map[string]string{"finding": page, "report": page, "portal": page, "gone": "/portal", "none": "/portal"}
+		want := map[string]string{"finding": page, "report": page, "portal": page, "none": "/portal"}
 		for _, n := range inbox.Notifications {
 			if n.ActionURL == nil || *n.ActionURL != want[n.Title] {
 				t.Errorf("%s: %v, want %s", n.Title, n.ActionURL, want[n.Title])
 			}
+		}
+	})
+
+	t.Run("notifications respect post-removal engagement and portal access", func(t *testing.T) {
+		engA, engB := httpx.NewUUID(), httpx.NewUUID()
+		repA := httpx.NewUUID()
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values
+($1,$3,$4,'Engagement Alpha','ENG-A','Web'),($2,$3,$4,'Engagement Beta','ENG-B','Web')`, engA, engB, org, clientID)
+		f.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, created_by) values ($1,$2,$3,$4,'Alpha Report',$5)`, repA, org, clientID, engA, owner)
+
+		// Assign consultant 'other' to engA and insert notifications for engA, repA, and org-level /team.
+		f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1,$2,$3,'consultant')`, org, engA, other)
+		nEng, nRep, nTeam := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+		f.exec(`insert into notifications (id, organisation_id, user_id, event_type, title, action_url) values
+($1,$4,$5,'finding.transitioned','Alpha finding published',$6),
+($2,$4,$5,'report.published','Alpha report ready',$7),
+($3,$4,$5,'invitation.sent','Team update','/team')`,
+			nEng, nRep, nTeam, org, other, "/engagements/"+engA+"?view=findings", "/reports/"+repA)
+
+		otherClient := f.signedIn(other)
+		var box inbox
+		resp, body := otherClient.do("GET", "/api/notifications", nil)
+		if err := json.Unmarshal(body, &box); err != nil || resp.StatusCode != 200 || box.UnreadCount != 3 || len(box.Notifications) != 3 {
+			t.Fatalf("active member expected 3 notifications, got %d %s", resp.StatusCode, string(body))
+		}
+
+		// Remove consultant from engA while keeping org membership.
+		f.exec(`update engagement_members set deleted_at = now() where organisation_id = $1 and engagement_id = $2 and user_id = $3`, org, engA, other)
+		resp, body = otherClient.do("GET", "/api/notifications", nil)
+		if err := json.Unmarshal(body, &box); err != nil || resp.StatusCode != 200 || box.UnreadCount != 1 || len(box.Notifications) != 1 || box.Notifications[0].ID != nTeam {
+			t.Fatalf("removed member leaked engagement notifications: %d %s", resp.StatusCode, string(body))
+		}
+
+		// Marking all read only updates visible notifications and leaves hidden engagement notifications untouched.
+		resp, body = otherClient.do("POST", "/api/notifications", map[string]any{"all": true})
+		if err := json.Unmarshal(body, &box); err != nil || resp.StatusCode != 200 || box.UnreadCount != 0 {
+			t.Fatalf("mark all read failed: %d %s", resp.StatusCode, string(body))
+		}
+		var stillUnread int
+		if err := f.pool.QueryRow(context.Background(), `select count(*)::int from notifications where id in ($1, $2) and read_at is null`, nEng, nRep).Scan(&stillUnread); err != nil || stillUnread != 2 {
+			t.Fatalf("expected hidden notifications to stay unread, got %d (err=%v)", stillUnread, err)
+		}
+
+		// Revoking a client contact's portal grant immediately hides notifications for that engagement.
+		portalUser, portalContact := f.user("Revoked Portal Contact"), httpx.NewUUID()
+		f.member(org, portalUser, "client_user")
+		f.exec(`insert into client_contacts (id, organisation_id, client_id, name, email, user_id) values ($1,$2,$3,'Revoked Portal Contact','revoked-portal@example.test',$4)`, portalContact, org, clientID, portalUser)
+		f.exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level) values ($1,$2,$3,'standard')`, org, engA, portalContact)
+		f.exec(`insert into notifications (organisation_id, user_id, event_type, title, action_url) values
+($1,$2,'finding.published','Alpha client finding',$3),
+($1,$2,'report.published','Alpha client report',$4),
+($1,$2,'finding.published','Beta ungranted finding',$5)`,
+			org, portalUser, "/engagements/"+engA+"?view=findings", "/reports/"+repA, "/engagements/"+engB+"?view=findings")
+
+		portalClient := f.signedIn(portalUser)
+		resp, body = portalClient.do("GET", "/api/notifications", nil)
+		if err := json.Unmarshal(body, &box); err != nil || resp.StatusCode != 200 || box.UnreadCount != 2 || len(box.Notifications) != 2 {
+			t.Fatalf("portal contact expected 2 granted notifications, got %d %s", resp.StatusCode, string(body))
+		}
+
+		f.exec(`delete from engagement_contacts where organisation_id = $1 and engagement_id = $2 and contact_id = $3`, org, engA, portalContact)
+		resp, body = portalClient.do("GET", "/api/notifications", nil)
+		if err := json.Unmarshal(body, &box); err != nil || resp.StatusCode != 200 || box.UnreadCount != 0 || len(box.Notifications) != 0 {
+			t.Fatalf("revoked portal contact still saw notifications: %d %s", resp.StatusCode, string(body))
 		}
 	})
 
