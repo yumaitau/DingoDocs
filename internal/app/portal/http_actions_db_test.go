@@ -287,6 +287,19 @@ values ($1, 'finding', $2, 'mention', 'client', $3, $4)`, ids["orgA"], ids["find
 where ev.original_filename = 'proof.txt' and ev.engagement_id = $1`, eng); s != ids["findingVisible"] {
 			t.Fatal("evidence_findings link", s)
 		}
+		// The finding says which files were sent for it, so an upload can be seen.
+		uploaded := hf.scalar(t, `select id::text from evidence where original_filename = 'proof.txt' and engagement_id = $1`, eng)
+		page := decodeBody(t, hf.do("client", "GET", base, "", false))
+		for _, raw := range page["findings"].([]any) {
+			f := raw.(map[string]any)
+			linked, _ := json.Marshal(f["evidenceIds"])
+			if f["id"] == ids["findingVisible"] && !strings.Contains(string(linked), uploaded) {
+				t.Fatalf("evidenceIds %s", linked)
+			}
+		}
+		if page["jiraConnected"] != false {
+			t.Fatal("Jira offered without a connection", page["jiraConnected"])
+		}
 	})
 
 	t.Run("security/revoke-session revokes only the caller's sessions", func(t *testing.T) {
@@ -475,6 +488,9 @@ func TestPortalJiraPush(t *testing.T) {
 	})
 
 	t.Run("disabled connection reads as not connected", func(t *testing.T) {
+		if page := decodeBody(t, hf.do("client", "GET", "/api/app/portal/engagements/"+ids["engagementA"], "", false)); page["jiraConnected"] != true {
+			t.Fatal("jiraConnected", page["jiraConnected"])
+		}
 		hf.fx.Exec(t, `update integration_connections set enabled = false where organisation_id = $1`, ids["orgA"])
 		rec := hf.do("client", "POST", path, finding, true)
 		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"ok":true,"data":"Jira is not connected"}` {

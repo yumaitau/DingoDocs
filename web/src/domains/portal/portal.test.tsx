@@ -46,6 +46,7 @@ const findingId = "0197f30f-122c-7000-8000-000000000201";
 
 function engagementData(accessLevel = "standard"): PortalEngagementData {
   return {
+    jiraConnected: true,
     engagement: {
       id: engagementId,
       organisationId: "o",
@@ -515,6 +516,42 @@ describe("portal engagement page", () => {
       "Approve report",
     ])
       expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  it("lists the files sent for a finding, and offers Jira only when connected", async () => {
+    const data = engagementData();
+    data.jiraConnected = false;
+    data.findings[0].evidenceIds = ["ev-fix"];
+    data.evidence = [
+      {
+        id: "ev-fix",
+        originalFilename: "fix.png",
+        mediaType: "image/png",
+        sha256: "a".repeat(64),
+        version: 1,
+        createdAt: "2026-01-03T00:00:00.000Z",
+      },
+      {
+        id: "ev-other",
+        originalFilename: "other.txt",
+        mediaType: "text/plain",
+        sha256: "b".repeat(64),
+        version: 1,
+        createdAt: "2026-01-03T00:00:00.000Z",
+      },
+    ];
+    mockFetch(() => data);
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    const upload = (
+      await screen.findByRole("button", { name: "Upload evidence" })
+    ).closest("form")!;
+    expect(within(upload).getByText(/^fix\.png ·/)).toBeVisible();
+    expect(within(upload).queryByText(/other\.txt/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Push to Jira" })).toBeNull();
   });
 
   it("surfaces Jira push status when Jira is disconnected or succeeds", async () => {

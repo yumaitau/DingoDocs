@@ -42,6 +42,7 @@ export type PortalFinding = {
   businessImpact: string | null;
   remediation: string | null;
   verificationGuidance: string | null;
+  evidenceIds?: string[];
   affectedAssets?: string[];
   clientOwner: string | null;
   dueAt: string | null;
@@ -142,6 +143,7 @@ export type PortalEngagementData = {
   remediationUpdates: RemediationUpdate[];
   retestAttempts: PortalRetestAttempt[];
   retestNotes: RetestNote[];
+  jiraConnected?: boolean;
   analytics: {
     openBySeverity: Record<string, number>;
     remediationStatusCounts: Record<string, number>;

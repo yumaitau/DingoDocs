@@ -513,6 +513,9 @@ function FindingCard({
     (comment) =>
       comment.targetType === "finding" && comment.targetId === finding.id,
   );
+  const linkedEvidence = portal.evidence.filter((file) =>
+    finding.evidenceIds?.includes(file.id),
+  );
   const remediation = usePortalAction([queryKey], {
     preserveOnAuthError: true,
   });
@@ -713,6 +716,16 @@ function FindingCard({
                 Uploads are shared with your organisation and linked to this
                 finding.
               </p>
+              {linkedEvidence.length ? (
+                <ul className="space-y-1 text-xs text-slate-700">
+                  {linkedEvidence.map((file) => (
+                    <li key={file.id} className="wrap-anywhere">
+                      {file.originalFilename} ·{" "}
+                      {formatDateTime(file.createdAt, timeZone)}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               <input
                 name="file"
                 type="file"
@@ -819,41 +832,44 @@ function FindingCard({
                 Post comment
               </Button>
             </form>
-            <form
-              onSubmit={(event) => {
-                if (!jira.pending) setJiraStatus(null);
-                void jira.submit(
-                  `${base}/push-finding-to-jira`,
-                  { findingId: finding.id },
-                  (data) =>
-                    setJiraStatus(
-                      typeof data === "string" && data.trim()
-                        ? data
-                        : "Pushed to Jira",
-                    ),
-                )(event);
-              }}
-              className="rounded-lg border p-4"
-            >
-              <h4 className="text-sm font-semibold">Jira</h4>
-              <p className="mt-1 text-xs text-slate-500">
-                Push this finding to the connected Jira project when available.
-              </p>
-              <ActionError error={jira.error} />
-              {!jira.error && jiraStatus ? (
-                <p role="status" className="mt-2 text-xs text-slate-600">
-                  {jiraStatus}
-                </p>
-              ) : null}
-              <Button
-                type="submit"
-                variant="secondary"
-                className="mt-3"
-                disabled={jira.pending}
+            {portal.jiraConnected ? (
+              <form
+                onSubmit={(event) => {
+                  if (!jira.pending) setJiraStatus(null);
+                  void jira.submit(
+                    `${base}/push-finding-to-jira`,
+                    { findingId: finding.id },
+                    (data) =>
+                      setJiraStatus(
+                        typeof data === "string" && data.trim()
+                          ? data
+                          : "Pushed to Jira",
+                      ),
+                  )(event);
+                }}
+                className="rounded-lg border p-4"
               >
-                Push to Jira
-              </Button>
-            </form>
+                <h4 className="text-sm font-semibold">Jira</h4>
+                <p className="mt-1 text-xs text-slate-500">
+                  Push this finding to the connected Jira project when
+                  available.
+                </p>
+                <ActionError error={jira.error} />
+                {!jira.error && jiraStatus ? (
+                  <p role="status" className="mt-2 text-xs text-slate-600">
+                    {jiraStatus}
+                  </p>
+                ) : null}
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  className="mt-3"
+                  disabled={jira.pending}
+                >
+                  Push to Jira
+                </Button>
+              </form>
+            ) : null}
           </div>
         ) : null}
       </div>

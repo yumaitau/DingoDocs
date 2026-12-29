@@ -113,6 +113,8 @@ type PortalFinding struct {
 	RetestStatus   *string  `json:"retestStatus"`
 	Version        int      `json:"version"`
 	PublishedAt    *db.Time `json:"publishedAt"`
+	// EvidenceIDs are the client-visible files linked to the finding.
+	EvidenceIDs []string `json:"evidenceIds"`
 }
 
 // PortalReport is one shared report version.
@@ -330,6 +332,8 @@ type EngagementData struct {
 	RetestAttempts     []PortalRetestAttempt     `json:"retestAttempts"`
 	RetestNotes        []PortalRetestNote        `json:"retestNotes"`
 	Analytics          Analytics                 `json:"analytics"`
+	// JiraConnected is false when pushing to Jira could only say it is not set up.
+	JiraConnected bool `json:"jiraConnected"`
 }
 
 // findingRow is the subset of the findings row portal mutations need.

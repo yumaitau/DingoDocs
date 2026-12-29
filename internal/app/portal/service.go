@@ -206,8 +206,37 @@ order by ev.created_at desc, ev.id desc`, args.Values()...)
 	}
 
 	findingIDs := make([]string, 0, len(out.Findings))
-	for _, f := range out.Findings {
+	for i, f := range out.Findings {
 		findingIDs = append(findingIDs, f.ID)
+		out.Findings[i].EvidenceIDs = []string{}
+	}
+	if len(findingIDs) > 0 && len(out.Evidence) > 0 {
+		visible := make([]string, len(out.Evidence))
+		for i, e := range out.Evidence {
+			visible[i] = e.ID
+		}
+		rows, err = q.Query(ctx, `select finding_id::text, evidence_id::text from evidence_findings
+where organisation_id = $1 and finding_id = any($2::uuid[]) and evidence_id = any($3::uuid[])`, a.OrganisationID, findingIDs, visible)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var findingID, evidenceID string
+			if err := rows.Scan(&findingID, &evidenceID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			i := slices.Index(findingIDs, findingID)
+			out.Findings[i].EvidenceIDs = append(out.Findings[i].EvidenceIDs, evidenceID)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if err := q.QueryRow(ctx, `select exists (select 1 from integration_connections where organisation_id = $1 and provider = 'jira' and enabled)`,
+		a.OrganisationID).Scan(&out.JiraConnected); err != nil {
+		return nil, err
 	}
 	targetIDs := append([]string{}, findingIDs...)
 	seen := map[string]bool{}
