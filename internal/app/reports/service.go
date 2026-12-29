@@ -1227,8 +1227,48 @@ func redactFinding(f FindingModel, terms []string) FindingModel {
 	f.BusinessImpact = red(f.BusinessImpact)
 	f.TechnicalImpact = red(f.TechnicalImpact)
 	f.Remediation = red(f.Remediation)
+	f.CWE = red(f.CWE)
+	f.OWASP = red(f.OWASP)
+	f.CVE = red(f.CVE)
 	f.AffectedAssets = redSlice(f.AffectedAssets)
 	f.References = redSlice(f.References)
+	f.AttackTechniques = redSlice(f.AttackTechniques)
+	f.ComplianceTags = redSlice(f.ComplianceTags)
+	if len(f.Mappings) > 0 {
+		var redactAny func(any) any
+		redactAny = func(v any) any {
+			switch x := v.(type) {
+			case string:
+				return RedactReportText(x, terms)
+			case []any:
+				out := make([]any, len(x))
+				for i, item := range x {
+					out[i] = redactAny(item)
+				}
+				return out
+			case map[string]any:
+				out := make(map[string]any, len(x))
+				for k, val := range x {
+					out[k] = redactAny(val)
+				}
+				return out
+			default:
+				return v
+			}
+		}
+		mappings := make([]json.RawMessage, len(f.Mappings))
+		for i, raw := range f.Mappings {
+			var decoded any
+			if err := json.Unmarshal(raw, &decoded); err == nil {
+				if reencoded, err := json.Marshal(redactAny(decoded)); err == nil {
+					mappings[i] = reencoded
+					continue
+				}
+			}
+			mappings[i] = json.RawMessage(RedactReportText(string(raw), terms))
+		}
+		f.Mappings = mappings
+	}
 	return f
 }
 
@@ -1554,6 +1594,10 @@ func redactDocumentMetadata(m *DocumentModel, terms []string) {
 		m.Contacts[i].Name = RedactReportText(m.Contacts[i].Name, terms)
 		m.Contacts[i].Email = redactPtr(m.Contacts[i].Email)
 		m.Contacts[i].Phone = redactPtr(m.Contacts[i].Phone)
+	}
+	for i := range m.Signatures {
+		m.Signatures[i].Label = RedactReportText(m.Signatures[i].Label, terms)
+		m.Signatures[i].Role = RedactReportText(m.Signatures[i].Role, terms)
 	}
 	redactTheme(&m.Theme, terms)
 }

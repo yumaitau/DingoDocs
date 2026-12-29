@@ -791,8 +791,16 @@ values ($1,$2::uuid,$3,$4::uuid,'CLIENT-ONLY-TOKEN-capture.png','local',$2::text
 		}
 	})
 
-	t.Run("redacts cover branding, classification, contacts, document control and exam fields across all export formats", func(t *testing.T) {
+	t.Run("redacts cover branding, classification, contacts, document control, signatures, finding metadata and exam fields across all export formats", func(t *testing.T) {
 		const secret = "TOPSECRET-META-77"
+		eID := uuid.NewString()
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1::uuid, $2, $3, 'Meta Redact Eng', 'MR-1', 'Web')`, eID, f.orgA, f.client)
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, cwe, owasp, cve, attack_techniques, compliance_tags, mappings, author_id, published_at)
+values ($1, $2, $3::uuid, 'MR-F1', 'Meta Finding', 'published', 'high', $4, $5, $6, array[$7], array[$8], $9::jsonb, $10, now())`,
+			uuid.NewString(), f.orgA, eID,
+			"CWE-"+secret, "OWASP-"+secret, "CVE-"+secret,
+			"T1059-"+secret, "TAG-"+secret,
+			`[{"framework":"FW-`+secret+`","reference":"REF-`+secret+`","title":"Map `+secret+`"}]`, f.author)
 		def := testDefinition()
 		def.Variables = map[string]string{"redactionTerms": secret}
 		def.Classification = "RESTRICTED-" + secret
@@ -801,9 +809,11 @@ values ($1,$2::uuid,$3,$4::uuid,'CLIENT-ONLY-TOKEN-capture.png','local',$2::text
 		def.Branding.PreparedBy = ptr("Lead " + secret)
 		def.Branding.ContactEmail = ptr("lead-" + secret + "@example.test")
 		def.Exam = &ReportExam{Type: "osai", OSID: "OS-12345", CandidateName: "Candidate " + secret, CandidateEmail: "cand@example.test"}
+		def.Signatures = []Signature{{Label: "Signer " + secret, Role: "Role " + secret}}
 		def.Sections = append(def.Sections,
 			SectionDefinition{ID: "docctrl", Type: "document_control", Title: ptr("Document Control")},
 			SectionDefinition{ID: "contacts", Type: "contacts", Title: ptr("Contacts")},
+			SectionDefinition{ID: "compliance", Type: "compliance", Title: ptr("Compliance")},
 		)
 		var created *Created
 		if err := f.in(f.orgA, func(ctx context.Context) error {
@@ -811,7 +821,7 @@ values ($1,$2::uuid,$3,$4::uuid,'CLIENT-ONLY-TOKEN-capture.png','local',$2::text
 			if err != nil {
 				return err
 			}
-			created, err = f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Report "+secret, "")
+			created, err = f.svc.CreateReport(ctx, meta, author, eID, tpl.ID, "Report "+secret, "")
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -835,8 +845,9 @@ values ($1,$2::uuid,$3,$4::uuid,'CLIENT-ONLY-TOKEN-capture.png','local',$2::text
 			t.Fatal(err)
 		}
 		if strings.Contains(saved.OrganisationName, secret) || strings.Contains(saved.Classification, secret) ||
-			(saved.Exam != nil && strings.Contains(saved.Exam.CandidateName, secret)) {
-			t.Fatalf("SaveDraft leaked secret into metadata: org=%q class=%q exam=%+v", saved.OrganisationName, saved.Classification, saved.Exam)
+			(saved.Exam != nil && strings.Contains(saved.Exam.CandidateName, secret)) ||
+			(len(saved.Signatures) > 0 && (strings.Contains(saved.Signatures[0].Label, secret) || strings.Contains(saved.Signatures[0].Role, secret))) {
+			t.Fatalf("SaveDraft leaked secret into metadata: org=%q class=%q exam=%+v sigs=%+v", saved.OrganisationName, saved.Classification, saved.Exam, saved.Signatures)
 		}
 	})
 

@@ -4703,6 +4703,11 @@
           "changeSummary"
         ],
         "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional version read by the caller; refuses the update if the finding changed first."
+          },
           "title": {
             "type": "string",
             "minLength": 2,

@@ -331,6 +331,41 @@ func decodePNGStrict(data []byte) (image.Image, error) {
 	return png.Decode(bytes.NewReader(fixed))
 }
 
+// maxTotalReportImagePixels bounds aggregate decoded screenshot pixels across a
+// single template or report save so many 16 MP images cannot exhaust CPU/RAM.
+const maxTotalReportImagePixels int64 = 64_000_000
+
+// validateReportImage verifies that an embedded screenshot data URI has valid
+// PNG/JPEG dimensions (<= 16 MP) and decodable pixel data, without re-encoding.
+func validateReportImage(value any) (int64, error) {
+	uri := SafeReportImage(value)
+	if uri == "" {
+		return 0, nil
+	}
+	data := decodeDataURI(uri)
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, fmt.Errorf("Screenshot dimensions could not be read")
+	}
+	if int64(cfg.Width) > 16_000_000/int64(cfg.Height) {
+		return 0, fmt.Errorf("Input image exceeds pixel limit")
+	}
+	pixels := int64(cfg.Width) * int64(cfg.Height)
+	switch format {
+	case "png":
+		if _, err := decodePNGStrict(data); err != nil {
+			return 0, fmt.Errorf("Screenshot PNG data is invalid or corrupted")
+		}
+	case "jpeg":
+		if _, err := jpeg.Decode(bytes.NewReader(data)); err != nil {
+			return 0, fmt.Errorf("Screenshot JPEG data is invalid or corrupted")
+		}
+	default:
+		return 0, fmt.Errorf("Unsupported screenshot format")
+	}
+	return pixels, nil
+}
+
 // loadReportImage mirrors reportImage(): safe data URI -> bytes + size.
 // The 16 MP input limit matches sharp's limitInputPixels. Every payload is
 // decoded after header validation so truncated or corrupt images fail early

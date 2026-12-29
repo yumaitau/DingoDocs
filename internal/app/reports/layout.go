@@ -127,6 +127,7 @@ func ParseReportSections(sections []SectionDefinition) ([]SectionDefinition, err
 	if len(sections) > 400 {
 		return nil, zodFail([]any{}, "too_big", "Too big: expected array to have <=400 items")
 	}
+	var totalImagePixels int64
 	for i, s := range sections {
 		if zodLen(s.ID) < 1 {
 			return nil, zodFail([]any{i, "id"}, "too_small", "Too small: expected string to have >=1 characters")
@@ -178,8 +179,13 @@ func ParseReportSections(sections []SectionDefinition) ([]SectionDefinition, err
 			if SafeReportImage(uri) == "" {
 				return nil, zodFail([]any{i, "options", "imageDataUri"}, "custom", "Screenshots must be PNG or JPEG images under 8 MB")
 			}
-			if _, err := loadReportImage(uri); err != nil {
+			px, err := validateReportImage(uri)
+			if err != nil {
 				return nil, zodFail([]any{i, "options", "imageDataUri"}, "custom", "%s", err.Error())
+			}
+			totalImagePixels += px
+			if totalImagePixels > maxTotalReportImagePixels {
+				return nil, zodFail([]any{i, "options", "imageDataUri"}, "custom", "Combined report screenshots exceed total pixel limit")
 			}
 		}
 	}
