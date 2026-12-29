@@ -2069,6 +2069,7 @@ function TimelineFields({
               name="timeToDetectSeconds"
               type="number"
               min={0}
+              max={315360000}
               step={1}
               placeholder="e.g. 120"
               defaultValue={

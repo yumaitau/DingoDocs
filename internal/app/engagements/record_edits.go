@@ -100,6 +100,14 @@ from timeline_events where id = $1 and organisation_id = $2 and engagement_id = 
 				t := *in.EndedAt
 				nextEnded = &t
 			}
+			if nextEnded.Before(when) {
+				if nextEnded.UTC().Truncate(time.Minute).Equal(when.UTC().Truncate(time.Minute)) {
+					t := when
+					nextEnded = &t
+				} else {
+					return errTransition("End time must not be earlier than occurred time")
+				}
+			}
 		}
 		parsed, err := json.Marshal(ParseAttackMappings(in.AttackMappings))
 		if err != nil {
@@ -123,9 +131,9 @@ where id = $1 and organisation_id = $2 and engagement_id = $3 returning attack_m
 			}
 			return stamp(*t)
 		}
-		intOpt := func(v *int) int {
+		intOpt := func(v *int) any {
 			if v == nil {
-				return -1
+				return nil
 			}
 			return *v
 		}
@@ -284,8 +292,8 @@ func (f timelineFields) input(engagementID, timeZone string) (TimelineInput, err
 	var ttd *int
 	if s := deref(f.timeToDetectSeconds); s != "" {
 		n, err := strconv.Atoi(s)
-		if err != nil || n < 0 {
-			return TimelineInput{}, errTransition("Time to detect must be a non-negative whole number of seconds")
+		if err != nil || n < 0 || n > maxTimeToDetectSeconds {
+			return TimelineInput{}, errTransition("Time to detect must be an integer between 0 and 315360000 seconds")
 		}
 		ttd = &n
 	}

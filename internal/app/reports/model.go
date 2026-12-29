@@ -605,12 +605,17 @@ func complianceSection(findings []FindingModel) *structured {
 		for _, raw := range f.Mappings {
 			var mp struct {
 				Framework string `json:"framework"`
+				Reference string `json:"reference"`
 				Control   string `json:"control"`
 			}
 			if json.Unmarshal(raw, &mp) == nil && strings.TrimSpace(mp.Framework) != "" {
 				lbl := strings.TrimSpace(mp.Framework)
-				if c := strings.TrimSpace(mp.Control); c != "" {
-					lbl += ": " + c
+				ref := strings.TrimSpace(mp.Reference)
+				if ref == "" {
+					ref = strings.TrimSpace(mp.Control)
+				}
+				if ref != "" {
+					lbl += ": " + ref
 				}
 				add(lbl, f)
 			}

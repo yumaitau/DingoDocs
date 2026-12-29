@@ -1161,6 +1161,8 @@ type TimelineInput struct {
 	TimeToDetectSeconds *int
 }
 
+const maxTimeToDetectSeconds = 315_360_000
+
 func validateOplogFields(in TimelineInput) error {
 	if in.EndedAt != nil && in.EndedAt.Before(in.OccurredAt) {
 		return errTransition("End time must not be earlier than occurred time")
@@ -1168,8 +1170,8 @@ func validateOplogFields(in TimelineInput) error {
 	if s := deref(in.DetectionStatus); s != "" && !slices.Contains(DetectionStatuses, s) {
 		return errTransition("Invalid detection status")
 	}
-	if in.TimeToDetectSeconds != nil && *in.TimeToDetectSeconds < 0 {
-		return errTransition("Time to detect must be zero or positive")
+	if in.TimeToDetectSeconds != nil && (*in.TimeToDetectSeconds < 0 || *in.TimeToDetectSeconds > maxTimeToDetectSeconds) {
+		return errTransition("Time to detect must be an integer between 0 and 315360000 seconds")
 	}
 	return nil
 }

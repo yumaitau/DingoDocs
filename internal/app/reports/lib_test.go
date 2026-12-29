@@ -194,7 +194,7 @@ func TestProfessionalTemplate(t *testing.T) {
 				Title:          "Unrestricted PowerShell",
 				Severity:       "high",
 				ComplianceTags: []string{"Essential Eight ML1", "ASD ISM"},
-				Mappings:       []json.RawMessage{json.RawMessage(`{"framework":"ASD ISM","control":"ISM-1621"}`)},
+				Mappings:       []json.RawMessage{json.RawMessage(`{"framework":"ASD ISM","reference":"ISM-1621","title":"Restrict PowerShell"}`)},
 			},
 			{
 				Identifier:     "F-002",

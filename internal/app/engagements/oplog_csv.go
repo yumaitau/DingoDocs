@@ -247,6 +247,9 @@ func readOplogCSVRequest(w http.ResponseWriter, r *http.Request) (string, error)
 			}
 			return "", apperr.ValidationField("csv", "Could not read uploaded CSV file")
 		}
+		if r.MultipartForm != nil {
+			defer r.MultipartForm.RemoveAll()
+		}
 		if f, _, err := r.FormFile("file"); err == nil {
 			defer f.Close()
 			b, rerr := io.ReadAll(io.LimitReader(f, maxOplogCSVBytes+1))

@@ -169,6 +169,10 @@ func TestTimelineOplogAndDetectionFields(t *testing.T) {
 			"occurredAt": "2026-08-03T12:00", "phase": "Recon",
 			"description": "Negative TTD", "timeToDetectSeconds": "-5",
 		},
+		"overflow timeToDetectSeconds": {
+			"occurredAt": "2026-08-03T12:00", "phase": "Recon",
+			"description": "Huge TTD", "timeToDetectSeconds": "999999999999",
+		},
 	} {
 		if resp := e.do("POST", base+"/create-timeline-entry", bad, cookie, ""); resp.Status < 400 || resp.Status >= 500 {
 			t.Errorf("%s expected 4xx, got %d %s", name, resp.Status, string(resp.Raw))
@@ -238,5 +242,29 @@ func TestTimelineOplogAndDetectionFields(t *testing.T) {
 	items := r.Body["data"].([]any)
 	if len(items) != 2 {
 		t.Fatalf("expected 2 timeline items, got %d", len(items))
+	}
+
+	// 5. Clearing timeToDetectSeconds audits null (not -1), and editing an event
+	// with stored non-zero seconds keeps ended_at >= occurred_at when endedAt is in the same minute.
+	secID := httpx.NewUUID()
+	e.exec(`insert into timeline_events (id, organisation_id, engagement_id, occurred_at, phase, description, consultant_id, client_visible, time_to_detect_seconds)
+values ($1,$2,$3,'2026-08-03T02:00:45Z','Discovery','With seconds',$4,false,30)`, secID, org, eng, author)
+	r = e.do("POST", base+"/update-timeline-entry", map[string]any{
+		"entryId":             secID,
+		"occurredAt":          "2026-08-03T12:00",
+		"endedAt":             "2026-08-03T12:00",
+		"phase":               "Discovery",
+		"description":         "With seconds updated",
+		"timeToDetectSeconds": "",
+	}, cookie, "")
+	if r.Status != 200 {
+		t.Fatalf("same-minute update failed: %d %s", r.Status, string(r.Raw))
+	}
+	if validOrder := e.scalar(`select ended_at >= occurred_at from timeline_events where id = $1`, secID); validOrder != true {
+		t.Fatalf("expected ended_at >= occurred_at after same-minute update")
+	}
+	clearedTTD := e.scalar(`select coalesce(new_values->>'timeToDetectSeconds', 'NULL') from audit_events where action = 'timeline.entry.updated' and target_id = $1`, secID).(string)
+	if clearedTTD != "NULL" {
+		t.Fatalf("expected null in audit new_values for cleared timeToDetectSeconds, got %q", clearedTTD)
 	}
 }
