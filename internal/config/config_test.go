@@ -94,6 +94,15 @@ func TestConfigValidationAndAccessors(t *testing.T) {
 			"BETTER_AUTH_SECRET": authSecret, "INTEGRATION_ENCRYPTION_KEY": integrationKey,
 			"STORAGE_PROVIDER": "s3", "S3_ENDPOINT": "https://s3.ap-southeast-2.amazonaws.com", "S3_SECRET_ACCESS_KEY": "dingodocs-local-only",
 		},
+		"on-prem placeholder minio secret even on local minio": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret, "INTEGRATION_ENCRYPTION_KEY": integrationKey,
+			"STORAGE_PROVIDER": "minio", "S3_ENDPOINT": "http://minio:9000", "S3_SECRET_ACCESS_KEY": "replace-with-random-minio-password",
+		},
+		"on-prem placeholder postgres password": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://dingodocs:replace-with-random-password@postgres:5432/dingodocs",
+			"BETTER_AUTH_SECRET": authSecret, "INTEGRATION_ENCRYPTION_KEY": integrationKey,
+		},
 		"invalid sign up mode": {
 			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
 			"BETTER_AUTH_SECRET": authSecret, "INTEGRATION_ENCRYPTION_KEY": integrationKey,

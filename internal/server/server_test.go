@@ -234,6 +234,11 @@ func TestReadyAgainstDatabase(t *testing.T) {
 func TestRecovererReturns500InternalError(t *testing.T) {
 	domains := []Domain{{"platform", func(r app.Router, d *app.Deps) error {
 		r.App.Get("/api/app/platform/boom", func(http.ResponseWriter, *http.Request) { panic("secret stack detail") })
+		r.App.Get("/api/app/platform/stream-boom", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("partial-stream"))
+			panic("mid-stream failure")
+		})
 		return nil
 	}}}
 	h := newHandler(t, testDeps(t, nil), domains)
@@ -244,6 +249,12 @@ func TestRecovererReturns500InternalError(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"code":"internal_error"`) || strings.Contains(rec.Body.String(), "secret stack detail") || strings.Contains(rec.Body.String(), `"panic"`) {
 		t.Fatalf("unexpected panic response body: %s", rec.Body.String())
+	}
+
+	streamRec := httptest.NewRecorder()
+	h.ServeHTTP(streamRec, httptest.NewRequest("GET", "/api/app/platform/stream-boom", nil))
+	if streamRec.Code != http.StatusOK || streamRec.Body.String() != "partial-stream" {
+		t.Fatalf("mid-stream panic must not overwrite status or append JSON, got %d %q", streamRec.Code, streamRec.Body.String())
 	}
 }
 

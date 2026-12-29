@@ -25,6 +25,8 @@ const MinProductionSecretLen = 32
 var placeholderAuthSecrets = map[string]bool{
 	DevelopmentAuthSecret:                   true,
 	"replace-with-at-least-32-random-bytes": true,
+	"replace-with-random-password":          true,
+	"replace-with-random-minio-password":    true,
 	"development-integration-key":           true,
 	"dingodocs-local-only":                  true,
 	"changeme":                              true,
@@ -133,11 +135,20 @@ func (c *Config) ValidateForServe() error {
 		if encKey == c.AuthSecret {
 			return errors.New("INTEGRATION_ENCRYPTION_KEY must differ from BETTER_AUTH_SECRET in production")
 		}
+		if u, err := url.Parse(c.DatabaseURL); err == nil && u.User != nil {
+			if pw, hasPw := u.User.Password(); hasPw && strings.EqualFold(strings.TrimSpace(pw), "replace-with-random-password") {
+				return errors.New("DATABASE_URL must not use the placeholder password in production")
+			}
+		}
 		storageProvider := strings.ToLower(strings.TrimSpace(c.getenv("STORAGE_PROVIDER")))
 		if storageProvider == "s3" || storageProvider == "minio" || storageProvider == "r2" {
 			s3Secret := strings.TrimSpace(c.getenv("S3_SECRET_ACCESS_KEY"))
-			if strings.EqualFold(s3Secret, "dingodocs-local-only") && !isLocalEndpoint(c.getenv("S3_ENDPOINT")) {
-				return errors.New("S3_SECRET_ACCESS_KEY must not use the example local secret in production")
+			if strings.EqualFold(s3Secret, "dingodocs-local-only") {
+				if !isLocalEndpoint(c.getenv("S3_ENDPOINT")) {
+					return errors.New("S3_SECRET_ACCESS_KEY must not use the example local secret in production")
+				}
+			} else if s3Secret != "" && IsPlaceholderAuthSecret(s3Secret) {
+				return errors.New("S3_SECRET_ACCESS_KEY must not use a placeholder secret in production")
 			}
 		}
 	}

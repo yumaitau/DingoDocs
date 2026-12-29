@@ -5,7 +5,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -110,19 +109,43 @@ func sessionKey(d *app.Deps) func(*http.Request) string {
 	}
 }
 
+type headerTracker struct {
+	http.ResponseWriter
+	wroteHeader bool
+}
+
+func (t *headerTracker) WriteHeader(code int) {
+	t.wroteHeader = true
+	t.ResponseWriter.WriteHeader(code)
+}
+
+func (t *headerTracker) Write(b []byte) (int, error) {
+	t.wroteHeader = true
+	return t.ResponseWriter.Write(b)
+}
+
+func (t *headerTracker) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
 func recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw := &headerTracker{ResponseWriter: w}
 		defer func() {
 			if v := recover(); v != nil {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
 				logx.Error("http.panic", map[string]any{"requestId": httpx.RequestID(r), "path": r.URL.Path, "errorType": fmt.Sprintf("%T", v)})
+				if rw.wroteHeader {
+					return
+				}
 				httpx.NoStore(w)
-				httpx.WriteError(w, r, errors.New("unhandled panic"))
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]any{
+					"error":     map[string]string{"code": "internal_error", "message": "An unexpected error occurred"},
+					"requestId": httpx.RequestID(r),
+				})
 			}
 		}()
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(rw, r)
 	})
 }
 
