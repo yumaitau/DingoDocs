@@ -6,9 +6,11 @@
 # Usage:
 #   scripts/verify-ci.sh [commit-ish] [--with-container]
 #
-# By default this runs the full verify, security (gitleaks + pnpm audit), and
-# Trivy filesystem checks. Pass --with-container to also run the Docker build,
-# linux/arm64 build check, container smoke test, and Trivy image scan locally.
+# By default this runs the full verify, API/MCP/SCIM smoke (scripts/container-smoke.mjs
+# against a freshly built local binary on a disposable PostgreSQL 16 database),
+# security (gitleaks + pnpm audit), and Trivy filesystem checks. Pass --with-container
+# to also run the Docker build, linux/arm64 build check, container image smoke test,
+# and Trivy image scan locally.
 # Exit status is non-zero if any enabled check fails. Temporary checkouts,
 # build artefacts, and the disposable PostgreSQL cluster are always cleaned up.
 set -euo pipefail
@@ -22,7 +24,7 @@ for arg in "$@"; do
       WITH_CONTAINER=1
       ;;
     -h|--help)
-      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -40,7 +42,7 @@ if [ "$REF" = "HEAD" ] && [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; th
   echo "WARNING: working tree has uncommitted changes; verifying committed ${SHORT_SHA} only."
 fi
 
-for cmd in git go pnpm gitleaks trivy; do
+for cmd in git go pnpm node python3 curl openssl gitleaks trivy; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "ERROR: required tool '$cmd' not found in PATH." >&2
     exit 1
@@ -71,11 +73,16 @@ PG_SOCK="${TMP_ROOT}/pgsock"
 PG_LOG="${TMP_ROOT}/postgres.log"
 PG_INIT_DONE=0
 IMAGE_BUILT=0
+SMOKE_PID=""
 CONTAINER_IMAGE="dingodocs:ci-local-${SHORT_SHA}-$$"
 
 cleanup() {
   local status=$?
   set +e
+  if [ -n "${SMOKE_PID:-}" ]; then
+    kill "$SMOKE_PID" >/dev/null 2>&1 || true
+    wait "$SMOKE_PID" >/dev/null 2>&1 || true
+  fi
   if [ "$PG_INIT_DONE" -eq 1 ] && [ -n "$PG_BIN" ] && [ -d "$PG_DATA" ]; then
     LC_ALL=C "$PG_BIN/pg_ctl" -D "$PG_DATA" -m immediate stop >/dev/null 2>&1 || true
   fi
@@ -176,6 +183,119 @@ go test ./...
 echo "==> [ci.yml:verify] pnpm --filter web test"
 pnpm --filter web test
 
+echo "==> [local:smoke] building local binary and running scripts/container-smoke.mjs"
+SMOKE_BIN="${TMP_ROOT}/dingodocs"
+SMOKE_STORAGE="${TMP_ROOT}/smoke-storage"
+SMOKE_LOG="${TMP_ROOT}/smoke-server.log"
+mkdir -p "$SMOKE_STORAGE"
+go build -o "$SMOKE_BIN" ./cmd/dingodocs
+
+SMOKE_PSQL_BIN=""
+if [ "$PG_INIT_DONE" -eq 1 ]; then
+  "$PG_BIN/psql" -X -h 127.0.0.1 -p "$PG_PORT" -U dingodocs -d postgres -v ON_ERROR_STOP=1 \
+    -c "DROP DATABASE IF EXISTS dingodocs_smoke_e2e;" \
+    -c "CREATE DATABASE dingodocs_smoke_e2e OWNER dingodocs;" >/dev/null
+  SMOKE_DB_URL="postgres://dingodocs:dingodocs@127.0.0.1:${PG_PORT}/dingodocs_smoke_e2e?sslmode=disable"
+  SMOKE_PSQL_BIN="${PG_BIN}/psql"
+else
+  SMOKE_DB_URL="$TEST_DATABASE_URL"
+  if [ -n "$PG_BIN" ] && [ -x "${PG_BIN}/psql" ]; then
+    SMOKE_PSQL_BIN="${PG_BIN}/psql"
+  elif command -v psql >/dev/null 2>&1; then
+    SMOKE_PSQL_BIN="$(command -v psql)"
+  else
+    echo "ERROR: psql is required to run the SCIM checks in scripts/container-smoke.mjs." >&2
+    exit 1
+  fi
+fi
+
+DATABASE_URL="$SMOKE_DB_URL" "$SMOKE_BIN" migrate
+DATABASE_URL="$SMOKE_DB_URL" NODE_ENV= "$SMOKE_BIN" seed
+
+if [ "$PG_INIT_DONE" -ne 1 ]; then
+  # Reset any leftover scim-smoke.invalid entry from an earlier smoke run on a
+  # reused caller-supplied _e2e database so scim-domain-unverified-403 stays
+  # repeatable.
+  "$SMOKE_PSQL_BIN" -X -v ON_ERROR_STOP=1 "$SMOKE_DB_URL" >/dev/null <<'SQL'
+UPDATE organisations
+SET security_policy = jsonb_set(
+  security_policy,
+  '{scimDomains}',
+  coalesce(
+    (SELECT jsonb_agg(d) FROM jsonb_array_elements(security_policy->'scimDomains') d WHERE d->>'domain' <> 'scim-smoke.invalid'),
+    '[]'::jsonb
+  )
+)
+WHERE security_policy ? 'scimDomains'
+  AND security_policy->'scimDomains' @> '[{"domain":"scim-smoke.invalid"}]';
+SQL
+fi
+
+SMOKE_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+SMOKE_AUTH_SECRET="$(openssl rand -hex 32)"
+SMOKE_ENC_KEY="$(openssl rand -hex 32)"
+SMOKE_BASE_URL="http://127.0.0.1:${SMOKE_PORT}"
+
+NODE_ENV=production \
+HOSTNAME=127.0.0.1 \
+PORT="$SMOKE_PORT" \
+DATABASE_URL="$SMOKE_DB_URL" \
+BETTER_AUTH_SECRET="$SMOKE_AUTH_SECRET" \
+INTEGRATION_ENCRYPTION_KEY="$SMOKE_ENC_KEY" \
+BETTER_AUTH_URL="$SMOKE_BASE_URL" \
+TRUSTED_ORIGINS="$SMOKE_BASE_URL" \
+STORAGE_PROVIDER=local \
+LOCAL_STORAGE_ROOT="$SMOKE_STORAGE" \
+EMAIL_PROVIDER=none \
+REQUIRE_EMAIL_VERIFICATION=false \
+PASSWORD_BREACH_CHECK=false \
+  "$SMOKE_BIN" serve >"$SMOKE_LOG" 2>&1 &
+SMOKE_PID=$!
+
+SMOKE_READY=0
+for _ in $(seq 1 60); do
+  if ! kill -0 "$SMOKE_PID" >/dev/null 2>&1; then
+    echo "ERROR: smoke server exited before becoming ready; log output:" >&2
+    cat "$SMOKE_LOG" >&2 || true
+    exit 1
+  fi
+  if curl -fsS "${SMOKE_BASE_URL}/api/ready" >/dev/null 2>&1; then
+    SMOKE_READY=1
+    break
+  fi
+  sleep 0.5
+done
+if [ "$SMOKE_READY" -ne 1 ]; then
+  echo "ERROR: smoke server did not become ready within 30s; log output:" >&2
+  cat "$SMOKE_LOG" >&2 || true
+  exit 1
+fi
+
+set +e
+# Clear caller smoke overrides so an exported MAILPIT_URL, E2E_ADMIN_* or
+# SMOKE_SCIM_DOMAIN_SQL cannot interfere with the isolated smoke run or wipe an
+# unrelated Mailpit inbox.
+env \
+  -u MAILPIT_URL \
+  -u E2E_ADMIN_EMAIL \
+  -u E2E_ADMIN_PASSWORD \
+  -u SMOKE_SCIM_DOMAIN_SQL \
+  SMOKE_BASE_URL="$SMOKE_BASE_URL" \
+  SMOKE_SCIM_DB_URL="$SMOKE_DB_URL" \
+  SMOKE_SCIM_DOMAIN_SQL="\"${SMOKE_PSQL_BIN}\" -X -v ON_ERROR_STOP=1 \"\$SMOKE_SCIM_DB_URL\"" \
+    node scripts/container-smoke.mjs
+SMOKE_RC=$?
+set -e
+
+kill "$SMOKE_PID" >/dev/null 2>&1 || true
+wait "$SMOKE_PID" >/dev/null 2>&1 || true
+SMOKE_PID=""
+if [ "$SMOKE_RC" -ne 0 ]; then
+  echo "ERROR: scripts/container-smoke.mjs failed (rc=${SMOKE_RC}); server log tail:" >&2
+  tail -n 60 "$SMOKE_LOG" >&2 || true
+  exit "$SMOKE_RC"
+fi
+
 echo "==> [ci.yml:security] gitleaks git . --log-opts=${COMMIT} --redact --verbose"
 gitleaks git . --log-opts="$COMMIT" --redact --verbose
 
@@ -205,8 +325,8 @@ if [ "$WITH_CONTAINER" -eq 1 ]; then
     exit 1
   fi
   trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$CONTAINER_IMAGE"
-  echo "==> ALL LOCAL CI (verify, security, container) AND TRIVY CHECKS PASSED for ${SHORT_SHA}"
+  echo "==> ALL LOCAL CI (verify, smoke, security, container) AND TRIVY CHECKS PASSED for ${SHORT_SHA}"
 else
-  echo "==> LOCAL VERIFY, SECURITY, AND TRIVY FS CHECKS PASSED for ${SHORT_SHA}"
+  echo "==> LOCAL VERIFY, SMOKE, SECURITY, AND TRIVY FS CHECKS PASSED for ${SHORT_SHA}"
   echo "    (Container build/smoke and SBOM generation run in GitHub PR checks; pass --with-container to run the container job locally.)"
 fi
