@@ -704,6 +704,10 @@ type buildInput struct {
 	Kind                                      string
 	Preferences                               map[string]any
 	PreviousTerms                             []string
+	// RetainedSnapshot, when set (for template switching), evaluates section
+	// conditions, finding counts, and generated.date against the report's
+	// frozen snapshot instead of live engagement records.
+	RetainedSnapshot *DocumentModel
 }
 
 var interpolation = regexp.MustCompile(`\{\{\s*([\w.]+)\s*\}\}`)
@@ -961,31 +965,47 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 			terms = append(terms, t)
 		}
 	}
-	for i := range scope {
-		if len(terms) > 0 {
-			scope[i].Name = RedactReportText(scope[i].Name, terms)
-			scope[i].Value = RedactReportText(scope[i].Value, terms)
+	var findings []FindingModel
+	var counts Counts
+	var generatedDate string
+	if in.RetainedSnapshot != nil {
+		scope = redactScopeList(in.RetainedSnapshot.Scope, terms)
+		assets = redactAssetList(in.RetainedSnapshot.Assets, terms)
+		register = redactEvidenceList(in.RetainedSnapshot.Evidence, terms)
+		findings = redactFindingList(in.RetainedSnapshot.Findings, terms)
+		counts = severityCountsFor(findings)
+		if len(in.RetainedSnapshot.GeneratedAt) >= 10 {
+			generatedDate = in.RetainedSnapshot.GeneratedAt[:10]
+		} else {
+			generatedDate = s.now().UTC().Format("2006-01-02")
 		}
-	}
-	for i := range assets {
-		if len(terms) > 0 {
-			assets[i].Name = RedactReportText(assets[i].Name, terms)
-			assets[i].Identifier = RedactReportText(assets[i].Identifier, terms)
+	} else {
+		for i := range scope {
+			if len(terms) > 0 {
+				scope[i].Name = RedactReportText(scope[i].Name, terms)
+				scope[i].Value = RedactReportText(scope[i].Value, terms)
+			}
 		}
-	}
-	for i := range register {
-		if len(terms) > 0 {
-			register[i].Filename = RedactReportText(register[i].Filename, terms)
+		for i := range assets {
+			if len(terms) > 0 {
+				assets[i].Name = RedactReportText(assets[i].Name, terms)
+				assets[i].Identifier = RedactReportText(assets[i].Identifier, terms)
+			}
 		}
+		for i := range register {
+			if len(terms) > 0 {
+				register[i].Filename = RedactReportText(register[i].Filename, terms)
+			}
+		}
+		findings = make([]FindingModel, 0, len(findingRows))
+		for _, f := range findingRows {
+			m := f.m
+			m.AffectedAssets = strList(assetsByFinding[f.id])
+			findings = append(findings, redactFinding(m, terms))
+		}
+		counts = severityCountsFor(findings)
+		generatedDate = s.now().UTC().Format("2006-01-02")
 	}
-	findings := make([]FindingModel, 0, len(findingRows))
-	for _, f := range findingRows {
-		m := f.m
-		m.AffectedAssets = strList(assetsByFinding[f.id])
-		findings = append(findings, redactFinding(m, terms))
-	}
-	counts := severityCountsFor(findings)
-	generatedDate := s.now().UTC().Format("2006-01-02")
 	variables := map[string]string{
 		"organisation.name":      organisationName,
 		"organisation.tagline":   deref(branding.Tagline),
@@ -1029,7 +1049,7 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		return &out
 	}
 	ctxValues := map[string]any{
-		"hasFindings": len(findingRows) > 0,
+		"hasFindings": len(findings) > 0,
 		"hasEvidence": len(register) > 0,
 		"hasScope":    len(scope) > 0,
 		"status":      deref(in.Engagement.Status),

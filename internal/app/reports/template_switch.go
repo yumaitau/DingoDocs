@@ -268,6 +268,17 @@ func hasAuthoredTitle(s ModelSection, baseline *DocumentModel) bool {
 	return strings.TrimSpace(*s.Definition.Title) != strings.TrimSpace(deref(base.Definition.Title))
 }
 
+func isIntentionallyCleared(s ModelSection, baseline *DocumentModel) bool {
+	if baseline == nil || s.Definition.Type == "executive_summary" || s.Definition.Type == "image" {
+		return false
+	}
+	base := findBaselineSection(baseline, s)
+	if base == nil || strings.TrimSpace(deref(base.Content)) == "" {
+		return false
+	}
+	return s.Content != nil && strings.TrimSpace(*s.Content) == ""
+}
+
 func cloneOptionsMap(in map[string]any) map[string]any {
 	if len(in) == 0 {
 		return nil
@@ -541,6 +552,14 @@ func mergeTemplateSwitch(current, fresh, baseline *DocumentModel, currentTerms, 
 				Type:           out.Definition.Type,
 				PreservedWords: words,
 			})
+		} else if isIntentionallyCleared(es, baseline) {
+			empty := ""
+			out.Content = &empty
+			preview.KeptSections = append(preview.KeptSections, TemplateSwitchSectionChange{
+				ID:    out.Definition.ID,
+				Title: sectionLabel(out),
+				Type:  out.Definition.Type,
+			})
 		} else if out.Definition.Type == "executive_summary" && isAutomaticSummary(out, fresh) {
 			auto := true
 			out.AutoSummary = &auto
@@ -570,7 +589,7 @@ func mergeTemplateSwitch(current, fresh, baseline *DocumentModel, currentTerms, 
 		if matchedExisting[ei] {
 			continue
 		}
-		if isAuthoredSectionContent(es, current, baseline) {
+		if isAuthoredSectionContent(es, current, baseline) || hasAuthoredTitle(es, baseline) {
 			kept := es
 			if isStructuralSectionType(kept.Definition.Type) && targetTypes[kept.Definition.Type] {
 				title := sectionLabel(kept)
@@ -704,6 +723,7 @@ func (s *Service) PreviewTemplateSwitch(ctx context.Context, a Actor, reportID, 
 	bi := buildInput{
 		PreviousTerms: v.RedactionTerms, OrganisationID: a.OrganisationID, ReportID: r.ID,
 		ReportVersionID: v.ID, Version: v.Version, Title: r.Title, Engagement: e, Template: target, Kind: r.Kind,
+		RetainedSnapshot: currentModel,
 	}
 	freshModel, mergedTerms, err := s.buildModel(ctx, bi)
 	if err != nil {
@@ -754,6 +774,7 @@ func (s *Service) SwitchTemplate(ctx context.Context, meta audit.RequestMeta, a 
 		bi := buildInput{
 			PreviousTerms: v.RedactionTerms, OrganisationID: a.OrganisationID, ReportID: r.ID,
 			ReportVersionID: v.ID, Version: v.Version, Title: r.Title, Engagement: e, Template: target, Kind: r.Kind,
+			RetainedSnapshot: currentModel,
 		}
 		freshModel, mergedTerms, err := s.buildModel(ctx, bi)
 		if err != nil {

@@ -358,12 +358,16 @@ func TestTemplateSwitchBoilerplateUpgradeAndDiscardRevisionRestoresTemplate(t *t
 	v1Def.Sections = []SectionDefinition{
 		secC("conf", "confidentiality", "Confidentiality", "Old v1 confidentiality boilerplate."),
 		secC("notes", "prose", "Tester Notes", "Default starter note."),
+		secC("cleared-prose", "prose", "Optional Caveats", "Default caveats boilerplate."),
+		secC("title-only-custom", "prose", "Original Custom Title", "Unedited boilerplate body."),
 		sec("findings", "findings", "Findings"),
 	}
 	v2Def := testDefinition()
 	v2Def.Sections = []SectionDefinition{
 		secC("conf", "confidentiality", "Confidentiality", "Updated v2 confidentiality wording."),
 		secC("notes", "prose", "Tester Notes", "Default starter note."),
+		secC("cleared-prose", "prose", "Optional Caveats", "Updated v2 caveats boilerplate."),
+		{ID: "crit-only", Type: "prose", Title: ptr("Critical Escalation"), Content: ptr("Critical issues require immediate remediation."), Condition: &ReportCondition{Field: "hasCritical", Operator: "truthy"}},
 		sec("findings", "findings", "Findings"),
 	}
 	otherDef := testDefinition()
@@ -394,11 +398,19 @@ func TestTemplateSwitchBoilerplateUpgradeAndDiscardRevisionRestoresTemplate(t *t
 		t.Fatal(err)
 	}
 
-	// Author renames "Tester Notes" heading and writes prose, while leaving "conf" boilerplate untouched.
+	// Add a brand-new critical QA-approved finding on the engagement AFTER creating the draft report
+	// (without clicking Refresh findings) so we verify target conditions evaluate against the retained snapshot.
+	hf.exec(`insert into findings (organisation_id, engagement_id, identifier, title, severity, status, author_id)
+values ($1, $2, 'CRIT-LATE-1', 'Late Critical Finding', 'critical', 'qa_approved', $3)`, hf.orgA, hf.engagement, hf.author)
+
+	// Author renames "Tester Notes" heading and writes prose, deliberately clears "cleared-prose" to empty,
+	// renames "title-only-custom" heading without editing its body, and leaves "conf" boilerplate untouched.
 	edited := v1Def
 	edited.Sections = []SectionDefinition{
 		secC("conf", "confidentiality", "Confidentiality", "Old v1 confidentiality boilerplate."),
 		secC("notes", "prose", "Renamed Author Heading", "Author prose that must survive v1 to v2."),
+		secC("cleared-prose", "prose", "Optional Caveats", ""),
+		secC("title-only-custom", "prose", "Renamed Unmatched Section", "Unedited boilerplate body."),
 		sec("findings", "findings", "Findings"),
 	}
 	var afterSave *DocumentModel
@@ -410,7 +422,12 @@ func TestTemplateSwitchBoilerplateUpgradeAndDiscardRevisionRestoresTemplate(t *t
 		t.Fatal(err)
 	}
 
-	// Switch v1 -> v2: untouched "conf" MUST adopt v2's updated wording, while "notes" MUST keep author's renamed heading and prose.
+	// Switch v1 -> v2:
+	// - untouched "conf" MUST adopt v2's updated wording;
+	// - "notes" MUST keep author's renamed heading and prose;
+	// - "cleared-prose" MUST remain empty (intentional removal preserved);
+	// - "title-only-custom" MUST be preserved because its title was edited;
+	// - "crit-only" MUST be omitted because the retained report snapshot has no critical findings.
 	var afterUpgrade *DocumentModel
 	if err := hf.in(hf.orgA, func(ctx context.Context) error {
 		var err error
@@ -429,6 +446,15 @@ func TestTemplateSwitchBoilerplateUpgradeAndDiscardRevisionRestoresTemplate(t *t
 	if deref(byID["notes"].Definition.Title) != "Renamed Author Heading" || deref(byID["notes"].Content) != "Author prose that must survive v1 to v2." {
 		t.Fatalf("expected renamed heading + authored prose preserved, got title=%q content=%q",
 			deref(byID["notes"].Definition.Title), deref(byID["notes"].Content))
+	}
+	if deref(byID["cleared-prose"].Content) != "" {
+		t.Fatalf("expected intentionally cleared prose section to stay empty, got %q", deref(byID["cleared-prose"].Content))
+	}
+	if renamedSec, ok := byID["title-only-custom"]; !ok || deref(renamedSec.Definition.Title) != "Renamed Unmatched Section" {
+		t.Fatalf("expected title-only edited unmatched section preserved, got %+v", renamedSec)
+	}
+	if _, hasCritSec := byID["crit-only"]; hasCritSec {
+		t.Fatalf("expected crit-only conditional section omitted when retained snapshot has no critical findings")
 	}
 
 	// Publish v1 on tplV2 -> verify template_switch_undo is cleared on publish.

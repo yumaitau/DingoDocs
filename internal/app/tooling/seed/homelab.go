@@ -146,9 +146,9 @@ on conflict (id) do update set updated_at = now()`,
 			ReportID, OrganisationID, ClientID, EngagementID, ReportTemplateID, UserID); err != nil {
 			return err
 		}
-		if err := exec(`insert into report_versions (id, organisation_id, report_id, version, status, created_by, content)
-values ($1, $2, $3, 1, 'internal_review', $4, $5::jsonb) on conflict do nothing`,
-			ReportVersionID, OrganisationID, ReportID, UserID, strings.Replace(reportVersionContent, "@GENERATED_AT@", jsISO(jsNow()), 1)); err != nil {
+		if err := exec(`insert into report_versions (id, organisation_id, report_id, version, status, created_by, content, template_id, template_version)
+values ($1, $2, $3, 1, 'internal_review', $4, $5::jsonb, $6, 1) on conflict do nothing`,
+			ReportVersionID, OrganisationID, ReportID, UserID, strings.Replace(reportVersionContent, "@GENERATED_AT@", jsISO(jsNow()), 1), ReportTemplateID); err != nil {
 			return err
 		}
 		if err := exec(`insert into tasks (id, organisation_id, engagement_id, finding_id, title, description, status, priority, assignee_id, due_at, created_by)

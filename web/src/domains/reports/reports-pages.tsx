@@ -953,6 +953,7 @@ function ReportTemplateCard({
 }) {
   const client = useQueryClient();
   const previewRef = useRef<HTMLDivElement | null>(null);
+  const previewSeqRef = useRef(0);
   const options = availableTemplates ?? [];
   const newerRevision = currentTemplate
     ? options.find(
@@ -995,6 +996,7 @@ function ReportTemplateCard({
 
   async function loadPreview() {
     if (!effectiveSelectedId || previewPending) return;
+    const seq = ++previewSeqRef.current;
     setPreviewPending(true);
     setPreviewError(null);
     setApplyError(null);
@@ -1003,17 +1005,22 @@ function ReportTemplateCard({
       const result = await api<TemplateSwitchPreview>(
         `${base}/template-switch-preview?templateId=${encodeURIComponent(effectiveSelectedId)}`,
       );
+      if (previewSeqRef.current !== seq) return;
       setPreview(result);
     } catch (err) {
+      if (previewSeqRef.current !== seq) return;
       setPreview(null);
       setPreviewError(err);
     } finally {
-      setPreviewPending(false);
+      if (previewSeqRef.current === seq) {
+        setPreviewPending(false);
+      }
     }
   }
 
   async function applySwitch() {
     if (!preview || applyPending) return;
+    previewSeqRef.current++;
     setApplyPending(true);
     setApplyError(null);
     setStatusMessage(null);
@@ -1123,8 +1130,10 @@ function ReportTemplateCard({
                 aria-label="Target report template"
                 value={effectiveSelectedId}
                 onChange={(event) => {
+                  previewSeqRef.current++;
                   setSelectedId(event.target.value);
                   setPreview(null);
+                  setPreviewPending(false);
                   setPreviewError(null);
                   setApplyError(null);
                 }}
