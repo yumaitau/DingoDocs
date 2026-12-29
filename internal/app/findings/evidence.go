@@ -177,6 +177,9 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 		if in.Classification == "client_visible" && a.ClientIDs == nil && !a.CanViewRestricted {
 			return EvidenceScopeError("Client-visible evidence requires restricted-evidence permission")
 		}
+		if in.Classification == "restricted" && a.ClientIDs == nil && !a.CanViewRestricted {
+			return EvidenceScopeError("Restricted evidence requires restricted-evidence permission")
+		}
 		var duplicate string
 		var dupArgs db.Args
 		dupWhere := []string{

@@ -206,6 +206,9 @@ func TestSecurityHeadersAndPreviewCSP(t *testing.T) {
 	if rec.Header().Get("Content-Security-Policy") != CSPEvidencePreview {
 		t.Fatalf("evidence preview CSP mismatch: %s", rec.Header().Get("Content-Security-Policy"))
 	}
+	if !strings.Contains(CSPEvidencePreview, "sandbox") {
+		t.Fatalf("evidence preview CSP must include sandbox directive: %s", CSPEvidencePreview)
+	}
 
 	for _, path := range []string{"/api/v1/reports/1111/preview", "/api/portal/reports/1111/preview"} {
 		rec = httptest.NewRecorder()

@@ -804,4 +804,65 @@ describe("findings workspace sections", () => {
     );
     expect(permittedBulkStatuses(false, true)).toContain("peer_reviewed");
   });
+
+  it("shows inline Preview only for safe media types and forces Download for PDF and ZIP evidence", async () => {
+    respond(200, {
+      assets: [],
+      canUploadEvidence: false,
+      evidence: [
+        {
+          id: "ev-png",
+          originalFilename: "shot.png",
+          mediaType: "image/png",
+          classification: "internal",
+          malwareScanStatus: "clean",
+          version: 1,
+          sizeBytes: 512,
+          sha256: "a".repeat(64),
+        },
+        {
+          id: "ev-txt",
+          originalFilename: "output.txt",
+          mediaType: "text/plain",
+          classification: "internal",
+          malwareScanStatus: "clean",
+          version: 1,
+          sizeBytes: 256,
+          sha256: "b".repeat(64),
+        },
+        {
+          id: "ev-pdf",
+          originalFilename: "manual.pdf",
+          mediaType: "application/pdf",
+          classification: "internal",
+          malwareScanStatus: "clean",
+          version: 1,
+          sizeBytes: 4096,
+          sha256: "c".repeat(64),
+        },
+        {
+          id: "ev-zip",
+          originalFilename: "capture.zip",
+          mediaType: "application/zip",
+          classification: "internal",
+          malwareScanStatus: "clean",
+          version: 1,
+          sizeBytes: 2048,
+          sha256: "d".repeat(64),
+        },
+      ],
+    });
+    mount(<EvidenceSection {...props} />);
+    expect(await screen.findByText("shot.png")).toBeInTheDocument();
+    expect(screen.getByText("manual.pdf")).toBeInTheDocument();
+    expect(screen.getByText("capture.zip")).toBeInTheDocument();
+
+    const previewLinks = screen.getAllByRole("link", { name: "Preview" });
+    expect(previewLinks).toHaveLength(2);
+    expect(previewLinks.map((link) => link.getAttribute("href"))).toEqual([
+      "/api/v1/evidence/ev-png/preview",
+      "/api/v1/evidence/ev-txt/preview",
+    ]);
+    expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(4);
+  });
 });

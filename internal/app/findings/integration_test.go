@@ -798,8 +798,35 @@ values ($1,'cons-ev','dd_pat_',$2,$3,$4,'personal',$5)`, org, authz.TokenHash(co
 		if consRec.Code != 400 || !strings.Contains(consRec.Body.String(), "restricted-evidence permission") {
 			t.Fatalf("consultant personal key client_visible upload => %d %s", consRec.Code, consRec.Body.String())
 		}
+		// Consultant personal key is also refused explicit restricted upload.
+		consRestr := f.upload(engagement, "", consBearer, "restricted", "secret-cons.txt", "text/plain", []byte("consultant restricted"))
+		if consRestr.Code != 400 || !strings.Contains(consRestr.Body.String(), "restricted-evidence permission") {
+			t.Fatalf("consultant personal key restricted upload => %d %s", consRestr.Code, consRestr.Body.String())
+		}
+		// Omitting classification defaults to internal for consultants, keeping uploads visible and deduplicable.
+		consDefaultBytes := []byte("consultant default payload " + f.id())
+		consDef1 := f.upload(engagement, "", consBearer, "", "cons-default.txt", "text/plain", consDefaultBytes)
+		if consDef1.Code != 201 || !strings.Contains(consDef1.Body.String(), `"ok":true`) {
+			t.Fatalf("consultant default upload => %d %s", consDef1.Code, consDef1.Body.String())
+		}
+		var consOut struct {
+			Results []struct {
+				ID string `json:"id"`
+			} `json:"results"`
+		}
+		_ = json.Unmarshal(consDef1.Body.Bytes(), &consOut)
+		var storedClass string
+		_ = f.pool.QueryRow(context.Background(), `select classification::text from evidence where id = $1`, consOut.Results[0].ID).Scan(&storedClass)
+		if storedClass != "internal" {
+			t.Fatalf("consultant default upload classification = %q, want internal", storedClass)
+		}
+		consDefDup := f.upload(engagement, "", consBearer, "", "cons-default-dup.txt", "text/plain", consDefaultBytes)
+		if consDefDup.Code != 400 || !strings.Contains(consDefDup.Body.String(), `"duplicateId":"`+consOut.Results[0].ID+`"`) {
+			t.Fatalf("consultant default duplicate upload => %d %s", consDefDup.Code, consDefDup.Body.String())
+		}
 
-		// Service-account key with evidence:write is still refused client_visible upload.
+		// Service-account key with evidence:write is still refused client_visible and restricted upload,
+		// and omitting classification defaults to internal.
 		svcToken := "dd_svc_" + session.GenerateID(43)
 		saID := f.id()
 		f.exec(`insert into service_accounts (id, organisation_id, name, created_by) values ($1,$2,'EvSvc',$3)`, saID, org, ownerID)
@@ -809,6 +836,24 @@ values ($1,'svc-ev','dd_svc_',$2,$3,$4,'service',$5)`, org, authz.TokenHash(svcT
 		svcRec := f.upload(engagement, "", svcBearer, "client_visible", "svc.txt", "text/plain", []byte("service shared"))
 		if svcRec.Code != 400 && svcRec.Code != 403 {
 			t.Fatalf("service key client_visible upload should be refused, got %d %s", svcRec.Code, svcRec.Body.String())
+		}
+		svcRestr := f.upload(engagement, "", svcBearer, "restricted", "svc-secret.txt", "text/plain", []byte("service restricted"))
+		if svcRestr.Code != 400 || !strings.Contains(svcRestr.Body.String(), "restricted-evidence permission") {
+			t.Fatalf("service key restricted upload should be refused, got %d %s", svcRestr.Code, svcRestr.Body.String())
+		}
+		svcDef := f.upload(engagement, "", svcBearer, "", "svc-default.txt", "text/plain", []byte("service default "+f.id()))
+		if svcDef.Code != 201 || !strings.Contains(svcDef.Body.String(), `"ok":true`) {
+			t.Fatalf("service key default upload => %d %s", svcDef.Code, svcDef.Body.String())
+		}
+		var svcOut struct {
+			Results []struct {
+				ID string `json:"id"`
+			} `json:"results"`
+		}
+		_ = json.Unmarshal(svcDef.Body.Bytes(), &svcOut)
+		_ = f.pool.QueryRow(context.Background(), `select classification::text from evidence where id = $1`, svcOut.Results[0].ID).Scan(&storedClass)
+		if storedClass != "internal" {
+			t.Fatalf("service key default upload classification = %q, want internal", storedClass)
 		}
 	})
 
@@ -1080,6 +1125,52 @@ func TestFindingsAPI(t *testing.T) {
 		if rec.Code != 200 || rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "inline;") {
 			t.Fatal(rec.Code, rec.Header())
 		}
+		// Active formats (PDF) and binary archives (ZIP) must download as attachments on /preview
+		// rather than executing inline or dumping binary bytes as text/plain.
+		pdfBytes := []byte("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n")
+		pdfRec := f.upload(engagement, cookie, nil, "internal", "proof.pdf", "application/pdf", pdfBytes)
+		if pdfRec.Code != 201 {
+			t.Fatalf("pdf upload => %d %s", pdfRec.Code, pdfRec.Body.String())
+		}
+		var pdfOut struct {
+			Results []struct {
+				ID string `json:"id"`
+			} `json:"results"`
+		}
+		_ = json.Unmarshal(pdfRec.Body.Bytes(), &pdfOut)
+		pdfPreview := f.do("GET", "/api/v1/evidence/"+pdfOut.Results[0].ID+"/preview", cookie, nil, nil)
+		if pdfPreview.Code != 200 || pdfPreview.Header().Get("Content-Type") != "application/pdf" || !strings.HasPrefix(pdfPreview.Header().Get("Content-Disposition"), `attachment; filename="proof.pdf"`) {
+			t.Fatalf("pdf preview must force attachment download, got %d headers=%v", pdfPreview.Code, pdfPreview.Header())
+		}
+		zipBytes := []byte{'P', 'K', 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00}
+		zipRec := f.upload(engagement, cookie, nil, "internal", "bundle.zip", "application/zip", zipBytes)
+		if zipRec.Code != 201 {
+			t.Fatalf("zip upload => %d %s", zipRec.Code, zipRec.Body.String())
+		}
+		var zipOut struct {
+			Results []struct {
+				ID string `json:"id"`
+			} `json:"results"`
+		}
+		_ = json.Unmarshal(zipRec.Body.Bytes(), &zipOut)
+		zipPreview := f.do("GET", "/api/v1/evidence/"+zipOut.Results[0].ID+"/preview", cookie, nil, nil)
+		if zipPreview.Code != 200 || zipPreview.Header().Get("Content-Type") != "application/zip" || !strings.HasPrefix(zipPreview.Header().Get("Content-Disposition"), `attachment; filename="bundle.zip"`) {
+			t.Fatalf("zip preview must force attachment download, got %d headers=%v", zipPreview.Code, zipPreview.Header())
+		}
+		pngRec := f.upload(engagement, cookie, nil, "internal", "screen.png", "image/png", pngBytes())
+		if pngRec.Code != 201 {
+			t.Fatalf("png upload => %d %s", pngRec.Code, pngRec.Body.String())
+		}
+		var pngOut struct {
+			Results []struct {
+				ID string `json:"id"`
+			} `json:"results"`
+		}
+		_ = json.Unmarshal(pngRec.Body.Bytes(), &pngOut)
+		pngPreview := f.do("GET", "/api/v1/evidence/"+pngOut.Results[0].ID+"/preview", cookie, nil, nil)
+		if pngPreview.Code != 200 || pngPreview.Header().Get("Content-Type") != "image/png" || !strings.HasPrefix(pngPreview.Header().Get("Content-Disposition"), "inline;") {
+			t.Fatalf("png preview must stay inline image/png, got %d headers=%v", pngPreview.Code, pngPreview.Header())
+		}
 		rec = f.do("GET", "/api/v1/evidence/"+f.id()+"/preview", cookie, nil, nil)
 		if rec.Code != 404 || strings.TrimSpace(rec.Body.String()) != `{"error":"Evidence was not found"}` {
 			t.Fatal(rec.Code, rec.Body.String())
@@ -1142,7 +1233,9 @@ func (t *readTracker) Read(p []byte) (int, error) { t.read = true; return t.r.Re
 func multipartBody(classification, filename, mediaType string, content []byte) ([]byte, string) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
-	_ = w.WriteField("classification", classification)
+	if classification != "" {
+		_ = w.WriteField("classification", classification)
+	}
 	h := make(map[string][]string)
 	h["Content-Disposition"] = []string{`form-data; name="files"; filename="` + filename + `"`}
 	h["Content-Type"] = []string{mediaType}

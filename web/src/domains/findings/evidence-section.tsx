@@ -241,16 +241,27 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                   ) : (
                     <>
                       <div className="mt-4 flex flex-wrap gap-2">
-                        <Button asChild variant="secondary">
-                          <a
-                            href={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            <ScanSearch className="size-4" />
-                            Preview
-                          </a>
-                        </Button>
+                        {[
+                          "image/png",
+                          "image/jpeg",
+                          "image/webp",
+                          "video/mp4",
+                          "text/plain",
+                          "text/csv",
+                          "application/json",
+                          "application/xml",
+                        ].includes(row.mediaType) ? (
+                          <Button asChild variant="secondary">
+                            <a
+                              href={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <ScanSearch className="size-4" />
+                              Preview
+                            </a>
+                          </Button>
+                        ) : null}
                         {/* A native POST form keeps the browser download flow; the
                             route is cookie-authenticated like the Next route. */}
                         <form

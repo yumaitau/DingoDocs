@@ -177,6 +177,19 @@ func PreviewContentType(mediaType string) string {
 	return "text/plain; charset=utf-8"
 }
 
+// IsSafeInlinePreview reports whether an evidence media type is safe to render
+// inline inside a sandboxed preview tab. Active formats such as PDF and binary
+// archives (ZIP, PCAP, octet-stream) download as attachments instead.
+func IsSafeInlinePreview(mediaType string) bool {
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/webp", "video/mp4",
+		"text/plain", "text/csv", "application/json", "application/xml":
+		return true
+	default:
+		return false
+	}
+}
+
 // ---- src/lib/storage/s3.ts formatDisposition ----------------------------
 
 var nonPrintable = regexp.MustCompile(`[^\x20-\x7e]+`)

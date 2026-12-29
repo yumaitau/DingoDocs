@@ -1003,13 +1003,18 @@ func (h *handlers) previewEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	defer body.Close()
 	hd := w.Header()
-	hd.Set("Content-Type", PreviewContentType(row.MediaType))
+	if IsSafeInlinePreview(row.MediaType) {
+		hd.Set("Content-Type", PreviewContentType(row.MediaType))
+		hd.Set("Content-Disposition", InlineDisposition(row.OriginalFilename))
+	} else {
+		// Active document formats (PDF) and binary archives (ZIP, PCAP, octet-stream)
+		// must download rather than execute active content or dump raw binary inline.
+		hd.Set("Content-Type", row.MediaType)
+		hd.Set("Content-Disposition", AttachmentDisposition(row.OriginalFilename))
+	}
 	hd.Set("Content-Length", strconv.FormatInt(row.SizeBytes, 10))
-	hd.Set("Content-Disposition", InlineDisposition(row.OriginalFilename))
 	hd.Set("Cache-Control", "private, no-store")
 	hd.Set("X-Content-Type-Options", "nosniff")
-	// The global next.config.ts preview CSP (set by httpx.SecurityHeaders)
-	// wins over the route header in Next; keep it.
 	w.WriteHeader(200)
 	_, _ = io.Copy(w, body)
 }
@@ -1089,7 +1094,10 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	classification := "restricted"
-	if values, ok := fields["classification"]; ok && len(values) > 0 {
+	if !actor.CanViewRestricted {
+		classification = "internal"
+	}
+	if values, ok := fields["classification"]; ok && len(values) > 0 && values[0] != "" {
 		classification = values[0]
 	}
 	switch classification {
