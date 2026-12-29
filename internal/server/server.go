@@ -36,16 +36,19 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 	root.Use(authz.CacheMiddleware)
 	root.Use(nextPathRedirects)
 	root.Use(nextRouteMethods(root))
-
-	root.Get("/api/health", health)
-	root.Head("/api/health", health)
-	root.Get("/api/ready", ready(d))
-
 	var allowed []string
 	if origin := d.Config.AuthOrigin(); origin != "" {
 		allowed = append(allowed, origin)
 	}
 	allowed = append(allowed, d.Config.TrustedOrigins...)
+	if d.Sessions != nil {
+		root.Use(httpx.CrossOriginCookie(allowed, d.Sessions.Names.SessionToken))
+	}
+
+	root.Get("/api/health", health)
+	root.Head("/api/health", health)
+	root.Get("/api/ready", ready(d))
+
 	sameOrigin := httpx.SameOrigin(allowed)
 	// One barrier across domains: a page's data GET may belong to another
 	// domain than the action that is still running.

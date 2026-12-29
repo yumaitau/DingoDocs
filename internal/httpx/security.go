@@ -109,12 +109,7 @@ func canonicalOrigin(raw string) (string, bool) {
 }
 
 func SameOrigin(allowed []string) func(http.Handler) http.Handler {
-	set := map[string]bool{}
-	for _, o := range allowed {
-		if norm, ok := canonicalOrigin(o); ok {
-			set[norm] = true
-		}
-	}
+	set := originSet(allowed)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
@@ -132,8 +127,44 @@ func SameOrigin(allowed []string) func(http.Handler) http.Handler {
 	}
 }
 
+// CrossOriginCookie guards the routes that take a session cookie outside the
+// SPA's own API (/api/v1 and friends). SameSite=Lax still sends the cookie from
+// another port or a sibling subdomain, so a browser there could otherwise act
+// as the signed-in user. API keys (an Authorization header) and clients that
+// are not browsers are unaffected. /api/app and /api/auth have their own
+// guards.
+func CrossOriginCookie(allowed []string, sessionCookie string) func(http.Handler) http.Handler {
+	set := originSet(allowed)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet, r.Method == http.MethodHead, r.Method == http.MethodOptions,
+				!strings.HasPrefix(r.URL.Path, "/api/"), strings.HasPrefix(r.URL.Path, "/api/app/"), strings.HasPrefix(r.URL.Path, "/api/auth/"),
+				r.Header.Get("Authorization") != "",
+				r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") == "":
+			default:
+				if _, err := r.Cookie(sessionCookie); err == nil && !sameOriginRequest(r, set) {
+					WriteError(w, r, &apperr.Error{Status: 403, Code: "csrf_failed", Message: "Cross-site request blocked", Name: "CsrfError"})
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // ActionHeader marks SPA-originated mutations.
 const ActionHeader = "X-DingoDocs-Action"
+
+func originSet(allowed []string) map[string]bool {
+	set := map[string]bool{}
+	for _, o := range allowed {
+		if norm, ok := canonicalOrigin(o); ok {
+			set[norm] = true
+		}
+	}
+	return set
+}
 
 func sameOriginRequest(r *http.Request, allowed map[string]bool) bool {
 	originHeaders := r.Header.Values("Origin")

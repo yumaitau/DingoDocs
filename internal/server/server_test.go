@@ -205,6 +205,45 @@ func TestSameOriginGuardOnAppRoutes(t *testing.T) {
 	}
 }
 
+// The /api/v1 routes take a session cookie too, so a browser elsewhere must
+// not be able to use it, while API keys and scripts carry on working.
+func TestCrossOriginCookieRequestsAreRefused(t *testing.T) {
+	domains := []Domain{{"findings", func(r app.Router, d *app.Deps) error {
+		r.Root.Post("/api/v1/findings", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+		return nil
+	}}}
+	d := testDeps(t, map[string]string{"BETTER_AUTH_URL": "http://localhost:3000"})
+	h := newHandler(t, d, domains)
+	cookie := d.Sessions.Names.SessionToken + "=anything"
+	post := func(headers map[string]string) int {
+		req := httptest.NewRequest("POST", "http://localhost:3000/api/v1/findings", nil)
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for name, c := range map[string]struct {
+		headers map[string]string
+		want    int
+	}{
+		"another site":            {map[string]string{"Cookie": cookie, "Origin": "https://evil.example"}, 403},
+		"another port":            {map[string]string{"Cookie": cookie, "Origin": "http://localhost:9999"}, 403},
+		"sandboxed frame":         {map[string]string{"Cookie": cookie, "Origin": "null"}, 403},
+		"sibling, no origin":      {map[string]string{"Cookie": cookie, "Sec-Fetch-Site": "same-site"}, 403},
+		"the app itself":          {map[string]string{"Cookie": cookie, "Origin": "http://localhost:3000"}, 204},
+		"a form on the app":       {map[string]string{"Cookie": cookie, "Sec-Fetch-Site": "same-origin"}, 204},
+		"a script with a cookie":  {map[string]string{"Cookie": cookie}, 204},
+		"an API key from a page":  {map[string]string{"Cookie": cookie, "Authorization": "Bearer x", "Origin": "https://evil.example"}, 204},
+		"no cookie, other origin": {map[string]string{"Origin": "https://evil.example"}, 204},
+	} {
+		if got := post(c.headers); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+}
+
 func TestReadyAgainstDatabase(t *testing.T) {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
