@@ -886,6 +886,9 @@ func (g *genericProvider) resolveUserInfo(ctx context.Context, t *OAuthTokens, i
 }
 
 func (g *genericProvider) UserInfo(ctx context.Context, t *OAuthTokens, expectedNonce string) (*OAuthUserInfo, error) {
+	if (g.cfg.RequireIDTokenVerification || expectedNonce != "") && (t.IDToken == "" || g.id == nil) {
+		return nil, nil
+	}
 	if t.IDToken == "" || g.id == nil {
 		return g.resolveUserInfo(ctx, t, nil), nil
 	}

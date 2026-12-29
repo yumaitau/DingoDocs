@@ -404,6 +404,53 @@ func TestOAuthOIDCIntegration(t *testing.T) {
 			t.Fatal(r.Code, r.location())
 		}
 	})
+
+	t.Run("oauth proxy completion requires the initiating browser state cookie", func(t *testing.T) {
+		previewOrigin := "http://preview.localhost:3000"
+		pe := newTestEnv(t, map[string]string{
+			"OIDC_CLIENT_ID": "oidc-client", "OIDC_CLIENT_SECRET": "oidc-secret", "OIDC_DISCOVERY_URL": f.srv.URL + "/.well-known/openid-configuration",
+			"OIDC_PROVIDER_ID": "corp", "TRUSTED_ORIGINS": "http://localhost:3000," + previewOrigin,
+		})
+		proxyEmail := "oidc-proxy-" + run + "@example.com"
+		// Untrusted origin does not engage the OAuth proxy.
+		untrusted := pe.do("POST", "http://evil.example/api/auth/sign-in/social", `{"provider":"corp","callbackURL":"/dashboard"}`,
+			map[string]string{"Content-Type": "application/json", "Origin": pe.Base})
+		var untrustedBody struct{ URL string }
+		_ = json.Unmarshal(untrusted.Body.Bytes(), &untrustedBody)
+		if untrusted.Code != 200 || strings.Contains(untrustedBody.URL, "oauth-proxy") {
+			t.Fatalf("untrusted origin should not engage proxy: code=%d url=%s", untrusted.Code, untrustedBody.URL)
+		}
+
+		// Trusted preview origin engages the proxy and binds better-auth.state to the initiating browser.
+		start := pe.do("POST", previewOrigin+"/api/auth/sign-in/social", `{"provider":"corp","callbackURL":"/dashboard"}`,
+			map[string]string{"Content-Type": "application/json", "Origin": previewOrigin})
+		var startBody struct{ URL string }
+		_ = json.Unmarshal(start.Body.Bytes(), &startBody)
+		if start.Code != 200 || startBody.URL == "" {
+			t.Fatalf("proxy sign-in failed: %d %s", start.Code, start.Body.String())
+		}
+		stateCookie := cookiePair(start.cookie("better-auth.state"))
+		if stateCookie == "" {
+			t.Fatal("missing better-auth.state cookie on proxy sign-in")
+		}
+		// Production callback exchanges code and redirects to preview oauth-proxy URL with encrypted profile.
+		prodCB := pe.do("GET", f.authorize(t, startBody.URL, fakeGrant{sub: "sub-proxy-" + run, email: proxyEmail, verified: true}), "", nil)
+		if prodCB.Code != 302 || !strings.HasPrefix(prodCB.location(), previewOrigin+"/api/auth/callback/corp/oauth-proxy?") || !strings.Contains(prodCB.location(), "profile=") {
+			t.Fatalf("expected redirect to preview oauth-proxy with profile, got %d %s", prodCB.Code, prodCB.location())
+		}
+
+		// Victim browser visiting the completion URL without the initiating browser's state cookie is rejected (login CSRF blocked).
+		victim := pe.do("GET", prodCB.location(), "", nil)
+		if victim.Code != 302 || !strings.Contains(victim.location(), "error=state_mismatch") || victim.sessionCookie() != "" {
+			t.Fatalf("expected state_mismatch without state cookie, got %d loc=%s session=%q", victim.Code, victim.location(), victim.sessionCookie())
+		}
+
+		// Initiating browser presenting its state cookie completes sign-in cleanly.
+		done := pe.do("GET", prodCB.location(), "", map[string]string{"Cookie": stateCookie})
+		if done.Code != 302 || done.location() != "/dashboard" || done.sessionCookie() == "" {
+			t.Fatalf("expected proxy completion to succeed with state cookie, got %d loc=%s body=%s", done.Code, done.location(), done.Body.String())
+		}
+	})
 }
 
 type sentMail struct {

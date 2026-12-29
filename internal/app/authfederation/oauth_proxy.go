@@ -25,12 +25,16 @@ func requestOrigin(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
-// skipProxy mirrors checkSkipProxy.
+// skipProxy mirrors checkSkipProxy: only engage on a different, trusted origin.
 func (h *handler) skipProxy(r *http.Request) bool {
 	if r.Header.Get("X-Skip-Oauth-Proxy") != "" {
 		return true
 	}
-	return strings.EqualFold(requestOrigin(r), h.appOrigin)
+	origin := requestOrigin(r)
+	if strings.EqualFold(origin, h.appOrigin) {
+		return true
+	}
+	return h.origins != nil && !h.origins.skipAll && !h.origins.isTrusted(origin, false)
 }
 
 // applyOAuthProxy is the before-hook on /sign-in/social and /link-social.
@@ -261,7 +265,7 @@ func (h *handler) oauthProxyCompletion(w http.ResponseWriter, r *http.Request) {
 		h.redirectError(w, errorURL, "payload_expired", "")
 		return
 	}
-	data, se := h.parseState(r.Context(), w, r, p.State, true)
+	data, se := h.parseState(r.Context(), w, r, p.State, false)
 	if se != nil {
 		h.redirectError(w, errorURL, "state_mismatch", "")
 		return

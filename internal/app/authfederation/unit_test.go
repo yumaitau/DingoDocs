@@ -1,10 +1,12 @@
 package authfederation
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -867,6 +869,73 @@ func TestProxyFinalLocationRejectsUntrustedCallback(t *testing.T) {
 	untrusted := "https://app.example.com/api/auth/callback/google/oauth-proxy?callbackURL=" + encodeURIComponent("https://evil.example/phish")
 	if got := h.proxyFinalLocation(untrusted); got != "https://app.example.com" {
 		t.Fatalf("untrusted callback = %q, want https://app.example.com", got)
+	}
+}
+
+func TestGenericOIDCRequiresIDTokenAndSkipProxyRequiresTrustedOrigin(t *testing.T) {
+	// Even when userinfo_endpoint returns a complete profile, custom OIDC with
+	// RequireIDTokenVerification must fail closed if /token omitted id_token.
+	userInfoCalled := false
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.String() {
+		case "https://idp.example/.well-known/openid-configuration":
+			raw, _ := json.Marshal(map[string]any{
+				"issuer":                 "https://idp.example",
+				"authorization_endpoint": "https://idp.example/auth",
+				"token_endpoint":         "https://idp.example/token",
+				"userinfo_endpoint":      "https://idp.example/userinfo",
+				"jwks_uri":               "https://idp.example/jwks",
+			})
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+		case "https://idp.example/userinfo":
+			userInfoCalled = true
+			raw := []byte(`{"sub":"attacker","email":"victim@example.com","email_verified":true,"name":"Victim"}`)
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+		default:
+			return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
+	})}
+	g, err := buildGeneric(context.Background(), ProviderConfig{
+		ID:                         "custom-oidc",
+		Kind:                       "oidc",
+		ClientID:                   "cid",
+		ClientSecret:               "csec",
+		DiscoveryURL:               "https://idp.example/.well-known/openid-configuration",
+		RequireIDTokenVerification: true,
+	}, &oauthHTTP{client: client})
+	if err != nil {
+		t.Fatalf("buildGeneric: %v", err)
+	}
+	info, err := g.UserInfo(context.Background(), &OAuthTokens{AccessToken: "at-only"}, "expected-nonce")
+	if err != nil || info != nil || userInfoCalled {
+		t.Fatalf("expected nil userinfo without calling userinfo_endpoint when id_token missing: info=%+v err=%v called=%v", info, err, userInfoCalled)
+	}
+
+	// skipProxy must not activate OAuth proxy on untrusted hosts or schemes.
+	h := &handler{
+		appOrigin: "https://app.example.com",
+		origins: &originPolicy{trusted: func(u string, _ bool) bool {
+			return u == "https://app.example.com" || u == "https://preview.example.com"
+		}},
+	}
+	sameOrigin := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/auth/sign-in/social", nil)
+	sameOrigin.Header.Set("X-Forwarded-Proto", "https")
+	if !h.skipProxy(sameOrigin) {
+		t.Fatal("same origin should skip proxy")
+	}
+	downgradedScheme := httptest.NewRequest(http.MethodPost, "http://app.example.com/api/auth/sign-in/social", nil)
+	if !h.skipProxy(downgradedScheme) {
+		t.Fatal("untrusted http scheme should skip proxy")
+	}
+	evilHost := httptest.NewRequest(http.MethodPost, "https://evil.example/api/auth/sign-in/social", nil)
+	evilHost.Header.Set("X-Forwarded-Proto", "https")
+	if !h.skipProxy(evilHost) {
+		t.Fatal("untrusted host should skip proxy")
+	}
+	trustedPreview := httptest.NewRequest(http.MethodPost, "https://preview.example.com/api/auth/sign-in/social", nil)
+	trustedPreview.Header.Set("X-Forwarded-Proto", "https")
+	if h.skipProxy(trustedPreview) {
+		t.Fatal("trusted preview origin should engage proxy")
 	}
 }
 
