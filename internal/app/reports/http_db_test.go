@@ -963,14 +963,15 @@ func TestReportDiscussionCommentsPermissionsAndVisibility(t *testing.T) {
 		t.Fatalf("consultant expected 4 visible comments (including own private note), got %d", len(afterCons.Comments))
 	}
 
-	// A discarded (archived) draft report disables canQueueGeneration even for an owner on a writable engagement.
+	// A discarded (archived) draft report disables canQueueGeneration and canCreateRevision even for an owner on a writable engagement.
 	discardID := h.createReport(t, "To Be Discarded")
 	if w := h.do("POST", "/api/app/reports/reports/"+discardID+"/discard-draft", map[string]any{}, true); w.Code != 200 {
 		t.Fatalf("discard draft => %d %s", w.Code, w.Body.String())
 	}
 	discardedPage := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+discardID, nil, false))
-	if discardedPage.CanQueueGeneration {
-		t.Fatalf("discarded archived draft should have canQueueGeneration=false, got true")
+	if discardedPage.CanQueueGeneration || discardedPage.CanCreateRevision {
+		t.Fatalf("discarded archived draft should have canQueueGeneration=false and canCreateRevision=false, got queue=%v rev=%v",
+			discardedPage.CanQueueGeneration, discardedPage.CanCreateRevision)
 	}
 
 	// Archived engagement blocks mutations/transitions while preserving read-only export access for permitted roles.

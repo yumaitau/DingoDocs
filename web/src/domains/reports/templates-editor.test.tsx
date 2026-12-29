@@ -433,4 +433,36 @@ describe("ReportLayoutEditor", () => {
       "{{report.classification}}",
     );
   });
+
+  it("preserves existing section IDs across Craft.js mounts and edits", async () => {
+    const saved: Array<{ sections: Array<{ id: string; title?: string }> }> =
+      [];
+    render(
+      <ReportLayoutEditor
+        initialDefinition={sampleDefinition()}
+        onSave={async (payload) => {
+          saved.push(
+            JSON.parse(String(payload.definition)) as {
+              sections: Array<{ id: string; title?: string }>;
+            },
+          );
+        }}
+        submitLabel="Save draft"
+      />,
+    );
+
+    const blocks = screen.getAllByTestId("report-block");
+    fireEvent.click(blocks[1]);
+    fireEvent.change(await screen.findByLabelText("Block title"), {
+      target: { value: "Edited notes" },
+    });
+    fireEvent.submit(
+      screen.getByRole("form", { name: "Report layout editor" }),
+    );
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].sections.map((section) => section.id)).toEqual([
+      "sec-img",
+      "sec-prose",
+    ]);
+  });
 });

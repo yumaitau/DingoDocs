@@ -479,7 +479,12 @@ func titleFor(t string) string {
 	return strings.Join(words, " ")
 }
 
-func sectionTitle(d SectionDefinition) string { return or(d.Title, titleFor(d.Type)) }
+func sectionTitle(d SectionDefinition) string {
+	if t := strings.TrimSpace(deref(d.Title)); t != "" {
+		return t
+	}
+	return titleFor(d.Type)
+}
 
 const signaturesTitle = "Approvals and signatures"
 

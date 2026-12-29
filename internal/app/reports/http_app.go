@@ -940,7 +940,8 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 		CanQueueGeneration: writable && canExport &&
 			ws.Current.Status != "archived" && ws.Current.Status != "superseded" &&
 			ws.Report.Status != "archived" && ws.Report.Status != "superseded",
-		CanCreateRevision: writable && hasAnyPermission(roles, authz.ReportPublish),
+		CanCreateRevision: writable && hasAnyPermission(roles, authz.ReportPublish) &&
+			ws.Report.Status != "archived" && ws.Current.Status != "archived",
 		CanDiscard: writable && discardable(ws.Current) && hasAnyPermission(roles, authz.FindingCreate) &&
 			(len(ws.Versions) < 2 || hasAnyPermission(roles, authz.ReportPublish)),
 		CanComment:           writable && hasAnyPermission(roles, authz.FindingCreate, authz.FindingApprove, authz.ReportPublish),

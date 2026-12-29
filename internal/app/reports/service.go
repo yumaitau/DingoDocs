@@ -1016,6 +1016,13 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 			return variables[interpolation.FindStringSubmatch(m)[1]]
 		})
 	}
+	interpolatePtr := func(v *string) *string {
+		if v == nil {
+			return nil
+		}
+		out := interpolate(v)
+		return &out
+	}
 	ctxValues := map[string]any{
 		"hasFindings": len(findingRows) > 0,
 		"hasEvidence": len(register) > 0,
@@ -1050,11 +1057,11 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		}
 		d := sd
 		d.Content = nil
-		title := interpolate(sd.Title)
-		if len(terms) > 0 && title != "" {
-			title = RedactReportText(title, terms)
+		title := interpolatePtr(sd.Title)
+		if len(terms) > 0 && title != nil && *title != "" {
+			title = ptr(RedactReportText(*title, terms))
 		}
-		d.Title = &title
+		d.Title = title
 		ms.Definition = d
 		ms.Content = content
 		sections = append(sections, ms)
@@ -1087,16 +1094,22 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 	if signatures == nil {
 		signatures = []Signature{}
 	}
-	hl, hr, fl, wm := interpolate(def.Header.Left), interpolate(def.Header.Right), interpolate(def.Footer.Left), interpolate(def.Watermark)
+	hl, hr, fl, wm := interpolatePtr(def.Header.Left), interpolatePtr(def.Header.Right), interpolatePtr(def.Footer.Left), interpolatePtr(def.Watermark)
 	reportTitle := in.Title
 	modelClientName := clientName
 	engagementName := in.Engagement.Name
 	engagementRef := in.Engagement.Reference
 	if len(terms) > 0 {
-		hl = RedactReportText(hl, terms)
-		hr = RedactReportText(hr, terms)
-		fl = RedactReportText(fl, terms)
-		wm = RedactReportText(wm, terms)
+		redactPtr := func(v *string) *string {
+			if v == nil || *v == "" {
+				return v
+			}
+			return ptr(RedactReportText(*v, terms))
+		}
+		hl = redactPtr(hl)
+		hr = redactPtr(hr)
+		fl = redactPtr(fl)
+		wm = redactPtr(wm)
 		reportTitle = RedactReportText(reportTitle, terms)
 		modelClientName = RedactReportText(modelClientName, terms)
 		engagementName = RedactReportText(engagementName, terms)
@@ -1152,11 +1165,11 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 			BodySize:        def.Typography.BodySize,
 			PageSize:        &pageSize,
 			CustomCSS:       in.Template.CustomCSS,
-			HeaderLeft:      &hl,
-			HeaderRight:     &hr,
-			FooterLeft:      &fl,
+			HeaderLeft:      hl,
+			HeaderRight:     hr,
+			FooterLeft:      fl,
 			ShowPageNumbers: showPages,
-			Watermark:       &wm,
+			Watermark:       wm,
 		},
 		Sections:       sections,
 		Findings:       findings,
@@ -1417,6 +1430,7 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		next.Theme.HeaderLeft = def.Header.Left
 		next.Theme.HeaderRight = def.Header.Right
 		if next.Classification != current.Classification &&
+			def.Header.Right != nil &&
 			deref(def.Header.Right) == current.Classification &&
 			deref(current.Theme.HeaderRight) == current.Classification {
 			next.Theme.HeaderRight = ptr(next.Classification)
@@ -1435,7 +1449,8 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		}
 		stored, _ := json.Marshal(next)
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, render_status = 'not_requested', render_error = null, rendered_at = null,
-export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $2 and organisation_id = $3`, stored, v.ID, a.OrganisationID); err != nil {
+export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
+approved_by = null, approved_at = null, client_approved_by = null, client_approved_at = null where id = $2 and organisation_id = $3`, stored, v.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1, title = $4 where id = $2 and organisation_id = $3`, s.now(), r.ID, a.OrganisationID, r.Title); err != nil {
@@ -1498,14 +1513,52 @@ func redactTheme(theme *Theme, terms []string) {
 	theme.Watermark = redactPtr(theme.Watermark)
 }
 
-func refreshSummarySections(current, fresh *DocumentModel) []ModelSection {
+func modelConditionContext(m *DocumentModel, engagementStatus string) map[string]any {
+	return map[string]any{
+		"hasFindings": len(m.Findings) > 0,
+		"hasEvidence": len(m.Evidence) > 0,
+		"hasScope":    len(m.Scope) > 0,
+		"status":      engagementStatus,
+		"hasCritical": m.SeverityCounts.Get("critical") > 0,
+		"hasHigh":     m.SeverityCounts.Get("high") > 0,
+	}
+}
+
+func refreshSummarySections(current, fresh *DocumentModel, engagementStatus string) []ModelSection {
+	prevCtx := modelConditionContext(current, engagementStatus)
+	nextCtx := modelConditionContext(fresh, engagementStatus)
 	out := []ModelSection{}
+	present := map[string]bool{}
 	for _, sct := range current.Sections {
+		if sct.Definition.Condition != nil && !conditionMatches(sct.Definition.Condition, nextCtx) {
+			continue
+		}
 		if isAutomaticSummary(sct, current) {
 			sct.AutoSummary = ptr(true)
 			sct.Content = ptr(DefaultExecutiveSummary(fresh.SeverityCounts, fresh.Findings))
 		}
 		out = append(out, sct)
+		present[sct.Definition.ID] = true
+	}
+	for i, fs := range fresh.Sections {
+		if fs.Definition.Condition == nil || present[fs.Definition.ID] {
+			continue
+		}
+		// Only insert conditional sections that were omitted previously because
+		// their condition was false; do not resurrect sections the author removed.
+		if conditionMatches(fs.Definition.Condition, prevCtx) {
+			continue
+		}
+		insertAt := 0
+		for j := i - 1; j >= 0; j-- {
+			prevID := fresh.Sections[j].Definition.ID
+			if idx := slices.IndexFunc(out, func(s ModelSection) bool { return s.Definition.ID == prevID }); idx >= 0 {
+				insertAt = idx + 1
+				break
+			}
+		}
+		out = slices.Insert(out, insertAt, fs)
+		present[fs.Definition.ID] = true
 	}
 	return out
 }
@@ -1553,7 +1606,7 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 			return err
 		}
 		if previous.EditRevision != nil {
-			content.Sections = redactSections(refreshSummarySections(previous, content), terms)
+			content.Sections = redactSections(refreshSummarySections(previous, content, deref(e.Status)), terms)
 			content.Exam = previous.Exam
 			content.Theme = previous.Theme
 			redactTheme(&content.Theme, terms)
@@ -1698,18 +1751,25 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 			return err
 		}
 		approvedBy := v.ApprovedBy
-		if toStatus == "qa_approved" || toStatus == "approved" || toStatus == "published" {
-			approvedBy = &a.UserID
-		}
 		var approvedAt, publishedAt any = nilTime(v.ApprovedAt), nilTime(v.PublishedAt)
-		if toStatus == "approved" {
-			approvedAt = now
+		var clientApprovedBy any = v.ClientApprovedBy
+		var clientApprovedAt any = nilTime(v.ClientApprovedAt)
+		if toStatus == "changes_requested" || toStatus == "draft" {
+			approvedBy, approvedAt = nil, nil
+			clientApprovedBy, clientApprovedAt = nil, nil
+		} else {
+			if toStatus == "qa_approved" || toStatus == "approved" || toStatus == "published" {
+				approvedBy = &a.UserID
+			}
+			if toStatus == "approved" {
+				approvedAt = now
+			}
+			if toStatus == "published" {
+				publishedAt = now
+			}
 		}
-		if toStatus == "published" {
-			publishedAt = now
-		}
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5 where id = $6 and organisation_id = $7`,
-			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, v.ID, a.OrganisationID); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5, client_approved_by = $6, client_approved_at = $7 where id = $8 and organisation_id = $9`,
+			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, clientApprovedBy, clientApprovedAt, v.ID, a.OrganisationID); err != nil {
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `insert into report_transitions (organisation_id, report_id, report_version_id, from_status, to_status, actor_id, comment)
@@ -2087,7 +2147,7 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		next.EditRevision = ptr(uuid.NewString())
 		next.Findings, next.SeverityCounts, next.Recommendations = fresh.Findings, fresh.SeverityCounts, fresh.Recommendations
 		next.RiskMatrix, next.Assets, next.Evidence, next.Scope = fresh.RiskMatrix, fresh.Assets, fresh.Evidence, fresh.Scope
-		next.Sections = redactSections(refreshSummarySections(current, fresh), terms)
+		next.Sections = redactSections(refreshSummarySections(current, fresh, deref(e.Status)), terms)
 		redactTheme(&next.Theme, terms)
 		if len(terms) > 0 {
 			next.Title = RedactReportText(next.Title, terms)
@@ -2104,7 +2164,8 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		}
 		stored, _ := json.Marshal(next)
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, redaction_terms = $2, render_status = 'not_requested', render_error = null,
-rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null where id = $3 and organisation_id = $4`,
+rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
+approved_by = null, approved_at = null, client_approved_by = null, client_approved_at = null where id = $3 and organisation_id = $4`,
 			stored, terms, v.ID, a.OrganisationID); err != nil {
 			return err
 		}

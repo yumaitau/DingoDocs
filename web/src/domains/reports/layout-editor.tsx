@@ -342,10 +342,14 @@ const ReportCanvasEditor = memo(
         onNodesChange={(query) => {
           const nodes = query.getSerializedNodes();
           if (!nodes.ROOT) return;
-          const next = nodes.ROOT.nodes.map((id) => ({
-            ...(nodes[id]!.props.section as ReportSectionDefinition),
-            id,
-          })) as ReportSectionDefinition[];
+          const seen = new Set<string>();
+          const next = nodes.ROOT.nodes.map((id) => {
+            const section = nodes[id]!.props.section as ReportSectionDefinition;
+            const stableId =
+              section.id && !seen.has(section.id) ? section.id : id;
+            seen.add(stableId);
+            return { ...section, id: stableId };
+          });
           if (next.length) onSectionsChange(next);
         }}
       >

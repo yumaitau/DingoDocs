@@ -1551,6 +1551,160 @@ and wait_event_type = 'Lock' and query ilike '%update report_versions%'`).Scan(&
 		})
 		wantErr(t, err, "Archived report versions cannot generate exports")
 	})
+
+	t.Run("buildModel preserves nil headers/titles so exports fall back to classification and default headings", func(t *testing.T) {
+		var model *DocumentModel
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			def := OSAIReportTemplate()
+			def.Sections = append(def.Sections, SectionDefinition{ID: "untitled-scope", Type: "scope", Title: nil})
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "OSAI Nil Header Tpl", "", mustJSON(def), nil)
+			if err != nil {
+				return err
+			}
+			c, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "OSAI Fallback Report", "")
+			if err != nil {
+				return err
+			}
+			model = c.Model
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if model.Theme.HeaderRight != nil {
+			t.Fatalf("nil template Header.Right should remain nil, got %q", *model.Theme.HeaderRight)
+		}
+		var untitled ModelSection
+		for _, s := range model.Sections {
+			if s.Definition.ID == "untitled-scope" {
+				untitled = s
+			}
+		}
+		if untitled.Definition.ID == "" || untitled.Definition.Title != nil {
+			t.Fatalf("nil section title should remain nil, got %+v", untitled.Definition.Title)
+		}
+		if got := sectionTitle(untitled.Definition); got != "Scope" {
+			t.Fatalf("sectionTitle(nil) = %q, want Scope", got)
+		}
+		if got := sectionTitle(SectionDefinition{Type: "findings", Title: ptr("   ")}); got != "Findings" {
+			t.Fatalf("sectionTitle(whitespace) = %q, want Findings", got)
+		}
+		html := RenderHTML(model)
+		if !strings.Contains(html, "<h2>Scope</h2>") {
+			t.Fatal("rendered HTML missing fallback <h2>Scope</h2> heading")
+		}
+	})
+
+	t.Run("RefreshFindings inserts newly-eligible conditional sections without resurrecting author-deleted ones", func(t *testing.T) {
+		// Create a dedicated empty engagement so hasFindings is initially false.
+		emptyEng := uuid.NewString()
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status)
+values ($1, $2, $3, 'Empty Eng', 'EMP-1', 'Web', 'testing')`, emptyEng, f.orgA, f.client)
+
+		var repID, verID string
+		var initial *DocumentModel
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			def := ProfessionalPentestTemplate()
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Conditional Refresh Tpl", "", mustJSON(def), nil)
+			if err != nil {
+				return err
+			}
+			c, err := f.svc.CreateReport(ctx, meta, author, emptyEng, tpl.ID, "Conditional Refresh Report", "")
+			if err != nil {
+				return err
+			}
+			repID, verID, initial = c.Report.ID, c.Version.ID, c.Model
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		hasSection := func(m *DocumentModel, id string) bool {
+			for _, s := range m.Sections {
+				if s.Definition.ID == id {
+					return true
+				}
+			}
+			return false
+		}
+		if hasSection(initial, "severity-chart") {
+			t.Fatal("severity-chart should be omitted before findings exist")
+		}
+
+		// Add a QA-approved finding and refresh: severity-chart must now appear.
+		findingID := uuid.NewString()
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, severity, status, author_id)
+values ($1, $2, $3, 'EMP-001', 'New Finding', 'high', 'qa_approved', $4)`, findingID, f.orgA, emptyEng, f.author)
+		var refreshed *DocumentModel
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			refreshed, err = f.svc.RefreshFindings(ctx, meta, author, repID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !hasSection(refreshed, "severity-chart") {
+			t.Fatal("RefreshFindings failed to insert newly-eligible severity-chart section")
+		}
+
+		// If the author explicitly deletes severity-chart while findings exist, a subsequent refresh must not resurrect it.
+		edited := LayoutFromReport(refreshed)
+		kept := make([]SectionDefinition, 0, len(edited.Sections))
+		for _, s := range edited.Sections {
+			if s.ID != "severity-chart" {
+				kept = append(kept, s)
+			}
+		}
+		edited.Sections = kept
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			if _, err := f.svc.SaveDraft(ctx, meta, author, repID, verID, *refreshed.EditRevision, mustJSON(edited), nil, nil); err != nil {
+				return err
+			}
+			var err error
+			refreshed, err = f.svc.RefreshFindings(ctx, meta, author, repID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if hasSection(refreshed, "severity-chart") {
+			t.Fatal("RefreshFindings resurrected author-deleted severity-chart section")
+		}
+	})
+
+	t.Run("Transition to changes_requested and SaveDraft clear stale approval timestamps", func(t *testing.T) {
+		var repID, verID string
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Approval Reset Tpl", "", mustJSON(testDefinition()), nil)
+			if err != nil {
+				return err
+			}
+			c, err := f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Approval Reset Report", "")
+			if err != nil {
+				return err
+			}
+			repID, verID = c.Report.ID, c.Version.ID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate an approved + client-approved version that is sent back for changes.
+		f.exec(`update reports set status = 'approved' where id = $1`, repID)
+		f.exec(`update report_versions set status = 'approved', approved_by = $2, approved_at = now(), client_approved_by = $2, client_approved_at = now() where id = $1`, verID, f.approver)
+
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			_, _, err := f.svc.Transition(ctx, meta, f.actor(f.approver), repID, "changes_requested", ptr("Fix scope table"))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var appBy, clientAppBy *string
+		var appAt, clientAppAt *time.Time
+		if err := f.pool.QueryRow(context.Background(), `select approved_by::text, approved_at, client_approved_by::text, client_approved_at from report_versions where id = $1`, verID).
+			Scan(&appBy, &appAt, &clientAppBy, &clientAppAt); err != nil {
+			t.Fatal(err)
+		}
+		if appBy != nil || appAt != nil || clientAppBy != nil || clientAppAt != nil {
+			t.Fatalf("changes_requested left stale approvals: approvedBy=%v approvedAt=%v clientApprovedBy=%v clientApprovedAt=%v", appBy, appAt, clientAppBy, clientAppAt)
+		}
+	})
 }
 
 var errRollBack = errors.New("roll back")
