@@ -1436,6 +1436,9 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		if err != nil {
 			return err
 		}
+		if err := s.reconcileStaleRender(ctx, a.OrganisationID, v, true); err != nil {
+			return err
+		}
 		if v.Immutable || (v.Status != "draft" && v.Status != "changes_requested") {
 			return domainErr("Only draft reports or requested changes can be edited")
 		}
@@ -1780,6 +1783,9 @@ func (s *Service) DiscardDraft(ctx context.Context, meta audit.RequestMeta, a Ac
 		if err != nil {
 			return err
 		}
+		if err := s.reconcileStaleRender(ctx, a.OrganisationID, v, true); err != nil {
+			return err
+		}
 		if !discardable(v) {
 			return domainErr("Only a draft that has not been shared with the client can be discarded. If it is in review, request changes first.")
 		}
@@ -1995,6 +2001,9 @@ func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a
 		if v.Immutable {
 			return domainErr("Published report versions are immutable")
 		}
+		if err := s.reconcileStaleRender(ctx, a.OrganisationID, v, true); err != nil {
+			return err
+		}
 		if v.RenderStatus == "queued" || v.RenderStatus == "running" {
 			return domainErr("Report generation is already in progress")
 		}
@@ -2027,7 +2036,7 @@ where rv.organisation_id = $1
           where bj2.organisation_id = rv.organisation_id
             and bj2.type = 'report.generate'
             and bj2.payload->>'reportVersionId' = rv.id::text
-            and bj2.status in ('queued', 'running')
+            and bj2.status in ('queued', 'running', 'retrying')
         )
       )
     )
@@ -2036,7 +2045,7 @@ where rv.organisation_id = $1
       where bj3.organisation_id = rv.organisation_id
         and bj3.type = 'report.generate'
         and bj3.payload->>'reportVersionId' = rv.id::text
-        and bj3.status in ('queued', 'running')
+        and bj3.status in ('queued', 'running', 'retrying')
     )
   )`, a.OrganisationID).Scan(&active); err != nil {
 			return err
@@ -2051,6 +2060,8 @@ where rv.organisation_id = $1
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set render_status = 'queued', render_error = null where id = $1 and organisation_id = $2`, v.ID, a.OrganisationID); err != nil {
 			return err
 		}
+		v.RenderStatus = "queued"
+		v.RenderError = nil
 		anyFormats := make([]any, len(selected))
 		for i, f := range selected {
 			anyFormats[i] = f
@@ -2253,7 +2264,53 @@ from report_transitions where organisation_id = $1 and report_id = $2 order by c
 	if w.Current == nil {
 		return nil, ScopeError("Current report version is unavailable")
 	}
+	if err := s.reconcileStaleRender(ctx, organisationID, w.Current, false); err != nil {
+		return nil, err
+	}
 	return w, nil
+}
+
+// reconcileStaleRender detects a report_versions row stuck in queued/running
+// after its report.generate background job moved to dead_letter or failed
+// (for example after a worker crash on the final retry attempt) with no active
+// replacement job. When persist is true (called inside a write transaction that
+// already holds FOR UPDATE on v), it updates report_versions to failed so the
+// version can be edited or regenerated cleanly.
+func (s *Service) reconcileStaleRender(ctx context.Context, organisationID string, v *VersionRow, persist bool) error {
+	if v == nil || (v.RenderStatus != "queued" && v.RenderStatus != "running") {
+		return nil
+	}
+	var reason string
+	err := s.q(ctx).QueryRow(ctx, `select coalesce(nullif(btrim(bj.last_error), ''), 'Report generation was interrupted. Queue generation again.')
+from background_jobs bj
+where bj.organisation_id = $1
+  and bj.type = 'report.generate'
+  and bj.payload->>'reportVersionId' = $2
+  and bj.status in ('dead_letter', 'failed')
+  and not exists (
+    select 1 from background_jobs bj2
+    where bj2.organisation_id = bj.organisation_id
+      and bj2.type = 'report.generate'
+      and bj2.payload->>'reportVersionId' = bj.payload->>'reportVersionId'
+      and bj2.status in ('queued', 'running', 'retrying')
+  )
+order by coalesce(bj.failed_at, bj.created_at) desc, bj.id desc
+limit 1`, organisationID, v.ID).Scan(&reason)
+	if db.IsNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	v.RenderStatus = "failed"
+	v.RenderError = &reason
+	if persist {
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set render_status = 'failed', render_error = $1
+where id = $2 and organisation_id = $3 and render_status in ('queued', 'running')`, reason, v.ID, organisationID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ExportResult mirrors getReportExport's result.
@@ -2302,6 +2359,9 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		if err != nil {
 			return err
 		}
+		if err := s.reconcileStaleRender(ctx, a.OrganisationID, v, true); err != nil {
+			return err
+		}
 		if v.Immutable || (v.Status != "draft" && v.Status != "changes_requested") {
 			return domainErr("Only draft reports or requested changes can be edited")
 		}
@@ -2332,6 +2392,19 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		}
 		next := current.clone()
 		next.EditRevision = ptr(uuid.NewString())
+		next.ClientName = fresh.ClientName
+		next.EngagementName = fresh.EngagementName
+		next.EngagementReference = fresh.EngagementReference
+		next.Contacts = fresh.Contacts
+		next.DocumentControl = fresh.DocumentControl
+		if current.Classification != "" {
+			next.Classification = RedactReportText(current.Classification, terms)
+			for i, row := range next.DocumentControl {
+				if row.Field == documentClassificationLabel {
+					next.DocumentControl[i].Value = next.Classification
+				}
+			}
+		}
 		next.Findings, next.SeverityCounts, next.Recommendations = fresh.Findings, fresh.SeverityCounts, fresh.Recommendations
 		next.RiskMatrix, next.Assets, next.Evidence, next.Scope = fresh.RiskMatrix, fresh.Assets, fresh.Evidence, fresh.Scope
 		next.Sections = redactSections(refreshSummarySections(current, fresh, deref(e.Status)), terms)

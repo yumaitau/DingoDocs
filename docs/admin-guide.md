@@ -56,9 +56,19 @@ Organisation owners and administrators (`user:manage`) send and withdraw invitat
 3. **Accepting:** The invitee signs in with the exact invited email address (creating an account first if `SIGN_UP_MODE=open` or `invite`), reviews the organisation name and role on `/invite/<token>`, and accepts once. A link that has expired, been replaced, been withdrawn, or already been used displays the specific reason instead of a generic form.
 4. **Withdrawing:** Use **Revoke** beside a pending invitation to invalidate it immediately. Removing a member from the organisation or deactivating them through SCIM also withdraws any pending invitations for their address. Every invitation creation, delivery failure, acceptance, and revocation is recorded in the audit log (`invitation.*`).
 
-## Organisation exports and retention
+## Organisation exports, handover imports, and retention
 
-Organisation owners and administrators with `organisation:export` can download a JSON organisation export (`data` or `migration` mode) from **Imports & Exports** (`POST /api/exports/organisation`). Exports automatically exclude soft-deleted records, private notes and private comments, `securityPolicy.sso.clientSecretEncrypted`, and `securityPolicy.scimDomains[*].token` DNS verification tokens, while preserving non-secret metadata and audit history.
+Organisation owners and administrators with `organisation:export` can download a JSON organisation export (`data` or `migration` mode) from **Imports & Exports** (`POST /api/exports/organisation`). Exports automatically exclude soft-deleted records, private notes and private comments, `securityPolicy.sso.clientSecretEncrypted`, and `securityPolicy.scimDomains[*].token` DNS verification tokens, while preserving non-secret metadata and audit history. Only one organisation export can run per organisation at a time (`429 export_in_progress` with `Retry-After: 15`); disconnecting cancels the query and releases the lock immediately.
+
+### Importing an organisation bundle (same organisation or firm handover)
+
+1. Open **Imports & Exports** as an organisation owner or administrator (`organisation:export`) and scroll to **Organisation import**.
+2. Select the exported `.json` bundle (maximum 16 MiB). If the JSON carries a `checksum` field, its SHA-256 digest is verified before any writes run.
+3. **Same-organisation restore/upsert (default):** Leave **Import a bundle from another organisation** unticked. Bundles whose `organisation.id` does not match the active organisation are rejected. Existing records owned by this organisation are upserted safely without modifying archived/cancelled engagements, reviewed/published findings, or already-approved scope versions.
+4. **Handover to another firm or a fresh installation:** Tick **Import a bundle from another organisation (handover or fresh installation)** (`allowDifferentOrganisation=true` in multipart form data). Imported records receive fresh UUIDs in the target organisation (engagement references that already exist receive a short suffix so they never collide) and the audit log records `organisation.imported` with `crossOrganisation: true` and `sourceOrganisationId`.
+5. **What transfers vs what must be handed over separately:**
+   - **Imported:** clients, engagements (including `start_date`, `end_date`, and `reporting_deadline`), assets, scope versions and scope items, findings (always created as unpublished `draft` records with `client_visible = false` so the receiving team reviews and publishes them under its own SoD), finding templates, runbook templates, and risk matrices.
+   - **Not imported (reported in the summary and must be transferred or recreated separately):** evidence binary files (metadata is counted as skipped), rendered reports and report versions, user accounts and member role mappings (the file cannot grant roles), client portal contacts, comments, tasks, notes, and workflow approvals.
 
 Retention previews exclude held data. Manual purge requires the displayed `PURGE n` confirmation. Daily scheduled processing runs at 02:15 in `CRON_TIMEZONE`; destroyed blobs are removed while non-sensitive metadata and audit events remain. Review dead-letter jobs through readiness/central monitoring before retrying operational work.
 

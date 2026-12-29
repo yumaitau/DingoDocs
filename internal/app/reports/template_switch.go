@@ -709,6 +709,9 @@ func (s *Service) PreviewTemplateSwitch(ctx context.Context, a Actor, reportID, 
 	if err != nil {
 		return nil, err
 	}
+	if err := s.reconcileStaleRender(ctx, a.OrganisationID, v, false); err != nil {
+		return nil, err
+	}
 	if err := assertTemplateSwitchable(r, v); err != nil {
 		return nil, err
 	}
@@ -751,6 +754,9 @@ func (s *Service) SwitchTemplate(ctx context.Context, meta audit.RequestMeta, a 
 		}
 		v, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, true)
 		if err != nil {
+			return err
+		}
+		if err := s.reconcileStaleRender(ctx, a.OrganisationID, v, true); err != nil {
 			return err
 		}
 		if err := assertTemplateSwitchable(r, v); err != nil {
@@ -856,6 +862,9 @@ func (s *Service) UndoTemplateSwitch(ctx context.Context, meta audit.RequestMeta
 		}
 		v, err := s.requireCurrentVersion(ctx, a.OrganisationID, r, true)
 		if err != nil {
+			return err
+		}
+		if err := s.reconcileStaleRender(ctx, a.OrganisationID, v, true); err != nil {
 			return err
 		}
 		if err := assertTemplateSwitchable(r, v); err != nil {

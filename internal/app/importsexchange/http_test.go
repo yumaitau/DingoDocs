@@ -625,3 +625,102 @@ func TestOrganisationExportRejectsConcurrentRun(t *testing.T) {
 		t.Fatalf("export after lock release => %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }
+
+func TestCrossOrganisationHandoverImportPreservesDatesScopeAndAssets(t *testing.T) {
+	h := newHTTPFixture(t)
+	orgA := h.org("Handover Source Firm")
+	ownerA := h.user(orgA, "organisation_owner")
+	cookieA := h.cookie(ownerA)
+	_, engA := h.engagement(orgA)
+	h.exec(`update engagements set start_date = '2026-07-14', end_date = '2026-07-25', reporting_deadline = '2026-08-01' where id = $1`, engA)
+	h.exec(`insert into assets (organisation_id, engagement_id, name, type, identifier, environment)
+values ($1, $2, 'Customer Portal', 'web_application', 'https://portal.handover.example', 'production')`, orgA, engA)
+	svA := newUUID()
+	h.exec(`insert into scope_versions (id, organisation_id, engagement_id, version, status, change_summary, approved_at, created_by)
+values ($1, $2, $3, 1, 'approved', 'Initial agreed scope', now(), $4)`, svA, orgA, engA, ownerA)
+	h.exec(`insert into scope_items (organisation_id, engagement_id, scope_version_id, name, type, value, scope_status, approved_methods)
+values ($1, $2, $3, 'Portal Scope', 'web_application', 'https://portal.handover.example', 'in_scope', array['authenticated testing'])`, orgA, engA, svA)
+	h.exec(`insert into findings (organisation_id, engagement_id, identifier, title, status, client_visible, published_at, severity)
+values ($1, $2, 'HAND-001', 'Handover Finding', 'published', true, now(), 'high')`, orgA, engA)
+
+	expRec := h.do("POST", "/api/exports/organisation?mode=migration", nil, map[string]string{"Cookie": cookieA})
+	if expRec.Code != 200 {
+		t.Fatalf("export orgA => %d %s", expRec.Code, expRec.Body.String())
+	}
+	bundleJSON := expRec.Body.String()
+
+	orgB := h.org("Handover Receiving Firm")
+	ownerB := h.user(orgB, "organisation_owner")
+	cookieB := h.cookie(ownerB)
+
+	upload := func(cookie string, allowDiff bool) string {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		fw, _ := mw.CreateFormFile("file", "handover.json")
+		_, _ = fw.Write([]byte(bundleJSON))
+		if allowDiff {
+			_ = mw.WriteField("allowDifferentOrganisation", "true")
+		}
+		_ = mw.Close()
+		rec := h.do("POST", "/api/app/importsexchange/import-organisation-bundle", &buf, map[string]string{"Cookie": cookie, "Content-Type": mw.FormDataContentType()})
+		if rec.Code != 200 {
+			t.Fatalf("import => %d %s", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+
+	// Default import still rejects a mismatched organisation ID.
+	if got := upload(cookieB, false); !strings.Contains(got, `"error":"Organisation bundle organisation id does not match the active organisation"`) {
+		t.Fatalf("expected mismatch rejection without opt-in, got %s", got)
+	}
+
+	// Opting in imports into Org B with fresh IDs, preserving dates, assets,
+	// and scope while forcing findings back to unpublished drafts.
+	got := upload(cookieB, true)
+	if !strings.Contains(got, "clients=1 engagements=1 findings=1") || !strings.Contains(got, "assets=1 scopeVersions=1 scopeItems=1") {
+		t.Fatalf("unexpected handover summary: %s", got)
+	}
+
+	var startDate, endDate, deadline string
+	if err := h.pool.QueryRow(h.ctx, `select start_date::text, end_date::text, reporting_deadline::text from engagements where organisation_id = $1 limit 1`, orgB).Scan(&startDate, &endDate, &deadline); err != nil {
+		t.Fatal(err)
+	}
+	if startDate != "2026-07-14" || endDate != "2026-07-25" || deadline != "2026-08-01" {
+		t.Fatalf("dates = %q %q %q, want 2026-07-14 2026-07-25 2026-08-01", startDate, endDate, deadline)
+	}
+	if n := h.scalar(`select count(*) from assets where organisation_id = $1 and identifier = 'https://portal.handover.example'`, orgB).(int64); n != 1 {
+		t.Fatalf("imported assets = %d, want 1", n)
+	}
+	if n := h.scalar(`select count(*) from scope_versions where organisation_id = $1 and status = 'approved' and version = 1`, orgB).(int64); n != 1 {
+		t.Fatalf("imported scope_versions = %d, want 1", n)
+	}
+	if n := h.scalar(`select count(*) from scope_items where organisation_id = $1 and value = 'https://portal.handover.example'`, orgB).(int64); n != 1 {
+		t.Fatalf("imported scope_items = %d, want 1", n)
+	}
+	var fStatus string
+	var fVisible bool
+	if err := h.pool.QueryRow(h.ctx, `select status::text, client_visible from findings where organisation_id = $1 and identifier = 'HAND-001'`, orgB).Scan(&fStatus, &fVisible); err != nil {
+		t.Fatal(err)
+	}
+	if fStatus != "draft" || fVisible {
+		t.Fatalf("handover finding status=%q client_visible=%v, want draft/false", fStatus, fVisible)
+	}
+	if n := h.scalar(`select count(*) from audit_events where organisation_id = $1 and action = 'organisation.imported' and (metadata->>'crossOrganisation')::boolean = true`, orgB).(int64); n != 1 {
+		t.Fatalf("expected crossOrganisation audit event in orgB, got %d", n)
+	}
+
+	// Same-org re-import must not mutate an already-approved scope version's items.
+	tamperedSameOrg := strings.Replace(bundleJSON, "https://portal.handover.example", "https://tampered.example", 10)
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("file", "tampered-same.json")
+	_, _ = fw.Write([]byte(tamperedSameOrg))
+	_ = mw.Close()
+	rec := h.do("POST", "/api/app/importsexchange/import-organisation-bundle", &buf, map[string]string{"Cookie": cookieA, "Content-Type": mw.FormDataContentType()})
+	if rec.Code != 200 {
+		t.Fatalf("same-org re-import => %d %s", rec.Code, rec.Body.String())
+	}
+	if n := h.scalar(`select count(*) from scope_items where organisation_id = $1 and scope_version_id = $2 and value = 'https://portal.handover.example'`, orgA, svA).(int64); n != 1 {
+		t.Fatalf("approved scope item was mutated by re-import! count=%d", n)
+	}
+}

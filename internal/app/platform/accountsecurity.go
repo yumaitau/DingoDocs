@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"time"
 
@@ -115,10 +116,29 @@ where user_id = $1 and created_at <= $2 and expires_at > $2 and absolute_expires
 		if err != nil {
 			return err
 		}
+		revokedKeys := keys.RowsAffected()
+		if targetUserID != actor.UserID {
+			title := "An administrator ended your active sessions"
+			actionURL := "/account/security"
+			if memberRole == string(authz.ClientUser) || memberRole == string(authz.ClientAdministrator) {
+				actionURL = "/portal/security"
+			}
+			if revokedKeys == 1 {
+				title = "An administrator ended your sessions and revoked 1 personal API/MCP key"
+				actionURL = "/integrations"
+			} else if revokedKeys > 1 {
+				title = fmt.Sprintf("An administrator ended your sessions and revoked %d personal API/MCP keys", revokedKeys)
+				actionURL = "/integrations"
+			}
+			if _, err := q.Exec(ctx, `insert into notifications (organisation_id, user_id, event_type, title, action_url)
+values ($1, $2, 'authentication.sessions.admin_revoked', $3, $4)`, actor.OrganisationID, targetUserID, title, actionURL); err != nil {
+				return err
+			}
+		}
 		return h.auditDirect(ctx, audit.Event{
 			OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
 			Action: "authentication.sessions.admin_revoked", TargetType: "user", TargetID: targetUserID,
-			Metadata: map[string]any{"sessionCount": revoked, "apiAccessEnded": keys.RowsAffected(), "scope": "organisation"},
+			Metadata: map[string]any{"sessionCount": revoked, "apiAccessEnded": revokedKeys, "scope": "organisation"},
 		})
 	})
 	return revoked, err

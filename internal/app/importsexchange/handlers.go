@@ -845,7 +845,16 @@ func (h *handlers) importOrganisationBundle(r *http.Request, actor authz.Actor) 
 	if !ok {
 		return OrganisationImportState{Error: userFacingError(zodError(zodNotFile(form.get("file"))), "Organisation import failed")}
 	}
-	counts, err := h.svc.ImportOrganisationBundle(r.Context(), actor, file.text())
+	allowDifferent := false
+	if v, ok := form.get("allowDifferentOrganisation").(string); ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "true", "1", "on", "yes":
+			allowDifferent = true
+		}
+	}
+	counts, err := h.svc.ImportOrganisationBundleWithOptions(r.Context(), actor, file.text(), ImportOptions{
+		AllowDifferentOrganisation: allowDifferent,
+	})
 	if err != nil {
 		return OrganisationImportState{Error: userFacingError(err, "Organisation import failed")}
 	}

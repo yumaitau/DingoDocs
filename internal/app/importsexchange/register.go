@@ -22,7 +22,9 @@ func Register(r app.Router, d *app.Deps) error {
 	h := &handlers{svc: &service{d: d}, d: d}
 	r.Root.Post("/api/v1/engagements/{id}/imports", detached(h.postEngagementImports))
 	r.Root.Get("/api/v1/imports/{id}", h.getImport)
-	r.Root.Post("/api/exports/organisation", detached(h.exportOrganisation))
+	// ExportOrganisation is a read-only download protected by a per-org
+	// advisory lock; keep r.Context() so disconnecting frees the lock at once.
+	r.Root.Post("/api/exports/organisation", h.exportOrganisation)
 
 	r.App.Get("/api/app/importsexchange/imports", h.importsPage)
 	r.App.Get("/api/app/importsexchange/imports/{id}", h.importPreviewPage)

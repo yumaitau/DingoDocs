@@ -607,6 +607,28 @@ func TestAccountSecurityPermissions(t *testing.T) {
 		if err != nil || n != 1 {
 			t.Fatal(n, err)
 		}
+		var notifTitle, notifURL string
+		if err := h.pool.QueryRow(ctx, `select title, action_url from notifications where organisation_id = $1 and user_id = $2 and event_type = 'authentication.sessions.admin_revoked' order by created_at desc limit 1`, org, invited).Scan(&notifTitle, &notifURL); err != nil {
+			t.Fatalf("expected force logout notification: %v", err)
+		}
+		if !strings.Contains(notifTitle, "ended your active sessions") || notifURL != "/account/security" {
+			t.Fatalf("unexpected force logout notification: title=%q url=%q", notifTitle, notifURL)
+		}
+		// When personal API/MCP keys are also revoked, the notification tells
+		// the affected member and links straight to /integrations.
+		if _, err := h.pool.Exec(ctx, `insert into api_keys (organisation_id, user_id, name, key_prefix, key_hash, kind, scopes)
+values ($1, $2, 'MCP Key', 'dd_pat_test', encode(sha256('force-logout-key'::bytea), 'hex'), 'personal', array['findings:read'])`, org, invited); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := port.RevokeOrganisationUserSessionsCount(ctx, ownerActor, invited); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.pool.QueryRow(ctx, `select title, action_url from notifications where organisation_id = $1 and user_id = $2 and event_type = 'authentication.sessions.admin_revoked' order by created_at desc limit 1`, org, invited).Scan(&notifTitle, &notifURL); err != nil {
+			t.Fatalf("expected API-key force logout notification: %v", err)
+		}
+		if !strings.Contains(notifTitle, "revoked 1 personal API/MCP key") || notifURL != "/integrations" {
+			t.Fatalf("unexpected API-key force logout notification: title=%q url=%q", notifTitle, notifURL)
+		}
 		users, err := port.ListOrganisationUsers(ctx, org)
 		if err != nil {
 			t.Fatal(err)

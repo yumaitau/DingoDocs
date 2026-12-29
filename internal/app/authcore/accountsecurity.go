@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -165,8 +166,27 @@ func (s *AccountSecurity) RevokeOrganisationUserSessionsCount(ctx context.Contex
 		if err != nil {
 			return err
 		}
+		revokedKeys := keys.RowsAffected()
+		if userID != a.UserID {
+			title := "An administrator ended your active sessions"
+			actionURL := "/account/security"
+			if memberRole == string(authz.ClientUser) || memberRole == string(authz.ClientAdministrator) {
+				actionURL = "/portal/security"
+			}
+			if revokedKeys == 1 {
+				title = "An administrator ended your sessions and revoked 1 personal API/MCP key"
+				actionURL = "/integrations"
+			} else if revokedKeys > 1 {
+				title = fmt.Sprintf("An administrator ended your sessions and revoked %d personal API/MCP keys", revokedKeys)
+				actionURL = "/integrations"
+			}
+			if _, err := q.Exec(ctx, `insert into notifications (organisation_id, user_id, event_type, title, action_url)
+values ($1, $2, 'authentication.sessions.admin_revoked', $3, $4)`, a.OrganisationID, userID, title, actionURL); err != nil {
+				return err
+			}
+		}
 		return s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "authentication.sessions.admin_revoked",
-			TargetType: "user", TargetID: userID, Metadata: map[string]any{"sessionCount": count, "apiAccessEnded": keys.RowsAffected(), "scope": "organisation"}})
+			TargetType: "user", TargetID: userID, Metadata: map[string]any{"sessionCount": count, "apiAccessEnded": revokedKeys, "scope": "organisation"}})
 	})
 	return count, err
 }

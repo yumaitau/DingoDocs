@@ -671,6 +671,114 @@ func TestQueueGenerationEnforcesPerOrgActiveLimit(t *testing.T) {
 	_ = ctx
 }
 
+func TestDeadLetteredReportGenerationRecoversAndRetryingCountsTowardCap(t *testing.T) {
+	h := newHTTPFixture(t)
+	reportID := h.createReport(t, "Crash Recovery Report")
+	var versionID string
+	if err := h.pool.QueryRow(h.ctx, `select id::text from report_versions where report_id = $1 and organisation_id = $2`, reportID, h.orgA).Scan(&versionID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a worker crash on the final retry attempt: the background job
+	// moved to dead_letter while report_versions.render_status remained running.
+	h.exec(`update report_versions set render_status = 'running', render_error = null where id = $1`, versionID)
+	h.exec(`insert into background_jobs (organisation_id, type, status, payload, attempts, max_attempts, last_error, available_at, failed_at)
+values ($1, 'report.generate', 'dead_letter', jsonb_build_object('reportVersionId', $2::text), 3, 3, 'worker crashed mid-render', now(), now())`, h.orgA, versionID)
+
+	// The report workspace immediately surfaces the failed state rather than a
+	// stuck spinner, and allows editing/regeneration.
+	rp := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if rp.Current.RenderStatus != "failed" || rp.Current.RenderError == nil || !strings.Contains(*rp.Current.RenderError, "worker crashed mid-render") {
+		t.Fatalf("GET report page renderStatus=%q renderError=%v, want failed with crash reason", rp.Current.RenderStatus, rp.Current.RenderError)
+	}
+	if !rp.CanEdit {
+		t.Fatalf("expected CanEdit=true after dead-letter reconciliation")
+	}
+
+	// Queueing generation again recovers the wedged version cleanly.
+	w := h.do("POST", "/api/app/reports/reports/"+reportID+"/queue-generation", map[string]any{"formats": []string{"html"}}, true)
+	if w.Code != 200 {
+		t.Fatalf("queue-generation after dead_letter => %d %s, want 200", w.Code, w.Body.String())
+	}
+	rpDone := h.waitRender(t, reportID)
+	if rpDone.Current.RenderStatus != "completed" {
+		t.Fatalf("re-queued renderStatus=%q, want completed", rpDone.Current.RenderStatus)
+	}
+
+	// A report.generate job in 'retrying' backoff must still count toward the
+	// per-org concurrency cap.
+	capIDs := make([]string, 0, MaxActiveReportGenerationsPerOrg+1)
+	for i := 0; i <= MaxActiveReportGenerationsPerOrg; i++ {
+		capIDs = append(capIDs, h.createReport(t, "Retry Cap "+string(rune('A'+i))))
+	}
+	for i := 0; i < MaxActiveReportGenerationsPerOrg; i++ {
+		var vid string
+		if err := h.pool.QueryRow(h.ctx, `select id::text from report_versions where report_id = $1 and organisation_id = $2`, capIDs[i], h.orgA).Scan(&vid); err != nil {
+			t.Fatal(err)
+		}
+		h.exec(`update report_versions set render_status = 'not_requested' where id = $1`, vid)
+		h.exec(`insert into background_jobs (organisation_id, type, status, payload, attempts, max_attempts, available_at)
+values ($1, 'report.generate', 'retrying', jsonb_build_object('reportVersionId', $2::text), 1, 5, now() + interval '5 minutes')`, h.orgA, vid)
+	}
+	over := h.do("POST", "/api/app/reports/reports/"+capIDs[MaxActiveReportGenerationsPerOrg]+"/queue-generation", map[string]any{"formats": []string{"html"}}, true)
+	if over.Code != 429 || !strings.Contains(over.Body.String(), `"report_generation_limit"`) {
+		t.Fatalf("retrying jobs should count toward cap: got %d %s, want 429 report_generation_limit", over.Code, over.Body.String())
+	}
+}
+
+func TestRefreshFindingsUpdatesClientNameDatesAndScope(t *testing.T) {
+	h := newHTTPFixture(t)
+	reportID := h.createReport(t, "Post-Issue Corrections Report")
+
+	// Update client name, engagement dates, and approve a new scope version
+	// while the draft report is open.
+	h.exec(`update clients set name = 'Corrected Client Holdings Pty Ltd' where id = $1 and organisation_id = $2`, h.client, h.orgA)
+	h.exec(`update engagements set name = 'Corrected Portal Assessment', reference = 'ENG-CORR-02', start_date = '2026-09-01', end_date = '2026-09-12' where id = $1 and organisation_id = $2`, h.engagement, h.orgA)
+	svID := uuid.NewString()
+	h.exec(`insert into scope_versions (id, organisation_id, engagement_id, version, status, created_by)
+values ($1, $2, $3, 99, 'approved', $4)`, svID, h.orgA, h.engagement, h.author)
+	h.exec(`insert into scope_items (organisation_id, engagement_id, scope_version_id, name, type, value, scope_status)
+values ($1, $2, $3, 'Corrected Portal', 'web_application', 'https://corrected.example', 'in_scope')`, h.orgA, h.engagement, svID)
+
+	w := h.do("POST", "/api/app/reports/reports/"+reportID+"/refresh-findings", map[string]any{}, true)
+	if w.Code != 200 {
+		t.Fatalf("refresh-findings => %d %s, want 200", w.Code, w.Body.String())
+	}
+
+	var raw []byte
+	if err := h.pool.QueryRow(h.ctx, `select content from report_versions where report_id = $1 and organisation_id = $2`, reportID, h.orgA).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	model, err := parseModel(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model.ClientName != "Corrected Client Holdings Pty Ltd" {
+		t.Fatalf("ClientName = %q, want Corrected Client Holdings Pty Ltd", model.ClientName)
+	}
+	if model.EngagementName != "Corrected Portal Assessment" || model.EngagementReference != "ENG-CORR-02" {
+		t.Fatalf("Engagement = %q (%q), want Corrected Portal Assessment (ENG-CORR-02)", model.EngagementName, model.EngagementReference)
+	}
+	var gotClient, gotWindow string
+	for _, row := range model.DocumentControl {
+		if row.Field == "Client" {
+			gotClient = row.Value
+		}
+		if row.Field == "Testing window" {
+			gotWindow = row.Value
+		}
+	}
+	if gotClient != "Corrected Client Holdings Pty Ltd" {
+		t.Fatalf("DocumentControl Client = %q, want Corrected Client Holdings Pty Ltd", gotClient)
+	}
+	if !strings.Contains(gotWindow, "2026-09-01") || !strings.Contains(gotWindow, "2026-09-12") {
+		t.Fatalf("DocumentControl Testing window = %q, want 2026-09-01..2026-09-12", gotWindow)
+	}
+	if len(model.Scope) != 1 || model.Scope[0].Value != "https://corrected.example" {
+		t.Fatalf("Scope = %+v, want https://corrected.example", model.Scope)
+	}
+}
+
 // ---- helpers
 
 // registered is the Service Register built (the one the handlers use).

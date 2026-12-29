@@ -367,9 +367,12 @@ export default function ImportsPage() {
           <section className="rounded-xl border bg-paper p-5 lg:col-span-2">
             <h2 className="font-semibold">Organisation import</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Bundle organisation id must match the active organisation.
-              Evidence binaries are skipped. Existing ids owned by this org are
-              upserted.
+              Imports clients, engagements (with dates), assets, scope versions
+              and items, draft findings, templates, runbooks, and risk matrices.
+              Evidence files, rendered reports, user accounts, portal contacts,
+              comments, and workflow approvals are not carried over. By default
+              the bundle organisation ID must match this organisation unless you
+              opt in to a handover import.
             </p>
             <div className="mt-5">
               <OrganisationImportForm />
