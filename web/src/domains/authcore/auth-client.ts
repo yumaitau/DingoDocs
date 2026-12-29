@@ -3,7 +3,7 @@
 // of calls the SPA uses. Every call resolves to `{ data, error }` exactly
 // like better-fetch, so the ported forms keep their error handling:
 //   error = { code?, message?, status, statusText }
-import { resetPageIdentity } from "@/lib/api";
+import { identityHeaders, resetPageIdentity } from "@/lib/api";
 import { twoFactorChallengePath } from "./two-factor";
 
 export const AUTH_BASE = "/api/auth";
@@ -25,6 +25,9 @@ type FetchOptions = {
   headers?: Record<string, string>;
 };
 
+const CHANGES_IDENTITY =
+  /^\/(sign-in|sign-up|sign-out|reset-password|two-factor\/verify-|passkey\/verify-authentication)/;
+
 /** better-fetch equivalent: JSON in/out, cookies, never throws on HTTP errors. */
 export async function authFetch<T>(
   path: string,
@@ -37,7 +40,10 @@ export async function authFetch<T>(
     if (value !== undefined) params.set(key, value);
   const qs = params.toString();
   const headers: Record<string, string> = { ...options.headers };
-  if (method === "POST") headers["content-type"] = "application/json";
+  if (method === "POST") {
+    headers["content-type"] = "application/json";
+    Object.assign(headers, identityHeaders());
+  }
   const response = await fetch(`${AUTH_BASE}${path}${qs ? `?${qs}` : ""}`, {
     method,
     headers,
@@ -45,7 +51,8 @@ export async function authFetch<T>(
     body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
   });
   // Signing in or out here is this page's own doing.
-  if (method === "POST" && response.ok) resetPageIdentity();
+  if (method === "POST" && response.ok && CHANGES_IDENTITY.test(path))
+    resetPageIdentity();
   const text = await response.text();
   let parsed: unknown = null;
   try {

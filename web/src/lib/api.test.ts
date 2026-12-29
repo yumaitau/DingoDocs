@@ -14,6 +14,7 @@ import {
   redirectOnAuthError,
   resetPageIdentity,
 } from "./api";
+import { authFetch } from "@/domains/authcore/auth-client";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -194,6 +195,14 @@ describe("page identity", () => {
     expect(sent[0][1].get("X-DingoDocs-User")).toBeNull();
     expect(sent[1][1].get("X-DingoDocs-User")).toBe("u1");
     expect(sent[1][1].get("X-DingoDocs-Organisation")).toBe("o1");
+    // Other account-page calls leave it in place.
+    await action("/api/app/authcore/revoke-own-session", { sessionId: "s" });
+    await authFetch("/change-password", { body: {} });
+    expect(sent.at(-1)![1].get("X-DingoDocs-User")).toBe("u1");
+    expect(identityHeaders()["X-DingoDocs-User"]).toBe("u1");
+    await authFetch("/sign-out", { body: {} });
+    expect(identityHeaders()).toEqual({});
+    pinPageIdentity({ userId: "u1", organisationId: null });
     // Joining an organisation is this page's own change of identity.
     await action("/api/app/authcore/create-organisation", { name: "New" });
     expect(identityHeaders()).toEqual({});

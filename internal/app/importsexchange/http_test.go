@@ -359,6 +359,23 @@ func TestPageDataAndActions(t *testing.T) {
 		t.Fatalf("a published finding is offered for removal: %v", got)
 	}
 	h.scalar(`update findings set published_at = null where id = $1 returning 1`, created)
+	// Nor once another import has added records to it: removing it would take
+	// that import's records too.
+	other := newUUID()
+	h.scalar(`insert into import_runs (id, organisation_id, engagement_id, source_evidence_id, adapter, source_filename, source_sha256, created_by, summary, status)
+select $2, organisation_id, engagement_id, source_evidence_id, adapter, 'later.json', source_sha256, created_by, summary, status from import_runs where id = $1 returning 1`, runID, other)
+	h.scalar(`insert into import_items (organisation_id, import_run_id, finding_id, fingerprint, title, severity, normalized, action, selected)
+select organisation_id, $2, $3, fingerprint || 'later', title, severity, normalized, 'create', true from import_items where import_run_id = $1 and finding_id = $3 limit 1 returning 1`, runID, other, created)
+	if got := removable(); len(got) != 0 {
+		t.Fatalf("a finding a later import added to is offered: %v", got)
+	}
+	h.scalar(`delete from import_runs where id = $1 returning 1`, other)
+	// A consultant cannot remove one that is in review, so it is not offered.
+	h.scalar(`update findings set status = 'ready_for_review' where id = $1 returning 1`, created)
+	if got := removable(); len(got) != 0 {
+		t.Fatalf("an in-review finding is offered to someone who cannot approve: %v", got)
+	}
+	h.scalar(`update findings set status = 'draft' where id = $1 returning 1`, created)
 	rec = h.do("POST", "/api/app/importsexchange/imports/"+runID+"/apply", strings.NewReader(`{}`), map[string]string{"Cookie": consultant})
 	if rec.Code != 404 {
 		t.Fatalf("second apply: %d %s", rec.Code, rec.Body.String())

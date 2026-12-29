@@ -63,8 +63,9 @@ function UndoImport({
   return (
     <section className="rounded-xl border bg-paper p-4 text-sm">
       <p className="text-slate-600">
-        Imported the wrong file? Remove what it created. Records that were added
-        to findings you already had stay, and published findings are kept.
+        Imported the wrong file? Remove what it created. Findings that another
+        import has added to, published findings and ones in an issued report are
+        kept, as are records this import added to findings you already had.
       </p>
       <div className="mt-3">
         <ConfirmButton

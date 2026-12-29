@@ -73,6 +73,8 @@ export type RequestOptions = Omit<RequestInit, "body"> & {
 };
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
+const JOINS =
+  /^\/api\/app\/authcore\/(create-organisation|invite\/[^/]+\/accept)$/;
 
 export function buildUrl(path: string, query?: RequestOptions["query"]) {
   if (!query) return path;
@@ -122,8 +124,7 @@ export async function apiFetch(path: string, options: RequestOptions = {}) {
     );
   }
   // Creating or joining an organisation changes who this page acts as.
-  if (!SAFE.has(method) && path.startsWith("/api/app/authcore/"))
-    resetPageIdentity();
+  if (!SAFE.has(method) && JOINS.test(path)) resetPageIdentity();
   return response;
 }
 

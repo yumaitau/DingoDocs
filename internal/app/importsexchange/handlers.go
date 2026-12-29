@@ -551,7 +551,7 @@ func (h *handlers) importPreviewPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var eng PageEngagement
-		var writable bool
+		var writable, canApprove bool
 		if err := h.d.DB.Q(ctx).QueryRow(ctx, `select e.id, e.name, e.reference,
   (e.archived_at is null and e.status not in ('archived', 'cancelled'))
 from engagements e
@@ -563,17 +563,22 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null limit 1`, ru
 					return err
 				}
 				for _, role := range roles {
-					if authz.HasPermission(role, authz.FindingCreate) {
-						body.CanManage = true
-						break
-					}
+					body.CanManage = body.CanManage || authz.HasPermission(role, authz.FindingCreate)
+					canApprove = canApprove || authz.HasPermission(role, authz.FindingApprove)
 				}
 			}
 		}
 		if run.Status == "applied" && body.CanManage {
-			rows, err := h.d.DB.Q(ctx).Query(ctx, `select id::text from findings
-where organisation_id = $1 and engagement_id = $2 and deleted_at is null and published_at is null
-  and source_provenance->>'importRunId' = $3 order by identifier`, actor.OrganisationID, run.EngagementID, run.ID)
+			// What removal would accept, leaving out findings another import has
+			// added to: removing those would lose that import's records too.
+			rows, err := h.d.DB.Q(ctx).Query(ctx, `select f.id::text from findings f
+where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and f.published_at is null
+  and f.source_provenance->>'importRunId' = $3 and ($4 or f.status in ('draft', 'in_progress', 'changes_requested'))
+  and not exists (select 1 from import_items i where i.organisation_id = f.organisation_id and i.finding_id = f.id and i.import_run_id <> $5)
+  and not exists (select 1 from reports r join report_versions v on v.report_id = r.id and v.organisation_id = r.organisation_id
+    where r.organisation_id = f.organisation_id and r.engagement_id = f.engagement_id and (v.immutable or v.client_visible)
+      and v.content->'findings' @> jsonb_build_array(jsonb_build_object('identifier', f.identifier)))
+order by f.identifier`, actor.OrganisationID, run.EngagementID, run.ID, canApprove, run.ID)
 			if err != nil {
 				return err
 			}

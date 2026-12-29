@@ -16,6 +16,16 @@ const (
 	pageOrganisationHeader = "X-DingoDocs-Organisation"
 )
 
+// accountActions change whichever account the cookie names. The rest of
+// /api/auth signs people in and out, which is how identity is meant to change.
+var accountActions = map[string]bool{
+	"/api/auth/change-email": true, "/api/auth/change-password": true, "/api/auth/delete-user": true,
+	"/api/auth/link-social": true, "/api/auth/unlink-account": true, "/api/auth/update-user": true,
+	"/api/auth/passkey/delete-passkey": true, "/api/auth/passkey/update-passkey": true, "/api/auth/passkey/verify-registration": true,
+	"/api/auth/revoke-other-sessions": true, "/api/auth/revoke-session": true, "/api/auth/revoke-sessions": true,
+	"/api/auth/two-factor/disable": true, "/api/auth/two-factor/enable": true, "/api/auth/two-factor/generate-backup-codes": true,
+}
+
 // pageIdentity refuses a change from a page opened by someone else. Cookies are
 // shared by every tab, so signing in as another account elsewhere, or joining
 // another organisation, would otherwise save this page's text under that name.
@@ -25,7 +35,8 @@ func pageIdentity(d *app.Deps) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			user := r.Header.Get(pageUserHeader)
 			if user == "" || d.Auth == nil || r.Method == http.MethodGet || r.Method == http.MethodHead ||
-				r.Method == http.MethodOptions || !strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/api/auth/") {
+				r.Method == http.MethodOptions || !strings.HasPrefix(r.URL.Path, "/api/") ||
+				(strings.HasPrefix(r.URL.Path, "/api/auth/") && !accountActions[r.URL.Path]) {
 				next.ServeHTTP(w, r)
 				return
 			}
