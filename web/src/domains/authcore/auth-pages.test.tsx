@@ -8,6 +8,8 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { GroupGuard } from "@/app/guards";
+import { sessionQueryKey } from "@/lib/session";
 import { authNavigation } from "./auth-client";
 import { ResetPasswordPage } from "./password-pages";
 import SignInPage from "./sign-in-page";
@@ -364,9 +366,72 @@ describe("TwoFactorPage", () => {
       String(url).endsWith("/two-factor/verify-backup-code"),
     );
     expect(JSON.parse(String(backupCall?.[1]?.body))).toEqual({
-      code: "ABCDE12345",
+      code: "ABCDE-12345",
       trustDevice: false,
     });
+  });
+
+  it("clears a stale null session cache before navigating into GroupGuard after 2FA", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/two-factor/verify-totp"))
+        return jsonResponse({ token: "ok" });
+      if (url === "/api/app/session") {
+        return jsonResponse({
+          user: {
+            id: "u1",
+            name: "Tester",
+            email: "tester@example.test",
+            emailVerified: true,
+            image: null,
+            timeZone: "Australia/Sydney",
+            twoFactorEnabled: true,
+            role: "user",
+          },
+          session: {
+            id: "s1",
+            expiresAt: "2027-01-01T00:00:00.000Z",
+            createdAt: "2026-12-29T00:00:00.000Z",
+          },
+          organisation: {
+            organisationId: "org-1",
+            slug: "org-1",
+            name: "Yuma Test",
+            role: "consultant",
+            timeZone: "Australia/Sydney",
+          },
+          isClient: false,
+          mfa: { inScope: true, satisfied: true, blocked: false },
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(sessionQueryKey, null);
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/sign-in/two-factor?next=%2Fclients"]}>
+          <Routes>
+            <Route path="/sign-in" element={<div>Sign in page</div>} />
+            <Route path="/sign-in/two-factor" element={<TwoFactorPage />} />
+            <Route element={<GroupGuard group="bare" />}>
+              <Route path="/clients" element={<div>Clients page</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText("Authenticator code"), {
+      target: { value: "123 456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Clients page")).toBeTruthy();
+    expect(screen.queryByText("Sign in page")).toBeNull();
   });
 });
 

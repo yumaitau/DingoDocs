@@ -52,6 +52,7 @@ func TestRemovingAMemberEndsTheirAccess(t *testing.T) {
 	}
 
 	session := h.signIn(email, pw, ip(71))
+	otherDevice := h.signIn(email, pw, ip(72))
 	left := func() (out string) {
 		t.Helper()
 		if err := h.pool.QueryRow(ctx, `select concat_ws('|',
@@ -80,9 +81,28 @@ func TestRemovingAMemberEndsTheirAccess(t *testing.T) {
 		t.Fatal(got)
 	}
 
-	// Coming back restores nothing but what the new invitation grants.
-	if _, err := port.AcceptSecureInvitation(ctx, leaver, email, h.invitation(org, email, "read_only", owner)); err != nil {
-		t.Fatal(err)
+	// Coming back restores nothing but what the new invitation grants:
+	// accepting via HTTP rotates the active browser session so the member is
+	// not stuck on session_revoked, while any other pre-removal device stays
+	// revoked in the rejoined organisation.
+	invToken := h.invitation(org, email, "read_only", owner)
+	acc := session.do("POST", "/api/app/authcore/invite/"+invToken+"/accept", map[string]any{}, nil)
+	if acc.status != 200 || !setsSessionCookie(acc) {
+		t.Fatalf("accept re-invitation => %d %s (setsSessionCookie=%v)", acc.status, acc.raw, setsSessionCookie(acc))
+	}
+	r2 := session.do("GET", "/api/app/session", nil, nil)
+	if r2.status != 200 || r2.body["revoked"] == true {
+		t.Fatalf("re-invited member session revoked: %d %s", r2.status, r2.raw)
+	}
+	if o, _ := r2.body["organisation"].(map[string]any); o == nil || o["organisationId"] != org || o["role"] != "read_only" {
+		t.Fatalf("re-invited member organisation = %v, want %s read_only", r2.body["organisation"], org)
+	}
+	// The second pre-removal session must stay revoked for the rejoined organisation.
+	rOther := otherDevice.do("GET", "/api/app/session", nil, map[string]string{
+		"Cookie": "dingodocs_active_organisation=" + org,
+	})
+	if rOther.status != 200 || rOther.body["revoked"] != true {
+		t.Fatalf("second pre-removal session should stay revoked in rejoined org: %d %s", rOther.status, rOther.raw)
 	}
 	var role string
 	if err := h.pool.QueryRow(ctx, `select role from organisation_members where organisation_id = $1 and user_id = $2 and deleted_at is null`, org, leaver).Scan(&role); err != nil || role != "read_only" {

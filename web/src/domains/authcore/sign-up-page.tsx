@@ -129,7 +129,7 @@ function SignUpForm({
         setVerificationSent(true);
         return;
       }
-      await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+      queryClient.removeQueries({ queryKey: sessionQueryKey });
       navigate(next ?? "/onboarding");
     } catch {
       setError("Unable to create account. Check your connection and retry.");

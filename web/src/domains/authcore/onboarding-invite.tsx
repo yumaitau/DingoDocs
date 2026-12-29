@@ -48,7 +48,7 @@ export function OnboardingPage() {
         "/api/app/authcore/create-organisation",
         formObject(event.currentTarget),
       );
-      await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+      queryClient.removeQueries({ queryKey: sessionQueryKey });
       navigate(safeInternalPath(result.redirect, "/dashboard"));
     } catch (caught) {
       if (redirectOnAuthError(caught)) return;
@@ -147,7 +147,7 @@ export function InvitationPage() {
       const result = await action(
         `/api/app/authcore/invite/${encodeURIComponent(token)}/accept`,
       );
-      await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+      queryClient.removeQueries({ queryKey: sessionQueryKey });
       navigate(safeInternalPath(result.redirect, "/dashboard"));
     } catch (caught) {
       if (redirectOnAuthError(caught)) return;

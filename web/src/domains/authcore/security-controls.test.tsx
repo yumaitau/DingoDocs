@@ -312,6 +312,49 @@ describe("SecurityControls", () => {
     }
   });
 
+  it("hides device revocation controls while MFA enrolment is blocking access", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              timeZone: "Australia/Sydney",
+              twoFactorEnabled: false,
+              devices: [
+                {
+                  id: "sess-1",
+                  userAgent: "Firefox on macOS",
+                  ipAddress: "203.0.113.10",
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  expiresAt: "2026-01-02T00:00:00.000Z",
+                },
+              ],
+              currentSessionId: "sess-1",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+    try {
+      const blocked: AppSession = {
+        ...session(false),
+        mfa: { inScope: true, satisfied: false, blocked: true },
+      };
+      renderWith(blocked, <AccountSecurityPage />);
+      expect(await screen.findByText("Firefox on macOS")).toBeVisible();
+      expect(
+        screen.getByText(
+          "Enrol multi-factor authentication above before revoking signed-in devices.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("redirects OnboardingPage to sign-in when unauthenticated", async () => {
     vi.stubGlobal(
       "fetch",

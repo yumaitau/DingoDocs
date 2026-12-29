@@ -590,6 +590,14 @@ func TestTOTPEnrolmentChallengeAndDisable(t *testing.T) {
 	if r := reuse.do("POST", "/api/auth/two-factor/verify-backup-code", map[string]any{"code": backup}, nil); r.status != 401 || r.body["code"] != "INVALID_BACKUP_CODE" {
 		t.Fatal("reused backup code", r.status, r.raw)
 	}
+	// A backup code pasted without its hyphen is also accepted and consumed once.
+	backup2 := rot.body["backupCodes"].([]any)[1].(string)
+	c4 := h.client()
+	_ = c4.do("POST", "/api/auth/sign-in/email", map[string]any{"email": email, "password": pw}, nil)
+	bc2 := c4.do("POST", "/api/auth/two-factor/verify-backup-code", map[string]any{"code": strings.ReplaceAll(backup2, "-", "")}, nil)
+	if bc2.status != 200 || !setsSessionCookie(bc2) {
+		t.Fatalf("dashless backup %d %s", bc2.status, bc2.raw)
+	}
 	time.Sleep(10 * time.Millisecond)
 	d := c2.do("POST", "/api/auth/two-factor/disable", map[string]any{"password": pw}, map[string]string{"X-Forwarded-For": "203.0.113.50"})
 	if d.status != 200 || d.body["status"] != true {

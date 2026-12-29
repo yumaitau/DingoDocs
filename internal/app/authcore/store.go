@@ -192,6 +192,7 @@ type createSessionOpts struct {
 	dontRemember   bool
 	override       *sessionRow // copies ip/ua/impersonatedBy (createSession override)
 	impersonatedBy *string
+	createdAt      *time.Time
 	expiresAt      *time.Time
 }
 
@@ -256,6 +257,9 @@ func (e *Engine) createSessionFor(ctx context.Context, r *http.Request, userID, 
 		return nil, redirectErr(SecondFactorRequiredURL(e.origin))
 	}
 	now := e.now()
+	if o.createdAt != nil {
+		now = *o.createdAt
+	}
 	ip, ua := "", ""
 	if r != nil {
 		ip = rateLimitIPOrEmpty(r, e)

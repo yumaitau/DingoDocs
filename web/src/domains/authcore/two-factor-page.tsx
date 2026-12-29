@@ -56,7 +56,10 @@ function TwoFactorForm() {
     inFlight.current = true;
     setPending(true);
     setError("");
-    const body = { code: normaliseOtpCode(code), trustDevice };
+    const body = {
+      code: mode === "totp" ? normaliseOtpCode(code) : code.trim(),
+      trustDevice,
+    };
     try {
       const result =
         mode === "totp"
@@ -72,7 +75,7 @@ function TwoFactorForm() {
         );
         return;
       }
-      await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+      queryClient.removeQueries({ queryKey: sessionQueryKey });
       navigate(next, { replace: true });
     } catch {
       inFlight.current = false;

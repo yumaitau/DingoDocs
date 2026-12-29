@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/go-chi/chi/v5"
@@ -360,11 +361,82 @@ func (a *appAPI) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if orgID != "" {
+		if err := a.rotateSessionIfRejoinedRevoked(w, r, s.Session, orgID); err != nil {
+			httpx.WriteActionError(w, r, err, "Could not accept the invitation")
+			return
+		}
 		maxAge := 60 * 60 * 24 * 30
 		w.Header().Add("Set-Cookie", session.Serialize(authz.ActiveOrganisationCookie, orgID, session.CookieOptions{
 			MaxAge: &maxAge, Path: "/", HTTPOnly: true, Secure: a.d.Config.SecureCookies || a.d.Config.Production, SameSite: "lax"}))
 	}
 	httpx.WriteJSON(w, http.StatusOK, actionOK{OK: true, Redirect: "/dashboard"})
+}
+
+// rotateSessionIfRejoinedRevoked rotates only the caller's active session when
+// they accept a re-invitation into an organisation that previously revoked
+// their sessions on removal, while preserving sessions_revoked_at on the
+// membership row so any other pre-removal sessions stay revoked. If the
+// session is also revoked in another active organisation, rotation is skipped
+// so that revocation is not bypassed.
+func (a *appAPI) rotateSessionIfRejoinedRevoked(w http.ResponseWriter, r *http.Request, active session.Session, joinedOrgID string) error {
+	if a.engine == nil {
+		return nil
+	}
+	rows, err := a.d.DB.System().Query(r.Context(), `select organisation_id::text, sessions_revoked_at
+from organisation_members
+where user_id = $1 and deleted_at is null and sessions_revoked_at is not null`, active.UserID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var joinedRevokedAt *time.Time
+	for rows.Next() {
+		var oid string
+		var revokedAt time.Time
+		if err := rows.Scan(&oid, &revokedAt); err != nil {
+			return err
+		}
+		if !authz.SessionRevokedForMembership(active.CreatedAt, &revokedAt) {
+			continue
+		}
+		if oid == joinedOrgID {
+			t := revokedAt
+			joinedRevokedAt = &t
+			continue
+		}
+		// Revoked in another active organisation: do not rotate past it.
+		return nil
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if joinedRevokedAt == nil {
+		return nil
+	}
+	createdAt := a.engine.now()
+	if !createdAt.After(*joinedRevokedAt) {
+		createdAt = joinedRevokedAt.Add(time.Millisecond)
+	}
+	override := sessionFromResult(active)
+	var dontRemember bool
+	if raw, ok := session.ParseCookieHeader(session.CookieHeader(r))[a.engine.names.DontRemember]; ok && raw != "" {
+		_, dontRemember = session.VerifySignedValue(raw, a.engine.secret)
+	}
+	ns, err := a.engine.createSessionFor(r.Context(), r, active.UserID, "", nil, createSessionOpts{
+		dontRemember: dontRemember,
+		override:     &override,
+		createdAt:    &createdAt,
+	})
+	if err != nil {
+		return err
+	}
+	var maxAge *int
+	if !dontRemember {
+		v := int(session.ExpiresIn / time.Second)
+		maxAge = &v
+	}
+	session.SetSessionCookie(w, a.engine.names, a.engine.production, a.engine.secret, ns.Token, maxAge)
+	return a.engine.deleteSession(r.Context(), r, active.Token)
 }
 
 // ---- public auth page configuration ----

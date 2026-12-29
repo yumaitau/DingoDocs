@@ -99,7 +99,7 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
   const callbackURL = safeInternalPath(search.get("next"));
 
   async function finish() {
-    await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+    queryClient.removeQueries({ queryKey: sessionQueryKey });
   }
 
   async function submit(event: FormEvent) {

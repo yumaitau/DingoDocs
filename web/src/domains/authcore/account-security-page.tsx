@@ -91,6 +91,8 @@ function PageHeader({
 
 export default function AccountSecurityPage() {
   usePageTitle("Account security");
+  const session = useSession();
+  const mfaBlocked = session.data?.mfa.blocked === true;
   const query = useQuery({
     queryKey: accountSecurityKey,
     queryFn: () => api<SecurityData>("/api/app/authcore/account-security"),
@@ -117,6 +119,12 @@ export default function AccountSecurityPage() {
             <p className="mt-1 text-sm text-slate-500">
               Sessions expire after eight hours and can be revoked immediately.
             </p>
+            {mfaBlocked ? (
+              <p className="mt-2 text-xs text-amber-800">
+                Enrol multi-factor authentication above before revoking
+                signed-in devices.
+              </p>
+            ) : null}
           </div>
           <ul className="divide-y">
             {query.isPending ? (
@@ -134,6 +142,7 @@ export default function AccountSecurityPage() {
                   device={device}
                   timeZone={data?.timeZone ?? "Australia/Sydney"}
                   current={device.id === data?.currentSessionId}
+                  canRevoke={!mfaBlocked}
                 />
               ))
             )}
@@ -148,10 +157,12 @@ function DeviceRow({
   device,
   timeZone,
   current,
+  canRevoke,
 }: {
   device: Device;
   timeZone: string;
   current: boolean;
+  canRevoke: boolean;
 }) {
   const queryClient = useQueryClient();
   const inFlight = useRef(false);
@@ -186,31 +197,33 @@ function DeviceRow({
           {formatDateTime(device.expiresAt, timeZone)}
         </p>
       </div>
-      <div className="flex flex-col items-end gap-1">
-        <form onSubmit={(event) => event.preventDefault()}>
-          <input type="hidden" name="sessionId" value={device.id} />
-          <ConfirmButton
-            title="Sign out this device?"
-            description="This session ends immediately. If it is the device you are using now, you will be signed out."
-            confirmLabel="Sign out device"
-            disabled={revoke.isPending}
-            onConfirm={() => {
-              if (inFlight.current || revoke.isPending) return;
-              inFlight.current = true;
-              revoke.mutate();
-            }}
-          >
-            Revoke
-          </ConfirmButton>
-        </form>
-        {revoke.isError ? (
-          <p role="alert" className="text-xs text-red-700">
-            {revoke.error instanceof ApiError
-              ? revoke.error.message
-              : "The device could not be signed out"}
-          </p>
-        ) : null}
-      </div>
+      {canRevoke ? (
+        <div className="flex flex-col items-end gap-1">
+          <form onSubmit={(event) => event.preventDefault()}>
+            <input type="hidden" name="sessionId" value={device.id} />
+            <ConfirmButton
+              title="Sign out this device?"
+              description="This session ends immediately. If it is the device you are using now, you will be signed out."
+              confirmLabel="Sign out device"
+              disabled={revoke.isPending}
+              onConfirm={() => {
+                if (inFlight.current || revoke.isPending) return;
+                inFlight.current = true;
+                revoke.mutate();
+              }}
+            >
+              Revoke
+            </ConfirmButton>
+          </form>
+          {revoke.isError ? (
+            <p role="alert" className="text-xs text-red-700">
+              {revoke.error instanceof ApiError
+                ? revoke.error.message
+                : "The device could not be signed out"}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   );
 }

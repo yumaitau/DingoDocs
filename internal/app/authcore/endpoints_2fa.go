@@ -563,8 +563,12 @@ func (e *Engine) twoFactorVerifyBackupCode(c *rc) (any, error) {
 	}
 	found := false
 	remaining := []string{}
+	trimmedCode := strings.TrimSpace(code)
+	compactCode := strings.ReplaceAll(strings.ReplaceAll(trimmedCode, "-", ""), " ", "")
 	for _, cd := range codes {
-		if subtle.ConstantTimeCompare([]byte(cd), []byte(code)) == 1 {
+		exact := subtle.ConstantTimeCompare([]byte(cd), []byte(code)) == 1
+		compact := compactCode != "" && subtle.ConstantTimeCompare([]byte(strings.ReplaceAll(cd, "-", "")), []byte(compactCode)) == 1
+		if !found && (exact || compact) {
 			found = true
 			continue
 		}
