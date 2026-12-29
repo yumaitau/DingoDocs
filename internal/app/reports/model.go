@@ -247,34 +247,100 @@ func DiffReportVersions(left, right *DocumentModel) VersionDiff {
 		}
 		return strings.ReplaceAll(d.Type, "_", " ")
 	}
-	type prev struct{ title, content, typ string }
+	type prev struct {
+		title, content, typ, options, condition string
+	}
+	canonicalJSON := func(v any) string {
+		if v == nil {
+			return ""
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			return ""
+		}
+		s := string(b)
+		if s == "null" || s == "{}" || s == "[]" {
+			return ""
+		}
+		return s
+	}
 	leftSections := map[string]prev{}
 	var leftOrder []string
 	for _, s := range left.Sections {
 		if _, seen := leftSections[s.Definition.ID]; !seen {
 			leftOrder = append(leftOrder, s.Definition.ID)
 		}
-		leftSections[s.Definition.ID] = prev{sectionTitle(s.Definition), deref(s.Content), s.Definition.Type}
+		leftSections[s.Definition.ID] = prev{
+			title:     sectionTitle(s.Definition),
+			content:   deref(s.Content),
+			typ:       s.Definition.Type,
+			options:   canonicalJSON(s.Definition.Options),
+			condition: canonicalJSON(s.Definition.Condition),
+		}
 	}
 	var changed []string
+	var rightOrder []string
+	rightSeen := map[string]bool{}
 	for _, s := range right.Sections {
+		if !rightSeen[s.Definition.ID] {
+			rightSeen[s.Definition.ID] = true
+			rightOrder = append(rightOrder, s.Definition.ID)
+		}
 		title := sectionTitle(s.Definition)
 		p, ok := leftSections[s.Definition.ID]
-		if !ok || p.content != deref(s.Content) || p.title != title || p.typ != s.Definition.Type {
+		if !ok ||
+			p.content != deref(s.Content) ||
+			p.title != title ||
+			p.typ != s.Definition.Type ||
+			p.options != canonicalJSON(s.Definition.Options) ||
+			p.condition != canonicalJSON(s.Definition.Condition) {
 			changed = append(changed, title)
 		}
 	}
 	for _, id := range leftOrder {
-		found := false
-		for _, s := range right.Sections {
-			if s.Definition.ID == id {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !rightSeen[id] {
 			changed = append(changed, leftSections[id].title)
 		}
+	}
+	// Detect reordering of retained sections.
+	var commonLeft, commonRight []string
+	for _, id := range leftOrder {
+		if rightSeen[id] {
+			commonLeft = append(commonLeft, id)
+		}
+	}
+	for _, id := range rightOrder {
+		if _, ok := leftSections[id]; ok {
+			commonRight = append(commonRight, id)
+		}
+	}
+	if !slices.Equal(commonLeft, commonRight) {
+		changed = append(changed, "Section order")
+	}
+	// Detect document-level metadata, scope/assets, evidence register, and exam changes.
+	metaSig := func(m *DocumentModel) string {
+		b, _ := json.Marshal([]any{
+			m.Title, m.OrganisationName, m.ClientName, m.EngagementName, m.EngagementReference,
+			m.Classification, m.WhiteLabel, m.Tagline, m.LogoDataURI, m.ClientLogoDataURI,
+			m.StartDate, m.EndDate, m.PreparedBy, m.Address, m.Website,
+			m.ContactEmail, m.ContactPhone, emptyList(m.DocumentControl),
+			emptyList(m.SeverityRatings), emptyList(m.Glossary), emptyList(m.Contacts),
+			m.RiskMatrix, m.Theme, emptyList(m.Signatures),
+		})
+		return string(b)
+	}
+	if metaSig(left) != metaSig(right) {
+		changed = append(changed, "Report details")
+	}
+	if canonicalJSON(emptyList(left.Scope)) != canonicalJSON(emptyList(right.Scope)) ||
+		canonicalJSON(emptyList(left.Assets)) != canonicalJSON(emptyList(right.Assets)) {
+		changed = append(changed, "Scope and assets")
+	}
+	if canonicalJSON(emptyList(left.Evidence)) != canonicalJSON(emptyList(right.Evidence)) {
+		changed = append(changed, "Evidence register")
+	}
+	if canonicalJSON(left.Exam) != canonicalJSON(right.Exam) {
+		changed = append(changed, "Exam details")
 	}
 	seen := map[string]bool{}
 	for _, c := range changed {

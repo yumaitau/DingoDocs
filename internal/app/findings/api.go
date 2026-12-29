@@ -1093,8 +1093,26 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	reason := ""
+	if values := fields["restrictionReason"]; len(values) > 0 {
+		reason = strings.TrimSpace(values[0])
+		if jsLen(reason) > 500 {
+			return apperr.Validation(apperr.Issue{Code: "too_big", Origin: "string", Maximum: apperr.Int(500), Inclusive: apperr.Bool(true), Path: []any{"restrictionReason"}, Message: "Restriction reason must be at most 500 characters"})
+		}
+	}
+	restrictedUsers := nonNil(fields["restrictedUserIds"])
+	if len(restrictedUsers) > 100 {
+		return apperr.Validation(apperr.Issue{Code: "too_big", Origin: "array", Maximum: apperr.Int(100), Inclusive: apperr.Bool(true), Path: []any{"restrictedUserIds"}, Message: "A maximum of 100 restricted users is allowed"})
+	}
+	for i, u := range restrictedUsers {
+		u = strings.TrimSpace(u)
+		if u == "" || jsLen(u) > 128 {
+			return apperr.Validation(apperr.Issue{Code: "invalid_value", Path: []any{"restrictedUserIds", i}, Message: "Invalid restricted user identifier"})
+		}
+		restrictedUsers[i] = u
+	}
 	classification := "restricted"
-	if !actor.CanViewRestricted {
+	if !actor.CanViewRestricted && reason == "" && len(restrictedUsers) == 0 {
 		classification = "internal"
 	}
 	if values, ok := fields["classification"]; ok && len(values) > 0 && values[0] != "" {
@@ -1131,24 +1149,6 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 		if int64(len(f.data)) > maxBytes {
 			return apperr.Domain("File must be between 1 byte and " + strconv.FormatInt(maxBytes, 10) + " bytes")
 		}
-	}
-	reason := ""
-	if values := fields["restrictionReason"]; len(values) > 0 {
-		reason = strings.TrimSpace(values[0])
-		if jsLen(reason) > 500 {
-			return apperr.Validation(apperr.Issue{Code: "too_big", Origin: "string", Maximum: apperr.Int(500), Inclusive: apperr.Bool(true), Path: []any{"restrictionReason"}, Message: "Restriction reason must be at most 500 characters"})
-		}
-	}
-	restrictedUsers := nonNil(fields["restrictedUserIds"])
-	if len(restrictedUsers) > 100 {
-		return apperr.Validation(apperr.Issue{Code: "too_big", Origin: "array", Maximum: apperr.Int(100), Inclusive: apperr.Bool(true), Path: []any{"restrictedUserIds"}, Message: "A maximum of 100 restricted users is allowed"})
-	}
-	for i, u := range restrictedUsers {
-		u = strings.TrimSpace(u)
-		if u == "" || jsLen(u) > 128 {
-			return apperr.Validation(apperr.Issue{Code: "invalid_value", Path: []any{"restrictedUserIds", i}, Message: "Invalid restricted user identifier"})
-		}
-		restrictedUsers[i] = u
 	}
 	assetIDs := nonNil(fields["assetIds"])
 	if len(assetIDs) > 100 {

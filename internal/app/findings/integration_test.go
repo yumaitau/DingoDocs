@@ -825,6 +825,46 @@ values ($1,'cons-ev','dd_pat_',$2,$3,$4,'personal',$5)`, org, authz.TokenHash(co
 			t.Fatalf("consultant default duplicate upload => %d %s", consDefDup.Code, consDefDup.Body.String())
 		}
 
+		// Supplying restrictionReason without classification must NOT downgrade to internal:
+		// owners get restricted, while consultants without evidence:view_restricted are refused.
+		uploadWithReason := func(headers map[string]string, filename string, payload []byte) *httptest.ResponseRecorder {
+			var buf bytes.Buffer
+			mw := multipart.NewWriter(&buf)
+			_ = mw.WriteField("restrictionReason", "Contains live credentials")
+			ph := make(map[string][]string)
+			ph["Content-Disposition"] = []string{`form-data; name="files"; filename="` + filename + `"`}
+			ph["Content-Type"] = []string{"text/plain"}
+			part, _ := mw.CreatePart(ph)
+			_, _ = part.Write(payload)
+			_ = mw.Close()
+			req := httptest.NewRequest("POST", "/api/v1/engagements/"+engagement+"/evidence", bytes.NewReader(buf.Bytes()))
+			req.Header.Set("Content-Type", mw.FormDataContentType())
+			for k, v := range headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			f.handler.ServeHTTP(rec, req)
+			return rec
+		}
+		consReasonRec := uploadWithReason(consBearer, "cons-reason.txt", []byte("consultant secret "+f.id()))
+		if consReasonRec.Code != 400 || !strings.Contains(consReasonRec.Body.String(), "restricted-evidence permission") {
+			t.Fatalf("consultant upload with restrictionReason and omitted classification must be refused, got %d %s", consReasonRec.Code, consReasonRec.Body.String())
+		}
+		ownerReasonRec := uploadWithReason(ownerBearer, "owner-reason.txt", []byte("owner secret "+f.id()))
+		if ownerReasonRec.Code != 201 {
+			t.Fatalf("owner upload with restrictionReason and omitted classification => %d %s", ownerReasonRec.Code, ownerReasonRec.Body.String())
+		}
+		var ownerReasonOut struct {
+			Results []struct {
+				ID string `json:"id"`
+			} `json:"results"`
+		}
+		_ = json.Unmarshal(ownerReasonRec.Body.Bytes(), &ownerReasonOut)
+		_ = f.pool.QueryRow(context.Background(), `select classification::text from evidence where id = $1`, ownerReasonOut.Results[0].ID).Scan(&storedClass)
+		if storedClass != "restricted" {
+			t.Fatalf("owner upload with restrictionReason classification = %q, want restricted", storedClass)
+		}
+
 		// Service-account key with evidence:write is still refused client_visible and restricted upload,
 		// and omitting classification defaults to internal.
 		svcToken := "dd_svc_" + session.GenerateID(43)

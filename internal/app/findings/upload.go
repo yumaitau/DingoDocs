@@ -166,10 +166,10 @@ func DetectMediaType(b []byte) string {
 }
 
 var inlinePreviewTypes = map[string]bool{
-	"image/png": true, "image/jpeg": true, "image/webp": true, "video/mp4": true, "application/pdf": true,
+	"image/png": true, "image/jpeg": true, "image/webp": true,
 }
 
-// PreviewContentType mirrors previewContentType.
+// PreviewContentType mirrors previewContentType for safe inline media types.
 func PreviewContentType(mediaType string) string {
 	if inlinePreviewTypes[mediaType] {
 		return mediaType
@@ -178,12 +178,13 @@ func PreviewContentType(mediaType string) string {
 }
 
 // IsSafeInlinePreview reports whether an evidence media type is safe to render
-// inline inside a sandboxed preview tab. Active formats such as PDF and binary
-// archives (ZIP, PCAP, octet-stream) download as attachments instead.
+// inline inside a sandboxed preview tab. Active formats (PDF), Office documents
+// (DOCX), video (MP4), and binary archives (ZIP, PCAP, octet-stream) download
+// as attachments instead.
 func IsSafeInlinePreview(mediaType string) bool {
 	switch mediaType {
-	case "image/png", "image/jpeg", "image/webp", "video/mp4",
-		"text/plain", "text/csv", "application/json", "application/xml":
+	case "image/png", "image/jpeg", "image/webp",
+		"text/plain", "text/csv", "application/json", "application/xml", "application/yaml":
 		return true
 	default:
 		return false

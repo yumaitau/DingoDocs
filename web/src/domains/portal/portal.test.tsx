@@ -961,6 +961,64 @@ describe("portal security page", () => {
       assignSpy.mockRestore();
     }
   });
+
+  it("shows inline Preview only for safe evidence media types and keeps Download for PDF and ZIP", async () => {
+    const data = engagementData("standard");
+    data.evidence = [
+      {
+        id: "ev-img",
+        originalFilename: "client-shot.png",
+        mediaType: "image/png",
+        version: 1,
+        sha256: "a".repeat(64),
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "ev-pdf",
+        originalFilename: "client-doc.pdf",
+        mediaType: "application/pdf",
+        version: 1,
+        sha256: "b".repeat(64),
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "ev-zip",
+        originalFilename: "client-archive.zip",
+        mediaType: "application/zip",
+        version: 1,
+        sha256: "c".repeat(64),
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    mockFetch(() => data);
+    const router = createMemoryRouter(
+      [{ path: "/portal/engagements/:id", element: <PortalEngagementPage /> }],
+      { initialEntries: [`/portal/engagements/${engagementId}`] },
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <SessionProvider value={session}>
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </SessionProvider>,
+    );
+    expect(await screen.findByText("client-shot.png")).toBeInTheDocument();
+    expect(screen.getByText("client-doc.pdf")).toBeInTheDocument();
+    expect(screen.getByText("client-archive.zip")).toBeInTheDocument();
+    const previewLinks = screen
+      .getAllByRole("link", { name: "Preview" })
+      .filter((link) =>
+        link.getAttribute("href")?.includes("/api/v1/evidence/"),
+      );
+    expect(previewLinks).toHaveLength(1);
+    expect(previewLinks[0]).toHaveAttribute(
+      "href",
+      "/api/v1/evidence/ev-img/preview",
+    );
+  });
 });
 
 describe("latestRemediation", () => {

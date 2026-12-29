@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { CheckboxList } from "@/components/ui/checkbox-list";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api, ApiError, identityHeaders, redirectOnAuthError } from "@/lib/api";
+import { canInlinePreviewEvidence } from "@/lib/evidence";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import {
   ActionError,
@@ -241,16 +242,7 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                   ) : (
                     <>
                       <div className="mt-4 flex flex-wrap gap-2">
-                        {[
-                          "image/png",
-                          "image/jpeg",
-                          "image/webp",
-                          "video/mp4",
-                          "text/plain",
-                          "text/csv",
-                          "application/json",
-                          "application/xml",
-                        ].includes(row.mediaType) ? (
+                        {canInlinePreviewEvidence(row.mediaType) ? (
                           <Button asChild variant="secondary">
                             <a
                               href={`/api/v1/evidence/${encodeURIComponent(row.id)}/preview`}

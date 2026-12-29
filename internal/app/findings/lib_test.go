@@ -227,12 +227,36 @@ func TestUploadAcceptsJSONAndPNG(t *testing.T) {
 }
 
 func TestPreviewContentType(t *testing.T) {
-	if PreviewContentType("image/png") != "image/png" || PreviewContentType("application/pdf") != "application/pdf" {
-		t.Fatal("passive")
+	for _, mt := range []string{"image/png", "image/jpeg", "image/webp"} {
+		if PreviewContentType(mt) != mt {
+			t.Fatalf("PreviewContentType(%q) = %q", mt, PreviewContentType(mt))
+		}
 	}
-	for _, mt := range []string{"application/xml", "application/json", "text/csv"} {
+	for _, mt := range []string{"text/plain", "application/xml", "application/json", "text/csv", "application/yaml"} {
 		if PreviewContentType(mt) != "text/plain; charset=utf-8" {
 			t.Fatal(mt)
+		}
+	}
+}
+
+func TestIsSafeInlinePreview(t *testing.T) {
+	for _, mt := range []string{"image/png", "image/jpeg", "image/webp", "text/plain", "text/csv", "application/json", "application/xml", "application/yaml"} {
+		if !IsSafeInlinePreview(mt) {
+			t.Fatalf("expected %q to allow inline preview", mt)
+		}
+	}
+	for _, mt := range []string{
+		"application/pdf",
+		"application/zip",
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		"application/vnd.tcpdump.pcap",
+		"video/mp4",
+		"application/octet-stream",
+		"text/html",
+		"image/svg+xml",
+	} {
+		if IsSafeInlinePreview(mt) {
+			t.Fatalf("expected %q to force attachment download", mt)
 		}
 	}
 }

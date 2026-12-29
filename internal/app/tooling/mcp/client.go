@@ -379,8 +379,17 @@ func (c *Client) CaptureEvidence(ctx context.Context, input *jsonv.Object) (any,
 	if err := form.file("files", filename, mediaType, data); err != nil {
 		return nil, err
 	}
-	_ = form.field("classification", str(input, "classification"))
-	if reason := str(input, "restrictionReason"); reason != "" {
+	cls := str(input, "classification")
+	reason := str(input, "restrictionReason")
+	if cls == "" {
+		if reason != "" {
+			cls = "restricted"
+		} else {
+			cls = "internal"
+		}
+	}
+	_ = form.field("classification", cls)
+	if reason != "" {
 		_ = form.field("restrictionReason", reason)
 	}
 	body, contentType, err := form.close()

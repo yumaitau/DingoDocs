@@ -375,6 +375,48 @@ func TestDiffReportVersions(t *testing.T) {
 	if d2 := DiffReportVersions(left2, right2); !reflect.DeepEqual(d2.ChangedSections, []string{"cover"}) {
 		t.Fatalf("empty title diff sections = %v, want [cover]", d2.ChangedSections)
 	}
+
+	// Replacing a screenshot in options.imageDataUri, changing condition, reordering sections,
+	// or editing document metadata/scope/evidence/exam must all register as changes.
+	imgBase := func() *DocumentModel {
+		return &DocumentModel{
+			Title:          "Q4 Report",
+			Classification: "CONFIDENTIAL",
+			Sections: []ModelSection{
+				{Definition: SectionDefinition{ID: "s1", Type: "image", Title: ptr("Proof"), Options: map[string]any{"imageDataUri": "data:image/png;base64,AAA"}}},
+				{Definition: SectionDefinition{ID: "s2", Type: "prose", Title: ptr("Notes"), Condition: &ReportCondition{Field: "hasCritical", Operator: "truthy"}}, Content: ptr("Text")},
+			},
+			Scope:    []ScopeRow{{Name: "Web", Value: "app.example", Status: "in_scope"}},
+			Evidence: []EvidenceRow{{Filename: "proof.png"}},
+			Exam:     &ReportExam{OSID: "OS-12345"},
+		}
+	}
+	imgRight := imgBase()
+	imgRight.Sections[0].Definition.Options = map[string]any{"imageDataUri": "data:image/png;base64,BBB"}
+	if dImg := DiffReportVersions(imgBase(), imgRight); !reflect.DeepEqual(dImg.ChangedSections, []string{"Proof"}) {
+		t.Fatalf("screenshot replacement diff = %v, want [Proof]", dImg.ChangedSections)
+	}
+
+	condRight := imgBase()
+	condRight.Sections[1].Definition.Condition = &ReportCondition{Field: "hasHigh", Operator: "truthy"}
+	if dCond := DiffReportVersions(imgBase(), condRight); !reflect.DeepEqual(dCond.ChangedSections, []string{"Notes"}) {
+		t.Fatalf("condition edit diff = %v, want [Notes]", dCond.ChangedSections)
+	}
+
+	orderRight := imgBase()
+	orderRight.Sections[0], orderRight.Sections[1] = orderRight.Sections[1], orderRight.Sections[0]
+	if dOrd := DiffReportVersions(imgBase(), orderRight); !reflect.DeepEqual(dOrd.ChangedSections, []string{"Section order"}) {
+		t.Fatalf("section reorder diff = %v, want [Section order]", dOrd.ChangedSections)
+	}
+
+	metaRight := imgBase()
+	metaRight.Title = "Q4 Final Report"
+	metaRight.Scope = append(metaRight.Scope, ScopeRow{Name: "API", Value: "api.example", Status: "in_scope"})
+	metaRight.Evidence = append(metaRight.Evidence, EvidenceRow{Filename: "extra.txt"})
+	metaRight.Exam = &ReportExam{OSID: "OS-99999"}
+	if dMeta := DiffReportVersions(imgBase(), metaRight); !reflect.DeepEqual(dMeta.ChangedSections, []string{"Report details", "Scope and assets", "Evidence register", "Exam details"}) {
+		t.Fatalf("document-level diff = %v", dMeta.ChangedSections)
+	}
 }
 
 func TestTransitionPermission(t *testing.T) {

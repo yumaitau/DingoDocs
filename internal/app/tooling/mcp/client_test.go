@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -170,5 +171,41 @@ func TestCanParseURLIPv4NumberValidation(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("CanParseURL on huge numeric inputs took %s (expected linear time)", elapsed)
+	}
+}
+
+func TestCaptureEvidenceDefaultsToRestrictedWhenRestrictionReasonProvided(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(raw))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"ok":true,"id":"ev-1","filename":"a.txt","sha256":"abc","version":1}]}`))
+	}))
+	defer srv.Close()
+
+	c := &Client{BaseURL: srv.URL, APIKey: "dd_pat_test", HTTP: srv.Client()}
+
+	// Without classification or restrictionReason -> defaults to internal.
+	if _, err := c.CaptureEvidence(context.Background(), jsonv.NewObject(
+		"engagementId", "00000000-0000-4000-8000-000000000001",
+		"content", "plain output",
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(bodies[0], "name=\"classification\"\r\n\r\ninternal\r\n") {
+		t.Fatalf("expected internal default without restrictionReason, got: %q", bodies[0])
+	}
+
+	// With restrictionReason and omitted classification -> defaults to restricted.
+	if _, err := c.CaptureEvidence(context.Background(), jsonv.NewObject(
+		"engagementId", "00000000-0000-4000-8000-000000000001",
+		"content", "sensitive output",
+		"restrictionReason", "Contains production credentials",
+	)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(bodies[1], "name=\"classification\"\r\n\r\nrestricted\r\n") {
+		t.Fatalf("expected restricted default when restrictionReason is set, got: %q", bodies[1])
 	}
 }

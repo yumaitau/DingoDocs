@@ -1442,8 +1442,10 @@ export function ReportPage() {
                 Changes since last review request
               </h2>
               <p className="mt-1 text-xs text-slate-600">
-                Compares this draft against the snapshot captured when changes
-                were requested, so reviewers can check only what changed.
+                Compares findings, section text and screenshots, section order,
+                and report details against the snapshot captured when changes
+                were requested. Review the live preview or exports as well
+                before approving.
               </p>
               {data.reviewDiff.added.length === 0 &&
               data.reviewDiff.removed.length === 0 &&

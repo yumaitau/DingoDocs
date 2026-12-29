@@ -3376,7 +3376,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Sandboxed inline evidence preview for safe image, video, and text media types; active or binary formats (PDF, ZIP, PCAP, octet-stream) return Content-Disposition: attachment",
+            "description": "Sandboxed inline evidence preview for safe image and text media types (PNG, JPEG, WebP, plain text, CSV, JSON, XML, YAML); active, video, and binary formats (PDF, DOCX, MP4, ZIP, PCAP, octet-stream) return Content-Disposition: attachment",
             "content": {
               "*/*": {
                 "schema": {
@@ -3866,7 +3866,7 @@
                       "restricted",
                       "client_visible"
                     ],
-                    "description": "Defaults to restricted when the caller holds evidence:view_restricted, or internal otherwise (including consultants and service-account keys). Requesting restricted or client_visible requires evidence:view_restricted; service-account keys are restricted to internal."
+                    "description": "Defaults to restricted when the caller holds evidence:view_restricted or supplies restrictionReason/restrictedUserIds, or internal otherwise (including consultants and service-account keys). Requesting restricted or client_visible requires evidence:view_restricted; service-account keys are restricted to internal."
                   },
                   "retentionUntil": {
                     "type": "string",

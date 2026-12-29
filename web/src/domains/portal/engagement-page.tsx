@@ -17,6 +17,7 @@ import { Loading } from "@/components/ui/loading";
 import { Markdown } from "@/components/ui/markdown";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
+import { canInlinePreviewEvidence } from "@/lib/evidence";
 import { api, ApiError } from "@/lib/api";
 import type { AuthRecovery } from "@/lib/use-unsaved-changes";
 import { usePageTitle } from "@/lib/head";
@@ -437,15 +438,17 @@ function EngagementView({
                   <code className="text-[10px] text-slate-500">
                     SHA-256 {item.sha256.slice(0, 12)}…
                   </code>
-                  <Button asChild size="sm" variant="secondary">
-                    <a
-                      href={`/api/v1/evidence/${encodeURIComponent(item.id)}/preview`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Preview
-                    </a>
-                  </Button>
+                  {canInlinePreviewEvidence(item.mediaType) ? (
+                    <Button asChild size="sm" variant="secondary">
+                      <a
+                        href={`/api/v1/evidence/${encodeURIComponent(item.id)}/preview`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Preview
+                      </a>
+                    </Button>
+                  ) : null}
                   <form
                     action={`/api/v1/evidence/${encodeURIComponent(item.id)}/download`}
                     method="post"

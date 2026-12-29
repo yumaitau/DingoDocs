@@ -350,7 +350,7 @@ var Tools = []*Tool{
 		RequiredScopes: []string{"evidence:write"}, Annotations: writes,
 		InputSchema: Obj(
 			F("engagementId", uuid()),
-			F("classification", classification().Default("internal")),
+			F("classification", classification().Opt()),
 			F("content", Str().Min(1).Max(1_000_000).Opt()),
 			F("filePath", Str().Min(1).Max(4_096).Opt()),
 			F("filename", Str().Trim().Min(1).Max(240).Opt()),

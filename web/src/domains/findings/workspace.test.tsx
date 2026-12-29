@@ -805,7 +805,7 @@ describe("findings workspace sections", () => {
     expect(permittedBulkStatuses(false, true)).toContain("peer_reviewed");
   });
 
-  it("shows inline Preview only for safe media types and forces Download for PDF and ZIP evidence", async () => {
+  it("shows inline Preview only for safe media types and forces Download for PDF, DOCX, MP4, and ZIP evidence", async () => {
     respond(200, {
       assets: [],
       canUploadEvidence: false,
@@ -831,6 +831,16 @@ describe("findings workspace sections", () => {
           sha256: "b".repeat(64),
         },
         {
+          id: "ev-yaml",
+          originalFilename: "config.yaml",
+          mediaType: "application/yaml",
+          classification: "internal",
+          malwareScanStatus: "clean",
+          version: 1,
+          sizeBytes: 128,
+          sha256: "e".repeat(64),
+        },
+        {
           id: "ev-pdf",
           originalFilename: "manual.pdf",
           mediaType: "application/pdf",
@@ -839,6 +849,27 @@ describe("findings workspace sections", () => {
           version: 1,
           sizeBytes: 4096,
           sha256: "c".repeat(64),
+        },
+        {
+          id: "ev-docx",
+          originalFilename: "notes.docx",
+          mediaType:
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          classification: "internal",
+          malwareScanStatus: "clean",
+          version: 1,
+          sizeBytes: 4096,
+          sha256: "f".repeat(64),
+        },
+        {
+          id: "ev-mp4",
+          originalFilename: "demo.mp4",
+          mediaType: "video/mp4",
+          classification: "internal",
+          malwareScanStatus: "clean",
+          version: 1,
+          sizeBytes: 8192,
+          sha256: "1".repeat(64),
         },
         {
           id: "ev-zip",
@@ -854,15 +885,19 @@ describe("findings workspace sections", () => {
     });
     mount(<EvidenceSection {...props} />);
     expect(await screen.findByText("shot.png")).toBeInTheDocument();
+    expect(screen.getByText("config.yaml")).toBeInTheDocument();
     expect(screen.getByText("manual.pdf")).toBeInTheDocument();
+    expect(screen.getByText("notes.docx")).toBeInTheDocument();
+    expect(screen.getByText("demo.mp4")).toBeInTheDocument();
     expect(screen.getByText("capture.zip")).toBeInTheDocument();
 
     const previewLinks = screen.getAllByRole("link", { name: "Preview" });
-    expect(previewLinks).toHaveLength(2);
+    expect(previewLinks).toHaveLength(3);
     expect(previewLinks.map((link) => link.getAttribute("href"))).toEqual([
       "/api/v1/evidence/ev-png/preview",
       "/api/v1/evidence/ev-txt/preview",
+      "/api/v1/evidence/ev-yaml/preview",
     ]);
-    expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(4);
+    expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(7);
   });
 });
