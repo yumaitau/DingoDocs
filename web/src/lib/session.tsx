@@ -12,7 +12,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { createContext, useContext, type ReactNode } from "react";
-import { api, ApiError } from "./api";
+import { api, ApiError, pinPageIdentity } from "./api";
 
 const signingOutClients = new WeakSet<QueryClient>();
 
@@ -65,10 +65,19 @@ export type AppSession = {
 export const sessionQueryKey = ["app", "session"] as const;
 
 export function fetchSession(): Promise<AppSession | null> {
-  return api<AppSession>("/api/app/session").catch((error: unknown) => {
-    if (error instanceof ApiError && error.status === 401) return null;
-    throw error;
-  });
+  return api<AppSession>("/api/app/session")
+    .then((session) => {
+      if (session?.user)
+        pinPageIdentity({
+          userId: session.user.id,
+          organisationId: session.organisation?.organisationId ?? null,
+        });
+      return session;
+    })
+    .catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 401) return null;
+      throw error;
+    });
 }
 
 const SessionContext = createContext<AppSession | null | undefined>(undefined);

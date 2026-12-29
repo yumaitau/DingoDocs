@@ -10,6 +10,32 @@
 
 export const ACTION_HEADER = "X-DingoDocs-Action";
 
+// Who this page was opened as. Cookies are shared between tabs, so without it
+// text typed here could be saved as whoever signed in elsewhere since. The
+// server refuses the change instead.
+type PageIdentity = { userId: string; organisationId: string | null };
+let pageIdentity: PageIdentity | null = null;
+
+/** Remembers the first identity this page sees; later ones do not replace it. */
+export function pinPageIdentity(identity: PageIdentity) {
+  pageIdentity ??= identity;
+}
+
+/** Call when this page itself signs in or out, or joins an organisation. */
+export function resetPageIdentity() {
+  pageIdentity = null;
+}
+
+export function identityHeaders(): Record<string, string> {
+  if (!pageIdentity) return {};
+  const headers: Record<string, string> = {
+    "X-DingoDocs-User": pageIdentity.userId,
+  };
+  if (pageIdentity.organisationId)
+    headers["X-DingoDocs-Organisation"] = pageIdentity.organisationId;
+  return headers;
+}
+
 export type ApiErrorBody = {
   error?: { code?: string; message?: string; details?: unknown };
   code?: string;
@@ -63,7 +89,11 @@ export async function apiFetch(path: string, options: RequestOptions = {}) {
   const method = (rest.method ?? (body ? "POST" : "GET")).toUpperCase();
   const finalHeaders = new Headers(headers);
   finalHeaders.set("Accept", "application/json");
-  if (!SAFE.has(method)) finalHeaders.set(ACTION_HEADER, "1");
+  if (!SAFE.has(method)) {
+    finalHeaders.set(ACTION_HEADER, "1");
+    for (const [name, value] of Object.entries(identityHeaders()))
+      finalHeaders.set(name, value);
+  }
   let payload: BodyInit | undefined;
   if (body instanceof FormData) payload = body;
   else if (body !== undefined) {
@@ -91,6 +121,9 @@ export async function apiFetch(path: string, options: RequestOptions = {}) {
       Number.isFinite(retry) && retry > 0 ? retry : undefined,
     );
   }
+  // Creating or joining an organisation changes who this page acts as.
+  if (!SAFE.has(method) && path.startsWith("/api/app/authcore/"))
+    resetPageIdentity();
   return response;
 }
 

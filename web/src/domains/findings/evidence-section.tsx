@@ -12,7 +12,7 @@ import { useRef, useState, useTransition, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { CheckboxList } from "@/components/ui/checkbox-list";
 import { StatusPill } from "@/components/ui/status-pill";
-import { api, ApiError, redirectOnAuthError } from "@/lib/api";
+import { api, ApiError, identityHeaders, redirectOnAuthError } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import {
   ActionError,
@@ -555,7 +555,12 @@ export function EvidenceUploadZone({
           try {
             const response = await fetch(
               `/api/v1/engagements/${encodeURIComponent(engagementId)}/evidence`,
-              { method: "POST", body, credentials: "same-origin" },
+              {
+                method: "POST",
+                body,
+                credentials: "same-origin",
+                headers: identityHeaders(),
+              },
             );
             payload = await readUploadResponse(response);
             if (!response.ok) {

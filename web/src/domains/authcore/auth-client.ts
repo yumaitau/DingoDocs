@@ -3,6 +3,7 @@
 // of calls the SPA uses. Every call resolves to `{ data, error }` exactly
 // like better-fetch, so the ported forms keep their error handling:
 //   error = { code?, message?, status, statusText }
+import { resetPageIdentity } from "@/lib/api";
 import { twoFactorChallengePath } from "./two-factor";
 
 export const AUTH_BASE = "/api/auth";
@@ -43,6 +44,8 @@ export async function authFetch<T>(
     credentials: "include",
     body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
   });
+  // Signing in or out here is this page's own doing.
+  if (method === "POST" && response.ok) resetPageIdentity();
   const text = await response.text();
   let parsed: unknown = null;
   try {

@@ -44,6 +44,7 @@ func New(d *app.Deps, domains []Domain) (http.Handler, error) {
 	if d.Sessions != nil {
 		root.Use(httpx.CrossOriginCookie(allowed, d.Sessions.Names.SessionToken))
 	}
+	root.Use(pageIdentity(d))
 
 	root.Get("/api/health", health)
 	root.Head("/api/health", health)

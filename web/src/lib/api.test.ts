@@ -8,8 +8,11 @@ import {
   browserNavigation,
   buildUrl,
   formObject,
+  identityHeaders,
   KEEPALIVE_BODY_LIMIT,
+  pinPageIdentity,
   redirectOnAuthError,
+  resetPageIdentity,
 } from "./api";
 
 afterEach(() => vi.restoreAllMocks());
@@ -166,5 +169,33 @@ describe("api client", () => {
         new ApiError(403, { error: { code: "permission_denied" } }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("page identity", () => {
+  afterEach(() => {
+    resetPageIdentity();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends who the page was opened as with changes only, and keeps it", async () => {
+    const sent: Array<[string, Headers]> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        sent.push([String(url), new Headers(init?.headers)]);
+        return Response.json({ ok: true });
+      }),
+    );
+    pinPageIdentity({ userId: "u1", organisationId: "o1" });
+    pinPageIdentity({ userId: "u2", organisationId: "o2" });
+    await api("/api/app/engagements/x");
+    await action("/api/app/engagements/x/create", { note: "kept" });
+    expect(sent[0][1].get("X-DingoDocs-User")).toBeNull();
+    expect(sent[1][1].get("X-DingoDocs-User")).toBe("u1");
+    expect(sent[1][1].get("X-DingoDocs-Organisation")).toBe("o1");
+    // Joining an organisation is this page's own change of identity.
+    await action("/api/app/authcore/create-organisation", { name: "New" });
+    expect(identityHeaders()).toEqual({});
   });
 });
