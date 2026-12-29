@@ -1,0 +1,100 @@
+package authcore_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"dingodocs/internal/authz"
+)
+
+// A second invitation replaces the first, members cannot be invited, and the
+// invited person is told why a link no longer works.
+func TestInvitationLinksStayInStepWithTheLatestDecision(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+	port := securityPort(h)
+	org := h.createOrg("Invitation org")
+	ownerEmail, inviteeEmail := unique("owner"), unique("invitee")
+	owner := h.createUser(ownerEmail, pw, true, false)
+	admin := h.createUser(unique("admin"), pw, true, false)
+	invitee := h.createUser(inviteeEmail, pw, true, false)
+	h.addMember(org, owner, "organisation_owner")
+	h.addMember(org, admin, "organisation_administrator")
+	ownerActor := authz.Actor{OrganisationID: org, UserID: owner}
+	adminActor := authz.Actor{OrganisationID: org, UserID: admin}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := h.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tokenOf := func() string {
+		link := h.mail.last(inviteeEmail)
+		return link[strings.LastIndex(link, "/")+1:]
+	}
+
+	if _, err := port.CreateSecureInvitation(ctx, ownerActor, ownerEmail, "consultant"); !strings.Contains(domainMessage(err), "already a member") {
+		t.Fatal("invited an existing member:", err)
+	}
+
+	// The owner offers a privileged role; an administrator may not withdraw it.
+	if _, err := port.CreateSecureInvitation(ctx, ownerActor, inviteeEmail, "organisation_owner"); err != nil {
+		t.Fatal(err)
+	}
+	ownerRole := tokenOf()
+	if _, err := port.CreateSecureInvitation(ctx, adminActor, inviteeEmail, "consultant"); !strings.Contains(domainMessage(err), "more privileged role") {
+		t.Fatal("replaced a more privileged invitation:", err)
+	}
+	// The owner corrects the role: the first link must stop working.
+	if _, err := port.CreateSecureInvitation(ctx, ownerActor, inviteeEmail, "consultant"); err != nil {
+		t.Fatal(err)
+	}
+	consultant := tokenOf()
+	if n := h.auditCount(`organisation_id = $1 and action = 'invitation.revoked' and metadata->>'replaced' = 'true'`, org); n != 1 {
+		t.Fatal("replacement audit", n)
+	}
+
+	c := h.signIn(inviteeEmail, pw, ip(211))
+	lookup := func(token string) (int, map[string]any, string) {
+		r := c.do("GET", "/api/app/authcore/invite/"+token, nil, nil)
+		return r.status, r.body, r.raw
+	}
+	if status, _, raw := lookup(ownerRole); status == 200 || !strings.Contains(raw, "withdrawn or replaced") {
+		t.Fatal(status, raw)
+	}
+	if status, body, raw := lookup(consultant); status != 200 || body["organisationName"] != "Invitation org" || body["role"] != "consultant" {
+		t.Fatal(status, raw)
+	}
+	if status, _, raw := lookup(uuid.NewString() + uuid.NewString()); status == 200 || !strings.Contains(raw, "is not for "+inviteeEmail) {
+		t.Fatal(status, raw)
+	}
+	// Somebody else signed in learns nothing about the invitation.
+	other := h.signIn(ownerEmail, pw, ip(212))
+	if r := other.do("GET", "/api/app/authcore/invite/"+consultant, nil, nil); r.status == 200 || strings.Contains(r.raw, "Invitation org") {
+		t.Fatal(r.status, r.raw)
+	}
+
+	exec(`update organisation_invitations set expires_at = now() - interval '1 minute' where email = $1 and revoked_at is null`, inviteeEmail)
+	if status, _, raw := lookup(consultant); status == 200 || !strings.Contains(raw, "has expired") {
+		t.Fatal(status, raw)
+	}
+
+	// An accepted invitation is reported as already a member.
+	if _, err := port.CreateSecureInvitation(ctx, ownerActor, inviteeEmail, "consultant"); err != nil {
+		t.Fatal(err)
+	}
+	fresh := tokenOf()
+	if _, err := port.AcceptSecureInvitation(ctx, invitee, inviteeEmail, fresh); err != nil {
+		t.Fatal(err)
+	}
+	if status, body, raw := lookup(fresh); status != 200 || body["alreadyMember"] != true {
+		t.Fatal(status, raw)
+	}
+	var live int
+	if err := h.pool.QueryRow(ctx, `select count(*) from organisation_invitations where organisation_id = $1 and accepted_at is null and revoked_at is null`, org).Scan(&live); err != nil || live != 0 {
+		t.Fatal("pending invitations left", live, err)
+	}
+}

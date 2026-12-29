@@ -389,6 +389,13 @@ describe("settings page member roles", () => {
               role: "consultant",
               expiresAtLabel: "30 Dec",
             },
+            {
+              id: "inv-late",
+              email: "late@example.test",
+              role: "consultant",
+              expiresAtLabel: "1 Dec",
+              expired: true,
+            },
           ],
           retentionPreview: [],
           retentionBytesLabel: "0 B",
@@ -475,5 +482,13 @@ describe("settings page member roles", () => {
     );
     expect(await screen.findByText("MFA requirement saved.")).toBeVisible();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: sessionQueryKey });
+    expect(
+      await screen.findByText(
+        /late@example\.test · consultant · expired 1 Dec/,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/new-cons@example\.test · consultant · expires 30 Dec/),
+    ).toBeVisible();
   });
 });

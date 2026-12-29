@@ -1,7 +1,7 @@
 // Ports src/app/onboarding/page.tsx and src/app/invite/[token]/page.tsx.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
-import { Navigate, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import {
   action,
@@ -75,6 +75,11 @@ export function OnboardingPage() {
           Create an organisation
         </h1>
         <p className="mt-2 max-w-[55ch] text-sm leading-6 text-slate-600">
+          Joining a team that already uses DingoDocs? Don&apos;t create one
+          here. Open the link in your invitation email, or ask them to send a
+          new one.
+        </p>
+        <p className="mt-2 max-w-[55ch] text-sm leading-6 text-slate-600">
           Organisation boundaries isolate clients, engagements, evidence,
           reports, and team access.
         </p>
@@ -121,9 +126,12 @@ export function InvitationPage() {
   const invitation = useQuery({
     queryKey: ["authcore", "invite", token],
     queryFn: () =>
-      api<{ email: string }>(
-        `/api/app/authcore/invite/${encodeURIComponent(token)}`,
-      ),
+      api<{
+        email: string;
+        organisationName?: string;
+        role?: string;
+        alreadyMember?: boolean;
+      }>(`/api/app/authcore/invite/${encodeURIComponent(token)}`),
     retry: false,
   });
   const signInPath = `/sign-in?next=${encodeURIComponent(`/invite/${encodeURIComponent(token)}`)}`;
@@ -180,10 +188,25 @@ export function InvitationPage() {
     <main className="mx-auto grid min-h-screen max-w-lg place-items-center p-6">
       <section className="w-full rounded-xl border bg-paper p-8 text-center shadow-sm">
         <h1 className="text-2xl font-semibold">Organisation invitation</h1>
-        <p className="mt-3 text-sm text-slate-600">
-          Accept this invitation as {invitation.data?.email ?? ""}. Invitations
-          expire after 72 hours and can only be used once.
-        </p>
+        {invitation.data?.alreadyMember ? (
+          <p className="mt-3 text-sm text-slate-600">
+            You are already a member of {invitation.data.organisationName}.{" "}
+            <Link
+              to="/dashboard"
+              className="font-medium text-[var(--harbour-700)] underline-offset-4 hover:underline"
+            >
+              Open DingoDocs
+            </Link>
+          </p>
+        ) : invitation.error ? null : (
+          <p className="mt-3 text-sm text-slate-600">
+            {invitation.data?.organisationName
+              ? `Join ${invitation.data.organisationName} as ${invitation.data.role?.replaceAll("_", " ")}. `
+              : ""}
+            Accept this invitation as {invitation.data?.email ?? ""}.
+            Invitations expire after 72 hours and can only be used once.
+          </p>
+        )}
         <form onSubmit={accept} className="mt-6">
           {error || loadError ? (
             <p
@@ -193,9 +216,11 @@ export function InvitationPage() {
               {error || loadError}
             </p>
           ) : null}
-          <Button size="lg" disabled={pending || !invitation.data}>
-            Accept invitation
-          </Button>
+          {invitation.data?.alreadyMember ? null : (
+            <Button size="lg" disabled={pending || !invitation.data}>
+              Accept invitation
+            </Button>
+          )}
         </form>
         <p className="mt-6 text-sm text-slate-600">
           Not your account?{" "}

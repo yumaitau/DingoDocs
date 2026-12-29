@@ -221,6 +221,9 @@ func (s *AccountSecurity) CreateSecureInvitation(ctx context.Context, a authz.Ac
 		if !authz.CanGrantRole(actorRole, authz.Role(role)) {
 			return apperr.Domain("Cannot invite a more privileged role")
 		}
+		if err := s.replacePendingInvitations(ctx, a, actorRole, emailAddr); err != nil {
+			return err
+		}
 		if err := q.QueryRow(ctx, `insert into organisation_invitations (organisation_id, email, role, token_hash, invited_by, expires_at)
 values ($1, $2, $3, $4, $5, $6) returning id`, a.OrganisationID, emailAddr, role, sha256Hex(token), a.UserID, time.Now().Add(72*time.Hour)).Scan(&id); err != nil {
 			return err
@@ -241,6 +244,90 @@ values ($1, $2, $3, $4, $5, $6) returning id`, a.OrganisationID, emailAddr, role
 	s.d.Events.Emit(ctx, events.Event{OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "invitation.sent",
 		Title: "Invitation sent", ActionURL: "/team", Payload: map[string]any{"invitationId": id, "role": role}})
 	return id, nil
+}
+
+// replacePendingInvitations makes room for a new invitation: it refuses an
+// address that already belongs to a member, and withdraws the address's earlier
+// links so that only the newest role can be accepted. An earlier invitation for
+// a role the actor cannot grant is not theirs to withdraw.
+func (s *AccountSecurity) replacePendingInvitations(ctx context.Context, a authz.Actor, actorRole authz.Role, emailAddr string) error {
+	q := s.d.DB.Q(ctx)
+	var member bool
+	if err := q.QueryRow(ctx, `select exists (select 1 from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`, a.OrganisationID, emailAddr).Scan(&member); err != nil {
+		return err
+	}
+	if member {
+		return apperr.Domain(emailAddr + " is already a member of this organisation. Change their role under Members instead.")
+	}
+	rows, err := q.Query(ctx, `select id::text, role::text, expires_at > now() from organisation_invitations
+where organisation_id = $1 and email = $2 and accepted_at is null and revoked_at is null for update`, a.OrganisationID, emailAddr)
+	if err != nil {
+		return err
+	}
+	type pending struct {
+		id, role string
+		live     bool
+	}
+	earlier, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (p pending, err error) {
+		err = row.Scan(&p.id, &p.role, &p.live)
+		return p, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, p := range earlier {
+		if p.live && !authz.CanGrantRole(actorRole, authz.Role(p.role)) {
+			return apperr.Domain("There is already an invitation for a more privileged role. Ask an owner to revoke it first.")
+		}
+		if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, p.id, a.OrganisationID); err != nil {
+			return err
+		}
+		if err := s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "invitation.revoked",
+			TargetType: "invitation", TargetID: p.id, Metadata: map[string]any{"replaced": true}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// InvitationView is what a signed-in person may know about a link sent to them.
+type InvitationView struct {
+	Email            string `json:"email"`
+	OrganisationName string `json:"organisationName,omitempty"`
+	Role             string `json:"role,omitempty"`
+	AlreadyMember    bool   `json:"alreadyMember,omitempty"`
+}
+
+// LookupInvitation says whether the signed-in user can accept a link, and if
+// not, why and what to do next. Only the invited address learns anything about
+// an invitation.
+func (s *AccountSecurity) LookupInvitation(ctx context.Context, userID, userEmail, token string) (InvitationView, error) {
+	view := InvitationView{Email: userEmail}
+	var org, role string
+	var accepted, revoked, member bool
+	var expired bool
+	err := s.d.DB.System().QueryRow(ctx, `select o.name, i.role::text, i.accepted_at is not null, i.revoked_at is not null, i.expires_at <= now(),
+  exists (select 1 from organisation_members m where m.organisation_id = i.organisation_id and m.user_id = $3 and m.deleted_at is null)
+from organisation_invitations i join organisations o on o.id = i.organisation_id and o.deleted_at is null
+where i.token_hash = $1 and i.email = $2`, sha256Hex(token), strings.ToLower(strings.TrimSpace(userEmail)), userID).Scan(&org, &role, &accepted, &revoked, &expired, &member)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return view, apperr.Domain("This invitation link is not for " + userEmail + ". Sign in with the address it was sent to, or ask for a new invitation.")
+	case err != nil:
+		return view, err
+	case member:
+		view.OrganisationName, view.AlreadyMember = org, true
+		return view, nil
+	case revoked:
+		return view, apperr.Domain("This invitation was withdrawn or replaced by a newer one. Use the latest email from " + org + ", or ask them for a new invitation.")
+	case accepted:
+		return view, apperr.Domain("This invitation has already been used. Ask " + org + " for a new one.")
+	case expired:
+		return view, apperr.Domain("This invitation to " + org + " has expired. Ask them to send you a new one.")
+	}
+	view.OrganisationName, view.Role = org, role
+	return view, nil
 }
 
 // ListPendingInvitations mirrors listPendingInvitations.

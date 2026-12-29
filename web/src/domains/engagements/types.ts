@@ -185,6 +185,7 @@ export type Workspace = {
   rules: Rules[];
   members: Member[];
   availableMembers: AvailableMember[];
+  formerMembers?: Array<{ userId: string; name: string }>;
   ruleAcknowledgements: Array<{ rulesId: string; userId: string }>;
   notes: Note[];
   timeline: TimelineEvent[];

@@ -219,11 +219,12 @@ type pendingInvitation struct {
 	ExpiresAt db.Time `json:"expiresAt"`
 	// ExpiresAtLabel is formatDateTime(expiresAt, context.timeZone).
 	ExpiresAtLabel string `json:"expiresAtLabel"`
+	Expired        bool   `json:"expired"`
 }
 
 // ListPendingInvitations mirrors listPendingInvitations.
 func (h *handler) ListPendingInvitations(ctx context.Context, organisationID, timeZone string) ([]pendingInvitation, error) {
-	rows, err := h.d.DB.Q(ctx).Query(ctx, `select id, email, role::text, expires_at from organisation_invitations
+	rows, err := h.d.DB.Q(ctx).Query(ctx, `select id, email, role::text, expires_at, expires_at <= now() from organisation_invitations
 where organisation_id = $1 and accepted_at is null and revoked_at is null order by created_at desc, id desc`, organisationID)
 	if err != nil {
 		return nil, err
@@ -232,7 +233,7 @@ where organisation_id = $1 and accepted_at is null and revoked_at is null order 
 	out := []pendingInvitation{}
 	for rows.Next() {
 		var p pendingInvitation
-		if err := rows.Scan(&p.ID, &p.Email, &p.Role, &p.ExpiresAt.Time); err != nil {
+		if err := rows.Scan(&p.ID, &p.Email, &p.Role, &p.ExpiresAt.Time, &p.Expired); err != nil {
 			return nil, err
 		}
 		p.ExpiresAtLabel = FormatDateTime(&p.ExpiresAt.Time, timeZone)

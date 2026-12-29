@@ -329,7 +329,8 @@ func (a *appAPI) createOrganisation(w http.ResponseWriter, r *http.Request) {
 
 // ---- invitations ----
 
-// invitation mirrors InvitationPage data (email of the signed-in user).
+// invitation is the InvitationPage data: what the signed-in user can do with
+// this link.
 func (a *appAPI) invitation(w http.ResponseWriter, r *http.Request) {
 	httpx.NoStore(w)
 	s, err := a.d.Auth.RequireSession(w, r)
@@ -337,9 +338,12 @@ func (a *appAPI) invitation(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, struct {
-		Email string `json:"email"`
-	}{s.User.Email})
+	view, err := a.security.LookupInvitation(r.Context(), s.User.ID, s.User.Email, chi.URLParam(r, "token"))
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
 // acceptInvitation mirrors acceptInvitationAction(token).

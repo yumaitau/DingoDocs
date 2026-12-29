@@ -54,6 +54,17 @@ import {
 
 const P = "/api/app/engagements";
 
+/** Names for everyone in the engagement's records, including people who left. */
+function namesOf(workspace: Workspace) {
+  return new Map(
+    [
+      ...(workspace.formerMembers ?? []),
+      ...workspace.availableMembers,
+      ...workspace.members,
+    ].map((member) => [member.userId, member.name]),
+  );
+}
+
 function lazySection(
   load: () => Promise<Record<string, unknown>>,
   name: string,
@@ -321,12 +332,7 @@ function MethodologySection({
     workspace.engagement.status === "cancelled";
   const canApplyRunbook = (workspace.canEditEngagement ?? true) && !readOnly;
   const canUpdateStep = (workspace.canManageScope ?? true) && !readOnly;
-  const memberNames = new Map(
-    [...workspace.availableMembers, ...workspace.members].map((member) => [
-      member.userId,
-      member.name,
-    ]),
-  );
+  const memberNames = namesOf(workspace);
   const allSteps = runbooks.flatMap((runbook) => runbook.steps);
   const stepCount = allSteps.length;
   const finishedCount = allSteps.filter(finishedStep).length;
@@ -1597,13 +1603,7 @@ function NotesSection({
   const canWrite = (workspace.canManageScope ?? true) && !readOnly;
   const canEditEngagement = Boolean(workspace.canEditEngagement);
   const canApproveFindings = Boolean(workspace.canApproveFindings);
-  const memberNames = new Map<string, string>();
-  for (const member of workspace.availableMembers) {
-    memberNames.set(member.userId, member.name);
-  }
-  for (const member of workspace.members) {
-    memberNames.set(member.userId, member.name);
-  }
+  const memberNames = namesOf(workspace);
   const needle = search.trim().toLowerCase();
   const hasFilter = Boolean(needle || kindFilter || visibilityFilter);
   const filteredNotes = hasFilter
@@ -2142,13 +2142,7 @@ function TimelineSection({
   const canWrite = (workspace.canManageScope ?? true) && !readOnly;
   const canEditEngagement = Boolean(workspace.canEditEngagement);
   const canApproveFindings = Boolean(workspace.canApproveFindings);
-  const memberNames = new Map<string, string>();
-  for (const member of workspace.availableMembers) {
-    memberNames.set(member.userId, member.name);
-  }
-  for (const member of workspace.members) {
-    memberNames.set(member.userId, member.name);
-  }
+  const memberNames = namesOf(workspace);
   const approvedRules =
     workspace.rules.find((rule) => Boolean(rule.approvedAt)) ??
     workspace.rules[0];
@@ -2596,13 +2590,14 @@ function TasksSection({
     workspace.engagement.status === "archived" ||
     workspace.engagement.status === "cancelled";
   const canCreate = (workspace.canManageScope ?? true) && !readOnly;
-  const memberNames = new Map<string, string>();
-  for (const member of workspace.availableMembers) {
-    memberNames.set(member.userId, member.name);
-  }
-  for (const member of workspace.members) {
-    memberNames.set(member.userId, member.name);
-  }
+  const memberNames = namesOf(workspace);
+  const formerIds = new Set(
+    (workspace.formerMembers ?? []).map((member) => member.userId),
+  );
+  const assigneeName = (id: string) =>
+    formerIds.has(id)
+      ? `${memberNames.get(id)} (former member)`
+      : memberNames.get(id);
   const filterAssignees = Array.from(
     new Map([
       ...workspace.members.map((m) => [m.userId, m.name] as const),
@@ -2612,7 +2607,7 @@ function TasksSection({
           (t) =>
             [
               t.assigneeId!,
-              memberNames.get(t.assigneeId!) ?? "Team member",
+              assigneeName(t.assigneeId!) ?? "Team member",
             ] as const,
         ),
     ]).entries(),
@@ -2823,7 +2818,7 @@ function TasksSection({
       >
         {filteredTasks.map((task) => {
           const assigneeLabel = task.assigneeId
-            ? `Assigned to ${memberNames.get(task.assigneeId) ?? "team member"}`
+            ? `Assigned to ${assigneeName(task.assigneeId) ?? "team member"}`
             : "Unassigned";
           const isEditing = canCreate && editingTaskId === task.id;
           return (
@@ -3055,13 +3050,7 @@ function TimeSection({
     workspace.engagement.status === "cancelled";
   const canLog = (workspace.canManageScope ?? true) && !readOnly;
   const canEditEngagement = Boolean(workspace.canEditEngagement);
-  const memberNames = new Map<string, string>();
-  for (const member of workspace.availableMembers) {
-    memberNames.set(member.userId, member.name);
-  }
-  for (const member of workspace.members) {
-    memberNames.set(member.userId, member.name);
-  }
+  const memberNames = namesOf(workspace);
   let total = 0;
   let billableHours = 0;
   let nonBillableHours = 0;

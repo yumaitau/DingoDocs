@@ -2269,4 +2269,23 @@ describe("Managed engagement workspace sections", () => {
       await screen.findByText("Imported 2 events (ghostwriter format)."),
     ).toBeInTheDocument();
   });
+
+  it("names a departed assignee on their tasks and in the owner filter", async () => {
+    const workspace = sampleWorkspace({
+      formerMembers: [{ userId: "gone-1", name: "Sam Tester" }],
+    });
+    workspace.tasks = [
+      { ...workspace.tasks[0], assigneeId: "gone-1", dueAt: null },
+    ];
+    stubWorkspaceApi(workspace);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Tasks" />);
+    expect(
+      await screen.findByText(/Assigned to Sam Tester \(former member\)/),
+    ).toBeVisible();
+    expect(
+      within(screen.getByLabelText("Owner filter")).getByRole("option", {
+        name: "Sam Tester (former member)",
+      }),
+    ).toBeInTheDocument();
+  });
 });

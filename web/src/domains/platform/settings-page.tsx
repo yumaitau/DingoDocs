@@ -38,6 +38,7 @@ type SettingsData = {
     email: string;
     role: string;
     expiresAtLabel: string;
+    expired?: boolean;
   }>;
   retentionPreview: Array<{
     id: string;
@@ -187,7 +188,8 @@ export default function SettingsPage() {
                 >
                   <span className="min-w-0 flex-1 wrap-anywhere">
                     {invitation.email} · {invitation.role.replaceAll("_", " ")}{" "}
-                    · expires {invitation.expiresAtLabel}
+                    · {invitation.expired ? "expired" : "expires"}{" "}
+                    {invitation.expiresAtLabel}
                   </span>
                   <form onSubmit={revokeInvite.onSubmit}>
                     <input

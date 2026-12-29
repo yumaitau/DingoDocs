@@ -639,6 +639,13 @@ type availableMember struct {
 	Email  string `json:"email"`
 }
 
+// formerMember names someone who appears in the engagement's records but can
+// no longer be assigned, so their work still says who did it.
+type formerMember struct {
+	UserID string `json:"userId"`
+	Name   string `json:"name"`
+}
+
 type ackRow struct {
 	RulesID        string  `json:"rulesId"`
 	UserID         string  `json:"userId"`
@@ -655,6 +662,7 @@ type Workspace struct {
 	Rules                []Rules           `json:"rules"`
 	Members              []memberRow       `json:"members"`
 	AvailableMembers     []availableMember `json:"availableMembers"`
+	FormerMembers        []formerMember    `json:"formerMembers"`
 	RuleAcknowledgements []ackRow          `json:"ruleAcknowledgements"`
 	Notes                []Note            `json:"notes"`
 	Timeline             []TimelineEvent   `json:"timeline"`
@@ -769,6 +777,23 @@ order by u.name asc, m.user_id asc`, org)
 	if ws.AvailableMembers, err = collect(rows, err, func(row pgx.Row) (availableMember, error) {
 		var m availableMember
 		return m, row.Scan(&m.UserID, &m.Role, &m.Name, &m.Email)
+	}); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `select u.id::text, u.name from users u where u.id in (
+  select author_id from notes where organisation_id = $1 and engagement_id = $2 and deleted_at is null
+  union select consultant_id from timeline_events where organisation_id = $1 and engagement_id = $2
+  union select assignee_id from tasks where organisation_id = $1 and engagement_id = $2
+  union select user_id from time_entries where organisation_id = $1 and engagement_id = $2
+  union select s.completed_by from engagement_runbook_steps s join engagement_runbooks r on r.id = s.engagement_runbook_id
+    where r.organisation_id = $1 and r.engagement_id = $2)
+and not exists (select 1 from organisation_members m where m.organisation_id = $1 and m.user_id = u.id and m.deleted_at is null
+  and m.role not in ('client_user', 'client_administrator')
+  and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now())))
+order by u.name asc, u.id asc`, org, engagementID)
+	if ws.FormerMembers, err = collect(rows, err, func(row pgx.Row) (formerMember, error) {
+		var m formerMember
+		return m, row.Scan(&m.UserID, &m.Name)
 	}); err != nil {
 		return nil, err
 	}

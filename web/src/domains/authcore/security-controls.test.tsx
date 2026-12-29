@@ -139,9 +139,60 @@ describe("SecurityControls", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "Invitation expired or revoked",
       );
+      expect(screen.queryByText(/Accept this invitation as/)).toBeNull();
       expect(
         screen.getByRole("button", { name: "Accept invitation" }),
       ).toBeDisabled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("names what is being joined, and offers no button to a member", async () => {
+    let body: Record<string, unknown> = {
+      email: "new@example.test",
+      organisationName: "Kite Security",
+      role: "client_user",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(body)),
+    );
+    const open = () =>
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <MemoryRouter initialEntries={["/invite/abcdefghijklmnop1234"]}>
+            <Routes>
+              <Route path="/invite/:token" element={<InvitationPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    try {
+      const first = open();
+      expect(
+        await screen.findByText(/Join Kite Security as client user\./),
+      ).toBeVisible();
+      first.unmount();
+      body = {
+        email: "new@example.test",
+        organisationName: "Kite Security",
+        alreadyMember: true,
+      };
+      open();
+      expect(
+        await screen.findByText(/already a member of Kite Security/),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("link", { name: "Open DingoDocs" }),
+      ).toHaveAttribute("href", "/dashboard");
+      expect(
+        screen.queryByRole("button", { name: "Accept invitation" }),
+      ).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }
