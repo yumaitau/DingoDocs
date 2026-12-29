@@ -50,7 +50,7 @@ func notificationVisibilitySQL(actor authz.Actor, args *db.Args) string {
 	if actor.IsClient() {
 		usr := args.Add(actor.UserID)
 		return `(` +
-			`notifications.action_url is null or notifications.action_url = '/portal' ` +
+			`notifications.action_url is null or notifications.action_url = '/portal' or notifications.action_url = '/portal/security' ` +
 			`or (notifications.action_url ~* '^/(?:portal/)?engagements/[0-9a-f-]{36}' and exists (` +
 			`select 1 from client_contacts cc ` +
 			`join engagement_contacts ec on ec.contact_id = cc.id and ec.organisation_id = cc.organisation_id ` +

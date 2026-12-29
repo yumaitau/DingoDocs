@@ -731,19 +731,126 @@ values ($1, 'Standard Matrix', '{"likelihood":[],"impact":[],"ratings":[]}'::jso
 		t.Fatalf("repeated handover import failed: %s", gotAgain)
 	}
 
-	// Same-org re-import must not mutate an already-approved scope version's
-	// items, nor inject a higher-numbered approved scope version without SoD.
-	tamperedSameOrg := strings.Replace(bundleJSON, "https://portal.handover.example", "https://tampered.example", 10)
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	fw, _ := mw.CreateFormFile("file", "tampered-same.json")
-	_, _ = fw.Write([]byte(tamperedSameOrg))
-	_ = mw.Close()
-	rec := h.do("POST", "/api/app/importsexchange/import-organisation-bundle", &buf, map[string]string{"Cookie": cookieA, "Content-Type": mw.FormDataContentType()})
-	if rec.Code != 200 {
-		t.Fatalf("same-org re-import => %d %s", rec.Code, rec.Body.String())
+	// Same-org re-import must actually run (strip checksum after editing) and
+	// must not mutate an already-approved scope version's items.
+	var sameOrgBundle map[string]any
+	if err := json.Unmarshal([]byte(bundleJSON), &sameOrgBundle); err != nil {
+		t.Fatal(err)
+	}
+	delete(sameOrgBundle, "checksum")
+	if items, ok := sameOrgBundle["scopeItems"].([]any); ok && len(items) > 0 {
+		if item, ok := items[0].(map[string]any); ok {
+			item["value"] = "https://tampered.example"
+		}
+	}
+	sameOrgBytes, err := json.Marshal(sameOrgBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadJSON := func(cookie string, payload []byte, allowDiff bool) (string, string) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		fw, _ := mw.CreateFormFile("file", "bundle.json")
+		_, _ = fw.Write(payload)
+		if allowDiff {
+			_ = mw.WriteField("allowDifferentOrganisation", "true")
+		}
+		_ = mw.Close()
+		rec := h.do("POST", "/api/app/importsexchange/import-organisation-bundle", &buf, map[string]string{"Cookie": cookie, "Content-Type": mw.FormDataContentType()})
+		if rec.Code != 200 {
+			t.Fatalf("import => %d %s", rec.Code, rec.Body.String())
+		}
+		var env struct {
+			Data struct {
+				Message string `json:"message"`
+				Error   string `json:"error"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+			t.Fatalf("decode import response %s: %v", rec.Body.String(), err)
+		}
+		return env.Data.Message, env.Data.Error
+	}
+	sameMsg, sameErr := uploadJSON(cookieA, sameOrgBytes, false)
+	if sameErr != "" || !strings.Contains(sameMsg, "Imported clients=1") {
+		t.Fatalf("same-org re-import failed: msg=%q err=%q", sameMsg, sameErr)
 	}
 	if n := h.scalar(`select count(*) from scope_items where organisation_id = $1 and scope_version_id = $2 and value = 'https://portal.handover.example'`, orgA, svA).(int64); n != 1 {
 		t.Fatalf("approved scope item was mutated by re-import! count=%d", n)
+	}
+
+	// Cross-organisation import must always allocate fresh IDs (never overwrite
+	// existing destination records whose UUID appears in a crafted bundle),
+	// keep multi-version template histories under one disambiguated stable_key,
+	// and ignore scope items whose scopeVersionId belongs to another engagement.
+	destClientID, destEngID := h.engagement(orgB)
+	h.exec(`update clients set name = 'Protected Destination Client' where id = $1`, destClientID)
+	destFindingID := newUUID()
+	h.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity)
+values ($1, $2, $3, 'DEST-001', 'Protected Destination Finding', 'draft', 'medium')`, destFindingID, orgB, destEngID)
+	h.exec(`insert into finding_templates (organisation_id, stable_key, version, title, summary, technical_description, severity, remediation)
+values ($1, 'series-key', 1, 'Destination Series v1', 'Summary', 'Tech', 'low', 'Fix')`, orgB)
+
+	engOneID, engTwoID := newUUID(), newUUID()
+	svOneID, svTwoID := newUUID(), newUUID()
+	crafted := map[string]any{
+		"organisation": map[string]any{"id": orgA, "name": "Handover Source Firm"},
+		"clients": []any{
+			map[string]any{"id": destClientID, "name": "Attacker Overwrite Client"},
+		},
+		"engagements": []any{
+			map[string]any{"id": engOneID, "clientId": destClientID, "name": "Eng One", "reference": "CRAFT-1"},
+			map[string]any{"id": engTwoID, "clientId": destClientID, "name": "Eng Two", "reference": "CRAFT-2"},
+		},
+		"scopeVersions": []any{
+			map[string]any{"id": svOneID, "engagementId": engOneID, "version": 1, "status": "approved"},
+			map[string]any{"id": svTwoID, "engagementId": engTwoID, "version": 1, "status": "approved"},
+		},
+		"scopeItems": []any{
+			map[string]any{"id": newUUID(), "engagementId": engOneID, "scopeVersionId": svTwoID, "name": "Cross-Engagement Item", "type": "web_application", "value": "https://mismatch.example"},
+			map[string]any{"id": newUUID(), "engagementId": engOneID, "scopeVersionId": svOneID, "name": "Matched Item", "type": "web_application", "value": "https://matched.example"},
+		},
+		"findings": []any{
+			map[string]any{"id": destFindingID, "engagementId": engOneID, "identifier": "CRAFT-F1", "title": "Attacker Overwrite Finding", "severity": "high"},
+		},
+		"findingTemplates": []any{
+			map[string]any{"id": newUUID(), "stableKey": "series-key", "version": 1, "title": "Imported Series v1", "summary": "S1", "technicalDescription": "T1", "severity": "high", "remediation": "R1"},
+			map[string]any{"id": newUUID(), "stableKey": "series-key", "version": 2, "title": "Imported Series v2", "summary": "S2", "technicalDescription": "T2", "severity": "high", "remediation": "R2"},
+		},
+	}
+	craftedBytes, err := json.Marshal(crafted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	craftMsg, craftErr := uploadJSON(cookieB, craftedBytes, true)
+	if craftErr != "" || !strings.Contains(craftMsg, "clients=1 engagements=2 findings=1 templates=2") || !strings.Contains(craftMsg, "scopeVersions=2 scopeItems=1") {
+		t.Fatalf("crafted cross-org import unexpected result: msg=%q err=%q", craftMsg, craftErr)
+	}
+	if name := h.scalar(`select name from clients where id = $1`, destClientID).(string); name != "Protected Destination Client" {
+		t.Fatalf("destination client overwritten by cross-org UUID collision: %q", name)
+	}
+	if title := h.scalar(`select title from findings where id = $1`, destFindingID).(string); title != "Protected Destination Finding" {
+		t.Fatalf("destination finding overwritten by cross-org UUID collision: %q", title)
+	}
+	if n := h.scalar(`select count(*) from scope_items where organisation_id = $1 and value = 'https://mismatch.example'`, orgB).(int64); n != 0 {
+		t.Fatalf("mismatched engagement/scopeVersion item was imported: count=%d", n)
+	}
+	if n := h.scalar(`select count(*) from scope_items where organisation_id = $1 and value = 'https://matched.example'`, orgB).(int64); n != 1 {
+		t.Fatalf("matched scope item missing: count=%d", n)
+	}
+	// Destination's original 'series-key' must still have only version 1, and
+	// both imported versions must share one disambiguated stable_key.
+	if n := h.scalar(`select count(*) from finding_templates where organisation_id = $1 and stable_key = 'series-key'`, orgB).(int64); n != 1 {
+		t.Fatalf("destination 'series-key' count = %d, want 1 (imported v2 must not graft onto it)", n)
+	}
+	var importedSeriesKey1, importedSeriesKey2 string
+	if err := h.pool.QueryRow(h.ctx, `select stable_key from finding_templates where organisation_id = $1 and title = 'Imported Series v1'`, orgB).Scan(&importedSeriesKey1); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(h.ctx, `select stable_key from finding_templates where organisation_id = $1 and title = 'Imported Series v2'`, orgB).Scan(&importedSeriesKey2); err != nil {
+		t.Fatal(err)
+	}
+	if importedSeriesKey1 == "series-key" || importedSeriesKey1 != importedSeriesKey2 {
+		t.Fatalf("imported template history split: v1=%q v2=%q, want same non-'series-key' key", importedSeriesKey1, importedSeriesKey2)
 	}
 }

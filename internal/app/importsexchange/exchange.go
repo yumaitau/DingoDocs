@@ -516,8 +516,8 @@ func isoDateOrNil(v any) (any, error) {
 	return t.Format("2006-01-02"), nil
 }
 
-func (s *service) resolveImportID(ctx context.Context, organisationID, table, candidate string) (string, error) {
-	if candidate == "" {
+func (s *service) resolveImportID(ctx context.Context, organisationID, table, candidate string, crossOrg bool) (string, error) {
+	if crossOrg || candidate == "" {
 		return newUUID(), nil
 	}
 	var exists bool
@@ -529,6 +529,57 @@ func (s *service) resolveImportID(ctx context.Context, organisationID, table, ca
 		return candidate, nil
 	}
 	return newUUID(), nil
+}
+
+// resolveVersionedSeriesKey chooses one destination key/name for an entire
+// versioned history (e.g. finding_templates.stable_key, runbook_templates.name,
+// risk_matrices.name) so multi-version histories are never split across two
+// keys or grafted onto an existing destination history on collision.
+func (s *service) resolveVersionedSeriesKey(ctx context.Context, organisationID, table, column, baseKey string, suffixFmt func(base, idPrefix string) string, crossOrg bool, rows []struct {
+	targetID string
+	version  any
+}, used map[string]bool) (string, error) {
+	q := s.d.DB.Q(ctx)
+	collides := used[baseKey]
+	if !collides {
+		if crossOrg {
+			if err := q.QueryRow(ctx, `select exists (select 1 from `+table+` where organisation_id = $1 and `+column+` = $2)`,
+				organisationID, baseKey).Scan(&collides); err != nil {
+				return "", err
+			}
+		} else {
+			for _, r := range rows {
+				var taken bool
+				if err := q.QueryRow(ctx, `select exists (select 1 from `+table+` where organisation_id = $1 and `+column+` = $2 and version = $3 and id <> $4)`,
+					organisationID, baseKey, r.version, r.targetID).Scan(&taken); err != nil {
+					return "", err
+				}
+				if taken {
+					collides = true
+					break
+				}
+			}
+		}
+	}
+	if !collides {
+		used[baseKey] = true
+		return baseKey, nil
+	}
+	for {
+		candidate := suffixFmt(baseKey, newUUID()[:6])
+		if used[candidate] {
+			continue
+		}
+		var taken bool
+		if err := q.QueryRow(ctx, `select exists (select 1 from `+table+` where organisation_id = $1 and `+column+` = $2)`,
+			organisationID, candidate).Scan(&taken); err != nil {
+			return "", err
+		}
+		if !taken {
+			used[candidate] = true
+			return candidate, nil
+		}
+	}
 }
 
 var bundleEditableStatuses = map[string]bool{"draft": true, "in_progress": true, "changes_requested": true}
@@ -585,6 +636,7 @@ func (s *service) ImportOrganisationBundleWithOptions(ctx context.Context, actor
 		clientIDMap := map[string]string{}
 		engagementIDMap := map[string]string{}
 		scopeVersionIDMap := map[string]string{}
+		scopeVersionEngagement := map[string]string{}
 		writableEngagements := map[string]bool{}
 
 		clients, err := jsIterate(scanner.Get(bundle, "clients"), "bundle.clients")
@@ -600,7 +652,7 @@ func (s *service) ImportOrganisationBundleWithOptions(ctx context.Context, actor
 			if sourceID == "" {
 				sourceID = newUUID()
 			}
-			targetID, err := s.resolveImportID(ctx, org, "clients", sourceID)
+			targetID, err := s.resolveImportID(ctx, org, "clients", sourceID, crossOrg)
 			if err != nil {
 				return err
 			}
@@ -650,7 +702,7 @@ where clients.organisation_id = excluded.organisation_id`,
 			if clientID == "" {
 				continue
 			}
-			targetID, err := s.resolveImportID(ctx, org, "engagements", sourceID)
+			targetID, err := s.resolveImportID(ctx, org, "engagements", sourceID, crossOrg)
 			if err != nil {
 				return err
 			}
@@ -735,7 +787,7 @@ where engagements.organisation_id = excluded.organisation_id
 			var targetID string
 			err = q.QueryRow(ctx, `select id::text from assets where organisation_id = $1 and engagement_id = $2 and identifier = $3 limit 1`, org, engagementID, identifier).Scan(&targetID)
 			if isNoRows(err) {
-				targetID, err = s.resolveImportID(ctx, org, "assets", sourceID)
+				targetID, err = s.resolveImportID(ctx, org, "assets", sourceID, crossOrg)
 			}
 			if err != nil {
 				return err
@@ -792,6 +844,7 @@ where assets.organisation_id = excluded.organisation_id and assets.engagement_id
 				// during a re-import; keep its items immutable.
 				if existingStatus != "draft" {
 					scopeVersionIDMap[sourceID] = existingID
+					scopeVersionEngagement[existingID] = engagementID
 					continue
 				}
 				if _, err := q.Exec(ctx, `update scope_versions set change_summary = $1 where id = $2 and organisation_id = $3 and status = 'draft'`,
@@ -799,6 +852,7 @@ where assets.organisation_id = excluded.organisation_id and assets.engagement_id
 					return err
 				}
 				scopeVersionIDMap[sourceID] = existingID
+				scopeVersionEngagement[existingID] = engagementID
 				writableScopeVersions[existingID] = true
 				counts.ScopeVersions++
 				continue
@@ -806,7 +860,7 @@ where assets.organisation_id = excluded.organisation_id and assets.engagement_id
 			if !isNoRows(err) {
 				return err
 			}
-			targetID, err := s.resolveImportID(ctx, org, "scope_versions", sourceID)
+			targetID, err := s.resolveImportID(ctx, org, "scope_versions", sourceID, crossOrg)
 			if err != nil {
 				return err
 			}
@@ -828,6 +882,7 @@ values ($1, $2, $3, $4, 'draft', $5, null, $6)`,
 				return err
 			}
 			scopeVersionIDMap[sourceID] = targetID
+			scopeVersionEngagement[targetID] = engagementID
 			writableScopeVersions[targetID] = true
 			counts.ScopeVersions++
 		}
@@ -847,10 +902,10 @@ values ($1, $2, $3, $4, 'draft', $5, null, $6)`,
 			}
 			engagementID := engagementIDMap[asUUID(scanner.Get(row, "engagementId"))]
 			scopeVersionID := scopeVersionIDMap[asUUID(scanner.Get(row, "scopeVersionId"))]
-			if engagementID == "" || scopeVersionID == "" || !writableEngagements[engagementID] || !writableScopeVersions[scopeVersionID] {
+			if engagementID == "" || scopeVersionID == "" || !writableEngagements[engagementID] || !writableScopeVersions[scopeVersionID] || scopeVersionEngagement[scopeVersionID] != engagementID {
 				continue
 			}
-			targetID, err := s.resolveImportID(ctx, org, "scope_items", sourceID)
+			targetID, err := s.resolveImportID(ctx, org, "scope_items", sourceID, crossOrg)
 			if err != nil {
 				return err
 			}
@@ -892,6 +947,17 @@ where scope_items.organisation_id = excluded.organisation_id and scope_items.eng
 			}
 			templateRows = append(templateRows, list...)
 		}
+		type preparedSeriesItem struct {
+			row      any
+			targetID string
+			version  any
+			baseKey  string
+		}
+		preparedTemplates := make([]preparedSeriesItem, 0, len(templateRows))
+		templateSeries := map[string][]struct {
+			targetID string
+			version  any
+		}{}
 		for _, row := range templateRows {
 			id, err := field(row, "id")
 			if err != nil {
@@ -901,7 +967,7 @@ where scope_items.organisation_id = excluded.organisation_id and scope_items.eng
 			if sourceID == "" {
 				sourceID = newUUID()
 			}
-			targetID, err := s.resolveImportID(ctx, org, "finding_templates", sourceID)
+			targetID, err := s.resolveImportID(ctx, org, "finding_templates", sourceID, crossOrg)
 			if err != nil {
 				return err
 			}
@@ -910,15 +976,27 @@ where scope_items.organisation_id = excluded.organisation_id and scope_items.eng
 			if err != nil {
 				return err
 			}
-			stableKey := textOr(g("stableKey"), "import-"+targetID)
-			var keyTaken bool
-			if err := q.QueryRow(ctx, `select exists (select 1 from finding_templates where organisation_id = $1 and stable_key = $2 and version = $3 and id <> $4)`,
-				org, stableKey, version, targetID).Scan(&keyTaken); err != nil {
-				return err
+			baseKey := textOr(g("stableKey"), "import-"+targetID)
+			preparedTemplates = append(preparedTemplates, preparedSeriesItem{row: row, targetID: targetID, version: version, baseKey: baseKey})
+			templateSeries[baseKey] = append(templateSeries[baseKey], struct {
+				targetID string
+				version  any
+			}{targetID: targetID, version: version})
+		}
+		templateKeyMap := map[string]string{}
+		usedTemplateKeys := map[string]bool{}
+		for _, item := range preparedTemplates {
+			stableKey, ok := templateKeyMap[item.baseKey]
+			if !ok {
+				var err error
+				stableKey, err = s.resolveVersionedSeriesKey(ctx, org, "finding_templates", "stable_key", item.baseKey,
+					func(base, idPrefix string) string { return base + "-" + idPrefix }, crossOrg, templateSeries[item.baseKey], usedTemplateKeys)
+				if err != nil {
+					return err
+				}
+				templateKeyMap[item.baseKey] = stableKey
 			}
-			if keyTaken {
-				stableKey = stableKey + "-" + targetID[:6]
-			}
+			g := func(k string) any { return scanner.Get(item.row, k) }
 			if _, err := q.Exec(ctx, `insert into finding_templates (id, organisation_id, stable_key, version, title, summary,
   executive_description, technical_description, business_impact, technical_impact, likelihood, severity, risk_rationale,
   remediation, verification_steps, "references", tags, assessment_types, mappings)
@@ -931,7 +1009,7 @@ on conflict (id) do update set title = excluded.title, summary = excluded.summar
   "references" = excluded."references", tags = excluded.tags, assessment_types = excluded.assessment_types,
   mappings = excluded.mappings
 where finding_templates.organisation_id = excluded.organisation_id`,
-				targetID, org, stableKey, version, textOr(g("title"), "Imported template"),
+				item.targetID, org, stableKey, item.version, textOr(g("title"), "Imported template"),
 				textOr(g("summary"), ""), nullableText(g("executiveDescription")), textOr(g("technicalDescription"), ""),
 				nullableText(g("businessImpact")), nullableText(g("technicalImpact")), nullableText(g("likelihood")),
 				textOr(g("severity"), "informational"), nullableText(g("riskRationale")), textOr(g("remediation"), ""),
@@ -947,7 +1025,7 @@ where finding_templates.organisation_id = excluded.organisation_id`,
 			return err
 		}
 		for _, row := range findingRows {
-			if err := s.importBundleFinding(ctx, actor, row, engagementIDMap, writableEngagements, &counts); err != nil {
+			if err := s.importBundleFinding(ctx, actor, row, engagementIDMap, writableEngagements, crossOrg, &counts); err != nil {
 				return err
 			}
 		}
@@ -960,6 +1038,11 @@ where finding_templates.organisation_id = excluded.organisation_id`,
 			}
 			runbookRows = append(runbookRows, list...)
 		}
+		preparedRunbooks := make([]preparedSeriesItem, 0, len(runbookRows))
+		runbookSeries := map[string][]struct {
+			targetID string
+			version  any
+		}{}
 		for _, row := range runbookRows {
 			id, err := field(row, "id")
 			if err != nil {
@@ -969,7 +1052,7 @@ where finding_templates.organisation_id = excluded.organisation_id`,
 			if sourceID == "" {
 				sourceID = newUUID()
 			}
-			targetID, err := s.resolveImportID(ctx, org, "runbook_templates", sourceID)
+			targetID, err := s.resolveImportID(ctx, org, "runbook_templates", sourceID, crossOrg)
 			if err != nil {
 				return err
 			}
@@ -978,23 +1061,35 @@ where finding_templates.organisation_id = excluded.organisation_id`,
 			if err != nil {
 				return err
 			}
-			runbookName := textOr(g("name"), "Imported runbook")
-			var nameTaken bool
-			if err := q.QueryRow(ctx, `select exists (select 1 from runbook_templates where organisation_id = $1 and name = $2 and version = $3 and id <> $4)`,
-				org, runbookName, version, targetID).Scan(&nameTaken); err != nil {
-				return err
+			baseName := textOr(g("name"), "Imported runbook")
+			preparedRunbooks = append(preparedRunbooks, preparedSeriesItem{row: row, targetID: targetID, version: version, baseKey: baseName})
+			runbookSeries[baseName] = append(runbookSeries[baseName], struct {
+				targetID string
+				version  any
+			}{targetID: targetID, version: version})
+		}
+		runbookNameMap := map[string]string{}
+		usedRunbookNames := map[string]bool{}
+		for _, item := range preparedRunbooks {
+			runbookName, ok := runbookNameMap[item.baseKey]
+			if !ok {
+				var err error
+				runbookName, err = s.resolveVersionedSeriesKey(ctx, org, "runbook_templates", "name", item.baseKey,
+					func(base, idPrefix string) string { return base + " (" + idPrefix + ")" }, crossOrg, runbookSeries[item.baseKey], usedRunbookNames)
+				if err != nil {
+					return err
+				}
+				runbookNameMap[item.baseKey] = runbookName
 			}
-			if nameTaken {
-				runbookName = runbookName + " (" + targetID[:6] + ")"
-			}
+			g := func(k string) any { return scanner.Get(item.row, k) }
 			if _, err := q.Exec(ctx, `insert into runbook_templates (id, organisation_id, name, description, assessment_types, tags,
   version, status, created_by, updated_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
 on conflict (id) do update set name = excluded.name, description = excluded.description,
   assessment_types = excluded.assessment_types, tags = excluded.tags, status = excluded.status, updated_at = excluded.updated_at
 where runbook_templates.organisation_id = excluded.organisation_id`,
-				targetID, org, runbookName, nullableText(g("description")),
-				stringArray(g("assessmentTypes")), stringArray(g("tags")), version, textOr(g("status"), "draft"), actor.UserID); err != nil {
+				item.targetID, org, runbookName, nullableText(g("description")),
+				stringArray(g("assessmentTypes")), stringArray(g("tags")), item.version, textOr(g("status"), "draft"), actor.UserID); err != nil {
 				return err
 			}
 			counts.Runbooks++
@@ -1004,6 +1099,11 @@ where runbook_templates.organisation_id = excluded.organisation_id`,
 		if err != nil {
 			return err
 		}
+		preparedMatrices := make([]preparedSeriesItem, 0, len(matrixRows))
+		matrixSeries := map[string][]struct {
+			targetID string
+			version  any
+		}{}
 		for _, row := range matrixRows {
 			id, err := field(row, "id")
 			if err != nil {
@@ -1013,20 +1113,41 @@ where runbook_templates.organisation_id = excluded.organisation_id`,
 			if sourceID == "" {
 				sourceID = newUUID()
 			}
-			targetID, err := s.resolveImportID(ctx, org, "risk_matrices", sourceID)
+			targetID, err := s.resolveImportID(ctx, org, "risk_matrices", sourceID, crossOrg)
 			if err != nil {
 				return err
 			}
 			g := func(k string) any { return scanner.Get(row, k) }
+			version, err := numberOr(g("version"), 1)
+			if err != nil {
+				return err
+			}
+			baseName := textOr(g("name"), "Imported matrix")
+			preparedMatrices = append(preparedMatrices, preparedSeriesItem{row: row, targetID: targetID, version: version, baseKey: baseName})
+			matrixSeries[baseName] = append(matrixSeries[baseName], struct {
+				targetID string
+				version  any
+			}{targetID: targetID, version: version})
+		}
+		matrixNameMap := map[string]string{}
+		usedMatrixNames := map[string]bool{}
+		for _, item := range preparedMatrices {
+			matrixName, ok := matrixNameMap[item.baseKey]
+			if !ok {
+				var err error
+				matrixName, err = s.resolveVersionedSeriesKey(ctx, org, "risk_matrices", "name", item.baseKey,
+					func(base, idPrefix string) string { return base + " (" + idPrefix + ")" }, crossOrg, matrixSeries[item.baseKey], usedMatrixNames)
+				if err != nil {
+					return err
+				}
+				matrixNameMap[item.baseKey] = matrixName
+			}
+			g := func(k string) any { return scanner.Get(item.row, k) }
 			var clientID any
 			if source := asUUID(g("clientId")); source != "" {
 				if mapped, ok := clientIDMap[source]; ok {
 					clientID = mapped
 				}
-			}
-			version, err := numberOr(g("version"), 1)
-			if err != nil {
-				return err
 			}
 			isDefault := scanner.Truthy(g("isDefault"))
 			if crossOrg {
@@ -1034,22 +1155,13 @@ where runbook_templates.organisation_id = excluded.organisation_id`,
 				// organisation's default risk matrix.
 				isDefault = false
 			}
-			matrixName := textOr(g("name"), "Imported matrix")
-			var matrixNameTaken bool
-			if err := q.QueryRow(ctx, `select exists (select 1 from risk_matrices where organisation_id = $1 and name = $2 and version = $3 and id <> $4)`,
-				org, matrixName, version, targetID).Scan(&matrixNameTaken); err != nil {
-				return err
-			}
-			if matrixNameTaken {
-				matrixName = matrixName + " (" + targetID[:6] + ")"
-			}
 			if _, err := q.Exec(ctx, `insert into risk_matrices (id, organisation_id, client_id, name, definition, is_default, version, created_by)
 values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
 on conflict (id) do update set name = excluded.name, definition = excluded.definition,
   is_default = excluded.is_default, version = excluded.version
 where risk_matrices.organisation_id = excluded.organisation_id`,
-				targetID, org, clientID, matrixName,
-				jsonOr(g("definition"), `{"likelihood":[],"impact":[],"ratings":[]}`), isDefault, version, actor.UserID); err != nil {
+				item.targetID, org, clientID, matrixName,
+				jsonOr(g("definition"), `{"likelihood":[],"impact":[],"ratings":[]}`), isDefault, item.version, actor.UserID); err != nil {
 				return err
 			}
 			counts.RiskMatrices++
@@ -1082,7 +1194,7 @@ where risk_matrices.organisation_id = excluded.organisation_id`,
 
 // importBundleFinding imports one bundle finding as a draft and never
 // rewrites reviewed, approved or published work.
-func (s *service) importBundleFinding(ctx context.Context, actor authz.Actor, row any, engagementIDMap map[string]string, writableEngagements map[string]bool, counts *ImportCounts) error {
+func (s *service) importBundleFinding(ctx context.Context, actor authz.Actor, row any, engagementIDMap map[string]string, writableEngagements map[string]bool, crossOrg bool, counts *ImportCounts) error {
 	org := actor.OrganisationID
 	q := s.d.DB.Q(ctx)
 	id, err := field(row, "id")
@@ -1101,7 +1213,7 @@ func (s *service) importBundleFinding(ctx context.Context, actor authz.Actor, ro
 		counts.FindingsSkipped++
 		return nil
 	}
-	targetID, err := s.resolveImportID(ctx, org, "findings", sourceID)
+	targetID, err := s.resolveImportID(ctx, org, "findings", sourceID, crossOrg)
 	if err != nil {
 		return err
 	}

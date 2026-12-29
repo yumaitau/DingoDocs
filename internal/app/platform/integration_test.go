@@ -724,6 +724,21 @@ func TestPlatformHTTPWithPostgres(t *testing.T) {
 		if err := json.Unmarshal(body, &box); err != nil || resp.StatusCode != 200 || box.UnreadCount != 0 || len(box.Notifications) != 0 {
 			t.Fatalf("revoked portal contact still saw notifications: %d %s", resp.StatusCode, string(body))
 		}
+
+		// Force logout on a client-role account writes a /portal/security
+		// notice that must remain visible in /api/notifications after sign-in.
+		resp, body = c.do("POST", "/api/app/platform/revoke-user-sessions", map[string]any{"userId": portalUser})
+		if resp.StatusCode != 200 || !strings.Contains(string(body), `"ok":true`) {
+			t.Fatalf("revoke-user-sessions on client => %d %s", resp.StatusCode, string(body))
+		}
+		portalClientAfter := f.signedIn(portalUser)
+		resp, body = portalClientAfter.do("GET", "/api/notifications", nil)
+		if err := json.Unmarshal(body, &box); err != nil || resp.StatusCode != 200 || box.UnreadCount != 1 || len(box.Notifications) != 1 {
+			t.Fatalf("client security notice missing from /api/notifications: %d %s", resp.StatusCode, string(body))
+		}
+		if box.Notifications[0].EventType != "authentication.sessions.admin_revoked" || box.Notifications[0].ActionURL == nil || *box.Notifications[0].ActionURL != "/portal/security" {
+			t.Fatalf("unexpected client security notice: %+v", box.Notifications[0])
+		}
 	})
 
 	t.Run("unauthenticated requests get 401 envelope", func(t *testing.T) {

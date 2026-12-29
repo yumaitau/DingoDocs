@@ -649,9 +649,16 @@ func TestQueueGenerationEnforcesPerOrgActiveLimit(t *testing.T) {
 		ids = append(ids, h.createReport(t, "Cap Report "+string(rune('A'+i))))
 	}
 	// Mark the first MaxActiveReportGenerationsPerOrg reports as actively
-	// generating so the next admission hits the per-org concurrency cap.
+	// generating (with live running background jobs) so the next admission hits
+	// the per-org concurrency cap.
+	versionIDs := make([]string, MaxActiveReportGenerationsPerOrg)
 	for i := 0; i < MaxActiveReportGenerationsPerOrg; i++ {
-		h.exec(`update report_versions set render_status = 'running' where report_id = $1 and organisation_id = $2`, ids[i], h.orgA)
+		if err := h.pool.QueryRow(h.ctx, `select id::text from report_versions where report_id = $1 and organisation_id = $2`, ids[i], h.orgA).Scan(&versionIDs[i]); err != nil {
+			t.Fatal(err)
+		}
+		h.exec(`update report_versions set render_status = 'running' where id = $1`, versionIDs[i])
+		h.exec(`insert into background_jobs (organisation_id, type, status, payload, attempts, max_attempts, available_at)
+values ($1, 'report.generate', 'running', jsonb_build_object('reportVersionId', $2::text), 1, 3, now())`, h.orgA, versionIDs[i])
 	}
 	w := h.do("POST", "/api/app/reports/reports/"+ids[MaxActiveReportGenerationsPerOrg]+"/queue-generation", map[string]any{"formats": []string{"html"}}, true)
 	if w.Code != 429 || w.Header().Get("Retry-After") != "15" || !strings.Contains(w.Body.String(), `"report_generation_limit"`) {
@@ -663,7 +670,8 @@ func TestQueueGenerationEnforcesPerOrgActiveLimit(t *testing.T) {
 	}
 
 	// Once one active generation completes, queueing succeeds again.
-	h.exec(`update report_versions set render_status = 'completed' where report_id = $1 and organisation_id = $2`, ids[0], h.orgA)
+	h.exec(`update report_versions set render_status = 'completed' where id = $1`, versionIDs[0])
+	h.exec(`update background_jobs set status = 'completed' where organisation_id = $1 and payload->>'reportVersionId' = $2`, h.orgA, versionIDs[0])
 	w = h.do("POST", "/api/app/reports/reports/"+ids[MaxActiveReportGenerationsPerOrg]+"/queue-generation", map[string]any{"formats": []string{"html"}}, true)
 	if w.Code != 200 {
 		t.Fatalf("queue-generation after slot freed => %d %s, want 200", w.Code, w.Body.String())
@@ -703,6 +711,29 @@ values ($1, 'report.generate', 'dead_letter', jsonb_build_object('reportVersionI
 	rpDone := h.waitRender(t, reportID)
 	if rpDone.Current.RenderStatus != "completed" {
 		t.Fatalf("re-queued renderStatus=%q, want completed", rpDone.Current.RenderStatus)
+	}
+
+	// A queued/running version whose generation job has completely disappeared
+	// (no matching row in background_jobs) must also recover cleanly rather than
+	// staying wedged until database intervention.
+	orphanReportID := h.createReport(t, "Disappeared Job Report")
+	var orphanVersionID string
+	if err := h.pool.QueryRow(h.ctx, `select id::text from report_versions where report_id = $1 and organisation_id = $2`, orphanReportID, h.orgA).Scan(&orphanVersionID); err != nil {
+		t.Fatal(err)
+	}
+	h.exec(`update report_versions set render_status = 'running', render_error = null where id = $1`, orphanVersionID)
+	rpOrphan := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+orphanReportID, nil, false))
+	if rpOrphan.Current.RenderStatus != "failed" || rpOrphan.Current.RenderError == nil || !strings.Contains(*rpOrphan.Current.RenderError, "no longer queued") {
+		t.Fatalf("disappeared job GET renderStatus=%q renderError=%v, want failed with no longer queued", rpOrphan.Current.RenderStatus, rpOrphan.Current.RenderError)
+	}
+	if !rpOrphan.CanEdit {
+		t.Fatalf("expected CanEdit=true when generation job disappeared")
+	}
+	if wOrphan := h.do("POST", "/api/app/reports/reports/"+orphanReportID+"/queue-generation", map[string]any{"formats": []string{"html"}}, true); wOrphan.Code != 200 {
+		t.Fatalf("queue-generation after disappeared job => %d %s, want 200", wOrphan.Code, wOrphan.Body.String())
+	}
+	if doneOrphan := h.waitRender(t, orphanReportID); doneOrphan.Current.RenderStatus != "completed" {
+		t.Fatalf("orphan re-queue renderStatus=%q, want completed", doneOrphan.Current.RenderStatus)
 	}
 
 	// A report.generate job in 'retrying' backoff (where the failed attempt left
@@ -799,6 +830,39 @@ values ($1, $2, $3, 'Corrected Portal', 'web_application', 'https://corrected.ex
 	html := string(htmlBytes)
 	if !strings.Contains(html, "Corrected Client Holdings Pty Ltd") || !strings.Contains(html, "2026-09-01") || !strings.Contains(html, "2026-09-12") {
 		t.Fatalf("rendered HTML missing updated client or dates")
+	}
+
+	// Clearing classification via SaveDraft and refreshing again must keep both
+	// model.Classification and the DocumentControl Classification row empty
+	// rather than restoring the template's default Confidential value.
+	edit := decode[editPage](t, h.do("GET", "/api/app/reports/reports/"+reportID+"/edit", nil, false))
+	edit.Definition.Classification = ""
+	saveW := h.do("POST", "/api/app/reports/reports/"+reportID+"/save-draft", map[string]any{
+		"versionId":        edit.VersionID,
+		"expectedRevision": edit.ExpectedRevision,
+		"definition":       string(mustJSON(edit.Definition)),
+	}, true)
+	if saveW.Code != 200 {
+		t.Fatalf("save-draft empty classification => %d %s", saveW.Code, saveW.Body.String())
+	}
+	refreshAgain := h.do("POST", "/api/app/reports/reports/"+reportID+"/refresh-findings", map[string]any{}, true)
+	if refreshAgain.Code != 200 {
+		t.Fatalf("second refresh-findings => %d %s", refreshAgain.Code, refreshAgain.Body.String())
+	}
+	if err := h.pool.QueryRow(h.ctx, `select content from report_versions where report_id = $1 and organisation_id = $2`, reportID, h.orgA).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	clearedModel, err := parseModel(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clearedModel.Classification != "" {
+		t.Fatalf("cleared Classification = %q, want empty", clearedModel.Classification)
+	}
+	for _, row := range clearedModel.DocumentControl {
+		if row.Field == documentClassificationLabel && row.Value != "" {
+			t.Fatalf("DocumentControl Classification = %q after empty classification refresh, want empty", row.Value)
+		}
 	}
 }
 

@@ -601,11 +601,20 @@ func TestReportActionPermissionPreBodyAndArchivedDropdownExclusion(t *testing.T)
 		t.Fatalf("read_only discard => %d", w.Code)
 	}
 	// Not while it is in review, shared or being generated.
+	var mistakeVersionID string
+	if err := h.pool.QueryRow(h.ctx, `select id::text from report_versions where report_id = $1`, mistakeID).Scan(&mistakeVersionID); err != nil {
+		t.Fatal(err)
+	}
 	for _, state := range []string{"status = 'internal_review'", "client_visible = true", "render_status = 'running'"} {
 		h.exec(`update report_versions set `+state+` where report_id = $1`, mistakeID)
+		if state == "render_status = 'running'" {
+			h.exec(`insert into background_jobs (organisation_id, type, status, payload, attempts, max_attempts, available_at)
+values ($1, 'report.generate', 'running', jsonb_build_object('reportVersionId', $2::text), 1, 3, now())`, h.orgA, mistakeVersionID)
+		}
 		if w := h.do("POST", mistake+"/discard-draft", map[string]any{}, true); w.Code != 422 {
 			t.Fatalf("%s: %d %s", state, w.Code, w.Body.String())
 		}
+		h.exec(`delete from background_jobs where organisation_id = $1 and payload->>'reportVersionId' = $2`, h.orgA, mistakeVersionID)
 		h.exec(`update report_versions set status = 'draft', client_visible = false, render_status = 'not_requested' where report_id = $1`, mistakeID)
 	}
 	if w := h.do("POST", mistake+"/discard-draft", map[string]any{}, true); w.Code != 200 {
