@@ -748,8 +748,11 @@ func (e *Engine) adminRevokeUserSessions(c *rc) (any, error) {
 		return nil, err
 	}
 	if db.IsUUID(id) {
+		var deleted []sessionRow
 		if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-			if err := e.deleteUserSessions(ctx, c.r, id); err != nil {
+			var err error
+			deleted, err = e.deleteUserSessionsTx(ctx, id)
+			if err != nil {
 				return err
 			}
 			rows, err := e.q(ctx).Query(ctx, `update api_keys set revoked_at = now() where user_id = $1 and kind = 'personal' and revoked_at is null returning organisation_id::text`, id)
@@ -791,6 +794,9 @@ func (e *Engine) adminRevokeUserSessions(c *rc) (any, error) {
 			return nil
 		}); err != nil {
 			return nil, err
+		}
+		for _, s := range deleted {
+			e.auditSession(c.ctx, c.r, "authentication.session.ended", s)
 		}
 	}
 	return successResponse{true}, nil

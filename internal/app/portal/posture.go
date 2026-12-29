@@ -43,7 +43,9 @@ func isPortalFindingOpen(status string) bool {
 // scoped to the client contact's authorised engagement grants and client-visible
 // published findings. Never includes draft/unpublished findings, internal user
 // identifiers, internal transition comments, or internal staff names.
-func (s *Service) GetPosture(ctx context.Context, a Actor, grants []authz.PortalGrant) (*PortalPosture, map[string]EngagementFindingSummary, error) {
+// When maxRecurring > 0, RecurringFindings is truncated to maxRecurring while
+// RecurringTotal keeps the full count; pass 0 for the complete list (CSV export).
+func (s *Service) GetPosture(ctx context.Context, a Actor, grants []authz.PortalGrant, maxRecurring int) (*PortalPosture, map[string]EngagementFindingSummary, error) {
 	perEngagement := make(map[string]EngagementFindingSummary, len(grants))
 	if len(grants) == 0 {
 		return nil, perEngagement, nil
@@ -135,6 +137,7 @@ group by finding_id`, a.OrganisationID, findingIDs)
 		createdAt   time.Time
 	}
 	riskTransitions := map[string]riskTransition{}
+	latestNonAccept := map[string]time.Time{}
 
 	type riskUpdate struct {
 		owner       *string
@@ -176,6 +179,34 @@ order by ft.finding_id, ft.created_at desc, ft.id desc`,
 		}
 		trows.Close()
 		if err := trows.Err(); err != nil {
+			return nil, nil, err
+		}
+
+		// Latest non-risk_accepted transition (e.g. reopen) ensures an older
+		// client remediation update from before a reopen can never attach to a
+		// later acceptance, regardless of how quickly the reopen happened.
+		rrows, err := q.Query(ctx, `select distinct on (ft.finding_id)
+  ft.finding_id::text, ft.created_at
+from finding_transitions ft
+where ft.organisation_id = $1
+  and ft.finding_id = any($2::uuid[])
+  and ft.to_status <> 'risk_accepted'
+order by ft.finding_id, ft.created_at desc, ft.id desc`,
+			a.OrganisationID, riskAcceptedIDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rrows.Next() {
+			var fid string
+			var ts time.Time
+			if err := rrows.Scan(&fid, &ts); err != nil {
+				rrows.Close()
+				return nil, nil, err
+			}
+			latestNonAccept[fid] = ts
+		}
+		rrows.Close()
+		if err := rrows.Err(); err != nil {
 			return nil, nil, err
 		}
 
@@ -312,10 +343,16 @@ order by ru.finding_id, ru.created_at desc, ru.id desc`,
 				}
 			}
 
-			// Only attach a client remediation update's note/owner/actor when
-			// there is no newer finding_transitions entry (such as a reopen and
-			// later staff re-acceptance that supersedes the old client note).
-			useUpdate := hasRu && (!hasTr || !ru.createdAt.Before(tr.createdAt.Add(-5*time.Second)))
+			// Only attach a client remediation update's rationale/owner when:
+			//  1. It was not superseded by a later non-risk_accepted transition
+			//     (such as a reopen), and
+			//  2. If a finding_transitions row exists for the current
+			//     acceptance, it was performed by a client contact (never
+			//     attaching an earlier client note to a staff acceptance).
+			reopenAt, hasReopen := latestNonAccept[f.id]
+			notSupersededByReopen := !hasReopen || ru.createdAt.After(reopenAt)
+			matchesActor := !hasTr || (tr.contactName != nil && strings.TrimSpace(*tr.contactName) != "")
+			useUpdate := hasRu && notSupersededByReopen && matchesActor
 			if useUpdate {
 				if ru.owner != nil && strings.TrimSpace(*ru.owner) != "" {
 					item.ClientOwner = ru.owner
@@ -379,8 +416,8 @@ order by ru.finding_id, ru.created_at desc, ru.id desc`,
 		return posture.RecurringFindings[i].Title < posture.RecurringFindings[j].Title
 	})
 	posture.RecurringTotal = len(posture.RecurringFindings)
-	if len(posture.RecurringFindings) > 50 {
-		posture.RecurringFindings = posture.RecurringFindings[:50]
+	if maxRecurring > 0 && len(posture.RecurringFindings) > maxRecurring {
+		posture.RecurringFindings = posture.RecurringFindings[:maxRecurring]
 	}
 
 	sort.Slice(posture.RiskAcceptedItems, func(i, j int) bool {

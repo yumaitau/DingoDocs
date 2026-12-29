@@ -100,7 +100,9 @@ values ($1, $2, $3, $4, $5, $6, 'image/png', 128, $7, 'local', $8, 'restricted',
 values ($1, $2, 'evidence.reclassified', 'evidence', $3, '{"from":"internal","to":"restricted"}'::jsonb)`, orgID, leadID, manuallyRestricted)
 	byRemovedMember := insertEvidence("by-removed-lead.png", removedMemberID, `{}`)
 
-	// Dry run reports 2 matches and leaves DB untouched.
+	// Dry run without --include-null-uploader matches ONLY the active
+	// non-privileged consultant row (1), skips the NULL-uploader row with an
+	// explicit notice, and leaves DB untouched.
 	var dryOut, dryErr bytes.Buffer
 	err := runFixRestrictedEvidenceWithIO(ctx, []string{"--org", orgID}, &dryOut, &dryErr, func(context.Context) (*db.DB, error) {
 		return db.Open(ctx, dbURL, false)
@@ -108,7 +110,7 @@ values ($1, $2, 'evidence.reclassified', 'evidence', $3, '{"from":"internal","to
 	if err != nil {
 		t.Fatalf("dry run failed: %v", err)
 	}
-	if !strings.Contains(dryOut.String(), "would reclassify 2 file(s)") {
+	if !strings.Contains(dryOut.String(), "would reclassify 1 file(s)") || !strings.Contains(dryOut.String(), "skipped 1 file(s) with NULL uploader") {
 		t.Fatalf("unexpected dry run output: %q", dryOut.String())
 	}
 	var cls string
@@ -116,7 +118,7 @@ values ($1, $2, 'evidence.reclassified', 'evidence', $3, '{"from":"internal","to
 		t.Fatalf("dry run modified row: cls=%q err=%v", cls, err)
 	}
 
-	// Apply updates ONLY the 2 legacy files and writes one audit event.
+	// Default --apply updates ONLY legacyCons (1), leaving legacySvc untouched.
 	var applyOut, applyErr bytes.Buffer
 	err = runFixRestrictedEvidenceWithIO(ctx, []string{"--org", orgID, "--apply"}, &applyOut, &applyErr, func(context.Context) (*db.DB, error) {
 		return db.Open(ctx, dbURL, false)
@@ -124,7 +126,7 @@ values ($1, $2, 'evidence.reclassified', 'evidence', $3, '{"from":"internal","to
 	if err != nil {
 		t.Fatalf("apply failed: %v", err)
 	}
-	if !strings.Contains(applyOut.String(), "reclassified 2 file(s)") {
+	if !strings.Contains(applyOut.String(), "reclassified 1 file(s)") {
 		t.Fatalf("unexpected apply output: %q", applyOut.String())
 	}
 
@@ -139,7 +141,7 @@ values ($1, $2, 'evidence.reclassified', 'evidence', $3, '{"from":"internal","to
 		}
 	}
 	checkClass(legacyCons, "internal")
-	checkClass(legacySvc, "internal")
+	checkClass(legacySvc, "restricted")
 	checkClass(withReason, "restricted")
 	checkClass(withNamed, "restricted")
 	checkClass(byLead, "restricted")
@@ -148,17 +150,36 @@ values ($1, $2, 'evidence.reclassified', 'evidence', $3, '{"from":"internal","to
 	checkClass(byRemovedMember, "restricted")
 
 	var rawMeta []byte
-	if err := pool.QueryRow(ctx, `select metadata from audit_events where organisation_id = $1 and action = 'evidence.bulk_reclassified'`, orgID).Scan(&rawMeta); err != nil {
+	if err := pool.QueryRow(ctx, `select metadata from audit_events where organisation_id = $1 and action = 'evidence.bulk_reclassified' order by created_at desc limit 1`, orgID).Scan(&rawMeta); err != nil {
 		t.Fatalf("missing audit event: %v", err)
 	}
 	var meta map[string]any
-	if err := json.Unmarshal(rawMeta, &meta); err != nil || int(meta["count"].(float64)) != 2 {
+	if err := json.Unmarshal(rawMeta, &meta); err != nil || int(meta["count"].(float64)) != 1 {
 		t.Fatalf("unexpected audit metadata: %s", rawMeta)
 	}
 
-	// Second run finds zero candidates.
+	// Opt-in --include-null-uploader --apply reclassifies legacySvc while still
+	// preserving all intentionally restricted and removed-uploader files.
+	var nullOut, nullErr bytes.Buffer
+	if err := runFixRestrictedEvidenceWithIO(ctx, []string{"--org", orgID, "--include-null-uploader", "--apply"}, &nullOut, &nullErr, func(context.Context) (*db.DB, error) {
+		return db.Open(ctx, dbURL, false)
+	}); err != nil {
+		t.Fatalf("include-null-uploader apply failed: %v", err)
+	}
+	if !strings.Contains(nullOut.String(), "reclassified 1 file(s)") {
+		t.Fatalf("unexpected include-null-uploader output: %q", nullOut.String())
+	}
+	checkClass(legacySvc, "internal")
+	checkClass(withReason, "restricted")
+	checkClass(withNamed, "restricted")
+	checkClass(byLead, "restricted")
+	checkClass(byOverrideLead, "restricted")
+	checkClass(manuallyRestricted, "restricted")
+	checkClass(byRemovedMember, "restricted")
+
+	// Subsequent run finds zero candidates.
 	var secondOut, secondErr bytes.Buffer
-	if err := runFixRestrictedEvidenceWithIO(ctx, []string{"--org", orgID, "--apply"}, &secondOut, &secondErr, func(context.Context) (*db.DB, error) {
+	if err := runFixRestrictedEvidenceWithIO(ctx, []string{"--org", orgID, "--include-null-uploader", "--apply"}, &secondOut, &secondErr, func(context.Context) (*db.DB, error) {
 		return db.Open(ctx, dbURL, false)
 	}); err != nil {
 		t.Fatalf("second run failed: %v", err)

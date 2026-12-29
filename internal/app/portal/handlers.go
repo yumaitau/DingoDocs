@@ -120,7 +120,7 @@ func (h *handlers) listPage(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		posture, perEngagement, err := h.svc.GetPosture(ctx, actorOf(a), grants)
+		posture, perEngagement, err := h.svc.GetPosture(ctx, actorOf(a), grants, 50)
 		if err != nil {
 			return err
 		}
@@ -159,7 +159,7 @@ func (h *handlers) exportPosture(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		posture, perEngagement, err := h.svc.GetPosture(ctx, actorOf(a), grants)
+		posture, perEngagement, err := h.svc.GetPosture(ctx, actorOf(a), grants, 0)
 		if err != nil {
 			return err
 		}

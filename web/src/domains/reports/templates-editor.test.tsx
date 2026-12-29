@@ -577,7 +577,9 @@ describe("ReportLayoutEditor", () => {
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Block title")).toHaveValue("Summary");
 
-    // Selecting a non-prose (image) block via its keyboard button switches the inspector.
+    // Selecting a non-prose (image) block via its keyboard button switches the
+    // inspector and moves focus directly to Block settings so forward Tab does
+    // not pass through subsequent prose blocks (Summary) and replace selection.
     const selectImgBtn = screen.getByRole("button", {
       name: "Select Login proof block",
     });
@@ -586,6 +588,8 @@ describe("ReportLayoutEditor", () => {
     await waitFor(() =>
       expect(selectImgBtn).toHaveAttribute("aria-pressed", "true"),
     );
+    const inspector = screen.getByLabelText("Block settings");
+    await waitFor(() => expect(document.activeElement).toBe(inspector));
     expect(screen.getByLabelText("Block title")).toHaveValue("Login proof");
     expect(screen.getByLabelText("Upload screenshot")).toBeInTheDocument();
   });

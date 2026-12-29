@@ -331,10 +331,19 @@ function PostureSummary({ posture }: { posture: PortalPosture }) {
 
       {posture.recurringFindings.length > 0 ? (
         <div className="border-t pt-4">
-          <h3 className="flex items-center gap-2 text-sm font-semibold">
-            <RefreshCcw className="size-4 text-slate-600" />
-            Returned and recurring findings
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-semibold">
+              <RefreshCcw className="size-4 text-slate-600" />
+              Returned and recurring findings
+            </h3>
+            {posture.recurringTotal > posture.recurringFindings.length ? (
+              <p className="text-xs text-slate-500">
+                Showing top {posture.recurringFindings.length} of{" "}
+                {posture.recurringTotal}. Download the posture CSV for the full
+                list.
+              </p>
+            ) : null}
+          </div>
           <ul className="mt-2 divide-y rounded-lg border">
             {posture.recurringFindings.map((item) => (
               <li key={item.title} className="p-3 text-sm">

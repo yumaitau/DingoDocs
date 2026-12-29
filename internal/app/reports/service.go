@@ -2004,7 +2004,6 @@ join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where rv.organisation_id = $1
-  and rv.render_status in ('queued', 'running')
   and rv.status not in ('archived', 'superseded')
   and not rv.immutable
   and r.status not in ('archived', 'superseded')
@@ -2012,20 +2011,32 @@ where rv.organisation_id = $1
   and e.archived_at is null
   and e.status not in ('archived', 'cancelled')
   and c.deleted_at is null
-  and not (
-    exists (
-      select 1 from background_jobs bj
-      where bj.organisation_id = rv.organisation_id
-        and bj.type = 'report.generate'
-        and bj.payload->>'reportVersionId' = rv.id::text
-        and bj.status in ('dead_letter', 'failed')
+  and (
+    (
+      rv.render_status in ('queued', 'running')
+      and not (
+        exists (
+          select 1 from background_jobs bj
+          where bj.organisation_id = rv.organisation_id
+            and bj.type = 'report.generate'
+            and bj.payload->>'reportVersionId' = rv.id::text
+            and bj.status in ('dead_letter', 'failed')
+        )
+        and not exists (
+          select 1 from background_jobs bj2
+          where bj2.organisation_id = rv.organisation_id
+            and bj2.type = 'report.generate'
+            and bj2.payload->>'reportVersionId' = rv.id::text
+            and bj2.status in ('queued', 'running')
+        )
+      )
     )
-    and not exists (
-      select 1 from background_jobs bj2
-      where bj2.organisation_id = rv.organisation_id
-        and bj2.type = 'report.generate'
-        and bj2.payload->>'reportVersionId' = rv.id::text
-        and bj2.status in ('queued', 'running')
+    or exists (
+      select 1 from background_jobs bj3
+      where bj3.organisation_id = rv.organisation_id
+        and bj3.type = 'report.generate'
+        and bj3.payload->>'reportVersionId' = rv.id::text
+        and bj3.status in ('queued', 'running')
     )
   )`, a.OrganisationID).Scan(&active); err != nil {
 			return err

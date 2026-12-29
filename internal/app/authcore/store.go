@@ -353,6 +353,18 @@ func (e *Engine) deleteUserSessions(ctx context.Context, r *http.Request, userID
 	return e.deleteSessionsWhere(ctx, r, `user_id = $1`, userID)
 }
 
+// deleteUserSessionsTx deletes a user's sessions on the caller's transaction
+// without issuing side-effect audit queries on DB.System() while the
+// transaction holds a pool connection. Callers must emit session-ended audits
+// after the transaction commits.
+func (e *Engine) deleteUserSessionsTx(ctx context.Context, userID string) ([]sessionRow, error) {
+	rows, err := e.q(ctx).Query(ctx, `delete from sessions where user_id = $1 returning `+sessionColumns, userID)
+	if err != nil {
+		return nil, err
+	}
+	return scanSessions(rows)
+}
+
 func (e *Engine) findSessionByToken(ctx context.Context, token string) (*sessionRow, error) {
 	rows, err := e.q(ctx).Query(ctx, `select `+sessionColumns+` from sessions where token = $1 limit 1`, token)
 	if err != nil {

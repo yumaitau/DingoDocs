@@ -118,38 +118,34 @@ WHERE e.classification = 'restricted'
       AND ae.target_id = e.id::text
       AND ae.metadata->>'to' = 'restricted'
   )
-  AND (
-    e.uploaded_by IS NULL
-    OR (
-      EXISTS (
-        SELECT 1 FROM organisation_members om_act
-        WHERE om_act.organisation_id = e.organisation_id
-          AND om_act.user_id = e.uploaded_by
-          AND om_act.deleted_at IS NULL
+  AND e.uploaded_by IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM organisation_members om_act
+    WHERE om_act.organisation_id = e.organisation_id
+      AND om_act.user_id = e.uploaded_by
+      AND om_act.deleted_at IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM organisation_members om
+    WHERE om.organisation_id = e.organisation_id
+      AND om.user_id = e.uploaded_by
+      AND om.deleted_at IS NULL
+      AND om.role::text IN (
+        'platform_administrator', 'organisation_owner',
+        'organisation_administrator', 'engagement_manager',
+        'lead_consultant', 'reviewer'
       )
-      AND NOT EXISTS (
-        SELECT 1 FROM organisation_members om
-        WHERE om.organisation_id = e.organisation_id
-          AND om.user_id = e.uploaded_by
-          AND om.deleted_at IS NULL
-          AND om.role::text IN (
-            'platform_administrator', 'organisation_owner',
-            'organisation_administrator', 'engagement_manager',
-            'lead_consultant', 'reviewer'
-          )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM engagement_members em
+    WHERE em.organisation_id = e.organisation_id
+      AND em.engagement_id = e.engagement_id
+      AND em.user_id = e.uploaded_by
+      AND em.role::text IN (
+        'platform_administrator', 'organisation_owner',
+        'organisation_administrator', 'engagement_manager',
+        'lead_consultant', 'reviewer'
       )
-      AND NOT EXISTS (
-        SELECT 1 FROM engagement_members em
-        WHERE em.organisation_id = e.organisation_id
-          AND em.engagement_id = e.engagement_id
-          AND em.user_id = e.uploaded_by
-          AND em.role::text IN (
-            'platform_administrator', 'organisation_owner',
-            'organisation_administrator', 'engagement_manager',
-            'lead_consultant', 'reviewer'
-          )
-      )
-    )
   )
 ORDER BY e.organisation_id, e.created_at, e.id;
 ```
@@ -160,6 +156,8 @@ ORDER BY e.organisation_id, e.created_at, e.id;
 DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence --apply
 # Or for one organisation:
 DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence --org <organisation-uuid> --apply
+# Only after inspecting NULL-uploader rows (service accounts vs deleted users):
+DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence --include-null-uploader --apply
 ```
 
-The command runs inside a per-organisation tenant transaction, prints each organisation as it commits, updates only active `restricted` files that have no `restrictions.reason`, no `restrictions.userIds`, no `evidence.reclassified` audit event moving them to `restricted`, and either `uploaded_by IS NULL` or an active (non-deleted) uploader lacking `evidence:view_restricted` on both the organisation and the engagement, and records an `evidence.bulk_reclassified` audit event per affected organisation. Files with a restriction reason, a named viewer list, a manual reclassification to `restricted`, a privileged uploader, or a removed uploader are skipped automatically (review removed-uploader files manually if needed). Because pre-Round-6 uploads by a consultant who explicitly selected `restricted` without a reason cannot be distinguished automatically from the old default, always inspect the dry-run inventory before running `--apply`. Re-running the command after applying reports zero matches.
+The command runs inside a per-organisation tenant transaction, prints each organisation as it commits, updates only active `restricted` files that have no `restrictions.reason`, no `restrictions.userIds`, no `evidence.reclassified` audit event moving them to `restricted`, and an active (non-deleted) uploader lacking `evidence:view_restricted` on both the organisation and the engagement, and records an `evidence.bulk_reclassified` audit event per affected organisation. Files with a restriction reason, a named viewer list, a manual reclassification to `restricted`, a privileged uploader, or a removed uploader are skipped automatically. Files with `uploaded_by IS NULL` (which can come from either a service-account upload or a deleted user via `ON DELETE SET NULL`) are also skipped by default and reported separately; inspect them with SQL and pass `--include-null-uploader` only after confirming none came from a deleted privileged user. Because pre-Round-6 uploads by a consultant who explicitly selected `restricted` without a reason cannot be distinguished automatically from the old default, always inspect the dry-run inventory before running `--apply`. Re-running the command after applying reports zero matches.

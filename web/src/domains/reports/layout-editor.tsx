@@ -3,7 +3,16 @@
 // the server action becomes an `onSave` callback that posts to
 // /api/app/reports/... and returns the redirect the action produced.
 import { Editor, Element, Frame, useEditor, useNode } from "@craftjs/core";
-import { memo, useRef, useState, useTransition, type ReactNode } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useRef,
+  useState,
+  useTransition,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -383,6 +392,8 @@ export function ReportLayoutEditor({
 
 const resolver = { ReportCanvas, ReportBlock };
 
+const InspectorFocusContext = createContext<() => void>(() => {});
+
 // Craft reads <Editor> and <Frame> props only on mount, and re-rendering
 // <Editor> mid-drag breaks drops (see the original component's note), so
 // render the editor once per layout. The parent's `key` remounts it when a
@@ -395,44 +406,53 @@ const ReportCanvasEditor = memo(
     sections: ReportSectionDefinition[];
     onSectionsChange: (sections: ReportSectionDefinition[]) => void;
   }) {
+    const inspectorRef = useRef<HTMLElement | null>(null);
+    const focusInspector = () => {
+      window.setTimeout(() => {
+        inspectorRef.current?.focus();
+      }, 0);
+    };
     return (
-      <Editor
-        resolver={resolver}
-        onNodesChange={(query) => {
-          const nodes = query.getSerializedNodes();
-          if (!nodes.ROOT) return;
-          const seen = new Set<string>();
-          const next = nodes.ROOT.nodes.map((id) => {
-            const section = nodes[id]!.props.section as ReportSectionDefinition;
-            const stableId =
-              section.id && !seen.has(section.id) ? section.id : id;
-            seen.add(stableId);
-            return { ...section, id: stableId };
-          });
-          if (next.length) onSectionsChange(next);
-        }}
-      >
-        <div className="rounded-xl border bg-muted/40">
-          <EditorToolbar />
-          <div className="grid min-w-0 gap-4 p-3 xl:grid-cols-[150px_minmax(0,1fr)_240px]">
-            <BlockPalette />
-            <div
-              className="min-w-0 overflow-auto rounded-lg bg-slate-200 p-3"
-              style={{ maxHeight: "75vh" }}
-              data-testid="report-canvas-scroll"
-            >
-              <Frame>
-                <Element is={ReportCanvas} canvas id="ROOT">
-                  {sections.map((section) => (
-                    <ReportBlock key={section.id} section={section} />
-                  ))}
-                </Element>
-              </Frame>
+      <InspectorFocusContext.Provider value={focusInspector}>
+        <Editor
+          resolver={resolver}
+          onNodesChange={(query) => {
+            const nodes = query.getSerializedNodes();
+            if (!nodes.ROOT) return;
+            const seen = new Set<string>();
+            const next = nodes.ROOT.nodes.map((id) => {
+              const section = nodes[id]!.props
+                .section as ReportSectionDefinition;
+              const stableId =
+                section.id && !seen.has(section.id) ? section.id : id;
+              seen.add(stableId);
+              return { ...section, id: stableId };
+            });
+            if (next.length) onSectionsChange(next);
+          }}
+        >
+          <div className="rounded-xl border bg-muted/40">
+            <EditorToolbar />
+            <div className="grid min-w-0 gap-4 p-3 xl:grid-cols-[150px_minmax(0,1fr)_240px]">
+              <BlockPalette />
+              <div
+                className="min-w-0 overflow-auto rounded-lg bg-slate-200 p-3"
+                style={{ maxHeight: "75vh" }}
+                data-testid="report-canvas-scroll"
+              >
+                <Frame>
+                  <Element is={ReportCanvas} canvas id="ROOT">
+                    {sections.map((section) => (
+                      <ReportBlock key={section.id} section={section} />
+                    ))}
+                  </Element>
+                </Frame>
+              </div>
+              <BlockInspector inspectorRef={inspectorRef} />
             </div>
-            <BlockInspector />
           </div>
-        </div>
-      </Editor>
+        </Editor>
+      </InspectorFocusContext.Provider>
     );
   },
   () => true,
@@ -469,6 +489,7 @@ function ReportBlock({ section }: { section: ReportSectionDefinition }) {
     actions: { setProp },
   } = useNode((node) => ({ selected: node.events.selected }));
   const { actions } = useEditor();
+  const focusInspector = useContext(InspectorFocusContext);
   const image = safeReportImage(section.options?.imageDataUri);
   return (
     <section
@@ -502,6 +523,7 @@ function ReportBlock({ section }: { section: ReportSectionDefinition }) {
           onClick={(event) => {
             event.stopPropagation();
             actions.selectNode(id);
+            focusInspector();
           }}
           className="rounded text-left text-[10px] font-semibold uppercase tracking-wide text-slate-600 hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
         >
@@ -657,7 +679,11 @@ function BlockPalette() {
   );
 }
 
-function BlockInspector() {
+function BlockInspector({
+  inspectorRef,
+}: {
+  inspectorRef?: RefObject<HTMLElement | null>;
+}) {
   const { actions, query, selectedId, section, order } = useEditor((state) => {
     const selectedId = [...state.events.selected][0];
     return {
@@ -732,7 +758,12 @@ function BlockInspector() {
     reader.readAsDataURL(file);
   }
   return (
-    <aside className="space-y-3" aria-label="Block settings">
+    <aside
+      ref={inspectorRef}
+      tabIndex={-1}
+      className="space-y-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+      aria-label="Block settings"
+    >
       <h3 className="text-xs font-semibold uppercase text-slate-600">
         Block settings
       </h3>
