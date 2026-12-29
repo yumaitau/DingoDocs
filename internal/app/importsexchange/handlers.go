@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/app/importsexchange/scanner"
@@ -392,6 +393,9 @@ type importPreviewPageBody struct {
 	CanManage  bool            `json:"canManage"`
 	// Existing maps a new record to the finding it would join when combining.
 	Existing map[string]OpenFinding `json:"existing,omitempty"`
+	// Removable are the findings this applied import created that can still be
+	// removed, for undoing an import of the wrong file.
+	Removable []string `json:"removable,omitempty"`
 }
 
 func rolesWithPermission(p authz.Permission) []string {
@@ -564,6 +568,17 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null limit 1`, ru
 						break
 					}
 				}
+			}
+		}
+		if run.Status == "applied" && body.CanManage {
+			rows, err := h.d.DB.Q(ctx).Query(ctx, `select id::text from findings
+where organisation_id = $1 and engagement_id = $2 and deleted_at is null and published_at is null
+  and source_provenance->>'importRunId' = $3 order by identifier`, actor.OrganisationID, run.EngagementID, run.ID)
+			if err != nil {
+				return err
+			}
+			if body.Removable, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+				return err
 			}
 		}
 		return nil

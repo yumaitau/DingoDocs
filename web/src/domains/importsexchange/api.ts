@@ -58,6 +58,8 @@ export type ImportPreviewData = {
   canManage?: boolean;
   /** By item id, the open finding a record joins when combining. */
   existing?: Record<string, { id: string; identifier: string }>;
+  /** Findings this applied import created that can still be removed. */
+  removable?: string[];
 };
 
 export type OrganisationImportState = { message?: string; error?: string };
@@ -71,6 +73,8 @@ export const endpoints = {
   importPreview: (id: string) =>
     `/api/app/importsexchange/imports/${encodeURIComponent(id)}`,
   previewScannerImport: "/api/app/importsexchange/preview-scanner-import",
+  removeFindings: (engagementId: string) =>
+    `/api/app/findings/engagements/${encodeURIComponent(engagementId)}/remove-findings`,
   applyScannerImport: (id: string) =>
     `/api/app/importsexchange/imports/${encodeURIComponent(id)}/apply`,
   discardScannerImport: (id: string) =>

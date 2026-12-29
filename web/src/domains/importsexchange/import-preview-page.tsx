@@ -27,6 +27,68 @@ const SEVERITY_OPTIONS = [
   "informational",
 ] as const;
 
+/** Removes what an import of the wrong file created, a hundred at a time. */
+function UndoImport({
+  engagementId,
+  filename,
+  ids,
+  onRemoved,
+}: {
+  engagementId: string;
+  filename: string;
+  ids: string[];
+  onRemoved: () => unknown;
+}) {
+  const remove = useMutation({
+    mutationFn: async () => {
+      for (let start = 0; start < ids.length; start += 100) {
+        await action(endpoints.removeFindings(engagementId), {
+          ids: ids.slice(start, start + 100),
+          reason: `Undo import of ${filename}`.slice(0, 500),
+        });
+      }
+    },
+    onError: (error) => {
+      redirectOnAuthError(error);
+    },
+    onSettled: onRemoved,
+  });
+  const findings = countLabel(ids.length, "draft finding");
+  if (!ids.length)
+    return remove.isSuccess ? (
+      <p role="status" className="rounded-xl border bg-paper p-4 text-sm">
+        The findings this import created have been removed.
+      </p>
+    ) : null;
+  return (
+    <section className="rounded-xl border bg-paper p-4 text-sm">
+      <p className="text-slate-600">
+        Imported the wrong file? Remove what it created. Records that were added
+        to findings you already had stay, and published findings are kept.
+      </p>
+      <div className="mt-3">
+        <ConfirmButton
+          title={`Remove ${findings}?`}
+          description="This cannot be undone. Later imports skip the same scanner records, even from this file."
+          confirmLabel="Remove"
+          disabled={remove.isPending}
+          onConfirm={() => remove.mutate()}
+        >
+          Remove {findings} from this import
+        </ConfirmButton>
+      </div>
+      {remove.error &&
+      !(remove.error instanceof ApiError && remove.error.status === 401) ? (
+        <p role="alert" className="mt-2 text-sm text-red-700">
+          {remove.error instanceof ApiError
+            ? remove.error.message
+            : "The findings could not be removed"}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 export default function ImportPreviewPage() {
   usePageTitle(null);
   const { id = "" } = useParams();
@@ -220,6 +282,16 @@ export default function ImportPreviewPage() {
               <Link to={findingsHref}>Open engagement findings</Link>
             </Button>
           </div>
+        ) : null}
+        {preview.run.status === "applied" && preview.canManage ? (
+          <UndoImport
+            engagementId={preview.run.engagementId}
+            filename={preview.run.sourceFilename}
+            ids={preview.removable ?? []}
+            onRemoved={() =>
+              queryClient.invalidateQueries({ queryKey: importPreviewKey(id) })
+            }
+          />
         ) : null}
         <form onSubmit={onSubmit} className="rounded-xl border bg-paper">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">

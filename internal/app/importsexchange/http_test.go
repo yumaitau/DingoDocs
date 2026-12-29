@@ -343,6 +343,22 @@ func TestPageDataAndActions(t *testing.T) {
 	if n := h.scalar(`select count(*) from findings where engagement_id = $1 and title in ('Selected','Excluded')`, engagementID); n.(int64) != 1 {
 		t.Fatalf("findings %v", n)
 	}
+	// The applied import offers to remove exactly what it created, until published.
+	removable := func() []string {
+		t.Helper()
+		var page importPreviewPageBody
+		_ = json.Unmarshal(h.do("GET", "/api/app/importsexchange/imports/"+runID, nil, map[string]string{"Cookie": consultant}).Body.Bytes(), &page)
+		return page.Removable
+	}
+	created := h.scalar(`select id::text from findings where engagement_id = $1 and title = 'Selected'`, engagementID).(string)
+	if got := removable(); len(got) != 1 || got[0] != created {
+		t.Fatalf("removable %v, want %s", got, created)
+	}
+	h.scalar(`update findings set published_at = now() where id = $1 returning 1`, created)
+	if got := removable(); len(got) != 0 {
+		t.Fatalf("a published finding is offered for removal: %v", got)
+	}
+	h.scalar(`update findings set published_at = null where id = $1 returning 1`, created)
 	rec = h.do("POST", "/api/app/importsexchange/imports/"+runID+"/apply", strings.NewReader(`{}`), map[string]string{"Cookie": consultant})
 	if rec.Code != 404 {
 		t.Fatalf("second apply: %d %s", rec.Code, rec.Body.String())

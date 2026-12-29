@@ -464,6 +464,54 @@ describe("import preview page", () => {
     ).toHaveAttribute("href", `/engagements/${engagementId}?view=findings`);
   });
 
+  it("removes what an import of the wrong file created, after asking", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let removable: string[] = ["f1", "f2"];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({ url, body: JSON.parse(String(init.body)) });
+          removable = [];
+          return json({ ok: true });
+        }
+        return json({
+          run: {
+            id: runId,
+            engagementId,
+            adapter: "zap",
+            status: "applied",
+            sourceFilename: "wrong.json",
+            sourceSha256: "deadbeef",
+            summary: { total: 2, new: 2, duplicate: 0, selected: 2 },
+          },
+          items: [],
+          canManage: true,
+          removable,
+        });
+      }),
+    );
+    renderAt(`/imports/${runId}`);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Remove 2 draft findings from this import",
+      }),
+    );
+    expect(posts).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(
+      await screen.findByText(
+        "The findings this import created have been removed.",
+      ),
+    ).toBeVisible();
+    expect(posts).toEqual([
+      {
+        url: `/api/app/findings/engagements/${engagementId}/remove-findings`,
+        body: { ids: ["f1", "f2"], reason: "Undo import of wrong.json" },
+      },
+    ]);
+  });
+
   it("filters preview items by search, severity, and status while preserving hidden selections", async () => {
     const applied: unknown[] = [];
     vi.stubGlobal(
