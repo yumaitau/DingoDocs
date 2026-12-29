@@ -363,6 +363,11 @@ order by m.id asc for update of m`, organisationID, userID, s.now())
 		if _, err := q.Exec(ctx, `update organisation_members set deleted_at = $2, sessions_revoked_at = $2 where id = $1 and organisation_id = $3`, id, at, organisationID); err != nil {
 			return err
 		}
+		// An invitation still waiting for their address would let them back in.
+		if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = $3 where organisation_id = $1 and accepted_at is null and revoked_at is null
+  and email = (select lower(email) from users where id = $2)`, organisationID, userID, at); err != nil {
+			return err
+		}
 		return s.auditScim(ctx, organisationID, "scim.user.deactivated", userID, nil)
 	})
 }

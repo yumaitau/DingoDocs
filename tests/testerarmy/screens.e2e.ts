@@ -103,7 +103,12 @@ test(
     await expect(
       screen.getByRole("heading", "Organisation invitation"),
     ).toBeVisible();
-    await expect(screen.getByRole("button", "Accept invitation")).toBeEnabled();
+    // The token is made up, so the page names who is signed in and why the
+    // link will not work, and offers no way to accept it.
+    await expect(screen.getByRole("alert")).toContainText(/is not for .+@/);
+    await expect(
+      screen.getByRole("button", "Accept invitation"),
+    ).toBeDisabled();
   },
 );
 

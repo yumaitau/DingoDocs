@@ -55,6 +55,8 @@ func TestRemovingAMemberEndsTheirAccess(t *testing.T) {
 		}
 	}
 
+	// An invitation that was never used must not survive the removal.
+	unused := h.invitation(org, email, "organisation_administrator", owner)
 	session := h.signIn(email, pw, ip(71))
 	otherDevice := h.signIn(email, pw, ip(72))
 	left := func() (out string) {
@@ -83,6 +85,10 @@ func TestRemovingAMemberEndsTheirAccess(t *testing.T) {
 	}
 	if got := domainMessage(port.RemoveOrganisationMember(ctx, actor(admin), leaver)); got != "User is not an active organisation member" {
 		t.Fatal(got)
+	}
+
+	if r := session.do("POST", "/api/app/authcore/invite/"+unused+"/accept", map[string]any{}, nil); r.status != 422 {
+		t.Fatalf("an invitation from before the removal let them back in: %d %s", r.status, r.raw)
 	}
 
 	// Coming back restores nothing but what the new invitation grants:

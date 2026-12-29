@@ -252,14 +252,6 @@ values ($1, $2, $3, $4, $5, $6) returning id`, a.OrganisationID, emailAddr, role
 // a role the actor cannot grant is not theirs to withdraw.
 func (s *AccountSecurity) replacePendingInvitations(ctx context.Context, a authz.Actor, actorRole authz.Role, emailAddr string) error {
 	q := s.d.DB.Q(ctx)
-	var member bool
-	if err := q.QueryRow(ctx, `select exists (select 1 from organisation_members m join users u on u.id = m.user_id
-where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`, a.OrganisationID, emailAddr).Scan(&member); err != nil {
-		return err
-	}
-	if member {
-		return apperr.Domain(emailAddr + " is already a member of this organisation. Change their role under Members instead.")
-	}
 	rows, err := q.Query(ctx, `select id::text, role::text, expires_at > now() from organisation_invitations
 where organisation_id = $1 and email = $2 and accepted_at is null and revoked_at is null for update`, a.OrganisationID, emailAddr)
 	if err != nil {
@@ -275,6 +267,16 @@ where organisation_id = $1 and email = $2 and accepted_at is null and revoked_at
 	})
 	if err != nil {
 		return err
+	}
+	// Checked after the rows are locked: an acceptance in progress finishes
+	// first, and this then sees the new member.
+	var member bool
+	if err := q.QueryRow(ctx, `select exists (select 1 from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`, a.OrganisationID, emailAddr).Scan(&member); err != nil {
+		return err
+	}
+	if member {
+		return apperr.Domain(emailAddr + " is already a member of this organisation. Change their role under Members instead.")
 	}
 	for _, p := range earlier {
 		if p.live && !authz.CanGrantRole(actorRole, authz.Role(p.role)) {
@@ -514,9 +516,15 @@ where ec.organisation_id = $1 and cc.id = ec.contact_id and cc.organisation_id =
 		if err != nil {
 			return err
 		}
+		// An invitation still waiting for their address would let them back in.
+		invitations, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where organisation_id = $1 and accepted_at is null and revoked_at is null
+  and email = (select lower(email) from users where id = $2)`, a.OrganisationID, userID)
+		if err != nil {
+			return err
+		}
 		return s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "organisation.member.removed",
 			TargetType: "user", TargetID: userID, Metadata: map[string]any{"role": memberRole,
-				"engagementsEnded": engagements.RowsAffected(), "apiAccessEnded": keys.RowsAffected()}})
+				"engagementsEnded": engagements.RowsAffected(), "apiAccessEnded": keys.RowsAffected(), "invitationsWithdrawn": invitations.RowsAffected()}})
 	})
 }
 

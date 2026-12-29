@@ -171,12 +171,22 @@ func TestSCIMIntegration(t *testing.T) {
 
 	t.Run("deactivates tenant-locally via a string 'False' and reactivates the same row", func(t *testing.T) {
 		original := membership(ids["orgA"], ids["shared"])
+		pending := func(org string) int {
+			return e.count(`select count(*)::int from organisation_invitations where organisation_id = $1 and email = (select email from users where id = $2) and revoked_at is null`, org, ids["shared"])
+		}
+		for _, org := range []string{ids["orgA"], ids["orgB"]} {
+			e.exec(`insert into organisation_invitations (organisation_id, email, role, token_hash, expires_at)
+select $1, email, 'consultant', gen_random_uuid()::text, now() + interval '1 day' from users where id = $2`, org, ids["shared"])
+		}
 		if u := patch(ids["orgA"], ids["shared"], []ScimOperation{{Op: "Replace", Path: "active", Value: "False"}}); u.Active {
 			t.Fatal("still active")
 		}
 		row := membership(ids["orgA"], ids["shared"])
 		if row.DeletedAt == nil || row.SessionsRevokedAt == nil || !row.SessionsRevokedAt.Equal(*row.DeletedAt) {
 			t.Fatal("deactivation timestamps")
+		}
+		if pending(ids["orgA"]) != 0 || pending(ids["orgB"]) != 1 {
+			t.Fatal("invitations after deactivation", pending(ids["orgA"]), pending(ids["orgB"]))
 		}
 		other := membership(ids["orgB"], ids["shared"])
 		if other.DeletedAt != nil || other.SessionsRevokedAt != nil || user(ids["shared"]).DisabledAt != nil || !get(ids["orgB"], ids["shared"]).Active {
