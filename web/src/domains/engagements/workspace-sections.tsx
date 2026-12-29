@@ -978,7 +978,11 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
 function AssetsSection({ workspace, engagementId }: SectionProps) {
   const [search, setSearch] = useState("");
   const [criticalityFilter, setCriticalityFilter] = useState("");
-  const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
+  const [editingAsset, setEditingAsset] = useState<{
+    id: string;
+    updatedAt?: string;
+  } | null>(null);
+  const editingAssetId = editingAsset?.id ?? null;
   const readOnly =
     Boolean(workspace.engagement.archivedAt) ||
     workspace.engagement.status === "archived" ||
@@ -1189,7 +1193,11 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
                         aria-label={`Edit ${asset.name}`}
                         aria-expanded={isEditing}
                         onClick={() =>
-                          setEditingAssetId(isEditing ? null : asset.id)
+                          setEditingAsset(
+                            isEditing
+                              ? null
+                              : { id: asset.id, updatedAt: asset.updatedAt },
+                          )
                         }
                       >
                         {isEditing ? "Close" : "Edit"}
@@ -1199,7 +1207,7 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
                         reset={false}
                         onDone={() => {
                           if (editingAssetId === asset.id) {
-                            setEditingAssetId(null);
+                            setEditingAsset(null);
                           }
                         }}
                       >
@@ -1219,19 +1227,19 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
               </div>
               {isEditing ? (
                 <ActionForm
-                  key={`${asset.id}:${asset.updatedAt ?? ""}:${asset.name}:${asset.type}:${asset.identifier}:${asset.environment ?? ""}:${asset.owner ?? ""}:${asset.criticality ?? ""}`}
+                  key={asset.id}
                   path={action(engagementId, "update-asset")}
                   reset={false}
-                  onDone={() => setEditingAssetId(null)}
+                  onDone={() => setEditingAsset(null)}
                   aria-label={`Edit ${asset.name}`}
                   className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
                 >
                   <input type="hidden" name="assetId" value={asset.id} />
-                  {asset.updatedAt ? (
+                  {editingAsset?.updatedAt ? (
                     <input
                       type="hidden"
                       name="expectedUpdatedAt"
-                      value={asset.updatedAt}
+                      value={editingAsset.updatedAt}
                     />
                   ) : null}
                   <Field label="Name">
@@ -1303,7 +1311,7 @@ function AssetsSection({ workspace, engagementId }: SectionProps) {
                       type="button"
                       size="sm"
                       variant="secondary"
-                      onClick={() => setEditingAssetId(null)}
+                      onClick={() => setEditingAsset(null)}
                     >
                       Cancel
                     </Button>

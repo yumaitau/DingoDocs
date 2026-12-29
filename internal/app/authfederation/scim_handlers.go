@@ -298,7 +298,9 @@ func (h *handler) scimPatchGroup(w http.ResponseWriter, r *http.Request) {
 			WriteScimError(w, 404, "Group not found", "")
 			return
 		}
-		body.DisplayName = &matched
+		// Clear body.DisplayName so PatchScimGroup decodes the validated URL
+		// groupID directly without trimming leading/trailing spaces in keys.
+		body.DisplayName = nil
 	} else {
 		if body.ID != nil {
 			groupID = *body.ID

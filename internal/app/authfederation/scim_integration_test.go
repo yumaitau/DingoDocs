@@ -516,6 +516,15 @@ select $1, email, 'consultant', gen_random_uuid()::text, now() + interval '1 day
 		if r := e.do("PATCH", "/api/scim/v2/Groups/T3duZXJz", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"displayName":"Leads","Operations":[{"op":"Add","path":"members","value":[{"value":"`+ids["outsider"]+`"}]}]}`, auth); r.Code != 200 || !strings.Contains(r.Body.String(), `"displayName":"Owners"`) || strings.Contains(r.Body.String(), `"members"`) {
 			t.Fatalf("PATCH /Groups/{id} must not allow body.displayName to override URL group id: %d %s", r.Code, r.Body.String())
 		}
+		// Preserve untrimmed group names (e.g. " Leads " vs "Leads") through URL id decoding.
+		e.exec(`update organisations set security_policy = security_policy || '{"scimGroupRoles":{"Leads":"consultant"," Leads ":"read_only","Owners":"organisation_owner"}}'::jsonb where id = $1`, ids["orgA"])
+		e.exec(`update organisation_members set role = 'consultant' where organisation_id = $1 and user_id = $2`, ids["orgA"], ids["shared"])
+		if r := e.do("PATCH", "/api/scim/v2/Groups/IExlYWRzIA", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Add","path":"members","value":[{"value":"`+ids["shared"]+`"}]}]}`, auth); r.Code != 200 || !strings.Contains(r.Body.String(), `"displayName":" Leads "`) {
+			t.Fatalf("PATCH untrimmed /Groups/{id} => %d %s", r.Code, r.Body.String())
+		}
+		if got := membership(ids["orgA"], ids["shared"]).Role; got != "read_only" {
+			t.Fatalf("untrimmed group ' Leads ' mapped role = %q, want read_only", got)
+		}
 		// A replaced token stops working.
 		_, token2, _, _ := svc.CreateScimToken(ctx, ids["orgA"], ids["owner"])
 		if r := e.do("GET", "/api/scim/v2/Groups", "", auth); r.Code != 401 {

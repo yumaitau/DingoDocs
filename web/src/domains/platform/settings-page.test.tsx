@@ -492,11 +492,12 @@ describe("settings page member roles", () => {
     ).toBeVisible();
   });
 
-  it("keeps typed SSO edits across sibling saves and stale-settings conflict errors", async () => {
+  it("keeps typed SSO edits and freezes its concurrency baseline across sibling saves while updating clean forms", async () => {
     let orgUpdatedAt = "2026-12-30T01:00:00.000Z";
     let dataRegion = "ap-southeast-2";
     let settingsCalls = 0;
     const ssoBodies: Array<Record<string, unknown>> = [];
+    const mfaBodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -547,6 +548,15 @@ describe("settings page member roles", () => {
           dataRegion = body.dataRegion;
           orgUpdatedAt = "2026-12-30T01:05:00.000Z";
           return json({ ok: true });
+        }
+        if (url === "/api/app/platform/save-mfa-policy") {
+          mfaBodies.push(
+            JSON.parse(String(init?.body)) as Record<string, unknown>,
+          );
+          return json({
+            ok: true,
+            data: { message: "MFA requirement saved." },
+          });
         }
         if (url === "/api/app/platform/save-sso-policy") {
           ssoBodies.push(
@@ -600,7 +610,8 @@ describe("settings page member roles", () => {
       ).value,
     ).toBe("https://new-idp.example.invalid");
 
-    // 2. Submit SSO: receives the refreshed expectedUpdatedAt and preserves typed input on conflict error.
+    // 2. Submitting the dirty SSO form sends its original baseline (T0) so concurrent
+    // credential rotations cannot be silently overwritten, and preserves input on conflict.
     fireEvent.submit(issuerInput.closest("form")!);
     expect(
       await screen.findByText(
@@ -608,7 +619,7 @@ describe("settings page member roles", () => {
       ),
     ).toBeVisible();
     expect(ssoBodies).toHaveLength(1);
-    expect(ssoBodies[0]?.expectedUpdatedAt).toBe("2026-12-30T01:05:00.000Z");
+    expect(ssoBodies[0]?.expectedUpdatedAt).toBe("2026-12-30T01:00:00.000Z");
     expect(settingsCalls).toBe(2);
     expect(
       (
@@ -617,5 +628,13 @@ describe("settings page member roles", () => {
         ) as HTMLInputElement
       ).value,
     ).toBe("https://new-idp.example.invalid");
+
+    // 3. Untouched MFA form cleanly adopts the refreshed timestamp (T1).
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save MFA requirement" }),
+    );
+    expect(await screen.findByText("MFA requirement saved.")).toBeVisible();
+    expect(mfaBodies).toHaveLength(1);
+    expect(mfaBodies[0]?.expectedUpdatedAt).toBe("2026-12-30T01:05:00.000Z");
   });
 });

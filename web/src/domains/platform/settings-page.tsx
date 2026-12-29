@@ -111,8 +111,10 @@ export default function SettingsPage() {
   const placeHold = useFormAction(A("place-legal-hold"), queryKey);
   const releaseHold = useFormAction(A("release-legal-hold"), queryKey);
   const purge = useFormAction(A("purge-retention"), queryKey);
+  const regionBaseline = useBaselineTimestamp(data?.organisationUpdatedAt);
   const region = useFormAction(A("update-data-region"), queryKey, {
     reset: false,
+    onSuccess: regionBaseline.resetBaseline,
   });
   if (!data) return <PageLoading />;
   const roles = data.grantableRoles;
@@ -524,14 +526,16 @@ export default function SettingsPage() {
           </p>
           <form
             key={data.dataRegion}
+            onInput={regionBaseline.markDirty}
+            onChange={regionBaseline.markDirty}
             onSubmit={region.onSubmit}
             className="mt-4 flex gap-2"
           >
-            {data.organisationUpdatedAt ? (
+            {regionBaseline.baseline ? (
               <input
                 type="hidden"
                 name="expectedUpdatedAt"
-                value={data.organisationUpdatedAt}
+                value={regionBaseline.baseline}
               />
             ) : null}
             <label className="min-w-0 flex-1">
@@ -846,6 +850,28 @@ const mfaModeLabels: Record<(typeof MFA_MODES)[number], string> = {
   all_users_required: "Required for everyone",
 };
 
+/**
+ * Keeps a form's optimistic-concurrency baseline synced with refetched server
+ * timestamps while the form is untouched, and freezes it once the user begins
+ * editing so background refetches (for example from sibling saves or
+ * concurrent credential rotations in another session) never silently advance
+ * the draft's baseline or wipe unsaved inputs.
+ */
+function useBaselineTimestamp(expectedUpdatedAt?: string) {
+  const [dirty, setDirty] = useState(false);
+  const [baseline, setBaseline] = useState(expectedUpdatedAt);
+  if (!dirty && baseline !== expectedUpdatedAt) {
+    setBaseline(expectedUpdatedAt);
+  }
+  return {
+    baseline,
+    markDirty: () => {
+      if (!dirty) setDirty(true);
+    },
+    resetBaseline: () => setDirty(false),
+  };
+}
+
 export function MfaPolicyForm({
   mfaMode,
   mfaGracePeriodDays,
@@ -855,8 +881,11 @@ export function MfaPolicyForm({
   mfaGracePeriodDays?: number;
   expectedUpdatedAt?: string;
 }) {
+  const { baseline, markDirty, resetBaseline } =
+    useBaselineTimestamp(expectedUpdatedAt);
   const save = useStateAction(A("save-mfa-policy"), queryKey, {
     alsoInvalidate: [sessionQueryKey],
+    onSuccess: resetBaseline,
   });
   const current = MFA_MODES.find((mode) => mode === mfaMode) ?? "optional";
   const graceDays = mfaGracePeriodDays ?? 0;
@@ -864,15 +893,13 @@ export function MfaPolicyForm({
     <div>
       <form
         key={`${current}:${graceDays}`}
+        onInput={markDirty}
+        onChange={markDirty}
         onSubmit={save.onSubmit}
         className="space-y-3"
       >
-        {expectedUpdatedAt ? (
-          <input
-            type="hidden"
-            name="expectedUpdatedAt"
-            value={expectedUpdatedAt}
-          />
+        {baseline ? (
+          <input type="hidden" name="expectedUpdatedAt" value={baseline} />
         ) : null}
         <label className="block text-sm font-medium">
           Requirement
@@ -1009,7 +1036,11 @@ export function SsoPolicyForm({
   idpEnforcesMfa?: boolean;
   expectedUpdatedAt?: string;
 }) {
-  const save = useStateAction(A("save-sso-policy"), queryKey);
+  const { baseline, markDirty, resetBaseline } =
+    useBaselineTimestamp(expectedUpdatedAt);
+  const save = useStateAction(A("save-sso-policy"), queryKey, {
+    onSuccess: resetBaseline,
+  });
   const formKey = JSON.stringify({
     protocol,
     issuer,
@@ -1026,13 +1057,15 @@ export function SsoPolicyForm({
   });
   return (
     <div>
-      <form key={formKey} onSubmit={save.onSubmit} className="space-y-3">
-        {expectedUpdatedAt ? (
-          <input
-            type="hidden"
-            name="expectedUpdatedAt"
-            value={expectedUpdatedAt}
-          />
+      <form
+        key={formKey}
+        onInput={markDirty}
+        onChange={markDirty}
+        onSubmit={save.onSubmit}
+        className="space-y-3"
+      >
+        {baseline ? (
+          <input type="hidden" name="expectedUpdatedAt" value={baseline} />
         ) : null}
         <label className="block text-sm font-medium">
           Protocol

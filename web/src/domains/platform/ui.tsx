@@ -57,7 +57,11 @@ function messageOf(error: unknown) {
 export function useFormAction(
   path: string,
   invalidate: QueryKey,
-  options?: { reset?: boolean; alsoInvalidate?: QueryKey[] },
+  options?: {
+    reset?: boolean;
+    alsoInvalidate?: QueryKey[];
+    onSuccess?: () => void;
+  },
 ) {
   const client = useQueryClient();
   const inFlight = useRef(false);
@@ -72,6 +76,7 @@ export function useFormAction(
     setError(null);
     try {
       await action(path, formObject(form));
+      options?.onSuccess?.();
       const keys = [invalidate, ...(options?.alsoInvalidate ?? [])];
       await Promise.all(
         keys.map((queryKey) => client.invalidateQueries({ queryKey })),
@@ -92,7 +97,11 @@ export function useFormAction(
 export function useStateAction(
   path: string,
   invalidate?: QueryKey,
-  options?: { reset?: boolean; alsoInvalidate?: QueryKey[] },
+  options?: {
+    reset?: boolean;
+    alsoInvalidate?: QueryKey[];
+    onSuccess?: () => void;
+  },
 ) {
   const client = useQueryClient();
   const inFlight = useRef(false);
@@ -107,6 +116,7 @@ export function useStateAction(
       const result = await action<ActionState>(path, body);
       const next = result.data ?? {};
       setState(next);
+      if (!next.error) options?.onSuccess?.();
       if (options?.reset && form && !next.error) form.reset();
       const keys: QueryKey[] = [
         ...(invalidate ? [invalidate] : []),

@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 )
@@ -100,19 +101,35 @@ type RemovedFinding struct {
 }
 
 // restorableFindingSQL restricts Removed findings listing and restoration to
-// unpublished findings that were manually removed via Remove (excluding
-// retention-expired deletions, import-undo soft deletes, published findings,
-// and findings frozen in an immutable or client-visible report version).
+// unpublished findings whose latest deletion was a manual Remove (excluding
+// retention-expired deletions, import-undo soft deletes including findings
+// manually removed then restored then later undone, published findings, and
+// findings frozen in an immutable or client-visible report version).
 const restorableFindingSQL = `f.deleted_at is not null
   and f.published_at is null
   and (f.retain_until is null or f.retain_until > now())
-  and f.identifier not like '%-undone-%'
   and exists (
-    select 1 from audit_events ae
-    where ae.organisation_id = f.organisation_id
-      and ae.action = 'finding.removed'
-      and ae.target_type = 'finding'
-      and ae.target_id = f.id::text
+    select 1 from audit_events rm
+    where rm.organisation_id = f.organisation_id
+      and rm.action = 'finding.removed'
+      and rm.target_type = 'finding'
+      and rm.target_id = f.id::text
+      and not exists (
+        select 1 from audit_events rs
+        where rs.organisation_id = f.organisation_id
+          and rs.action = 'finding.restored'
+          and rs.target_type = 'finding'
+          and rs.target_id = f.id::text
+          and rs.created_at > rm.created_at
+      )
+      and not exists (
+        select 1 from audit_events iu
+        where iu.organisation_id = f.organisation_id
+          and iu.action = 'import.undone'
+          and iu.target_type = 'import_run'
+          and iu.metadata->'removedFindingIds' @> jsonb_build_array(f.id::text)
+          and iu.created_at >= rm.created_at
+      )
   )
   and not exists (
     select 1 from reports r
@@ -231,8 +248,13 @@ func (x *actions) restoreFindings(w http.ResponseWriter, r *http.Request) {
 	}
 	a, roles, err := x.auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
 	if err != nil {
-		x.writeErr(w, r, err)
-		return
+		if appErr, ok := apperr.As(err); ok && appErr.Code == "permission_denied" {
+			a, roles, err = x.auth.RequirePermission(w, r, authz.FindingApprove, engagementID)
+		}
+		if err != nil {
+			x.writeErr(w, r, err)
+			return
+		}
 	}
 	if err := x.run(r, a, func(ctx context.Context) error {
 		return x.svc.Restore(ctx, actorOf(a), engagementID, f.all("ids"), rolesHavePermission(roles, authz.FindingApprove))

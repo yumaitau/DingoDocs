@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,6 +56,11 @@ func Setup(ctx context.Context, getenv func(string) string) func(context.Context
 		sdktrace.WithBatcher(exporter),
 		sdktrace.WithResource(res),
 	)
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		if err != nil {
+			logx.Warn("telemetry.otlp.error", map[string]any{"detail": err.Error()})
+		}
+	}))
 	otel.SetTracerProvider(tp)
 	logx.Info("telemetry.otlp.enabled", map[string]any{"host": host, "serviceName": serviceName})
 	return tp.Shutdown
@@ -118,24 +124,102 @@ func (e *otlpHTTPExporter) ExportSpans(ctx context.Context, spans []sdktrace.Rea
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return err
+	const maxAttempts = 3
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range e.headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := e.client.Do(req)
+		if err != nil {
+			lastErr = err
+			if attempt+1 == maxAttempts || ctx.Err() != nil {
+				return err
+			}
+			if waitErr := sleepWithContext(ctx, time.Duration(100<<attempt)*time.Millisecond); waitErr != nil {
+				return waitErr
+			}
+			continue
+		}
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+			logOTLPPartialSuccess(respBody)
+			return nil
+		}
+		lastErr = fmt.Errorf("otlp export returned HTTP %d", resp.StatusCode)
+		if !isRetryableOTLPStatus(resp.StatusCode) || attempt+1 == maxAttempts {
+			return lastErr
+		}
+		delay := retryAfterDelay(resp.Header.Get("Retry-After"), time.Duration(100<<attempt)*time.Millisecond)
+		if waitErr := sleepWithContext(ctx, delay); waitErr != nil {
+			return waitErr
+		}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	for k, v := range e.headers {
-		req.Header.Set(k, v)
+	return lastErr
+}
+
+func isRetryableOTLPStatus(code int) bool {
+	return code == http.StatusTooManyRequests ||
+		code == http.StatusBadGateway ||
+		code == http.StatusServiceUnavailable ||
+		code == http.StatusGatewayTimeout
+}
+
+func retryAfterDelay(header string, fallback time.Duration) time.Duration {
+	header = strings.TrimSpace(header)
+	if secs, err := strconv.Atoi(header); err == nil && secs > 0 {
+		d := time.Duration(secs) * time.Second
+		if d > 2*time.Second {
+			return 2 * time.Second
+		}
+		return d
 	}
-	resp, err := e.client.Do(req)
-	if err != nil {
-		return err
+	return fallback
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("otlp export returned HTTP %d", resp.StatusCode)
+}
+
+func logOTLPPartialSuccess(body []byte) {
+	if len(body) == 0 {
+		return
 	}
-	return nil
+	var parsed struct {
+		PartialSuccess *struct {
+			RejectedSpans json.RawMessage `json:"rejectedSpans"`
+			ErrorMessage  string          `json:"errorMessage"`
+		} `json:"partialSuccess"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil || parsed.PartialSuccess == nil {
+		return
+	}
+	rejected := strings.Trim(strings.TrimSpace(string(parsed.PartialSuccess.RejectedSpans)), `"`)
+	n, err := strconv.ParseInt(rejected, 10, 64)
+	if err != nil || n <= 0 {
+		return
+	}
+	msg := strings.TrimSpace(parsed.PartialSuccess.ErrorMessage)
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	logx.Warn("telemetry.otlp.partial_success", map[string]any{
+		"rejectedSpans": n,
+		"detail":        msg,
+	})
 }
 
 func (e *otlpHTTPExporter) Shutdown(context.Context) error { return nil }

@@ -767,6 +767,28 @@ values ($1,$2,$3,$4,'Scanner noise','low',$5::text::finding_status, case when $6
 		for _, blockedID := range []string{expiredDraft, expiredPub, undoneImport} {
 			wantAction(t, restore(owner, engagement, map[string]any{"ids": blockedID}), 422, "action_failed", "Finding record is not available in the active organisation")
 		}
+		// A custom finding whose identifier legitimately contains "-undone-" stays
+		// restorable when manually removed, whereas a finding manually removed,
+		// restored, and subsequently undone by import undo is not restorable.
+		customNamed := add("F-undone-1", "draft", false)
+		wantOK(t, remove(consultant, engagement, map[string]any{"ids": customNamed}))
+		wantOK(t, restore(consultant, engagement, map[string]any{"ids": customNamed}))
+		wantOK(t, remove(consultant, engagement, map[string]any{"ids": customNamed}))
+		wantOK(t, restore(consultant, engagement, map[string]any{"ids": customNamed}))
+		// Simulate subsequent import undo on customNamed after restoration.
+		f.exec(`update findings set deleted_at = now() where id = $1`, customNamed)
+		f.exec(`insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata) values ($1, $2, 'import.undone', 'import_run', $3, jsonb_build_object('removedFindingIds', jsonb_build_array($4::text)))`,
+			org, ownerID, f.id(), customNamed)
+		wantAction(t, restore(owner, engagement, map[string]any{"ids": customNamed}), 422, "action_failed", "Finding record is not available in the active organisation")
+
+		// An assigned reviewer has FindingApprove without FindingCreate and can
+		// restore an in-review finding that matches canRestore in ListRemoved.
+		reviewerID := f.user("Reviewer")
+		f.member(org, reviewerID, "read_only")
+		f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1,$2,$3,'reviewer')`, org, engagement, reviewerID)
+		reviewer := f.session(reviewerID)
+		wantOK(t, remove(owner, engagement, map[string]any{"ids": reviewed}))
+		wantOK(t, restore(reviewer, engagement, map[string]any{"ids": reviewed}))
 		// Remove restored findings again so downstream test assertions see the original state.
 		wantOK(t, remove(owner, engagement, map[string]any{"ids": []string{one, reviewed}}))
 	})

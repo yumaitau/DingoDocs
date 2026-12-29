@@ -1450,7 +1450,7 @@ function RemoveFindings({
       <ActionError error={remove.error} />
       <ConfirmButton
         title={`Remove ${subject}?`}
-        description="Removed findings are hidden from the engagement and reports. You can restore them from Removed findings below; while removed, the identifier stays reserved and later scans skip the same scanner record."
+        description="Removed findings are hidden from the engagement and future reports; select Refresh findings on existing draft reports to update them. You can restore them from Removed findings below; while removed, the identifier stays reserved and later scans skip the same scanner record."
         confirmLabel="Remove"
         className="w-fit"
         disabled={remove.pending || ids.length === 0}

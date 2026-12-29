@@ -149,3 +149,41 @@ func TestOTLPExporterDoesNotFollowRedirects(t *testing.T) {
 		t.Fatalf("empty export should be no-op: %v", err)
 	}
 }
+
+func TestOTLPExporterRetriesTransientAndHandlesPartialSuccess(t *testing.T) {
+	prev := otel.GetTracerProvider()
+	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+
+	var mu sync.Mutex
+	attempts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		attempts++
+		n := attempts
+		mu.Unlock()
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"partialSuccess":{"rejectedSpans":"1","errorMessage":"attribute dropped"}}`))
+	}))
+	defer srv.Close()
+
+	shutdown := Setup(context.Background(), func(k string) string {
+		if k == "OTEL_EXPORTER_OTLP_ENDPOINT" {
+			return srv.URL
+		}
+		return ""
+	})
+	_ = WithSpan(context.Background(), "job.retry", nil, func(context.Context) error { return nil })
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2 (retry 503 once, do not retry 200 partialSuccess)", attempts)
+	}
+}
