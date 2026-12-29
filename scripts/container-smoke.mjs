@@ -135,7 +135,7 @@ await step("create-api-key", async () => {
     json: {
       kind: "personal",
       name: `container smoke ${randomBytes(3).toString("hex")}`,
-      // Every scope, so tools/list (filtered by the key's scopes) lists all 29.
+      // Every scope, so tools/list (filtered by the key's scopes) lists all 31.
       scopes: [
         "engagements:read",
         "engagements:write",
@@ -162,6 +162,7 @@ await step("create-api-key", async () => {
 });
 
 // --- MCP ---------------------------------------------------------------------
+const EXPECTED_MCP_TOOL_COUNT = 31;
 await step("mcp-tools-list", async () => {
   const r = await call("/api/mcp", {
     method: "POST",
@@ -174,7 +175,18 @@ await step("mcp-tools-list", async () => {
     `status ${r.status} ${JSON.stringify(r.data).slice(0, 200)}`,
   );
   const tools = r.data?.result?.tools ?? [];
-  must(tools.length === 29, `expected 29 tools, got ${tools.length}`);
+  const names = tools.map((t) => t?.name).filter((n) => typeof n === "string");
+  must(
+    tools.length === EXPECTED_MCP_TOOL_COUNT,
+    `expected ${EXPECTED_MCP_TOOL_COUNT} tools, got ${tools.length}`,
+  );
+  must(
+    new Set(names).size === EXPECTED_MCP_TOOL_COUNT,
+    `expected ${EXPECTED_MCP_TOOL_COUNT} unique tool names, got ${new Set(names).size}`,
+  );
+  for (const required of ["update_engagement", "update_task"]) {
+    must(names.includes(required), `missing expected MCP tool ${required}`);
+  }
   return { status: r.status, tools: tools.length };
 });
 await step("mcp-unauthenticated-401", async () => {

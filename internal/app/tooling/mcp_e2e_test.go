@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"dingodocs/internal/app/tooling/mcp"
 	"dingodocs/internal/app/tooling/seed"
 	"dingodocs/internal/app/tooling/testdb"
 	"dingodocs/internal/authz"
@@ -148,6 +149,37 @@ func TestMCPEndToEndAgainstDatabase(t *testing.T) {
 	}
 	if code, _ := call("Bearer "+token, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); code != 202 {
 		t.Fatalf("notification: %d", code)
+	}
+
+	// Full-scope personal key receives the complete 31-tool catalog in order
+	// (including update_engagement and update_task), matching container-smoke.mjs.
+	fullToken, _ := seedOwnerKey(t, pool,
+		"engagements:read", "engagements:write", "clients:read",
+		"findings:read", "findings:write", "reports:read",
+		"tasks:read", "tasks:write", "evidence:write",
+		"notes:write", "imports:write", "webhooks:manage", "notifications:manage",
+	)
+	code, body = call("Bearer "+fullToken, `{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}`)
+	if code != 200 {
+		t.Fatalf("full tools/list: %d %s", code, body)
+	}
+	var listed struct {
+		Result struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &listed); err != nil {
+		t.Fatalf("decode full tools/list: %v (%s)", err, body)
+	}
+	if len(listed.Result.Tools) != len(mcp.Tools) {
+		t.Fatalf("full tools/list returned %d tools, want %d", len(listed.Result.Tools), len(mcp.Tools))
+	}
+	for i, want := range mcp.Tools {
+		if got := listed.Result.Tools[i].Name; got != want.Name {
+			t.Fatalf("full tools/list[%d] = %q, want %q", i, got, want.Name)
+		}
 	}
 }
 

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -414,6 +417,60 @@ func TestUpdateFindingWriteUpExpectedVersion(t *testing.T) {
 		raw, _ := jsonv.Decode([]byte(`{"findingId":"` + fid + `","changeSummary":"Refine remediation","expectedVersion":` + bad + `}`))
 		if _, iss := tool.InputSchema.Parse(raw); len(iss) == 0 {
 			t.Fatalf("expected validation error for expectedVersion=%s", bad)
+		}
+	}
+}
+
+// Keep scripts/container-smoke.mjs in sync with the MCP tool catalog so adding
+// a tool or required scope fails unit tests immediately instead of breaking E2E.
+func TestContainerSmokeMatchesCatalog(t *testing.T) {
+	smokePath := filepath.Join("..", "..", "..", "..", "scripts", "container-smoke.mjs")
+	raw, err := os.ReadFile(smokePath)
+	if err != nil {
+		t.Fatalf("read %s: %v", smokePath, err)
+	}
+	src := string(raw)
+
+	countMatch := regexp.MustCompile(`EXPECTED_MCP_TOOL_COUNT\s*=\s*(\d+)`).FindStringSubmatch(src)
+	if len(countMatch) != 2 {
+		t.Fatalf("EXPECTED_MCP_TOOL_COUNT constant not found in %s", smokePath)
+	}
+	gotCount, err := strconv.Atoi(countMatch[1])
+	if err != nil {
+		t.Fatalf("parse EXPECTED_MCP_TOOL_COUNT: %v", err)
+	}
+	if gotCount != len(Tools) {
+		t.Fatalf("scripts/container-smoke.mjs expects %d MCP tools, but catalog has %d", gotCount, len(Tools))
+	}
+
+	scopesBlock := regexp.MustCompile(`(?s)scopes:\s*\[(.*?)\]`).FindStringSubmatch(src)
+	if len(scopesBlock) != 2 {
+		t.Fatalf("scopes array not found in %s", smokePath)
+	}
+	quoted := regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(scopesBlock[1], -1)
+	var scopes []string
+	for _, m := range quoted {
+		scopes = append(scopes, m[1])
+	}
+	if len(scopes) == 0 {
+		t.Fatalf("no scopes parsed from %s", smokePath)
+	}
+	for _, tool := range Tools {
+		for _, req := range tool.RequiredScopes {
+			if !contains(scopes, req) {
+				t.Errorf("tool %q requires scope %q which is missing from scripts/container-smoke.mjs", tool.Name, req)
+			}
+		}
+	}
+
+	res := rpcCall(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`, &fakeAPI{}, scopes, Options{})
+	names := toolNames(res)
+	if len(names) != len(Tools) {
+		t.Fatalf("tools/list with container-smoke scopes returned %d tools, want %d", len(names), len(Tools))
+	}
+	for i, tool := range Tools {
+		if names[i] != tool.Name {
+			t.Errorf("tool[%d] = %q, want %q", i, names[i], tool.Name)
 		}
 	}
 }
