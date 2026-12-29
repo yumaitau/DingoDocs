@@ -55,5 +55,6 @@ func Commands() []Command {
 		{Name: "seed-homelab-e2e", Summary: "Reset dummy E2E admin/reviewer identities and demo fixtures (E2E_ADMIN_*, E2E_REVIEWER_*)", Run: runSeedHomelabE2E},
 		{Name: "mcp", Summary: "Serve MCP over stdio (DINGODOCS_URL + DINGODOCS_API_KEY)", Run: runStdioMCP},
 		{Name: "healthcheck", Summary: "Exit 0 when GET 127.0.0.1:$PORT/api/health (or the given path) is 2xx", Run: runHealthcheck},
+		{Name: "fix-restricted-evidence", Summary: "Audit or reclassify pre-Round-6 default-restricted evidence files (dry-run by default; --apply updates)", Run: runFixRestrictedEvidence},
 	}
 }

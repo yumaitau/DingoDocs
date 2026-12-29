@@ -103,6 +103,7 @@ type listPageResponse struct {
 	Query       string           `json:"query"`
 	Engagements []EngagementView `json:"engagements"`
 	Results     []SearchResult   `json:"results"`
+	Posture     *PortalPosture   `json:"posture,omitempty"`
 }
 
 // listPage: GET /api/app/portal/engagements?q= (src/app/(portal)/portal/page.tsx).
@@ -119,8 +120,18 @@ func (h *handlers) listPage(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		posture, perEngagement, err := h.svc.GetPosture(ctx, actorOf(a), grants)
+		if err != nil {
+			return err
+		}
+		out.Posture = posture
 		for _, g := range grants {
-			out.Engagements = append(out.Engagements, viewOf(g))
+			view := viewOf(g)
+			if summary, ok := perEngagement[g.ID]; ok {
+				s := summary
+				view.FindingSummary = &s
+			}
+			out.Engagements = append(out.Engagements, view)
 		}
 		if len([]rune(query)) >= 2 {
 			out.Results, err = h.svc.ClientSearch(ctx, actorOf(a), query)
@@ -132,6 +143,54 @@ func (h *handlers) listPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeData(w, out)
+}
+
+// exportPosture: GET /api/portal/posture/export (CSV board summary across the
+// contact's shared engagements).
+func (h *handlers) exportPosture(w http.ResponseWriter, r *http.Request) {
+	a, err := h.requireClientActor(w, r)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	var csvText string
+	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+		grants, err := h.svc.ListEngagements(ctx, actorOf(a))
+		if err != nil {
+			return err
+		}
+		posture, perEngagement, err := h.svc.GetPosture(ctx, actorOf(a), grants)
+		if err != nil {
+			return err
+		}
+		views := make([]EngagementView, 0, len(grants))
+		for _, g := range grants {
+			view := viewOf(g)
+			if summary, ok := perEngagement[g.ID]; ok {
+				s := summary
+				view.FindingSummary = &s
+			}
+			views = append(views, view)
+		}
+		csvText = PostureToCSV(posture, views)
+		return h.d.Audit.Record(ctx, audit.MetaFrom(r), audit.Event{
+			OrganisationID: a.OrganisationID,
+			ActorID:        a.UserID,
+			Action:         "portal.posture.exported",
+			TargetType:     "portal_posture",
+			Metadata:       map[string]any{"sharedEngagements": len(grants)},
+		})
+	})
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="security-posture-summary.csv"`)
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, csvText)
 }
 
 // engagementPage: GET /api/app/portal/engagements/{id}.

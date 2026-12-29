@@ -79,3 +79,73 @@ Deployments upgrading from builds before late December 2026 should review these 
 - **Organisation exports strip SCIM domain verification tokens:** `POST /api/exports/organisation` (`mode=data` and `mode=migration`) now removes `securityPolicy.scimDomains[*].token` alongside `securityPolicy.sso.clientSecretEncrypted`. Domain names and verification timestamps are preserved.
 - **Sandboxed evidence preview and attachment enforcement for PDFs, DOCX, MP4, and binary archives:** `GET /api/v1/evidence/{id}/preview` now sends `Content-Security-Policy` with the `sandbox` directive and forces `Content-Disposition: attachment` (preserving the real `Content-Type`) for `application/pdf`, `application/vnd.openxmlformats-officedocument.wordprocessingml.document` (DOCX), `video/mp4`, `application/zip`, `application/vnd.tcpdump.pcap`, and `application/octet-stream` files, while rendering safe image and text formats (`PNG`, `JPEG`, `WebP`, `TXT`, `CSV`, `JSON`, `XML`, `YAML`) inline. Both the staff Evidence register and the client portal hide the inline **Preview** link on attachment-only media types while keeping **Download**.
 - **Evidence upload default classification for non-restricted accounts and MCP:** Uploading evidence via `POST /api/v1/engagements/{id}/evidence` without a `classification` field now defaults to `internal` for callers without `evidence:view_restricted` (such as consultants and service accounts) when neither a non-empty `restrictionReason` (after trimming whitespace) nor `restrictedUserIds` is supplied, defaults to `restricted` whenever a non-empty `restrictionReason` or `restrictedUserIds` is supplied without a classification, and explicitly refuses `restricted` uploads without `evidence:view_restricted`. MCP `capture_evidence` now treats `classification` as optional, defaulting to `internal` (or `restricted` if a non-empty `restrictionReason` is set). Existing automation using a personal key owned by an admin or lead consultant that expects `restricted` via MCP without a `restrictionReason` should pass `classification: "restricted"` explicitly.
+- **Force logout now revokes personal API and MCP keys:** Clicking **Force logout** under **Settings -> Security and operations** (or calling `POST /api/app/platform/revoke-user-sessions` or `POST /api/auth/admin/revoke-user-sessions`) now revokes both the member's browser sessions and their active personal `dd_pat_` API/MCP keys in that organisation, recording `apiAccessEnded` in `authentication.sessions.admin_revoked`. Service-account keys and keys belonging to other organisations are unaffected. Members must generate new personal API keys after a forced logout.
+- **Export concurrency protection:** `POST /api/exports/organisation` now allows at most one in-flight full organisation export per organisation at a time (returning HTTP `429` with code `export_in_progress` and `Retry-After: 15` if another run is active), and report generation queueing caps active (`queued` or `running`) report versions at 4 per organisation (returning HTTP `429` with code `report_generation_limit` and `Retry-After: 15`). Automation that queues many reports in parallel should honour `Retry-After`.
+- **Cross-engagement client portal security posture:** `GET /api/app/portal/engagements` now includes a cross-engagement `posture` summary and per-engagement `findingSummary` counts strictly scoped to the signed-in client contact's authorised engagements and client-visible published findings, alongside `GET /api/portal/posture/export` for a spreadsheet-safe CSV download. No database migration is required.
+
+#### Recovering pre-Round-6 default-restricted evidence files
+
+Deployments upgrading from builds before late December 2026 may have historical evidence files uploaded by consultants or service accounts that were stored as `restricted` only because of the old default, leaving those files invisible to their own uploaders even after upgrading.
+
+To audit and safely reclassify only those default-restricted rows to `internal` without touching intentionally restricted files:
+
+1. Inspect candidate rows first with the built-in dry-run command (read-only; makes no database changes):
+
+```bash
+DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence
+# Or restrict to one organisation:
+DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence --org <organisation-uuid>
+```
+
+2. Optionally inspect exact filenames and uploaders with this read-only SQL query before applying changes:
+
+```sql
+SELECT e.organisation_id, e.engagement_id, e.id, e.original_filename, e.uploaded_by, e.created_at
+FROM evidence e
+WHERE e.classification = 'restricted'
+  AND e.deleted_at IS NULL
+  AND coalesce(btrim(e.restrictions->>'reason'), '') = ''
+  AND (
+    e.restrictions->'userIds' IS NULL
+    OR jsonb_typeof(e.restrictions->'userIds') <> 'array'
+    OR jsonb_array_length(e.restrictions->'userIds') = 0
+  )
+  AND (
+    e.uploaded_by IS NULL
+    OR (
+      NOT EXISTS (
+        SELECT 1 FROM organisation_members om
+        WHERE om.organisation_id = e.organisation_id
+          AND om.user_id = e.uploaded_by
+          AND om.deleted_at IS NULL
+          AND om.role::text IN (
+            'platform_administrator', 'organisation_owner',
+            'organisation_administrator', 'engagement_manager',
+            'lead_consultant', 'reviewer'
+          )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM engagement_members em
+        WHERE em.organisation_id = e.organisation_id
+          AND em.engagement_id = e.engagement_id
+          AND em.user_id = e.uploaded_by
+          AND em.role::text IN (
+            'platform_administrator', 'organisation_owner',
+            'organisation_administrator', 'engagement_manager',
+            'lead_consultant', 'reviewer'
+          )
+      )
+    )
+  )
+ORDER BY e.organisation_id, e.created_at, e.id;
+```
+
+3. When you have confirmed the candidate set, run the command with `--apply`:
+
+```bash
+DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence --apply
+# Or for one organisation:
+DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence --org <organisation-uuid> --apply
+```
+
+The command runs inside a per-organisation tenant transaction, updates only active `restricted` files that have no `restrictions.reason`, no `restrictions.userIds`, and an uploader lacking `evidence:view_restricted` on both the organisation and the engagement (or `uploaded_by IS NULL`), and records an `evidence.bulk_reclassified` audit event per affected organisation. Files with a restriction reason, a named viewer list, or a privileged uploader are left untouched. Re-running the command after applying reports zero matches.

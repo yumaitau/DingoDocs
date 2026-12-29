@@ -33,6 +33,7 @@ type SettingsData = {
     email: string;
     role: string;
     activeSessions: number;
+    activePersonalApiKeys?: number;
   }>;
   pendingInvitations: Array<{
     id: string;
@@ -256,8 +257,9 @@ export default function SettingsPage() {
                 <h2 className="font-semibold">Members, roles, and sessions</h2>
                 <p className="mt-1 text-sm text-slate-500">
                   Role changes cannot exceed your privilege. Force logout ends a
-                  member&apos;s current sessions for this organisation; they
-                  must sign in again.
+                  member&apos;s active browser sessions and revokes their
+                  personal API and MCP keys for this organisation; they must
+                  sign in again and create new keys.
                 </p>
               </div>
               {data.members.length ? (
@@ -332,6 +334,9 @@ export default function SettingsPage() {
                     <p className="text-xs text-slate-500">
                       {member.role.replaceAll("_", " ")} ·{" "}
                       {countLabel(member.activeSessions, "active session")}
+                      {(member.activePersonalApiKeys ?? 0) > 0
+                        ? ` · ${countLabel(member.activePersonalApiKeys ?? 0, "personal API key")}`
+                        : ""}
                     </p>
                   </div>
                   <form
@@ -380,12 +385,13 @@ export default function SettingsPage() {
                     <input type="hidden" name="userId" value={member.userId} />
                     <ConfirmButton
                       disabled={
-                        !member.activeSessions ||
+                        (!member.activeSessions &&
+                          !(member.activePersonalApiKeys ?? 0)) ||
                         !roles.includes(member.role) ||
                         forceLogout.pending
                       }
                       title="Force logout?"
-                      description={`Every active session for ${member.email} ends immediately. They will need to sign in again.`}
+                      description={`Every active session and personal API or MCP key for ${member.email} in this organisation ends immediately. They will need to sign in again and issue new keys.`}
                       confirmLabel="Force logout"
                     >
                       Force logout

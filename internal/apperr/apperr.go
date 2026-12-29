@@ -25,6 +25,7 @@ package apperr
 import (
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // Error is a typed application error carrying HTTP semantics.
@@ -153,6 +154,21 @@ func Conflict(message string) *Error {
 func EngagementReadOnly() *Error {
 	e := Conflict("The engagement is archived or cancelled and is read-only")
 	e.Name = "EngagementReadOnlyError"
+	return e
+}
+
+// TooManyRequests answers 429 with an optional Retry-After header (seconds).
+func TooManyRequests(code, message string, retryAfterSeconds int) *Error {
+	if code == "" {
+		code = "too_many_requests"
+	}
+	if message == "" {
+		message = "Too many requests. Please try again later."
+	}
+	e := &Error{Status: 429, Code: code, Message: message, Name: "TooManyRequestsError"}
+	if retryAfterSeconds > 0 {
+		e.Header = map[string]string{"Retry-After": strconv.Itoa(retryAfterSeconds)}
+	}
 	return e
 }
 

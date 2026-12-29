@@ -39,22 +39,88 @@ var RemediationStatuses = []string{"open", "in_progress", "remediated", "partial
 // RetestOutcomes mirrors RetestOutcome.
 var RetestOutcomes = []string{"fixed", "partially_remediated", "not_remediated", "risk_accepted", "unable_to_verify"}
 
+// EngagementFindingSummary holds per-engagement client-visible finding totals
+// shown on the portal landing page.
+type EngagementFindingSummary struct {
+	Total            int `json:"total"`
+	Open             int `json:"open"`
+	CriticalHighOpen int `json:"criticalHighOpen"`
+	RiskAccepted     int `json:"riskAccepted"`
+	Resolved         int `json:"resolved"`
+}
+
+// PortalFindingOccurrence identifies one engagement occurrence of a recurring
+// or returned finding.
+type PortalFindingOccurrence struct {
+	EngagementID        string  `json:"engagementId"`
+	EngagementName      string  `json:"engagementName"`
+	EngagementReference *string `json:"engagementReference"`
+	FindingID           string  `json:"findingId"`
+	Identifier          string  `json:"identifier"`
+	Status              string  `json:"status"`
+	Severity            string  `json:"severity"`
+	FailedRetests       int     `json:"failedRetests"`
+}
+
+// PortalRecurringFinding is a finding that returned on retest or appeared
+// across more than one shared assessment.
+type PortalRecurringFinding struct {
+	Title             string                    `json:"title"`
+	Severity          string                    `json:"severity"`
+	Reason            string                    `json:"reason"`
+	AssessmentCount   int                       `json:"assessmentCount"`
+	FailedRetestCount int                       `json:"failedRetestCount"`
+	Occurrences       []PortalFindingOccurrence `json:"occurrences"`
+}
+
+// PortalRiskAcceptedItem is one client-visible risk-accepted finding across
+// the client's shared assessments.
+type PortalRiskAcceptedItem struct {
+	FindingID           string   `json:"findingId"`
+	EngagementID        string   `json:"engagementId"`
+	EngagementName      string   `json:"engagementName"`
+	EngagementReference *string  `json:"engagementReference"`
+	Identifier          string   `json:"identifier"`
+	Title               string   `json:"title"`
+	Severity            string   `json:"severity"`
+	ClientOwner         *string  `json:"clientOwner"`
+	AcceptedBy          *string  `json:"acceptedBy"`
+	Rationale           *string  `json:"rationale"`
+	AcceptedAt          *db.Time `json:"acceptedAt"`
+}
+
+// PortalPosture summarises client-visible security posture across all
+// engagements shared with the signed-in client contact.
+type PortalPosture struct {
+	SharedEngagements int                      `json:"sharedEngagements"`
+	TotalFindings     int                      `json:"totalFindings"`
+	OpenFindings      int                      `json:"openFindings"`
+	ResolvedFindings  int                      `json:"resolvedFindings"`
+	RiskAcceptedCount int                      `json:"riskAcceptedCount"`
+	OpenBySeverity    map[string]int           `json:"openBySeverity"`
+	OpenDefinition    string                   `json:"openDefinition"`
+	RecurringTotal    int                      `json:"recurringTotal"`
+	RecurringFindings []PortalRecurringFinding `json:"recurringFindings"`
+	RiskAcceptedItems []PortalRiskAcceptedItem `json:"riskAcceptedItems"`
+}
+
 // EngagementView is the portalEngagementQuery row with JSON dates.
 type EngagementView struct {
-	ID                     string   `json:"id"`
-	OrganisationID         string   `json:"organisationId"`
-	ClientID               string   `json:"clientId"`
-	Name                   string   `json:"name"`
-	Reference              *string  `json:"reference"`
-	Type                   string   `json:"type"`
-	Status                 string   `json:"status"`
-	StartDate              *db.Date `json:"startDate"`
-	EndDate                *db.Date `json:"endDate"`
-	Objectives             *string  `json:"objectives"`
-	SecurityClassification *string  `json:"securityClassification"`
-	ClientName             string   `json:"clientName"`
-	ContactID              string   `json:"contactId"`
-	AccessLevel            string   `json:"accessLevel"`
+	ID                     string                    `json:"id"`
+	OrganisationID         string                    `json:"organisationId"`
+	ClientID               string                    `json:"clientId"`
+	Name                   string                    `json:"name"`
+	Reference              *string                   `json:"reference"`
+	Type                   string                    `json:"type"`
+	Status                 string                    `json:"status"`
+	StartDate              *db.Date                  `json:"startDate"`
+	EndDate                *db.Date                  `json:"endDate"`
+	Objectives             *string                   `json:"objectives"`
+	SecurityClassification *string                   `json:"securityClassification"`
+	ClientName             string                    `json:"clientName"`
+	ContactID              string                    `json:"contactId"`
+	AccessLevel            string                    `json:"accessLevel"`
+	FindingSummary         *EngagementFindingSummary `json:"findingSummary,omitempty"`
 }
 
 func dateOf(t *time.Time) *db.Date {

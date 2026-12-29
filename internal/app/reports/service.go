@@ -1950,6 +1950,10 @@ func nilTime(t *db.Time) any {
 	return t.Time
 }
 
+// MaxActiveReportGenerationsPerOrg caps concurrent queued or running report
+// generation jobs per organisation so one user cannot flood the worker queue.
+const MaxActiveReportGenerationsPerOrg = 4
+
 // QueueGeneration mirrors queueReportGeneration.
 func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string, formats []string) (*VersionRow, error) {
 	selected := []string{}
@@ -1965,6 +1969,12 @@ func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a
 	}
 	var out *VersionRow
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
+		// Serialise queue admissions per organisation before taking report row
+		// locks so concurrent requests across different reports cannot race
+		// past MaxActiveReportGenerationsPerOrg or deadlock.
+		if _, err := s.q(ctx).Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "report-gen-queue:"+a.OrganisationID); err != nil {
+			return err
+		}
 		r, err := s.lockReportAndWritableEngagement(ctx, a.OrganisationID, reportID)
 		if err != nil {
 			return err
@@ -1987,6 +1997,27 @@ func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a
 		}
 		if v.RenderStatus == "queued" || v.RenderStatus == "running" {
 			return domainErr("Report generation is already in progress")
+		}
+		var active int
+		if err := s.q(ctx).QueryRow(ctx, `select count(*)::int from report_versions rv
+join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
+join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
+where rv.organisation_id = $1
+  and rv.render_status in ('queued', 'running')
+  and rv.status not in ('archived', 'superseded')
+  and not rv.immutable
+  and r.status not in ('archived', 'superseded')
+  and e.deleted_at is null
+  and e.archived_at is null
+  and e.status not in ('archived', 'cancelled')`, a.OrganisationID).Scan(&active); err != nil {
+			return err
+		}
+		if active >= MaxActiveReportGenerationsPerOrg {
+			return apperr.TooManyRequests(
+				"report_generation_limit",
+				fmt.Sprintf("At most %d reports can generate at once for this organisation. Wait for a current export to finish and try again.", MaxActiveReportGenerationsPerOrg),
+				15,
+			)
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set render_status = 'queued', render_error = null where id = $1 and organisation_id = $2`, v.ID, a.OrganisationID); err != nil {
 			return err

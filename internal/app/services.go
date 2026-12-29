@@ -209,11 +209,12 @@ type SecurityDevice struct {
 
 // OrganisationUser mirrors listOrganisationUsers rows.
 type OrganisationUser struct {
-	UserID         string `json:"userId"`
-	Name           string `json:"name"`
-	Email          string `json:"email"`
-	Role           string `json:"role"`
-	ActiveSessions int    `json:"activeSessions"`
+	UserID                string `json:"userId"`
+	Name                  string `json:"name"`
+	Email                 string `json:"email"`
+	Role                  string `json:"role"`
+	ActiveSessions        int    `json:"activeSessions"`
+	ActivePersonalAPIKeys int    `json:"activePersonalApiKeys"`
 }
 
 // PendingInvitation mirrors listPendingInvitations rows.

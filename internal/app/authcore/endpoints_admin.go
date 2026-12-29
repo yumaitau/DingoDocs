@@ -746,7 +746,13 @@ func (e *Engine) adminRevokeUserSessions(c *rc) (any, error) {
 		return nil, err
 	}
 	if db.IsUUID(id) {
-		if err := e.deleteUserSessions(c.ctx, c.r, id); err != nil {
+		if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+			if err := e.deleteUserSessions(ctx, c.r, id); err != nil {
+				return err
+			}
+			_, err := e.q(ctx).Exec(ctx, `update api_keys set revoked_at = now() where user_id = $1 and kind = 'personal' and revoked_at is null`, id)
+			return err
+		}); err != nil {
 			return nil, err
 		}
 	}

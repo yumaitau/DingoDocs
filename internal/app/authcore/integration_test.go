@@ -1026,3 +1026,90 @@ func TestMFAPolicyBlocksAppSession(t *testing.T) {
 		t.Fatal(r.status, r.raw)
 	}
 }
+
+func TestAdminRevokeSessionsAlsoRevokesPersonalAPIKeys(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+	orgA := h.createOrg("Lockout Org A")
+	orgB := h.createOrg("Lockout Org B")
+	owner := h.createUser(unique("lockout-owner"), pw, true, false)
+	tester := h.createUser(unique("lockout-tester"), pw, true, false)
+	h.addMember(orgA, owner, "organisation_owner")
+	h.addMember(orgA, tester, "consultant")
+	h.addMember(orgB, tester, "consultant")
+
+	// Tester has a personal key in orgA, a personal key in orgB, and orgA also
+	// has a service-account key that must survive.
+	keyA := uuid.NewString()
+	keyB := uuid.NewString()
+	svcAcc := uuid.NewString()
+	svcKey := uuid.NewString()
+	if _, err := h.pool.Exec(ctx, `insert into api_keys (id, organisation_id, kind, user_id, created_by, name, key_prefix, key_hash, scopes)
+values ($1, $2, 'personal', $3, $3, 'Laptop PAT A', 'dd_pat_a', $4, array['engagements:read'])`, keyA, orgA, tester, strings.Repeat("1", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(ctx, `insert into api_keys (id, organisation_id, kind, user_id, created_by, name, key_prefix, key_hash, scopes)
+values ($1, $2, 'personal', $3, $3, 'Laptop PAT B', 'dd_pat_b', $4, array['engagements:read'])`, keyB, orgB, tester, strings.Repeat("2", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(ctx, `insert into service_accounts (id, organisation_id, name, created_by)
+values ($1, $2, 'CI Scanner', $3)`, svcAcc, orgA, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(ctx, `insert into api_keys (id, organisation_id, kind, service_account_id, created_by, name, key_prefix, key_hash, scopes)
+values ($1, $2, 'service', $3, $4, 'CI Key', 'dd_svc_a', $5, array['engagements:read'])`, svcKey, orgA, svcAcc, owner, strings.Repeat("3", 64)); err != nil {
+		t.Fatal(err)
+	}
+
+	security := h.deps.Services.AccountSecurity().(authcore.AccountSecurityPort)
+	before, err := security.ListOrganisationUsers(ctx, orgA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundBefore := false
+	for _, u := range before {
+		if u.UserID == tester {
+			foundBefore = true
+			if u.ActivePersonalAPIKeys != 1 {
+				t.Fatalf("tester ActivePersonalAPIKeys before = %d, want 1", u.ActivePersonalAPIKeys)
+			}
+		}
+	}
+	if !foundBefore {
+		t.Fatal("tester missing from ListOrganisationUsers")
+	}
+
+	if _, err := security.RevokeOrganisationUserSessionsCount(ctx, authzActor(orgA, owner), tester); err != nil {
+		t.Fatal(err)
+	}
+
+	checkRevoked := func(id string, wantRevoked bool) {
+		t.Helper()
+		var revoked bool
+		if err := h.pool.QueryRow(ctx, `select revoked_at is not null from api_keys where id = $1`, id).Scan(&revoked); err != nil {
+			t.Fatal(err)
+		}
+		if revoked != wantRevoked {
+			t.Fatalf("key %s revoked=%v, want %v", id, revoked, wantRevoked)
+		}
+	}
+	checkRevoked(keyA, true)
+	checkRevoked(keyB, false)
+	checkRevoked(svcKey, false)
+
+	after, err := security.ListOrganisationUsers(ctx, orgA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range after {
+		if u.UserID == tester && u.ActivePersonalAPIKeys != 0 {
+			t.Fatalf("tester ActivePersonalAPIKeys after = %d, want 0", u.ActivePersonalAPIKeys)
+		}
+	}
+	var apiAccessEnded int
+	if err := h.pool.QueryRow(ctx, `select coalesce((metadata->>'apiAccessEnded')::int, -1) from audit_events
+where organisation_id = $1 and action = 'authentication.sessions.admin_revoked' and target_id = $2
+order by created_at desc limit 1`, orgA, tester).Scan(&apiAccessEnded); err != nil || apiAccessEnded != 1 {
+		t.Fatalf("audit apiAccessEnded=%d err=%v, want 1", apiAccessEnded, err)
+	}
+}

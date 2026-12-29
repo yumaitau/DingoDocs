@@ -26,6 +26,7 @@ func Register(r app.Router, d *app.Deps) error {
 	r.Root.Get("/api/portal/engagements/{id}/findings/export", h.exportFindings)
 	r.Root.Get("/api/portal/reports/{versionId}/export", h.exportReport)
 	r.Root.Get("/api/portal/reports/{versionId}/preview", h.previewReport)
+	r.Root.Get("/api/portal/posture/export", h.exportPosture)
 
 	// Client portal pages.
 	r.App.Get("/api/app/portal/engagements", h.listPage)

@@ -641,6 +641,32 @@ func TestReportsPortForPortal(t *testing.T) {
 	}
 }
 
+func TestQueueGenerationEnforcesPerOrgActiveLimit(t *testing.T) {
+	h := newHTTPFixture(t)
+	ctx := h.ctx
+	ids := make([]string, 0, MaxActiveReportGenerationsPerOrg+1)
+	for i := 0; i <= MaxActiveReportGenerationsPerOrg; i++ {
+		ids = append(ids, h.createReport(t, "Cap Report "+string(rune('A'+i))))
+	}
+	// Mark the first MaxActiveReportGenerationsPerOrg reports as actively
+	// generating so the next admission hits the per-org concurrency cap.
+	for i := 0; i < MaxActiveReportGenerationsPerOrg; i++ {
+		h.exec(`update report_versions set render_status = 'running' where report_id = $1 and organisation_id = $2`, ids[i], h.orgA)
+	}
+	w := h.do("POST", "/api/app/reports/reports/"+ids[MaxActiveReportGenerationsPerOrg]+"/queue-generation", map[string]any{"formats": []string{"html"}}, true)
+	if w.Code != 429 || w.Header().Get("Retry-After") != "15" || !strings.Contains(w.Body.String(), `"report_generation_limit"`) {
+		t.Fatalf("over-cap queue-generation => %d Retry-After=%q body=%s, want 429 report_generation_limit", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+
+	// Once one active generation completes, queueing succeeds again.
+	h.exec(`update report_versions set render_status = 'completed' where report_id = $1 and organisation_id = $2`, ids[0], h.orgA)
+	w = h.do("POST", "/api/app/reports/reports/"+ids[MaxActiveReportGenerationsPerOrg]+"/queue-generation", map[string]any{"formats": []string{"html"}}, true)
+	if w.Code != 200 {
+		t.Fatalf("queue-generation after slot freed => %d %s, want 200", w.Code, w.Body.String())
+	}
+	_ = ctx
+}
+
 // ---- helpers
 
 // registered is the Service Register built (the one the handlers use).

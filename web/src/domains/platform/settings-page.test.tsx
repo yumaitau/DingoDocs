@@ -637,4 +637,85 @@ describe("settings page member roles", () => {
     expect(mfaBodies).toHaveLength(1);
     expect(mfaBodies[0]?.expectedUpdatedAt).toBe("2026-12-30T01:05:00.000Z");
   });
+
+  it("enables Force logout when a member has active personal API keys even with zero browser sessions", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          organisationName: "Redgum Security",
+          organisationUpdatedAt: "2026-12-30T01:00:00.000Z",
+          userId: "owner-1",
+          mfaMode: "optional",
+          mfaGracePeriodDays: 14,
+          dataRegion: "AU",
+          grantableRoles: ["consultant", "read_only"],
+          members: [
+            {
+              userId: "tester-1",
+              name: "Tessa Tester",
+              email: "tessa@redgum.test",
+              role: "consultant",
+              activeSessions: 0,
+              activePersonalApiKeys: 2,
+            },
+            {
+              userId: "idle-1",
+              name: "Ian Idle",
+              email: "ian@redgum.test",
+              role: "read_only",
+              activeSessions: 0,
+              activePersonalApiKeys: 0,
+            },
+          ],
+          pendingInvitations: [],
+          retentionPreview: [],
+          retentionBytesLabel: "0",
+          activeHolds: [],
+          jira: { configured: false },
+          scimDomains: [],
+          saml: {
+            entityId: "https://app.example.invalid/saml/redgum",
+            acsUrl: "https://app.example.invalid/api/auth/sso/saml/redgum/acs",
+            metadataUrl:
+              "https://app.example.invalid/api/auth/sso/saml/redgum/metadata",
+            loginUrl:
+              "https://app.example.invalid/api/auth/sso/saml/redgum/login",
+          },
+          sso: {
+            protocol: null,
+            issuer: null,
+            clientId: null,
+            entryPoint: null,
+            hasCertificate: false,
+            scimGroupRolesJson: null,
+            groupRolesJson: null,
+            emailAttribute: null,
+            groupsAttribute: null,
+            jitProvisioning: false,
+            allowIdpInitiated: false,
+            idpEnforcesMfa: false,
+          },
+        }),
+      ),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/2 personal API keys/)).toBeInTheDocument();
+    const forceButtons = screen.getAllByRole("button", {
+      name: "Force logout",
+    });
+    expect(forceButtons[0]).toBeEnabled();
+    expect(forceButtons[1]).toBeDisabled();
+  });
 });

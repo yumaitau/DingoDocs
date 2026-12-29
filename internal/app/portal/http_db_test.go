@@ -287,3 +287,105 @@ values ($1, 'Client YubiKey', 'pk-c1', 'cred-c1', 0, 'singleDevice', false, now(
 		}
 	})
 }
+
+func TestPortalPostureSummaryAndCSVExport(t *testing.T) {
+	hf := setupHTTP(t)
+	ctx := context.Background()
+	orgA := hf.ids["orgA"]
+	clientA := hf.ids["clientA"]
+	contactID := hf.ids["contactA"]
+	tester := hf.ids["tester"]
+	clientUser := hf.ids["clientUser"]
+
+	// Add a second shared engagement for clientA and an unshared engagement for
+	// the same organisation that must never leak into the client's posture.
+	var eng2, unsharedEng string
+	if err := hf.d.DB.System().QueryRow(ctx, `insert into engagements (organisation_id, client_id, name, reference, type, status)
+values ($1, $2, 'Harbour Annual 2026', 'HB-2026', 'Web', 'reporting') returning id::text`, orgA, clientA).Scan(&eng2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hf.d.DB.System().Exec(ctx, `insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level)
+values ($1, $2, $3, 'standard')`, orgA, eng2, contactID); err != nil {
+		t.Fatal(err)
+	}
+	if err := hf.d.DB.System().QueryRow(ctx, `insert into engagements (organisation_id, client_id, name, reference, type, status)
+values ($1, $2, 'Unshared Secret Test', 'SEC-999', 'Red Team', 'reporting') returning id::text`, orgA, clientA).Scan(&unsharedEng); err != nil {
+		t.Fatal(err)
+	}
+
+	// Finding on eng2 sharing the same title as eng1's visible finding ("SQL injection" or similar)
+	// plus a risk-accepted finding with rationale and an unshared/draft finding.
+	var eng1Title string
+	if err := hf.d.DB.System().QueryRow(ctx, `select title from findings where id = $1`, hf.ids["findingVisible"]).Scan(&eng1Title); err != nil {
+		t.Fatal(err)
+	}
+	var recurringID, riskAcceptedID string
+	if err := hf.d.DB.System().QueryRow(ctx, `insert into findings (organisation_id, engagement_id, identifier, title, severity, status, client_visible, published_at, author_id)
+values ($1, $2, 'HB26-001', $3, 'critical', 'published', true, now(), $4) returning id::text`, orgA, eng2, eng1Title, tester).Scan(&recurringID); err != nil {
+		t.Fatal(err)
+	}
+	// Failed retest on eng2's recurring finding.
+	if _, err := hf.d.DB.System().Exec(ctx, `insert into retest_attempts (organisation_id, finding_id, requested_by, status, outcome, original_finding_version)
+values ($1, $2, $3, 'completed', 'not_remediated', 1)`, orgA, recurringID, clientUser); err != nil {
+		t.Fatal(err)
+	}
+	// Risk-accepted finding with a client remediation update rationale and formula-lead owner.
+	if err := hf.d.DB.System().QueryRow(ctx, `insert into findings (organisation_id, engagement_id, identifier, title, severity, status, client_visible, published_at, client_owner, author_id)
+values ($1, $2, 'HB26-002', 'Legacy TLS 1.1 on partner gateway', 'medium', 'risk_accepted', true, now(), '=Risk Committee', $3) returning id::text`, orgA, eng2, tester).Scan(&riskAcceptedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hf.d.DB.System().Exec(ctx, `insert into remediation_updates (organisation_id, finding_id, submitted_by, status, owner, note)
+values ($1, $2, $3, 'risk_accepted', '=Risk Committee', 'Accepted until Q3 partner cutover')`, orgA, riskAcceptedID, clientUser); err != nil {
+		t.Fatal(err)
+	}
+	// Published finding on unshared engagement (must never appear in posture).
+	if _, err := hf.d.DB.System().Exec(ctx, `insert into findings (organisation_id, engagement_id, identifier, title, severity, status, client_visible, published_at, author_id)
+values ($1, $2, 'SEC-001', 'Unshared Critical Secret', 'critical', 'published', true, now(), $3)`, orgA, unsharedEng, tester); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := hf.do("client", "GET", "/api/app/portal/engagements", "", false)
+	if rec.Code != 200 {
+		t.Fatalf("portal engagements => %d %s", rec.Code, rec.Body.String())
+	}
+	bodyStr := rec.Body.String()
+	if strings.Contains(bodyStr, "Unshared Critical Secret") || strings.Contains(bodyStr, "Unshared Secret Test") {
+		t.Fatalf("unshared engagement leaked into portal posture: %s", bodyStr)
+	}
+	var payload struct {
+		Engagements []portal.EngagementView `json:"engagements"`
+		Posture     *portal.PortalPosture   `json:"posture"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode listPage: %v", err)
+	}
+	if payload.Posture == nil {
+		t.Fatal("expected posture summary on /api/app/portal/engagements")
+	}
+	if payload.Posture.SharedEngagements != 2 || payload.Posture.OpenFindings < 2 || payload.Posture.RiskAcceptedCount != 1 {
+		t.Fatalf("unexpected posture counts: %+v", payload.Posture)
+	}
+	if len(payload.Posture.RecurringFindings) != 1 || payload.Posture.RecurringFindings[0].Reason != "recurring_and_failed_retest" {
+		t.Fatalf("unexpected recurring findings: %+v", payload.Posture.RecurringFindings)
+	}
+	if len(payload.Posture.RiskAcceptedItems) != 1 || payload.Posture.RiskAcceptedItems[0].Rationale == nil || *payload.Posture.RiskAcceptedItems[0].Rationale != "Accepted until Q3 partner cutover" {
+		t.Fatalf("unexpected risk accepted register: %+v", payload.Posture.RiskAcceptedItems)
+	}
+	if payload.Posture.RiskAcceptedItems[0].AcceptedBy == nil || *payload.Posture.RiskAcceptedItems[0].AcceptedBy == "" {
+		t.Fatalf("expected client contact name in acceptedBy: %+v", payload.Posture.RiskAcceptedItems[0])
+	}
+
+	// CSV posture export neutralises spreadsheet formulas and denies internal users.
+	csvRec := hf.do("client", "GET", "/api/portal/posture/export", "", false)
+	if csvRec.Code != 200 || !strings.Contains(csvRec.Header().Get("Content-Type"), "text/csv") {
+		t.Fatalf("posture csv => %d %q %s", csvRec.Code, csvRec.Header().Get("Content-Type"), csvRec.Body.String())
+	}
+	csvBody := csvRec.Body.String()
+	if !strings.Contains(csvBody, "'=Risk Committee") || strings.Contains(csvBody, "Unshared Critical Secret") {
+		t.Fatalf("unexpected posture csv: %s", csvBody)
+	}
+	staffRec := hf.do("tester", "GET", "/api/portal/posture/export", "", false)
+	if staffRec.Code != 422 && staffRec.Code != 403 {
+		t.Fatalf("internal user should not access portal posture export, got %d", staffRec.Code)
+	}
+}

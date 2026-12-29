@@ -61,6 +61,19 @@ type Export struct {
 // ExportOrganisation mirrors exportOrganisation (call inside RunInOrganisation).
 func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mode string) (Export, error) {
 	org := actor.OrganisationID
+	// Allow at most one in-flight full organisation export per organisation so
+	// concurrent requests cannot exhaust memory or database connections.
+	var acquired bool
+	if err := s.d.DB.Q(ctx).QueryRow(ctx, `select pg_try_advisory_xact_lock(hashtext($1))`, "org-export:"+org).Scan(&acquired); err != nil {
+		return Export{}, err
+	}
+	if !acquired {
+		return Export{}, apperr.TooManyRequests(
+			"export_in_progress",
+			"An organisation export is already running. Wait for it to finish before starting another.",
+			15,
+		)
+	}
 	byOrg := "t.organisation_id = $1"
 	args := []any{org}
 	load := func(table string, keys ...string) ([]*scanner.Obj, error) {

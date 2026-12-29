@@ -2383,5 +2383,9 @@ describe("FindingsLibraryPage", () => {
     const cleanUnload = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(cleanUnload);
     expect(cleanUnload.defaultPrevented).toBe(false);
+
+    // 5. Comment form controls expose accessible names for screen readers and keyboard users.
+    expect(screen.getByLabelText("Finding comment")).toBeInTheDocument();
+    expect(screen.getByLabelText("Comment visibility")).toBeInTheDocument();
   });
 });

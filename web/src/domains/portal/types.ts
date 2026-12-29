@@ -1,5 +1,60 @@
 // JSON shapes returned by internal/app/portal (see handlers.go / types.go).
 
+export type EngagementFindingSummary = {
+  total: number;
+  open: number;
+  criticalHighOpen: number;
+  riskAccepted: number;
+  resolved: number;
+};
+
+export type PortalFindingOccurrence = {
+  engagementId: string;
+  engagementName: string;
+  engagementReference: string | null;
+  findingId: string;
+  identifier: string;
+  status: string;
+  severity: string;
+  failedRetests: number;
+};
+
+export type PortalRecurringFinding = {
+  title: string;
+  severity: string;
+  reason: string;
+  assessmentCount: number;
+  failedRetestCount: number;
+  occurrences: PortalFindingOccurrence[];
+};
+
+export type PortalRiskAcceptedItem = {
+  findingId: string;
+  engagementId: string;
+  engagementName: string;
+  engagementReference: string | null;
+  identifier: string;
+  title: string;
+  severity: string;
+  clientOwner: string | null;
+  acceptedBy: string | null;
+  rationale: string | null;
+  acceptedAt: string | null;
+};
+
+export type PortalPosture = {
+  sharedEngagements: number;
+  totalFindings: number;
+  openFindings: number;
+  resolvedFindings: number;
+  riskAcceptedCount: number;
+  openBySeverity: Record<string, number>;
+  openDefinition: string;
+  recurringTotal: number;
+  recurringFindings: PortalRecurringFinding[];
+  riskAcceptedItems: PortalRiskAcceptedItem[];
+};
+
 export type PortalEngagement = {
   id: string;
   organisationId: string;
@@ -15,6 +70,7 @@ export type PortalEngagement = {
   clientName: string;
   contactId: string;
   accessLevel: string;
+  findingSummary?: EngagementFindingSummary;
 };
 
 export type SearchResult = {
@@ -30,6 +86,7 @@ export type PortalListData = {
   query: string;
   engagements: PortalEngagement[];
   results: SearchResult[];
+  posture?: PortalPosture;
 };
 
 export type PortalFinding = {

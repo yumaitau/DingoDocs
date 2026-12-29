@@ -161,8 +161,12 @@ func (s *AccountSecurity) RevokeOrganisationUserSessionsCount(ctx context.Contex
 		if _, err := q.Exec(ctx, `update organisation_members set sessions_revoked_at = $2 where id = $1 and organisation_id = $3`, memberID, revokedAt, a.OrganisationID); err != nil {
 			return err
 		}
+		keys, err := q.Exec(ctx, `update api_keys set revoked_at = $3 where organisation_id = $1 and user_id = $2 and kind = 'personal' and revoked_at is null`, a.OrganisationID, userID, revokedAt)
+		if err != nil {
+			return err
+		}
 		return s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "authentication.sessions.admin_revoked",
-			TargetType: "user", TargetID: userID, Metadata: map[string]any{"sessionCount": count, "scope": "organisation"}})
+			TargetType: "user", TargetID: userID, Metadata: map[string]any{"sessionCount": count, "apiAccessEnded": keys.RowsAffected(), "scope": "organisation"}})
 	})
 	return count, err
 }
@@ -170,7 +174,8 @@ func (s *AccountSecurity) RevokeOrganisationUserSessionsCount(ctx context.Contex
 // ListOrganisationUsers mirrors listOrganisationUsers.
 func (s *AccountSecurity) ListOrganisationUsers(ctx context.Context, organisationID string) ([]OrganisationUser, error) {
 	rows, err := s.d.DB.System().Query(ctx, `select u.id, u.name, u.email, m.role, m.sessions_revoked_at,
-  coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id and s.expires_at > now() and s.absolute_expires_at > now()), '{}')
+  coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id and s.expires_at > now() and s.absolute_expires_at > now()), '{}'),
+  (select count(*)::int from api_keys k where k.organisation_id = $1 and k.user_id = u.id and k.kind = 'personal' and k.revoked_at is null and (k.expires_at is null or k.expires_at > now()))
 from organisation_members m join users u on u.id = m.user_id
 where m.organisation_id = $1 and m.deleted_at is null
 order by u.name asc, u.id asc`, organisationID)
@@ -183,7 +188,7 @@ order by u.name asc, u.id asc`, organisationID)
 		var u OrganisationUser
 		var revoked *time.Time
 		var created []time.Time
-		if err := rows.Scan(&u.UserID, &u.Name, &u.Email, &u.Role, &revoked, &created); err != nil {
+		if err := rows.Scan(&u.UserID, &u.Name, &u.Email, &u.Role, &revoked, &created, &u.ActivePersonalAPIKeys); err != nil {
 			return nil, err
 		}
 		for _, c := range created {

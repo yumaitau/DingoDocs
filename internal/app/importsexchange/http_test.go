@@ -594,3 +594,34 @@ values ($1, $2, 1, 'draft', jsonb_build_object('findings', jsonb_build_array(jso
 		}
 	}
 }
+
+func TestOrganisationExportRejectsConcurrentRun(t *testing.T) {
+	h := newHTTPFixture(t)
+	org := h.org("Concurrent export org")
+	owner := h.cookie(h.user(org, "organisation_owner"))
+
+	// Hold the per-organisation advisory lock on a separate DB transaction to
+	// simulate an in-flight organisation export deterministically.
+	tx, err := h.pool.Begin(h.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(h.ctx) }()
+	var gotLock bool
+	if err := tx.QueryRow(h.ctx, `select pg_try_advisory_xact_lock(hashtext($1))`, "org-export:"+org).Scan(&gotLock); err != nil || !gotLock {
+		t.Fatalf("acquire lock: got=%v err=%v", gotLock, err)
+	}
+
+	rec := h.do("POST", "/api/exports/organisation?mode=data", nil, map[string]string{"Cookie": owner})
+	if rec.Code != 429 || envelopeCode(t, rec) != "export_in_progress" || rec.Header().Get("Retry-After") != "15" {
+		t.Fatalf("concurrent export => %d Retry-After=%q body=%s, want 429 export_in_progress", rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
+	}
+
+	if err := tx.Rollback(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	rec = h.do("POST", "/api/exports/organisation?mode=data", nil, map[string]string{"Cookie": owner})
+	if rec.Code != 200 {
+		t.Fatalf("export after lock release => %d %s, want 200", rec.Code, rec.Body.String())
+	}
+}

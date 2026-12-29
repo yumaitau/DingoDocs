@@ -1321,12 +1321,14 @@ function FindingRecord({
                   <textarea
                     className={area}
                     name="body"
+                    aria-label="Finding comment"
                     required
                     placeholder="Review note or implementation comment"
                   />
                   <select
                     className={field}
                     name="visibility"
+                    aria-label="Comment visibility"
                     defaultValue="team"
                   >
                     <option value="private">Private</option>

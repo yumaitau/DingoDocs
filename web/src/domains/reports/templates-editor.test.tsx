@@ -552,4 +552,41 @@ describe("ReportLayoutEditor", () => {
       "OFFICIAL: Sensitive",
     );
   });
+
+  it("supports keyboard-only block selection and tab-focusable prose editing", async () => {
+    render(
+      <ReportLayoutEditor
+        initialDefinition={sampleDefinition()}
+        onSave={async () => undefined}
+        submitLabel="Save report draft"
+      />,
+    );
+
+    // Prose contenteditable region is in the Tab order (tabIndex=0).
+    const summaryBox = screen.getByRole("textbox", {
+      name: "Content for Summary",
+    });
+    expect(summaryBox).toHaveAttribute("tabindex", "0");
+
+    // Focusing the prose editor selects its block and opens Block settings.
+    fireEvent.focus(summaryBox);
+    expect(
+      await screen
+        .findByRole("region", { name: "Block settings" })
+        .catch(() => screen.findByLabelText("Block settings")),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Block title")).toHaveValue("Summary");
+
+    // Selecting a non-prose (image) block via its keyboard button switches the inspector.
+    const selectImgBtn = screen.getByRole("button", {
+      name: "Select Login proof block",
+    });
+    expect(selectImgBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(selectImgBtn);
+    await waitFor(() =>
+      expect(selectImgBtn).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(screen.getByLabelText("Block title")).toHaveValue("Login proof");
+    expect(screen.getByLabelText("Upload screenshot")).toBeInTheDocument();
+  });
 });

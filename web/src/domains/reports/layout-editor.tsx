@@ -486,13 +486,30 @@ function ReportBlock({ section }: { section: ReportSectionDefinition }) {
         }}
         type="button"
         aria-label={`Drag ${section.title || label(section.type)}`}
-        className="absolute right-1 top-1 cursor-grab rounded bg-slate-100 p-1 text-slate-700"
+        aria-pressed={selected}
+        onClick={(event) => {
+          event.stopPropagation();
+          actions.selectNode(id);
+        }}
+        className="absolute right-1 top-1 cursor-grab rounded bg-slate-100 p-1 text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
       >
         <GripVertical className="size-4" />
       </button>
-      <p className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-        {label(section.type)}
-      </p>
+      <div className="mb-2 flex items-center gap-2 pr-8">
+        <button
+          type="button"
+          aria-pressed={selected}
+          aria-label={`Select ${section.title || label(section.type)} block`}
+          onClick={(event) => {
+            event.stopPropagation();
+            actions.selectNode(id);
+          }}
+          className="rounded text-left text-[10px] font-semibold uppercase tracking-wide text-slate-600 hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+        >
+          {label(section.type)}
+          {selected ? " · Selected" : ""}
+        </button>
+      </div>
       {section.type === "page_break" ? (
         <div className="border-t border-dashed py-3 text-center text-sm text-slate-500">
           Page break
@@ -524,9 +541,14 @@ function ReportBlock({ section }: { section: ReportSectionDefinition }) {
             <div
               contentEditable
               suppressContentEditableWarning
+              tabIndex={0}
               role="textbox"
+              aria-multiline="true"
               aria-label={`Content for ${section.title || label(section.type)}`}
               className="min-h-6 whitespace-pre-wrap text-sm leading-6 outline-none focus:ring-2 focus:ring-sky-200"
+              onFocus={() => {
+                if (!selected) actions.selectNode(id);
+              }}
               onBlur={(event) => {
                 const content = event.currentTarget.innerText;
                 if (content !== section.content)

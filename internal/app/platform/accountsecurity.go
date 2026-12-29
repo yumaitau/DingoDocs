@@ -111,28 +111,34 @@ where user_id = $1 and created_at <= $2 and expires_at > $2 and absolute_expires
 		if _, err := q.Exec(ctx, `update organisation_members set sessions_revoked_at = $2 where id = $1 and organisation_id = $3 and deleted_at is null`, memberID, revokedAt, actor.OrganisationID); err != nil {
 			return err
 		}
+		keys, err := q.Exec(ctx, `update api_keys set revoked_at = $3 where organisation_id = $1 and user_id = $2 and kind = 'personal' and revoked_at is null`, actor.OrganisationID, targetUserID, revokedAt)
+		if err != nil {
+			return err
+		}
 		return h.auditDirect(ctx, audit.Event{
 			OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
 			Action: "authentication.sessions.admin_revoked", TargetType: "user", TargetID: targetUserID,
-			Metadata: map[string]any{"sessionCount": revoked, "scope": "organisation"},
+			Metadata: map[string]any{"sessionCount": revoked, "apiAccessEnded": keys.RowsAffected(), "scope": "organisation"},
 		})
 	})
 	return revoked, err
 }
 
 type orgUser struct {
-	UserID         string `json:"userId"`
-	Name           string `json:"name"`
-	Email          string `json:"email"`
-	Role           string `json:"role"`
-	ActiveSessions int    `json:"activeSessions"`
+	UserID                string `json:"userId"`
+	Name                  string `json:"name"`
+	Email                 string `json:"email"`
+	Role                  string `json:"role"`
+	ActiveSessions        int    `json:"activeSessions"`
+	ActivePersonalAPIKeys int    `json:"activePersonalApiKeys"`
 }
 
 // ListOrganisationUsers mirrors listOrganisationUsers.
 func (h *handler) ListOrganisationUsers(ctx context.Context, organisationID string) ([]orgUser, error) {
 	q := h.d.DB.Q(ctx)
 	rows, err := q.Query(ctx, `select u.id, u.name, u.email, m.role::text, m.sessions_revoked_at,
-  coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id and s.expires_at > now() and s.absolute_expires_at > now()), '{}')
+  coalesce((select array_agg(s.created_at) from sessions s where s.user_id = u.id and s.expires_at > now() and s.absolute_expires_at > now()), '{}'),
+  (select count(*)::int from api_keys k where k.organisation_id = $1 and k.user_id = u.id and k.kind = 'personal' and k.revoked_at is null and (k.expires_at is null or k.expires_at > now()))
 from organisation_members m inner join users u on u.id = m.user_id
 where m.organisation_id = $1 and m.deleted_at is null
 order by u.name asc, u.id asc`, organisationID)
@@ -145,7 +151,7 @@ order by u.name asc, u.id asc`, organisationID)
 		var u orgUser
 		var revokedAt *time.Time
 		var sessions []time.Time
-		if err := rows.Scan(&u.UserID, &u.Name, &u.Email, &u.Role, &revokedAt, &sessions); err != nil {
+		if err := rows.Scan(&u.UserID, &u.Name, &u.Email, &u.Role, &revokedAt, &sessions, &u.ActivePersonalAPIKeys); err != nil {
 			return nil, err
 		}
 		for _, created := range sessions {
