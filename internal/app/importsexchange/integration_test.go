@@ -811,3 +811,191 @@ func TestImportsEnforceEngagementAccessAndActiveClient(t *testing.T) {
 		t.Fatalf("findings created on deleted client engagement: %v", n)
 	}
 }
+
+func TestScannerImportHandlesOutOfRangeCVSSScores(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("CVSS Bounds")
+	adminID := f.user(org, "organisation_owner")
+	_, engagementID := f.engagement(org)
+	admin := authz.Actor{OrganisationID: org, UserID: adminID, Role: "organisation_owner"}
+
+	// Out-of-range CVSS in uploaded CSV must not crash Postgres numeric(3, 1).
+	p := f.preview(admin, engagementID, []byte("title,severity,cvss,host\nOverflow CSV,high,100,app.test\nValid CSV,high,8.2,app.test"), "")
+	ids := []string{p.Items[0].ID, p.Items[1].ID}
+	applied, err := f.svc.ApplyScannerImport(f.ctx, admin, p.Run.ID, ids)
+	if err != nil {
+		t.Fatalf("apply with out-of-range CVSS failed: %v", err)
+	}
+	if len(applied) != 2 {
+		t.Fatalf("applied %d items, want 2", len(applied))
+	}
+	var overflowScore, validScore *string
+	if err := f.pool.QueryRow(f.ctx, `select cvss_score::text from findings where engagement_id = $1 and title = 'Overflow CSV'`, engagementID).Scan(&overflowScore); err != nil {
+		t.Fatal(err)
+	}
+	if overflowScore != nil {
+		t.Fatalf("overflow CVSS should store NULL, got %q", *overflowScore)
+	}
+	if err := f.pool.QueryRow(f.ctx, `select cvss_score::text from findings where engagement_id = $1 and title = 'Valid CSV'`, engagementID).Scan(&validScore); err != nil {
+		t.Fatal(err)
+	}
+	if validScore == nil || *validScore != "8.2" {
+		t.Fatalf("valid CVSS = %v, want 8.2", validScore)
+	}
+
+	// Pre-existing staged import_items with an out-of-range cvssScore in normalized
+	// JSON must also apply cleanly (defence in depth in applyInScope).
+	p2 := f.preview(admin, engagementID, []byte("title,severity,host\nStaged Overflow,medium,staged.test"), "")
+	f.exec(`update import_items set normalized = jsonb_set(normalized, '{cvssScore}', '150'::jsonb) where id = $1`, p2.Items[0].ID)
+	applied2, err := f.svc.ApplyScannerImport(f.ctx, admin, p2.Run.ID, []string{p2.Items[0].ID})
+	if err != nil || len(applied2) != 1 {
+		t.Fatalf("staged overflow apply: applied=%v err=%v", applied2, err)
+	}
+	var stagedScore *string
+	if err := f.pool.QueryRow(f.ctx, `select cvss_score::text from findings where id = $1`, applied2[0].FindingID).Scan(&stagedScore); err != nil {
+		t.Fatal(err)
+	}
+	if stagedScore != nil {
+		t.Fatalf("staged overflow CVSS should store NULL, got %q", *stagedScore)
+	}
+}
+
+func TestMigrationExportAndBundleUpsertPreserveFullFieldsRunbooksAndMatrices(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Roundtrip")
+	adminID := f.user(org, "organisation_owner")
+	clientID, engagementID := f.engagement(org)
+	deletedClientID := newUUID()
+	f.exec(`insert into clients (id, organisation_id, name, deleted_at) values ($1, $2, 'Deleted Client', now())`, deletedClientID, org)
+	admin := authz.Actor{OrganisationID: org, UserID: adminID, Role: "organisation_owner"}
+
+	findingID, templateID := newUUID(), newUUID()
+	activeRunbookID, archivedRunbookID := newUUID(), newUUID()
+	activeMatrixID, supersededMatrixID, deletedClientMatrixID := newUUID(), newUUID(), newUUID()
+
+	f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity,
+  cvss_vector, cvss_score, reproduction_steps, "references", mappings)
+values ($1, $2, $3, 'RT-1', 'Original finding', 'draft', 'medium', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N', 5.3, 'Old steps', array['https://old.example'], '[{"framework":"OWASP","control":"A01"}]'::jsonb)`,
+		findingID, org, engagementID)
+	f.exec(`insert into finding_templates (id, organisation_id, stable_key, version, title, summary, technical_description, severity, remediation, tags, "references")
+values ($1, $2, 'rt-tmpl', 1, 'Original template', 'Old summary', 'Old tech', 'low', 'Old fix', array['old'], array['https://old.example'])`,
+		templateID, org)
+	f.exec(`insert into runbook_templates (id, organisation_id, name, description, assessment_types, tags, version, status, created_by)
+values ($1, $2, 'Web Runbook', 'Active runbook', array['web'], array['owasp'], 1, 'published', $3)`,
+		activeRunbookID, org, adminID)
+	f.exec(`insert into runbook_templates (id, organisation_id, name, description, version, status, created_by, archived_at)
+values ($1, $2, 'Archived Runbook', 'Should not export', 1, 'archived', $3, now())`,
+		archivedRunbookID, org, adminID)
+	f.exec(`insert into risk_matrices (id, organisation_id, client_id, name, definition, is_default, version, created_by)
+values ($1, $2, $3, 'Client Matrix', '{"likelihood":["low"],"impact":["high"],"ratings":[]}'::jsonb, true, 2, $4)`,
+		activeMatrixID, org, clientID, adminID)
+	f.exec(`insert into risk_matrices (id, organisation_id, client_id, name, definition, is_default, version, created_by, superseded_at)
+values ($1, $2, $3, 'Client Matrix', '{"likelihood":[],"impact":[],"ratings":[]}'::jsonb, false, 1, $4, now())`,
+		supersededMatrixID, org, clientID, adminID)
+	f.exec(`insert into risk_matrices (id, organisation_id, client_id, name, definition, is_default, version, created_by)
+values ($1, $2, $3, 'Deleted Client Matrix', '{"likelihood":[],"impact":[],"ratings":[]}'::jsonb, false, 1, $4)`,
+		deletedClientMatrixID, org, deletedClientID, adminID)
+
+	var migration Export
+	if err := f.deps.DB.WithTenant(f.ctx, org, func(ctx context.Context) error {
+		var err error
+		migration, err = f.svc.ExportOrganisation(ctx, admin, "migration")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var exported map[string]any
+	if err := json.Unmarshal([]byte(migration.JSON), &exported); err != nil {
+		t.Fatal(err)
+	}
+	runbooks, ok := exported["runbookTemplates"].([]any)
+	if !ok || len(runbooks) != 1 || runbooks[0].(map[string]any)["id"] != activeRunbookID {
+		t.Fatalf("exported runbookTemplates = %v, want only %s", exported["runbookTemplates"], activeRunbookID)
+	}
+	matrices, ok := exported["riskMatrices"].([]any)
+	if !ok || len(matrices) != 1 || matrices[0].(map[string]any)["id"] != activeMatrixID {
+		t.Fatalf("exported riskMatrices = %v, want only %s", exported["riskMatrices"], activeMatrixID)
+	}
+
+	// Edit finding + template fields in the exported bundle and re-import.
+	findingObj := exported["findings"].([]any)[0].(map[string]any)
+	findingObj["title"] = "Updated finding"
+	findingObj["severity"] = "high"
+	findingObj["cvssVector"] = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+	findingObj["cvssScore"] = "9.1"
+	findingObj["reproductionSteps"] = "Step 1 -> Step 2"
+	findingObj["proofOfConcept"] = "curl https://target.example"
+	findingObj["businessImpact"] = "Account compromise"
+	findingObj["technicalImpact"] = "Session hijack"
+	findingObj["verificationGuidance"] = "Re-test token rotation"
+	findingObj["cwe"] = "CWE-384"
+	findingObj["owasp"] = "A07:2021"
+	findingObj["cve"] = "CVE-2026-0001"
+	findingObj["kev"] = true
+	findingObj["references"] = []string{"https://new-ref.example"}
+	findingObj["mappings"] = []map[string]any{{"framework": "ASD", "control": "ISM-0421"}}
+	findingObj["attackTechniques"] = []string{"T1190"}
+	findingObj["complianceTags"] = []string{"essential8"}
+
+	tmplObj := exported["findingTemplates"].([]any)[0].(map[string]any)
+	tmplObj["title"] = "Updated template"
+	tmplObj["executiveDescription"] = "Updated exec"
+	tmplObj["businessImpact"] = "Updated business"
+	tmplObj["technicalImpact"] = "Updated technical"
+	tmplObj["likelihood"] = "high"
+	tmplObj["riskRationale"] = "Internet exposed"
+	tmplObj["verificationSteps"] = "Confirm header"
+	tmplObj["references"] = []string{"https://tmpl-ref.example"}
+	tmplObj["tags"] = []string{"auth", "web"}
+	tmplObj["assessmentTypes"] = []string{"web_app"}
+	tmplObj["mappings"] = []map[string]any{{"framework": "OWASP", "control": "ASVS-2.1"}}
+
+	editedRaw, err := json.Marshal(exported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts, err := f.svc.ImportOrganisationBundle(f.ctx, admin, string(editedRaw))
+	if err != nil {
+		t.Fatalf("re-import failed: %v", err)
+	}
+	if counts.Findings != 1 || counts.Templates != 1 || counts.Runbooks != 1 || counts.RiskMatrices != 1 {
+		t.Fatalf("counts = %+v", counts)
+	}
+
+	var gotCVSS, gotVector, gotRepro, gotPoC, gotBiz, gotTech, gotVerif, gotCWE, gotOWASP, gotCVE, gotMappings string
+	var gotKEV bool
+	var gotRefs, gotAttack, gotCompliance []string
+	if err := f.pool.QueryRow(f.ctx, `select cvss_score::text, cvss_vector, reproduction_steps, proof_of_concept,
+  business_impact, technical_impact, verification_guidance, cwe, owasp, cve, kev, "references", mappings::text,
+  attack_techniques, compliance_tags
+from findings where id = $1`, findingID).Scan(
+		&gotCVSS, &gotVector, &gotRepro, &gotPoC, &gotBiz, &gotTech, &gotVerif, &gotCWE, &gotOWASP, &gotCVE,
+		&gotKEV, &gotRefs, &gotMappings, &gotAttack, &gotCompliance); err != nil {
+		t.Fatal(err)
+	}
+	if gotCVSS != "9.1" || gotVector != "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N" ||
+		gotRepro != "Step 1 -> Step 2" || gotPoC != "curl https://target.example" ||
+		gotBiz != "Account compromise" || gotTech != "Session hijack" ||
+		gotVerif != "Re-test token rotation" || gotCWE != "CWE-384" || gotOWASP != "A07:2021" ||
+		gotCVE != "CVE-2026-0001" || !gotKEV || len(gotRefs) != 1 || gotRefs[0] != "https://new-ref.example" ||
+		!strings.Contains(gotMappings, "ISM-0421") || len(gotAttack) != 1 || gotAttack[0] != "T1190" ||
+		len(gotCompliance) != 1 || gotCompliance[0] != "essential8" {
+		t.Fatalf("updated finding fields not persisted: cvss=%q refs=%v mappings=%s", gotCVSS, gotRefs, gotMappings)
+	}
+
+	var tExec, tBiz, tTech, tLike, tRat, tVerif, tMappings string
+	var tRefs, tTags, tTypes []string
+	if err := f.pool.QueryRow(f.ctx, `select executive_description, business_impact, technical_impact, likelihood,
+  risk_rationale, verification_steps, "references", tags, assessment_types, mappings::text
+from finding_templates where id = $1`, templateID).Scan(
+		&tExec, &tBiz, &tTech, &tLike, &tRat, &tVerif, &tRefs, &tTags, &tTypes, &tMappings); err != nil {
+		t.Fatal(err)
+	}
+	if tExec != "Updated exec" || tBiz != "Updated business" || tTech != "Updated technical" ||
+		tLike != "high" || tRat != "Internet exposed" || tVerif != "Confirm header" ||
+		len(tRefs) != 1 || tRefs[0] != "https://tmpl-ref.example" || len(tTags) != 2 ||
+		len(tTypes) != 1 || tTypes[0] != "web_app" || !strings.Contains(tMappings, "ASVS-2.1") {
+		t.Fatalf("updated template fields not persisted: exec=%q tags=%v mappings=%s", tExec, tTags, tMappings)
+	}
+}

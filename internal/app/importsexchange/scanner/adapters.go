@@ -160,8 +160,8 @@ func Parse(adapter string, data []byte) (items []Item, err error) {
 	for i := range raw {
 		raw[i].Fingerprint = Fingerprint(adapter, raw[i])
 		// A blank score reads as 0, and 0.0 means "no impact", which only an
-		// informational record can claim.
-		if score, ok := NumberValue(raw[i].CvssScore); ok && score == 0 && raw[i].Severity != "informational" {
+		// informational record can claim. Valid CVSS base scores lie in [0, 10].
+		if score, ok := NumberValue(raw[i].CvssScore); ok && ((score == 0 && raw[i].Severity != "informational") || score < 0 || score > 10) {
 			raw[i].CvssScore = nil
 		}
 	}

@@ -102,6 +102,12 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 				return Export{}, err
 			}
 		}
+		if tables["runbook_templates"], err = s.selectRows(ctx, "runbook_templates", "", byOrg+" and t.archived_at is null", args); err != nil {
+			return Export{}, err
+		}
+		if tables["risk_matrices"], err = s.selectRows(ctx, "risk_matrices", "", byOrg+" and t.superseded_at is null", args); err != nil {
+			return Export{}, err
+		}
 	}
 
 	// Soft-deleted rows (and children of deleted parents) are not exported,
@@ -177,6 +183,8 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 		}
 		payload.Set("notes", notes)
 		payload.Set("findingTemplates", objs(tables["finding_templates"]))
+		payload.Set("runbookTemplates", objs(tables["runbook_templates"]))
+		payload.Set("riskMatrices", keep(tables["risk_matrices"]))
 		payload.Set("members", members)
 		payload.Set("clientContacts", keep(tables["client_contacts"]))
 		payload.Set("engagementContacts", keep(tables["engagement_contacts"]))
@@ -382,6 +390,24 @@ func jsonArrayOr(v any) string {
 		return scanner.Stringify(arr)
 	}
 	return "[]"
+}
+
+// nullableCVSS accepts a JSON number or numeric string in [0, 10] and formats
+// it for findings.cvss_score (numeric(3, 1)). Missing or out-of-range values
+// become nil rather than overflowing Postgres numeric(3, 1).
+func nullableCVSS(v any) *string {
+	if scanner.Nullish(v) {
+		return nil
+	}
+	if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
+		return nil
+	}
+	n := scanner.ToNumber(v)
+	if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > 10 {
+		return nil
+	}
+	formatted := toFixed1(n)
+	return &formatted
 }
 
 // errBundleDatabase stands for the Postgres error the TS code hit when a
@@ -607,7 +633,12 @@ where engagements.organisation_id = excluded.organisation_id
   remediation, verification_steps, "references", tags, assessment_types, mappings)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::severity, $13, $14, $15, $16, $17, $18, $19::jsonb)
 on conflict (id) do update set title = excluded.title, summary = excluded.summary,
-  technical_description = excluded.technical_description, remediation = excluded.remediation, severity = excluded.severity
+  executive_description = excluded.executive_description, technical_description = excluded.technical_description,
+  business_impact = excluded.business_impact, technical_impact = excluded.technical_impact,
+  likelihood = excluded.likelihood, severity = excluded.severity, risk_rationale = excluded.risk_rationale,
+  remediation = excluded.remediation, verification_steps = excluded.verification_steps,
+  "references" = excluded."references", tags = excluded.tags, assessment_types = excluded.assessment_types,
+  mappings = excluded.mappings
 where finding_templates.organisation_id = excluded.organisation_id`,
 				targetID, org, textOr(g("stableKey"), "import-"+targetID), version, textOr(g("title"), "Imported template"),
 				textOr(g("summary"), ""), nullableText(g("executiveDescription")), textOr(g("technicalDescription"), ""),
@@ -801,12 +832,24 @@ where f.id = $1 and f.organisation_id = $2 for update of f`, targetID, org).Scan
 	}
 	if !found {
 		if _, err := q.Exec(ctx, `insert into findings (id, organisation_id, engagement_id, identifier, title, status, client_visible,
-  published_at, approved_version, severity, executive_summary, technical_detail, remediation, "references", mappings,
-  source_provenance, retain_until, updated_at, deleted_at)
-values ($1, $2, $3, $4, $5, 'draft', false, null, null, $6::severity, $7, $8, $9, $10, $11::jsonb, $12::jsonb, $13, now(), null)`,
-			targetID, org, engagementID, identifier, title, severity, nullableText(g("executiveSummary")),
-			nullableText(g("technicalDetail")), nullableText(g("remediation")), stringArray(g("references")),
-			jsonArrayOr(g("mappings")), provenance, retainUntil); err != nil {
+  published_at, approved_version, severity, risk_rating, likelihood, impact, cvss_vector, cvss_score,
+  executive_summary, technical_detail, reproduction_steps, proof_of_concept, business_impact, technical_impact,
+  remediation, verification_guidance, "references", mappings, cwe, owasp, attack_techniques, cve, epss_score, kev,
+  compliance_tags, client_owner, source_provenance, retain_until, updated_at, deleted_at)
+values ($1, $2, $3, $4, $5, 'draft', false, null, null, $6::severity, $7, $8, $9, $10, $11::numeric,
+  $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::jsonb, $22, $23, $24, $25, $26, $27,
+  $28, $29, $30::jsonb, $31, now(), null)`,
+			targetID, org, engagementID, identifier, title, severity,
+			nullableText(g("riskRating")), nullableText(g("likelihood")), nullableText(g("impact")),
+			nullableText(g("cvssVector")), nullableCVSS(g("cvssScore")),
+			nullableText(g("executiveSummary")), nullableText(g("technicalDetail")),
+			nullableText(g("reproductionSteps")), nullableText(g("proofOfConcept")),
+			nullableText(g("businessImpact")), nullableText(g("technicalImpact")),
+			nullableText(g("remediation")), nullableText(g("verificationGuidance")),
+			stringArray(g("references")), jsonArrayOr(g("mappings")),
+			nullableText(g("cwe")), nullableText(g("owasp")), stringArray(g("attackTechniques")),
+			nullableText(g("cve")), nullableText(g("epssScore")), scanner.Truthy(g("kev")),
+			stringArray(g("complianceTags")), nullableText(g("clientOwner")), provenance, retainUntil); err != nil {
 			return err
 		}
 	} else {
@@ -817,11 +860,24 @@ values ($1, $2, $3, $4::jsonb, $5, 'Before organisation bundle import') on confl
 			return err
 		}
 		tag, err := q.Exec(ctx, `update findings set identifier = $4, title = $5, severity = $6::severity,
-  executive_summary = $7, technical_detail = $8, remediation = $9, source_provenance = $10::jsonb, retain_until = $11,
-  version = $12, updated_at = now(), deleted_at = null
-where id = $1 and organisation_id = $2 and engagement_id = $3 and status = $13::finding_status and version = $14`,
-			targetID, org, engagementID, identifier, title, severity, nullableText(g("executiveSummary")),
-			nullableText(g("technicalDetail")), nullableText(g("remediation")), provenance, retainUntil,
+  risk_rating = $7, likelihood = $8, impact = $9, cvss_vector = $10, cvss_score = $11::numeric,
+  executive_summary = $12, technical_detail = $13, reproduction_steps = $14, proof_of_concept = $15,
+  business_impact = $16, technical_impact = $17, remediation = $18, verification_guidance = $19,
+  "references" = $20, mappings = $21::jsonb, cwe = $22, owasp = $23, attack_techniques = $24,
+  cve = $25, epss_score = $26, kev = $27, compliance_tags = $28, client_owner = $29,
+  source_provenance = $30::jsonb, retain_until = $31, version = $32, updated_at = now(), deleted_at = null
+where id = $1 and organisation_id = $2 and engagement_id = $3 and status = $33::finding_status and version = $34`,
+			targetID, org, engagementID, identifier, title, severity,
+			nullableText(g("riskRating")), nullableText(g("likelihood")), nullableText(g("impact")),
+			nullableText(g("cvssVector")), nullableCVSS(g("cvssScore")),
+			nullableText(g("executiveSummary")), nullableText(g("technicalDetail")),
+			nullableText(g("reproductionSteps")), nullableText(g("proofOfConcept")),
+			nullableText(g("businessImpact")), nullableText(g("technicalImpact")),
+			nullableText(g("remediation")), nullableText(g("verificationGuidance")),
+			stringArray(g("references")), jsonArrayOr(g("mappings")),
+			nullableText(g("cwe")), nullableText(g("owasp")), stringArray(g("attackTechniques")),
+			nullableText(g("cve")), nullableText(g("epssScore")), scanner.Truthy(g("kev")),
+			stringArray(g("complianceTags")), nullableText(g("clientOwner")), provenance, retainUntil,
 			existing.version+1, existing.status, existing.version)
 		if err != nil {
 			return err

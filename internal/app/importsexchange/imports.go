@@ -667,7 +667,7 @@ returning identifier, id`, actor.OrganisationID, run.EngagementID, newAssets, st
 			for i, p := range groups {
 				identifiers[i], titles[i], severities[i] = p.identifier, p.item.Title, p.item.Severity
 				details[i], remediations[i], fingerprints[i] = p.item.Description, p.item.Remediation, p.row.Fingerprint
-				if score, ok := scanner.NumberValue(p.item.CvssScore); ok {
+				if score, ok := scanner.NumberValue(p.item.CvssScore); ok && score >= 0 && score <= 10 {
 					v := toFixed1(score)
 					cvss[i] = &v
 				}

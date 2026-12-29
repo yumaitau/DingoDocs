@@ -433,3 +433,32 @@ func TestShortCircuitsOversizedRecordCountsWithoutAmplification(t *testing.T) {
 		})
 	}
 }
+
+func TestDropsOutOfRangeCVSSScores(t *testing.T) {
+	items := mustParse(t, "csv", strings.Join([]string{
+		"title,severity,cvss",
+		"Overflow score,high,100",
+		"Above ten,high,10.1",
+		"Max valid,critical,10.0",
+		"Zero on info,informational,0",
+		"Zero on medium,medium,0",
+	}, "\n"))
+	if len(items) != 5 {
+		t.Fatalf("got %d items", len(items))
+	}
+	if items[0].CvssScore != nil {
+		t.Fatalf("score 100 should be dropped, got %+v", items[0].CvssScore)
+	}
+	if items[1].CvssScore != nil {
+		t.Fatalf("score 10.1 should be dropped, got %+v", items[1].CvssScore)
+	}
+	if v, ok := NumberValue(items[2].CvssScore); !ok || v != 10 {
+		t.Fatalf("score 10.0 should be kept, got %+v", items[2].CvssScore)
+	}
+	if v, ok := NumberValue(items[3].CvssScore); !ok || v != 0 {
+		t.Fatalf("score 0 on informational should be kept, got %+v", items[3].CvssScore)
+	}
+	if items[4].CvssScore != nil {
+		t.Fatalf("score 0 on medium should be dropped, got %+v", items[4].CvssScore)
+	}
+}

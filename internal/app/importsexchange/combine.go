@@ -157,8 +157,8 @@ func combineItems(members []pendingItem) scanner.Item {
 		if target := targetLabel(m.item); target != "" && !slices.Contains(targets[detail], target) {
 			targets[detail] = append(targets[detail], target)
 		}
-		if score, ok := scanner.NumberValue(m.item.CvssScore); ok {
-			if best, has := scanner.NumberValue(out.CvssScore); !has || score > best {
+		if score, ok := scanner.NumberValue(m.item.CvssScore); ok && score >= 0 && score <= 10 {
+			if best, has := scanner.NumberValue(out.CvssScore); !has || best < 0 || best > 10 || score > best {
 				out.CvssScore = m.item.CvssScore
 			}
 		}
