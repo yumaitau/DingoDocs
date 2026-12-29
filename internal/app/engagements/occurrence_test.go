@@ -75,3 +75,52 @@ left join scope_items i on i.id = l.scope_item_id and i.engagement_id = a.engage
 		t.Fatal("an empty scope version was created", n)
 	}
 }
+
+func TestNextOccurrenceCarriesOverOpenFindingsForRetest(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner := e.user("Retest Owner")
+	e.member(org, owner, "organisation_owner")
+	client := e.client(org, "Harbour Retest Co")
+	eng := e.engagement(org, client, "completed", "")
+	e.exec(`update engagements set recurrence = 'yearly', start_date = '2026-03-01', end_date = '2026-03-14', reference = 'RET-2026' where id = $1`, eng)
+
+	asset := httpx.NewUUID()
+	e.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier, criticality) values ($1,$2,$3,'API Gateway','application','api.retest.test','high')`, asset, org, eng)
+
+	openID, resolvedID, closedID, acceptedID, deletedID := httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID(), httpx.NewUUID()
+	e.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, executive_summary, remediation, client_visible, published_at, approved_version, author_id, deleted_at) values
+($1,$6,$7,'WEB-001','Open SSRF','published','high','Summary','Fix it',true,now(),1,$8,null),
+($2,$6,$7,'WEB-002','Resolved XSS','resolved','medium','Done','Fixed',true,now(),1,$8,null),
+($3,$6,$7,'WEB-003','Closed IDOR','closed','high','Done','Fixed',true,now(),1,$8,null),
+($4,$6,$7,'WEB-004','Accepted TLS','risk_accepted','low','Accepted','None',true,now(),1,$8,null),
+($5,$6,$7,'WEB-005','Deleted FP','draft','low','FP','None',false,null,null,$8,now())`,
+		openID, resolvedID, closedID, acceptedID, deletedID, org, eng, owner)
+	e.exec(`insert into finding_assets (organisation_id, finding_id, asset_id) values ($1,$2,$3)`, org, openID, asset)
+
+	r := e.do("POST", "/api/app/engagements/create-next-occurrence", map[string]any{
+		"engagementId":      eng,
+		"carryOverFindings": "on",
+	}, e.sessionCookie(owner, org), "")
+	next := stringify(e.scalar(`select id::text from engagements where organisation_id = $1 and id <> $2`, org, eng))
+	if r.Status != 200 || r.Body["redirect"] != "/engagements/"+next {
+		t.Fatal(r.Status, string(r.Raw), next)
+	}
+
+	// Only the open finding carries over, as a fresh unshared draft ready for retest.
+	if got := e.scalar(`select string_agg(concat_ws('|', identifier, title, status::text, severity::text, client_visible::text, coalesce(retest_status,''), coalesce(published_at::text,'none'), source_provenance->>'channel', source_provenance->>'sourceEngagementReference'), ',')
+from findings where engagement_id = $1`, next); got != "WEB-001|Open SSRF|draft|high|false|pending_retest|none|carry_over|RET-2026" {
+		t.Fatalf("carried findings = %v", got)
+	}
+	// Linked to the newly carried-over asset on the new engagement, not the old asset row.
+	if got := e.scalar(`select concat_ws('|', count(*)::text, bool_and(a.engagement_id = $1)::text, string_agg(a.identifier, ','))
+from finding_assets fa join findings f on f.id = fa.finding_id join assets a on a.id = fa.asset_id
+where f.engagement_id = $1`, next); got != "1|true|api.retest.test" {
+		t.Fatalf("carried finding assets = %v", got)
+	}
+	// Has an initial v1 snapshot recording where it came from.
+	if got := e.scalar(`select concat_ws('|', fv.version::text, fv.change_summary)
+from finding_versions fv join findings f on f.id = fv.finding_id where f.engagement_id = $1`, next); got != "1|Carried over from RET-2026" {
+		t.Fatalf("carried finding version = %v", got)
+	}
+}

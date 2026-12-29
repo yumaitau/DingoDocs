@@ -27,27 +27,18 @@ const SEVERITY_OPTIONS = [
   "informational",
 ] as const;
 
-/** Removes what an import of the wrong file created, a hundred at a time. */
+/** Removes what an import of the wrong file created so the file can be re-imported cleanly. */
 function UndoImport({
-  engagementId,
-  filename,
+  runId,
   ids,
   onRemoved,
 }: {
-  engagementId: string;
-  filename: string;
+  runId: string;
   ids: string[];
   onRemoved: () => unknown;
 }) {
   const remove = useMutation({
-    mutationFn: async () => {
-      for (let start = 0; start < ids.length; start += 100) {
-        await action(endpoints.removeFindings(engagementId), {
-          ids: ids.slice(start, start + 100),
-          reason: `Undo import of ${filename}`.slice(0, 500),
-        });
-      }
-    },
+    mutationFn: () => action(endpoints.undoScannerImport(runId), {}),
     onError: (error) => {
       redirectOnAuthError(error);
     },
@@ -57,7 +48,8 @@ function UndoImport({
   if (!ids.length)
     return remove.isSuccess ? (
       <p role="status" className="rounded-xl border bg-paper p-4 text-sm">
-        The findings this import created have been removed.
+        The findings this import created have been removed. Importing the same
+        file again will bring these records back.
       </p>
     ) : null;
   return (
@@ -70,7 +62,7 @@ function UndoImport({
       <div className="mt-3">
         <ConfirmButton
           title={`Remove ${findings}?`}
-          description="This cannot be undone. Later imports skip the same scanner records, even from this file."
+          description="This removes the draft findings this import created. Importing the same file again will bring these records back."
           confirmLabel="Remove"
           disabled={remove.isPending}
           onConfirm={() => remove.mutate()}
@@ -286,11 +278,17 @@ export default function ImportPreviewPage() {
         ) : null}
         {preview.run.status === "applied" && preview.canManage ? (
           <UndoImport
-            engagementId={preview.run.engagementId}
-            filename={preview.run.sourceFilename}
+            runId={preview.run.id}
             ids={preview.removable ?? []}
             onRemoved={() =>
-              queryClient.invalidateQueries({ queryKey: importPreviewKey(id) })
+              Promise.all([
+                queryClient.invalidateQueries({
+                  queryKey: importPreviewKey(id),
+                }),
+                queryClient.invalidateQueries({ queryKey: importsKey }),
+                queryClient.invalidateQueries({ queryKey: ["findings"] }),
+                queryClient.invalidateQueries({ queryKey: ["engagements"] }),
+              ])
             }
           />
         ) : null}
@@ -307,6 +305,12 @@ export default function ImportPreviewPage() {
                   ? ` · ${checkedIds.size} selected`
                   : ""}
               </p>
+              {preview.run.summary.duplicate > 0 ? (
+                <p className="mt-1 text-xs text-slate-500">
+                  Duplicate records already exist on this engagement or were
+                  previously removed as false positives.
+                </p>
+              ) : null}
             </div>
             {canMutate && (
               <div className="flex flex-wrap items-center gap-2">

@@ -501,13 +501,13 @@ describe("import preview page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(
       await screen.findByText(
-        "The findings this import created have been removed.",
+        "The findings this import created have been removed. Importing the same file again will bring these records back.",
       ),
     ).toBeVisible();
     expect(posts).toEqual([
       {
-        url: `/api/app/findings/engagements/${engagementId}/remove-findings`,
-        body: { ids: ["f1", "f2"], reason: "Undo import of wrong.json" },
+        url: `/api/app/importsexchange/imports/${runId}/undo`,
+        body: {},
       },
     ]);
   });

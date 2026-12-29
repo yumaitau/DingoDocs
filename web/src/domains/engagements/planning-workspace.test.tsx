@@ -354,11 +354,11 @@ describe("Planning pages", () => {
   });
 
   it("renders SchedulePage month navigation, Not set date fallbacks, and recurrence buttons", async () => {
-    const calls: Array<{ url: string; method: string }> = [];
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push({ url, method: init?.method ?? "GET" });
+        calls.push({ url, method: init?.method ?? "GET", body: init?.body });
         if (init?.method === "POST") {
           return jsonResponse({ ok: true });
         }
@@ -444,12 +444,18 @@ describe("Planning pages", () => {
     expect(recurrenceSelects[3]).toBeDisabled();
     expect(saveButtons[3]).toBeDisabled();
 
+    const carryBoxes = screen.getAllByLabelText("Carry over open findings");
+    expect(carryBoxes[0]).toBeEnabled();
+    expect(carryBoxes[1]).toBeDisabled();
+    fireEvent.click(carryBoxes[0]);
     fireEvent.submit(createNextButtons[0].closest("form")!);
     await waitFor(() =>
       expect(
         calls.some(
           (c) =>
-            c.method === "POST" && c.url.endsWith("/create-next-occurrence"),
+            c.method === "POST" &&
+            c.url.endsWith("/create-next-occurrence") &&
+            String(c.body ?? "").includes('"carryOverFindings":"on"'),
         ),
       ).toBe(true),
     );
@@ -486,11 +492,11 @@ describe("Planning pages", () => {
   });
 
   it("renders ProgramsPage roll-up counts, scopes program choices per client, disables archived rows, and submits program creation", async () => {
-    const calls: Array<{ url: string; method: string }> = [];
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push({ url, method: init?.method ?? "GET" });
+        calls.push({ url, method: init?.method ?? "GET", body: init?.body });
         if (init?.method === "POST") {
           return jsonResponse({ ok: true });
         }
@@ -1074,11 +1080,11 @@ describe("EngagementPage", () => {
   });
 
   it("renders Overview metrics, clamped progress bar, status transition form, and navigates tabs", async () => {
-    const calls: Array<{ url: string; method: string }> = [];
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push({ url, method: init?.method ?? "GET" });
+        calls.push({ url, method: init?.method ?? "GET", body: init?.body });
         if (init?.method === "POST") {
           return jsonResponse({ ok: true });
         }

@@ -34,7 +34,23 @@ type Sender interface {
 	SendAuthentication(ctx context.Context, to, url string, purpose Purpose) error
 }
 
+// InvitationSender is optionally implemented by Sender implementations that
+// include the organisation name in invitation emails.
+type InvitationSender interface {
+	SendInvitation(ctx context.Context, to, url, organisationName string) error
+}
+
+// SendInvitation delivers an organisation invitation email, including
+// organisationName when the sender supports it.
+func SendInvitation(ctx context.Context, s Sender, to, url, organisationName string) error {
+	if is, ok := s.(InvitationSender); ok {
+		return is.SendInvitation(ctx, to, url, organisationName)
+	}
+	return s.SendAuthentication(ctx, to, url, PurposeInvitation)
+}
+
 // Noop drops mail (until integrations-ops wires the real sender).
 type Noop struct{}
 
 func (Noop) SendAuthentication(context.Context, string, string, Purpose) error { return nil }
+func (Noop) SendInvitation(context.Context, string, string, string) error      { return nil }

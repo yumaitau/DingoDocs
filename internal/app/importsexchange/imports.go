@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"dingodocs/internal/app"
 	"dingodocs/internal/app/importsexchange/scanner"
@@ -479,6 +480,101 @@ where id = $1 and organisation_id = $2 and status = 'previewed'`, run.ID, actor.
 			})
 		})
 	})
+}
+
+// UndoAppliedImport soft-deletes the unpublished draft findings created
+// exclusively by an applied import run, frees their IMP-* identifiers and
+// clears import_items.finding_id for those undone findings so re-importing the
+// same file brings the records back as new. Published findings, findings in
+// issued reports, and findings joined by another import are kept intact.
+func (s *service) UndoAppliedImport(ctx context.Context, actor authz.Actor, importRunID string, canApprove bool) (int, error) {
+	var removedCount int
+	err := s.d.DB.WithTenant(ctx, actor.OrganisationID, func(ctx context.Context) error {
+		return s.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := s.d.DB.Q(ctx)
+			var runEngagementID string
+			err := q.QueryRow(ctx, `select engagement_id from import_runs
+where id = $1 and organisation_id = $2 limit 1`, importRunID, actor.OrganisationID).Scan(&runEngagementID)
+			if isNoRows(err) {
+				return errExchangeScope()
+			}
+			if err != nil {
+				return err
+			}
+			var status string
+			var archivedAt *time.Time
+			err = q.QueryRow(ctx, `select e.status, e.archived_at from engagements e
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.deleted_at is null limit 1 for share of e, c`, runEngagementID, actor.OrganisationID).Scan(&status, &archivedAt)
+			if isNoRows(err) {
+				return errExchangeScope()
+			}
+			if err != nil {
+				return err
+			}
+			if err := s.d.Checker.AssertActorEngagementAccess(ctx, actor, runEngagementID); err != nil {
+				return err
+			}
+			run, err := scanRun(q.QueryRow(ctx, `select `+runColumns+` from import_runs
+where id = $1 and organisation_id = $2 limit 1 for update`, importRunID, actor.OrganisationID))
+			if isNoRows(err) {
+				return errExchangeScope()
+			}
+			if err != nil {
+				return err
+			}
+			if run.EngagementID != runEngagementID {
+				return errExchangeScope()
+			}
+			if run.Status != "applied" {
+				return apperr.Conflict("Only applied scanner imports can be undone")
+			}
+			if err := assertWritable(status, archivedAt); err != nil {
+				return err
+			}
+			rows, err := q.Query(ctx, `select f.id::text from findings f
+where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and f.published_at is null
+  and f.source_provenance->>'importRunId' = $3 and ($4 or f.status in ('draft', 'in_progress', 'changes_requested'))
+  and not exists (select 1 from import_items i where i.organisation_id = f.organisation_id and i.finding_id = f.id and i.import_run_id <> $5)
+  and not exists (select 1 from reports r join report_versions v on v.report_id = r.id and v.organisation_id = r.organisation_id
+    where r.organisation_id = f.organisation_id and r.engagement_id = f.engagement_id and (v.immutable or v.client_visible)
+      and v.content->'findings' @> jsonb_build_array(jsonb_build_object('identifier', f.identifier)))
+order by f.identifier for update of f`, actor.OrganisationID, run.EngagementID, run.ID, canApprove, run.ID)
+			if err != nil {
+				return err
+			}
+			removableIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return err
+			}
+			if len(removableIDs) == 0 {
+				return apperr.Conflict("No removable draft findings remain from this import")
+			}
+			if _, err := q.Exec(ctx, `update findings
+set deleted_at = now(),
+    updated_at = now(),
+    source_fingerprint = null,
+    identifier = left(identifier, 56) || '-undone-' || substr(id::text, 1, 8)
+where organisation_id = $1 and engagement_id = $2 and id = any($3::uuid[]) and deleted_at is null`,
+				actor.OrganisationID, run.EngagementID, removableIDs); err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `update import_items
+set finding_id = null
+where organisation_id = $1 and import_run_id = $2 and finding_id = any($3::uuid[])`,
+				actor.OrganisationID, run.ID, removableIDs); err != nil {
+				return err
+			}
+			removedCount = len(removableIDs)
+			return insertAudit(ctx, s.d, auditRow{
+				OrganisationID: actor.OrganisationID, ActorID: actor.UserID, Action: "import.undone",
+				TargetType: "import_run", TargetID: run.ID,
+				Metadata: orderedJSON("engagementId", run.EngagementID, "adapter", run.Adapter,
+					"sourceFilename", run.SourceFilename, "removedCount", removedCount, "removedFindingIds", removableIDs),
+			})
+		})
+	})
+	return removedCount, err
 }
 
 type pendingItem struct {

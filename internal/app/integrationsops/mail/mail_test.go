@@ -161,3 +161,34 @@ func TestSendAuthenticationFallbackSubjectAndRejectsLineBreakURL(t *testing.T) {
 		t.Fatalf("expected SES invalid sender rejection, got %v", err)
 	}
 }
+
+func TestSendInvitationIncludesOrganisationNameAndRejectsHeaderInjection(t *testing.T) {
+	var got Message
+	s := &Sender{Getenv: envOf(map[string]string{"NODE_ENV": "production", "EMAIL_PROVIDER": "smtp"})}
+	s.SendSMTP = func(_ context.Context, m Message) error { got = m; return nil }
+
+	if err := s.SendInvitation(context.Background(), "tester@example.net", "https://app.example/invite/tok123", "Harbour Security"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.Subject, "Harbour Security") {
+		t.Fatalf("subject missing organisation name: %q", got.Subject)
+	}
+	if !strings.Contains(got.Text, "Harbour Security") || !strings.Contains(got.Text, "https://app.example/invite/tok123") {
+		t.Fatalf("body missing organisation name or link: %q", got.Text)
+	}
+
+	// Blank organisation falls back cleanly to the generic invitation subject.
+	if err := s.SendInvitation(context.Background(), "tester@example.net", "https://app.example/invite/tok123", "   "); err != nil {
+		t.Fatal(err)
+	}
+	if got.Subject != email.Subjects[email.PurposeInvitation] {
+		t.Fatalf("blank org subject = %q, want %q", got.Subject, email.Subjects[email.PurposeInvitation])
+	}
+
+	if err := s.SendInvitation(context.Background(), "tester@example.net", "https://app.example/invite/tok123", "Bad\r\nBcc: evil@example.net"); err == nil || !strings.Contains(err.Error(), "line break") {
+		t.Fatalf("expected line-break org rejection, got %v", err)
+	}
+	if err := s.SendInvitation(context.Background(), "tester@example.net", "https://app.example/invite/tok123", "Bad\x00Org"); err == nil || !strings.Contains(err.Error(), "null byte") {
+		t.Fatalf("expected null-byte org rejection, got %v", err)
+	}
+}

@@ -767,6 +767,50 @@ func (h *handlers) discardScannerImportAction(w http.ResponseWriter, r *http.Req
 	httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true, Redirect: "/imports"})
 }
 
+// undoScannerImportAction removes the unpublished draft findings created
+// exclusively by an applied import run and clears their import suppression so
+// re-importing the same file brings those records back cleanly.
+func (h *handlers) undoScannerImportAction(w http.ResponseWriter, r *http.Request) {
+	const fallback = "Import could not be undone"
+	httpx.NoStore(w)
+	organisation, err := h.d.Auth.InternalContext(w, r)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
+	runID, err := parseUUID(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
+	var engagementID string
+	err = h.d.Auth.RunInOrganisation(r.Context(), organisation, func(ctx context.Context) error {
+		run, _, err := h.svc.GetImportPreview(ctx, organisation, runID)
+		engagementID = run.EngagementID
+		return err
+	})
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
+	actor, roles, err := h.d.Auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
+	canApprove := false
+	for _, role := range roles {
+		canApprove = canApprove || authz.HasPermission(role, authz.FindingApprove)
+	}
+	removed, err := h.svc.UndoAppliedImport(r.Context(), actor, runID, canApprove)
+	if err != nil {
+		httpx.WriteActionError(w, r, err, fallback)
+		return
+	}
+	httpx.NoStore(w)
+	httpx.WriteJSON(w, http.StatusOK, actionResult{OK: true, Data: map[string]int{"removed": removed}})
+}
+
 // OrganisationImportState mirrors OrganisationImportState.
 type OrganisationImportState struct {
 	Message string `json:"message,omitempty"`

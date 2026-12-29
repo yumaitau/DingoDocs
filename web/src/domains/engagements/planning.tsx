@@ -713,8 +713,19 @@ export function SchedulePage() {
                     </Button>
                   </ActionForm>
                   {canCreateOccurrence ? (
-                    <ActionForm path={`${P}/create-next-occurrence`}>
+                    <ActionForm
+                      path={`${P}/create-next-occurrence`}
+                      className="flex flex-wrap items-center gap-3"
+                    >
                       <input type="hidden" name="engagementId" value={row.id} />
+                      <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                        <input
+                          type="checkbox"
+                          name="carryOverFindings"
+                          disabled={!canCreateNext}
+                        />
+                        Carry over open findings
+                      </label>
                       <Button
                         type="submit"
                         variant="secondary"

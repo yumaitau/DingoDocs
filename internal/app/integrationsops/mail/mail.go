@@ -230,6 +230,36 @@ func (s *Sender) From() string {
 
 // SendAuthentication mirrors sendAuthenticationEmail.
 func (s *Sender) SendAuthentication(ctx context.Context, to, url string, purpose email.Purpose) error {
+	if purpose == "" {
+		purpose = email.PurposeSignIn
+	}
+	subject := email.Subjects[purpose]
+	if subject == "" {
+		subject = email.Subjects[email.PurposeSignIn]
+	}
+	text := subject + "\n\nOpen this short-lived, single-use link:\n" + url + "\n\nIf you did not request this, ignore this message."
+	return s.sendAuthMessage(ctx, to, url, purpose, subject, text)
+}
+
+// SendInvitation sends an organisation invitation email that names the
+// organisation in both the subject and message body.
+func (s *Sender) SendInvitation(ctx context.Context, to, url, organisationName string) error {
+	if strings.ContainsAny(organisationName, "\r\n") {
+		return errors.New("organisation name contains a line break")
+	}
+	if strings.ContainsRune(organisationName, 0) {
+		return errors.New("organisation name contains a null byte")
+	}
+	org := strings.TrimSpace(organisationName)
+	if org == "" {
+		return s.SendAuthentication(ctx, to, url, email.PurposeInvitation)
+	}
+	subject := "You have been invited to join " + org + " on DingoDocs"
+	text := subject + ".\n\nOpen this short-lived, single-use link to accept your invitation:\n" + url + "\n\nIf you did not expect this invitation, ignore this message."
+	return s.sendAuthMessage(ctx, to, url, email.PurposeInvitation, subject, text)
+}
+
+func (s *Sender) sendAuthMessage(ctx context.Context, to, url string, purpose email.Purpose, subject, text string) error {
 	if strings.ContainsAny(to, "\r\n") {
 		return errors.New("recipient address contains a line break")
 	}
@@ -242,18 +272,11 @@ func (s *Sender) SendAuthentication(ctx context.Context, to, url string, purpose
 	if strings.ContainsRune(url, 0) {
 		return errors.New("authentication link contains a null byte")
 	}
-	if purpose == "" {
-		purpose = email.PurposeSignIn
-	}
-	subject := email.Subjects[purpose]
-	if subject == "" {
-		subject = email.Subjects[email.PurposeSignIn]
-	}
 	message := Message{
 		From:    s.From(),
 		To:      to,
 		Subject: subject,
-		Text:    subject + "\n\nOpen this short-lived, single-use link:\n" + url + "\n\nIf you did not request this, ignore this message.",
+		Text:    text,
 	}
 	provider := s.env("EMAIL_PROVIDER")
 	if provider == "" {

@@ -28,14 +28,37 @@ import (
 
 // captureEmail records authentication emails (magic links, verify, reset).
 type captureEmail struct {
-	mu   sync.Mutex
-	sent map[string]string
+	mu       sync.Mutex
+	sent     map[string]string
+	sentOrg  map[string]string
+	failNext error
 }
 
 func (c *captureEmail) SendAuthentication(_ context.Context, to, link string, _ email.Purpose) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.failNext != nil {
+		err := c.failNext
+		c.failNext = nil
+		return err
+	}
 	c.sent[to] = link
+	return nil
+}
+
+func (c *captureEmail) SendInvitation(_ context.Context, to, link, orgName string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failNext != nil {
+		err := c.failNext
+		c.failNext = nil
+		return err
+	}
+	c.sent[to] = link
+	if c.sentOrg == nil {
+		c.sentOrg = map[string]string{}
+	}
+	c.sentOrg[to] = orgName
 	return nil
 }
 
@@ -43,6 +66,18 @@ func (c *captureEmail) last(to string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.sent[to]
+}
+
+func (c *captureEmail) lastOrg(to string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sentOrg[to]
+}
+
+func (c *captureEmail) setFailNext(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failNext = err
 }
 
 type harness struct {

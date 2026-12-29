@@ -79,6 +79,8 @@ export const endpoints = {
     `/api/app/importsexchange/imports/${encodeURIComponent(id)}/apply`,
   discardScannerImport: (id: string) =>
     `/api/app/importsexchange/imports/${encodeURIComponent(id)}/discard`,
+  undoScannerImport: (id: string) =>
+    `/api/app/importsexchange/imports/${encodeURIComponent(id)}/undo`,
   importOrganisationBundle:
     "/api/app/importsexchange/import-organisation-bundle",
   organisationExport: (mode: "data" | "migration") =>

@@ -167,7 +167,11 @@ func (h *handler) CreateSecureInvitation(ctx context.Context, actor SecurityActo
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	expiresAt := time.Now().Add(72 * time.Hour)
-	var id string
+	domain := ""
+	if parts := strings.Split(addr, "@"); len(parts) > 1 {
+		domain = parts[1]
+	}
+	var id, orgName string
 	if err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
 		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+actor.OrganisationID); err != nil {
@@ -180,14 +184,51 @@ func (h *handler) CreateSecureInvitation(ctx context.Context, actor SecurityActo
 		if !authz.CanGrantRole(actorRole, authz.Role(role)) {
 			return apperr.Domain("Cannot invite a more privileged role")
 		}
+		rows, err := q.Query(ctx, `select role::text, expires_at > now() from organisation_invitations
+where organisation_id = $1 and email = $2 and accepted_at is null and revoked_at is null for update`, actor.OrganisationID, addr)
+		if err != nil {
+			return err
+		}
+		type pending struct {
+			role string
+			live bool
+		}
+		var earlier []pending
+		for rows.Next() {
+			var p pending
+			if err := rows.Scan(&p.role, &p.live); err != nil {
+				rows.Close()
+				return err
+			}
+			earlier = append(earlier, p)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		var member bool
+		if err := q.QueryRow(ctx, `select exists (select 1 from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`, actor.OrganisationID, addr).Scan(&member); err != nil {
+			return err
+		}
+		if member {
+			return apperr.Domain(addr + " is already a member of this organisation. Change their role under Members instead.")
+		}
+		for _, p := range earlier {
+			if p.live && !authz.CanGrantRole(actorRole, authz.Role(p.role)) {
+				return apperr.Domain("There is already an invitation for a more privileged role. Ask an owner to revoke it first.")
+			}
+		}
+		if err := q.QueryRow(ctx, `select name from organisations where id = $1 and deleted_at is null limit 1`, actor.OrganisationID).Scan(&orgName); err != nil {
+			if db.IsNoRows(err) {
+				return apperr.Domain("Organisation was not found")
+			}
+			return err
+		}
 		if err := q.QueryRow(ctx, `insert into organisation_invitations
 (organisation_id, email, role, token_hash, invited_by, expires_at) values ($1, $2, $3, $4, $5, $6) returning id`,
 			actor.OrganisationID, addr, role, hashToken(token), actor.UserID, expiresAt).Scan(&id); err != nil {
 			return err
-		}
-		domain := ""
-		if parts := strings.Split(addr, "@"); len(parts) > 1 {
-			domain = parts[1]
 		}
 		return h.auditDirect(ctx, audit.Event{
 			OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
@@ -201,7 +242,69 @@ func (h *handler) CreateSecureInvitation(ctx context.Context, actor SecurityActo
 	if base == "" {
 		base = "http://localhost:3000"
 	}
-	if err := h.d.Email.SendAuthentication(ctx, addr, base+"/invite/"+token, email.PurposeInvitation); err != nil {
+	if err := email.SendInvitation(ctx, h.d.Email, addr, base+"/invite/"+token, orgName); err != nil {
+		_ = h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			if _, revErr := q.Exec(ctx, `update organisation_invitations set revoked_at = now()
+where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null`, id, actor.OrganisationID); revErr != nil {
+				return revErr
+			}
+			return h.auditDirect(ctx, audit.Event{
+				OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+				Action: "invitation.delivery_failed", TargetType: "invitation", TargetID: id,
+				Metadata: map[string]any{"emailDomain": domain, "role": role},
+			})
+		})
+		return "", err
+	}
+	if err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
+		q := h.d.DB.Q(ctx)
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+actor.OrganisationID); err != nil {
+			return err
+		}
+		rows, err := q.Query(ctx, `select id::text from organisation_invitations
+where organisation_id = $1 and email = $2 and id <> $3 and accepted_at is null and revoked_at is null for update`,
+			actor.OrganisationID, addr, id)
+		if err != nil {
+			return err
+		}
+		var earlierIDs []string
+		for rows.Next() {
+			var oldID string
+			if err := rows.Scan(&oldID); err != nil {
+				rows.Close()
+				return err
+			}
+			earlierIDs = append(earlierIDs, oldID)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		var member bool
+		if err := q.QueryRow(ctx, `select exists (select 1 from organisation_members m join users u on u.id = m.user_id
+where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`, actor.OrganisationID, addr).Scan(&member); err != nil {
+			return err
+		}
+		if member {
+			_, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now()
+where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null`, id, actor.OrganisationID)
+			return err
+		}
+		for _, oldID := range earlierIDs {
+			if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, oldID, actor.OrganisationID); err != nil {
+				return err
+			}
+			if err := h.auditDirect(ctx, audit.Event{
+				OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+				Action: "invitation.revoked", TargetType: "invitation", TargetID: oldID,
+				Metadata: map[string]any{"replaced": true},
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		return "", err
 	}
 	h.d.Events.Emit(ctx, events.Event{

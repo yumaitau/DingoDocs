@@ -376,6 +376,48 @@ select organisation_id, $2, $3, fingerprint || 'later', title, severity, normali
 		t.Fatalf("an in-review finding is offered to someone who cannot approve: %v", got)
 	}
 	h.scalar(`update findings set status = 'draft' where id = $1 returning 1`, created)
+	// Undoing an applied import removes its draft finding and lets the exact same
+	// file be re-imported cleanly without duplicate suppression.
+	if rec := h.do("POST", "/api/app/importsexchange/imports/"+runID+"/undo", strings.NewReader(`{}`), map[string]string{"Cookie": consultant}); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"removed":1`) {
+		t.Fatalf("undo applied import: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := removable(); len(got) != 0 {
+		t.Fatalf("removable after undo = %v, want empty", got)
+	}
+	if n := h.scalar(`select count(*) from findings where engagement_id = $1 and deleted_at is null and title = 'Selected'`, engagementID); n.(int64) != 0 {
+		t.Fatalf("finding survived undo: %v", n)
+	}
+	// Undoing again when nothing removable remains returns 409.
+	if rec := h.do("POST", "/api/app/importsexchange/imports/"+runID+"/undo", strings.NewReader(`{}`), map[string]string{"Cookie": consultant}); rec.Code != 409 {
+		t.Fatalf("second undo: %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	// Re-uploading the exact same file brings "Selected" back as new ("create").
+	reupload := upload(consultant, engagementID, "json", "sample.json", `{"findings":[{"title":"Selected","severity":"high","host":"a.invalid"},{"title":"Excluded","severity":"low","host":"b.invalid"}]}`)
+	if reupload.Code != 200 {
+		t.Fatalf("reupload after undo: %d %s", reupload.Code, reupload.Body.String())
+	}
+	var reuploadRes actionResult
+	_ = json.Unmarshal(reupload.Body.Bytes(), &reuploadRes)
+	reuploadRunID := strings.TrimPrefix(reuploadRes.Redirect, "/imports/")
+	var reuploadPreview importPreviewPageBody
+	_ = json.Unmarshal(h.do("GET", "/api/app/importsexchange/imports/"+reuploadRunID, nil, map[string]string{"Cookie": consultant}).Body.Bytes(), &reuploadPreview)
+	var reuploadSummary Summary
+	_ = json.Unmarshal(reuploadPreview.Run.Summary, &reuploadSummary)
+	if reuploadSummary.New != 2 || reuploadSummary.Duplicate != 0 {
+		t.Fatalf("reupload after undo summary = %+v, want new=2 duplicate=0", reuploadSummary)
+	}
+	var reSelected string
+	for _, item := range reuploadPreview.Items {
+		if item.Title == "Selected" {
+			reSelected = item.ID
+		}
+	}
+	if rec := h.do("POST", "/api/app/importsexchange/imports/"+reuploadRunID+"/apply", strings.NewReader(`{"itemIds":"`+reSelected+`"}`), map[string]string{"Cookie": consultant, "Content-Type": "application/json"}); rec.Code != 200 {
+		t.Fatalf("reapply after undo: %d %s", rec.Code, rec.Body.String())
+	}
+	if n := h.scalar(`select count(*) from findings where engagement_id = $1 and deleted_at is null and title = 'Selected'`, engagementID); n.(int64) != 1 {
+		t.Fatalf("reapplied finding missing: %v", n)
+	}
 	rec = h.do("POST", "/api/app/importsexchange/imports/"+runID+"/apply", strings.NewReader(`{}`), map[string]string{"Cookie": consultant})
 	if rec.Code != 404 {
 		t.Fatalf("second apply: %d %s", rec.Code, rec.Body.String())
