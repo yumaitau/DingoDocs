@@ -68,6 +68,7 @@ func (h *handlers) registerActions(r app.Router) {
 	g.Post(p+"/engagements/{id}/delete-workspace-note", detached(h.deleteWorkspaceNote))
 	g.Post(p+"/engagements/{id}/create-timeline-entry", detached(h.createTimelineEntry))
 	g.Post(p+"/engagements/{id}/delete-timeline-entry", detached(h.deleteTimelineEntry))
+	g.Post(p+"/engagements/{id}/import-oplog", detached(h.importOplog))
 	g.Post(p+"/engagements/{id}/create-workspace-task", detached(h.createWorkspaceTask))
 	g.Post(p+"/engagements/{id}/update-workspace-task", detached(h.updateWorkspaceTask))
 	g.Post(p+"/engagements/{id}/log-workspace-time", detached(h.logWorkspaceTime))

@@ -2125,6 +2125,9 @@ function TimelineSection({
     "" | "client" | "internal"
   >("");
   const [detectionFilter, setDetectionFilter] = useState("");
+  const [importCsv, setImportCsv] = useState("");
+  const [importSummary, setImportSummary] = useState("");
+  const [importFileError, setImportFileError] = useState("");
   const readOnly =
     Boolean(workspace.engagement.archivedAt) ||
     workspace.engagement.status === "archived" ||
@@ -2187,6 +2190,18 @@ function TimelineSection({
         title="Attack timeline"
         description="Timestamped testing activity and red-team oplog preserving commands, hosts, tools, detections, and client visibility."
         state={countLabel(workspace.timeline.length, "event")}
+        actions={
+          workspace.timeline.length ? (
+            <Button asChild size="sm" variant="secondary">
+              <a
+                href={`/api/app/engagements/engagements/${encodeURIComponent(engagementId)}/oplog.csv`}
+              >
+                <Download className="size-4" />
+                Download oplog CSV
+              </a>
+            </Button>
+          ) : undefined
+        }
       />
       <AttackChain timeline={workspace.timeline} />
       {canWrite ? (
@@ -2201,6 +2216,81 @@ function TimelineSection({
               timeZone={timeZone}
             />
             <Button type="submit">Add event</Button>
+          </ActionForm>
+        </ActionDetails>
+      ) : null}
+      {canWrite ? (
+        <ActionDetails label="Import oplog CSV">
+          <ActionForm
+            path={action(engagementId, "import-oplog")}
+            reset={false}
+            onDone={(data) => {
+              const summary = data as
+                | { imported?: number; skipped?: number; format?: string }
+                | undefined;
+              const imported = summary?.imported ?? 0;
+              const skipped = summary?.skipped ?? 0;
+              const format = summary?.format ?? "csv";
+              setImportCsv("");
+              setImportFileError("");
+              setImportSummary(
+                `Imported ${countLabel(imported, "event")} (${format} format${skipped ? `, ${skipped} blank skipped` : ""}).`,
+              );
+            }}
+            className="grid gap-3"
+          >
+            <p className="text-xs text-slate-600">
+              Supports DingoDocs oplog CSV and Ghostwriter oplog CSV exports.
+              Imported entries start as internal only.
+            </p>
+            <Field label="Choose CSV file (optional)">
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-700"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  setImportFileError("");
+                  setImportSummary("");
+                  file
+                    .text()
+                    .then((text) => setImportCsv(text))
+                    .catch(() =>
+                      setImportFileError(
+                        "Could not read the selected CSV file.",
+                      ),
+                    );
+                }}
+              />
+            </Field>
+            <Field label="Oplog CSV content">
+              <textarea
+                className={area}
+                name="csv"
+                rows={5}
+                value={importCsv}
+                onChange={(event) => setImportCsv(event.target.value)}
+                placeholder="start_date,end_date,source_ip,dest_ip,tool,command,description,output,operator_name,tags"
+                required
+              />
+            </Field>
+            {importFileError ? (
+              <p role="alert" className="text-xs text-red-700">
+                {importFileError}
+              </p>
+            ) : null}
+            {importSummary ? (
+              <p
+                role="status"
+                className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800"
+              >
+                {importSummary}
+              </p>
+            ) : null}
+            <Button type="submit" size="sm" className="w-fit">
+              Import oplog CSV
+            </Button>
           </ActionForm>
         </ActionDetails>
       ) : null}

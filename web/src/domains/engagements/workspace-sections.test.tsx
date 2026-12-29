@@ -2167,5 +2167,42 @@ describe("Managed engagement workspace sections", () => {
     expect(
       screen.getByText("Red-team oplog and detection details"),
     ).toBeInTheDocument();
+
+    // Download oplog CSV link points to the engagement CSV endpoint.
+    expect(
+      screen.getByRole("link", { name: "Download oplog CSV" }),
+    ).toHaveAttribute(
+      "href",
+      `/api/app/engagements/engagements/${engagementId}/oplog.csv`,
+    );
+
+    // Import oplog CSV form posts pasted CSV and renders the returned summary.
+    const importPosts = stubWorkspaceApi(oplogWs, {
+      postBody: {
+        ok: true,
+        data: { imported: 2, skipped: 0, format: "ghostwriter" },
+      },
+    });
+    cleanup();
+    mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
+    expect(
+      await screen.findByText("Kerberoasted SQL service account."),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Oplog CSV content"), {
+      target: {
+        value:
+          "start_date,source_ip,dest_ip,tool,description\n2026-08-03 02:00:00Z,203.0.113.10,dc01,Sliver,Beacon",
+      },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Import oplog CSV" }).closest("form")!,
+    );
+    await waitFor(() => expect(importPosts).toHaveLength(1));
+    expect(importPosts[0]!.url).toBe(
+      `/api/app/engagements/engagements/${engagementId}/import-oplog`,
+    );
+    expect(
+      await screen.findByText("Imported 2 events (ghostwriter format)."),
+    ).toBeInTheDocument();
   });
 });
