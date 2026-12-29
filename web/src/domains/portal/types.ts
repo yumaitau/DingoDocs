@@ -163,7 +163,7 @@ export type Device = {
 export type EngagementRetests = {
   attempts: Array<{
     attempt: RetestAttempt;
-    finding: { id: string; identifier: string; title: string };
+    finding: { id: string; identifier: string; title: string; status?: string };
   }>;
   notes: RetestNote[];
   attachments: Array<{

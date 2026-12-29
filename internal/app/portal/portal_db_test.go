@@ -959,13 +959,56 @@ values ($1, $2, $3, $4, 'Closed finding', $5, 'low', true, now())`, closedID, id
 			if status != closedStatus || updates != 0 {
 				t.Fatalf("%s finding changed: %s, %d updates", closedStatus, status, updates)
 			}
-			// "open" keeps the status, so it is still recorded.
+			// "open" must also be refused so closed/resolved findings cannot be marked open in analytics.
 			if err := f.in(f.client, func(ctx context.Context) error {
 				_, _, err := f.svc.SubmitRemediation(ctx, actorOf(f.client), RemediationInput{FindingID: closedID, Status: "open"})
 				return err
-			}); err != nil {
-				t.Fatalf("%s open update: %v", closedStatus, err)
+			}); err == nil || !strings.Contains(err.Error(), "cannot be reopened from the portal") {
+				t.Fatalf("%s open update: err = %v, want cannot be reopened", closedStatus, err)
 			}
+		}
+	})
+
+	t.Run("deduplicates multi-contact grants in ListEngagements and resolves highest access deterministically", func(t *testing.T) {
+		multiUser := newID()
+		f.exec(`insert into users (id, email, name, email_verified) values ($1, $2, 'Multi Contact', true)`, multiUser, "multi-"+multiUser+"@example.test")
+		f.exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, 'client_user')`, ids["orgA"], multiUser)
+		// Insert a read_only contact with a lexicographically smaller UUID than the standard contact.
+		roContact := "00000000-0000-4000-8000-000000000001"
+		stdContact := "ffffffff-ffff-4fff-8fff-ffffffffffff"
+		f.exec(`insert into client_contacts (id, organisation_id, client_id, user_id, name, email) values
+($1, $2, $3, $4, 'Multi RO', 'multi-ro@example.test'),
+($5, $2, $3, $4, 'Multi Std', 'multi-std@example.test')`, roContact, ids["orgA"], ids["clientA"], multiUser, stdContact)
+		f.exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level) values
+($1, $2, $3, 'read_only'),
+($1, $2, $4, 'standard')`, ids["orgA"], ids["engagementA"], roContact, stdContact)
+
+		multiAuth := authz.Actor{OrganisationID: ids["orgA"], UserID: multiUser, Role: "client_user"}
+		multiActor := actorOf(multiAuth)
+		var list []authz.PortalGrant
+		if err := f.in(multiAuth, func(ctx context.Context) error {
+			var err error
+			list, err = f.svc.ListEngagements(ctx, multiActor)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(list) != 1 || list[0].ID != ids["engagementA"] || list[0].AccessLevel != "standard" {
+			t.Fatalf("multi-contact ListEngagements = %+v, want 1 engagement with standard access", list)
+		}
+		multiFindingID := newID()
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, client_visible, published_at)
+values ($1, $2, $3, 'F-MULTI', 'Multi-contact finding', 'published', 'low', true, now())`, multiFindingID, ids["orgA"], ids["engagementA"])
+		if err := f.in(multiAuth, func(ctx context.Context) error {
+			_, _, err := f.svc.AddComment(ctx, multiActor, CommentInput{
+				TargetType:           "finding",
+				TargetID:             multiFindingID,
+				Body:                 "Comment via standard grant",
+				ExpectedEngagementID: ids["engagementA"],
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("multi-contact AddComment should resolve standard grant over read_only: %v", err)
 		}
 	})
 }

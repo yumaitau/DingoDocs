@@ -234,7 +234,7 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 			return err
 		}
 		if a.ClientIDs != nil {
-			g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 limit 1 for share of cc, ec", a.OrganisationID, a.UserID, in.EngagementID))
+			g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 order by "+authz.PortalGrantPriorityOrder+" limit 1 for share of cc, ec", a.OrganisationID, a.UserID, in.EngagementID))
 			if db.IsNoRows(err) || (err == nil && !authz.CanWritePortal(g.AccessLevel)) {
 				return authz.PortalNotFound()
 			}

@@ -68,6 +68,10 @@ func CanWritePortal(accessLevel string) bool {
 	return accessLevel == "standard" || accessLevel == "administrator"
 }
 
+// PortalGrantPriorityOrder resolves multiple client_contacts grants on the same
+// engagement deterministically by highest access level, then lowest contact id.
+const PortalGrantPriorityOrder = "case ec.access_level when 'administrator' then 0 when 'standard' then 1 else 2 end asc, cc.id asc"
+
 // RequirePortalEngagement mirrors requirePortalEngagement.
 func RequirePortalEngagement(ctx context.Context, d *db.DB, organisationID, userID, engagementID string, write bool) (PortalGrant, error) {
 	if !db.IsUUID(organisationID) || !db.IsUUID(userID) || !db.IsUUID(engagementID) {
@@ -82,7 +86,7 @@ func RequirePortalEngagement(ctx context.Context, d *db.DB, organisationID, user
 	// id. This is intended: the old unordered `limit 1` returned whichever row
 	// the heap produced, so the same user could flip between read and write.
 	g, err := ScanPortalGrant(d.Q(ctx).QueryRow(ctx, PortalEngagementSQL+
-		" and e.id = $3 order by case ec.access_level when 'administrator' then 0 when 'standard' then 1 else 2 end asc, cc.id asc limit 1",
+		" and e.id = $3 order by "+PortalGrantPriorityOrder+" limit 1",
 		organisationID, userID, engagementID))
 	if db.IsNoRows(err) {
 		return PortalGrant{}, PortalNotFound()

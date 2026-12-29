@@ -791,6 +791,95 @@ describe("portal security page", () => {
     const resetLink = await screen.findByRole("link", { name: "Reset" });
     expect(resetLink).toHaveAttribute("href", "/portal");
   });
+
+  it("hides the remediation update form on closed and resolved findings in PortalEngagementPage", async () => {
+    const data: PortalEngagementData = {
+      engagement: {
+        id: "eng-1",
+        organisationId: "org-1",
+        clientId: "client-1",
+        name: "External Test",
+        reference: "EXT-1",
+        type: "Web",
+        status: "reporting",
+        accessLevel: "standard",
+        clientName: "Harbour Bank",
+        securityClassification: "CONFIDENTIAL",
+        contactId: "contact-1",
+        objectives: null,
+        startDate: null,
+        endDate: null,
+      },
+      approvedScope: null,
+      scope: [],
+      findings: [
+        {
+          id: "f-closed",
+          identifier: "WEB-1",
+          title: "Fixed Header Issue",
+          severity: "low",
+          status: "closed",
+          executiveSummary: null,
+          businessImpact: null,
+          remediation: null,
+          verificationGuidance: null,
+          retestStatus: null,
+          dueAt: null,
+          clientOwner: null,
+          version: 1,
+          publishedAt: "2026-08-01T00:00:00Z",
+          affectedAssets: [],
+        },
+        {
+          id: "f-resolved",
+          identifier: "WEB-2",
+          title: "Patched Cookie Flag",
+          severity: "medium",
+          status: "resolved",
+          executiveSummary: null,
+          businessImpact: null,
+          remediation: null,
+          verificationGuidance: null,
+          retestStatus: null,
+          dueAt: null,
+          clientOwner: null,
+          version: 1,
+          publishedAt: "2026-08-01T00:00:00Z",
+          affectedAssets: [],
+        },
+      ],
+      reports: [],
+      evidence: [],
+      comments: [],
+      remediationUpdates: [],
+      retestAttempts: [],
+      retestNotes: [],
+      analytics: {
+        openBySeverity: {},
+        remediationStatusCounts: {},
+        retestOutcomeCounts: {},
+        overdueCount: 0,
+        openCount: 0,
+      },
+    };
+    mockFetch(() => data);
+    renderAt(
+      "/portal/engagements/eng-1",
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    expect(
+      await screen.findByText(
+        "This finding is closed, so remediation updates are closed.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This finding is resolved, so remediation updates are closed.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save update" })).toBeNull();
+  });
 });
 
 describe("latestRemediation", () => {

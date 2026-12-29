@@ -37,19 +37,25 @@ func (s *Service) now() time.Time {
 
 func (s *Service) q(ctx context.Context) db.Querier { return s.D.DB.Q(ctx) }
 
-// ListEngagements mirrors listPortalEngagements (ordered by name).
+// ListEngagements mirrors listPortalEngagements (ordered by name, deduplicated
+// per engagement keeping the highest-privilege contact grant).
 func (s *Service) ListEngagements(ctx context.Context, a Actor) ([]authz.PortalGrant, error) {
-	rows, err := s.q(ctx).Query(ctx, authz.PortalEngagementSQL+" order by e.name asc, e.id asc", a.OrganisationID, a.UserID)
+	rows, err := s.q(ctx).Query(ctx, authz.PortalEngagementSQL+" order by e.name asc, e.id asc, "+authz.PortalGrantPriorityOrder, a.OrganisationID, a.UserID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []authz.PortalGrant{}
+	seen := map[string]bool{}
 	for rows.Next() {
 		g, err := authz.ScanPortalGrant(rows)
 		if err != nil {
 			return nil, err
 		}
+		if seen[g.ID] {
+			continue
+		}
+		seen[g.ID] = true
 		out = append(out, g)
 	}
 	return out, rows.Err()
@@ -422,7 +428,7 @@ where f.id = $1 and f.organisation_id = $2 and f.client_visible = true and f.pub
 			if in.ExpectedEngagementID != "" && engagementID != in.ExpectedEngagementID {
 				return authz.PortalNotFound()
 			}
-			g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 limit 1 for share", a.OrganisationID, a.UserID, engagementID))
+			g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 order by "+authz.PortalGrantPriorityOrder+" limit 1 for share", a.OrganisationID, a.UserID, engagementID))
 			if db.IsNoRows(err) || (err == nil && !authz.CanWritePortal(g.AccessLevel)) {
 				return authz.PortalNotFound()
 			}
@@ -459,7 +465,7 @@ where r.id = $1 and r.organisation_id = $2 and rv.status::text in ('client_revie
 			if in.ExpectedEngagementID != "" && engagementID != in.ExpectedEngagementID {
 				return authz.PortalNotFound()
 			}
-			g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 limit 1 for share", a.OrganisationID, a.UserID, engagementID))
+			g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 order by "+authz.PortalGrantPriorityOrder+" limit 1 for share", a.OrganisationID, a.UserID, engagementID))
 			if db.IsNoRows(err) || (err == nil && !authz.CanWritePortal(g.AccessLevel)) {
 				return authz.PortalNotFound()
 			}
@@ -533,8 +539,8 @@ func (s *Service) SubmitRemediation(ctx context.Context, a Actor, in Remediation
 		next = f.Status
 	}
 	// Closed and resolved are tester decisions; a client remediation update
-	// cannot reopen them. Other statuses (e.g. a failed retest) stay updatable.
-	if next != f.Status && (f.Status == "closed" || f.Status == "resolved") {
+	// cannot reopen them or overwrite their remediation status.
+	if f.Status == "closed" || f.Status == "resolved" {
 		return RemediationUpdate{}, nil, apperr.Domain("A " + f.Status + " finding cannot be reopened from the portal")
 	}
 	owner := strings.TrimSpace(in.Owner)
@@ -707,7 +713,7 @@ func (s *Service) ApproveReport(ctx context.Context, a Actor, reportID string, e
 	var out ApprovedVersion
 	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
-		g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 limit 1 for share", a.OrganisationID, a.UserID, exp.EngagementID))
+		g, err := authz.ScanPortalGrant(q.QueryRow(ctx, authz.PortalEngagementSQL+" and e.id = $3 order by "+authz.PortalGrantPriorityOrder+" limit 1 for share", a.OrganisationID, a.UserID, exp.EngagementID))
 		if db.IsNoRows(err) || (err == nil && !authz.CanWritePortal(g.AccessLevel)) {
 			return authz.PortalNotFound()
 		}

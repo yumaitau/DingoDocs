@@ -24,6 +24,40 @@ const area = `${field} py-2`;
 const retestsKey = (id: string) => ["portal", "retests", id] as const;
 const adminKey = (id: string) => ["portal", "administration", id] as const;
 
+function formatDateTimeLocalInput(
+  value: string | null | undefined,
+  timeZone: string,
+) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(date);
+    const get = (type: string) =>
+      parts.find((part) => part.type === type)?.value ?? "";
+    const year = get("year");
+    const month = get("month");
+    const day = get("day");
+    const rawHour = get("hour");
+    const hour = rawHour === "24" ? "00" : rawHour;
+    const minute = get("minute");
+    if (year && month && day && hour && minute) {
+      return `${year}-${month}-${day}T${hour}:${minute}`;
+    }
+  } catch {
+    // Fall back to UTC slice when timeZone is unsupported.
+  }
+  return date.toISOString().slice(0, 16);
+}
+
 export function RetestingSection({
   engagementId,
   timeZone,
@@ -88,6 +122,12 @@ function RetestAttempt({
     ["engagements"],
   ]);
   const unfinished = ["requested", "scheduled"].includes(attempt.status);
+  const findingClosed = finding.status === "closed";
+  const canRecord = unfinished && !findingClosed;
+  const scheduledForDefault = formatDateTimeLocalInput(
+    attempt.scheduledFor,
+    timeZone,
+  );
   const notes = retests.notes.filter(
     (item) => item.retestAttemptId === attempt.id,
   );
@@ -132,7 +172,13 @@ function RetestAttempt({
             Retest controls
           </summary>
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
-            {unfinished ? (
+            {unfinished && findingClosed ? (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 lg:col-span-2">
+                This finding is closed, so retests can no longer be scheduled or
+                completed. You can still cancel the open request.
+              </p>
+            ) : null}
+            {canRecord ? (
               <form
                 onSubmit={schedule.submit(
                   "/api/app/portal/schedule-retest",
@@ -159,9 +205,11 @@ function RetestAttempt({
                 </Field>
                 <Field label="Scheduled for">
                   <input
+                    key={scheduledForDefault}
                     className={field}
                     type="datetime-local"
                     name="scheduledFor"
+                    defaultValue={scheduledForDefault}
                     required
                   />
                 </Field>
@@ -225,7 +273,7 @@ function RetestAttempt({
                 Attach
               </Button>
             </form>
-            {unfinished ? (
+            {canRecord ? (
               <form
                 onSubmit={complete.submit(
                   "/api/app/portal/complete-retest",

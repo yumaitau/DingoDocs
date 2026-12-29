@@ -627,56 +627,66 @@ function FindingCard({
         </div>
         {canWrite ? (
           <div className="space-y-4">
-            <form
-              key={`${finding.id}:${finding.clientOwner ?? ""}`}
-              onSubmit={remediation.submit(`${base}/submit-remediation`, {
-                findingId: finding.id,
-              })}
-              className="space-y-3 rounded-lg border p-4"
-            >
-              <h4 className="text-sm font-semibold">Update remediation</h4>
-              <label className="block text-xs font-medium text-slate-600">
-                Status
-                <select
-                  name="status"
-                  required
-                  className="mt-1 min-h-10 w-full rounded-md border bg-paper px-3 text-sm"
-                >
-                  <option value="in_progress">In progress</option>
-                  <option value="remediated">
-                    Remediated (ready for retest)
-                  </option>
-                  <option value="partially_remediated">
-                    Partially remediated
-                  </option>
-                  <option value="not_remediated">Not remediated</option>
-                  <option value="risk_accepted">Risk accepted</option>
-                  <option value="open">Open</option>
-                </select>
-              </label>
-              <label className="block text-xs font-medium text-slate-600">
-                Owner
-                <input
-                  name="owner"
-                  defaultValue={finding.clientOwner ?? ""}
-                  maxLength={200}
-                  className="mt-1 min-h-10 w-full rounded-md border px-3 text-sm"
-                />
-              </label>
-              <label className="block text-xs font-medium text-slate-600">
-                Update note
-                <textarea
-                  name="note"
-                  rows={3}
-                  maxLength={5000}
-                  className="mt-1 w-full rounded-md border p-3 text-sm"
-                />
-              </label>
-              <ActionError error={remediation.error} />
-              <Button type="submit" disabled={remediation.pending}>
-                Save update
-              </Button>
-            </form>
+            {finding.status === "closed" || finding.status === "resolved" ? (
+              <div className="space-y-2 rounded-lg border p-4">
+                <h4 className="text-sm font-semibold">Update remediation</h4>
+                <p className="text-sm text-slate-600">
+                  This finding is {finding.status}, so remediation updates are
+                  closed.
+                </p>
+              </div>
+            ) : (
+              <form
+                key={`${finding.id}:${finding.clientOwner ?? ""}`}
+                onSubmit={remediation.submit(`${base}/submit-remediation`, {
+                  findingId: finding.id,
+                })}
+                className="space-y-3 rounded-lg border p-4"
+              >
+                <h4 className="text-sm font-semibold">Update remediation</h4>
+                <label className="block text-xs font-medium text-slate-600">
+                  Status
+                  <select
+                    name="status"
+                    required
+                    className="mt-1 min-h-10 w-full rounded-md border bg-paper px-3 text-sm"
+                  >
+                    <option value="in_progress">In progress</option>
+                    <option value="remediated">
+                      Remediated (ready for retest)
+                    </option>
+                    <option value="partially_remediated">
+                      Partially remediated
+                    </option>
+                    <option value="not_remediated">Not remediated</option>
+                    <option value="risk_accepted">Risk accepted</option>
+                    <option value="open">Open</option>
+                  </select>
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Owner
+                  <input
+                    name="owner"
+                    defaultValue={finding.clientOwner ?? ""}
+                    maxLength={200}
+                    className="mt-1 min-h-10 w-full rounded-md border px-3 text-sm"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-600">
+                  Update note
+                  <textarea
+                    name="note"
+                    rows={3}
+                    maxLength={5000}
+                    className="mt-1 w-full rounded-md border p-3 text-sm"
+                  />
+                </label>
+                <ActionError error={remediation.error} />
+                <Button type="submit" disabled={remediation.pending}>
+                  Save update
+                </Button>
+              </form>
+            )}
             <form
               onSubmit={upload.submitMultipart(
                 `${base}/upload-remediation-evidence`,

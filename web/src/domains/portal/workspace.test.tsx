@@ -650,4 +650,72 @@ describe("ClientPortalSection", () => {
       expect(keys).toContain(JSON.stringify(["engagements"]));
     });
   });
+
+  it("prefills scheduledFor in timeZone and hides schedule/complete forms for closed findings while keeping cancel", async () => {
+    const closedAndScheduled: EngagementRetests = {
+      ...retests,
+      attempts: [
+        {
+          attempt: {
+            ...retests.attempts[0].attempt,
+            id: "att-scheduled",
+            status: "scheduled",
+            assignedTo: "u-tester",
+            scheduledFor: "2026-08-15T01:30:00Z",
+          },
+          finding: {
+            ...retests.attempts[0].finding,
+            id: "f-open",
+            title: "Open finding retest",
+            status: "ready_for_retest",
+          },
+        },
+        {
+          attempt: {
+            ...retests.attempts[0].attempt,
+            id: "att-closed",
+            status: "requested",
+            scheduledFor: null,
+          },
+          finding: {
+            ...retests.attempts[0].finding,
+            id: "f-closed",
+            title: "Closed finding retest",
+            status: "closed",
+          },
+        },
+      ],
+    };
+    mockFetch(closedAndScheduled);
+    renderSection(<RetestingSection {...props} timeZone="Australia/Sydney" />);
+
+    const openCard = (
+      await screen.findByRole("heading", { name: "Open finding retest" })
+    ).closest("article")!;
+    // 2026-08-15T01:30:00Z is 11:30 in Australia/Sydney (AEST, UTC+10).
+    expect(within(openCard).getByLabelText("Scheduled for")).toHaveValue(
+      "2026-08-15T11:30",
+    );
+    expect(
+      within(openCard).getByRole("button", { name: "Save schedule" }),
+    ).toBeInTheDocument();
+
+    const closedCard = screen
+      .getByRole("heading", { name: "Closed finding retest" })
+      .closest("article")!;
+    expect(
+      within(closedCard).queryByRole("button", { name: "Save schedule" }),
+    ).toBeNull();
+    expect(
+      within(closedCard).queryByRole("button", {
+        name: "Complete and create report revision",
+      }),
+    ).toBeNull();
+    expect(
+      within(closedCard).getByText(/This finding is closed/),
+    ).toBeInTheDocument();
+    expect(
+      within(closedCard).getByRole("button", { name: "Cancel retest" }),
+    ).toBeInTheDocument();
+  });
 });
