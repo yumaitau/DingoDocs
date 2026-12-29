@@ -127,10 +127,14 @@ where `+where, a.Values()...).Scan(&out.Metrics.HighRiskFindings); err != nil {
 	}
 	{
 		var a db.Args
+		taskVis := authz.EngagementVisibility(actor, "tasks.engagement_id", &a)
+		if taskVis != "" {
+			taskVis = "((tasks.engagement_id is null and tasks.assignee_id = " + a.Add(actor.UserID) + ") or " + taskVis + ")"
+		}
 		where := db.And("tasks.organisation_id = "+a.Add(org), "tasks.due_at <= "+a.Add(now),
 			"tasks.status in ('todo','in_progress','blocked')",
 			"(tasks.engagement_id is null or (e.id is not null and e.deleted_at is null and c.id is not null and c.deleted_at is null))",
-			authz.EngagementVisibility(actor, "tasks.engagement_id", &a))
+			taskVis)
 		if err := q.QueryRow(ctx, `select count(*)::int from tasks
 left join engagements e on e.id = tasks.engagement_id and e.organisation_id = tasks.organisation_id
 left join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -202,9 +206,13 @@ where `+where+` order by f.updated_at desc, f.id desc limit 5`, a.Values()...)
 
 	{
 		var a db.Args
+		taskVis := authz.EngagementVisibility(actor, "t.engagement_id", &a)
+		if taskVis != "" {
+			taskVis = "(t.engagement_id is null or " + taskVis + ")"
+		}
 		where := db.And("t.organisation_id = "+a.Add(org), "t.status in ('todo','in_progress','blocked')", "t.assignee_id = "+a.Add(actor.UserID),
 			"(t.engagement_id is null or (e.id is not null and e.deleted_at is null and c.id is not null and c.deleted_at is null))",
-			authz.EngagementVisibility(actor, "t.engagement_id", &a))
+			taskVis)
 		rows, err := q.Query(ctx, `select t.id, t.engagement_id::text, e.name, t.title, t.status::text, t.priority::text, t.due_at
 from tasks t
 left join engagements e on e.id = t.engagement_id and e.organisation_id = t.organisation_id

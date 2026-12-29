@@ -83,7 +83,7 @@ export default function DashboardPage() {
       label: "High-risk findings",
       value: data.metrics.highRiskFindings,
       icon: ShieldAlert,
-      href: "/analytics?severity=high",
+      href: "/analytics?severity=high_risk&status=open",
       note: "published and open",
     },
     {

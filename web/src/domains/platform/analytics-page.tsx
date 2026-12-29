@@ -210,6 +210,7 @@ export default function AnalyticsPage() {
               name="severity"
             >
               <option value="all">All severities</option>
+              <option value="high_risk">High &amp; critical</option>
               {severities.map((severity) => (
                 <option key={severity} value={severity}>
                   {titleCase(severity)}
@@ -333,51 +334,53 @@ export default function AnalyticsPage() {
             organisation policy. Open findings past that window count as SLA
             overdue ({data.metrics.slaOverdue}).
           </p>
-          <form
-            onSubmit={saveSla.onSubmit}
-            className="mt-3 grid gap-3 md:grid-cols-[1fr_1fr_8rem_auto] md:items-end"
-          >
-            <label className="text-xs font-medium text-slate-500">
-              Severity
-              <select className={`${field} mt-1`} name="severity" required>
-                {severities.map((severity) => (
-                  <option key={severity} value={severity}>
-                    {titleCase(severity)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs font-medium text-slate-500">
-              Client
-              <select className={`${field} mt-1`} name="clientId">
-                <option value="">Organisation default</option>
-                {data.clientOptions.map((client) => (
-                  <option key={client.id} value={client.id}>
-                    {client.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs font-medium text-slate-500">
-              Days
-              <input
-                className={`${field} mt-1`}
-                min={1}
-                max={3650}
-                step={1}
-                name="days"
-                required
-                type="number"
-              />
-            </label>
-            <Button
-              type="submit"
-              variant="secondary"
-              disabled={saveSla.pending}
+          {data.canManageSla ? (
+            <form
+              onSubmit={saveSla.onSubmit}
+              className="mt-3 grid gap-3 md:grid-cols-[1fr_1fr_8rem_auto] md:items-end"
             >
-              Save SLA
-            </Button>
-          </form>
+              <label className="text-xs font-medium text-slate-500">
+                Severity
+                <select className={`${field} mt-1`} name="severity" required>
+                  {severities.map((severity) => (
+                    <option key={severity} value={severity}>
+                      {titleCase(severity)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs font-medium text-slate-500">
+                Client
+                <select className={`${field} mt-1`} name="clientId">
+                  <option value="">Organisation default</option>
+                  {data.clientOptions.map((client) => (
+                    <option key={client.id} value={client.id}>
+                      {client.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs font-medium text-slate-500">
+                Days
+                <input
+                  className={`${field} mt-1`}
+                  min={1}
+                  max={3650}
+                  step={1}
+                  name="days"
+                  required
+                  type="number"
+                />
+              </label>
+              <Button
+                type="submit"
+                variant="secondary"
+                disabled={saveSla.pending}
+              >
+                Save SLA
+              </Button>
+            </form>
+          ) : null}
           <InlineError message={saveSla.error ?? deleteSla.error} />
           {data.slaPolicies.length ? (
             <ul className="mt-3 divide-y text-sm">

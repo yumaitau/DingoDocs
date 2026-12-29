@@ -788,9 +788,36 @@ values ($1, $2, 'audit.scale.test', 'engagement', $3, now() - ($4 * interval '1 
 		if !strings.Contains(string(body), "SAML needs the IdP entry point (SSO URL) and signing certificate") {
 			t.Fatal(string(body))
 		}
-		_, body = c.do("POST", "/api/app/platform/save-sso-policy", map[string]any{"protocol": "oidc", "issuer": "https://idp.example", "clientId": "dd", "groupRoles": `{"admins":"organisation_administrator"}`, "jitProvisioning": "on"})
+		_, body = c.do("POST", "/api/app/platform/save-sso-policy", map[string]any{
+			"protocol":        "oidc",
+			"issuer":          "https://idp.example",
+			"clientId":        "dd",
+			"entryPoint":      "https://idp.example/authorize",
+			"scimGroupRoles":  `{"engineers":"consultant"}`,
+			"groupRoles":      `{"admins":"organisation_administrator"}`,
+			"jitProvisioning": "on",
+		})
 		if !strings.Contains(string(body), "Per-org OIDC config stored.") {
 			t.Fatal(string(body))
+		}
+		// Explicitly submitting blank scimGroupRoles, groupRoles, and entryPoint clears them.
+		_, body = c.do("POST", "/api/app/platform/save-sso-policy", map[string]any{
+			"protocol":        "oidc",
+			"issuer":          "https://idp.example",
+			"clientId":        "dd",
+			"entryPoint":      "",
+			"scimGroupRoles":  "",
+			"groupRoles":      "",
+			"jitProvisioning": "on",
+		})
+		if !strings.Contains(string(body), "Per-org OIDC config stored.") {
+			t.Fatal(string(body))
+		}
+		_, settingsBody := c.do("GET", "/api/app/platform/settings", nil)
+		if strings.Contains(string(settingsBody), `"entryPoint":"https://idp.example/authorize"`) ||
+			strings.Contains(string(settingsBody), `engineers`) ||
+			strings.Contains(string(settingsBody), `admins`) {
+			t.Fatalf("clearing SSO mappings/entryPoint left stale values: %s", string(settingsBody))
 		}
 	})
 
@@ -801,6 +828,10 @@ values ($1, $2, 'audit.scale.test', 'engagement', $3, now() - ($4 * interval '1 
 		}
 		resp, body = c.do("GET", "/api/app/platform/analytics?severity=high&status=all", nil)
 		if resp.StatusCode != 200 || !strings.HasPrefix(string(body), `{"filters":{"period":"all","severity":"high","status":"all"}`) {
+			t.Fatal(resp.StatusCode, string(body))
+		}
+		resp, body = c.do("GET", "/api/app/platform/analytics?severity=high_risk&status=open", nil)
+		if resp.StatusCode != 200 || !strings.HasPrefix(string(body), `{"filters":{"period":"all","severity":"high_risk","status":"open"}`) {
 			t.Fatal(resp.StatusCode, string(body))
 		}
 		resp, body = c.do("GET", "/api/app/platform/team", nil)
@@ -1098,6 +1129,12 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 		}
 		dashCons := f.user("Dashboard Consultant Perm Check")
 		f.member(org, dashCons, "consultant")
+		orgTaskCons := httpx.NewUUID()
+		orgTaskOther := httpx.NewUUID()
+		f.exec(`insert into tasks (id, organisation_id, engagement_id, assignee_id, title, status, due_at) values
+($1,$2,null,$3,'Consultant Org Task','todo',now() - interval '1 day'),
+($4,$2,null,$5,'Owner Org Task','todo',now() - interval '1 day')`,
+			orgTaskCons, org, dashCons, orgTaskOther, owner)
 		dashConsClient := f.signedIn(dashCons)
 		consDashResp, consDashBody := dashConsClient.do("GET", "/api/app/platform/dashboard", nil)
 		if consDashResp.StatusCode != 200 {
@@ -1109,6 +1146,9 @@ values ($1, $2, $3, 'SoftDelTaskNeedle88', 'todo', 'high', now() - interval '2 h
 		}
 		if consDash.CanCreateEngagement {
 			t.Fatalf("consultant dashboard canCreateEngagement = true, want false")
+		}
+		if consDash.Metrics.OverdueTasks != 1 || len(consDash.AssignedTasks) != 1 || consDash.AssignedTasks[0].ID != orgTaskCons {
+			t.Fatalf("consultant dashboard should include own overdue org-level task only: overdue=%d assigned=%+v", consDash.Metrics.OverdueTasks, consDash.AssignedTasks)
 		}
 		var sawTaskContext, sawFindingContext bool
 		for _, tk := range dashResp.AssignedTasks {

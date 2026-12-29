@@ -975,14 +975,16 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			return fail(err)
 		}
 		clientSecret, _ := f.orEmpty("clientSecret")
-		entryPoint, _ := f.orEmpty("entryPoint")
-		if strings.ContainsAny(issuer, "\r\n\x00") || strings.ContainsAny(clientID, "\r\n\x00") || strings.ContainsAny(clientSecret, "\r\n\x00") || strings.ContainsAny(entryPoint, "\r\n\x00") {
+		entryPointRaw, entryPointPresent := f.get("entryPoint")
+		if strings.ContainsAny(issuer, "\r\n\x00") || strings.ContainsAny(clientID, "\r\n\x00") || strings.ContainsAny(clientSecret, "\r\n\x00") || strings.ContainsAny(entryPointRaw, "\r\n\x00") {
 			return stateResult{Error: "SSO identifiers and secrets must not contain control characters"}
 		}
-		entryPoint = trimJS(entryPoint)
+		entryPoint := trimJS(entryPointRaw)
 		certificate, _ := f.orEmpty("certificate")
-		scimGroupRolesRaw, hasScim := f.orEmpty("scimGroupRoles")
-		groupRolesRaw, hasGroups := f.orEmpty("groupRoles")
+		scimGroupRolesRaw, scimPresent := f.get("scimGroupRoles")
+		hasScim := scimPresent && trimJS(scimGroupRolesRaw) != ""
+		groupRolesRaw, groupsPresent := f.get("groupRoles")
+		hasGroups := groupsPresent && trimJS(groupRolesRaw) != ""
 		attribute := func(key, label string) (string, error) {
 			v, ok := f.orEmpty(key)
 			if !ok {
@@ -1052,6 +1054,8 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			// is dropped by JSON serialisation but keeps its key position.
 			if parsedScim != nil {
 				next.Set("scimGroupRoles", parsedScim)
+			} else if scimPresent {
+				next.Delete("scimGroupRoles")
 			} else if _, ok := current.GetRaw("scimGroupRoles"); !ok {
 				next.Delete("scimGroupRoles")
 			}
@@ -1066,8 +1070,10 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			}
 			if entryPoint != "" {
 				sso.Set("entryPoint", entryPoint)
-			} else if v := currentSSO.GetString("entryPoint"); v != "" {
-				sso.Set("entryPoint", v)
+			} else if !entryPointPresent {
+				if v := currentSSO.GetString("entryPoint"); v != "" {
+					sso.Set("entryPoint", v)
+				}
 			}
 			if certificate != "" {
 				sso.Set("certificate", certificate)
@@ -1076,8 +1082,10 @@ func (h *handler) saveSSOPolicy(w http.ResponseWriter, r *http.Request) {
 			}
 			if parsedGroups != nil {
 				sso.Set("groupRoles", parsedGroups)
-			} else if raw, ok := currentSSO.GetRaw("groupRoles"); ok {
-				sso.SetRaw("groupRoles", raw)
+			} else if !groupsPresent {
+				if raw, ok := currentSSO.GetRaw("groupRoles"); ok {
+					sso.SetRaw("groupRoles", raw)
+				}
 			}
 			if emailAttribute != "" {
 				sso.Set("emailAttribute", emailAttribute)

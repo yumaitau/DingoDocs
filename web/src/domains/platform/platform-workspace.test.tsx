@@ -134,6 +134,7 @@ function makeAnalyticsPayload(overrides: Record<string, unknown> = {}) {
     findings: [],
     views: [],
     slaPolicies: [],
+    canManageSla: true,
     ...overrides,
   };
 }
@@ -1505,5 +1506,48 @@ describe("AuditPage, EngagementAuditSection, PreferencesPage, and AppShell", () 
       </AppShell>,
     );
     expect(screen.getByText("?")).toBeInTheDocument();
+  });
+
+  it("hides the Save SLA form when canManageSla is false and drills down high-risk findings to high_risk", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/app/platform/dashboard") {
+          return json({
+            greeting: "Good morning",
+            organisationName: "Harbour Security",
+            metrics: {
+              activeEngagements: 1,
+              reportsInReview: 0,
+              highRiskFindings: 3,
+              overdueTasks: 0,
+            },
+            upcoming: [],
+            recentFindings: [],
+            assignedTasks: [],
+          });
+        }
+        return json(makeAnalyticsPayload({ canManageSla: false }));
+      }),
+    );
+
+    renderRoute("/dashboard", <DashboardPage />);
+    const highRiskCard = (
+      await screen.findByText("High-risk findings")
+    ).closest("a");
+    expect(highRiskCard).toHaveAttribute(
+      "href",
+      "/analytics?severity=high_risk&status=open",
+    );
+
+    cleanup();
+    renderRoute("/analytics", <AnalyticsPage />);
+    expect(
+      await screen.findByRole("heading", { name: "Risk analytics" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "High & critical" }),
+    ).toHaveAttribute("value", "high_risk");
+    expect(screen.queryByRole("button", { name: "Save SLA" })).toBeNull();
   });
 });

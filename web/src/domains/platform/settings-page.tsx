@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { usePageTitle } from "@/lib/head";
+import { sessionQueryKey } from "@/lib/session";
 import { countLabel } from "@/lib/utils";
 import { PageHeader } from "./page-header";
 import {
@@ -90,13 +91,21 @@ export default function SettingsPage() {
     }
     if (targetId) document.getElementById(targetId)?.scrollIntoView();
   }, [data, hash]);
-  const invite = useFormAction(A("create-invitation"), queryKey);
-  const revokeInvite = useFormAction(A("revoke-invitation"), queryKey);
+  const teamKey = ["platform", "team"];
+  const invite = useFormAction(A("create-invitation"), queryKey, {
+    alsoInvalidate: [teamKey],
+  });
+  const revokeInvite = useFormAction(A("revoke-invitation"), queryKey, {
+    alsoInvalidate: [teamKey],
+  });
   const updateRole = useFormAction(A("update-member-role"), queryKey, {
     reset: false,
+    alsoInvalidate: [teamKey],
   });
   const forceLogout = useFormAction(A("revoke-user-sessions"), queryKey);
-  const removeMember = useFormAction(A("remove-member"), queryKey);
+  const removeMember = useFormAction(A("remove-member"), queryKey, {
+    alsoInvalidate: [teamKey],
+  });
   const placeHold = useFormAction(A("place-legal-hold"), queryKey);
   const releaseHold = useFormAction(A("release-legal-hold"), queryKey);
   const purge = useFormAction(A("purge-retention"), queryKey);
@@ -187,7 +196,9 @@ export default function SettingsPage() {
                       value={invitation.id}
                     />
                     <ConfirmButton
-                      disabled={revokeInvite.pending}
+                      disabled={
+                        !roles.includes(invitation.role) || revokeInvite.pending
+                      }
                       title="Revoke invitation?"
                       description={`The invitation link sent to ${invitation.email} will stop working.`}
                       confirmLabel="Revoke invitation"
@@ -329,7 +340,10 @@ export default function SettingsPage() {
                         className={`${field} w-full`}
                         name="role"
                         defaultValue={member.role}
-                        disabled={member.userId === data.userId}
+                        disabled={
+                          member.userId === data.userId ||
+                          !roles.includes(member.role)
+                        }
                       >
                         {!roles.includes(member.role) ? (
                           <option value={member.role} disabled>
@@ -348,7 +362,9 @@ export default function SettingsPage() {
                       size="sm"
                       className="shrink-0"
                       disabled={
-                        member.userId === data.userId || updateRole.pending
+                        member.userId === data.userId ||
+                        !roles.includes(member.role) ||
+                        updateRole.pending
                       }
                     >
                       Update role
@@ -357,7 +373,11 @@ export default function SettingsPage() {
                   <form onSubmit={forceLogout.onSubmit}>
                     <input type="hidden" name="userId" value={member.userId} />
                     <ConfirmButton
-                      disabled={!member.activeSessions || forceLogout.pending}
+                      disabled={
+                        !member.activeSessions ||
+                        !roles.includes(member.role) ||
+                        forceLogout.pending
+                      }
                       title="Force logout?"
                       description={`Every active session for ${member.email} ends immediately. They will need to sign in again.`}
                       confirmLabel="Force logout"
@@ -821,7 +841,9 @@ export function MfaPolicyForm({
   mfaMode?: string;
   mfaGracePeriodDays?: number;
 }) {
-  const save = useStateAction(A("save-mfa-policy"), queryKey);
+  const save = useStateAction(A("save-mfa-policy"), queryKey, {
+    alsoInvalidate: [sessionQueryKey],
+  });
   const current = MFA_MODES.find((mode) => mode === mfaMode) ?? "optional";
   const graceDays = mfaGracePeriodDays ?? 0;
   return (

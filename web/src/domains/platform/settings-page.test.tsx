@@ -5,9 +5,11 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sessionQueryKey } from "@/lib/session";
 import SettingsPage from "./settings-page";
 
 function json(body: unknown, status = 200) {
@@ -342,5 +344,136 @@ describe("settings page member roles", () => {
     expect(
       screen.getByText("Alex Owner · owner@example.test"),
     ).toBeInTheDocument();
+  });
+
+  it("disables higher-privileged member/invite controls and invalidates session cache on MFA policy save", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/app/platform/save-mfa-policy") {
+          return json({
+            ok: true,
+            data: { message: "MFA requirement saved." },
+          });
+        }
+        return json({
+          organisationName: "Redbank Security",
+          userId: "admin-1",
+          grantableRoles: ["organisation_administrator", "consultant"],
+          members: [
+            {
+              userId: "owner-1",
+              name: "Alex Owner",
+              email: "owner@example.test",
+              role: "organisation_owner",
+              activeSessions: 2,
+            },
+            {
+              userId: "cons-1",
+              name: "Casey Consultant",
+              email: "casey@example.test",
+              role: "consultant",
+              activeSessions: 1,
+            },
+          ],
+          pendingInvitations: [
+            {
+              id: "inv-owner",
+              email: "new-owner@example.test",
+              role: "organisation_owner",
+              expiresAtLabel: "30 Dec",
+            },
+            {
+              id: "inv-cons",
+              email: "new-cons@example.test",
+              role: "consultant",
+              expiresAtLabel: "30 Dec",
+            },
+          ],
+          retentionPreview: [],
+          retentionBytesLabel: "0 B",
+          activeHolds: [],
+          dataRegion: "ap-southeast-2",
+          mfaMode: "optional",
+          mfaGracePeriodDays: 0,
+          jira: { configured: false },
+          scimDomains: [],
+          saml: {
+            metadataUrl: "https://example.test/metadata",
+            acsUrl: "https://example.test/acs",
+            loginUrl: "https://example.test/login",
+            verifiedDomains: [],
+          },
+          sso: {
+            protocol: "saml",
+            issuer: null,
+            clientId: null,
+            entryPoint: null,
+            hasCertificate: false,
+            scimGroupRolesJson: null,
+            groupRolesJson: null,
+            emailAttribute: null,
+            groupsAttribute: null,
+            jitProvisioning: false,
+            allowIdpInitiated: false,
+            idpEnforcesMfa: false,
+          },
+        });
+      }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/settings"]}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const ownerRow = (
+      await screen.findByText("Alex Owner · owner@example.test")
+    ).closest("li")!;
+    expect(
+      within(ownerRow).getByLabelText("Role for owner@example.test"),
+    ).toBeDisabled();
+    expect(
+      within(ownerRow).getByRole("button", { name: "Update role" }),
+    ).toBeDisabled();
+    expect(
+      within(ownerRow).getByRole("button", { name: "Force logout" }),
+    ).toBeDisabled();
+
+    const consRow = screen
+      .getByText("Casey Consultant · casey@example.test")
+      .closest("li")!;
+    expect(
+      within(consRow).getByRole("button", { name: "Update role" }),
+    ).toBeEnabled();
+    expect(
+      within(consRow).getByRole("button", { name: "Force logout" }),
+    ).toBeEnabled();
+
+    const ownerInviteRow = screen
+      .getByText(/new-owner@example\.test/)
+      .closest("li")!;
+    expect(
+      within(ownerInviteRow).getByRole("button", { name: "Revoke" }),
+    ).toBeDisabled();
+    const consInviteRow = screen
+      .getByText(/new-cons@example\.test/)
+      .closest("li")!;
+    expect(
+      within(consInviteRow).getByRole("button", { name: "Revoke" }),
+    ).toBeEnabled();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save MFA requirement" }),
+    );
+    expect(await screen.findByText("MFA requirement saved.")).toBeVisible();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: sessionQueryKey });
   });
 });

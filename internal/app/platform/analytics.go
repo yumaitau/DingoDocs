@@ -68,7 +68,7 @@ func ParseRiskAnalyticsFilters(raw url.Values) RiskAnalyticsFilters {
 	if v, _ := first("period"); contains(analyticsPeriods, v) {
 		f.Period = v
 	}
-	if v, ok := first("severity"); ok && (v == "all" || contains(severities, v)) {
+	if v, ok := first("severity"); ok && (v == "all" || v == "high_risk" || contains(severities, v)) {
 		f.Severity = v
 	}
 	if v, _ := first("status"); contains(analyticsStatusGroups, v) {
@@ -222,7 +222,9 @@ func GetRiskAnalytics(ctx context.Context, q db.Querier, actor authz.Actor, filt
 	if filters.ClientID != "" {
 		conditions = append(conditions, "e.client_id = "+a.Add(filters.ClientID))
 	}
-	if filters.Severity != "all" {
+	if filters.Severity == "high_risk" {
+		conditions = append(conditions, "f.severity in ('high','critical')")
+	} else if filters.Severity != "all" {
 		conditions = append(conditions, "f.severity = "+a.Add(filters.Severity)+"::severity")
 	}
 	if filters.Period != "all" {
