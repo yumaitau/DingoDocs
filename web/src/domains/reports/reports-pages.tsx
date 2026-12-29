@@ -515,6 +515,38 @@ type ReportComment = {
   canRemove?: boolean;
 };
 
+type TemplateRef = {
+  id: string;
+  name: string;
+  version: number;
+};
+
+type TemplateSwitchSectionChange = {
+  id: string;
+  title: string;
+  type: string;
+  preservedWords: number;
+};
+
+type TemplateSwitchPreview = {
+  currentTemplate: TemplateRef | null;
+  targetTemplate: TemplateRef;
+  expectedRevision: string;
+  keptSections: TemplateSwitchSectionChange[];
+  addedSections: TemplateSwitchSectionChange[];
+  preservedCustomSections: TemplateSwitchSectionChange[];
+  removedEmptySections: TemplateSwitchSectionChange[];
+  styleChanges: string[];
+  redactionTermsAdded: string[];
+  totalPreservedWords: number;
+};
+
+type TemplateSwitchUndoSummary = {
+  fromTemplate: TemplateRef | null;
+  toTemplate: TemplateRef;
+  switchedAt: string;
+};
+
 type ReportData = {
   timeZone: string;
   report: { id: string; title: string; status: string; engagementId: string };
@@ -549,6 +581,10 @@ type ReportData = {
   canDiscard?: boolean;
   canComment?: boolean;
   canPostClientComment?: boolean;
+  currentTemplate?: TemplateRef | null;
+  availableTemplates?: TemplateRef[];
+  expectedRevision?: string;
+  templateSwitchUndo?: TemplateSwitchUndoSummary | null;
 };
 
 export function reportPollInterval(
@@ -886,6 +922,346 @@ function ReportDiscussionCard({
           <ActionError error={create.error} />
         </form>
       ) : null}
+    </section>
+  );
+}
+
+function ReportTemplateCard({
+  base,
+  reportId,
+  currentTemplate,
+  availableTemplates,
+  expectedRevision,
+  templateSwitchUndo,
+  canSwitch,
+  timeZone,
+  queryKey,
+}: {
+  base: string;
+  reportId: string;
+  currentTemplate?: TemplateRef | null;
+  availableTemplates?: TemplateRef[];
+  expectedRevision?: string;
+  templateSwitchUndo?: TemplateSwitchUndoSummary | null;
+  canSwitch: boolean;
+  timeZone: string;
+  queryKey: unknown[];
+}) {
+  const client = useQueryClient();
+  const options = availableTemplates ?? [];
+  const newerRevision = currentTemplate
+    ? options.find(
+        (t) =>
+          t.name === currentTemplate.name &&
+          t.version > currentTemplate.version,
+      )
+    : undefined;
+  const [selectedId, setSelectedId] = useState(
+    () => newerRevision?.id ?? options[0]?.id ?? "",
+  );
+  const effectiveSelectedId = options.some((t) => t.id === selectedId)
+    ? selectedId
+    : (newerRevision?.id ?? options[0]?.id ?? "");
+  const [preview, setPreview] = useState<TemplateSwitchPreview | null>(null);
+  const [previewPending, setPreviewPending] = useState(false);
+  const [previewError, setPreviewError] = useState<unknown>(null);
+  const [applyPending, setApplyPending] = useState(false);
+  const [applyError, setApplyError] = useState<unknown>(null);
+  const [undoPending, setUndoPending] = useState(false);
+  const [undoError, setUndoError] = useState<unknown>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  async function refreshReportQueries() {
+    await Promise.all([
+      client.invalidateQueries({ queryKey }),
+      client.invalidateQueries({ queryKey: ["reports", "edit", reportId] }),
+      client.invalidateQueries({ queryKey: ["reports", "list"] }),
+    ]);
+  }
+
+  async function loadPreview() {
+    if (!effectiveSelectedId || previewPending) return;
+    setPreviewPending(true);
+    setPreviewError(null);
+    setApplyError(null);
+    setStatusMessage(null);
+    try {
+      const result = await api<TemplateSwitchPreview>(
+        `${base}/template-switch-preview?templateId=${encodeURIComponent(effectiveSelectedId)}`,
+      );
+      setPreview(result);
+    } catch (err) {
+      setPreview(null);
+      setPreviewError(err);
+    } finally {
+      setPreviewPending(false);
+    }
+  }
+
+  async function applySwitch() {
+    if (!preview || applyPending) return;
+    setApplyPending(true);
+    setApplyError(null);
+    setStatusMessage(null);
+    try {
+      await action(`${base}/switch-template`, {
+        templateId: preview.targetTemplate.id,
+        expectedRevision: preview.expectedRevision,
+      });
+      setPreview(null);
+      setStatusMessage(
+        `Switched template to ${preview.targetTemplate.name} (v${preview.targetTemplate.version}). All written prose was kept.`,
+      );
+      await refreshReportQueries();
+    } catch (err) {
+      setApplyError(err);
+    } finally {
+      setApplyPending(false);
+    }
+  }
+
+  async function undoSwitch() {
+    if (!expectedRevision || undoPending) return;
+    setUndoPending(true);
+    setUndoError(null);
+    setStatusMessage(null);
+    try {
+      await action(`${base}/undo-template-switch`, { expectedRevision });
+      setPreview(null);
+      setStatusMessage("Template switch undone.");
+      await refreshReportQueries();
+    } catch (err) {
+      setUndoError(err);
+    } finally {
+      setUndoPending(false);
+    }
+  }
+
+  if (!currentTemplate && !canSwitch && !templateSwitchUndo) return null;
+
+  return (
+    <section
+      aria-labelledby="report-template-heading"
+      className="rounded-xl border bg-paper p-5"
+    >
+      <h2 id="report-template-heading" className="font-semibold">
+        Report template
+      </h2>
+      <p className="mt-1 text-sm text-slate-600">
+        {currentTemplate
+          ? `${currentTemplate.name} · v${currentTemplate.version}`
+          : "No template recorded"}
+      </p>
+      {canSwitch && newerRevision ? (
+        <p className="mt-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+          A newer revision of this template is available (
+          <strong>
+            {newerRevision.name} · v{newerRevision.version}
+          </strong>
+          ).
+        </p>
+      ) : null}
+      {statusMessage ? (
+        <p
+          role="status"
+          className="mt-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
+        >
+          {statusMessage}
+        </p>
+      ) : null}
+      {canSwitch && templateSwitchUndo ? (
+        <div className="mt-3 space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+          <p>
+            Moved from{" "}
+            <strong>
+              {templateSwitchUndo.fromTemplate
+                ? `${templateSwitchUndo.fromTemplate.name} v${templateSwitchUndo.fromTemplate.version}`
+                : "the previous template"}
+            </strong>{" "}
+            to{" "}
+            <strong>
+              {templateSwitchUndo.toTemplate.name} v
+              {templateSwitchUndo.toTemplate.version}
+            </strong>{" "}
+            ({formatDateTime(templateSwitchUndo.switchedAt, timeZone)}). Undo is
+            available until you edit the draft or submit it for review.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={undoPending}
+            onClick={() => void undoSwitch()}
+          >
+            {undoPending ? "Undoing…" : "Undo template switch"}
+          </Button>
+          <ActionError error={undoError} />
+        </div>
+      ) : null}
+      {canSwitch ? (
+        options.length > 0 ? (
+          <div className="mt-4 space-y-3 border-t pt-4">
+            <label className="block text-sm font-medium">
+              Move draft to another template
+              <select
+                className={field}
+                aria-label="Target report template"
+                value={effectiveSelectedId}
+                onChange={(event) => {
+                  setSelectedId(event.target.value);
+                  setPreview(null);
+                  setPreviewError(null);
+                  setApplyError(null);
+                }}
+              >
+                {options.map((template) => (
+                  <option key={template.id} value={template.id}>
+                    {template.name} · v{template.version}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="text-xs text-slate-500">
+              Preview what changes before applying. Every word already written
+              is kept, and you can undo the switch before editing or submitting
+              for review.
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={!effectiveSelectedId || previewPending}
+              onClick={() => void loadPreview()}
+            >
+              {previewPending ? "Checking changes…" : "Preview template switch"}
+            </Button>
+            <ActionError error={previewError} />
+            {preview ? (
+              <div
+                aria-label="Template switch preview"
+                className="space-y-3 rounded-lg border bg-muted/60 p-3 text-xs text-slate-800"
+              >
+                <p className="font-semibold">
+                  Preview: {preview.targetTemplate.name} · v
+                  {preview.targetTemplate.version}
+                </p>
+                <p>
+                  Preserved written prose:{" "}
+                  <strong>
+                    {countLabel(preview.totalPreservedWords, "word")}
+                  </strong>{" "}
+                  across{" "}
+                  {preview.keptSections.filter((s) => s.preservedWords > 0)
+                    .length + preview.preservedCustomSections.length}{" "}
+                  section(s).
+                </p>
+                {preview.keptSections.length > 0 ? (
+                  <div>
+                    <p className="font-medium text-slate-700">
+                      Matched sections kept ({preview.keptSections.length})
+                    </p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                      {preview.keptSections.map((s) => (
+                        <li key={s.id}>
+                          {s.title}
+                          {s.preservedWords > 0
+                            ? ` (${countLabel(s.preservedWords, "word")} kept)`
+                            : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {preview.addedSections.length > 0 ? (
+                  <div>
+                    <p className="font-medium text-slate-700">
+                      New sections added ({preview.addedSections.length})
+                    </p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                      {preview.addedSections.map((s) => (
+                        <li key={s.id}>{s.title}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {preview.preservedCustomSections.length > 0 ? (
+                  <div>
+                    <p className="font-medium text-slate-700">
+                      Custom written sections preserved (
+                      {preview.preservedCustomSections.length})
+                    </p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                      {preview.preservedCustomSections.map((s) => (
+                        <li key={s.id}>
+                          {s.title} ({countLabel(s.preservedWords, "word")}{" "}
+                          appended)
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {preview.removedEmptySections.length > 0 ? (
+                  <div>
+                    <p className="font-medium text-slate-700">
+                      Empty or structural blocks removed (
+                      {preview.removedEmptySections.length})
+                    </p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                      {preview.removedEmptySections.map((s) => (
+                        <li key={s.id}>{s.title}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {preview.styleChanges.length > 0 ? (
+                  <div>
+                    <p className="font-medium text-slate-700">
+                      Layout and branding changes
+                    </p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                      {preview.styleChanges.map((change) => (
+                        <li key={change}>{change}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={applyPending}
+                    onClick={() => void applySwitch()}
+                  >
+                    {applyPending ? "Applying…" : "Apply template"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={applyPending}
+                    onClick={() => {
+                      setPreview(null);
+                      setApplyError(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+                <ActionError error={applyError} />
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <p className="mt-3 border-t pt-3 text-xs text-slate-500">
+            No other active templates are available for this report.
+          </p>
+        )
+      ) : (
+        <p className="mt-2 text-xs text-slate-500">
+          Published, shared, or in-review versions stay locked to their
+          template.
+        </p>
+      )}
     </section>
   );
 }
@@ -1293,6 +1669,25 @@ export function ReportPage() {
               </p>
             )}
           </section>
+          <ReportTemplateCard
+            base={base}
+            reportId={report.id}
+            currentTemplate={data.currentTemplate}
+            availableTemplates={data.availableTemplates}
+            expectedRevision={data.expectedRevision}
+            templateSwitchUndo={data.templateSwitchUndo}
+            canSwitch={
+              canEdit &&
+              !current.immutable &&
+              !current.clientVisible &&
+              ["draft", "changes_requested"].includes(current.status) &&
+              ["draft", "changes_requested"].includes(report.status) &&
+              current.renderStatus !== "queued" &&
+              current.renderStatus !== "running"
+            }
+            timeZone={data.timeZone}
+            queryKey={key}
+          />
           <section className="rounded-xl border bg-paper p-5">
             <h2 className="font-semibold">Model snapshot</h2>
             <dl className="mt-3 space-y-2 text-sm">

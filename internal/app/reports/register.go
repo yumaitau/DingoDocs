@@ -48,6 +48,9 @@ func Register(r app.Router, d *app.Deps) error {
 	post(r.App, "/api/app/reports/reports/{id}/create-revision", h.createRevisionAction)
 	post(r.App, "/api/app/reports/reports/{id}/save-draft", h.saveDraftAction)
 	post(r.App, "/api/app/reports/reports/{id}/discard-draft", h.discardDraftAction)
+	r.App.Get("/api/app/reports/reports/{id}/template-switch-preview", h.previewTemplateSwitchAction)
+	post(r.App, "/api/app/reports/reports/{id}/switch-template", h.switchTemplateAction)
+	post(r.App, "/api/app/reports/reports/{id}/undo-template-switch", h.undoTemplateSwitchAction)
 	post(r.App, "/api/app/reports/reports/{id}/comments", h.addCommentAction)
 
 	// Page data.

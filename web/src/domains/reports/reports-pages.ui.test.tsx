@@ -929,4 +929,166 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
       screen.getByText("Archived report versions cannot generate exports."),
     ).toBeInTheDocument();
   });
+
+  it("previews, applies, and undoes a draft report template switch on ReportPage", async () => {
+    let switched = false;
+    let undone = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input.includes("/template-switch-preview?templateId=tpl-exec")) {
+          return Response.json({
+            currentTemplate: {
+              id: "tpl-std-v1",
+              name: "Standard Pentest",
+              version: 1,
+            },
+            targetTemplate: {
+              id: "tpl-exec",
+              name: "Executive Brief",
+              version: 1,
+            },
+            expectedRevision: "rev-1",
+            keptSections: [
+              {
+                id: "exec",
+                title: "Executive summary",
+                type: "executive_summary",
+                preservedWords: 142,
+              },
+            ],
+            addedSections: [
+              {
+                id: "board",
+                title: "Board Guidance",
+                type: "prose",
+                preservedWords: 0,
+              },
+            ],
+            preservedCustomSections: [
+              {
+                id: "walkthrough",
+                title: "Tester Walkthrough",
+                type: "prose",
+                preservedWords: 85,
+              },
+            ],
+            removedEmptySections: [
+              {
+                id: "empty-app",
+                title: "Unused Appendix",
+                type: "appendix",
+                preservedWords: 0,
+              },
+            ],
+            styleChanges: ["Classification: CONFIDENTIAL -> RESTRICTED"],
+            redactionTermsAdded: [],
+            totalPreservedWords: 227,
+          });
+        }
+        if (init?.method === "POST" && input.endsWith("/switch-template")) {
+          switched = true;
+          return Response.json({ ok: true, message: "Template updated." });
+        }
+        if (
+          init?.method === "POST" &&
+          input.endsWith("/undo-template-switch")
+        ) {
+          switched = false;
+          undone = true;
+          return Response.json({ ok: true, message: "Template restored." });
+        }
+        return Response.json({
+          timeZone: "Australia/Sydney",
+          report: {
+            id: "rep-draft",
+            title: "Coral Bank Draft Report",
+            engagementId: "eng-1",
+            kind: "pentest",
+            status: "draft",
+          },
+          current: {
+            id: "ver-1",
+            version: 1,
+            status: "draft",
+            immutable: false,
+            clientVisible: false,
+            renderStatus: "not_requested",
+            renderError: null,
+            renderedAt: null,
+            exportFormats: {},
+          },
+          currentTemplate: switched
+            ? { id: "tpl-exec", name: "Executive Brief", version: 1 }
+            : { id: "tpl-std-v1", name: "Standard Pentest", version: 1 },
+          availableTemplates: [
+            { id: "tpl-std-v2", name: "Standard Pentest", version: 2 },
+            { id: "tpl-exec", name: "Executive Brief", version: 1 },
+          ],
+          expectedRevision: switched ? "rev-2" : "rev-1",
+          templateSwitchUndo: switched
+            ? {
+                fromTemplate: {
+                  id: "tpl-std-v1",
+                  name: "Standard Pentest",
+                  version: 1,
+                },
+                toTemplate: {
+                  id: "tpl-exec",
+                  name: "Executive Brief",
+                  version: 1,
+                },
+                switchedAt: "2026-12-30T03:00:00Z",
+              }
+            : null,
+          versions: [],
+          transitions: [],
+          exam: null,
+          examIssues: [],
+          examStem: "",
+          guideUrl: "",
+          formats: ["pdf", "docx", "xlsx", "pptx", "html", "markdown", "json"],
+          nextStatuses: ["internal_review"],
+          workflowNotes: [],
+          comments: [],
+          canEdit: true,
+          canExport: true,
+          canQueueGeneration: true,
+          canCreateRevision: false,
+          canComment: true,
+          canPostClientComment: false,
+        });
+      }),
+    );
+
+    renderRoutes("/reports/rep-draft", <ReportPage />, "/reports/:id");
+    expect(
+      await screen.findByText(/Standard Pentest · v1/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/A newer revision of this template is available/),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Target report template"), {
+      target: { value: "tpl-exec" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview template switch" }),
+    );
+    expect(await screen.findByText(/227 words/)).toBeInTheDocument();
+    expect(screen.getByText(/Tester Walkthrough/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Classification: CONFIDENTIAL -> RESTRICTED/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply template" }));
+    expect(
+      await screen.findByRole("button", { name: "Undo template switch" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Undo template switch" }),
+    );
+    await waitFor(() => expect(undone).toBe(true));
+  });
 });

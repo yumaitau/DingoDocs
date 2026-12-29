@@ -417,6 +417,67 @@ func (h *handlers) discardDraftAction(w http.ResponseWriter, r *http.Request) {
 		})
 }
 
+// GET /api/app/reports/reports/{id}/template-switch-preview?templateId=...
+func (h *handlers) previewTemplateSwitchAction(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	org, ws, err := h.reportEngagement(w, r, id)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.FindingCreate, ws.Report.EngagementID)
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	templateID := strings.TrimSpace(r.URL.Query().Get("templateId"))
+	if !zodUUIDPattern.MatchString(templateID) {
+		h.actionError(w, r, issue("templateId", "Invalid UUID"))
+		return
+	}
+	var preview *TemplateSwitchPreview
+	err = h.d.Auth.RunInOrganisation(r.Context(), org, func(ctx context.Context) error {
+		preview, err = h.svc.PreviewTemplateSwitch(ctx, actorOf(actor), ws.Report.ID, templateID)
+		return err
+	})
+	if err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	httpx.NoStore(w)
+	httpx.WriteJSON(w, http.StatusOK, preview)
+}
+
+// POST /api/app/reports/reports/{id}/switch-template
+func (h *handlers) switchTemplateAction(w http.ResponseWriter, r *http.Request) {
+	h.withReportPermission(w, r, authz.FindingCreate, nil, httpx.DefaultJSONBodyLimit,
+		func(ctx context.Context, a authz.Actor, ws *Workspace, f formFields) (string, any, func(context.Context), error) {
+			templateID, _ := f.str("templateId")
+			expected, _ := f.str("expectedRevision")
+			switch {
+			case !zodUUIDPattern.MatchString(templateID):
+				return "", nil, nil, issue("templateId", "Invalid UUID")
+			case zodLen(expected) < 1 || zodLen(expected) > 100:
+				return "", nil, nil, issue("expectedRevision", "Expected draft revision is required")
+			}
+			_, err := h.svc.SwitchTemplate(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, templateID, expected)
+			return "", nil, nil, err
+		})
+}
+
+// POST /api/app/reports/reports/{id}/undo-template-switch
+func (h *handlers) undoTemplateSwitchAction(w http.ResponseWriter, r *http.Request) {
+	h.withReportPermission(w, r, authz.FindingCreate, nil, httpx.DefaultJSONBodyLimit,
+		func(ctx context.Context, a authz.Actor, ws *Workspace, f formFields) (string, any, func(context.Context), error) {
+			expected, _ := f.str("expectedRevision")
+			if zodLen(expected) < 1 || zodLen(expected) > 100 {
+				return "", nil, nil, issue("expectedRevision", "Expected draft revision is required")
+			}
+			_, err := h.svc.UndoTemplateSwitch(ctx, audit.MetaFrom(r), actorOf(a), ws.Report.ID, expected)
+			return "", nil, nil, err
+		})
+}
+
 // POST /api/app/reports/reports/{id}/save-draft
 func (h *handlers) saveDraftAction(w http.ResponseWriter, r *http.Request) {
 	h.withReportPermission(w, r, authz.FindingCreate, nil, actionBodyLimit,
@@ -839,17 +900,21 @@ type reportPage struct {
 	GuideURL    string           `json:"guideUrl"`
 	Formats     []string         `json:"formats"`
 	// NextStatuses are the workflow moves this person may make now.
-	NextStatuses         []string        `json:"nextStatuses"`
-	WorkflowNotes        []string        `json:"workflowNotes,omitempty"`
-	Comments             []reportComment `json:"comments"`
-	Findings             findingCoverage `json:"findings"`
-	CanEdit              bool            `json:"canEdit"`
-	CanExport            bool            `json:"canExport"`
-	CanQueueGeneration   bool            `json:"canQueueGeneration"`
-	CanCreateRevision    bool            `json:"canCreateRevision"`
-	CanDiscard           bool            `json:"canDiscard"`
-	CanComment           bool            `json:"canComment"`
-	CanPostClientComment bool            `json:"canPostClientComment"`
+	NextStatuses         []string                   `json:"nextStatuses"`
+	WorkflowNotes        []string                   `json:"workflowNotes,omitempty"`
+	Comments             []reportComment            `json:"comments"`
+	Findings             findingCoverage            `json:"findings"`
+	CanEdit              bool                       `json:"canEdit"`
+	CanExport            bool                       `json:"canExport"`
+	CanQueueGeneration   bool                       `json:"canQueueGeneration"`
+	CanCreateRevision    bool                       `json:"canCreateRevision"`
+	CanDiscard           bool                       `json:"canDiscard"`
+	CanComment           bool                       `json:"canComment"`
+	CanPostClientComment bool                       `json:"canPostClientComment"`
+	CurrentTemplate      *TemplateRef               `json:"currentTemplate,omitempty"`
+	AvailableTemplates   []templateOption           `json:"availableTemplates,omitempty"`
+	ExpectedRevision     string                     `json:"expectedRevision,omitempty"`
+	TemplateSwitchUndo   *TemplateSwitchUndoSummary `json:"templateSwitchUndo,omitempty"`
 }
 
 // GET /api/app/reports/reports/{id} (ReportPage)
@@ -872,6 +937,8 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 	var comments []reportComment
 	var model *DocumentModel
 	var coverage findingCoverage
+	var currentTemplate *TemplateRef
+	var availableTemplates []templateOption
 	writable := false
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		ws, err = h.svc.GetWorkspace(ctx, actor.OrganisationID, id)
@@ -887,6 +954,29 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		writable = assertWritable(deref(eng.Status), eng.ArchivedAt) == nil
+		currentTemplate = h.svc.loadTemplateRef(ctx, actor.OrganisationID, ws.Report.TemplateID, ws.Report.TemplateVersion)
+		if writable && hasAnyPermission(roles, authz.FindingCreate) && assertTemplateSwitchable(ws.Report, ws.Current) == nil {
+			var targs db.Args
+			tWhere := db.And(
+				"t.organisation_id = "+targs.Add(actor.OrganisationID),
+				"t.superseded_at is null",
+				"(t.client_id is null or t.client_id = "+targs.Add(ws.Report.ClientID)+")",
+			)
+			if ws.Report.TemplateID != nil && *ws.Report.TemplateID != "" {
+				tWhere = db.And(tWhere, "t.id <> "+targs.Add(*ws.Report.TemplateID))
+			}
+			tRows, err := h.d.DB.Q(ctx).Query(ctx, `select t.id::text, t.name, t.version from report_templates t where `+tWhere+` order by t.name asc, t.version desc, t.id asc`, targs.Values()...)
+			if err != nil {
+				return err
+			}
+			availableTemplates, err = pgx.CollectRows(tRows, func(row pgx.CollectableRow) (templateOption, error) {
+				var x templateOption
+				return x, row.Scan(&x.ID, &x.Name, &x.Version)
+			})
+			if err != nil {
+				return err
+			}
+		}
 		rows, err := h.d.DB.Q(ctx).Query(ctx, `select c.id::text, c.body, c.visibility::text, c.parent_id::text, u.name, c.created_at, c.edited_at,
   coalesce(c.author_id::text, ''), coalesce(m.role::text = any($4), false),
   exists (select 1 from comments r where r.organisation_id = c.organisation_id and r.parent_id = c.id and r.deleted_at is null)
@@ -946,6 +1036,14 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 			(len(ws.Versions) < 2 || hasAnyPermission(roles, authz.ReportPublish)),
 		CanComment:           writable && hasAnyPermission(roles, authz.FindingCreate, authz.FindingApprove, authz.ReportPublish),
 		CanPostClientComment: writable && hasAnyPermission(roles, authz.FindingApprove),
+		CurrentTemplate:      currentTemplate,
+		AvailableTemplates:   availableTemplates,
+		ExpectedRevision:     or(model.EditRevision, "initial"),
+	}
+	if out.CanEdit && assertTemplateSwitchable(ws.Report, ws.Current) == nil {
+		if undo := parseTemplateSwitchUndo(ws.Current.TemplateSwitchUndo); undo != nil && undo.AppliedEditRevision == out.ExpectedRevision {
+			out.TemplateSwitchUndo = summariseTemplateSwitchUndo(ws.Current.TemplateSwitchUndo)
+		}
 	}
 	for _, v := range ws.Versions {
 		out.Versions = append(out.Versions, summarise(v))

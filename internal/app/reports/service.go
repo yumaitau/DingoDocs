@@ -228,46 +228,48 @@ func scanReport(row pgx.Row) (*ReportRow, error) {
 // VersionRow mirrors report_versions (drizzle key order). RedactionTerms is
 // server-only and never serialised.
 type VersionRow struct {
-	ID               string            `json:"id"`
-	OrganisationID   string            `json:"organisationId"`
-	ReportID         string            `json:"reportId"`
-	Version          int               `json:"version"`
-	Status           string            `json:"status"`
-	Content          json.RawMessage   `json:"content"`
-	RedactionTerms   []string          `json:"-"`
-	Immutable        bool              `json:"immutable"`
-	ClientVisible    bool              `json:"clientVisible"`
-	StorageKeyPDF    *string           `json:"storageKeyPdf"`
-	StorageKeyDOCX   *string           `json:"storageKeyDocx"`
-	ExportKeys       map[string]string `json:"exportKeys"`
-	ExportChecksums  map[string]string `json:"exportChecksums"`
-	RenderStatus     string            `json:"renderStatus"`
-	RenderError      *string           `json:"renderError"`
-	RenderedAt       *db.Time          `json:"renderedAt"`
-	Checksum         *string           `json:"checksum"`
-	CreatedBy        *string           `json:"createdBy"`
-	ApprovedBy       *string           `json:"approvedBy"`
-	ApprovedAt       *db.Time          `json:"approvedAt"`
-	ClientApprovedBy *string           `json:"clientApprovedBy"`
-	ClientApprovedAt *db.Time          `json:"clientApprovedAt"`
-	PublishedAt      *db.Time          `json:"publishedAt"`
-	CreatedAt        db.Time           `json:"createdAt"`
+	ID                 string            `json:"id"`
+	OrganisationID     string            `json:"organisationId"`
+	ReportID           string            `json:"reportId"`
+	Version            int               `json:"version"`
+	Status             string            `json:"status"`
+	Content            json.RawMessage   `json:"content"`
+	RedactionTerms     []string          `json:"-"`
+	Immutable          bool              `json:"immutable"`
+	ClientVisible      bool              `json:"clientVisible"`
+	StorageKeyPDF      *string           `json:"storageKeyPdf"`
+	StorageKeyDOCX     *string           `json:"storageKeyDocx"`
+	ExportKeys         map[string]string `json:"exportKeys"`
+	ExportChecksums    map[string]string `json:"exportChecksums"`
+	RenderStatus       string            `json:"renderStatus"`
+	RenderError        *string           `json:"renderError"`
+	RenderedAt         *db.Time          `json:"renderedAt"`
+	Checksum           *string           `json:"checksum"`
+	CreatedBy          *string           `json:"createdBy"`
+	ApprovedBy         *string           `json:"approvedBy"`
+	ApprovedAt         *db.Time          `json:"approvedAt"`
+	ClientApprovedBy   *string           `json:"clientApprovedBy"`
+	ClientApprovedAt   *db.Time          `json:"clientApprovedAt"`
+	PublishedAt        *db.Time          `json:"publishedAt"`
+	CreatedAt          db.Time           `json:"createdAt"`
+	TemplateSwitchUndo json.RawMessage   `json:"-"`
 }
 
-const versionCols = `id::text, organisation_id::text, report_id::text, version, status::text, content, redaction_terms, immutable, client_visible, storage_key_pdf, storage_key_docx, export_keys, export_checksums, render_status, render_error, rendered_at, checksum, created_by::text, approved_by::text, approved_at, client_approved_by::text, client_approved_at, published_at, created_at`
+const versionCols = `id::text, organisation_id::text, report_id::text, version, status::text, content, redaction_terms, immutable, client_visible, storage_key_pdf, storage_key_docx, export_keys, export_checksums, render_status, render_error, rendered_at, checksum, created_by::text, approved_by::text, approved_at, client_approved_by::text, client_approved_at, published_at, created_at, template_switch_undo`
 
-const versionColsV = `v.id::text, v.organisation_id::text, v.report_id::text, v.version, v.status::text, v.content, v.redaction_terms, v.immutable, v.client_visible, v.storage_key_pdf, v.storage_key_docx, v.export_keys, v.export_checksums, v.render_status, v.render_error, v.rendered_at, v.checksum, v.created_by::text, v.approved_by::text, v.approved_at, v.client_approved_by::text, v.client_approved_at, v.published_at, v.created_at`
+const versionColsV = `v.id::text, v.organisation_id::text, v.report_id::text, v.version, v.status::text, v.content, v.redaction_terms, v.immutable, v.client_visible, v.storage_key_pdf, v.storage_key_docx, v.export_keys, v.export_checksums, v.render_status, v.render_error, v.rendered_at, v.checksum, v.created_by::text, v.approved_by::text, v.approved_at, v.client_approved_by::text, v.client_approved_at, v.published_at, v.created_at, v.template_switch_undo`
 
 func scanVersion(row pgx.Row) (*VersionRow, error) {
 	var v VersionRow
-	var content, keys, sums []byte
+	var content, keys, sums, undo []byte
 	err := row.Scan(&v.ID, &v.OrganisationID, &v.ReportID, &v.Version, &v.Status, &content, &v.RedactionTerms, &v.Immutable, &v.ClientVisible,
 		&v.StorageKeyPDF, &v.StorageKeyDOCX, &keys, &sums, &v.RenderStatus, &v.RenderError, &v.RenderedAt, &v.Checksum,
-		&v.CreatedBy, &v.ApprovedBy, &v.ApprovedAt, &v.ClientApprovedBy, &v.ClientApprovedAt, &v.PublishedAt, &v.CreatedAt)
+		&v.CreatedBy, &v.ApprovedBy, &v.ApprovedAt, &v.ClientApprovedBy, &v.ClientApprovedAt, &v.PublishedAt, &v.CreatedAt, &undo)
 	if err != nil {
 		return nil, err
 	}
 	v.Content = content
+	v.TemplateSwitchUndo = undo
 	v.ExportKeys, v.ExportChecksums = map[string]string{}, map[string]string{}
 	_ = json.Unmarshal(keys, &v.ExportKeys)
 	_ = json.Unmarshal(sums, &v.ExportChecksums)
@@ -276,15 +278,16 @@ func scanVersion(row pgx.Row) (*VersionRow, error) {
 
 func scanVersionWithClient(row pgx.Row) (*VersionRow, string, error) {
 	var v VersionRow
-	var content, keys, sums []byte
+	var content, keys, sums, undo []byte
 	var clientID string
 	err := row.Scan(&v.ID, &v.OrganisationID, &v.ReportID, &v.Version, &v.Status, &content, &v.RedactionTerms, &v.Immutable, &v.ClientVisible,
 		&v.StorageKeyPDF, &v.StorageKeyDOCX, &keys, &sums, &v.RenderStatus, &v.RenderError, &v.RenderedAt, &v.Checksum,
-		&v.CreatedBy, &v.ApprovedBy, &v.ApprovedAt, &v.ClientApprovedBy, &v.ClientApprovedAt, &v.PublishedAt, &v.CreatedAt, &clientID)
+		&v.CreatedBy, &v.ApprovedBy, &v.ApprovedAt, &v.ClientApprovedBy, &v.ClientApprovedAt, &v.PublishedAt, &v.CreatedAt, &undo, &clientID)
 	if err != nil {
 		return nil, "", err
 	}
 	v.Content = content
+	v.TemplateSwitchUndo = undo
 	v.ExportKeys, v.ExportChecksums = map[string]string{}, map[string]string{}
 	_ = json.Unmarshal(keys, &v.ExportKeys)
 	_ = json.Unmarshal(sums, &v.ExportChecksums)
@@ -1489,7 +1492,7 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		}
 		redactDocumentMetadata(next, v.RedactionTerms)
 		stored, _ := json.Marshal(next)
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, render_status = 'not_requested', render_error = null, rendered_at = null,
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, template_switch_undo = null, render_status = 'not_requested', render_error = null, rendered_at = null,
 export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
 approved_by = null, approved_at = null, client_approved_by = null, client_approved_at = null where id = $2 and organisation_id = $3`, stored, v.ID, a.OrganisationID); err != nil {
 			return err
@@ -2244,7 +2247,7 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		next.Sections = redactSections(refreshSummarySections(current, fresh, deref(e.Status)), terms)
 		redactDocumentMetadata(next, terms)
 		stored, _ := json.Marshal(next)
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, redaction_terms = $2, render_status = 'not_requested', render_error = null,
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, redaction_terms = $2, template_switch_undo = null, render_status = 'not_requested', render_error = null,
 rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
 approved_by = null, approved_at = null, client_approved_by = null, client_approved_at = null where id = $3 and organisation_id = $4`,
 			stored, terms, v.ID, a.OrganisationID); err != nil {
