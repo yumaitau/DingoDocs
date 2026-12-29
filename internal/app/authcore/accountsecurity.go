@@ -408,7 +408,11 @@ func (s *AccountSecurity) RemoveOrganisationMember(ctx context.Context, a authz.
 				return apperr.Domain("Cannot remove the last organisation owner")
 			}
 		}
-		if _, err := q.Exec(ctx, `update organisation_members set deleted_at = now(), sessions_revoked_at = now() where id = $1 and organisation_id = $2`, memberID, a.OrganisationID); err != nil {
+		// The application's clock, as for force logout: session start times come
+		// from it, so a database clock running behind must not let a session
+		// from before the removal outlive it.
+		removedAt := time.Now()
+		if _, err := q.Exec(ctx, `update organisation_members set deleted_at = $3, sessions_revoked_at = $3 where id = $1 and organisation_id = $2`, memberID, a.OrganisationID, removedAt); err != nil {
 			return err
 		}
 		engagements, err := q.Exec(ctx, `update engagement_members set deleted_at = now() where organisation_id = $1 and user_id = $2 and deleted_at is null`, a.OrganisationID, userID)

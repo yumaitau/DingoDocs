@@ -2,9 +2,13 @@ package authcore_test
 
 import (
 	"context"
+	"net/url"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"dingodocs/internal/authz"
 )
@@ -116,5 +120,61 @@ func TestRemovingAMemberEndsTheirAccess(t *testing.T) {
 	h.addMember(org, h.createUser(unique("owner2"), pw, true, false), "organisation_owner")
 	if err := port.RemoveOrganisationMember(ctx, actor(platform), owner); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Session start times come from the application's clock, so removal has to
+// revoke against the same clock even when the database's runs behind.
+func TestRemovalRevokesSessionsWhenTheDatabaseClockIsBehind(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	// Unqualified now() in application SQL resolves to this one, an hour slow.
+	schema := "slowclock_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := admin.Exec(ctx, `create schema `+schema+`;
+create function `+schema+`.now() returns timestamptz language sql stable as $f$ select pg_catalog.now() - interval '1 hour' $f$;
+grant usage on schema `+schema+` to public`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c, err := pgx.Connect(ctx, dsn)
+		if err == nil {
+			_, _ = c.Exec(ctx, `drop schema `+schema+` cascade`)
+			_ = c.Close(ctx)
+		}
+	})
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema+",public,pg_catalog")
+	u.RawQuery = q.Encode()
+	t.Setenv("TEST_DATABASE_URL", u.String())
+
+	h := newHarness(t, nil)
+	port := securityPort(h)
+	org := h.createOrg("Slow clock org")
+	email := unique("leaver")
+	owner, leaver := h.createUser(unique("owner"), pw, true, false), h.createUser(email, pw, true, false)
+	h.addMember(org, owner, "organisation_owner")
+	h.addMember(org, leaver, "consultant")
+	session := h.signIn(email, pw, ip(73))
+	if err := port.RemoveOrganisationMember(ctx, authz.Actor{OrganisationID: org, UserID: owner}, leaver); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(ctx, `update organisation_members set deleted_at = null where organisation_id = $1 and user_id = $2`, org, leaver); err != nil {
+		t.Fatal(err)
+	}
+	r := session.do("GET", "/api/app/session", nil, map[string]string{"Cookie": "dingodocs_active_organisation=" + org})
+	if r.status != 200 || r.body["revoked"] != true {
+		t.Fatalf("a session from before the removal is accepted: %d %s", r.status, r.raw)
 	}
 }
