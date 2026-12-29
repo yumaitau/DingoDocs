@@ -38,6 +38,28 @@ Exercised the running production-mode binary (`bin/dingodocs serve`, PostgreSQL 
   - Hostile files, XML, CSS, Markdown, and PDF rendering: SVG scripts, HTML disguised as PNG (magic-byte check), `text/html`, and CRLF filenames rejected (`400`); path-traversal filenames normalised to opaque UUID keys; XML XXE and billion-laughs rejected (`422`); report HTML preview escaped `<script>`, `onerror`, and `javascript:` links, stripped hostile `customCss` (`</style>`, `@import`, `url()`), and sent `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; sandbox`; PDF export ignored `file:///etc/passwd` and `169.254.169.254` image URLs; all CSV and XLSX exports neutralise spreadsheet formulas (`=`, `+`, `-`, `@`, tab, CR).
   - SSRF, CSRF, API keys, and revocation: webhooks, notification channels, Jira, and AI providers (OpenAI, Anthropic, Ollama custom base URL) rejected loopback, RFC 1918, metadata (`169.254.169.254`), decimal (`2130706433`), hex (`0x7f000001`), short (`127.1`), IPv6-mapped (`[::ffff:127.0.0.1]`), and `localhost.localdomain` targets with zero rows written; SAML rejected `javascript:`, `http://`, and `file://` entry points; foreign `Origin`, missing `X-DingoDocs-Action`, tampered cookies, open-redirect `callbackURL`, invalid password-reset tokens, and consultant owner-invitation escalation were all rejected; unsharing reports, downgrading evidence to `internal`, revoking portal `grantId`, revoking API keys, and `revoke-user-sessions` took effect immediately; read-only `findings:read` API keys were rejected (`403 insufficient_scope`) on writes.
 
+## Second real-user and adversarial round (29 December 2026)
+
+Run in Chromium against a production-mode binary on this Mac, with a private PostgreSQL 16, a stand-in mail server and made-up data. It covered whole jobs not tried in the first round: an administrator starting an organisation from nothing, a lead starting a follow-up engagement with messy scanner files, and a client disputing a finding and sending proof of a fix.
+
+**Found and fixed, each with a test:**
+
+- Re-inviting an address left the earlier link and its role live, members could be invited, a dead link looked like a working one, and removing someone left their waiting invitations usable.
+- Removing a member stamped the revocation with the database clock, so a session from just before could survive a later re-invitation.
+- A removed person's name vanished from tasks, notes, timeline, time entries and runbook steps.
+- Recurrence had no yearly choice, and there was no way to undo an import of the wrong file.
+- In the portal, an evidence upload changed nothing near the button, a Jira button showed without a Jira connection, and the team was never told that proof of a fix had arrived.
+- Signing in as another account from the session-expiry prompt saved the open text under that account, including private notes.
+- `/api/v1` and other routes outside `/api/app` accepted a session cookie from another origin on the same site (a sibling subdomain or another port), which could create or upload as the signed-in user.
+
+**Tried and held:** sign-in lockout with a forged client address on every attempt; password reset links reused, and old sessions after a reset; the same reply for unknown addresses; a removed reviewer's session, old links, download button and API key; a demoted administrator's API key; blank findings on archived, cancelled, foreign and unknown engagements, by a client, and with a foreign asset; five simultaneous publishes of one finding and of one report; oversized, empty, broken and repeated scanner files; no secrets in server logs or the migration bundle; and a tampered bundle naming another organisation's engagement and marking findings published (they arrived as unshared drafts).
+
+**Still open:**
+
+- Findings are not carried into a follow-up engagement; the retest workflow works on the original.
+- A finding removed by undoing an import is skipped if the same file is imported again.
+- Invitation emails do not name the organisation; the page they open now does.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:
