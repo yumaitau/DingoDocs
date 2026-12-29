@@ -42,7 +42,13 @@ export type IntegrationsPageData = {
     provider: string;
     enabled?: boolean;
   }>;
-  ai: { provider: string; model: string; enabled: boolean } | null;
+  ai: {
+    provider: string;
+    model: string;
+    baseUrl?: string | null;
+    hasApiKey?: boolean;
+    enabled: boolean;
+  } | null;
   failures: Array<{
     id: string;
     webhookId?: string;
@@ -543,7 +549,7 @@ Authorization: Bearer dd_svc_…`}</code>
             {ai?.enabled ? `${ai.provider} / ${ai.model}` : "disabled"}.
           </p>
           <div className="mt-4">
-            <AiConfigurationForm providers={data.aiProviders} />
+            <AiConfigurationForm providers={data.aiProviders} current={ai} />
           </div>
           <div className="mt-6 border-t pt-5">
             <AiDraftForm confirmation={data.aiConfirmation} />

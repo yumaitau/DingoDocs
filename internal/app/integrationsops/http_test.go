@@ -299,8 +299,17 @@ func TestIntegrationsActionsAndPageData(t *testing.T) {
 		t.Fatalf("draft %s", r.body)
 	}
 	page = do(h, "GET", "/api/app/integrationsops/integrations", nil, b).json(t)
-	if ai := page["ai"].(map[string]any); ai["provider"] != "ollama" || ai["enabled"] != true || len(page["channels"].([]any)) != 1 {
+	if ai := page["ai"].(map[string]any); ai["provider"] != "ollama" || ai["enabled"] != true || ai["baseUrl"] != "http://127.0.0.1:11434" || ai["hasApiKey"] != false || len(page["channels"].([]any)) != 1 {
 		t.Fatalf("page after actions %v", page)
+	}
+	// Configuring a cloud provider with an API key exposes baseUrl and hasApiKey (never the raw key).
+	r = do(h, "POST", "/api/app/integrationsops/configure-ai", map[string]any{"provider": "openai", "model": "gpt-4.1-mini", "baseUrl": "https://8.8.8.8/v1", "apiKey": "sk-test-1234", "enabled": "on"}, b)
+	if !strings.Contains(r.body, "AI provider configuration saved.") {
+		t.Fatalf("openai ai %s", r.body)
+	}
+	page = do(h, "GET", "/api/app/integrationsops/integrations", nil, b).json(t)
+	if ai := page["ai"].(map[string]any); ai["provider"] != "openai" || ai["model"] != "gpt-4.1-mini" || ai["baseUrl"] != "https://8.8.8.8/v1" || ai["hasApiKey"] != true || ai["enabled"] != true {
+		t.Fatalf("page after openai config %v", page["ai"])
 	}
 	// Permission: a consultant cannot open the page or run actions.
 	consultant := f.user()

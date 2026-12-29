@@ -536,6 +536,94 @@ describe("integrations page", () => {
       assignSpy.mockRestore();
     }
   });
+
+  it("prefills saved AI configuration and keeps values across saves without resetting to ollama", async () => {
+    const savedBodies: Array<Record<string, unknown>> = [];
+    let currentPage: IntegrationsPageData = {
+      ...page,
+      ai: {
+        provider: "openai",
+        model: "gpt-4.1-mini",
+        baseUrl: "https://gateway.example.test/v1",
+        hasApiKey: true,
+        enabled: true,
+      },
+    };
+    mockFetch((url, init) => {
+      if (url.endsWith("/configure-ai")) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        savedBodies.push(body);
+        currentPage = {
+          ...currentPage,
+          ai: {
+            provider: String(body.provider),
+            model: String(body.model),
+            baseUrl: String(body.baseUrl || ""),
+            hasApiKey: body.provider !== "ollama",
+            enabled: body.enabled === "on",
+          },
+        };
+        return {
+          ok: true,
+          data: { message: "AI provider configuration saved." },
+        };
+      }
+      return currentPage;
+    });
+
+    renderPage();
+    const modelInput = await screen.findByPlaceholderText(
+      "Provider model identifier",
+    );
+    const baseUrlInput = screen.getByPlaceholderText(
+      "Optional provider base URL",
+    );
+    const apiKeyInput = screen.getByPlaceholderText("Provider API key");
+    const enabledBox = screen.getByLabelText("Enable for this organisation");
+    const providerSelect = modelInput
+      .closest("form")!
+      .querySelector('select[name="provider"]') as HTMLSelectElement;
+
+    expect(providerSelect).toHaveValue("openai");
+    expect(modelInput).toHaveValue("gpt-4.1-mini");
+    expect(baseUrlInput).toHaveValue("https://gateway.example.test/v1");
+    expect(enabledBox).toBeChecked();
+    expect(
+      screen.getByText(
+        "An API key is saved for this provider. Leave the API key blank to keep it.",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.change(modelInput, { target: { value: "gpt-4.1" } });
+    fireEvent.change(apiKeyInput, { target: { value: "sk-rotate" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save AI configuration" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "AI provider configuration saved.",
+    );
+    expect(savedBodies).toEqual([
+      {
+        provider: "openai",
+        model: "gpt-4.1",
+        baseUrl: "https://gateway.example.test/v1",
+        apiKey: "sk-rotate",
+        enabled: "on",
+      },
+    ]);
+    // Saved settings stay populated and only the password field clears.
+    expect(providerSelect).toHaveValue("openai");
+    expect(modelInput).toHaveValue("gpt-4.1");
+    expect(baseUrlInput).toHaveValue("https://gateway.example.test/v1");
+    expect(enabledBox).toBeChecked();
+    expect(apiKeyInput).toHaveValue("");
+
+    // Switching to Ollama warns that saving will clear the stored API key.
+    fireEvent.change(providerSelect, { target: { value: "ollama" } });
+    expect(
+      screen.getByText("Saving with Ollama clears the stored API key."),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("api key date bounds", () => {

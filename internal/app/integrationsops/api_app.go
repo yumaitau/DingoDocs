@@ -479,9 +479,11 @@ type pageChannel struct {
 }
 
 type pageAI struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
-	Enabled  bool   `json:"enabled"`
+	Provider  string  `json:"provider"`
+	Model     string  `json:"model"`
+	BaseURL   *string `json:"baseUrl,omitempty"`
+	HasAPIKey bool    `json:"hasApiKey"`
+	Enabled   bool    `json:"enabled"`
 }
 
 // IntegrationsPage is what src/app/(app)/integrations/page.tsx rendered from.
@@ -582,7 +584,7 @@ where k.organisation_id = $1 and k.revoked_at is null order by k.created_at desc
 			return err
 		}
 		var ai pageAI
-		err = q.QueryRow(ctx, `select provider, model, enabled from ai_configurations where organisation_id = $1 limit 1`, a.OrganisationID).Scan(&ai.Provider, &ai.Model, &ai.Enabled)
+		err = q.QueryRow(ctx, `select provider, model, base_url, api_key_encrypted is not null, enabled from ai_configurations where organisation_id = $1 limit 1`, a.OrganisationID).Scan(&ai.Provider, &ai.Model, &ai.BaseURL, &ai.HasAPIKey, &ai.Enabled)
 		if err == nil {
 			page.AI = &ai
 		} else if !isNoRows(err) {

@@ -90,11 +90,16 @@ export function Result({ state }: { state: SecretActionState }) {
  * keeps the returned state. Transport failures become {error} with the
  * same fallback the server action used.
  */
-export function useSecretAction(path: string, fallback: string) {
+export function useSecretAction(
+  path: string,
+  fallback: string,
+  options?: { resetOnSuccess?: boolean; onSuccess?: () => void },
+) {
   const queryClient = useQueryClient();
   const [state, setState] = useState<SecretActionState>({});
   const inFlight = useRef(false);
   const submittedForm = useRef<HTMLFormElement | null>(null);
+  const resetOnSuccess = options?.resetOnSuccess ?? true;
   const mutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       action<SecretActionState>(`${base}/${path}`, body),
@@ -102,7 +107,10 @@ export function useSecretAction(path: string, fallback: string) {
       const next = result.data ?? {};
       setState(next);
       if (!next.error) {
-        submittedForm.current?.reset();
+        if (resetOnSuccess) {
+          submittedForm.current?.reset();
+        }
+        options?.onSuccess?.();
       }
       void queryClient.invalidateQueries({ queryKey: integrationsQueryKey });
     },
@@ -324,29 +332,77 @@ export function NotificationChannelForm({
   );
 }
 
-export function AiConfigurationForm({ providers }: { providers: string[] }) {
+export type AiConfigurationSummary = {
+  provider: string;
+  model: string;
+  baseUrl?: string | null;
+  hasApiKey?: boolean;
+  enabled: boolean;
+};
+
+export function AiConfigurationForm({
+  providers,
+  current,
+}: {
+  providers: string[];
+  current?: AiConfigurationSummary | null;
+}) {
+  const defaultProvider = current?.provider || providers[0] || "ollama";
+  const [provider, setProvider] = useState(defaultProvider);
+  const [model, setModel] = useState(current?.model ?? "");
+  const [baseUrl, setBaseUrl] = useState(current?.baseUrl ?? "");
+  const [apiKey, setApiKey] = useState("");
+  const [enabled, setEnabled] = useState(current?.enabled ?? false);
+  const savedKey = current
+    ? `${current.provider}\0${current.model}\0${current.baseUrl ?? ""}\0${current.enabled ? "1" : "0"}`
+    : "";
+  const lastSavedKey = useRef(savedKey);
+  useEffect(() => {
+    if (!current || savedKey === lastSavedKey.current) return;
+    lastSavedKey.current = savedKey;
+    setProvider(current.provider || providers[0] || "ollama");
+    setModel(current.model);
+    setBaseUrl(current.baseUrl ?? "");
+    setEnabled(current.enabled);
+  }, [savedKey, current, providers]);
+
   const { state, pending, onSubmit } = useSecretAction(
     "configure-ai",
     "Could not configure AI",
+    {
+      resetOnSuccess: false,
+      onSuccess: () => setApiKey(""),
+    },
   );
   return (
     <Form onSubmit={onSubmit} className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <select className={field} name="provider">
-          {providers.map((provider) => (
-            <option key={provider}>{provider}</option>
+        <select
+          className={field}
+          name="provider"
+          value={provider}
+          onChange={(event) => setProvider(event.target.value)}
+        >
+          {providers.map((item) => (
+            <option key={item} value={item}>
+              {item}
+            </option>
           ))}
         </select>
         <input
           className={field}
           name="model"
           required
+          value={model}
+          onChange={(event) => setModel(event.target.value)}
           placeholder="Provider model identifier"
         />
         <input
           className={field}
           name="baseUrl"
           type="url"
+          value={baseUrl}
+          onChange={(event) => setBaseUrl(event.target.value)}
           placeholder="Optional provider base URL"
         />
         <input
@@ -354,11 +410,28 @@ export function AiConfigurationForm({ providers }: { providers: string[] }) {
           name="apiKey"
           type="password"
           autoComplete="off"
+          value={apiKey}
+          onChange={(event) => setApiKey(event.target.value)}
           placeholder="Provider API key"
         />
       </div>
+      {current?.hasApiKey ? (
+        <p className="text-xs text-slate-500">
+          {provider === current.provider
+            ? "An API key is saved for this provider. Leave the API key blank to keep it."
+            : provider === "ollama"
+              ? "Saving with Ollama clears the stored API key."
+              : "Switching providers requires entering an API key for the new provider."}
+        </p>
+      ) : null}
       <label className="flex items-center gap-2 text-sm">
-        <input name="enabled" type="checkbox" /> Enable for this organisation
+        <input
+          name="enabled"
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => setEnabled(event.target.checked)}
+        />{" "}
+        Enable for this organisation
       </label>
       <Button disabled={pending}>
         {pending ? "Saving…" : "Save AI configuration"}
