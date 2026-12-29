@@ -40,6 +40,13 @@ type SectionData = {
   evidence: EvidenceRow[];
   assets: Array<{ id: string; name: string }>;
   canUploadEvidence?: boolean;
+  uploadClassifications?: string[];
+};
+
+const EVIDENCE_CLASSIFICATION_LABELS: Record<string, string> = {
+  restricted: "Restricted",
+  internal: "Internal",
+  client_visible: "Client visible",
 };
 
 const EVIDENCE_CLASSIFICATIONS = [
@@ -79,7 +86,11 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
   return (
     <div className="space-y-6">
       {canUpload ? (
-        <EvidenceUploadZone engagementId={engagementId} assets={data.assets} />
+        <EvidenceUploadZone
+          engagementId={engagementId}
+          assets={data.assets}
+          uploadClassifications={data.uploadClassifications}
+        />
       ) : null}
       <section className="rounded-xl border bg-paper">
         <div className="border-b p-5">
@@ -496,10 +507,15 @@ function errorMessage(error: UploadResponse["error"]) {
 export function EvidenceUploadZone({
   engagementId,
   assets,
+  uploadClassifications,
 }: {
   engagementId: string;
   assets: Array<{ id: string; name: string }>;
+  uploadClassifications?: string[];
 }) {
+  const allowedClassifications = uploadClassifications?.length
+    ? uploadClassifications
+    : ["restricted", "internal", "client_visible"];
   const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
@@ -645,13 +661,17 @@ export function EvidenceUploadZone({
         <label className="text-sm font-medium">
           Classification
           <select
+            key={allowedClassifications.join(",")}
             name="classification"
             className={field}
-            defaultValue="restricted"
+            defaultValue={allowedClassifications[0]}
           >
-            <option value="restricted">Restricted</option>
-            <option value="internal">Internal</option>
-            <option value="client_visible">Client visible</option>
+            {allowedClassifications.map((value) => (
+              <option key={value} value={value}>
+                {EVIDENCE_CLASSIFICATION_LABELS[value] ??
+                  value.replaceAll("_", " ")}
+              </option>
+            ))}
           </select>
         </label>
         <label className="text-sm font-medium">

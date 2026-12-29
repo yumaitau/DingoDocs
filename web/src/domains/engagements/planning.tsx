@@ -1738,6 +1738,11 @@ export function RunbooksPage() {
   if (data.isError) return <LoadError error={data.error} />;
   const templates = data.data.templates;
   const canManageTemplates = data.data.canManageTemplates ?? true;
+  const draftByName = new Map(
+    templates
+      .filter((template) => template.status === "draft")
+      .map((template) => [template.name, template] as const),
+  );
   const normalisedQuery = query.trim().toLowerCase();
   const hasFilter = normalisedQuery !== "" || statusFilter !== "";
   const filteredTemplates = hasFilter
@@ -1840,114 +1845,140 @@ export function RunbooksPage() {
           </div>
           {filteredTemplates.length ? (
             <div className="divide-y">
-              {filteredTemplates.map((template) => (
-                <article key={template.id} className="p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <ClipboardList className="size-4 text-slate-400" />
-                        <h3 className="font-semibold">{template.name}</h3>
-                        <StatusPill
-                          tone={
-                            template.status === "published"
-                              ? "success"
-                              : "neutral"
-                          }
-                        >
-                          {template.status}
-                        </StatusPill>
+              {filteredTemplates.map((template) => {
+                const existingDraft =
+                  template.status === "published"
+                    ? draftByName.get(template.name)
+                    : undefined;
+                return (
+                  <article key={template.id} className="p-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <ClipboardList className="size-4 text-slate-400" />
+                          <h3 className="font-semibold">{template.name}</h3>
+                          <StatusPill
+                            tone={
+                              template.status === "published"
+                                ? "success"
+                                : "neutral"
+                            }
+                          >
+                            {template.status}
+                          </StatusPill>
+                        </div>
+                        <p className="mt-2 max-w-3xl text-sm text-slate-600">
+                          {template.description || "No description supplied."}
+                        </p>
+                        <p className="mt-2 text-xs text-slate-500">
+                          Version {template.version} · {template.steps.length}{" "}
+                          steps
+                          {template.assessmentTypes.length
+                            ? ` · ${template.assessmentTypes.join(", ")}`
+                            : ""}
+                        </p>
                       </div>
-                      <p className="mt-2 max-w-3xl text-sm text-slate-600">
-                        {template.description || "No description supplied."}
-                      </p>
-                      <p className="mt-2 text-xs text-slate-500">
-                        Version {template.version} · {template.steps.length}{" "}
-                        steps
-                        {template.assessmentTypes.length
-                          ? ` · ${template.assessmentTypes.join(", ")}`
-                          : ""}
-                      </p>
-                    </div>
-                    {canManageTemplates ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        {template.status === "draft" ? (
-                          <ActionForm path={`${P}/publish-runbook-template`}>
+                      {canManageTemplates ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {template.status === "draft" ? (
+                            <ActionForm path={`${P}/publish-runbook-template`}>
+                              <input
+                                type="hidden"
+                                name="templateId"
+                                value={template.id}
+                              />
+                              <Button
+                                type="submit"
+                                size="sm"
+                                variant="secondary"
+                              >
+                                Publish
+                              </Button>
+                            </ActionForm>
+                          ) : null}
+                          {existingDraft ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setStatusFilter("");
+                                setEditingId(existingDraft.id);
+                              }}
+                            >
+                              Edit draft v{existingDraft.version}
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              aria-label={`Edit ${template.name} v${template.version}`}
+                              aria-expanded={editingId === template.id}
+                              onClick={() =>
+                                setEditingId(
+                                  editingId === template.id
+                                    ? null
+                                    : template.id,
+                                )
+                              }
+                            >
+                              {editingId === template.id ? "Close" : "Edit"}
+                            </Button>
+                          )}
+                          <ActionForm
+                            path={`${P}/archive-runbook-template`}
+                            reset={false}
+                          >
                             <input
                               type="hidden"
                               name="templateId"
                               value={template.id}
                             />
-                            <Button type="submit" size="sm" variant="secondary">
-                              Publish
-                            </Button>
+                            <ConfirmButton
+                              title="Archive runbook template?"
+                              description={`Archiving ${template.name} (v${template.version}) hides it from the procedure library and stops it from being applied to new engagements. Existing engagement runbooks keep their snapshot.`}
+                              confirmLabel="Archive runbook"
+                            >
+                              Archive
+                            </ConfirmButton>
                           </ActionForm>
+                        </div>
+                      ) : null}
+                    </div>
+                    {canManageTemplates && editingId === template.id ? (
+                      <div className="mt-4 rounded-lg border">
+                        {template.status === "published" ? (
+                          <p className="px-5 pb-1 pt-5 text-sm text-slate-600">
+                            Saving makes a new draft. Version {template.version}{" "}
+                            stays in use until you publish that draft, which
+                            then replaces it.
+                          </p>
                         ) : null}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          aria-label={`Edit ${template.name} v${template.version}`}
-                          aria-expanded={editingId === template.id}
-                          onClick={() =>
-                            setEditingId(
-                              editingId === template.id ? null : template.id,
-                            )
-                          }
-                        >
-                          {editingId === template.id ? "Close" : "Edit"}
-                        </Button>
-                        <ActionForm
-                          path={`${P}/archive-runbook-template`}
-                          reset={false}
-                        >
-                          <input
-                            type="hidden"
-                            name="templateId"
-                            value={template.id}
-                          />
-                          <ConfirmButton
-                            title="Archive runbook template?"
-                            description={`Archiving ${template.name} (v${template.version}) hides it from the procedure library and stops it from being applied to new engagements. Existing engagement runbooks keep their snapshot.`}
-                            confirmLabel="Archive runbook"
-                          >
-                            Archive
-                          </ConfirmButton>
-                        </ActionForm>
+                        <RunbookForm
+                          template={template}
+                          onDone={() => setEditingId(null)}
+                        />
                       </div>
                     ) : null}
-                  </div>
-                  {canManageTemplates && editingId === template.id ? (
-                    <div className="mt-4 rounded-lg border">
-                      {template.status === "published" ? (
-                        <p className="px-5 pb-1 pt-5 text-sm text-slate-600">
-                          Saving makes a new draft. Version {template.version}{" "}
-                          stays in use until you publish that draft, which then
-                          replaces it.
-                        </p>
-                      ) : null}
-                      <RunbookForm
-                        template={template}
-                        onDone={() => setEditingId(null)}
-                      />
-                    </div>
-                  ) : null}
-                  <ol className="mt-4 grid gap-2 lg:grid-cols-2">
-                    {template.steps.map((step) => (
-                      <li
-                        key={step.id}
-                        className="rounded-md border p-3 text-sm"
-                      >
-                        <span className="font-medium">
-                          {step.position}. {step.title}
-                        </span>
-                        <p className="mt-1 text-xs text-slate-500">
-                          {step.procedure}
-                        </p>
-                      </li>
-                    ))}
-                  </ol>
-                </article>
-              ))}
+                    <ol className="mt-4 grid gap-2 lg:grid-cols-2">
+                      {template.steps.map((step) => (
+                        <li
+                          key={step.id}
+                          className="rounded-md border p-3 text-sm"
+                        >
+                          <span className="font-medium">
+                            {step.position}. {step.title}
+                          </span>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {step.procedure}
+                          </p>
+                        </li>
+                      ))}
+                    </ol>
+                  </article>
+                );
+              })}
             </div>
           ) : templates.length ? (
             <p className="p-8 text-center text-sm text-slate-500">

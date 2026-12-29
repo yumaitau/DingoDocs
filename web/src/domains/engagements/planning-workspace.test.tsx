@@ -1405,4 +1405,66 @@ describe("EngagementPage", () => {
     expect(screen.getByLabelText("Program")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
+
+  it("redirects published runbook editing to the existing draft when a draft with the same name exists", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          canManageTemplates: true,
+          templates: [
+            {
+              id: "rb-v1",
+              name: "Web App Baseline",
+              description: "Published baseline",
+              version: 1,
+              status: "published",
+              assessmentTypes: ["Web"],
+              steps: [
+                {
+                  id: "s-1",
+                  position: 1,
+                  title: "Check TLS",
+                  procedure: "Verify ciphers",
+                  required: true,
+                },
+              ],
+            },
+            {
+              id: "rb-v2",
+              name: "Web App Baseline",
+              description: "Draft revision",
+              version: 2,
+              status: "draft",
+              assessmentTypes: ["Web"],
+              steps: [
+                {
+                  id: "s-2",
+                  position: 1,
+                  title: "Check TLS & HSTS",
+                  procedure: "Verify ciphers and HSTS",
+                  required: true,
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    renderRoutes(
+      [{ path: "/runbooks", element: <RunbooksPage /> }],
+      "/runbooks",
+    );
+    const editDraftBtn = await screen.findByRole("button", {
+      name: "Edit draft v2",
+    });
+    expect(
+      screen.queryByRole("button", { name: "Edit Web App Baseline v1" }),
+    ).toBeNull();
+
+    fireEvent.click(editDraftBtn);
+    expect(
+      await screen.findByRole("button", { name: "Save changes" }),
+    ).toBeInTheDocument();
+  });
 });

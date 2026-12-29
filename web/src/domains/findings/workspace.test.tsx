@@ -743,4 +743,25 @@ describe("findings workspace sections", () => {
     ).toBeNull();
     expect(screen.queryByText("Create annotated version")).toBeNull();
   });
+
+  it("limits EvidenceUploadZone classifications to uploadClassifications when provided", async () => {
+    respond(200, {
+      assets: [],
+      canUploadEvidence: true,
+      uploadClassifications: ["internal"],
+      evidence: [],
+    });
+    mount(<EvidenceSection {...props} />);
+    const uploadHeading = await screen.findByRole("heading", {
+      name: "Upload evidence",
+    });
+    const uploadForm = uploadHeading.closest("form")!;
+    const select = within(uploadForm).getByLabelText(
+      "Classification",
+    ) as HTMLSelectElement;
+    expect(select).toHaveValue("internal");
+    expect(Array.from(select.options).map((option) => option.value)).toEqual([
+      "internal",
+    ]);
+  });
 });

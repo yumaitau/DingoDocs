@@ -654,9 +654,10 @@ type EvidenceRow struct {
 
 // EvidenceSectionData is what EvidenceSection rendered from.
 type EvidenceSectionData struct {
-	Evidence          []EvidenceRow     `json:"evidence"`
-	Assets            []engagementAsset `json:"assets"`
-	CanUploadEvidence bool              `json:"canUploadEvidence"`
+	Evidence              []EvidenceRow     `json:"evidence"`
+	Assets                []engagementAsset `json:"assets"`
+	CanUploadEvidence     bool              `json:"canUploadEvidence"`
+	UploadClassifications []string          `json:"uploadClassifications,omitempty"`
 }
 
 // GET /api/app/findings/engagements/{id}/evidence
@@ -692,6 +693,13 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := EvidenceSectionData{Evidence: make([]EvidenceRow, len(rows)), Assets: assets, CanUploadEvidence: canUpload}
+	if canUpload {
+		if viewer.CanViewRestricted {
+			data.UploadClassifications = []string{"restricted", "internal", "client_visible"}
+		} else {
+			data.UploadClassifications = []string{"internal"}
+		}
+	}
 	for i, e := range rows {
 		data.Evidence[i] = EvidenceRow{ID: e.ID, OriginalFilename: e.OriginalFilename, MediaType: e.MediaType,
 			Classification: e.Classification, MalwareScanStatus: e.MalwareScanStatus, QuarantinedAt: e.QuarantinedAt,

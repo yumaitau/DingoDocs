@@ -576,6 +576,32 @@ values ($1,'scanner','dd_svc_',$2,$3,$4,'service',$5)`, orgA, authz.TokenHash(sv
 		if matrix.ClientID == nil || *matrix.ClientID != client || matrix.Version != 1 || !matrix.IsDefault {
 			t.Fatal(matrix)
 		}
+		// Revising the same matrix supersedes v1; saving a new v1 matrix as default
+		// clears is_default on prior defaults in the same scope so the new matrix wins.
+		v2 := must(tenant(f, orgA, func(ctx context.Context) (RiskMatrix, error) {
+			return f.svc.CreateRiskMatrix(ctx, author, client, "Client risk", json.RawMessage(def), true)
+		}))
+		if v2.Version != 2 || !v2.IsDefault {
+			t.Fatalf("v2 = %+v", v2)
+		}
+		defCritical := `{"likelihood":[{"key":"likely","label":"Likely","order":1}],"impact":[{"key":"major","label":"Major","order":1}],"ratings":[{"likelihood":"likely","impact":"major","severity":"critical","label":"Critical","colour":"#991b1b"}]}`
+		replacement := must(tenant(f, orgA, func(ctx context.Context) (RiskMatrix, error) {
+			return f.svc.CreateRiskMatrix(ctx, author, client, "Replacement risk", json.RawMessage(defCritical), true)
+		}))
+		if replacement.Version != 1 || !replacement.IsDefault {
+			t.Fatalf("replacement = %+v", replacement)
+		}
+		var defaultCount, activeClientRisk int
+		if err := f.pool.QueryRow(context.Background(), `select count(*) from risk_matrices where organisation_id = $1 and client_id = $2 and is_default = true`, orgA, client).Scan(&defaultCount); err != nil || defaultCount != 1 {
+			t.Fatalf("defaultCount = %d (err=%v), want 1", defaultCount, err)
+		}
+		if err := f.pool.QueryRow(context.Background(), `select count(*) from risk_matrices where organisation_id = $1 and name = 'Client risk' and superseded_at is null`, orgA).Scan(&activeClientRisk); err != nil || activeClientRisk != 1 {
+			t.Fatalf("activeClientRisk = %d (err=%v), want 1", activeClientRisk, err)
+		}
+		// Restore Client risk (high) as default so downstream assertions below expect high.
+		_ = must(tenant(f, orgA, func(ctx context.Context) (RiskMatrix, error) {
+			return f.svc.CreateRiskMatrix(ctx, author, client, "Client risk", json.RawMessage(def), true)
+		}))
 		_, err := tenant(f, orgA, func(ctx context.Context) (RiskMatrix, error) {
 			return f.svc.CreateRiskMatrix(ctx, author, "", "Invalid", json.RawMessage(`{"likelihood":[{"key":"likely","label":"","order":1}],"impact":[{"key":"major","label":"Major","order":1}],"ratings":[]}`), false)
 		})

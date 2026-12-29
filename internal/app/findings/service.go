@@ -1595,19 +1595,36 @@ func (s *Service) CreateRiskMatrix(ctx context.Context, a Actor, clientID, name 
 			}
 			client = clientID
 		}
+		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, "risk_matrix_scope:"+a.OrganisationID+":"+clientID); err != nil {
+			return err
+		}
 		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, "risk_matrix:"+a.OrganisationID+":"+name); err != nil {
 			return err
 		}
 		var latest int
-		err := q.QueryRow(ctx, `select version from risk_matrices where organisation_id = $1 and name = $2
-order by version desc, id desc limit 1 for update`, a.OrganisationID, name).Scan(&latest)
-		if err != nil && !db.IsNoRows(err) {
+		err := q.QueryRow(ctx, `select coalesce(max(version), 0) from risk_matrices where organisation_id = $1 and name = $2`, a.OrganisationID, name).Scan(&latest)
+		if err != nil {
 			return err
 		}
 		out, err = scanRiskMatrix(q.QueryRow(ctx, `insert into risk_matrices
 (organisation_id, client_id, name, definition, is_default, version, created_by) values ($1,$2,$3,$4,$5,$6,$7)
 returning `+riskMatrixColumns, a.OrganisationID, client, name, definition, isDefault, latest+1, a.UserID))
-		return err
+		if err != nil {
+			return err
+		}
+		if latest > 0 {
+			if _, err := q.Exec(ctx, `update risk_matrices set superseded_at = now(), is_default = false
+where organisation_id = $1 and client_id is not distinct from $2 and name = $3 and id <> $4 and superseded_at is null`, a.OrganisationID, client, name, out.ID); err != nil {
+				return err
+			}
+		}
+		if isDefault {
+			if _, err := q.Exec(ctx, `update risk_matrices set is_default = false
+where organisation_id = $1 and client_id is not distinct from $2 and id <> $3 and is_default = true`, a.OrganisationID, client, out.ID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	return out, err
 }
