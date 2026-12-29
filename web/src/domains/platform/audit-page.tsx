@@ -43,6 +43,13 @@ function auditPageRange({ page, pageSize, total }: AuditPagination) {
   return `${first} to ${Math.min(first + pageSize - 1, total)} of ${total} events`;
 }
 
+/** Navigation seam used by CSV redirects so tests do not redefine jsdom's unforgeable window.location. */
+export const auditNavigation = {
+  replace(url: string) {
+    window.location.replace(url);
+  },
+};
+
 export default function AuditPage() {
   usePageTitle(null);
   const { search } = useLocation();
@@ -66,8 +73,10 @@ export default function AuditPage() {
     : null;
   // ?format=csv redirected to the export route in the Next page.
   useEffect(() => {
-    if (wantsCsv && csvHref) window.location.replace(csvHref);
-  }, [wantsCsv, csvHref]);
+    if (wantsCsv && csvHref && !isPlaceholderData) {
+      auditNavigation.replace(csvHref);
+    }
+  }, [wantsCsv, csvHref, isPlaceholderData]);
   if (!data || wantsCsv) return <PageLoading />;
   const { filters, rows } = data;
   const pagination: AuditPagination = data.pagination ?? {

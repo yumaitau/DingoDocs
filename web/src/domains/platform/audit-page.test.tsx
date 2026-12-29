@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import AuditPage from "./audit-page";
+import AuditPage, { auditNavigation } from "./audit-page";
 
 function renderAudit(initial = "/audit") {
   const router = createMemoryRouter(
@@ -128,5 +128,55 @@ describe("audit page", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "51 to 100 of 120 events",
     );
+  });
+
+  it("waits for fresh audit data before redirecting ?format=csv", async () => {
+    const replace = vi
+      .spyOn(auditNavigation, "replace")
+      .mockImplementation(() => {});
+    let resolveCsv!: (value: Response) => void;
+    const fetchMock = vi.fn((url: string) => {
+      const search = new URL(url, "http://localhost").searchParams;
+      if (search.get("format") === "csv") {
+        return new Promise<Response>((resolve) => {
+          resolveCsv = resolve;
+        });
+      }
+      return Promise.resolve(
+        Response.json({
+          filters: { q: "", action: "a", targetType: "", format: "" },
+          csvHref: "/api/exports/audit?action=a&format=csv",
+          rows: [],
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const router = renderAudit("/audit?action=a");
+      expect(
+        await screen.findByRole("heading", { name: "Audit Log" }),
+      ).toBeInTheDocument();
+
+      await router.navigate("/audit?action=b&format=csv");
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(replace).not.toHaveBeenCalled();
+
+      resolveCsv(
+        Response.json({
+          filters: { q: "", action: "b", targetType: "", format: "csv" },
+          csvHref: "/api/exports/audit?action=b&format=csv",
+          rows: [],
+        }),
+      );
+      await waitFor(() =>
+        expect(replace).toHaveBeenCalledWith(
+          "/api/exports/audit?action=b&format=csv",
+        ),
+      );
+      expect(replace).toHaveBeenCalledTimes(1);
+    } finally {
+      replace.mockRestore();
+    }
   });
 });
