@@ -259,6 +259,154 @@ func PoCExploitTemplate() TemplateDefinition {
 	}, "PoC exploit write-up")
 }
 
+// RedTeamReportTemplate provides a narrative-first red team exercise report
+// covering objectives, Rules of Engagement, attack timeline, attack path,
+// detection observations, cleanup tracking, and prioritised recommendations.
+func RedTeamReportTemplate() TemplateDefinition {
+	return TemplateDefinition{
+		Sections: []SectionDefinition{
+			sec("cover", "cover", ""),
+			sec("document-control", "document_control", "Document control"),
+			secC("confidentiality", "confidentiality", "Confidentiality and distribution", DefaultConfidentialityNotice),
+			withBreak(sec("toc", "table_of_contents", "Table of contents")),
+			secC("executive-summary", "executive_summary", "Executive summary", ""),
+			secC("objectives-roe", "prose", "Objectives and rules of engagement",
+				"Engagement objectives:\n{{engagement.objectives}}\n\nApproved constraints and exclusions:\n{{engagement.constraints}}\n\nOperations were performed between {{engagement.startDate}} and {{engagement.endDate}} from approved source infrastructure under the signed Rules of Engagement."),
+			secC("attack-path", "prose", "Attack path narrative",
+				"Summarise the end-to-end adversary emulation path: initial access, execution, persistence, privilege escalation, lateral movement, and objective completion. Highlight the key choke points where defensive controls could have disrupted the chain."),
+			secC("narrative-timeline", "prose", "Operations timeline and deconfliction",
+				"Record key red team milestones with timestamps (UTC), operator, source and destination hosts, tools used, and MITRE ATT&CK technique IDs to support blue-team deconfliction."),
+			withCondition(sec("severity-chart", "chart", "Finding severity overview"), "hasFindings"),
+			withBreak(sec("findings", "findings", "Technical findings")),
+			secC("detections", "prose", "Detection and response observations",
+				"Document which adversary actions generated telemetry, alerts, or blocks, time to detect and respond, and blind spots observed across endpoint, identity, and network monitoring."),
+			sec("recommendations", "recommendations", "Prioritised recommendations"),
+			secC("cleanup", "prose", "Cleanup and artefact verification",
+				"List all test accounts, scheduled tasks, dropped artefacts, and configuration changes introduced during the exercise, along with confirmation of removal or client sign-off."),
+			sec("assets", "assets", "Assessed and impacted assets"),
+			withCondition(sec("evidence", "evidence", "Evidence register"), "hasEvidence"),
+			withBreak(sec("glossary", "glossary", "Appendix A: Glossary")),
+			sec("contacts", "contacts", "Appendix B: Contacts"),
+		},
+		Variables: map[string]string{},
+		Branding: Branding{
+			PrimaryColour: "#5c1d1d",
+			AccentColour:  "#d59b2d",
+			WhiteLabel:    ptr(true),
+			Tagline:       ptr("Red team exercise report"),
+		},
+		Typography:     Typography{BodyFont: "Arial", HeadingFont: "Arial", BodySize: 11},
+		Header:         PageHeader{Left: ptr("{{organisation.name}}"), Right: ptr("{{report.classification}}"), ShowRule: ptr(true)},
+		Footer:         PageFooter{Left: ptr("{{engagement.reference}}"), ShowPageNumbers: ptr(true)},
+		Watermark:      ptr("CONFIDENTIAL"),
+		Classification: "Confidential",
+		Approvals: []Approval{
+			{Role: "peer_reviewer", Required: true},
+			{Role: "quality_assurance", Required: true},
+		},
+		Signatures: []Signature{
+			{"Prepared by", "Red team lead"},
+			{"Approved by", "Quality assurance"},
+			{"Accepted by", "Client representative"},
+		},
+	}
+}
+
+// PurpleTeamReportTemplate provides a collaborative purple team exercise
+// report focused on ATT&CK scenarios, detection telemetry, and engineering uplift.
+func PurpleTeamReportTemplate() TemplateDefinition {
+	return TemplateDefinition{
+		Sections: []SectionDefinition{
+			sec("cover", "cover", ""),
+			sec("document-control", "document_control", "Document control"),
+			secC("confidentiality", "confidentiality", "Confidentiality and distribution", DefaultConfidentialityNotice),
+			withBreak(sec("toc", "table_of_contents", "Table of contents")),
+			secC("executive-summary", "executive_summary", "Executive summary", ""),
+			secC("exercise-scope", "prose", "Exercise objectives and rules of engagement",
+				"Exercise objectives:\n{{engagement.objectives}}\n\nTesting window: {{engagement.startDate}} to {{engagement.endDate}}. Red and blue teams collaborated to validate prevention, telemetry, and detection coverage across prioritised MITRE ATT&CK techniques."),
+			sec("scope", "scope", "In-scope systems and telemetry sources"),
+			secC("scenario-timeline", "prose", "ATT&CK test scenarios and execution log",
+				"List each emulated technique, execution time, source and target hosts, tooling, and whether the action was prevented, alerted, logged, or missed."),
+			secC("detection-outcomes", "prose", "Detection and telemetry scorecard",
+				"Summarise overall prevention, alert, and telemetry rates by MITRE ATT&CK tactic, noting mean time to detect and high-priority visibility gaps."),
+			withCondition(sec("severity-chart", "chart", "Control gap severity overview"), "hasFindings"),
+			withBreak(sec("findings", "findings", "Control gaps and technical findings")),
+			sec("compliance", "compliance", "Framework and compliance mapping"),
+			sec("recommendations", "recommendations", "Detection engineering and hardening recommendations"),
+			sec("assets", "assets", "Assessed assets"),
+			withCondition(sec("evidence", "evidence", "Evidence register"), "hasEvidence"),
+			sec("contacts", "contacts", "Contacts"),
+		},
+		Variables: map[string]string{},
+		Branding: Branding{
+			PrimaryColour: "#3b235a",
+			AccentColour:  "#d59b2d",
+			WhiteLabel:    ptr(true),
+			Tagline:       ptr("Purple team exercise report"),
+		},
+		Typography:     Typography{BodyFont: "Arial", HeadingFont: "Arial", BodySize: 11},
+		Header:         PageHeader{Left: ptr("{{organisation.name}}"), Right: ptr("{{report.classification}}"), ShowRule: ptr(true)},
+		Footer:         PageFooter{Left: ptr("{{engagement.reference}}"), ShowPageNumbers: ptr(true)},
+		Watermark:      ptr("CONFIDENTIAL"),
+		Classification: "Confidential",
+		Approvals: []Approval{
+			{Role: "peer_reviewer", Required: true},
+			{Role: "quality_assurance", Required: true},
+		},
+		Signatures: []Signature{
+			{"Prepared by", "Exercise lead"},
+			{"Reviewed by", "Blue team lead"},
+			{"Accepted by", "Client representative"},
+		},
+	}
+}
+
+// EssentialEightReportTemplate provides an Australian Signals Directorate (ASD)
+// Essential Eight and Information Security Manual (ISM) assurance report starter.
+func EssentialEightReportTemplate() TemplateDefinition {
+	return TemplateDefinition{
+		Sections: []SectionDefinition{
+			sec("cover", "cover", ""),
+			sec("document-control", "document_control", "Document control"),
+			secC("confidentiality", "confidentiality", "Confidentiality and distribution", DefaultConfidentialityNotice),
+			withBreak(sec("toc", "table_of_contents", "Table of contents")),
+			secC("executive-summary", "executive_summary", "Executive summary", ""),
+			secC("maturity-overview", "prose", "Essential Eight maturity summary",
+				"Assess each ASD Essential Eight mitigation strategy against the target maturity level (Maturity Level One, Two, or Three):\n\n1. Patch applications\n2. Patch operating systems\n3. Multi-factor authentication\n4. Restrict administrative privileges\n5. Application control\n6. Restrict Microsoft Office macros\n7. User application hardening\n8. Regular backups\n\nRecord the assessed maturity level, key evidence, and any compensating ASD ISM controls for each strategy."),
+			sec("scope", "scope", "Assessment scope"),
+			sec("compliance", "compliance", "ASD ISM and Essential Eight control mapping"),
+			withCondition(sec("severity-chart", "chart", "Control gap severity overview"), "hasFindings"),
+			withBreak(sec("findings", "findings", "Technical findings and control gaps")),
+			sec("recommendations", "recommendations", "Prioritised maturity uplift roadmap"),
+			sec("assets", "assets", "Assessed systems"),
+			withCondition(sec("evidence", "evidence", "Evidence register"), "hasEvidence"),
+			withBreak(sec("glossary", "glossary", "Appendix A: Glossary")),
+			sec("contacts", "contacts", "Appendix B: Contacts"),
+		},
+		Variables: map[string]string{},
+		Branding: Branding{
+			PrimaryColour: "#12453b",
+			AccentColour:  "#d59b2d",
+			WhiteLabel:    ptr(true),
+			Tagline:       ptr("Essential Eight and ISM assurance report"),
+		},
+		Typography:     Typography{BodyFont: "Arial", HeadingFont: "Arial", BodySize: 11},
+		Header:         PageHeader{Left: ptr("{{organisation.name}}"), Right: ptr("{{report.classification}}"), ShowRule: ptr(true)},
+		Footer:         PageFooter{Left: ptr("{{engagement.reference}}"), ShowPageNumbers: ptr(true)},
+		Watermark:      ptr("OFFICIAL: Sensitive"),
+		Classification: "OFFICIAL: Sensitive",
+		Approvals: []Approval{
+			{Role: "peer_reviewer", Required: true},
+			{Role: "quality_assurance", Required: true},
+		},
+		Signatures: []Signature{
+			{"Prepared by", "Lead assessor"},
+			{"Approved by", "Quality assurance"},
+			{"Accepted by", "Client representative"},
+		},
+	}
+}
+
 // BlankTemplate mirrors the editor's "blank" starter.
 func BlankTemplate() TemplateDefinition {
 	t := ProfessionalPentestTemplate()
@@ -269,11 +417,14 @@ func BlankTemplate() TemplateDefinition {
 // Starters is the editor's "Start from" catalogue.
 func Starters() map[string]TemplateDefinition {
 	return map[string]TemplateDefinition{
-		"osai":         OSAIReportTemplate(),
-		"pentest":      ProfessionalPentestTemplate(),
-		"cve-advisory": CVEAdvisoryTemplate(),
-		"poc-exploit":  PoCExploitTemplate(),
-		"blank":        BlankTemplate(),
+		"osai":            OSAIReportTemplate(),
+		"pentest":         ProfessionalPentestTemplate(),
+		"red-team":        RedTeamReportTemplate(),
+		"purple-team":     PurpleTeamReportTemplate(),
+		"essential-eight": EssentialEightReportTemplate(),
+		"cve-advisory":    CVEAdvisoryTemplate(),
+		"poc-exploit":     PoCExploitTemplate(),
+		"blank":           BlankTemplate(),
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"dingodocs/internal/naturalsort"
@@ -557,8 +558,88 @@ func structuredSection(m *DocumentModel, t string) *structured {
 			rows = append(rows, []string{r.Role, r.Name, deref(r.Email), deref(r.Phone)})
 		}
 		return &structured{kind: "table", headers: []string{"Role", "Name", "Email", "Phone"}, rows: rows}
+	case "compliance":
+		return complianceSection(m.Findings)
 	}
 	return nil
+}
+
+func complianceSection(findings []FindingModel) *structured {
+	type bucket struct {
+		label       string
+		identifiers []string
+		rank        int
+		severity    string
+	}
+	rankOf := func(sev string) int {
+		for i, s := range severityOrder {
+			if s == sev {
+				return i
+			}
+		}
+		return len(severityOrder)
+	}
+	byLabel := map[string]*bucket{}
+	add := func(label string, f FindingModel) {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			return
+		}
+		b, ok := byLabel[label]
+		if !ok {
+			b = &bucket{label: label, rank: len(severityOrder)}
+			byLabel[label] = b
+		}
+		if !slices.Contains(b.identifiers, f.Identifier) {
+			b.identifiers = append(b.identifiers, f.Identifier)
+		}
+		if r := rankOf(f.Severity); r < b.rank {
+			b.rank = r
+			b.severity = f.Severity
+		}
+	}
+	for _, f := range findings {
+		for _, tag := range f.ComplianceTags {
+			add(tag, f)
+		}
+		for _, raw := range f.Mappings {
+			var mp struct {
+				Framework string `json:"framework"`
+				Control   string `json:"control"`
+			}
+			if json.Unmarshal(raw, &mp) == nil && strings.TrimSpace(mp.Framework) != "" {
+				lbl := strings.TrimSpace(mp.Framework)
+				if c := strings.TrimSpace(mp.Control); c != "" {
+					lbl += ": " + c
+				}
+				add(lbl, f)
+			}
+		}
+	}
+	buckets := make([]*bucket, 0, len(byLabel))
+	for _, b := range byLabel {
+		buckets = append(buckets, b)
+	}
+	sort.Slice(buckets, func(i, j int) bool {
+		if buckets[i].rank != buckets[j].rank {
+			return buckets[i].rank < buckets[j].rank
+		}
+		return buckets[i].label < buckets[j].label
+	})
+	rows := make([][]string, 0, len(buckets))
+	for _, b := range buckets {
+		rows = append(rows, []string{
+			b.label,
+			strings.Join(b.identifiers, ", "),
+			strconv.Itoa(len(b.identifiers)),
+			displayLabel(b.severity),
+		})
+	}
+	return &structured{
+		kind:    "table",
+		headers: []string{"Framework / Control", "Findings", "Count", "Highest Severity"},
+		rows:    rows,
+	}
 }
 
 // blankOnPurposePattern finds titles of text sections that are printed empty so

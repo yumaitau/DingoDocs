@@ -46,7 +46,11 @@ const complianceOptions = [
   "NIST CSF",
   "CMMC",
   "DORA",
+  "ASD ISM",
   "Essential Eight",
+  "Essential Eight ML1",
+  "Essential Eight ML2",
+  "Essential Eight ML3",
 ] as const;
 
 type Comment = {

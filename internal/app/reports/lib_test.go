@@ -3,6 +3,7 @@ package reports
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -160,6 +161,59 @@ func TestProfessionalTemplate(t *testing.T) {
 	}
 	if n := len(BlankTemplate().Sections); n != 1 {
 		t.Fatal(n)
+	}
+
+	// Red team, purple team, and Essential Eight / ISM starter templates all pass
+	// section validation, have unique IDs, and contain zero em dashes.
+	starters := Starters()
+	for _, key := range []string{"red-team", "purple-team", "essential-eight"} {
+		tpl, ok := starters[key]
+		if !ok {
+			t.Fatalf("missing starter %q", key)
+		}
+		if _, err := ParseReportSections(tpl.Sections); err != nil {
+			t.Fatalf("starter %q invalid sections: %v", key, err)
+		}
+		raw, _ := json.Marshal(tpl)
+		if strings.Contains(string(raw), "—") {
+			t.Fatalf("starter %q contains em dash", key)
+		}
+	}
+
+	// Compliance structured section aggregates ComplianceTags and Mappings, orders
+	// by highest severity, and filters out withheld findings in client portal mode.
+	m := &DocumentModel{
+		Title:          "Assurance Test",
+		Classification: "OFFICIAL: Sensitive",
+		Sections: []ModelSection{
+			{Definition: sec("compliance", "compliance", "ASD ISM and Essential Eight control mapping")},
+		},
+		Findings: []FindingModel{
+			{
+				Identifier:     "F-001",
+				Title:          "Unrestricted PowerShell",
+				Severity:       "high",
+				ComplianceTags: []string{"Essential Eight ML1", "ASD ISM"},
+				Mappings:       []json.RawMessage{json.RawMessage(`{"framework":"ASD ISM","control":"ISM-1621"}`)},
+			},
+			{
+				Identifier:     "F-002",
+				Title:          "Missing MFA on VPN",
+				Severity:       "critical",
+				ComplianceTags: []string{"Essential Eight ML2", "ASD ISM"},
+			},
+		},
+	}
+	html := RenderHTML(m)
+	for _, want := range []string{"ASD ISM: ISM-1621", "Essential Eight ML1", "Essential Eight ML2", "F-001, F-002"} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("compliance section HTML missing %q", want)
+		}
+	}
+	filtered := FilterClientReportModel(m, map[string]bool{"F-001": true}, map[string]bool{})
+	filteredHTML := RenderHTML(filtered)
+	if strings.Contains(filteredHTML, "F-002") || strings.Contains(filteredHTML, "Essential Eight ML2") {
+		t.Fatalf("client-filtered compliance table leaked withheld finding F-002")
 	}
 }
 

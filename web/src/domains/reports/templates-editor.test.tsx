@@ -465,4 +465,55 @@ describe("ReportLayoutEditor", () => {
       "sec-prose",
     ]);
   });
+
+  it("offers red-team, purple-team, and essential-eight starters in Start from", async () => {
+    const redTeam = {
+      ...sampleDefinition(),
+      sections: [
+        { id: "attack-path", type: "prose", title: "Attack path narrative" },
+      ],
+    };
+    const purpleTeam = {
+      ...sampleDefinition(),
+      sections: [
+        { id: "compliance", type: "compliance", title: "Framework mapping" },
+      ],
+    };
+    const essentialEight = {
+      ...sampleDefinition(),
+      classification: "OFFICIAL: Sensitive",
+      sections: [
+        {
+          id: "maturity-overview",
+          type: "prose",
+          title: "Essential Eight maturity summary",
+        },
+      ],
+    };
+    render(
+      <ReportLayoutEditor
+        initialDefinition={sampleDefinition()}
+        starters={{
+          pentest: sampleDefinition(),
+          "red-team": redTeam,
+          "purple-team": purpleTeam,
+          "essential-eight": essentialEight,
+        }}
+        onSave={async () => undefined}
+        submitLabel="Save template"
+      />,
+    );
+    const select = screen.getByLabelText(/^Start from/) as HTMLSelectElement;
+    const values = Array.from(select.options).map((o) => o.value);
+    expect(values).toEqual(
+      expect.arrayContaining(["red-team", "purple-team", "essential-eight"]),
+    );
+    fireEvent.change(select, { target: { value: "essential-eight" } });
+    expect(
+      await screen.findByText("Starter loaded. Save to keep this layout."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Classification")).toHaveValue(
+      "OFFICIAL: Sensitive",
+    );
+  });
 });

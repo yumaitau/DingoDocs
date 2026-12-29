@@ -36,6 +36,7 @@ const palette = [
   "image",
   "page_break",
   "findings",
+  "compliance",
   "scope",
   "evidence",
   "table_of_contents",
@@ -146,6 +147,11 @@ export function ReportLayoutEditor({
             </option>
             <option value="osai">OSAI exam report</option>
             <option value="pentest">Professional penetration test</option>
+            <option value="red-team">Red team exercise</option>
+            <option value="purple-team">Purple team exercise</option>
+            <option value="essential-eight">
+              Essential Eight and ISM assurance
+            </option>
             <option value="cve-advisory">CVE security advisory</option>
             <option value="poc-exploit">PoC exploit write-up</option>
             <option value="blank">Blank report</option>

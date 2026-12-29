@@ -984,7 +984,10 @@ func parseJSDate(value string) (*time.Time, error) {
 	return nil, apperr.ValidationField("dueAt", "Invalid date")
 }
 
-var complianceTags = []string{"PCI DSS", "ISO 27001", "SOC 2", "NIST CSF", "CMMC", "DORA", "Essential Eight"}
+var complianceTags = []string{
+	"PCI DSS", "ISO 27001", "SOC 2", "NIST CSF", "CMMC", "DORA",
+	"ASD ISM", "Essential Eight", "Essential Eight ML1", "Essential Eight ML2", "Essential Eight ML3",
+}
 
 // POST /api/app/findings/findings/{id}/narrative (updateFindingNarrativeAction)
 func (x *actions) updateNarrative(w http.ResponseWriter, r *http.Request) {
