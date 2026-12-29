@@ -509,6 +509,13 @@ select $1, email, 'consultant', gen_random_uuid()::text, now() + interval '1 day
 		if r := e.do("PATCH", "/api/scim/v2/Groups/T3duZXJz", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Add","path":"members","value":[{"value":"`+ids["outsider"]+`"}]}]}`, auth); r.Code != 200 || strings.Contains(r.Body.String(), `"members"`) {
 			t.Fatalf("protected group PATCH /Groups/{id} must ignore role elevation: %d %s", r.Code, r.Body.String())
 		}
+		// Unknown /Groups/{id} returns 404, and body.displayName cannot retarget /Groups/{id}.
+		if r := e.do("PATCH", "/api/scim/v2/Groups/unknown-group", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"displayName":"Leads","Operations":[{"op":"Add","path":"members","value":[{"value":"`+ids["outsider"]+`"}]}]}`, auth); r.Code != 404 {
+			t.Fatalf("PATCH unknown /Groups/{id} => %d %s, want 404", r.Code, r.Body.String())
+		}
+		if r := e.do("PATCH", "/api/scim/v2/Groups/T3duZXJz", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"displayName":"Leads","Operations":[{"op":"Add","path":"members","value":[{"value":"`+ids["outsider"]+`"}]}]}`, auth); r.Code != 200 || !strings.Contains(r.Body.String(), `"displayName":"Owners"`) || strings.Contains(r.Body.String(), `"members"`) {
+			t.Fatalf("PATCH /Groups/{id} must not allow body.displayName to override URL group id: %d %s", r.Code, r.Body.String())
+		}
 		// A replaced token stops working.
 		_, token2, _, _ := svc.CreateScimToken(ctx, ids["orgA"], ids["owner"])
 		if r := e.do("GET", "/api/scim/v2/Groups", "", auth); r.Code != 401 {

@@ -112,7 +112,7 @@ export function useStateAction(
         ...(invalidate ? [invalidate] : []),
         ...(options?.alsoInvalidate ?? []),
       ];
-      if (keys.length) {
+      if (!next.error && keys.length) {
         await Promise.all(
           keys.map((queryKey) => client.invalidateQueries({ queryKey })),
         );

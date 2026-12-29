@@ -491,4 +491,131 @@ describe("settings page member roles", () => {
       screen.getByText(/new-cons@example\.test · consultant · expires 30 Dec/),
     ).toBeVisible();
   });
+
+  it("keeps typed SSO edits across sibling saves and stale-settings conflict errors", async () => {
+    let orgUpdatedAt = "2026-12-30T01:00:00.000Z";
+    let dataRegion = "ap-southeast-2";
+    let settingsCalls = 0;
+    const ssoBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/app/platform/settings") {
+          settingsCalls += 1;
+          return json({
+            organisationName: "Redbank Security",
+            organisationUpdatedAt: orgUpdatedAt,
+            userId: "admin-1",
+            grantableRoles: ["organisation_administrator", "consultant"],
+            members: [],
+            pendingInvitations: [],
+            retentionPreview: [],
+            retentionBytesLabel: "0",
+            activeHolds: [],
+            dataRegion,
+            mfaMode: "optional",
+            mfaGracePeriodDays: 0,
+            jira: { configured: false },
+            scimDomains: [],
+            saml: {
+              entityId: "https://app.example.invalid/saml/redbank",
+              acsUrl:
+                "https://app.example.invalid/api/auth/sso/saml/redbank/acs",
+              metadataUrl:
+                "https://app.example.invalid/api/auth/sso/saml/redbank/metadata",
+              loginUrl:
+                "https://app.example.invalid/api/auth/sso/saml/redbank/login",
+            },
+            sso: {
+              protocol: "saml",
+              issuer: "https://old-idp.example.invalid",
+              clientId: "old-client",
+              entryPoint: "https://old-idp.example.invalid/sso",
+              hasCertificate: true,
+              scimGroupRolesJson: null,
+              groupRolesJson: null,
+              emailAttribute: null,
+              groupsAttribute: null,
+              jitProvisioning: false,
+              allowIdpInitiated: false,
+              idpEnforcesMfa: false,
+            },
+          });
+        }
+        if (url === "/api/app/platform/update-data-region") {
+          const body = JSON.parse(String(init?.body)) as { dataRegion: string };
+          dataRegion = body.dataRegion;
+          orgUpdatedAt = "2026-12-30T01:05:00.000Z";
+          return json({ ok: true });
+        }
+        if (url === "/api/app/platform/save-sso-policy") {
+          ssoBodies.push(
+            JSON.parse(String(init?.body)) as Record<string, unknown>,
+          );
+          return json({
+            ok: true,
+            data: {
+              error:
+                "Organisation settings changed in another window. Reload before saving.",
+            },
+          });
+        }
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/settings"]}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const issuerInput = (await screen.findByLabelText(
+      "Issuer (SAML: IdP entity ID)",
+    )) as HTMLInputElement;
+    expect(issuerInput.value).toBe("https://old-idp.example.invalid");
+
+    // 1. Type unsaved SSO changes, then save sibling Data Region (which bumps organisationUpdatedAt).
+    fireEvent.change(issuerInput, {
+      target: { value: "https://new-idp.example.invalid" },
+    });
+    const regionInput = screen.getByLabelText(
+      "Data region",
+    ) as HTMLInputElement;
+    fireEvent.change(regionInput, { target: { value: "ap-southeast-4" } });
+    fireEvent.submit(regionInput.closest("form")!);
+
+    await waitFor(() => expect(settingsCalls).toBe(2));
+    // Unsaved SSO issuer must not be wiped by sibling save bumping organisationUpdatedAt.
+    expect(
+      (
+        screen.getByLabelText(
+          "Issuer (SAML: IdP entity ID)",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("https://new-idp.example.invalid");
+
+    // 2. Submit SSO: receives the refreshed expectedUpdatedAt and preserves typed input on conflict error.
+    fireEvent.submit(issuerInput.closest("form")!);
+    expect(
+      await screen.findByText(
+        "Organisation settings changed in another window. Reload before saving.",
+      ),
+    ).toBeVisible();
+    expect(ssoBodies).toHaveLength(1);
+    expect(ssoBodies[0]?.expectedUpdatedAt).toBe("2026-12-30T01:05:00.000Z");
+    expect(settingsCalls).toBe(2);
+    expect(
+      (
+        screen.getByLabelText(
+          "Issuer (SAML: IdP entity ID)",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("https://new-idp.example.invalid");
+  });
 });

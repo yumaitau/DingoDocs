@@ -523,7 +523,7 @@ export default function SettingsPage() {
             caller supplies it; buckets are not moved.
           </p>
           <form
-            key={`${data.dataRegion}:${data.organisationUpdatedAt ?? ""}`}
+            key={data.dataRegion}
             onSubmit={region.onSubmit}
             className="mt-4 flex gap-2"
           >
@@ -863,7 +863,7 @@ export function MfaPolicyForm({
   return (
     <div>
       <form
-        key={`${current}:${graceDays}:${expectedUpdatedAt ?? ""}`}
+        key={`${current}:${graceDays}`}
         onSubmit={save.onSubmit}
         className="space-y-3"
       >
@@ -1023,7 +1023,6 @@ export function SsoPolicyForm({
     jitProvisioning,
     allowIdpInitiated,
     idpEnforcesMfa,
-    expectedUpdatedAt,
   });
   return (
     <div>

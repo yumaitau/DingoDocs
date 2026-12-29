@@ -283,16 +283,32 @@ func (h *handler) scimPatchGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	groupID := chi.URLParam(r, "id")
-	if groupID == "" {
+	if groupID != "" {
+		// RFC 7644 /Groups/{id}: resolve strictly from the URL group ID so a
+		// body displayName cannot retarget the patch to a different group, and
+		// return 404 when the group does not exist (matching GET /Groups/{id}).
+		matched := ""
+		for _, g := range ListScimGroups(sc.SecurityPolicy).Resources {
+			if g.ID == groupID {
+				matched = g.DisplayName
+				break
+			}
+		}
+		if matched == "" {
+			WriteScimError(w, 404, "Group not found", "")
+			return
+		}
+		body.DisplayName = &matched
+	} else {
 		if body.ID != nil {
 			groupID = *body.ID
 		} else if body.DisplayName != nil {
 			groupID = *body.DisplayName
 		}
-	}
-	if groupID == "" {
-		WriteScimError(w, 400, "Group id or displayName required", "")
-		return
+		if groupID == "" {
+			WriteScimError(w, 400, "Group id or displayName required", "")
+			return
+		}
 	}
 	var res PatchScimGroupResult
 	err := h.runScim(r.Context(), sc, func(ctx context.Context) error {

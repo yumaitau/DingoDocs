@@ -438,7 +438,7 @@ describe("FindingsSection", () => {
     );
     fireEvent.click(await screen.findByText("Removed findings (1)"));
     expect(screen.getByText("Accidental deletion")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore F-001" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toEqual({
       url: `/api/app/findings/engagements/${engagementProps.engagementId}/restore-findings`,

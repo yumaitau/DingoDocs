@@ -1511,6 +1511,7 @@ function RemovedFindingsPanel({
                   type="submit"
                   size="sm"
                   variant="secondary"
+                  aria-label={`Restore ${item.identifier}`}
                   disabled={restore.pending}
                 >
                   Restore

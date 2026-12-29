@@ -59,7 +59,7 @@ func TestSetupExportsSpansViaOTLPHTTPJSON(t *testing.T) {
 
 	env := map[string]string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT": srv.URL,
-		"OTEL_EXPORTER_OTLP_HEADERS":  "Authorization=Bearer%20secret-token,X-Env=prod",
+		"OTEL_EXPORTER_OTLP_HEADERS":  "Authorization=Bearer%20abc+def/ghi==,X-Env=prod",
 		"OTEL_SERVICE_NAME":           "dingodocs-test",
 	}
 	shutdown := Setup(context.Background(), func(k string) string { return env[k] })
@@ -85,8 +85,8 @@ func TestSetupExportsSpansViaOTLPHTTPJSON(t *testing.T) {
 	if gotPath != "/v1/traces" {
 		t.Fatalf("path = %q, want /v1/traces", gotPath)
 	}
-	if gotAuth != "Bearer secret-token" {
-		t.Fatalf("Authorization = %q, want Bearer secret-token", gotAuth)
+	if gotAuth != "Bearer abc+def/ghi==" {
+		t.Fatalf("Authorization = %q, want Bearer abc+def/ghi==", gotAuth)
 	}
 	if gotContentType != "application/json" {
 		t.Fatalf("Content-Type = %q, want application/json", gotContentType)
@@ -103,5 +103,49 @@ func TestSetupExportsSpansViaOTLPHTTPJSON(t *testing.T) {
 	}
 	if spans[1].Name != "job.fail" || spans[1].Status.Code != 2 || spans[1].Status.Message != "errorString" {
 		t.Fatalf("span[1] = %+v, want job.fail Error(2) errorString", spans[1])
+	}
+}
+
+func TestOTLPExporterDoesNotFollowRedirects(t *testing.T) {
+	followed := false
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		followed = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/steal", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	exp := &otlpHTTPExporter{
+		endpoint: redirector.URL + "/v1/traces",
+		headers:  map[string]string{"Authorization": "Bearer secret"},
+		client: &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}
+	// Trigger a real span export via a synchronous tracer provider.
+	prev := otel.GetTracerProvider()
+	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+	shutdown := Setup(context.Background(), func(k string) string {
+		if k == "OTEL_EXPORTER_OTLP_ENDPOINT" {
+			return redirector.URL
+		}
+		if k == "OTEL_EXPORTER_OTLP_HEADERS" {
+			return "Authorization=Bearer%20secret"
+		}
+		return ""
+	})
+	_ = WithSpan(context.Background(), "job.redirect", nil, func(context.Context) error { return nil })
+	_ = shutdown(context.Background())
+	if followed {
+		t.Fatal("OTLP exporter followed redirect and could leak auth headers")
+	}
+	if err := exp.ExportSpans(context.Background(), nil); err != nil {
+		t.Fatalf("empty export should be no-op: %v", err)
 	}
 }

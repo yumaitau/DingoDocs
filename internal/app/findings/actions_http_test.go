@@ -748,7 +748,26 @@ values ($1,$2,$3,$4,'Scanner noise','low',$5::text::finding_status, case when $6
 		if n := f.count(`select count(*) from audit_events where action = 'finding.restored' and target_id = any($1)`, []string{one, reviewed}); n != 2 {
 			t.Fatalf("expected 2 finding.restored audits, got %d", n)
 		}
-		// Remove them again so downstream test assertions see the original state.
+		// Retention-expired (draft or published) and import-undone findings are
+		// neither listed under Removed findings nor restorable.
+		expiredDraft := add("NOISE-RET-DRAFT", "draft", false)
+		expiredPub := add("NOISE-RET-PUB", "published", true)
+		undoneImport := add("IMP-1-undone-12345678", "draft", false)
+		f.exec(`update findings set deleted_at = now(), retain_until = now() - interval '1 day' where id = any($1::uuid[])`, []string{expiredDraft, expiredPub})
+		f.exec(`update findings set deleted_at = now() where id = $1`, undoneImport)
+		var secAfter FindingsSectionData
+		if err := json.Unmarshal(f.get(P+"/engagements/"+engagement+"/findings", owner).Body.Bytes(), &secAfter); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range secAfter.RemovedFindings {
+			if r.ID == expiredDraft || r.ID == expiredPub || r.ID == undoneImport {
+				t.Fatalf("non-restorable finding %s (%s) leaked into RemovedFindings", r.ID, r.Identifier)
+			}
+		}
+		for _, blockedID := range []string{expiredDraft, expiredPub, undoneImport} {
+			wantAction(t, restore(owner, engagement, map[string]any{"ids": blockedID}), 422, "action_failed", "Finding record is not available in the active organisation")
+		}
+		// Remove restored findings again so downstream test assertions see the original state.
 		wantOK(t, remove(owner, engagement, map[string]any{"ids": []string{one, reviewed}}))
 	})
 

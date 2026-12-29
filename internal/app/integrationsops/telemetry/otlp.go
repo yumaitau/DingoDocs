@@ -43,7 +43,12 @@ func Setup(ctx context.Context, getenv func(string) string) func(context.Context
 	exporter := &otlpHTTPExporter{
 		endpoint: tracesURL,
 		headers:  headers,
-		client:   &http.Client{Timeout: 5 * time.Second},
+		client: &http.Client{
+			Timeout: 5 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 	res := resource.NewSchemaless(attribute.String("service.name", serviceName))
 	tp := sdktrace.NewTracerProvider(
@@ -89,7 +94,7 @@ func parseOTLPHeaders(raw string) map[string]string {
 		if k == "" {
 			continue
 		}
-		if decoded, err := url.QueryUnescape(v); err == nil {
+		if decoded, err := url.PathUnescape(v); err == nil {
 			v = decoded
 		}
 		out[k] = v

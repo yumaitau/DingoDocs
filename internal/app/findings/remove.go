@@ -99,15 +99,39 @@ type RemovedFinding struct {
 	CanRestore bool    `json:"canRestore"`
 }
 
-// ListRemoved returns soft-deleted findings on an engagement, newest first.
+// restorableFindingSQL restricts Removed findings listing and restoration to
+// unpublished findings that were manually removed via Remove (excluding
+// retention-expired deletions, import-undo soft deletes, published findings,
+// and findings frozen in an immutable or client-visible report version).
+const restorableFindingSQL = `f.deleted_at is not null
+  and f.published_at is null
+  and (f.retain_until is null or f.retain_until > now())
+  and f.identifier not like '%-undone-%'
+  and exists (
+    select 1 from audit_events ae
+    where ae.organisation_id = f.organisation_id
+      and ae.action = 'finding.removed'
+      and ae.target_type = 'finding'
+      and ae.target_id = f.id::text
+  )
+  and not exists (
+    select 1 from reports r
+    join report_versions v on v.report_id = r.id and v.organisation_id = r.organisation_id
+    where r.organisation_id = f.organisation_id
+      and r.engagement_id = f.engagement_id
+      and (v.immutable or v.client_visible)
+      and v.content->'findings' @> jsonb_build_array(jsonb_build_object('identifier', f.identifier))
+  )`
+
+// ListRemoved returns manually removed, restorable findings on an engagement, newest first.
 func (s *Service) ListRemoved(ctx context.Context, organisationID, engagementID string, canAuthor, canApprove bool) ([]RemovedFinding, error) {
 	if !canAuthor && !canApprove {
 		return []RemovedFinding{}, nil
 	}
-	rows, err := s.d.DB.Q(ctx).Query(ctx, `select id, identifier, title, severity::text, status::text, deleted_at
-from findings
-where organisation_id = $1 and engagement_id = $2 and deleted_at is not null
-order by deleted_at desc, id desc`, organisationID, engagementID)
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select f.id, f.identifier, f.title, f.severity::text, f.status::text, f.deleted_at
+from findings f
+where f.organisation_id = $1 and f.engagement_id = $2 and `+restorableFindingSQL+`
+order by f.deleted_at desc, f.id desc`, organisationID, engagementID)
 	if err != nil {
 		return nil, err
 	}
@@ -124,8 +148,10 @@ order by deleted_at desc, id desc`, organisationID, engagementID)
 	return out, rows.Err()
 }
 
-// Restore clears deleted_at on soft-deleted findings of a writable engagement.
-// Findings that were in review when removed require finding:approve to restore.
+// Restore clears deleted_at on manually removed soft-deleted findings of a
+// writable engagement. Retention-expired, import-undone, published, and
+// report-frozen findings cannot be restored. Findings that were in review when
+// removed require finding:approve to restore.
 func (s *Service) Restore(ctx context.Context, a Actor, engagementID string, ids []string, canApprove bool) error {
 	ids = uniqueStrings(ids)
 	switch {
@@ -141,10 +167,10 @@ func (s *Service) Restore(ctx context.Context, a Actor, engagementID string, ids
 			return err
 		}
 		q := s.d.DB.Q(ctx)
-		rows, err := q.Query(ctx, `select id, identifier, status::text
-from findings
-where organisation_id = $1 and engagement_id = $2 and id = any($3::uuid[]) and deleted_at is not null
-order by id for update`, a.OrganisationID, engagementID, ids)
+		rows, err := q.Query(ctx, `select f.id, f.identifier, f.status::text
+from findings f
+where f.organisation_id = $1 and f.engagement_id = $2 and f.id = any($3::uuid[]) and `+restorableFindingSQL+`
+order by f.id for update`, a.OrganisationID, engagementID, ids)
 		if err != nil {
 			return err
 		}
