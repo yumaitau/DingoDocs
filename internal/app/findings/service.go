@@ -664,6 +664,7 @@ type NarrativeInput struct {
 	Impact               *string
 	CvssVector           *string
 	CvssScore            *string
+	ClearCvssScore       bool
 	ExecutiveSummary     *string
 	TechnicalDetail      *string
 	ReproductionSteps    *string
@@ -682,6 +683,7 @@ type NarrativeInput struct {
 	ComplianceTags       []string
 	ClientOwner          *string
 	DueAt                *time.Time
+	ClearDueAt           bool
 }
 
 func (n NarrativeInput) mappingsJSON() json.RawMessage {
@@ -1021,6 +1023,8 @@ func (s *Service) UpdateNarrative(ctx context.Context, a Actor, findingID string
 		optional("cvss_vector", in.CvssVector)
 		if score != nil {
 			sets = append(sets, "cvss_score = "+args.Add(toFixed1(*score))+"::text::numeric")
+		} else if in.ClearCvssScore {
+			sets = append(sets, "cvss_score = null")
 		}
 		optional("executive_summary", in.ExecutiveSummary)
 		optional("technical_detail", in.TechnicalDetail)
@@ -1039,6 +1043,8 @@ func (s *Service) UpdateNarrative(ctx context.Context, a Actor, findingID string
 		optional("client_owner", in.ClientOwner)
 		if in.DueAt != nil {
 			sets = append(sets, "due_at = "+args.Add(*in.DueAt))
+		} else if in.ClearDueAt {
+			sets = append(sets, "due_at = null")
 		}
 		sets = append(sets, "version = "+args.Add(f.Version+1), "updated_at = now()")
 		out, err = scanFinding(s.d.DB.Q(ctx).QueryRow(ctx, `update findings set `+strings.Join(sets, ", ")+

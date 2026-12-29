@@ -82,8 +82,10 @@ export function permittedBulkStatuses(
   canAuthor: boolean,
   canApprove: boolean,
 ): string[] {
-  return statuses.filter((status) =>
-    canTransitionToStatus(status, canAuthor, canApprove),
+  return statuses.filter(
+    (status) =>
+      status !== "changes_requested" &&
+      canTransitionToStatus(status, canAuthor, canApprove),
   );
 }
 

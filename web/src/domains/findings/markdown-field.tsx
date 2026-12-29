@@ -438,11 +438,13 @@ export function MarkdownField({
   label,
   defaultValue,
   className,
+  disabled = false,
 }: {
   name: string;
   label?: string;
   defaultValue?: string | null;
   className?: string;
+  disabled?: boolean;
 }) {
   const id = useId();
   const saved = defaultValue ?? "";
@@ -452,6 +454,7 @@ export function MarkdownField({
   const loaded = useRef<string | null>(null);
   const editor = useEditor({
     immediatelyRender: false,
+    editable: !disabled,
     extensions: markdownEditorExtensions(),
     content: markdownToHtml(saved),
     parseOptions,
@@ -482,6 +485,11 @@ export function MarkdownField({
     setSourceOnly(!sameMarkdown(htmlToMarkdown(editor.getHTML()), saved));
   }, [saved, editor]);
 
+  useEffect(() => {
+    if (!editor || editor.isEditable === !disabled) return;
+    editor.setEditable(!disabled, false);
+  }, [editor, disabled]);
+
   return (
     <div className="space-y-1">
       {label ? (
@@ -495,10 +503,11 @@ export function MarkdownField({
             id={id}
             name={name}
             aria-describedby={`${id}-note`}
+            disabled={disabled}
             rows={12}
             value={markdown}
             onChange={(event) => setMarkdown(event.target.value)}
-            className="w-full rounded-md border bg-paper px-3 py-2 font-mono text-xs"
+            className="w-full rounded-md border bg-paper px-3 py-2 font-mono text-xs disabled:opacity-60"
           />
           <p id={`${id}-note`} className="text-xs text-slate-500">
             This text uses formatting the visual editor cannot keep, so you are
@@ -507,22 +516,24 @@ export function MarkdownField({
         </>
       ) : (
         <>
-          <div className="flex justify-end">
-            <button
-              className="min-h-8 text-xs font-medium text-slate-500 hover:text-slate-800"
-              type="button"
-              onClick={() => {
-                if (!editor) return;
-                const raw = window.prompt("Screenshot URL (http or https)");
-                if (!raw) return;
-                const src = safeImageUrl(raw);
-                if (!src) return;
-                editor.chain().focus().setImage({ src, alt: "" }).run();
-              }}
-            >
-              Insert screenshot
-            </button>
-          </div>
+          {!disabled ? (
+            <div className="flex justify-end">
+              <button
+                className="min-h-8 text-xs font-medium text-slate-500 hover:text-slate-800"
+                type="button"
+                onClick={() => {
+                  if (!editor) return;
+                  const raw = window.prompt("Screenshot URL (http or https)");
+                  if (!raw) return;
+                  const src = safeImageUrl(raw);
+                  if (!src) return;
+                  editor.chain().focus().setImage({ src, alt: "" }).run();
+                }}
+              >
+                Insert screenshot
+              </button>
+            </div>
+          ) : null}
           <EditorContent editor={editor} />
           <input type="hidden" name={name} value={markdown} readOnly />
         </>

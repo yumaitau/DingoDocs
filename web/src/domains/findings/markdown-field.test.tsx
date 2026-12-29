@@ -222,4 +222,27 @@ describe("MarkdownField conversion", () => {
     });
     expect(formValue(container)).toBe(`${stored}\n6. sixth`);
   });
+
+  it("disables visual editing and hides Insert screenshot when disabled", async () => {
+    const { container } = render(
+      <form>
+        <MarkdownField
+          name="detail"
+          label="Detail"
+          defaultValue="Locked narrative"
+          disabled
+        />
+      </form>,
+    );
+    await waitFor(() =>
+      expect(container.querySelector(".ProseMirror")).not.toBeNull(),
+    );
+    expect(container.querySelector(".ProseMirror")).toHaveAttribute(
+      "contenteditable",
+      "false",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Insert screenshot" }),
+    ).toBeNull();
+  });
 });

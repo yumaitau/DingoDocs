@@ -650,6 +650,7 @@ type EvidenceRow struct {
 	SHA256            string   `json:"sha256"`
 	// ClassificationChoices are the classifications the viewer may set.
 	ClassificationChoices []string `json:"classificationChoices"`
+	CanAnnotate           bool     `json:"canAnnotate"`
 }
 
 // EvidenceSectionData is what EvidenceSection rendered from.
@@ -701,10 +702,12 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for i, e := range rows {
+		blocked := e.QuarantinedAt != nil || e.MalwareScanStatus == "infected" || e.MalwareScanStatus == "pending"
 		data.Evidence[i] = EvidenceRow{ID: e.ID, OriginalFilename: e.OriginalFilename, MediaType: e.MediaType,
 			Classification: e.Classification, MalwareScanStatus: e.MalwareScanStatus, QuarantinedAt: e.QuarantinedAt,
-			Version: e.Version, SizeBytes: e.SizeBytes, SHA256: e.SHA256}
-		if canUpload && e.QuarantinedAt == nil && e.MalwareScanStatus != "infected" && e.MalwareScanStatus != "pending" {
+			Version: e.Version, SizeBytes: e.SizeBytes, SHA256: e.SHA256,
+			CanAnnotate: canUpload && !blocked && strings.HasPrefix(e.MediaType, "image/") && (e.Classification != "client_visible" || viewer.CanViewRestricted)}
+		if canUpload && !blocked {
 			data.Evidence[i].ClassificationChoices = classificationChoices(viewer, e.Classification)
 		}
 	}
@@ -789,10 +792,12 @@ func (x *actions) bulkUpdate(w http.ResponseWriter, r *http.Request) {
 	if visible != "" {
 		clientVisible = ptr(visible == "true")
 	}
-	a, _, err = x.auth.RequirePermission(w, r, authz.Permission(BulkUpdatePermission(status, clientVisible)), engagementID)
-	if err != nil {
-		x.writeErr(w, r, err)
-		return
+	for _, perm := range BulkUpdatePermissions(status, severity, clientVisible) {
+		a, _, err = x.auth.RequirePermission(w, r, authz.Permission(perm), engagementID)
+		if err != nil {
+			x.writeErr(w, r, err)
+			return
+		}
 	}
 	ids := f.all("ids")
 	if len(ids) > 100 {
@@ -1008,8 +1013,10 @@ func (x *actions) updateNarrative(w http.ResponseWriter, r *http.Request) {
 	in.Likelihood = v.optStr(m, "likelihood", opt)
 	in.Impact = v.optStr(m, "impact", opt)
 	in.CvssVector = v.optStr(m, "cvssVector", strRule{trim: true, max: 180})
-	if score := v.optStr(m, "cvssScore", strRule{}); score != nil && *score != "" {
-		if !cvssScorePattern.MatchString(*score) {
+	if score := v.optStr(m, "cvssScore", strRule{}); score != nil {
+		if *score == "" {
+			in.ClearCvssScore = true
+		} else if !cvssScorePattern.MatchString(*score) {
 			v.add([]any{"cvssScore"}, "invalid_union", "Invalid input")
 		} else {
 			in.CvssScore = score
@@ -1034,8 +1041,10 @@ func (x *actions) updateNarrative(w http.ResponseWriter, r *http.Request) {
 		x.writeErr(w, r, err)
 		return
 	}
-	if due != nil && *due != "" {
-		if in.DueAt, err = parseJSDate(*due); err != nil {
+	if due != nil {
+		if *due == "" {
+			in.ClearDueAt = true
+		} else if in.DueAt, err = parseJSDate(*due); err != nil {
 			x.writeErr(w, r, err)
 			return
 		}

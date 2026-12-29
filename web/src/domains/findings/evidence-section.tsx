@@ -34,6 +34,7 @@ type EvidenceRow = {
   sizeBytes: number;
   sha256: string;
   classificationChoices?: string[] | null;
+  canAnnotate?: boolean;
 };
 
 type SectionData = {
@@ -281,10 +282,17 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
                       : "Annotations are available once malware scanning completes."}
                   </div>
                 ) : row.mediaType.startsWith("image/") ? (
-                  <AnnotationForm
-                    engagementId={engagementId}
-                    evidenceId={row.id}
-                  />
+                  row.canAnnotate === false ? (
+                    <div className="rounded-lg bg-muted p-4 text-sm text-slate-600">
+                      Annotating client-visible evidence requires
+                      restricted-evidence permission.
+                    </div>
+                  ) : (
+                    <AnnotationForm
+                      engagementId={engagementId}
+                      evidenceId={row.id}
+                    />
+                  )
                 ) : (
                   <div className="rounded-lg bg-muted p-4 text-sm text-slate-600">
                     Screenshot annotations are available for PNG, JPEG, and WebP

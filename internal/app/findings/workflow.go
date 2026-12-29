@@ -82,3 +82,20 @@ func BulkUpdatePermission(status string, clientVisible *bool) string {
 	}
 	return "finding:create"
 }
+
+// BulkUpdatePermissions returns every permission required by a bulk update so
+// setting clientVisible never bypasses finding:create checks for severity or
+// authoring status transitions.
+func BulkUpdatePermissions(status, severity string, clientVisible *bool) []string {
+	var perms []string
+	if clientVisible != nil || (status != "" && TransitionPermission(status) == "finding:approve") {
+		perms = append(perms, "finding:approve")
+	}
+	if severity != "" || (status != "" && TransitionPermission(status) == "finding:create") {
+		perms = append(perms, "finding:create")
+	}
+	if len(perms) == 0 {
+		perms = append(perms, BulkUpdatePermission(status, clientVisible))
+	}
+	return perms
+}

@@ -442,7 +442,8 @@ values ($1,$2,$3,$4,'restricted.png','local',$5,'image/png',68,repeat('e',64),$6
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &ev)
 		allowed := map[string]bool{"id": true, "originalFilename": true, "mediaType": true, "classification": true,
-			"malwareScanStatus": true, "version": true, "sizeBytes": true, "sha256": true, "classificationChoices": true}
+			"malwareScanStatus": true, "version": true, "sizeBytes": true, "sha256": true, "classificationChoices": true,
+			"canAnnotate": true}
 		for _, row := range ev.Evidence {
 			for k := range row {
 				if !allowed[k] {
@@ -1264,6 +1265,88 @@ func TestFindingsAndEvidenceEnforceActiveClient(t *testing.T) {
 	// Unassigned consultant receives 404 before body validation on bulk-update.
 	if rec := f.act("/api/app/findings/engagements/"+visEng+"/bulk-update", unassigned, map[string]any{"status": "bogus"}); rec.Code != 404 {
 		t.Fatalf("unassigned bulk-update => %d %s, want 404 before validation", rec.Code, rec.Body.String())
+	}
+
+	// Bulk update must enforce BOTH finding:approve and finding:create independently:
+	// a reviewer cannot smuggle severity or authoring transitions alongside clientVisible.
+	wantAction(t, f.act("/api/app/findings/engagements/"+visEng+"/bulk-update", visReviewer, map[string]any{
+		"ids": visFinding.ID, "severity": "critical", "clientVisible": "false",
+	}), 403, "permission_denied", "")
+	wantAction(t, f.act("/api/app/findings/engagements/"+visEng+"/bulk-update", visReviewer, map[string]any{
+		"ids": visFinding.ID, "status": "ready_for_review", "clientVisible": "false",
+	}), 403, "permission_denied", "")
+	wantAction(t, f.act("/api/app/findings/engagements/"+visEng+"/bulk-update", visConsultant, map[string]any{
+		"ids": visFinding.ID, "severity": "high", "clientVisible": "true",
+	}), 403, "permission_denied", "")
+	wantOK(t, f.act("/api/app/findings/engagements/"+visEng+"/bulk-update", visReviewer, map[string]any{
+		"ids": visFinding.ID, "clientVisible": "false",
+	}))
+	var bulkSev, bulkStatus string
+	if err := f.pool.QueryRow(ctx, `select severity::text, status::text from findings where id = $1`, visFinding.ID).Scan(&bulkSev, &bulkStatus); err != nil {
+		t.Fatal(err)
+	}
+	if bulkSev != "medium" || bulkStatus != "draft" {
+		t.Fatalf("reviewer bulk-update mutated finding: severity=%q status=%q", bulkSev, bulkStatus)
+	}
+
+	// Clearing cvssScore and dueAt via empty strings must reset both columns to NULL,
+	// while an empty cvssScore with a valid vector still auto-scores.
+	narrativePath := "/api/app/findings/findings/" + visFinding.ID + "/narrative"
+	wantOK(t, f.act(narrativePath, visConsultant, map[string]any{
+		"engagementId": visEng, "title": "Evidence visibility check", "severity": "medium",
+		"cvssScore": "8.1", "dueAt": "2026-09-30", "changeSummary": "Set score and due date",
+	}))
+	wantOK(t, f.act(narrativePath, visConsultant, map[string]any{
+		"engagementId": visEng, "title": "Evidence visibility check", "severity": "medium",
+		"cvssScore": "", "cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", "dueAt": "", "changeSummary": "Auto score and clear due date",
+	}))
+	var gotScore *string
+	var gotDue *time.Time
+	if err := f.pool.QueryRow(ctx, `select cvss_score::text, due_at from findings where id = $1`, visFinding.ID).Scan(&gotScore, &gotDue); err != nil {
+		t.Fatal(err)
+	}
+	if gotScore == nil || *gotScore != "7.5" || gotDue != nil {
+		t.Fatalf("auto-score + clear dueAt => score=%v due=%v, want 7.5 and nil", gotScore, gotDue)
+	}
+	wantOK(t, f.act(narrativePath, visConsultant, map[string]any{
+		"engagementId": visEng, "title": "Evidence visibility check", "severity": "medium",
+		"cvssScore": "", "cvssVector": "", "dueAt": "", "changeSummary": "Clear CVSS score",
+	}))
+	if err := f.pool.QueryRow(ctx, `select cvss_score::text, due_at from findings where id = $1`, visFinding.ID).Scan(&gotScore, &gotDue); err != nil {
+		t.Fatal(err)
+	}
+	if gotScore != nil || gotDue != nil {
+		t.Fatalf("clear cvssScore + dueAt => score=%v due=%v, want both nil", gotScore, gotDue)
+	}
+
+	// Consultants cannot annotate client_visible images, so evidenceSection sets canAnnotate=false.
+	clientImg := must(f.ev.UploadBytes(ctx, evActor, UploadInput{
+		EngagementID: visEng, Filename: "client.png", MediaType: "image/png",
+		Bytes: pngBytes(), Classification: "client_visible",
+	}, nil))
+	internalImgID := f.id()
+	f.exec(`insert into evidence (id, organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key, media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status)
+values ($1,$2,$3,$4,'internal.png','local',$5,'image/png',68,$6,$7,'internal','clean')`,
+		internalImgID, org, visClient, visEng, org+"/x/internal.png", strings.Repeat("d", 64), ownerID)
+	annotateFlag := func(cookie, id string) bool {
+		t.Helper()
+		var page EvidenceSectionData
+		if err := json.Unmarshal(f.get("/api/app/findings/engagements/"+visEng+"/evidence", cookie).Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range page.Evidence {
+			if row.ID == id {
+				return row.CanAnnotate
+			}
+		}
+		t.Fatalf("evidence %s not found", id)
+		return false
+	}
+	if !annotateFlag(owner, clientImg.ID) || !annotateFlag(owner, internalImgID) {
+		t.Fatal("owner should be allowed to annotate both client_visible and internal images")
+	}
+	if annotateFlag(visConsultant, clientImg.ID) || !annotateFlag(visConsultant, internalImgID) {
+		t.Fatal("consultant should only be allowed to annotate internal images, not client_visible")
 	}
 
 	// requestAssist returns HTTP 403 mfa_required (not 200 action state) when org requires MFA.

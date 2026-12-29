@@ -18,6 +18,7 @@ import FindingsLibraryPage from "./findings-library";
 import {
   formatBytes,
   formatDateTime,
+  permittedBulkStatuses,
   refreshEngagementQueries,
   useFormAction,
 } from "./ui";
@@ -763,5 +764,44 @@ describe("findings workspace sections", () => {
     expect(Array.from(select.options).map((option) => option.value)).toEqual([
       "internal",
     ]);
+  });
+
+  it("hides AnnotationForm when canAnnotate is false on a client-visible image", async () => {
+    respond(200, {
+      assets: [],
+      canUploadEvidence: true,
+      uploadClassifications: ["internal"],
+      evidence: [
+        {
+          id: "ev-client-img",
+          originalFilename: "client-proof.png",
+          mediaType: "image/png",
+          classification: "client_visible",
+          malwareScanStatus: "clean",
+          version: 1,
+          sizeBytes: 1024,
+          sha256: "e".repeat(64),
+          canAnnotate: false,
+        },
+      ],
+    });
+    mount(<EvidenceSection {...props} />);
+    expect(await screen.findByText("client-proof.png")).toBeInTheDocument();
+    expect(screen.queryByText("Create annotated version")).toBeNull();
+    expect(
+      screen.getByText(
+        "Annotating client-visible evidence requires restricted-evidence permission.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("excludes changes_requested from bulk update statuses", () => {
+    expect(permittedBulkStatuses(true, true)).not.toContain(
+      "changes_requested",
+    );
+    expect(permittedBulkStatuses(false, true)).not.toContain(
+      "changes_requested",
+    );
+    expect(permittedBulkStatuses(false, true)).toContain("peer_reviewed");
   });
 });

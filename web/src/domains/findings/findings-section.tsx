@@ -816,6 +816,7 @@ function FindingRecord({
                     name="technicalDetail"
                     label="Technical detail"
                     defaultValue={finding.technicalDetail}
+                    disabled={!canEditContent}
                   />
                 </div>
                 <Area
@@ -843,6 +844,7 @@ function FindingRecord({
                     name="remediation"
                     label="Remediation"
                     defaultValue={finding.remediation}
+                    disabled={!canEditContent}
                   />
                 </div>
                 <Area
