@@ -532,14 +532,33 @@ where id = $1 and organisation_id = $2 limit 1 for update`, importRunID, actor.O
 			if err := assertWritable(status, archivedAt); err != nil {
 				return err
 			}
-			rows, err := q.Query(ctx, `select f.id::text from findings f
+			// Lock candidate finding rows in canonical id order first (matching
+			// RemoveFindings so the two cannot deadlock), then re-check the
+			// multi-import and issued-report predicates after locking so a
+			// concurrent combining apply cannot slip in while waiting on the lock.
+			candRows, err := q.Query(ctx, `select f.id::text from findings f
 where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null and f.published_at is null
-  and f.source_provenance->>'importRunId' = $3 and ($4 or f.status in ('draft', 'in_progress', 'changes_requested'))
+  and f.source_provenance->>'importRunId' = $3
+order by f.id for update of f`, actor.OrganisationID, run.EngagementID, run.ID)
+			if err != nil {
+				return err
+			}
+			candidateIDs, err := pgx.CollectRows(candRows, pgx.RowTo[string])
+			if err != nil {
+				return err
+			}
+			if len(candidateIDs) == 0 {
+				return apperr.Conflict("No removable draft findings remain from this import")
+			}
+			rows, err := q.Query(ctx, `select f.id::text from findings f
+where f.organisation_id = $1 and f.engagement_id = $2 and f.id = any($3::uuid[])
+  and f.deleted_at is null and f.published_at is null
+  and ($4 or f.status in ('draft', 'in_progress', 'changes_requested'))
   and not exists (select 1 from import_items i where i.organisation_id = f.organisation_id and i.finding_id = f.id and i.import_run_id <> $5)
   and not exists (select 1 from reports r join report_versions v on v.report_id = r.id and v.organisation_id = r.organisation_id
     where r.organisation_id = f.organisation_id and r.engagement_id = f.engagement_id and (v.immutable or v.client_visible)
       and v.content->'findings' @> jsonb_build_array(jsonb_build_object('identifier', f.identifier)))
-order by f.identifier for update of f`, actor.OrganisationID, run.EngagementID, run.ID, canApprove, run.ID)
+order by f.id`, actor.OrganisationID, run.EngagementID, candidateIDs, canApprove, run.ID)
 			if err != nil {
 				return err
 			}

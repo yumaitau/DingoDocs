@@ -64,7 +64,7 @@ values ($1, $2, 1, 'draft', $3, $4) returning id::text`, organisationID, toID, "
     cvss_vector, cvss_score, executive_summary, technical_detail, reproduction_steps, proof_of_concept,
     business_impact, technical_impact, remediation, verification_guidance, "references", mappings,
     cwe, owasp, attack_techniques, cve, epss_score, kev, compliance_tags,
-    author_id, client_owner, retest_status, version, client_visible, retain_until, source_provenance
+    author_id, client_owner, due_at, retest_status, version, client_visible, retain_until, source_provenance
   )
   select
     carry.new_id, f.organisation_id, $4, f.template_id, f.template_version, f.template_snapshot,
@@ -72,7 +72,15 @@ values ($1, $2, 1, 'draft', $3, $4) returning id::text`, organisationID, toID, "
     f.cvss_vector, f.cvss_score, f.executive_summary, f.technical_detail, f.reproduction_steps, f.proof_of_concept,
     f.business_impact, f.technical_impact, f.remediation, f.verification_guidance, f."references", f.mappings,
     f.cwe, f.owasp, f.attack_techniques, f.cve, f.epss_score, f.kev, f.compliance_tags,
-    $6::uuid, f.client_owner, 'pending_retest', 1, false, $7::timestamptz,
+    $6::uuid, f.client_owner,
+    (select now() + make_interval(days => sp.days)
+       from sla_policies sp
+       join engagements dst on dst.id = $4 and dst.organisation_id = $1
+      where sp.organisation_id = $1 and sp.severity = f.severity::text
+        and (sp.client_id = dst.client_id or sp.client_id is null)
+      order by (sp.client_id is not null) desc, sp.id asc
+      limit 1),
+    'pending_retest', 1, false, $7::timestamptz,
     jsonb_build_object(
       'channel', 'carry_over',
       'sourceEngagementId', $2::text,
@@ -93,22 +101,7 @@ values ($1, $2, 1, 'draft', $3, $4) returning id::text`, organisationID, toID, "
   insert into finding_versions (organisation_id, finding_id, version, snapshot, changed_by, change_summary)
   select
     nf.organisation_id, nf.id, 1,
-    jsonb_build_object(
-      'id', nf.id::text,
-      'identifier', nf.identifier,
-      'title', nf.title,
-      'status', nf.status::text,
-      'severity', nf.severity::text,
-      'version', nf.version,
-      'executiveSummary', nf.executive_summary,
-      'technicalDetail', nf.technical_detail,
-      'reproductionSteps', nf.reproduction_steps,
-      'proofOfConcept', nf.proof_of_concept,
-      'businessImpact', nf.business_impact,
-      'technicalImpact', nf.technical_impact,
-      'remediation', nf.remediation,
-      'verificationGuidance', nf.verification_guidance
-    ),
+    to_jsonb(nf),
     $6::uuid,
     'Carried over from ' || $9::text
   from inserted_findings nf

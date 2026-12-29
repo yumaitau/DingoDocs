@@ -113,4 +113,40 @@ func TestInvitationLinksStayInStepWithTheLatestDecision(t *testing.T) {
 	if err := h.pool.QueryRow(ctx, `select count(*) from organisation_invitations where organisation_id = $1 and accepted_at is null and revoked_at is null`, org).Scan(&live); err != nil || live != 0 {
 		t.Fatal("pending invitations left", live, err)
 	}
+
+	// Overlapping re-invites: if a slow earlier send (A) finishes after a newer
+	// re-invite (B) has already been sent, A must not revoke B and must instead
+	// withdraw itself so the latest invitation (B) remains usable.
+	overlapEmail := unique("overlap")
+	overlapUser := h.createUser(overlapEmail, pw, true, false)
+	_ = overlapUser
+	var tokenA, tokenB string
+	firstSend := true
+	h.mail.setOnSend(func(to, link, _ string) error {
+		if to != overlapEmail {
+			return nil
+		}
+		if firstSend {
+			firstSend = false
+			tokenA = link[strings.LastIndex(link, "/")+1:]
+			// While send A is still in flight, owner issues a newer re-invite (B).
+			if _, err := port.CreateSecureInvitation(ctx, ownerActor, overlapEmail, "reviewer"); err != nil {
+				return err
+			}
+			return nil
+		}
+		tokenB = link[strings.LastIndex(link, "/")+1:]
+		return nil
+	})
+	defer h.mail.setOnSend(nil)
+	if _, err := port.CreateSecureInvitation(ctx, ownerActor, overlapEmail, "consultant"); err != nil {
+		t.Fatal("overlapping invite A:", err)
+	}
+	oc := h.signIn(overlapEmail, pw, ip(213))
+	if r := oc.do("GET", "/api/app/authcore/invite/"+tokenA, nil, nil); r.status == 200 || !strings.Contains(r.raw, "withdrawn or replaced") {
+		t.Fatalf("slow earlier invite A should be withdrawn: %d %s", r.status, r.raw)
+	}
+	if r := oc.do("GET", "/api/app/authcore/invite/"+tokenB, nil, nil); r.status != 200 || r.body["role"] != "reviewer" {
+		t.Fatalf("newer invite B must remain working: %d %s", r.status, r.raw)
+	}
 }

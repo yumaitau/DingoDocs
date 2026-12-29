@@ -82,8 +82,9 @@ func TestNextOccurrenceCarriesOverOpenFindingsForRetest(t *testing.T) {
 	owner := e.user("Retest Owner")
 	e.member(org, owner, "organisation_owner")
 	client := e.client(org, "Harbour Retest Co")
-	eng := e.engagement(org, client, "completed", "")
+	eng := e.engagement(org, client, "complete", "")
 	e.exec(`update engagements set recurrence = 'yearly', start_date = '2026-03-01', end_date = '2026-03-14', reference = 'RET-2026' where id = $1`, eng)
+	e.exec(`insert into sla_policies (organisation_id, client_id, severity, days) values ($1, $2, 'high', 30)`, org, client)
 
 	asset := httpx.NewUUID()
 	e.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier, criticality) values ($1,$2,$3,'API Gateway','application','api.retest.test','high')`, asset, org, eng)
@@ -107,9 +108,9 @@ func TestNextOccurrenceCarriesOverOpenFindingsForRetest(t *testing.T) {
 		t.Fatal(r.Status, string(r.Raw), next)
 	}
 
-	// Only the open finding carries over, as a fresh unshared draft ready for retest.
-	if got := e.scalar(`select string_agg(concat_ws('|', identifier, title, status::text, severity::text, client_visible::text, coalesce(retest_status,''), coalesce(published_at::text,'none'), source_provenance->>'channel', source_provenance->>'sourceEngagementReference'), ',')
-from findings where engagement_id = $1`, next); got != "WEB-001|Open SSRF|draft|high|false|pending_retest|none|carry_over|RET-2026" {
+	// Only the open finding carries over, as a fresh unshared draft ready for retest with SLA due_at set.
+	if got := e.scalar(`select string_agg(concat_ws('|', identifier, title, status::text, severity::text, client_visible::text, coalesce(retest_status,''), coalesce(published_at::text,'none'), (due_at is not null)::text, source_provenance->>'channel', source_provenance->>'sourceEngagementReference'), ',')
+from findings where engagement_id = $1`, next); got != "WEB-001|Open SSRF|draft|high|false|pending_retest|none|true|carry_over|RET-2026" {
 		t.Fatalf("carried findings = %v", got)
 	}
 	// Linked to the newly carried-over asset on the new engagement, not the old asset row.

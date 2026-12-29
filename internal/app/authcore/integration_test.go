@@ -32,6 +32,7 @@ type captureEmail struct {
 	sent     map[string]string
 	sentOrg  map[string]string
 	failNext error
+	onSend   func(to, link, orgName string) error
 }
 
 func (c *captureEmail) SendAuthentication(_ context.Context, to, link string, _ email.Purpose) error {
@@ -48,18 +49,34 @@ func (c *captureEmail) SendAuthentication(_ context.Context, to, link string, _ 
 
 func (c *captureEmail) SendInvitation(_ context.Context, to, link, orgName string) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.failNext != nil {
-		err := c.failNext
+	fn := c.onSend
+	fail := c.failNext
+	if fail != nil {
 		c.failNext = nil
-		return err
 	}
+	c.mu.Unlock()
+	if fail != nil {
+		return fail
+	}
+	if fn != nil {
+		if err := fn(to, link, orgName); err != nil {
+			return err
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.sent[to] = link
 	if c.sentOrg == nil {
 		c.sentOrg = map[string]string{}
 	}
 	c.sentOrg[to] = orgName
 	return nil
+}
+
+func (c *captureEmail) setOnSend(fn func(to, link, orgName string) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onSend = fn
 }
 
 func (c *captureEmail) last(to string) string {

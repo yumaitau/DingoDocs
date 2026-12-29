@@ -418,6 +418,22 @@ select organisation_id, $2, $3, fingerprint || 'later', title, severity, normali
 	if n := h.scalar(`select count(*) from findings where engagement_id = $1 and deleted_at is null and title = 'Selected'`, engagementID); n.(int64) != 1 {
 		t.Fatalf("reapplied finding missing: %v", n)
 	}
+	// A finding manually removed as a false positive (soft-deleted keeping its
+	// IMP-* identifier) must STILL stay suppressed on a later re-import.
+	h.exec(`update findings set deleted_at = now() where engagement_id = $1 and title = 'Selected' and deleted_at is null`, engagementID)
+	fpReupload := upload(consultant, engagementID, "json", "sample.json", `{"findings":[{"title":"Selected","severity":"high","host":"a.invalid"},{"title":"Excluded","severity":"low","host":"b.invalid"}]}`)
+	if fpReupload.Code != 200 {
+		t.Fatalf("reupload after manual FP removal: %d %s", fpReupload.Code, fpReupload.Body.String())
+	}
+	var fpRes actionResult
+	_ = json.Unmarshal(fpReupload.Body.Bytes(), &fpRes)
+	var fpPreview importPreviewPageBody
+	_ = json.Unmarshal(h.do("GET", "/api/app/importsexchange/imports/"+strings.TrimPrefix(fpRes.Redirect, "/imports/"), nil, map[string]string{"Cookie": consultant}).Body.Bytes(), &fpPreview)
+	var fpSummary Summary
+	_ = json.Unmarshal(fpPreview.Run.Summary, &fpSummary)
+	if fpSummary.New != 1 || fpSummary.Duplicate != 1 {
+		t.Fatalf("manual false positive was not kept suppressed: %+v, want new=1 duplicate=1", fpSummary)
+	}
 	rec = h.do("POST", "/api/app/importsexchange/imports/"+runID+"/apply", strings.NewReader(`{}`), map[string]string{"Cookie": consultant})
 	if rec.Code != 404 {
 		t.Fatalf("second apply: %d %s", rec.Code, rec.Body.String())

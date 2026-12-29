@@ -243,7 +243,8 @@ where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`,
 		base = "http://localhost:3000"
 	}
 	if err := email.SendInvitation(ctx, h.d.Email, addr, base+"/invite/"+token, orgName); err != nil {
-		_ = h.d.DB.Tx(ctx, func(ctx context.Context) error {
+		cleanupCtx := context.WithoutCancel(ctx)
+		_ = h.d.DB.Tx(cleanupCtx, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
 			if _, revErr := q.Exec(ctx, `update organisation_invitations set revoked_at = now()
 where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null`, id, actor.OrganisationID); revErr != nil {
@@ -262,20 +263,38 @@ where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is
 		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+actor.OrganisationID); err != nil {
 			return err
 		}
-		rows, err := q.Query(ctx, `select id::text from organisation_invitations
-where organisation_id = $1 and email = $2 and id <> $3 and accepted_at is null and revoked_at is null for update`,
-			actor.OrganisationID, addr, id)
+		actorRole, err := h.requireActorRole(ctx, actor)
 		if err != nil {
 			return err
 		}
-		var earlierIDs []string
+		var keepCreated time.Time
+		var keepAccepted, keepRevoked *time.Time
+		if err := q.QueryRow(ctx, `select created_at, accepted_at, revoked_at from organisation_invitations
+where id = $1 and organisation_id = $2 for update`, id, actor.OrganisationID).Scan(&keepCreated, &keepAccepted, &keepRevoked); err != nil {
+			return err
+		}
+		if keepAccepted != nil || keepRevoked != nil {
+			return nil
+		}
+		rows, err := q.Query(ctx, `select id::text, role::text, created_at, expires_at > now() from organisation_invitations
+where organisation_id = $1 and email = $2 and accepted_at is null and revoked_at is null order by created_at asc, id asc for update`,
+			actor.OrganisationID, addr)
+		if err != nil {
+			return err
+		}
+		type pending struct {
+			id, role string
+			created  time.Time
+			live     bool
+		}
+		var allPending []pending
 		for rows.Next() {
-			var oldID string
-			if err := rows.Scan(&oldID); err != nil {
+			var p pending
+			if err := rows.Scan(&p.id, &p.role, &p.created, &p.live); err != nil {
 				rows.Close()
 				return err
 			}
-			earlierIDs = append(earlierIDs, oldID)
+			allPending = append(allPending, p)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -287,17 +306,48 @@ where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`,
 			return err
 		}
 		if member {
-			_, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now()
-where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null`, id, actor.OrganisationID)
-			return err
+			for _, p := range allPending {
+				if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, p.id, actor.OrganisationID); err != nil {
+					return err
+				}
+				if err := h.auditDirect(ctx, audit.Event{
+					OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+					Action: "invitation.revoked", TargetType: "invitation", TargetID: p.id,
+					Metadata: map[string]any{"alreadyMember": true},
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
-		for _, oldID := range earlierIDs {
-			if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, oldID, actor.OrganisationID); err != nil {
+		for _, p := range allPending {
+			if p.id != id && p.live && (p.created.After(keepCreated) || (p.created.Equal(keepCreated) && p.id > id)) {
+				if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, id, actor.OrganisationID); err != nil {
+					return err
+				}
+				return h.auditDirect(ctx, audit.Event{
+					OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
+					Action: "invitation.revoked", TargetType: "invitation", TargetID: id,
+					Metadata: map[string]any{"replaced": true},
+				})
+			}
+		}
+		for _, p := range allPending {
+			if p.id == id {
+				continue
+			}
+			if p.created.After(keepCreated) || (p.created.Equal(keepCreated) && p.id > id) {
+				continue
+			}
+			if p.live && !authz.CanGrantRole(actorRole, authz.Role(p.role)) {
+				continue
+			}
+			if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, p.id, actor.OrganisationID); err != nil {
 				return err
 			}
 			if err := h.auditDirect(ctx, audit.Event{
 				OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
-				Action: "invitation.revoked", TargetType: "invitation", TargetID: oldID,
+				Action: "invitation.revoked", TargetType: "invitation", TargetID: p.id,
 				Metadata: map[string]any{"replaced": true},
 			}); err != nil {
 				return err

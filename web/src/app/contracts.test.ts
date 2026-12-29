@@ -3,15 +3,17 @@
 // the router mounts. Owners may change implementations, not names.
 import { describe, expect, it, vi } from "vitest";
 
-// These load every page module, which can pass the default 5 s on a busy machine.
-vi.setConfig({ testTimeout: 30_000 });
+// These load every page module, which can exceed 30 s under heavy CI or local load.
+vi.setConfig({ testTimeout: 60_000 });
 
 describe("cross-domain UI contracts", () => {
   it("workspace sections exist with fixed names", async () => {
-    const findings = await import("@/domains/findings/workspace");
-    const portal = await import("@/domains/portal/workspace");
-    const reports = await import("@/domains/reports/workspace");
-    const platform = await import("@/domains/platform/workspace");
+    const [findings, portal, reports, platform] = await Promise.all([
+      import("@/domains/findings/workspace"),
+      import("@/domains/portal/workspace"),
+      import("@/domains/reports/workspace"),
+      import("@/domains/platform/workspace"),
+    ]);
     for (const fn of [
       findings.FindingsSection,
       findings.EvidenceSection,

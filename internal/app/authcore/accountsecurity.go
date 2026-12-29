@@ -245,9 +245,11 @@ values ($1, $2, $3, $4, $5, $6) returning id`, a.OrganisationID, emailAddr, role
 		base = "http://localhost:3000"
 	}
 	if err := email.SendInvitation(ctx, s.d.Email, emailAddr, base+"/invite/"+token, orgName); err != nil {
-		// Delivery failed: withdraw the undelivered replacement so any earlier
-		// working invitation link remains valid.
-		_ = s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
+		// Delivery failed: withdraw the undelivered replacement using a
+		// non-cancellable context so a cancelled client request never leaves an
+		// undelivered invitation pending, while keeping earlier working links intact.
+		cleanupCtx := context.WithoutCancel(ctx)
+		_ = s.d.DB.Tx(db.WithoutScope(cleanupCtx), func(ctx context.Context) error {
 			q := s.d.DB.Q(ctx)
 			if _, revErr := q.Exec(ctx, `update organisation_invitations set revoked_at = now()
 where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null`, id, a.OrganisationID); revErr != nil {
@@ -258,8 +260,8 @@ where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is
 		})
 		return "", err
 	}
-	// Delivery succeeded: now withdraw earlier pending invitations for this
-	// address so only the latest link and role can be accepted.
+	// Delivery succeeded: withdraw older pending invitations for this address
+	// so only the newest link and role can be accepted.
 	if err := s.withdrawReplacedInvitations(ctx, a, emailAddr, id); err != nil {
 		return "", err
 	}
@@ -307,23 +309,50 @@ where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`,
 	return nil
 }
 
-// withdrawReplacedInvitations revokes every earlier pending invitation for
-// emailAddr once the replacement email has been delivered. If the invitee
-// accepted an earlier link while delivery was in flight, the new unused link
-// is revoked instead.
+// withdrawReplacedInvitations revokes older pending invitations for emailAddr
+// once the replacement email has been delivered. Under the org advisory lock:
+//   - If keepID was already accepted or revoked (for example superseded by a
+//     newer concurrent re-invite), it stops without touching newer links.
+//   - If the invitee became an active member mid-send, every pending link for
+//     emailAddr (including keepID) is revoked and audited.
+//   - If a newer live pending invitation was created after keepID, keepID is
+//     revoked instead so the latest admin decision always wins.
+//   - Otherwise only older pending invitations that actorRole may grant are
+//     revoked and audited.
 func (s *AccountSecurity) withdrawReplacedInvitations(ctx context.Context, a authz.Actor, emailAddr, keepID string) error {
 	return s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
 		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+a.OrganisationID); err != nil {
 			return err
 		}
-		rows, err := q.Query(ctx, `select id::text from organisation_invitations
-where organisation_id = $1 and email = $2 and id <> $3 and accepted_at is null and revoked_at is null for update`,
-			a.OrganisationID, emailAddr, keepID)
+		actorRole, err := s.actorRole(ctx, a)
 		if err != nil {
 			return err
 		}
-		earlierIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		var keepCreated time.Time
+		var keepAccepted, keepRevoked *time.Time
+		if err := q.QueryRow(ctx, `select created_at, accepted_at, revoked_at from organisation_invitations
+where id = $1 and organisation_id = $2 for update`, keepID, a.OrganisationID).Scan(&keepCreated, &keepAccepted, &keepRevoked); err != nil {
+			return err
+		}
+		if keepAccepted != nil || keepRevoked != nil {
+			return nil
+		}
+		rows, err := q.Query(ctx, `select id::text, role::text, created_at, expires_at > now() from organisation_invitations
+where organisation_id = $1 and email = $2 and accepted_at is null and revoked_at is null order by created_at asc, id asc for update`,
+			a.OrganisationID, emailAddr)
+		if err != nil {
+			return err
+		}
+		type pending struct {
+			id, role string
+			created  time.Time
+			live     bool
+		}
+		allPending, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (p pending, err error) {
+			err = row.Scan(&p.id, &p.role, &p.created, &p.live)
+			return p, err
+		})
 		if err != nil {
 			return err
 		}
@@ -333,16 +362,42 @@ where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`,
 			return err
 		}
 		if member {
-			_, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now()
-where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is null`, keepID, a.OrganisationID)
-			return err
+			for _, p := range allPending {
+				if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, p.id, a.OrganisationID); err != nil {
+					return err
+				}
+				if err := s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "invitation.revoked",
+					TargetType: "invitation", TargetID: p.id, Metadata: map[string]any{"alreadyMember": true}}); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
-		for _, oldID := range earlierIDs {
-			if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, oldID, a.OrganisationID); err != nil {
+		for _, p := range allPending {
+			if p.id != keepID && p.live && (p.created.After(keepCreated) || (p.created.Equal(keepCreated) && p.id > keepID)) {
+				// A newer invitation superseded this slow send: revoke keepID instead.
+				if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, keepID, a.OrganisationID); err != nil {
+					return err
+				}
+				return s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "invitation.revoked",
+					TargetType: "invitation", TargetID: keepID, Metadata: map[string]any{"replaced": true}})
+			}
+		}
+		for _, p := range allPending {
+			if p.id == keepID {
+				continue
+			}
+			if p.created.After(keepCreated) || (p.created.Equal(keepCreated) && p.id > keepID) {
+				continue
+			}
+			if p.live && !authz.CanGrantRole(actorRole, authz.Role(p.role)) {
+				continue
+			}
+			if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, p.id, a.OrganisationID); err != nil {
 				return err
 			}
 			if err := s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "invitation.revoked",
-				TargetType: "invitation", TargetID: oldID, Metadata: map[string]any{"replaced": true}}); err != nil {
+				TargetType: "invitation", TargetID: p.id, Metadata: map[string]any{"replaced": true}}); err != nil {
 				return err
 			}
 		}
