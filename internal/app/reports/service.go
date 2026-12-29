@@ -1583,7 +1583,12 @@ func redactDocumentMetadata(m *DocumentModel, terms []string) {
 	if m.Exam != nil {
 		examCopy := *m.Exam
 		examCopy.CandidateName = RedactReportText(examCopy.CandidateName, terms)
-		examCopy.CandidateEmail = RedactReportText(examCopy.CandidateEmail, terms)
+		// CandidateEmail is validated as an email address on subsequent draft saves,
+		// so clear the optional field if redaction alters it rather than storing an
+		// unparseable "[REDACTED]@..." address.
+		if RedactReportText(examCopy.CandidateEmail, terms) != examCopy.CandidateEmail {
+			examCopy.CandidateEmail = ""
+		}
 		examCopy.OSID = RedactReportText(examCopy.OSID, terms)
 		m.Exam = &examCopy
 	}

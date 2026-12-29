@@ -557,7 +557,7 @@ func (h *handlers) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	examName := ""
-	if model.Exam != nil && format == "pdf" {
+	if model.Exam != nil && format == "pdf" && !strings.Contains(model.Exam.OSID, "[REDACTED]") {
 		stem, err := OSAIFileStem(model.Exam.OSID)
 		if err != nil {
 			writeBareError(w, 422, "Enter a valid OSID in the report draft before downloading the exam PDF")
@@ -576,7 +576,11 @@ func (h *handlers) download(w http.ResponseWriter, r *http.Request) {
 	}
 	filename := examName
 	if filename == "" {
-		filename = safeName(ws.Report.Title) + "-v" + strconv.Itoa(ws.Current.Version) + "." + ext
+		titleForFile := ws.Report.Title
+		if len(ws.Current.RedactionTerms) > 0 && model.Title != "" {
+			titleForFile = model.Title
+		}
+		filename = safeName(titleForFile) + "-v" + strconv.Itoa(ws.Current.Version) + "." + ext
 	}
 	if presigner, ok := provider.(storage.Presigner); ok && examName == "" {
 		if downloadURL, err := presigner.CreateDownloadURL(r.Context(), res.Key, 120*time.Second, storage.DownloadURLOptions{Filename: filename, ContentType: res.MediaType}); err == nil && downloadURL != "" {

@@ -808,7 +808,7 @@ values ($1, $2, $3::uuid, 'MR-F1', 'Meta Finding', 'published', 'high', $4, $5, 
 		def.Branding.Tagline = ptr("Tag " + secret)
 		def.Branding.PreparedBy = ptr("Lead " + secret)
 		def.Branding.ContactEmail = ptr("lead-" + secret + "@example.test")
-		def.Exam = &ReportExam{Type: "osai", OSID: "OS-12345", CandidateName: "Candidate " + secret, CandidateEmail: "cand@example.test"}
+		def.Exam = &ReportExam{Type: "osai", OSID: "OS-12345", CandidateName: "Candidate " + secret, CandidateEmail: "cand-" + secret + "@example.test"}
 		def.Signatures = []Signature{{Label: "Signer " + secret, Role: "Role " + secret}}
 		def.Sections = append(def.Sections,
 			SectionDefinition{ID: "docctrl", Type: "document_control", Title: ptr("Document Control")},
@@ -845,9 +845,18 @@ values ($1, $2, $3::uuid, 'MR-F1', 'Meta Finding', 'published', 'high', $4, $5, 
 			t.Fatal(err)
 		}
 		if strings.Contains(saved.OrganisationName, secret) || strings.Contains(saved.Classification, secret) ||
-			(saved.Exam != nil && strings.Contains(saved.Exam.CandidateName, secret)) ||
+			(saved.Exam != nil && (strings.Contains(saved.Exam.CandidateName, secret) || saved.Exam.CandidateEmail != "")) ||
 			(len(saved.Signatures) > 0 && (strings.Contains(saved.Signatures[0].Label, secret) || strings.Contains(saved.Signatures[0].Role, secret))) {
 			t.Fatalf("SaveDraft leaked secret into metadata: org=%q class=%q exam=%+v sigs=%+v", saved.OrganisationName, saved.Classification, saved.Exam, saved.Signatures)
+		}
+		// Re-saving the layout returned by LayoutFromReport must still pass ParseExam validation
+		// even after CandidateEmail was cleared by redaction.
+		roundTrip := LayoutFromReport(saved)
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			_, err := f.svc.SaveDraft(ctx, meta, author, created.Report.ID, created.Version.ID, or(saved.EditRevision, "initial"), mustJSON(roundTrip), nil, nil)
+			return err
+		}); err != nil {
+			t.Fatalf("SaveDraft round-trip after exam email redaction failed: %v", err)
 		}
 	})
 
