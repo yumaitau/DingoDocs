@@ -30,7 +30,7 @@ When `NODE_ENV=production`, `dingodocs serve` refuses to start if:
 - `BETTER_AUTH_SECRET` is unset, a known placeholder, or shorter than 32 characters.
 - `INTEGRATION_ENCRYPTION_KEY` is unset, a known placeholder, shorter than 32 characters, or identical to `BETTER_AUTH_SECRET`.
 - `DATABASE_URL` uses the on-prem template placeholder password (`replace-with-random-password`).
-- `S3_SECRET_ACCESS_KEY` uses a placeholder secret (`replace-with-random-minio-password`, `replace-with-at-least-32-random-bytes`, `changeme`), or uses `dingodocs-local-only` against any non-local endpoint.
+- When `STORAGE_PROVIDER` is `s3`, `minio`, or `r2`, `S3_SECRET_ACCESS_KEY` uses a placeholder secret (`replace-with-random-minio-password`, `replace-with-at-least-32-random-bytes`, `changeme`), or uses `dingodocs-local-only` against any non-local endpoint.
 - `SIGN_UP_MODE` is not `open`, `invite`, or `closed`.
 
 `dingodocs seed` also refuses to run when `NODE_ENV=production` so demo credentials cannot be loaded into a live environment.

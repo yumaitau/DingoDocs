@@ -142,35 +142,35 @@ All runtime configuration is supplied via environment variables. Secrets must ne
 
 ### Email and notifications
 
-| Variable                     | Default                         | Production rule / Notes                                                                                               |
-| ---------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `EMAIL_PROVIDER`             | `smtp`                          | `smtp`, `ses` (Amazon SES using IAM role credentials), or `none` (requires `REQUIRE_EMAIL_VERIFICATION=false`).       |
-| `EMAIL_FROM`                 | `DingoDocs <noreply@localhost>` | Default `From` address for outbound mail.                                                                             |
-| `SMTP_HOST`, `SMTP_PORT`     | `localhost`, `1025`             | SMTP relay host and port (Compose passes `COMPOSE_SMTP_HOST`, defaulting to `mailpit`).                               |
-| `SMTP_FROM`                  | falls back to `EMAIL_FROM`      | Override `From` address for SMTP.                                                                                     |
-| `SMTP_USER`, `SMTP_PASSWORD` | unset                           | Optional SMTP authentication credentials.                                                                             |
-| `SMTP_SECURE`                | `false`                         | Set `true` for implicit TLS (port 465).                                                                               |
-| `SMTP_REQUIRE_TLS`           | `true`                          | Requires STARTTLS when `SMTP_SECURE=false`. Set `false` only for trusted air-gapped internal relays without STARTTLS. |
-| `SES_REGION`, `AWS_REGION`   | unset                           | AWS region for native Amazon SES delivery (and AWS Marketplace entitlement checks in Marketplace builds).             |
+| Variable                     | Default                                                                        | Production rule / Notes                                                                                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EMAIL_PROVIDER`             | `smtp` (or `preview` in dev without `SMTP_HOST`)                               | `smtp`, `ses` (Amazon SES using IAM role credentials), or `none` (requires `REQUIRE_EMAIL_VERIFICATION=false`). Outside `NODE_ENV=production` with `SMTP_HOST` unset, defaults to `preview`. |
+| `EMAIL_FROM`                 | `DingoDocs <noreply@localhost>`                                                | Default `From` address (takes precedence over `SMTP_FROM` for authentication emails).                                                                                                        |
+| `SMTP_HOST`, `SMTP_PORT`     | unset, `587` (`.env.example`: `localhost`, `1025`; Compose: `mailpit`, `1025`) | SMTP relay host (required for `smtp`) and port (`587` default in Go). Compose passes `COMPOSE_SMTP_HOST` into `SMTP_HOST`.                                                                   |
+| `SMTP_FROM`                  | falls back to `EMAIL_FROM`                                                     | SMTP `From` address (takes precedence over `EMAIL_FROM` for background notification jobs; set `EMAIL_FROM` and `SMTP_FROM` to the same address).                                             |
+| `SMTP_USER`, `SMTP_PASSWORD` | unset                                                                          | Optional SMTP authentication credentials.                                                                                                                                                    |
+| `SMTP_SECURE`                | `false`                                                                        | Set `true` for implicit TLS (port 465).                                                                                                                                                      |
+| `SMTP_REQUIRE_TLS`           | `true`                                                                         | Requires STARTTLS when `SMTP_SECURE=false`. Set `false` only for trusted air-gapped internal relays without STARTTLS.                                                                        |
+| `SES_REGION`, `AWS_REGION`   | unset                                                                          | AWS region for native Amazon SES delivery (and AWS Marketplace entitlement checks in Marketplace builds).                                                                                    |
 
 ### Background jobs, upload limits, and integrations
 
-| Variable                      | Default                    | Production rule / Notes                                                                                                      |
-| ----------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `JOB_RUNTIME`                 | enabled                    | Set to `disabled` to stop the in-process background job dispatcher (for dedicated web/worker splits).                        |
-| `JOB_LEASE_SECONDS`           | `1800`                     | Job lease duration in seconds (clamped to `60` through `86400`).                                                             |
-| `JOB_POLL_MS`                 | `2000`                     | Polling interval in milliseconds for claiming queued jobs.                                                                   |
-| `JOB_DELIVERY_CONCURRENCY`    | `16`                       | Concurrent delivery workers for webhooks, email, and notifications.                                                          |
-| `JOB_NODE_CONCURRENCY`        | `2`                        | Concurrent heavy workers (report generation, retention processing).                                                          |
-| `INTERNAL_APP_ORIGIN`         | `http://127.0.0.1:$PORT`   | Compatibility origin for external job supervisors calling `/api/internal/jobs/*`.                                            |
-| `MAX_UPLOAD_BYTES`            | `104857600` (100 MiB)      | Maximum byte size per uploaded evidence file.                                                                                |
-| `MAX_UPLOAD_REQUEST_BYTES`    | `MAX_UPLOAD_BYTES + 1 MiB` | Maximum aggregate multipart request size for evidence uploads.                                                               |
-| `AI_ENABLED`                  | `false`                    | Enables opt-in AI write-up assistance. Disabled by default; generated output stays draft-only.                               |
-| `OLLAMA_BASE_URL`             | unset                      | Operator-trusted Ollama origin (the only HTTP/private Ollama URL tenants may select in production).                          |
-| `MALWARE_SCAN_URL`            | unset                      | Optional ClamAV/REST malware scan endpoint (`POST` raw evidence bytes). Unset marks uploads `unavailable`.                   |
-| `LANGUAGE_TOOL_URL`           | unset                      | Optional LanguageTool endpoint for finding write-up grammar checks.                                                          |
-| `SIEM_WEBHOOK_URL`            | unset                      | Optional HTTPS SIEM sink for best-effort audit event forwarding (public HTTPS only; private/loopback blocked by SSRF guard). |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset                      | Optional OpenTelemetry OTLP exporter endpoint for `dingodocs` tracer spans.                                                  |
+| Variable                      | Default                    | Production rule / Notes                                                                                                                                                                          |
+| ----------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `JOB_RUNTIME`                 | enabled                    | Set to `disabled` to stop the in-process background job dispatcher (for dedicated web/worker splits).                                                                                            |
+| `JOB_LEASE_SECONDS`           | `1800`                     | Job lease duration in seconds (clamped to `60` through `86400`).                                                                                                                                 |
+| `JOB_POLL_MS`                 | `2000`                     | Polling interval in milliseconds for claiming queued jobs.                                                                                                                                       |
+| `JOB_DELIVERY_CONCURRENCY`    | `16`                       | Concurrent delivery workers for webhooks, email, and notifications.                                                                                                                              |
+| `JOB_NODE_CONCURRENCY`        | `2`                        | Concurrent heavy workers (report generation, retention processing).                                                                                                                              |
+| `INTERNAL_APP_ORIGIN`         | unset                      | Compatibility restriction for external job supervisors calling `/api/internal/jobs/*`. When unset, any loopback `http`/`https` origin is accepted; when set, only that exact origin is accepted. |
+| `MAX_UPLOAD_BYTES`            | `104857600` (100 MiB)      | Maximum byte size per uploaded evidence file.                                                                                                                                                    |
+| `MAX_UPLOAD_REQUEST_BYTES`    | `MAX_UPLOAD_BYTES + 1 MiB` | Maximum aggregate multipart request size for evidence uploads.                                                                                                                                   |
+| `AI_ENABLED`                  | `false`                    | Enables opt-in AI write-up assistance. Disabled by default; generated output stays draft-only.                                                                                                   |
+| `OLLAMA_BASE_URL`             | unset                      | Operator-trusted Ollama origin (the only HTTP/private Ollama URL tenants may select in production).                                                                                              |
+| `MALWARE_SCAN_URL`            | unset                      | Optional ClamAV/REST malware scan endpoint (`POST` raw evidence bytes). Unset marks uploads `unavailable`.                                                                                       |
+| `LANGUAGE_TOOL_URL`           | unset                      | Optional LanguageTool endpoint for finding write-up grammar checks.                                                                                                                              |
+| `SIEM_WEBHOOK_URL`            | unset                      | Optional HTTPS SIEM sink for best-effort audit event forwarding (public HTTPS only; private/loopback blocked by SSRF guard).                                                                     |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset                      | Reserved environment variable; currently inert in the Go binary (spans go to the no-op global provider because no OTLP SDK exporter is registered).                                              |
 
 ### CLI, MCP, and test-only variables
 
@@ -207,7 +207,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO di
 ```
 
 - **Managed PostgreSQL (RDS, Cloud SQL, Azure) without `CREATEROLE`:** If migration 0016 cannot create the role, it prints a warning and continues; the server logs `db.tenant_rls.inactive` and runs with application predicates only until a DBA creates `dingodocs_tenant` and grants it to the connecting user as above.
-- **Verify RLS is active:** Confirm `db.tenant_rls.active` in startup logs, or run `SELECT current_user, usesuper, pg_has_role(current_user, 'dingodocs_tenant', 'SET');` as the application user (PostgreSQL 16+; use `'MEMBER'` on PostgreSQL 15).
+- **Verify RLS is active:** Confirm `db.tenant_rls.active` in startup logs, or run `SELECT current_user, usesuper, pg_has_role(current_user, 'dingodocs_tenant', 'SET') FROM pg_user WHERE usename = current_user;` as the application user (PostgreSQL 16+; use `'MEMBER'` on PostgreSQL 15).
 
 ## Health, monitoring, and logging
 
@@ -251,6 +251,7 @@ Alert on sustained `/api/ready` `503` responses, rising `jobs.deadLetter` counts
 - **Auth rate limiter:** Stored in process memory (per replica, capped at 200,000 keys). In multi-replica deployments, pair with edge/WAF rate limiting.
 - **Federation scope:** Per-organisation SAML 2.0 supports SP-initiated (and optional IdP-initiated) SSO, JIT provisioning, and group-to-role mapping. SAML Single Logout, signed AuthnRequests, encrypted assertions, and per-organisation OIDC sign-in are not implemented (deployment-wide OIDC is supported via `OIDC_*`).
 - **Migrations:** Forward-only SQL migrations; rollback across non-backward-compatible schema changes requires restoring the coordinated backup.
+- **OpenTelemetry OTLP export:** `OTEL_EXPORTER_OTLP_ENDPOINT` is currently inert in the Go binary; no OTLP SDK exporter is wired, so use structured JSON logs and `/api/ready` for production monitoring.
 
 ## Related runbooks and evidence
 
