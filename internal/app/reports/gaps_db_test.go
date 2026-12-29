@@ -735,7 +735,7 @@ values ($1, 'report.generate', 'retrying', jsonb_build_object('reportVersionId',
 
 func TestRefreshFindingsUpdatesClientNameDatesAndScope(t *testing.T) {
 	h := newHTTPFixture(t)
-	reportID := h.createReport(t, "Post-Issue Corrections Report")
+	reportID := h.createReportFrom(t, "Post-Issue Corrections Report", ProfessionalPentestTemplate())
 
 	// Update client name and address, engagement dates, and approve a new scope
 	// version while the draft report is open.
