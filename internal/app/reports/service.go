@@ -1179,6 +1179,7 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		SeverityCounts: counts,
 		Signatures:     signatures,
 	}
+	redactDocumentMetadata(model, terms)
 	return model, terms, nil
 }
 
@@ -1437,7 +1438,6 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		}
 		next.Theme.FooterLeft = def.Footer.Left
 		next.Theme.CustomCSS = customCSS
-		redactTheme(&next.Theme, v.RedactionTerms)
 		if title != nil && *title != r.Title {
 			next.Title = RedactReportText(*title, v.RedactionTerms)
 			for i, row := range next.DocumentControl {
@@ -1447,6 +1447,7 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 			}
 			r.Title = *title
 		}
+		redactDocumentMetadata(next, v.RedactionTerms)
 		stored, _ := json.Marshal(next)
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, render_status = 'not_requested', render_error = null, rendered_at = null,
 export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
@@ -1511,6 +1512,50 @@ func redactTheme(theme *Theme, terms []string) {
 	theme.HeaderRight = redactPtr(theme.HeaderRight)
 	theme.FooterLeft = redactPtr(theme.FooterLeft)
 	theme.Watermark = redactPtr(theme.Watermark)
+}
+
+// redactDocumentMetadata scrubs every non-section document metadata field
+// (cover page branding, document control, contacts, exam candidate details,
+// and running headers/footers/watermark) so redaction terms cannot leak into
+// any export format.
+func redactDocumentMetadata(m *DocumentModel, terms []string) {
+	if m == nil || len(terms) == 0 {
+		return
+	}
+	redactPtr := func(p *string) *string {
+		if p == nil || *p == "" {
+			return p
+		}
+		return ptr(RedactReportText(*p, terms))
+	}
+	m.Title = RedactReportText(m.Title, terms)
+	m.OrganisationName = RedactReportText(m.OrganisationName, terms)
+	m.ClientName = RedactReportText(m.ClientName, terms)
+	m.EngagementName = RedactReportText(m.EngagementName, terms)
+	m.EngagementReference = RedactReportText(m.EngagementReference, terms)
+	m.Classification = RedactReportText(m.Classification, terms)
+	m.Tagline = redactPtr(m.Tagline)
+	m.PreparedBy = redactPtr(m.PreparedBy)
+	m.Address = redactPtr(m.Address)
+	m.Website = redactPtr(m.Website)
+	m.ContactEmail = redactPtr(m.ContactEmail)
+	m.ContactPhone = redactPtr(m.ContactPhone)
+	if m.Exam != nil {
+		examCopy := *m.Exam
+		examCopy.CandidateName = RedactReportText(examCopy.CandidateName, terms)
+		examCopy.CandidateEmail = RedactReportText(examCopy.CandidateEmail, terms)
+		examCopy.OSID = RedactReportText(examCopy.OSID, terms)
+		m.Exam = &examCopy
+	}
+	for i := range m.DocumentControl {
+		m.DocumentControl[i].Value = RedactReportText(m.DocumentControl[i].Value, terms)
+	}
+	for i := range m.Contacts {
+		m.Contacts[i].Name = RedactReportText(m.Contacts[i].Name, terms)
+		m.Contacts[i].Email = redactPtr(m.Contacts[i].Email)
+		m.Contacts[i].Phone = redactPtr(m.Contacts[i].Phone)
+	}
+	redactTheme(&m.Theme, terms)
 }
 
 func modelConditionContext(m *DocumentModel, engagementStatus string) map[string]any {
@@ -1618,6 +1663,7 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 			}
 			content.OrganisationName = previous.OrganisationName
 			content.EditRevision = ptr(uuid.NewString())
+			redactDocumentMetadata(content, terms)
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = 'superseded' where id = $1 and organisation_id = $2`, current.ID, a.OrganisationID); err != nil {
 			return err
@@ -2148,20 +2194,7 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		next.Findings, next.SeverityCounts, next.Recommendations = fresh.Findings, fresh.SeverityCounts, fresh.Recommendations
 		next.RiskMatrix, next.Assets, next.Evidence, next.Scope = fresh.RiskMatrix, fresh.Assets, fresh.Evidence, fresh.Scope
 		next.Sections = redactSections(refreshSummarySections(current, fresh, deref(e.Status)), terms)
-		redactTheme(&next.Theme, terms)
-		if len(terms) > 0 {
-			next.Title = RedactReportText(next.Title, terms)
-			next.ClientName = RedactReportText(next.ClientName, terms)
-			next.EngagementName = RedactReportText(next.EngagementName, terms)
-			next.EngagementReference = RedactReportText(next.EngagementReference, terms)
-			if next.Address != nil {
-				redactedAddr := RedactReportText(*next.Address, terms)
-				next.Address = &redactedAddr
-			}
-			for i := range next.DocumentControl {
-				next.DocumentControl[i].Value = RedactReportText(next.DocumentControl[i].Value, terms)
-			}
-		}
+		redactDocumentMetadata(next, terms)
 		stored, _ := json.Marshal(next)
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, redaction_terms = $2, render_status = 'not_requested', render_error = null,
 rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,

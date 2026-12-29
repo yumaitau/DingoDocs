@@ -791,6 +791,55 @@ values ($1,$2::uuid,$3,$4::uuid,'CLIENT-ONLY-TOKEN-capture.png','local',$2::text
 		}
 	})
 
+	t.Run("redacts cover branding, classification, contacts, document control and exam fields across all export formats", func(t *testing.T) {
+		const secret = "TOPSECRET-META-77"
+		def := testDefinition()
+		def.Variables = map[string]string{"redactionTerms": secret}
+		def.Classification = "RESTRICTED-" + secret
+		def.Branding.OrganisationName = ptr("Org " + secret)
+		def.Branding.Tagline = ptr("Tag " + secret)
+		def.Branding.PreparedBy = ptr("Lead " + secret)
+		def.Branding.ContactEmail = ptr("lead-" + secret + "@example.test")
+		def.Exam = &ReportExam{Type: "osai", OSID: "OS-12345", CandidateName: "Candidate " + secret, CandidateEmail: "cand@example.test"}
+		def.Sections = append(def.Sections,
+			SectionDefinition{ID: "docctrl", Type: "document_control", Title: ptr("Document Control")},
+			SectionDefinition{ID: "contacts", Type: "contacts", Title: ptr("Contacts")},
+		)
+		var created *Created
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Full Metadata Redaction Template", "", mustJSON(def), nil)
+			if err != nil {
+				return err
+			}
+			created, err = f.svc.CreateReport(ctx, meta, author, f.engagement, tpl.ID, "Report "+secret, "")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, format := range Formats {
+			raw, err := Render(created.Model, format)
+			if err != nil {
+				t.Fatalf("Render(%s): %v", format, err)
+			}
+			if bytes.Contains(raw, []byte(secret)) {
+				t.Fatalf("redaction term %q leaked into %s output", secret, format)
+			}
+		}
+		// Saving a draft with branding/classification mentioning the secret must also scrub metadata.
+		var saved *DocumentModel
+		if err := f.in(f.orgA, func(ctx context.Context) error {
+			var err error
+			saved, err = f.svc.SaveDraft(ctx, meta, author, created.Report.ID, created.Version.ID, or(created.Model.EditRevision, "initial"), mustJSON(def), nil, ptr("Updated "+secret))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(saved.OrganisationName, secret) || strings.Contains(saved.Classification, secret) ||
+			(saved.Exam != nil && strings.Contains(saved.Exam.CandidateName, secret)) {
+			t.Fatalf("SaveDraft leaked secret into metadata: org=%q class=%q exam=%+v", saved.OrganisationName, saved.Classification, saved.Exam)
+		}
+	})
+
 	t.Run("serialises concurrent template revisions and report revisions cleanly", func(t *testing.T) {
 		var tplID string
 		var pubReportID string

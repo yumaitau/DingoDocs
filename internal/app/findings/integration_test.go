@@ -655,6 +655,37 @@ values ($1,'scanner','dd_svc_',$2,$3,$4,'service',$5)`, orgA, authz.TokenHash(sv
 		if unlocked.Severity != "high" || unlocked.SeverityLocked {
 			t.Fatalf("unlocked finding should re-derive matrix severity: severity=%s locked=%v", unlocked.Severity, unlocked.SeverityLocked)
 		}
+
+		// Optimistic concurrency: stale expectedVersion is rejected instead of silently overwriting a colleague's edits.
+		vBefore := unlocked.Version
+		firstEdit := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.UpdateNarrative(ctx, author, locked.ID, NarrativeInput{
+				Title: "Colleague A edit", Severity: "high", TechnicalDetail: strp("Colleague A detail"), ExpectedVersion: &vBefore,
+			}, "Colleague A saved")
+		}))
+		if firstEdit.Version != vBefore+1 {
+			t.Fatalf("expected version %d, got %d", vBefore+1, firstEdit.Version)
+		}
+		if _, err := tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.UpdateNarrative(ctx, author, locked.ID, NarrativeInput{
+				Title: "Colleague B stale edit", Severity: "low", TechnicalDetail: strp("Stale overwrite"), ExpectedVersion: &vBefore,
+			}, "Colleague B stale save")
+		}); err == nil || !strings.Contains(err.Error(), "changed in another window") {
+			t.Fatalf("stale UpdateNarrative = %v, want conflict error", err)
+		}
+		if _, err := tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.PatchNarrative(ctx, author, locked.ID, NarrativePatch{
+				Title: strp("API stale patch"), ExpectedVersion: &vBefore,
+			}, "API stale patch")
+		}); err == nil || !strings.Contains(err.Error(), "changed in another window") {
+			t.Fatalf("stale PatchNarrative = %v, want conflict error", err)
+		}
+		afterConflict := must(tenant(f, orgA, func(ctx context.Context) (Finding, error) {
+			return f.svc.requireFinding(ctx, orgA, locked.ID)
+		}))
+		if afterConflict.Title != "Colleague A edit" || deref(afterConflict.TechnicalDetail) != "Colleague A detail" {
+			t.Fatalf("stale edit overwrote earlier work: title=%q detail=%q", afterConflict.Title, deref(afterConflict.TechnicalDetail))
+		}
 	})
 }
 

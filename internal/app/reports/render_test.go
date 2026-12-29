@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -1593,5 +1595,97 @@ func TestDocumentsOmitEmptySections(t *testing.T) {
 	}
 	for _, format := range Formats {
 		mustRender(t, m, format)
+	}
+}
+
+func makeRawPNG(width, height uint32, bitDepth, colorType, interlace byte, truncateIDAT bool) []byte {
+	chunk := func(ctype string, payload []byte) []byte {
+		var buf bytes.Buffer
+		_ = binary.Write(&buf, binary.BigEndian, uint32(len(payload)))
+		buf.WriteString(ctype)
+		buf.Write(payload)
+		crc := crc32.ChecksumIEEE(append([]byte(ctype), payload...))
+		_ = binary.Write(&buf, binary.BigEndian, crc)
+		return buf.Bytes()
+	}
+	var ihdr bytes.Buffer
+	_ = binary.Write(&ihdr, binary.BigEndian, width)
+	_ = binary.Write(&ihdr, binary.BigEndian, height)
+	ihdr.Write([]byte{bitDepth, colorType, 0, 0, interlace})
+	var idat []byte
+	if truncateIDAT {
+		idat = []byte{0x78, 0x9c, 0x01, 0x02}
+	} else {
+		bps := 3
+		if colorType == 0 {
+			bps = 1
+		}
+		if bitDepth == 16 {
+			bps *= 2
+		}
+		var raw bytes.Buffer
+		if interlace == 1 {
+			// Valid 1x1 Adam7 interlaced PNG (only pass 1 contains the single pixel).
+			raw.WriteByte(0)
+			raw.Write(bytes.Repeat([]byte{0x40}, bps))
+		} else {
+			row := append([]byte{0}, bytes.Repeat([]byte{0x40}, int(width)*bps)...)
+			for range int(height) {
+				raw.Write(row)
+			}
+		}
+		var z bytes.Buffer
+		zw := zlib.NewWriter(&z)
+		_, _ = zw.Write(raw.Bytes())
+		_ = zw.Close()
+		idat = z.Bytes()
+	}
+	var out bytes.Buffer
+	out.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	out.Write(chunk("IHDR", ihdr.Bytes()))
+	out.Write(chunk("IDAT", idat))
+	out.Write(chunk("IEND", nil))
+	return out.Bytes()
+}
+
+func TestLoadReportImageNormalisesInterlacedAnd16BitPNGAndRejectsCorruptData(t *testing.T) {
+	interlacedURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(makeRawPNG(1, 1, 8, 2, 1, false))
+	sixteenBitURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(makeRawPNG(4, 4, 16, 2, 0, false))
+	corruptURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(makeRawPNG(10, 10, 8, 2, 0, true))
+
+	for _, tc := range []struct {
+		name string
+		uri  string
+	}{
+		{"interlaced", interlacedURI},
+		{"16bit", sixteenBitURI},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			img, err := loadReportImage(tc.uri)
+			if err != nil {
+				t.Fatalf("loadReportImage(%s) failed: %v", tc.name, err)
+			}
+			if img == nil || img.kind != "png" || len(img.bytes) < 29 || img.bytes[24] != 8 || img.bytes[28] != 0 {
+				t.Fatalf("expected normalised 8-bit non-interlaced PNG for %s", tc.name)
+			}
+			m := fixtureModel()
+			shot := sec("shot", "image", "Screenshot")
+			shot.Options = map[string]any{"imageDataUri": tc.uri}
+			m.Sections = []ModelSection{{Definition: sec("cover", "cover", "Cover")}, {Definition: shot, Content: ptr("Proof")}}
+			if _, err := RenderPDF(m); err != nil {
+				t.Fatalf("RenderPDF(%s) failed: %v", tc.name, err)
+			}
+			if _, err := RenderDOCX(m); err != nil {
+				t.Fatalf("RenderDOCX(%s) failed: %v", tc.name, err)
+			}
+		})
+	}
+
+	if _, err := loadReportImage(corruptURI); err == nil || !strings.Contains(err.Error(), "corrupted") {
+		t.Fatalf("expected corrupt PNG rejection from loadReportImage, got %v", err)
+	}
+	badSections := []SectionDefinition{{ID: "bad", Type: "image", Options: map[string]any{"imageDataUri": corruptURI}}}
+	if _, err := ParseReportSections(badSections); err == nil {
+		t.Fatal("expected ParseReportSections to reject corrupt PNG data URI")
 	}
 }

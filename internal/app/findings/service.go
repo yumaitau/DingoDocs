@@ -684,6 +684,7 @@ type NarrativeInput struct {
 	ClientOwner          *string
 	DueAt                *time.Time
 	ClearDueAt           bool
+	ExpectedVersion      *int
 }
 
 func (n NarrativeInput) mappingsJSON() json.RawMessage {
@@ -996,6 +997,9 @@ func (s *Service) UpdateNarrative(ctx context.Context, a Actor, findingID string
 		if !slices.Contains(editableStatuses, f.Status) {
 			return fail("Finding content can only change during authoring or requested changes")
 		}
+		if in.ExpectedVersion != nil && *in.ExpectedVersion != f.Version {
+			return fail("This finding changed in another window. Reload before saving.")
+		}
 		e, err := s.requireEngagement(ctx, a.OrganisationID, f.EngagementID)
 		if err != nil {
 			return err
@@ -1073,6 +1077,7 @@ type NarrativePatch struct {
 	References, AttackTechniques, ComplianceTags                 *[]string
 	Mappings                                                     *[]Mapping
 	DueAt                                                        *time.Time
+	ExpectedVersion                                              *int
 }
 
 // PatchNarrative mirrors patchFindingNarrative.
@@ -1132,6 +1137,7 @@ where f.id = $1 and f.organisation_id = $2 and f.engagement_id = $3 and f.delete
 			Cwe: or(p.Cwe, cur.Cwe), Owasp: or(p.Owasp, cur.Owasp), AttackTechniques: orList(p.AttackTechniques, cur.AttackTechniques),
 			Cve: or(p.Cve, cur.Cve), ComplianceTags: orList(p.ComplianceTags, cur.ComplianceTags),
 			ClientOwner: or(p.ClientOwner, cur.ClientOwner), DueAt: p.DueAt,
+			ExpectedVersion: p.ExpectedVersion,
 		}
 		if in.DueAt == nil && cur.DueAt != nil {
 			t := cur.DueAt.Time

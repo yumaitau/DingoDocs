@@ -174,8 +174,13 @@ func ParseReportSections(sections []SectionDefinition) ([]SectionDefinition, err
 				return nil, zodFail([]any{i, "options", key}, "invalid_union", "Invalid input")
 			}
 		}
-		if uri, ok := s.Options["imageDataUri"]; ok && truthy(uri) && SafeReportImage(uri) == "" {
-			return nil, zodFail([]any{i, "options", "imageDataUri"}, "custom", "Screenshots must be PNG or JPEG images under 8 MB")
+		if uri, ok := s.Options["imageDataUri"]; ok && truthy(uri) {
+			if SafeReportImage(uri) == "" {
+				return nil, zodFail([]any{i, "options", "imageDataUri"}, "custom", "Screenshots must be PNG or JPEG images under 8 MB")
+			}
+			if _, err := loadReportImage(uri); err != nil {
+				return nil, zodFail([]any{i, "options", "imageDataUri"}, "custom", "%s", err.Error())
+			}
 		}
 	}
 	seen := map[string]bool{}

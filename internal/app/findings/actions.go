@@ -1093,6 +1093,14 @@ func (x *actions) updateNarrative(w http.ResponseWriter, r *http.Request) {
 	in.Cve = v.optStr(m, "cve", strRule{trim: true, max: 40})
 	in.ClientOwner = v.optStr(m, "clientOwner", strRule{trim: true, max: 240})
 	due := v.optStr(m, "dueAt", strRule{})
+	if evRaw := v.optStr(m, "expectedVersion", strRule{trim: true}); evRaw != nil && *evRaw != "" {
+		ev, parseErr := strconv.Atoi(*evRaw)
+		if parseErr != nil || ev < 1 {
+			v.add([]any{"expectedVersion"}, "invalid_type", "Invalid input")
+		} else {
+			in.ExpectedVersion = &ev
+		}
+	}
 	summary, _ := v.str(m, "changeSummary", strRule{trim: true, min: 3, max: 500})
 	if err := v.err(); err != nil {
 		x.writeErr(w, r, err)

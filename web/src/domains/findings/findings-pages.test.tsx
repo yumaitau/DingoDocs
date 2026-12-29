@@ -599,6 +599,7 @@ describe("FindingsSection", () => {
       (p) => p.url === `/api/app/findings/findings/${findingIdOne}/narrative`,
     )!;
     expect(narrativePost.body.engagementId).toBe(engagementProps.engagementId);
+    expect(narrativePost.body.expectedVersion).toBe("1");
     expect(narrativePost.body.title).toBe("Updated BOLA finding title");
     expect(narrativePost.body.severityLocked).toBe("on");
     expect(narrativePost.body.changeSummary).toBe(

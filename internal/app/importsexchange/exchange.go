@@ -262,19 +262,34 @@ order by u.name asc, m.user_id asc`, organisationID)
 	return out, rows.Err()
 }
 
-// withoutSecrets mirrors withoutSecrets(): drop the SSO client secret.
+// withoutSecrets mirrors withoutSecrets(): drop the SSO client secret and
+// SCIM domain DNS verification tokens from exported organisation policy.
 func withoutSecrets(row *scanner.Obj) *scanner.Obj {
 	policy, ok := row.Get("securityPolicy").(*scanner.Obj)
 	if !ok {
 		return row
 	}
-	sso, ok := policy.Get("sso").(*scanner.Obj)
-	if !ok || !scanner.Truthy(sso) {
+	nextPolicy := policy.Without("")
+	changed := false
+	if sso, ok := policy.Get("sso").(*scanner.Obj); ok && scanner.Truthy(sso) {
+		nextPolicy.Set("sso", sso.Without("clientSecretEncrypted"))
+		changed = true
+	}
+	if domains, ok := policy.Get("scimDomains").([]any); ok && len(domains) > 0 {
+		clean := make([]any, 0, len(domains))
+		for _, item := range domains {
+			if dom, ok := item.(*scanner.Obj); ok {
+				clean = append(clean, dom.Without("token"))
+				changed = true
+			} else {
+				clean = append(clean, item)
+			}
+		}
+		nextPolicy.Set("scimDomains", clean)
+	}
+	if !changed {
 		return row
 	}
-	publicSSO := sso.Without("clientSecretEncrypted")
-	nextPolicy := policy.Without("")
-	nextPolicy.Set("sso", publicSSO)
 	out := row.Without("")
 	out.Set("securityPolicy", nextPolicy)
 	return out

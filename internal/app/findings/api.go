@@ -394,6 +394,15 @@ func parsePatchFinding(raw any) (NarrativePatch, string, error) {
 	var in NarrativeInput
 	title, severity, _, refsSet, _ := parseNarrativeFields(v, m, &in, true)
 	summary, _ := v.str(m, "changeSummary", strRule{trim: true, min: 1, max: 500})
+	var expectedVersion *int
+	if rawEV, ok := m["expectedVersion"]; ok && rawEV != nil {
+		if n, ok := rawEV.(float64); !ok || n < 1 || n != float64(int(n)) {
+			v.add([]any{"expectedVersion"}, "invalid_type", "Invalid input: expected positive integer")
+		} else {
+			ev := int(n)
+			expectedVersion = &ev
+		}
+	}
 	p := NarrativePatch{
 		Title: title, Severity: severity, Likelihood: in.Likelihood, Impact: in.Impact, CvssVector: in.CvssVector,
 		CvssScore: in.CvssScore, ExecutiveSummary: in.ExecutiveSummary, TechnicalDetail: in.TechnicalDetail,
@@ -401,6 +410,7 @@ func parsePatchFinding(raw any) (NarrativePatch, string, error) {
 		TechnicalImpact: in.TechnicalImpact, Remediation: in.Remediation, VerificationGuidance: in.VerificationGuidance,
 		Cwe: in.Cwe, Owasp: in.Owasp, Cve: in.Cve,
 		ClientOwner: in.ClientOwner, Mappings: in.Mappings, DueAt: in.DueAt,
+		ExpectedVersion: expectedVersion,
 	}
 	if refsSet {
 		refs := in.References

@@ -535,7 +535,7 @@ func TestExportOmitsSecretsPrivateAndDeletedRows(t *testing.T) {
 	org := f.org("Export")
 	adminID := f.user(org, "organisation_owner")
 	f.exec(`update organisations set security_policy = $2::jsonb where id = $1`, org,
-		`{"mfaMode":"optional","sso":{"protocol":"oidc","issuer":"https://idp.test","clientId":"public-client-id","clientSecretEncrypted":"enc-secret-must-not-export"}}`)
+		`{"mfaMode":"optional","sso":{"protocol":"oidc","issuer":"https://idp.test","clientId":"public-client-id","clientSecretEncrypted":"enc-secret-must-not-export"},"scimDomains":[{"domain":"verify.test","token":"scim-dns-token-must-not-export","verifiedAt":"2026-12-29T00:00:00.000Z"}]}`)
 	clientID, engagementID := f.engagement(org)
 	deletedClient, orphanEngagement := newUUID(), newUUID()
 	f.exec(`insert into clients (id, organisation_id, name, deleted_at) values ($1, $2, 'Deleted Client', now())`, deletedClient, org)
@@ -590,7 +590,8 @@ func TestExportOmitsSecretsPrivateAndDeletedRows(t *testing.T) {
 	var m struct {
 		Organisation struct {
 			SecurityPolicy struct {
-				SSO map[string]any `json:"sso"`
+				SSO         map[string]any   `json:"sso"`
+				ScimDomains []map[string]any `json:"scimDomains"`
 			} `json:"securityPolicy"`
 		} `json:"organisation"`
 		Clients, Engagements, Findings []struct {
@@ -609,8 +610,29 @@ func TestExportOmitsSecretsPrivateAndDeletedRows(t *testing.T) {
 	if err := json.Unmarshal([]byte(migration.JSON), &m); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(migration.JSON, "enc-secret-must-not-export") || m.Organisation.SecurityPolicy.SSO["clientId"] != "public-client-id" || m.Organisation.SecurityPolicy.SSO["issuer"] != "https://idp.test" {
+	if strings.Contains(migration.JSON, "enc-secret-must-not-export") || strings.Contains(data.JSON, "enc-secret-must-not-export") ||
+		m.Organisation.SecurityPolicy.SSO["clientId"] != "public-client-id" || m.Organisation.SecurityPolicy.SSO["issuer"] != "https://idp.test" {
 		t.Fatal("sso secret handling")
+	}
+	if strings.Contains(migration.JSON, "scim-dns-token-must-not-export") || strings.Contains(data.JSON, "scim-dns-token-must-not-export") {
+		t.Fatal("scim domain verification token leaked into organisation export")
+	}
+	if len(m.Organisation.SecurityPolicy.ScimDomains) != 1 || m.Organisation.SecurityPolicy.ScimDomains[0]["domain"] != "verify.test" {
+		t.Fatalf("scimDomains metadata lost: %+v", m.Organisation.SecurityPolicy.ScimDomains)
+	}
+	// Stripping scimDomains[*].token must also work when sso is absent.
+	f.exec(`update organisations set security_policy = $2::jsonb where id = $1`, org,
+		`{"mfaMode":"optional","scimDomains":[{"domain":"only-scim.test","token":"scim-only-secret-token"}]}`)
+	var noSSO Export
+	if err := f.deps.DB.WithTenant(f.ctx, org, func(ctx context.Context) error {
+		var err error
+		noSSO, err = f.svc.ExportOrganisation(ctx, admin, "data")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(noSSO.JSON, "scim-only-secret-token") || !strings.Contains(noSSO.JSON, "only-scim.test") {
+		t.Fatalf("scim-only export secret stripping failed: %s", noSSO.JSON)
 	}
 	if len(m.Clients) != 1 || m.Clients[0].ID != clientID || len(m.Engagements) != 1 || m.Engagements[0].ID != engagementID {
 		t.Fatalf("clients/engagements %+v %+v", m.Clients, m.Engagements)
@@ -624,7 +646,7 @@ func TestExportOmitsSecretsPrivateAndDeletedRows(t *testing.T) {
 	if len(m.Members) != 1 || m.FindingTemplates == nil {
 		t.Fatal("migration superset")
 	}
-	if n := f.scalar(`select count(*) from audit_events where organisation_id = $1 and action in ('organisation.data_exported','organisation.migration_exported')`, org); n.(int64) != 2 {
+	if n := f.scalar(`select count(*) from audit_events where organisation_id = $1 and action in ('organisation.data_exported','organisation.migration_exported')`, org); n.(int64) != 3 {
 		t.Fatalf("export audits %v", n)
 	}
 }

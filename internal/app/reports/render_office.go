@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"hash/crc32"
 	"image"
-	_ "image/jpeg" // register decoders for screenshot dimensions
-	_ "image/png"
+	"image/draw"
+	"image/jpeg"
+	"image/png"
 	"math"
 	"regexp"
 	"slices"
@@ -305,8 +306,37 @@ type reportImage struct {
 	kind          string // png | jpg
 }
 
+// decodePNGStrict decodes PNG pixel data. If a real-world PNG has valid
+// framing and pixel data but a non-matching chunk CRC, it verifies the chunks,
+// recalculates CRCs on a temporary copy, and decodes that copy so truncated or
+// corrupt streams are still rejected while minor encoder CRC bugs still work.
+func decodePNGStrict(data []byte) (image.Image, error) {
+	img, err := png.Decode(bytes.NewReader(data))
+	if err == nil || !strings.Contains(err.Error(), "invalid checksum") {
+		return img, err
+	}
+	if len(data) < 8 || string(data[:8]) != "\x89PNG\r\n\x1a\n" {
+		return nil, err
+	}
+	fixed := slices.Clone(data)
+	for pos := 8; pos+12 <= len(fixed); {
+		n := int(binary.BigEndian.Uint32(fixed[pos : pos+4]))
+		if n < 0 || pos+12+n > len(fixed) {
+			return nil, err
+		}
+		crc := crc32.ChecksumIEEE(fixed[pos+4 : pos+8+n])
+		binary.BigEndian.PutUint32(fixed[pos+8+n:pos+12+n], crc)
+		pos += 12 + n
+	}
+	return png.Decode(bytes.NewReader(fixed))
+}
+
 // loadReportImage mirrors reportImage(): safe data URI -> bytes + size.
-// The 16 MP input limit matches sharp's limitInputPixels.
+// The 16 MP input limit matches sharp's limitInputPixels. Every payload is
+// decoded after header validation so truncated or corrupt images fail early
+// rather than producing broken PDF or DOCX packages. Interlaced or 16-bit PNGs
+// (which go-pdf/fpdf rejects) are normalised to standard 8-bit non-interlaced
+// PNGs while standard 8-bit PNGs and JPEGs keep their original bytes intact.
 func loadReportImage(value any) (*reportImage, error) {
 	uri := SafeReportImage(value)
 	if uri == "" {
@@ -324,8 +354,27 @@ func loadReportImage(value any) (*reportImage, error) {
 	switch format {
 	case "png":
 		kind = "png"
+		decoded, err := decodePNGStrict(data)
+		if err != nil {
+			return nil, fmt.Errorf("Screenshot PNG data is invalid or corrupted")
+		}
+		// Standard PNG signature (8) + IHDR length/type (8) + width/height (8)
+		// places bit depth at byte 24 and interlace method at byte 28.
+		if len(data) >= 29 && (data[24] > 8 || data[28] != 0) {
+			bounds := decoded.Bounds()
+			dst := image.NewNRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+			draw.Draw(dst, dst.Bounds(), decoded, bounds.Min, draw.Src)
+			var norm bytes.Buffer
+			if err := png.Encode(&norm, dst); err != nil {
+				return nil, fmt.Errorf("Screenshot PNG could not be normalised")
+			}
+			data = norm.Bytes()
+		}
 	case "jpeg":
 		kind = "jpg"
+		if _, err := jpeg.Decode(bytes.NewReader(data)); err != nil {
+			return nil, fmt.Errorf("Screenshot JPEG data is invalid or corrupted")
+		}
 	default:
 		return nil, fmt.Errorf("Unsupported screenshot format")
 	}

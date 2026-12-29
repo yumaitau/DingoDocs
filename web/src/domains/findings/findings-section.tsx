@@ -822,6 +822,11 @@ function FindingRecord({
               onSubmit={narrative.onSubmit}
               className="mt-4 grid gap-3 sm:grid-cols-2"
             >
+              <input
+                type="hidden"
+                name="expectedVersion"
+                value={finding.version}
+              />
               <fieldset disabled={!canEditContent} className="contents">
                 <Field label="Title" wide>
                   <input
