@@ -230,3 +230,39 @@ func TestReadyAgainstDatabase(t *testing.T) {
 		}
 	}
 }
+
+func TestRecovererReturns500InternalError(t *testing.T) {
+	domains := []Domain{{"platform", func(r app.Router, d *app.Deps) error {
+		r.App.Get("/api/app/platform/boom", func(http.ResponseWriter, *http.Request) { panic("secret stack detail") })
+		return nil
+	}}}
+	h := newHandler(t, testDeps(t, nil), domains)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/app/platform/boom", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on panic, got %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"internal_error"`) || strings.Contains(rec.Body.String(), "secret stack detail") || strings.Contains(rec.Body.String(), `"panic"`) {
+		t.Fatalf("unexpected panic response body: %s", rec.Body.String())
+	}
+}
+
+func TestReadyReturns503WhenLocalStorageBecomesReadOnly(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses POSIX read-only directory permissions")
+	}
+	dir := t.TempDir()
+	h := newHandler(t, testDeps(t, map[string]string{"LOCAL_STORAGE_ROOT": dir}), Domains)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/ready", nil))
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"not_ready"`) {
+		t.Fatalf("expected 503 not_ready on read-only storage, got %d %s", rec.Code, rec.Body.String())
+	}
+}

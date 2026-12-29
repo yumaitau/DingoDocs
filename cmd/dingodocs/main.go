@@ -144,6 +144,9 @@ func serve(ctx context.Context, licence *integrationsops.Licence) error {
 	if err := cfg.ValidateForServe(); err != nil {
 		return err
 	}
+	for _, w := range cfg.ProductionWarnings() {
+		logx.Warn(w.Event, w.Fields)
+	}
 	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
 	if err != nil {
 		return err
@@ -153,6 +156,14 @@ func serve(ctx context.Context, licence *integrationsops.Licence) error {
 		if _, err := migrate.Run(ctx, database.Pool, migrations.FS); err != nil {
 			return fmt.Errorf("migrate on serve: %w", err)
 		}
+	}
+	rlsCtx, cancelRLS := context.WithTimeout(ctx, 5*time.Second)
+	rlsActive, rlsErr := database.TenantRoleAvailable(rlsCtx)
+	cancelRLS()
+	if rlsErr != nil {
+		logx.Warn("db.tenant_rls.probe_failed", map[string]any{"errorType": fmt.Sprintf("%T", rlsErr)})
+	} else if rlsActive {
+		logx.Info("db.tenant_rls.active", map[string]any{"role": db.TenantRole})
 	}
 	deps := server.NewDeps(ctx, cfg, database)
 	if err := server.Provide(deps); err != nil {
@@ -191,6 +202,7 @@ func serve(ctx context.Context, licence *integrationsops.Licence) error {
 		}
 		return err
 	case <-ctx.Done():
+		logx.Info("server.shutdown", map[string]any{"reason": "signal"})
 		shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		return srv.Shutdown(shutdown)

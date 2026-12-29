@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"dingodocs/internal/app"
-	"dingodocs/internal/apperr"
 	"dingodocs/internal/auth/session"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/httpx"
@@ -119,7 +119,7 @@ func recoverer(next http.Handler) http.Handler {
 				}
 				logx.Error("http.panic", map[string]any{"requestId": httpx.RequestID(r), "path": r.URL.Path, "errorType": fmt.Sprintf("%T", v)})
 				httpx.NoStore(w)
-				httpx.WriteError(w, r, apperr.Domain("panic"))
+				httpx.WriteError(w, r, errors.New("unhandled panic"))
 			}
 		}()
 		next.ServeHTTP(w, r)
@@ -146,10 +146,10 @@ func ready(d *app.Deps) http.HandlerFunc {
 		httpx.NoStore(w)
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		jobs, err := readiness(ctx, d)
+		jobs, failedDep, err := readiness(ctx, d)
 		if err != nil {
 			errorType := fmt.Sprintf("%T", err)
-			logx.Error("readiness.failed", map[string]any{"errorType": errorType})
+			logx.Error("readiness.failed", map[string]any{"dependency": failedDep, "errorType": errorType})
 			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready"})
 			return
 		}
@@ -171,22 +171,22 @@ func ready(d *app.Deps) http.HandlerFunc {
 	}
 }
 
-func readiness(ctx context.Context, d *app.Deps) (map[string]int, error) {
+func readiness(ctx context.Context, d *app.Deps) (map[string]int, string, error) {
 	var one int
 	if err := d.DB.System().QueryRow(ctx, "select 1").Scan(&one); err != nil {
-		return nil, err
+		return nil, "database", err
 	}
 	if d.Storage != nil {
 		if err := d.Storage.HealthCheck(ctx); err != nil {
-			return nil, err
+			return nil, "storage", err
 		}
 	} else if err := localStorageHealth(d); err != nil {
-		return nil, err
+		return nil, "storage", err
 	}
 	// background_jobs: no RLS (system path), retentionJobMetrics().
 	rows, err := d.DB.System().Query(ctx, "select status, count(*)::int as count from background_jobs group by status")
 	if err != nil {
-		return nil, err
+		return nil, "jobs", err
 	}
 	defer rows.Close()
 	out := map[string]int{}
@@ -194,9 +194,12 @@ func readiness(ctx context.Context, d *app.Deps) (map[string]int, error) {
 		var status string
 		var count int
 		if err := rows.Scan(&status, &count); err != nil {
-			return nil, err
+			return nil, "jobs", err
 		}
 		out[status] = count
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "jobs", err
+	}
+	return out, "", nil
 }

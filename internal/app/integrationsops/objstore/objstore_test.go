@@ -534,3 +534,24 @@ func TestAccountFromEndpointHandlesIPv6AndIPv4Literals(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalHealthCheckDetectsReadOnlyDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses POSIX read-only directory permissions")
+	}
+	dir := t.TempDir()
+	store, err := NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.HealthCheck(context.Background()); err != nil {
+		t.Fatalf("writable directory should pass health check: %v", err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := store.HealthCheck(context.Background()); err == nil {
+		t.Fatal("read-only storage root must fail HealthCheck")
+	}
+}

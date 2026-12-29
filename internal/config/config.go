@@ -18,14 +18,27 @@ import (
 // src/lib/auth/secret.ts (the non-production fallback).
 const DevelopmentAuthSecret = "development-secret-change-before-production"
 
+// MinProductionSecretLen is the minimum byte length required for production
+// cryptographic secrets (BETTER_AUTH_SECRET and INTEGRATION_ENCRYPTION_KEY).
+const MinProductionSecretLen = 32
+
 var placeholderAuthSecrets = map[string]bool{
 	DevelopmentAuthSecret:                   true,
 	"replace-with-at-least-32-random-bytes": true,
+	"development-integration-key":           true,
+	"dingodocs-local-only":                  true,
+	"changeme":                              true,
 }
 
 // IsPlaceholderAuthSecret mirrors isPlaceholderAuthSecret.
 func IsPlaceholderAuthSecret(value string) bool {
 	return placeholderAuthSecrets[strings.ToLower(strings.TrimSpace(value))]
+}
+
+// Warning is an operational hardening notice emitted at server startup.
+type Warning struct {
+	Event  string
+	Fields map[string]any
 }
 
 // Config is the resolved process configuration.
@@ -100,10 +113,107 @@ func (c *Config) ValidateForServe() error {
 	if c.DatabaseURL == "" {
 		return errors.New("DATABASE_URL is not set")
 	}
+	if mode := strings.ToLower(strings.TrimSpace(c.getenv("SIGN_UP_MODE"))); mode != "" && mode != "open" && mode != "invite" && mode != "closed" {
+		return errors.New("SIGN_UP_MODE must be open, invite or closed")
+	}
 	if c.AuthSecret == "" {
 		return errors.New("BETTER_AUTH_SECRET must be set to a unique high-entropy value in production")
 	}
+	if c.Production {
+		if len(c.AuthSecret) < MinProductionSecretLen {
+			return fmt.Errorf("BETTER_AUTH_SECRET must be at least %d characters in production", MinProductionSecretLen)
+		}
+		encKey := strings.TrimSpace(c.getenv("INTEGRATION_ENCRYPTION_KEY"))
+		if encKey == "" || IsPlaceholderAuthSecret(encKey) {
+			return errors.New("INTEGRATION_ENCRYPTION_KEY must be set to a unique high-entropy value in production")
+		}
+		if len(encKey) < MinProductionSecretLen {
+			return fmt.Errorf("INTEGRATION_ENCRYPTION_KEY must be at least %d characters in production", MinProductionSecretLen)
+		}
+		if encKey == c.AuthSecret {
+			return errors.New("INTEGRATION_ENCRYPTION_KEY must differ from BETTER_AUTH_SECRET in production")
+		}
+		storageProvider := strings.ToLower(strings.TrimSpace(c.getenv("STORAGE_PROVIDER")))
+		if storageProvider == "s3" || storageProvider == "minio" || storageProvider == "r2" {
+			s3Secret := strings.TrimSpace(c.getenv("S3_SECRET_ACCESS_KEY"))
+			if strings.EqualFold(s3Secret, "dingodocs-local-only") && !isLocalEndpoint(c.getenv("S3_ENDPOINT")) {
+				return errors.New("S3_SECRET_ACCESS_KEY must not use the example local secret in production")
+			}
+		}
+	}
 	return nil
+}
+
+// ProductionWarnings returns non-fatal hardening warnings for production
+// deployments (such as plain HTTP auth URLs, example DB credentials, or
+// disabled TLS to a remote PostgreSQL host).
+func (c *Config) ProductionWarnings() []Warning {
+	if !c.Production {
+		return nil
+	}
+	var out []Warning
+	if !c.SecureCookies {
+		out = append(out, Warning{
+			Event: "config.insecure_auth_url",
+			Fields: map[string]any{
+				"detail": "BETTER_AUTH_URL is not https://; session cookies will not carry the Secure attribute",
+			},
+		})
+	}
+	if u, err := url.Parse(c.DatabaseURL); err == nil {
+		if u.User != nil {
+			pw, _ := u.User.Password()
+			if u.User.Username() == "dingodocs" && pw == "dingodocs" {
+				out = append(out, Warning{
+					Event: "config.example_database_credential",
+					Fields: map[string]any{
+						"detail": "DATABASE_URL uses the example dingodocs:dingodocs credentials; replace before exposing to users",
+					},
+				})
+			}
+		}
+		host := strings.ToLower(u.Hostname())
+		if strings.EqualFold(u.Query().Get("sslmode"), "disable") && host != "" && !isLocalHost(host) && host != "postgres" {
+			out = append(out, Warning{
+				Event: "config.database_tls_disabled",
+				Fields: map[string]any{
+					"detail": "DATABASE_URL sets sslmode=disable for a remote PostgreSQL host",
+				},
+			})
+		}
+	}
+	storageProvider := strings.ToLower(strings.TrimSpace(c.getenv("STORAGE_PROVIDER")))
+	if (storageProvider == "s3" || storageProvider == "minio" || storageProvider == "r2") &&
+		strings.EqualFold(strings.TrimSpace(c.getenv("S3_SECRET_ACCESS_KEY")), "dingodocs-local-only") {
+		out = append(out, Warning{
+			Event: "config.example_storage_credential",
+			Fields: map[string]any{
+				"detail": "S3_SECRET_ACCESS_KEY uses the example local credential; rotate before production use",
+			},
+		})
+	}
+	if strings.EqualFold(strings.TrimSpace(c.getenv("REQUIRE_EMAIL_VERIFICATION")), "false") {
+		out = append(out, Warning{
+			Event: "config.email_verification_disabled",
+			Fields: map[string]any{
+				"detail": "REQUIRE_EMAIL_VERIFICATION is false in production",
+			},
+		})
+	}
+	return out
+}
+
+func isLocalEndpoint(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return isLocalHost(h) || h == "minio"
+}
+
+func isLocalHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // Get returns a raw environment value (for domain-specific settings such as

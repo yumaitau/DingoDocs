@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
@@ -48,21 +51,80 @@ func TestConfigValidationAndAccessors(t *testing.T) {
 		t.Fatal("expected missing production secret error")
 	}
 
+	authSecret := strings.Repeat("a", 40)
+	integrationKey := strings.Repeat("b", 40)
 	valid, err := FromEnv(env(map[string]string{
-		"NODE_ENV":           "production",
-		"DATABASE_URL":       "postgres://u:p@localhost:5432/d",
-		"BETTER_AUTH_SECRET": "a-unique-high-entropy-secret-value-for-test",
-		"AI_ENABLED":         "true",
-		"OTHER_FLAG":         "1",
-		"WORKERS":            "8",
-		"BAD_INT":            "abc",
-		"NEG_INT":            "-4",
+		"NODE_ENV":                   "production",
+		"DATABASE_URL":               "postgres://u:p@localhost:5432/d",
+		"BETTER_AUTH_SECRET":         authSecret,
+		"INTEGRATION_ENCRYPTION_KEY": integrationKey,
+		"AI_ENABLED":                 "true",
+		"OTHER_FLAG":                 "1",
+		"WORKERS":                    "8",
+		"BAD_INT":                    "abc",
+		"NEG_INT":                    "-4",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := valid.ValidateForServe(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
+	}
+
+	// ValidateForServe rejects weak, placeholder, or duplicate values in production.
+	badProdCases := map[string]map[string]string{
+		"short auth secret": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": "too-short", "INTEGRATION_ENCRYPTION_KEY": integrationKey,
+		},
+		"missing integration key": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret,
+		},
+		"placeholder integration key": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret, "INTEGRATION_ENCRYPTION_KEY": "replace-with-at-least-32-random-bytes",
+		},
+		"duplicate auth and integration secret": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret, "INTEGRATION_ENCRYPTION_KEY": authSecret,
+		},
+		"example s3 secret on remote endpoint": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret, "INTEGRATION_ENCRYPTION_KEY": integrationKey,
+			"STORAGE_PROVIDER": "s3", "S3_ENDPOINT": "https://s3.ap-southeast-2.amazonaws.com", "S3_SECRET_ACCESS_KEY": "dingodocs-local-only",
+		},
+		"invalid sign up mode": {
+			"NODE_ENV": "production", "DATABASE_URL": "postgres://u:p@localhost:5432/d",
+			"BETTER_AUTH_SECRET": authSecret, "INTEGRATION_ENCRYPTION_KEY": integrationKey,
+			"SIGN_UP_MODE": "everyone",
+		},
+	}
+	for name, vars := range badProdCases {
+		cfg, err := FromEnv(env(vars))
+		if err != nil {
+			t.Fatalf("%s FromEnv: %v", name, err)
+		}
+		if err := cfg.ValidateForServe(); err == nil {
+			t.Fatalf("%s: expected ValidateForServe to reject config", name)
+		}
+	}
+
+	// Production warnings surface insecure HTTP auth URL, example DB password, remote sslmode=disable, and disabled email verification.
+	warnCfg, err := FromEnv(env(map[string]string{
+		"NODE_ENV":                   "production",
+		"DATABASE_URL":               "postgres://dingodocs:dingodocs@db.corp.internal:5432/dingodocs?sslmode=disable",
+		"BETTER_AUTH_URL":            "http://dingodocs.corp.internal",
+		"BETTER_AUTH_SECRET":         authSecret,
+		"INTEGRATION_ENCRYPTION_KEY": integrationKey,
+		"REQUIRE_EMAIL_VERIFICATION": "false",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	warns := warnCfg.ProductionWarnings()
+	if len(warns) != 4 {
+		t.Fatalf("expected 4 production warnings, got %d: %+v", len(warns), warns)
 	}
 	if !valid.Bool("AI_ENABLED") || valid.Bool("OTHER_FLAG") {
 		t.Fatal("Bool must require exact string true")

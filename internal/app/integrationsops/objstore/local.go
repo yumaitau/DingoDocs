@@ -158,6 +158,21 @@ func (l *Local) HealthCheck(context.Context) error {
 	if err := os.MkdirAll(l.root, 0o700); err != nil {
 		return err
 	}
-	_, err := os.Stat(l.root)
-	return err
+	st, err := os.Stat(l.root)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return errors.New("LOCAL_STORAGE_ROOT is not a directory")
+	}
+	// Verify the storage directory is writable so read-only mounts, bad volume
+	// ownership, or full disks immediately fail /api/ready.
+	f, err := os.CreateTemp(l.root, ".dingodocs-ready-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	closeErr := f.Close()
+	removeErr := os.Remove(name)
+	return errors.Join(closeErr, removeErr)
 }

@@ -23,6 +23,17 @@ func localStorageHealth(d *app.Deps) error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
-	_, err = os.Stat(root)
-	return err
+	st, err := os.Stat(root)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return errors.New("LOCAL_STORAGE_ROOT is not a directory")
+	}
+	f, err := os.CreateTemp(root, ".dingodocs-ready-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	return errors.Join(f.Close(), os.Remove(name))
 }
