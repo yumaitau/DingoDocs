@@ -853,4 +853,39 @@ values ($1, 'series-key', 1, 'Destination Series v1', 'Summary', 'Tech', 'low', 
 	if importedSeriesKey1 == "series-key" || importedSeriesKey1 != importedSeriesKey2 {
 		t.Fatalf("imported template history split: v1=%q v2=%q, want same non-'series-key' key", importedSeriesKey1, importedSeriesKey2)
 	}
+
+	// Same-organisation import with a partial history collision (v1 matches an
+	// existing ID while v2 collides with a different existing ID) must neither
+	// split the imported history nor alter the existing destination history.
+	existingV1ID, existingV2ID := newUUID(), newUUID()
+	h.exec(`insert into finding_templates (id, organisation_id, stable_key, version, title, summary, technical_description, severity, remediation) values
+($1, $3, 'same-org-series', 1, 'Existing Same-Org v1', 'S1', 'T1', 'low', 'R1'),
+($2, $3, 'same-org-series', 2, 'Existing Same-Org v2', 'S2', 'T2', 'low', 'R2')`, existingV1ID, existingV2ID, orgA)
+	sameSeriesBundle, err := json.Marshal(map[string]any{
+		"organisation": map[string]any{"id": orgA, "name": "Handover Source Firm"},
+		"findingTemplates": []any{
+			map[string]any{"id": existingV1ID, "stableKey": "same-org-series", "version": 1, "title": "Bundle Same-Org v1", "summary": "BS1", "technicalDescription": "BT1", "severity": "high", "remediation": "BR1"},
+			map[string]any{"id": newUUID(), "stableKey": "same-org-series", "version": 2, "title": "Bundle Same-Org v2", "summary": "BS2", "technicalDescription": "BT2", "severity": "high", "remediation": "BR2"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameSeriesMsg, sameSeriesErr := uploadJSON(cookieA, sameSeriesBundle, false)
+	if sameSeriesErr != "" || !strings.Contains(sameSeriesMsg, "templates=2") {
+		t.Fatalf("same-org partial-collision template import failed: msg=%q err=%q", sameSeriesMsg, sameSeriesErr)
+	}
+	if n := h.scalar(`select count(*) from finding_templates where organisation_id = $1 and stable_key = 'same-org-series' and title like 'Existing Same-Org %'`, orgA).(int64); n != 2 {
+		t.Fatalf("existing same-org template history altered: count=%d, want 2", n)
+	}
+	var sameImpKey1, sameImpKey2 string
+	if err := h.pool.QueryRow(h.ctx, `select stable_key from finding_templates where organisation_id = $1 and title = 'Bundle Same-Org v1'`, orgA).Scan(&sameImpKey1); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(h.ctx, `select stable_key from finding_templates where organisation_id = $1 and title = 'Bundle Same-Org v2'`, orgA).Scan(&sameImpKey2); err != nil {
+		t.Fatal(err)
+	}
+	if sameImpKey1 == "same-org-series" || sameImpKey1 != sameImpKey2 {
+		t.Fatalf("same-org partial-collision template history split: v1=%q v2=%q, want same non-'same-org-series' key", sameImpKey1, sameImpKey2)
+	}
 }

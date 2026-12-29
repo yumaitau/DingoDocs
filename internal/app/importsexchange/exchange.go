@@ -996,6 +996,13 @@ where scope_items.organisation_id = excluded.organisation_id and scope_items.eng
 				}
 				templateKeyMap[item.baseKey] = stableKey
 			}
+			targetID := item.targetID
+			if stableKey != item.baseKey {
+				// Disambiguated series get fresh IDs so an existing
+				// destination row is neither left on the old key nor split
+				// from its own sibling versions.
+				targetID = newUUID()
+			}
 			g := func(k string) any { return scanner.Get(item.row, k) }
 			if _, err := q.Exec(ctx, `insert into finding_templates (id, organisation_id, stable_key, version, title, summary,
   executive_description, technical_description, business_impact, technical_impact, likelihood, severity, risk_rationale,
@@ -1009,7 +1016,7 @@ on conflict (id) do update set title = excluded.title, summary = excluded.summar
   "references" = excluded."references", tags = excluded.tags, assessment_types = excluded.assessment_types,
   mappings = excluded.mappings
 where finding_templates.organisation_id = excluded.organisation_id`,
-				item.targetID, org, stableKey, item.version, textOr(g("title"), "Imported template"),
+				targetID, org, stableKey, item.version, textOr(g("title"), "Imported template"),
 				textOr(g("summary"), ""), nullableText(g("executiveDescription")), textOr(g("technicalDescription"), ""),
 				nullableText(g("businessImpact")), nullableText(g("technicalImpact")), nullableText(g("likelihood")),
 				textOr(g("severity"), "informational"), nullableText(g("riskRationale")), textOr(g("remediation"), ""),
@@ -1081,6 +1088,10 @@ where finding_templates.organisation_id = excluded.organisation_id`,
 				}
 				runbookNameMap[item.baseKey] = runbookName
 			}
+			targetID := item.targetID
+			if runbookName != item.baseKey {
+				targetID = newUUID()
+			}
 			g := func(k string) any { return scanner.Get(item.row, k) }
 			if _, err := q.Exec(ctx, `insert into runbook_templates (id, organisation_id, name, description, assessment_types, tags,
   version, status, created_by, updated_at)
@@ -1088,7 +1099,7 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
 on conflict (id) do update set name = excluded.name, description = excluded.description,
   assessment_types = excluded.assessment_types, tags = excluded.tags, status = excluded.status, updated_at = excluded.updated_at
 where runbook_templates.organisation_id = excluded.organisation_id`,
-				item.targetID, org, runbookName, nullableText(g("description")),
+				targetID, org, runbookName, nullableText(g("description")),
 				stringArray(g("assessmentTypes")), stringArray(g("tags")), item.version, textOr(g("status"), "draft"), actor.UserID); err != nil {
 				return err
 			}
@@ -1142,6 +1153,10 @@ where runbook_templates.organisation_id = excluded.organisation_id`,
 				}
 				matrixNameMap[item.baseKey] = matrixName
 			}
+			targetID := item.targetID
+			if matrixName != item.baseKey {
+				targetID = newUUID()
+			}
 			g := func(k string) any { return scanner.Get(item.row, k) }
 			var clientID any
 			if source := asUUID(g("clientId")); source != "" {
@@ -1160,7 +1175,7 @@ values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
 on conflict (id) do update set name = excluded.name, definition = excluded.definition,
   is_default = excluded.is_default, version = excluded.version
 where risk_matrices.organisation_id = excluded.organisation_id`,
-				item.targetID, org, clientID, matrixName,
+				targetID, org, clientID, matrixName,
 				jsonOr(g("definition"), `{"likelihood":[],"impact":[],"ratings":[]}`), isDefault, item.version, actor.UserID); err != nil {
 				return err
 			}
