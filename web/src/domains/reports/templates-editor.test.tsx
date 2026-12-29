@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -322,51 +323,86 @@ describe("ReportLayoutEditor", () => {
     );
   });
 
-  it("redirects on 401 auth errors when saving and surfaces domain errors otherwise", async () => {
+  it("preserves edits with an inline sign-in recovery alert on 401 and guards beforeunload while dirty", async () => {
     const assign = vi
       .spyOn(browserNavigation, "assign")
       .mockImplementation(() => {});
 
-    const { rerender } = render(
+    let mode: "domain-error" | "auth-401" | "ok" = "domain-error";
+    render(
       <ReportLayoutEditor
         initialDefinition={sampleDefinition()}
         onSave={async () => {
-          throw new ApiError(400, {
-            error: {
-              code: "validation_error",
-              message: "Template name already exists",
-            },
-          });
+          if (mode === "domain-error") {
+            throw new ApiError(400, {
+              error: {
+                code: "validation_error",
+                message: "Template name already exists",
+              },
+            });
+          }
+          if (mode === "auth-401") {
+            throw new ApiError(401, {
+              error: { code: "unauthenticated", message: "Sign in again" },
+            });
+          }
         }}
         submitLabel="Save layout"
       />,
     );
 
+    // Clean editor does not block beforeunload.
+    const cleanUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(cleanUnload);
+    expect(cleanUnload.defaultPrevented).toBe(false);
+
+    // Edit branding field -> editor becomes dirty and guards beforeunload.
+    const orgInput = screen.getByLabelText("Organisation name");
+    fireEvent.change(orgInput, { target: { value: "Unsaved Org Edit" } });
+    expect(screen.getByRole("status")).toHaveTextContent("Unsaved changes");
+    const dirtyUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(dirtyUnload);
+    expect(dirtyUnload.defaultPrevented).toBe(true);
+
+    // Domain error surfaces cleanly and keeps typed value.
     fireEvent.submit(
       screen.getByRole("form", { name: "Report layout editor" }),
     );
     expect(
       await screen.findByText("Template name already exists"),
     ).toBeInTheDocument();
+    expect(orgInput).toHaveValue("Unsaved Org Edit");
 
-    rerender(
-      <ReportLayoutEditor
-        initialDefinition={sampleDefinition()}
-        onSave={async () => {
-          throw new ApiError(401, {
-            error: { code: "unauthenticated", message: "Sign in again" },
-          });
-        }}
-        submitLabel="Save layout"
-      />,
-    );
-
+    // 401 session expiry must NOT navigate away; edits stay intact with a new-tab sign-in link.
+    mode = "auth-401";
     fireEvent.submit(
       screen.getByRole("form", { name: "Report layout editor" }),
     );
-    await waitFor(() =>
-      expect(assign).toHaveBeenCalledWith(expect.stringContaining("/sign-in")),
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Your session expired. Your edits are still on this page.",
     );
+    const link = within(alert).getByRole("link", {
+      name: "Sign in in a new tab",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      expect.stringMatching(/^\/sign-in\?next=/),
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(assign).not.toHaveBeenCalled();
+    expect(orgInput).toHaveValue("Unsaved Org Edit");
+
+    // Saving successfully after re-authenticating clears the alert and beforeunload guard.
+    mode = "ok";
+    fireEvent.submit(
+      screen.getByRole("form", { name: "Report layout editor" }),
+    );
+    expect(await screen.findByText("Saved successfully.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    const savedUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(savedUnload);
+    expect(savedUnload.defaultPrevented).toBe(false);
   });
 
   it("keeps header.right in sync with classification across saves without clobbering custom headers", async () => {

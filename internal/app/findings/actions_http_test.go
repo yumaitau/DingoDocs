@@ -175,6 +175,57 @@ func TestFindingActionsHTTP(t *testing.T) {
 		wantAction(t, rec, 422, "action_failed", "")
 	})
 
+	t.Run("createCustomEngagementFinding", func(t *testing.T) {
+		path := P + "/engagements/" + engagement + "/custom-finding"
+		// unauthenticated -> 401
+		wantAction(t, f.act(path, "", map[string]any{"identifier": "CUST-ANON", "title": "Nope", "severity": "low"}), 401, "authentication_required", "")
+		// invalid engagement UUID -> 400
+		wantAction(t, f.act(P+"/engagements/not-a-uuid/custom-finding", owner, map[string]any{"identifier": "CUST-BAD", "title": "Nope", "severity": "low"}), 400, "validation_error", "")
+		// read_only lacks finding:create -> 403
+		wantAction(t, f.act(path, readOnly, map[string]any{"identifier": "CUST-RO", "title": "Nope", "severity": "low"}), 403, "permission_denied", "")
+		// cross-tenant member -> >=400
+		if rec := f.act(path, outsider, map[string]any{"identifier": "CUST-OUT", "title": "Nope", "severity": "low"}); rec.Code < 400 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		// unassigned consultant on otherEngagement -> 403
+		otherPath := P + "/engagements/" + otherEngagement + "/custom-finding"
+		wantAction(t, f.act(otherPath, consultant, map[string]any{"identifier": "CUST-UN", "title": "Unassigned", "severity": "high"}), 403, "permission_denied", "")
+		// validation failures
+		wantAction(t, f.act(path, owner, map[string]any{"identifier": "   ", "title": "Valid title", "severity": "high"}), 400, "validation_error", "")
+		wantAction(t, f.act(path, owner, map[string]any{"identifier": "CUST-1", "title": "x", "severity": "high"}), 400, "validation_error", "")
+		wantAction(t, f.act(path, owner, map[string]any{"identifier": "CUST-1", "title": "Valid title", "severity": "bogus"}), 400, "validation_error", "")
+		// unknown and non-UUID assetIds -> 422
+		wantAction(t, f.act(path, owner, map[string]any{"identifier": "CUST-A1", "title": "Valid title", "severity": "low", "assetIds": []string{f.id()}}), 422, "action_failed", "")
+		wantAction(t, f.act(path, owner, map[string]any{"identifier": "CUST-A2", "title": "Valid title", "severity": "low", "assetIds": []string{"zzz"}}), 422, "action_failed", "Finding could not be created")
+		// success with linked asset and no template
+		asset := f.id()
+		f.exec(`insert into assets (id, organisation_id, engagement_id, name, type, identifier) values ($1,$2,$3,'Payment API','application','pay.test')`, asset, org, engagement)
+		rec := f.act(path, consultant, map[string]any{
+			"identifier": "CUST-1",
+			"title":      "Business logic race in checkout",
+			"severity":   "high",
+			"assetIds":   []string{asset},
+		})
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		customID := f.scalar(`select id::text from findings where engagement_id = $1 and identifier = 'CUST-1'`, engagement)
+		if customID == "" {
+			t.Fatal("custom finding not inserted")
+		}
+		if f.count(`select count(*) from findings where id = $1 and template_id is null and status = 'draft' and author_id = $2`, customID, consultantID) != 1 {
+			t.Fatal("expected draft custom finding authored by consultant with null template_id")
+		}
+		if f.count(`select count(*) from finding_assets where finding_id = $1 and asset_id = $2`, customID, asset) != 1 {
+			t.Fatal("custom finding asset link missing")
+		}
+		if f.count(`select count(*) from finding_versions where finding_id = $1 and version = 1`, customID) != 1 {
+			t.Fatal("custom finding v1 snapshot missing")
+		}
+		// duplicate identifier returns 409 conflict
+		wantAction(t, f.act(path, owner, map[string]any{"identifier": "CUST-1", "title": "Duplicate", "severity": "low"}), 409, "conflict", "")
+	})
+
 	t.Run("updateFindingNarrativeAction", func(t *testing.T) {
 		path := P + "/findings/" + findingID + "/narrative"
 		base := func() map[string]any {

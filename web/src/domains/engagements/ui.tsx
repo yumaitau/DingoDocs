@@ -28,7 +28,13 @@ import { isSafeInternalPath } from "@/lib/internal-path";
 import { CheckboxList } from "@/components/ui/checkbox-list";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
+import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
 import { StatusPill } from "@/components/ui/status-pill";
+import {
+  authRecoveryForError,
+  useUnsavedChangesWarning,
+  type AuthRecovery,
+} from "@/lib/use-unsaved-changes";
 import { countLabel } from "@/lib/utils";
 import type { Pagination } from "./types";
 
@@ -106,6 +112,8 @@ export function ActionForm({
   reset = true,
   onDone,
   "aria-label": ariaLabel,
+  preserveOnAuthError = false,
+  warnUnsaved = false,
 }: {
   path: string;
   children: ReactNode;
@@ -114,13 +122,20 @@ export function ActionForm({
   /** Receives whatever the action returned as data. */
   onDone?: (data?: unknown) => void;
   "aria-label"?: string;
+  preserveOnAuthError?: boolean;
+  warnUnsaved?: boolean;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [error, setError] = useState("");
+  const [authRecovery, setAuthRecovery] = useState<AuthRecovery | null>(null);
+  const [dirty, setDirty] = useState(false);
   const inFlight = useRef(false);
+  useUnsavedChangesWarning(Boolean(warnUnsaved && dirty));
   useEffect(() => {
     setError("");
+    setAuthRecovery(null);
+    setDirty(false);
   }, [path]);
   const mutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => action(path, body as never),
@@ -131,15 +146,25 @@ export function ActionForm({
     const form = event.currentTarget;
     inFlight.current = true;
     setError("");
+    setAuthRecovery(null);
     try {
       const result = await mutation.mutateAsync(formObject(form));
+      setDirty(false);
       await client.invalidateQueries({ queryKey: ["engagements"] });
       if (reset) form.reset();
       onDone?.(result.data);
       if (result.redirect && isSafeInternalPath(result.redirect))
         navigate(result.redirect);
     } catch (err) {
-      if (redirectOnAuthError(err)) return;
+      if (preserveOnAuthError) {
+        const recovery = authRecoveryForError(err);
+        if (recovery) {
+          setAuthRecovery(recovery);
+          return;
+        }
+      } else if (redirectOnAuthError(err)) {
+        return;
+      }
       setError(
         err instanceof ApiError
           ? err.message
@@ -151,12 +176,17 @@ export function ActionForm({
   }
   return (
     <form
+      onInput={warnUnsaved ? () => setDirty(true) : undefined}
       onSubmit={onSubmit}
       className={className}
       aria-label={ariaLabel}
       aria-busy={mutation.isPending || undefined}
     >
       {children}
+      <SessionRecoveryAlert
+        recovery={authRecovery}
+        className="col-span-full mt-2"
+      />
       {error ? (
         <p
           role="alert"

@@ -2161,4 +2161,170 @@ describe("FindingsLibraryPage", () => {
       screen.getByRole("button", { name: "Apply transition" }),
     ).toBeEnabled();
   });
+
+  it("creates a blank finding without a template, preserves edits on 401, and guards beforeunload", async () => {
+    const assign = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let narrativeStatus = 401;
+    const draftFinding = {
+      id: "find-unsaved-1",
+      engagementId: engagementProps.engagementId,
+      identifier: "WEB-010",
+      title: "Draft SSRF",
+      status: "draft",
+      severity: "high",
+      version: 1,
+      templateVersion: null,
+      approvedVersion: null,
+      cve: null,
+      epssScore: null,
+      kev: false,
+      cvssScore: null,
+      cvssVector: null,
+      likelihood: null,
+      impact: null,
+      cwe: null,
+      owasp: null,
+      attackTechniques: [],
+      complianceTags: [],
+      executiveSummary: "Initial summary",
+      technicalDetail: "",
+      reproductionSteps: "",
+      proofOfConcept: "",
+      businessImpact: "",
+      technicalImpact: "",
+      remediation: "",
+      verificationGuidance: "",
+      references: [],
+      mappings: [],
+      clientOwner: null,
+      dueAt: null,
+      evidenceIds: [],
+      assetIds: [],
+      comments: [],
+      remediationUpdates: [],
+      comparison: null,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          posts.push({ url, body });
+          if (url.endsWith("/narrative")) {
+            if (narrativeStatus === 401) {
+              return jsonResponse(
+                {
+                  error: {
+                    code: "authentication_required",
+                    message: "Session expired",
+                  },
+                },
+                401,
+              );
+            }
+            return jsonResponse({ ok: true });
+          }
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({
+          findings: [draftFinding],
+          templates: [],
+          evidence: [],
+          assets: [{ id: "asset-1", name: "Checkout API" }],
+          qaIssues: [],
+          captionImages: {},
+          timeZone: "Australia/Sydney",
+          canAuthorFindings: true,
+          canApproveFindings: true,
+        });
+      }),
+    );
+
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Draft SSRF" }),
+    ).toBeInTheDocument();
+
+    // 1. Blank finding creation works even when templates[] is empty.
+    fireEvent.click(
+      screen.getByText("Or create a blank finding without a template"),
+    );
+    fireEvent.change(screen.getByLabelText("Blank finding identifier"), {
+      target: { value: "CUST-009" },
+    });
+    fireEvent.change(screen.getByLabelText("Finding title"), {
+      target: { value: "Bespoke auth bypass" },
+    });
+    const blankBtn = screen.getByRole("button", {
+      name: "Create blank finding",
+    });
+    fireEvent.submit(blankBtn.closest("form")!);
+    await waitFor(() =>
+      expect(posts).toContainEqual({
+        url: `/api/app/findings/engagements/${engagementProps.engagementId}/custom-finding`,
+        body: expect.objectContaining({
+          identifier: "CUST-009",
+          title: "Bespoke auth bypass",
+          severity: "medium",
+        }),
+      }),
+    );
+
+    // 2. Typing a comment does not arm the narrative beforeunload guard.
+    const commentBox = screen.getByPlaceholderText(
+      "Review note or implementation comment",
+    );
+    fireEvent.input(commentBox, { target: { value: "Quick review note" } });
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    const commentUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(commentUnload);
+    expect(commentUnload.defaultPrevented).toBe(false);
+
+    // 3. Editing finding narrative marks card dirty and guards beforeunload.
+    const pocInput = screen.getByLabelText("Proof of concept");
+    fireEvent.input(pocInput, { target: { value: "curl -i https://target/" } });
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    const dirtyUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(dirtyUnload);
+    expect(dirtyUnload.defaultPrevented).toBe(true);
+
+    // 4. Saving narrative when session expired (401) keeps typed PoC and shows recovery alert.
+    const changeSummary = screen.getByLabelText("Change summary");
+    fireEvent.change(changeSummary, { target: { value: "Added PoC" } });
+    const saveBtn = screen.getByRole("button", { name: "Save new version" });
+    fireEvent.submit(saveBtn.closest("form")!);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Your session expired. Your edits are still on this page.",
+    );
+    expect(
+      within(alert).getByRole("link", { name: "Sign in in a new tab" }),
+    ).toHaveAttribute("target", "_blank");
+    expect(assign).not.toHaveBeenCalled();
+    expect(pocInput).toHaveValue("curl -i https://target/");
+
+    // 4. Retrying save after re-auth succeeds and clears beforeunload + badge.
+    narrativeStatus = 200;
+    fireEvent.submit(saveBtn.closest("form")!);
+    await waitFor(() =>
+      expect(screen.queryByText("Unsaved changes")).toBeNull(),
+    );
+    const cleanUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(cleanUnload);
+    expect(cleanUnload.defaultPrevented).toBe(false);
+  });
 });

@@ -2,7 +2,12 @@
 // promote PageHeader/time formatting to shared components).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
 import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
+import {
+  authRecoveryForError,
+  type AuthRecovery,
+} from "@/lib/use-unsaved-changes";
 
 export const field =
   "mt-1 min-h-11 w-full rounded-md border bg-paper px-3 text-sm outline-none focus:border-[var(--harbour-500)]";
@@ -204,20 +209,36 @@ export function errorText(error: unknown) {
 export function useFormAction(
   path: string,
   extra?: Record<string, string>,
-  options?: { reset?: boolean; onSuccess?: () => void },
+  options?: {
+    reset?: boolean;
+    onSuccess?: () => void;
+    preserveOnAuthError?: boolean;
+  },
 ) {
   const queryClient = useQueryClient();
   const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [authRecovery, setAuthRecovery] = useState<AuthRecovery | null>(null);
   const mutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => action(path, body),
     onSuccess: async () => {
       setError(null);
+      setAuthRecovery(null);
       options?.onSuccess?.();
       await refreshEngagementQueries(queryClient);
     },
     onError: (e) => {
-      if (redirectOnAuthError(e)) return;
+      if (options?.preserveOnAuthError) {
+        const recovery = authRecoveryForError(e);
+        if (recovery) {
+          setError(null);
+          setAuthRecovery(recovery);
+          return;
+        }
+      } else if (redirectOnAuthError(e)) {
+        return;
+      }
+      setAuthRecovery(null);
       setError(errorText(e));
     },
   });
@@ -226,6 +247,7 @@ export function useFormAction(
     if (inFlight.current || mutation.isPending) return;
     const form = event.currentTarget;
     inFlight.current = true;
+    setAuthRecovery(null);
     try {
       await mutation.mutateAsync({
         ...formObject(new FormData(form)),
@@ -240,10 +262,23 @@ export function useFormAction(
       inFlight.current = false;
     }
   }
-  return { onSubmit, pending: mutation.isPending, error, mutation };
+  return {
+    onSubmit,
+    pending: mutation.isPending,
+    error,
+    authRecovery,
+    mutation,
+  };
 }
 
-export function ActionError({ error }: { error: string | null }) {
+export function ActionError({
+  error,
+  authRecovery,
+}: {
+  error: string | null;
+  authRecovery?: AuthRecovery | null;
+}) {
+  if (authRecovery) return <SessionRecoveryAlert recovery={authRecovery} />;
   return error ? (
     <p role="alert" className="text-sm text-red-700">
       {error}

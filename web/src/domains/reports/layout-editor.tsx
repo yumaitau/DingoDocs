@@ -16,8 +16,14 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { browserNavigation, formObject, redirectOnAuthError } from "@/lib/api";
+import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
+import { browserNavigation, formObject } from "@/lib/api";
 import { safeInternalPath } from "@/lib/internal-path";
+import {
+  authRecoveryForError,
+  useUnsavedChangesWarning,
+  type AuthRecovery,
+} from "@/lib/use-unsaved-changes";
 import {
   MAX_IMAGE_LENGTH,
   newBlockId,
@@ -76,22 +82,46 @@ export function ReportLayoutEditor({
   const [definition, setDefinition] = useState(initialDefinition);
   const [generation, setGeneration] = useState(0);
   const [message, setMessage] = useState("");
+  const [authRecovery, setAuthRecovery] = useState<AuthRecovery | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [pending, startTransition] = useTransition();
   const inFlight = useRef(false);
+  const bypassUnload = useRef(false);
+  const sectionsRef = useRef(initialDefinition.sections);
+  const canvasMountedRef = useRef(false);
+  useUnsavedChangesWarning(dirty, bypassUnload);
   const issues = definition.exam
     ? osaiReadiness(definition.sections, definition.exam.osid)
     : [];
 
+  function markDirty() {
+    bypassUnload.current = false;
+    setDirty(true);
+  }
+
+  function updateDefinition(
+    updater: (current: ReportTemplateDefinition) => ReportTemplateDefinition,
+  ) {
+    markDirty();
+    setDefinition(updater);
+  }
+
   function starter(kind: string) {
     const chosen = starters?.[kind] ?? starters?.pentest;
     if (!chosen) return;
-    setDefinition(clone(chosen));
+    const next = clone(chosen);
+    sectionsRef.current = next.sections;
+    canvasMountedRef.current = false;
+    markDirty();
+    setAuthRecovery(null);
+    setDefinition(next);
     setGeneration((value) => value + 1);
     setMessage("Starter loaded. Save to keep this layout.");
   }
 
   return (
     <form
+      onInput={markDirty}
       onSubmit={(event) => {
         event.preventDefault();
         if (inFlight.current) return;
@@ -100,14 +130,23 @@ export function ReportLayoutEditor({
         data.definition = JSON.stringify(definition);
         startTransition(async () => {
           setMessage("");
+          setAuthRecovery(null);
           try {
             const result = await onSave(data);
+            setDirty(false);
             setMessage("Saved successfully.");
             // A saved template version must mount a fresh editor.
             const redirect = safeInternalPath(result?.redirect, "");
-            if (redirect) browserNavigation.assign(redirect);
+            if (redirect) {
+              bypassUnload.current = true;
+              browserNavigation.assign(redirect);
+            }
           } catch (error) {
-            if (redirectOnAuthError(error)) return;
+            const recovery = authRecoveryForError(error);
+            if (recovery) {
+              setAuthRecovery(recovery);
+              return;
+            }
             const raw =
               error instanceof Error && error.message.trim()
                 ? error.message.trim()
@@ -172,7 +211,7 @@ export function ReportLayoutEditor({
               className={field}
               value={definition.branding.organisationName ?? ""}
               onChange={(e) =>
-                setDefinition((d) => ({
+                updateDefinition((d) => ({
                   ...d,
                   branding: { ...d.branding, organisationName: e.target.value },
                 }))
@@ -186,7 +225,7 @@ export function ReportLayoutEditor({
               type="color"
               value={definition.branding.primaryColour}
               onChange={(e) =>
-                setDefinition((d) => ({
+                updateDefinition((d) => ({
                   ...d,
                   branding: { ...d.branding, primaryColour: e.target.value },
                 }))
@@ -200,7 +239,7 @@ export function ReportLayoutEditor({
               type="color"
               value={definition.branding.accentColour}
               onChange={(e) =>
-                setDefinition((d) => ({
+                updateDefinition((d) => ({
                   ...d,
                   branding: { ...d.branding, accentColour: e.target.value },
                 }))
@@ -213,7 +252,7 @@ export function ReportLayoutEditor({
               className={field}
               value={definition.classification}
               onChange={(e) =>
-                setDefinition((d) => ({
+                updateDefinition((d) => ({
                   ...d,
                   classification: e.target.value,
                   header:
@@ -230,7 +269,7 @@ export function ReportLayoutEditor({
               className={field}
               value={definition.header.left ?? ""}
               onChange={(e) =>
-                setDefinition((d) => ({
+                updateDefinition((d) => ({
                   ...d,
                   header: { ...d.header, left: e.target.value },
                 }))
@@ -243,7 +282,7 @@ export function ReportLayoutEditor({
               className={field}
               value={definition.footer.left ?? ""}
               onChange={(e) =>
-                setDefinition((d) => ({
+                updateDefinition((d) => ({
                   ...d,
                   footer: { ...d.footer, left: e.target.value },
                 }))
@@ -271,7 +310,7 @@ export function ReportLayoutEditor({
                   type={key === "candidateEmail" ? "email" : "text"}
                   value={definition.exam![key]}
                   onChange={(event) =>
-                    setDefinition((d) => ({
+                    updateDefinition((d) => ({
                       ...d,
                       exam: { ...d.exam!, [key]: event.target.value },
                     }))
@@ -297,9 +336,22 @@ export function ReportLayoutEditor({
       <ReportCanvasEditor
         key={generation}
         sections={definition.sections}
-        onSectionsChange={(sections) =>
-          setDefinition((d) => ({ ...d, sections }))
-        }
+        onSectionsChange={(sections) => {
+          if (!canvasMountedRef.current) {
+            canvasMountedRef.current = true;
+            sectionsRef.current = sections;
+            setDefinition((d) => ({ ...d, sections }));
+            return;
+          }
+          if (
+            JSON.stringify(sectionsRef.current) === JSON.stringify(sections)
+          ) {
+            return;
+          }
+          sectionsRef.current = sections;
+          markDirty();
+          setDefinition((d) => ({ ...d, sections }));
+        }}
       />
       <details className="rounded-lg border p-4">
         <summary className="cursor-pointer text-sm font-medium">
@@ -316,12 +368,13 @@ export function ReportLayoutEditor({
           defaultValue={customCss}
         />
       </details>
+      <SessionRecoveryAlert recovery={authRecovery} />
       <div className="flex flex-wrap items-center gap-4">
         <Button type="submit" disabled={pending}>
           {pending ? "Saving…" : submitLabel}
         </Button>
         <p role="status" aria-live="polite" className="text-sm">
-          {message}
+          {message || (dirty && !pending ? "Unsaved changes" : "")}
         </p>
       </div>
     </form>

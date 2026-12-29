@@ -282,6 +282,70 @@ describe("EngagementWorkspaceSection loading, errors, fallback, and ActionForm s
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("preserves edits on 401 and guards beforeunload when ActionForm sets preserveOnAuthError and warnUnsaved", async () => {
+    const assign = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    let status = 401;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          status === 401
+            ? {
+                error: {
+                  code: "authentication_required",
+                  message: "Session expired",
+                },
+              }
+            : { ok: true },
+          status,
+        ),
+      ),
+    );
+
+    mount(
+      <ActionForm
+        path={`/api/app/engagements/engagements/${engagementId}/create-workspace-note`}
+        preserveOnAuthError
+        warnUnsaved
+      >
+        <textarea aria-label="Note body" name="content" />
+        <button type="submit">Save note</button>
+      </ActionForm>,
+    );
+
+    const textarea = screen.getByLabelText("Note body");
+    fireEvent.input(textarea, {
+      target: { value: "Long testing journal entry" },
+    });
+    const dirtyUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(dirtyUnload);
+    expect(dirtyUnload.defaultPrevented).toBe(true);
+
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Save note" }).closest("form")!,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Your session expired. Your edits are still on this page.",
+    );
+    expect(
+      within(alert).getByRole("link", { name: "Sign in in a new tab" }),
+    ).toHaveAttribute("target", "_blank");
+    expect(assign).not.toHaveBeenCalled();
+    expect(textarea).toHaveValue("Long testing journal entry");
+
+    status = 200;
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Save note" }).closest("form")!,
+    );
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    const cleanUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(cleanUnload);
+    expect(cleanUnload.defaultPrevented).toBe(false);
+  });
 });
 
 describe("Managed engagement workspace sections", () => {

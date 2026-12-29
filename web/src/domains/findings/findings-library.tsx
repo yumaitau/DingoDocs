@@ -6,6 +6,7 @@ import { Link, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
+import type { AuthRecovery } from "@/lib/use-unsaved-changes";
 import { usePageTitle } from "@/lib/head";
 import { cn, countLabel } from "@/lib/utils";
 import {
@@ -121,7 +122,9 @@ export default function FindingsLibraryPage() {
     listRef.current?.scrollIntoView?.({ block: "start" });
   }, [page]);
   const matrixAction = useFormAction("/api/app/findings/risk-matrices");
-  const createAction = useFormAction("/api/app/findings/templates");
+  const createAction = useFormAction("/api/app/findings/templates", undefined, {
+    preserveOnAuthError: true,
+  });
   if (isError) throw error;
 
   function onSearch(event: FormEvent<HTMLFormElement>) {
@@ -151,6 +154,7 @@ export default function FindingsLibraryPage() {
               <TemplateForm
                 onSubmit={createAction.onSubmit}
                 error={createAction.error}
+                authRecovery={createAction.authRecovery}
                 pending={createAction.pending}
                 submit="Create draft template"
                 includeStableKey
@@ -454,7 +458,7 @@ function TemplateRecord({
   const revise = useFormAction(
     `/api/app/findings/templates/${encodeURIComponent(row.id)}/revise`,
     undefined,
-    { reset: false },
+    { reset: false, preserveOnAuthError: true },
   );
   return (
     <article className="rounded-xl border bg-paper">
@@ -535,6 +539,7 @@ function TemplateRecord({
                 <TemplateForm
                   onSubmit={revise.onSubmit}
                   error={revise.error}
+                  authRecovery={revise.authRecovery}
                   pending={revise.pending}
                   submit={`Create v${row.version + 1}`}
                   template={row}
@@ -558,6 +563,7 @@ function TemplateRecord({
 function TemplateForm({
   onSubmit,
   error,
+  authRecovery,
   pending,
   submit,
   includeStableKey = false,
@@ -565,6 +571,7 @@ function TemplateForm({
 }: {
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
   error: string | null;
+  authRecovery?: AuthRecovery | null;
   pending: boolean;
   submit: string;
   includeStableKey?: boolean;
@@ -674,7 +681,7 @@ function TemplateForm({
         value={template ? mappingText(template.mappings) : undefined}
       />
       <div className="sm:col-span-2">
-        <ActionError error={error} />
+        <ActionError error={error} authRecovery={authRecovery} />
       </div>
       <Button
         type="submit"

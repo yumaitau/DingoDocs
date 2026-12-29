@@ -54,6 +54,7 @@ func Register(r app.Router, d *app.Deps) error {
 	r.App.Get("/api/app/findings/engagements/{id}/evidence", x.evidenceSection)
 	r.App.Get("/api/app/findings/engagements/{id}/qa", x.qaSection)
 	r.App.Post("/api/app/findings/engagements/{id}/findings", x.createEngagementFinding)
+	r.App.Post("/api/app/findings/engagements/{id}/custom-finding", x.createCustomEngagementFinding)
 	r.App.Post("/api/app/findings/engagements/{id}/bulk-update", x.bulkUpdate)
 	r.App.Post("/api/app/findings/engagements/{id}/qa-lint", x.qaLint)
 	r.App.Post("/api/app/findings/engagements/{id}/remove-findings", x.removeFindings)

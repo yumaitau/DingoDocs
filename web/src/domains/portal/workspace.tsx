@@ -10,7 +10,9 @@ import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Loading } from "@/components/ui/loading";
 import { StatusPill } from "@/components/ui/status-pill";
+import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
 import { api } from "@/lib/api";
+import type { AuthRecovery } from "@/lib/use-unsaved-changes";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { countLabel } from "@/lib/utils";
 import { formatDateTime, humanise } from "./format";
@@ -108,15 +110,18 @@ function RetestAttempt({
 }) {
   const keys = [[...retestsKey(engagementId)]];
   const schedule = usePortalAction(keys);
-  const note = usePortalAction(keys);
+  const note = usePortalAction(keys, { preserveOnAuthError: true });
   const attach = usePortalAction(keys);
-  const complete = usePortalAction([
-    [...retestsKey(engagementId)],
-    [...adminKey(engagementId)],
-    ["findings", "engagement", engagementId],
-    ["reports"],
-    ["engagements"],
-  ]);
+  const complete = usePortalAction(
+    [
+      [...retestsKey(engagementId)],
+      [...adminKey(engagementId)],
+      ["findings", "engagement", engagementId],
+      ["reports"],
+      ["engagements"],
+    ],
+    { preserveOnAuthError: true },
+  );
   const cancel = usePortalAction([
     [...retestsKey(engagementId)],
     ["engagements"],
@@ -241,7 +246,10 @@ function RetestAttempt({
               <Field label="Note">
                 <textarea className={area} name="body" required rows={3} />
               </Field>
-              <ActionError error={note.error} />
+              <ActionError
+                error={note.error}
+                authRecovery={note.authRecovery}
+              />
               <Button type="submit" variant="secondary" disabled={note.pending}>
                 Add note
               </Button>
@@ -304,7 +312,10 @@ function RetestAttempt({
                 <Field label="Outcome notes">
                   <textarea className={area} name="notes" rows={2} />
                 </Field>
-                <ActionError error={complete.error} />
+                <ActionError
+                  error={complete.error}
+                  authRecovery={complete.authRecovery}
+                />
                 <Button type="submit" disabled={complete.pending}>
                   Complete and create report revision
                 </Button>
@@ -676,7 +687,14 @@ export function ClientPortalSection({ engagementId }: WorkspaceSectionProps) {
   );
 }
 
-function ActionError({ error }: { error: string | null }) {
+function ActionError({
+  error,
+  authRecovery,
+}: {
+  error: string | null;
+  authRecovery?: AuthRecovery | null;
+}) {
+  if (authRecovery) return <SessionRecoveryAlert recovery={authRecovery} />;
   if (!error) return null;
   return (
     <p role="alert" className="text-xs text-red-700">

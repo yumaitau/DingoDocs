@@ -16,7 +16,9 @@ import { CommentActions } from "@/components/ui/comment-actions";
 import { Loading } from "@/components/ui/loading";
 import { Markdown } from "@/components/ui/markdown";
 import { ConfirmButton } from "@/components/ui/confirm-button";
+import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
 import { api, ApiError } from "@/lib/api";
+import type { AuthRecovery } from "@/lib/use-unsaved-changes";
 import { usePageTitle } from "@/lib/head";
 import { useSession } from "@/lib/session";
 import { formatDateTime, humanise, severityClass } from "./format";
@@ -474,7 +476,14 @@ type CardProps = {
   queryKey: unknown[];
 };
 
-function ActionError({ error }: { error: string | null }) {
+function ActionError({
+  error,
+  authRecovery,
+}: {
+  error: string | null;
+  authRecovery?: AuthRecovery | null;
+}) {
+  if (authRecovery) return <SessionRecoveryAlert recovery={authRecovery} />;
   if (!error) return null;
   return (
     <p role="alert" className="text-xs text-red-700">
@@ -504,11 +513,13 @@ function FindingCard({
     (comment) =>
       comment.targetType === "finding" && comment.targetId === finding.id,
   );
-  const remediation = usePortalAction([queryKey]);
-  const upload = usePortalAction([queryKey]);
-  const retest = usePortalAction([queryKey]);
+  const remediation = usePortalAction([queryKey], {
+    preserveOnAuthError: true,
+  });
+  const upload = usePortalAction([queryKey], { preserveOnAuthError: true });
+  const retest = usePortalAction([queryKey], { preserveOnAuthError: true });
   const cancelRetest = usePortalAction([queryKey]);
-  const comment = usePortalAction([queryKey]);
+  const comment = usePortalAction([queryKey], { preserveOnAuthError: true });
   const jira = usePortalAction([queryKey]);
   const [jiraStatus, setJiraStatus] = useState<string | null>(null);
   const base = `/api/app/portal/engagements/${encodeURIComponent(id)}`;
@@ -681,7 +692,10 @@ function FindingCard({
                     className="mt-1 w-full rounded-md border p-3 text-sm"
                   />
                 </label>
-                <ActionError error={remediation.error} />
+                <ActionError
+                  error={remediation.error}
+                  authRecovery={remediation.authRecovery}
+                />
                 <Button type="submit" disabled={remediation.pending}>
                   Save update
                 </Button>
@@ -705,7 +719,10 @@ function FindingCard({
                 required
                 className="block w-full text-sm"
               />
-              <ActionError error={upload.error} />
+              <ActionError
+                error={upload.error}
+                authRecovery={upload.authRecovery}
+              />
               <Button
                 type="submit"
                 variant="secondary"
@@ -759,7 +776,10 @@ function FindingCard({
                     placeholder="What changed and what should be verified?"
                     className="w-full rounded-md border p-3 text-sm"
                   />
-                  <ActionError error={retest.error} />
+                  <ActionError
+                    error={retest.error}
+                    authRecovery={retest.authRecovery}
+                  />
                   <Button
                     type="submit"
                     variant="secondary"
@@ -787,7 +807,10 @@ function FindingCard({
                 maxLength={5000}
                 className="w-full rounded-md border p-3 text-sm"
               />
-              <ActionError error={comment.error} />
+              <ActionError
+                error={comment.error}
+                authRecovery={comment.authRecovery}
+              />
               <Button
                 type="submit"
                 variant="secondary"
@@ -884,7 +907,7 @@ function ReportItem({
   queryKey,
 }: CardProps & { report: PortalEngagementData["reports"][number] }) {
   const approve = usePortalAction([queryKey]);
-  const comment = usePortalAction([queryKey]);
+  const comment = usePortalAction([queryKey], { preserveOnAuthError: true });
   const base = `/api/app/portal/engagements/${encodeURIComponent(id)}`;
   const reportComments = portal.comments.filter(
     (item) => item.targetType === "report" && item.targetId === report.id,
@@ -990,7 +1013,10 @@ function ReportItem({
               Comment
             </Button>
           </div>
-          <ActionError error={comment.error} />
+          <ActionError
+            error={comment.error}
+            authRecovery={comment.authRecovery}
+          />
         </form>
       )}
     </li>
@@ -1122,7 +1148,7 @@ function ReplyForm({
   parentId: string;
   queryKey: unknown[];
 }) {
-  const reply = usePortalAction([queryKey]);
+  const reply = usePortalAction([queryKey], { preserveOnAuthError: true });
   return (
     <form
       onSubmit={reply.submit(
@@ -1149,7 +1175,7 @@ function ReplyForm({
           Reply
         </Button>
       </div>
-      <ActionError error={reply.error} />
+      <ActionError error={reply.error} authRecovery={reply.authRecovery} />
     </form>
   );
 }

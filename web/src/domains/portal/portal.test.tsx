@@ -880,6 +880,50 @@ describe("portal security page", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save update" })).toBeNull();
   });
+
+  it("preserves client remediation notes on 401 session expiry with a new-tab sign-in link", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    mockFetch((url) => {
+      if (url.pathname.endsWith("/submit-remediation")) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "authentication_required",
+              message: "Session expired",
+            },
+          }),
+          { status: 401, headers: { "content-type": "application/json" } },
+        );
+      }
+      return engagementData();
+    });
+    try {
+      renderAt(
+        "/portal/engagements/eng-1",
+        "/portal/engagements/:id",
+        <PortalEngagementPage />,
+      );
+      const noteInput = await screen.findByLabelText("Update note");
+      fireEvent.change(noteInput, {
+        target: { value: "Deployed token binding fix to prod-au-1" },
+      });
+      fireEvent.submit(noteInput.closest("form")!);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(
+        "Your session expired. Your edits are still on this page.",
+      );
+      expect(
+        within(alert).getByRole("link", { name: "Sign in in a new tab" }),
+      ).toHaveAttribute("target", "_blank");
+      expect(assignSpy).not.toHaveBeenCalled();
+      expect(noteInput).toHaveValue("Deployed token binding fix to prod-au-1");
+    } finally {
+      assignSpy.mockRestore();
+    }
+  });
 });
 
 describe("latestRemediation", () => {

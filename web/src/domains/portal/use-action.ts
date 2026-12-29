@@ -1,6 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
+import {
+  authRecoveryForError,
+  type AuthRecovery,
+} from "@/lib/use-unsaved-changes";
 
 /**
  * Form submit -> POST /api/app/portal/... (server-action replacement).
@@ -8,9 +12,13 @@ import { action, ApiError, formObject, redirectOnAuthError } from "@/lib/api";
  * keys are invalidated (revalidatePath) and the form is reset, like a React
  * 19 form action.
  */
-export function usePortalAction(invalidate: readonly unknown[][]) {
+export function usePortalAction(
+  invalidate: readonly unknown[][],
+  options?: { preserveOnAuthError?: boolean },
+) {
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  const [authRecovery, setAuthRecovery] = useState<AuthRecovery | null>(null);
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
 
@@ -25,6 +33,7 @@ export function usePortalAction(invalidate: readonly unknown[][]) {
       inFlight.current = true;
       setPending(true);
       setError(null);
+      setAuthRecovery(null);
       try {
         const result = await send(form);
         onData?.(result.data);
@@ -33,7 +42,15 @@ export function usePortalAction(invalidate: readonly unknown[][]) {
           invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
         );
       } catch (caught) {
-        if (redirectOnAuthError(caught)) return;
+        if (options?.preserveOnAuthError) {
+          const recovery = authRecoveryForError(caught);
+          if (recovery) {
+            setAuthRecovery(recovery);
+            return;
+          }
+        } else if (redirectOnAuthError(caught)) {
+          return;
+        }
         setError(
           caught instanceof ApiError
             ? caught.message
@@ -67,5 +84,5 @@ export function usePortalAction(invalidate: readonly unknown[][]) {
     });
   }
 
-  return { submit, submitMultipart, error, pending };
+  return { submit, submitMultipart, error, authRecovery, pending };
 }

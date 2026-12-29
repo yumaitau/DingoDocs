@@ -1391,6 +1391,8 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
         >
           <ActionForm
             path={action(engagementId, "create-rules-version")}
+            preserveOnAuthError
+            warnUnsaved
             className="grid gap-3 sm:grid-cols-2"
           >
             <Field label="Permitted test times" wide>
@@ -1630,6 +1632,8 @@ function NotesSection({
           <ActionForm
             path={action(engagementId, "create-workspace-note")}
             reset
+            preserveOnAuthError
+            warnUnsaved
             className="grid gap-3 sm:grid-cols-2"
           >
             <Field label="Type">
@@ -1838,6 +1842,8 @@ function NotesSection({
                   key={`${note.id}:${note.title}:${note.kind}:${note.visibility}:${contentText(note.content)}`}
                   path={action(engagementId, "update-workspace-note")}
                   reset={false}
+                  preserveOnAuthError
+                  warnUnsaved
                   onDone={() => setEditingNoteId(null)}
                   aria-label={`Edit ${note.title}`}
                   className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
@@ -2210,6 +2216,8 @@ function TimelineSection({
           <ActionForm
             path={action(engagementId, "create-timeline-entry")}
             reset
+            preserveOnAuthError
+            warnUnsaved
             className="grid gap-3 sm:grid-cols-2"
           >
             <TimelineFields
@@ -2517,6 +2525,8 @@ function TimelineSection({
                 <ActionForm
                   path={action(engagementId, "update-timeline-entry")}
                   reset={false}
+                  preserveOnAuthError
+                  warnUnsaved
                   onDone={() => setEditingId(null)}
                   aria-label={`Edit ${entry.phase} event`}
                   className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
@@ -2651,6 +2661,8 @@ function TasksSection({
           <ActionForm
             path={action(engagementId, "create-workspace-task")}
             reset
+            preserveOnAuthError
+            warnUnsaved
             className="grid gap-3 sm:grid-cols-2"
           >
             <Field label="Title" wide>
@@ -2875,6 +2887,8 @@ function TasksSection({
                   key={`${task.id}:${task.title}:${task.priority}:${task.assigneeId ?? ""}:${task.dueAt ?? ""}:${task.description ?? ""}`}
                   path={action(engagementId, "update-workspace-task")}
                   reset={false}
+                  preserveOnAuthError
+                  warnUnsaved
                   onDone={() => setEditingTaskId(null)}
                   aria-label={`Edit ${task.title}`}
                   className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"

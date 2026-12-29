@@ -756,6 +756,60 @@ func (x *actions) createEngagementFinding(w http.ResponseWriter, r *http.Request
 	ok(w, nil)
 }
 
+// POST /api/app/findings/engagements/{id}/custom-finding
+func (x *actions) createCustomEngagementFinding(w http.ResponseWriter, r *http.Request) {
+	if _, err := x.auth.InternalContext(w, r); err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
+	engagementID := chi.URLParam(r, "id")
+	if !db.IsUUID(engagementID) {
+		x.writeErr(w, r, idValidation("engagementId"))
+		return
+	}
+	a, _, err := x.auth.RequirePermission(w, r, authz.FindingCreate, engagementID)
+	if err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
+	f, err := readForm(r)
+	if err != nil {
+		x.writeErr(w, r, err)
+		return
+	}
+	v := &validator{}
+	m := f.entries()
+	identifier, _ := v.str(m, "identifier", strRule{trim: true, min: 1, max: 80})
+	title, _ := v.str(m, "title", strRule{trim: true, min: 2, max: 240})
+	severity, _ := v.enum(m, "severity", Severities, false)
+	if err := v.err(); err != nil {
+		x.fail(w, r, err, "Finding could not be created")
+		return
+	}
+	in := DraftInput{
+		EngagementID: engagementID,
+		Identifier:   identifier,
+		AssetIDs:     f.all("assetIds"),
+		NarrativeInput: NarrativeInput{
+			Title:    title,
+			Severity: severity,
+		},
+		SourceProvenance: map[string]any{"channel": "app"},
+	}
+	err = x.run(r, a, func(ctx context.Context) error {
+		if err := x.checker.AssertActorEngagementAccess(ctx, a, engagementID); err != nil {
+			return err
+		}
+		_, err := x.svc.CreateDraft(ctx, actorOf(a), in)
+		return err
+	})
+	if err != nil {
+		x.fail(w, r, err, "Finding could not be created")
+		return
+	}
+	ok(w, nil)
+}
+
 // POST /api/app/findings/engagements/{id}/bulk-update
 func (x *actions) bulkUpdate(w http.ResponseWriter, r *http.Request) {
 	a, err := x.auth.InternalContext(w, r)

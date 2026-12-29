@@ -15,6 +15,7 @@ import { ConfirmButton } from "@/components/ui/confirm-button";
 import { CommentActions } from "@/components/ui/comment-actions";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
+import { useUnsavedChangesWarning } from "@/lib/use-unsaved-changes";
 import { countLabel } from "@/lib/utils";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { FindingAssistPanel } from "./assist-panel";
@@ -160,6 +161,19 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   // Findings with edits stay mounted when a filter hides them, so a filter
   // never discards what someone typed.
   const [editedIds, setEditedIds] = useState<Set<string>>(() => new Set());
+  // Track unsaved narrative edits separately so comments, transitions, or
+  // removals never leave a stuck beforeunload warning.
+  const [dirtyNarrativeIds, setDirtyNarrativeIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const hasUnsavedNarratives = Boolean(
+    data?.findings.some(
+      (row) =>
+        dirtyNarrativeIds.has(row.id) &&
+        editableFindingStatuses.includes(row.status),
+    ),
+  );
+  useUnsavedChangesWarning(hasUnsavedNarratives);
   // Decided once per engagement, so adding a finding does not close the others.
   const [first, setFirst] = useState<{
     engagementId: string;
@@ -169,6 +183,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
     setFirst({ engagementId, ids: new Set(data.findings.map((f) => f.id)) });
     setToggled({});
     setEditedIds(new Set());
+    setDirtyNarrativeIds(new Set());
   }
   const isOpen = (id: string) =>
     toggled[id] ??
@@ -178,6 +193,13 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
       !first.ids.has(id));
   const create = useFormAction(
     `/api/app/findings/engagements/${encodedEngagementId}/findings`,
+    undefined,
+    { preserveOnAuthError: true },
+  );
+  const createCustom = useFormAction(
+    `/api/app/findings/engagements/${encodedEngagementId}/custom-finding`,
+    undefined,
+    { preserveOnAuthError: true },
   );
   const bulk = useFormAction(
     `/api/app/findings/engagements/${encodedEngagementId}/bulk-update`,
@@ -296,7 +318,10 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
               </fieldset>
             ) : null}
             <div className="md:col-span-2">
-              <ActionError error={create.error} />
+              <ActionError
+                error={create.error}
+                authRecovery={create.authRecovery}
+              />
             </div>
             <Button
               type="submit"
@@ -313,6 +338,78 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
               engagement finding.
             </p>
           ) : null}
+          <details className="mt-4 rounded-lg border border-slate-200 p-4">
+            <summary className="cursor-pointer text-sm font-medium">
+              Or create a blank finding without a template
+            </summary>
+            <p className="mt-1 text-xs text-slate-500">
+              Creates a draft finding directly on this engagement so you can
+              author bespoke issues without adding a library template first.
+            </p>
+            <form
+              onSubmit={createCustom.onSubmit}
+              className="mt-3 grid gap-3 md:grid-cols-3"
+            >
+              <Field label="Blank finding identifier">
+                <input
+                  className={field}
+                  name="identifier"
+                  maxLength={80}
+                  placeholder="WEB-002"
+                  required
+                />
+              </Field>
+              <Field label="Finding title">
+                <input
+                  className={field}
+                  name="title"
+                  minLength={2}
+                  maxLength={240}
+                  placeholder="Business logic bypass in payment flow"
+                  required
+                />
+              </Field>
+              <Field label="Severity">
+                <select className={field} name="severity" defaultValue="medium">
+                  {severities.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {data.assets.length ? (
+                <fieldset className="md:col-span-3">
+                  <legend className="text-sm font-medium">
+                    Affected assets
+                  </legend>
+                  <CheckboxList
+                    label="Affected assets"
+                    name="assetIds"
+                    options={data.assets.map((asset) => ({
+                      value: asset.id,
+                      label: asset.name,
+                    }))}
+                    listClassName="flex flex-wrap gap-3"
+                  />
+                </fieldset>
+              ) : null}
+              <div className="md:col-span-3">
+                <ActionError
+                  error={createCustom.error}
+                  authRecovery={createCustom.authRecovery}
+                />
+              </div>
+              <Button
+                type="submit"
+                disabled={createCustom.pending}
+                className="md:col-span-3 md:w-fit"
+              >
+                <Plus className="size-4" />
+                Create blank finding
+              </Button>
+            </form>
+          </details>
         </section>
       ) : null}
 
@@ -501,10 +598,24 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
             <FindingRecord
               key={finding.id}
               hidden={!visibleSet.has(finding.id)}
+              dirty={dirtyNarrativeIds.has(finding.id)}
               onEdit={() =>
                 setEditedIds((prev) =>
                   prev.has(finding.id) ? prev : new Set(prev).add(finding.id),
                 )
+              }
+              onNarrativeEdit={() =>
+                setDirtyNarrativeIds((prev) =>
+                  prev.has(finding.id) ? prev : new Set(prev).add(finding.id),
+                )
+              }
+              onSaved={() =>
+                setDirtyNarrativeIds((prev) => {
+                  if (!prev.has(finding.id)) return prev;
+                  const next = new Set(prev);
+                  next.delete(finding.id);
+                  return next;
+                })
               }
               finding={finding}
               engagementId={engagementId}
@@ -554,7 +665,10 @@ function FindingRecord({
   open,
   onOpenChange,
   hidden,
+  dirty,
   onEdit,
+  onNarrativeEdit,
+  onSaved,
 }: {
   finding: FindingRow;
   engagementId: string;
@@ -571,7 +685,10 @@ function FindingRecord({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   hidden: boolean;
+  dirty: boolean;
   onEdit: () => void;
+  onNarrativeEdit: () => void;
+  onSaved: () => void;
 }) {
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -583,14 +700,22 @@ function FindingRecord({
   const bodyId = `finding-${finding.id}`;
   const base = `/api/app/findings/findings/${encodeURIComponent(finding.id)}`;
   const bound = { engagementId };
-  const narrative = useFormAction(`${base}/narrative`, bound, { reset: false });
-  const applyTemplate = useFormAction(`${base}/apply-template`, bound);
+  const narrative = useFormAction(`${base}/narrative`, bound, {
+    reset: false,
+    preserveOnAuthError: true,
+    onSuccess: onSaved,
+  });
+  const applyTemplate = useFormAction(`${base}/apply-template`, bound, {
+    onSuccess: onSaved,
+  });
   const link = useFormAction(`${base}/evidence-links`, bound);
   const affected = useFormAction(`${base}/assets`, bound);
   const [assetsOpened, setAssetsOpened] = useState(false);
   const assetIds = finding.assetIds ?? [];
   const affectedAssets = assets.filter((asset) => assetIds.includes(asset.id));
-  const comment = useFormAction(`${base}/comments`, bound);
+  const comment = useFormAction(`${base}/comments`, bound, {
+    preserveOnAuthError: true,
+  });
   const queryClient = useQueryClient();
   const comparison = finding.comparison;
   const linkedEvidence = evidence.filter((item) =>
@@ -648,6 +773,9 @@ function FindingRecord({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {dirty && canEditContent ? (
+            <StatusPill tone="warning">Unsaved changes</StatusPill>
+          ) : null}
           <StatusPill tone={severityTone(finding.severity)}>
             {finding.severity}
           </StatusPill>
@@ -690,6 +818,7 @@ function FindingRecord({
             ) : null}
             <form
               key={`${finding.id}:${finding.version}`}
+              onInput={canEditContent ? onNarrativeEdit : undefined}
               onSubmit={narrative.onSubmit}
               className="mt-4 grid gap-3 sm:grid-cols-2"
             >
@@ -897,7 +1026,10 @@ function FindingRecord({
               {canEditContent ? (
                 <>
                   <div className="sm:col-span-2">
-                    <ActionError error={narrative.error} />
+                    <ActionError
+                      error={narrative.error}
+                      authRecovery={narrative.authRecovery}
+                    />
                   </div>
                   <Button
                     type="submit"
@@ -1177,7 +1309,10 @@ function FindingRecord({
                     <option value="team">Team</option>
                     {canApprove ? <option value="client">Client</option> : null}
                   </select>
-                  <ActionError error={comment.error} />
+                  <ActionError
+                    error={comment.error}
+                    authRecovery={comment.authRecovery}
+                  />
                   <Button type="submit" size="sm" disabled={comment.pending}>
                     <MessageSquareText className="size-4" />
                     Add comment
