@@ -170,6 +170,15 @@ values ($1,$3,$4,'REV-001','First finding','high','qa_approved',$5,'Summary one'
 	if page.ReviewDiff != nil {
 		t.Fatalf("published report must omit reviewDiff, got %+v", page.ReviewDiff)
 	}
+	// Even if a stale review_baseline were left behind on a published version (e.g. after rollback/re-upgrade),
+	// GET must still omit reviewDiff.
+	hf.exec(`update report_versions set review_baseline = content where id = $1`, created.Version.ID)
+	w = hf.doAs(reviewerCookie, "GET", "/api/app/reports/reports/"+created.Report.ID, nil, false)
+	page = decode[reportPage](t, w)
+	if page.ReviewDiff != nil {
+		t.Fatalf("published report with stale review_baseline must still omit reviewDiff, got %+v", page.ReviewDiff)
+	}
+	hf.exec(`update report_versions set review_baseline = null where id = $1`, created.Version.ID)
 
 	// Discarding an unissued v1 draft after changes_requested must archive it and clear review_baseline.
 	var unissued *Created

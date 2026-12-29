@@ -1321,8 +1321,14 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
     expect(
       screen.getByRole("heading", { name: "Hidden from the client (12)" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("Show 7 more findings (12 total)"),
-    ).toBeInTheDocument();
+    const summary = screen.getByText("Show 7 more findings (12 total)");
+    const details = summary.closest("details")!;
+    expect(details.open).toBe(false);
+    expect(screen.getByText("PF-001")).toBeInTheDocument();
+    expect(screen.getByText("PF-005")).toBeInTheDocument();
+    expect(within(details).getByText("PF-006")).toBeInTheDocument();
+    expect(within(details).getByText("PF-012")).toBeInTheDocument();
+    fireEvent.click(summary);
+    expect(within(details).getByText("PF-012")).toBeVisible();
   });
 });

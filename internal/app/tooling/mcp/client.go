@@ -380,7 +380,7 @@ func (c *Client) CaptureEvidence(ctx context.Context, input *jsonv.Object) (any,
 		return nil, err
 	}
 	cls := str(input, "classification")
-	reason := str(input, "restrictionReason")
+	reason := strings.TrimSpace(str(input, "restrictionReason"))
 	if cls == "" {
 		if reason != "" {
 			cls = "restricted"
@@ -389,8 +389,8 @@ func (c *Client) CaptureEvidence(ctx context.Context, input *jsonv.Object) (any,
 		}
 	}
 	_ = form.field("classification", cls)
-	if reason != "" {
-		_ = form.field("restrictionReason", reason)
+	if rawReason := str(input, "restrictionReason"); rawReason != "" {
+		_ = form.field("restrictionReason", rawReason)
 	}
 	body, contentType, err := form.close()
 	if err != nil {

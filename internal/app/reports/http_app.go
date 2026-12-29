@@ -1046,7 +1046,8 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 			out.TemplateSwitchUndo = summariseTemplateSwitchUndo(ws.Current.TemplateSwitchUndo)
 		}
 	}
-	if len(ws.Current.ReviewBaseline) > 0 && string(ws.Current.ReviewBaseline) != "null" {
+	if ws.Current.Status != "published" && ws.Current.Status != "archived" && !ws.Current.Immutable &&
+		len(ws.Current.ReviewBaseline) > 0 && string(ws.Current.ReviewBaseline) != "null" {
 		if base, err := parseModel(ws.Current.ReviewBaseline); err == nil {
 			rd := DiffReportVersions(base, model)
 			out.ReviewDiff = &rd

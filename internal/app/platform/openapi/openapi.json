@@ -3866,7 +3866,7 @@
                       "restricted",
                       "client_visible"
                     ],
-                    "description": "Defaults to restricted when the caller holds evidence:view_restricted or supplies restrictionReason/restrictedUserIds, or internal otherwise (including consultants and service-account keys). Requesting restricted or client_visible requires evidence:view_restricted; service-account keys are restricted to internal."
+                    "description": "Defaults to restricted when the caller holds evidence:view_restricted or supplies a non-empty restrictionReason (after trimming whitespace) or restrictedUserIds, or internal otherwise (including consultants and service-account keys). Requesting restricted or client_visible requires evidence:view_restricted; service-account keys are restricted to internal."
                   },
                   "retentionUntil": {
                     "type": "string",
