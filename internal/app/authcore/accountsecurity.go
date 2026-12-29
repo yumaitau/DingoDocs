@@ -261,8 +261,12 @@ where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is
 		return "", err
 	}
 	// Delivery succeeded: withdraw older pending invitations for this address
-	// so only the newest link and role can be accepted.
-	if err := s.withdrawReplacedInvitations(ctx, a, emailAddr, id); err != nil {
+	// so only the newest link and role can be accepted. Use a bounded
+	// non-cancellable context so client disconnect after SMTP delivery cannot
+	// leave older higher-privilege invitations live.
+	reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := s.withdrawReplacedInvitations(reconcileCtx, a, emailAddr, id); err != nil {
 		return "", err
 	}
 	s.d.Events.Emit(ctx, events.Event{OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EventType: "invitation.sent",
@@ -312,13 +316,13 @@ where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`,
 // withdrawReplacedInvitations revokes older pending invitations for emailAddr
 // once the replacement email has been delivered. Under the org advisory lock:
 //   - If keepID was already accepted or revoked (for example superseded by a
-//     newer concurrent re-invite), it stops without touching newer links.
+//     newer concurrent re-invite that finished first), it stops without touching
+//     newer links.
 //   - If the invitee became an active member mid-send, every pending link for
 //     emailAddr (including keepID) is revoked and audited.
-//   - If a newer live pending invitation was created after keepID, keepID is
-//     revoked instead so the latest admin decision always wins.
 //   - Otherwise only older pending invitations that actorRole may grant are
-//     revoked and audited.
+//     revoked and audited; any newer in-flight invitation is left alone so its
+//     own reconciliation decides once its delivery outcome is known.
 func (s *AccountSecurity) withdrawReplacedInvitations(ctx context.Context, a authz.Actor, emailAddr, keepID string) error {
 	return s.d.DB.Tx(db.WithoutScope(ctx), func(ctx context.Context) error {
 		q := s.d.DB.Q(ctx)
@@ -372,16 +376,6 @@ where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`,
 				}
 			}
 			return nil
-		}
-		for _, p := range allPending {
-			if p.id != keepID && p.live && (p.created.After(keepCreated) || (p.created.Equal(keepCreated) && p.id > keepID)) {
-				// A newer invitation superseded this slow send: revoke keepID instead.
-				if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, keepID, a.OrganisationID); err != nil {
-					return err
-				}
-				return s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "invitation.revoked",
-					TargetType: "invitation", TargetID: keepID, Metadata: map[string]any{"replaced": true}})
-			}
 		}
 		for _, p := range allPending {
 			if p.id == keepID {

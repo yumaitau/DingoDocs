@@ -258,7 +258,9 @@ where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is
 		})
 		return "", err
 	}
-	if err := h.d.DB.Tx(ctx, func(ctx context.Context) error {
+	reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := h.d.DB.Tx(reconcileCtx, func(ctx context.Context) error {
 		q := h.d.DB.Q(ctx)
 		if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtext($1))`, "org-owner-guard:"+actor.OrganisationID); err != nil {
 			return err
@@ -319,18 +321,6 @@ where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`,
 				}
 			}
 			return nil
-		}
-		for _, p := range allPending {
-			if p.id != id && p.live && (p.created.After(keepCreated) || (p.created.Equal(keepCreated) && p.id > id)) {
-				if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = now() where id = $1 and organisation_id = $2`, id, actor.OrganisationID); err != nil {
-					return err
-				}
-				return h.auditDirect(ctx, audit.Event{
-					OrganisationID: actor.OrganisationID, ActorID: actor.UserID,
-					Action: "invitation.revoked", TargetType: "invitation", TargetID: id,
-					Metadata: map[string]any{"replaced": true},
-				})
-			}
 		}
 		for _, p := range allPending {
 			if p.id == id {

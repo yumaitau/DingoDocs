@@ -558,6 +558,10 @@ func RetainUntilFromDays(days int, ok bool, from time.Time) *time.Time {
 }
 
 func retainUntilFromPolicyJSON(retentionRaw *string, from time.Time) *time.Time {
+	return retainUntilFromPolicyKey(retentionRaw, "engagementDays", from)
+}
+
+func retainUntilFromPolicyKey(retentionRaw *string, key string, from time.Time) *time.Time {
 	if retentionRaw == nil || *retentionRaw == "" {
 		return nil
 	}
@@ -565,7 +569,7 @@ func retainUntilFromPolicyJSON(retentionRaw *string, from time.Time) *time.Time 
 	if err := json.Unmarshal([]byte(*retentionRaw), &retention); err != nil {
 		return nil
 	}
-	raw, present := retention["engagementDays"]
+	raw, present := retention[key]
 	if !present {
 		return nil
 	}
@@ -1739,7 +1743,9 @@ where `+where+` limit 1 for share of e, c`, args.Values()...))
 			if err != nil {
 				return err
 			}
-			retainUntil := retainUntilFromPolicyJSON(retentionRaw, time.Now())
+			now := time.Now()
+			retainUntil := retainUntilFromPolicyKey(retentionRaw, "engagementDays", now)
+			findingRetainUntil := retainUntilFromPolicyKey(retentionRaw, "findingDays", now)
 			programID := src.ProgramID
 			if programID != nil && *programID != "" {
 				var liveProgram string
@@ -1766,7 +1772,7 @@ tags, program_id, recurrence, retain_until) values ($1, $2, $3, $4, $5, $6, 'pro
 values ($1, $2, $3, 'engagement_manager')`, actor.OrganisationID, newID, actor.UserID); err != nil {
 				return err
 			}
-			added, findingsCarried, err := h.s.carryOver(ctx, actor.OrganisationID, src.ID, src.Reference, newID, actor.UserID, retainUntil, carryFindings)
+			added, findingsCarried, err := h.s.carryOver(ctx, actor.OrganisationID, src.ID, src.Reference, newID, actor.UserID, findingRetainUntil, carryFindings)
 			if err != nil {
 				return err
 			}

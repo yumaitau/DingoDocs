@@ -69,16 +69,17 @@ WORKTREE_DIR="${TMP_ROOT}/src"
 PG_DATA="${TMP_ROOT}/pgdata"
 PG_SOCK="${TMP_ROOT}/pgsock"
 PG_LOG="${TMP_ROOT}/postgres.log"
-PG_STARTED=0
-CONTAINER_IMAGE="dingodocs:ci-local-${SHORT_SHA}"
+PG_INIT_DONE=0
+IMAGE_BUILT=0
+CONTAINER_IMAGE="dingodocs:ci-local-${SHORT_SHA}-$$"
 
 cleanup() {
   local status=$?
   set +e
-  if [ "$PG_STARTED" -eq 1 ] && [ -n "$PG_BIN" ]; then
+  if [ "$PG_INIT_DONE" -eq 1 ] && [ -n "$PG_BIN" ] && [ -d "$PG_DATA" ]; then
     LC_ALL=C "$PG_BIN/pg_ctl" -D "$PG_DATA" -m immediate stop >/dev/null 2>&1 || true
   fi
-  if [ "$WITH_CONTAINER" -eq 1 ]; then
+  if [ "$IMAGE_BUILT" -eq 1 ]; then
     docker rmi -f "$CONTAINER_IMAGE" >/dev/null 2>&1 || true
   fi
   if [ -d "$WORKTREE_DIR" ]; then
@@ -98,8 +99,17 @@ git -C "$REPO_ROOT" worktree add --detach "$WORKTREE_DIR" "$COMMIT" >/dev/null
 if [ -n "${TEST_DATABASE_URL:-}" ]; then
   DB_NAME="$(python3 - "$TEST_DATABASE_URL" <<'PY'
 import sys, urllib.parse
-u = urllib.parse.urlparse(sys.argv[1])
-print(u.path.lstrip("/"))
+raw = sys.argv[1]
+u = urllib.parse.urlparse(raw)
+if u.scheme not in ("postgres", "postgresql"):
+    sys.stderr.write("ERROR: TEST_DATABASE_URL must be a postgres:// or postgresql:// URI.\n")
+    sys.exit(1)
+params = urllib.parse.parse_qs(u.query, keep_blank_values=True)
+for forbidden in ("dbname", "database", "service"):
+    if any(k.lower() == forbidden for k in params):
+        sys.stderr.write(f"ERROR: TEST_DATABASE_URL must not override the database target via '{forbidden}' query parameter.\n")
+        sys.exit(1)
+print(urllib.parse.unquote(u.path.lstrip("/")))
 PY
 )"
   case "$DB_NAME" in
@@ -122,6 +132,7 @@ else
   mkdir -p "$PG_SOCK"
   echo "==> Starting disposable PostgreSQL 16 on 127.0.0.1:${PG_PORT}"
   LC_ALL=C "$PG_BIN/initdb" -D "$PG_DATA" -U dingodocs --auth=trust --encoding=UTF8 --locale=C >/dev/null
+  PG_INIT_DONE=1
   if ! LC_ALL=C "$PG_BIN/pg_ctl" -D "$PG_DATA" -l "$PG_LOG" \
     -o "-h 127.0.0.1 -p ${PG_PORT} -k ${PG_SOCK} -c fsync=off -c synchronous_commit=off -c full_page_writes=off" \
     start >/dev/null; then
@@ -129,7 +140,6 @@ else
     cat "$PG_LOG" >&2 || true
     exit 1
   fi
-  PG_STARTED=1
   "$PG_BIN/psql" -h 127.0.0.1 -p "$PG_PORT" -U dingodocs -d postgres -v ON_ERROR_STOP=1 \
     -c "ALTER USER dingodocs WITH PASSWORD 'dingodocs';" \
     -c "CREATE DATABASE dingodocs_test_e2e OWNER dingodocs;" >/dev/null
@@ -178,9 +188,18 @@ trivy fs . --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --ignore-un
 if [ "$WITH_CONTAINER" -eq 1 ]; then
   echo "==> [ci.yml:container] docker build, arm64 check, smoke test, and Trivy image scan"
   docker build -t "$CONTAINER_IMAGE" .
+  IMAGE_BUILT=1
   docker buildx build --platform linux/arm64 .
   test "$(docker image inspect "$CONTAINER_IMAGE" --format '{{.Config.User}}')" = dingodocs
-  docker run --rm "$CONTAINER_IMAGE" help 2>&1 | grep -q '^commands: serve, migrate'
+  set +e
+  HELP_OUT="$(docker run --rm "$CONTAINER_IMAGE" help 2>&1)"
+  HELP_RC=$?
+  set -e
+  if [ "$HELP_RC" -ne 1 ] || ! printf '%s\n' "$HELP_OUT" | grep -q '^commands: serve, migrate'; then
+    echo "ERROR: unexpected container help output (rc=${HELP_RC}):" >&2
+    printf '%s\n' "$HELP_OUT" >&2
+    exit 1
+  fi
   if docker run --rm "$CONTAINER_IMAGE" node -e 'console.log(1)' >/dev/null 2>&1; then
     echo "ERROR: container image unexpectedly contains Node runtime" >&2
     exit 1

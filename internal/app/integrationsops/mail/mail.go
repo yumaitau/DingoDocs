@@ -242,15 +242,11 @@ func (s *Sender) SendAuthentication(ctx context.Context, to, url string, purpose
 }
 
 // SendInvitation sends an organisation invitation email that names the
-// organisation in both the subject and message body.
+// organisation in both the subject and message body. Control characters
+// (CR, LF, NUL) are normalised to spaces so valid organisation names never
+// break invitation delivery or inject email headers.
 func (s *Sender) SendInvitation(ctx context.Context, to, url, organisationName string) error {
-	if strings.ContainsAny(organisationName, "\r\n") {
-		return errors.New("organisation name contains a line break")
-	}
-	if strings.ContainsRune(organisationName, 0) {
-		return errors.New("organisation name contains a null byte")
-	}
-	org := strings.TrimSpace(organisationName)
+	org := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ", "\x00", " ").Replace(organisationName))
 	if org == "" {
 		return s.SendAuthentication(ctx, to, url, email.PurposeInvitation)
 	}

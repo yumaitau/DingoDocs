@@ -376,6 +376,22 @@ select organisation_id, $2, $3, fingerprint || 'later', title, severity, normali
 		t.Fatalf("an in-review finding is offered to someone who cannot approve: %v", got)
 	}
 	h.scalar(`update findings set status = 'draft' where id = $1 returning 1`, created)
+	// A draft report snapshot referencing this finding must block undo so freeing
+	// its identifier cannot later match a stale snapshot under a different finding.
+	draftReportID := newUUID()
+	findingIdent := h.scalar(`select identifier from findings where id = $1`, created).(string)
+	h.exec(`insert into reports (id, organisation_id, client_id, engagement_id, title, kind, status, current_version)
+select $1, organisation_id, client_id, id, 'Draft Report', 'assessment', 'draft', 1 from engagements where id = $2`, draftReportID, engagementID)
+	h.exec(`insert into report_versions (organisation_id, report_id, version, status, content, immutable, client_visible)
+values ($1, $2, 1, 'draft', jsonb_build_object('findings', jsonb_build_array(jsonb_build_object('identifier', $3::text))), false, false)`, org, draftReportID, findingIdent)
+	if got := removable(); len(got) != 0 {
+		t.Fatalf("finding in draft report snapshot was offered for undo: %v", got)
+	}
+	if rec := h.do("POST", "/api/app/importsexchange/imports/"+runID+"/undo", strings.NewReader(`{}`), map[string]string{"Cookie": consultant}); rec.Code != 409 {
+		t.Fatalf("undo with draft report reference: %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	h.exec(`delete from report_versions where report_id = $1`, draftReportID)
+	h.exec(`delete from reports where id = $1`, draftReportID)
 	// Undoing an applied import removes its draft finding and lets the exact same
 	// file be re-imported cleanly without duplicate suppression.
 	if rec := h.do("POST", "/api/app/importsexchange/imports/"+runID+"/undo", strings.NewReader(`{}`), map[string]string{"Cookie": consultant}); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"removed":1`) {

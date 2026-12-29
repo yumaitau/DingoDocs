@@ -576,7 +576,7 @@ where f.organisation_id = $1 and f.engagement_id = $2 and f.deleted_at is null a
   and f.source_provenance->>'importRunId' = $3 and ($4 or f.status in ('draft', 'in_progress', 'changes_requested'))
   and not exists (select 1 from import_items i where i.organisation_id = f.organisation_id and i.finding_id = f.id and i.import_run_id <> $5)
   and not exists (select 1 from reports r join report_versions v on v.report_id = r.id and v.organisation_id = r.organisation_id
-    where r.organisation_id = f.organisation_id and r.engagement_id = f.engagement_id and (v.immutable or v.client_visible)
+    where r.organisation_id = f.organisation_id and r.engagement_id = f.engagement_id
       and v.content->'findings' @> jsonb_build_array(jsonb_build_object('identifier', f.identifier)))
 order by f.identifier`, actor.OrganisationID, run.EngagementID, run.ID, canApprove, run.ID)
 			if err != nil {

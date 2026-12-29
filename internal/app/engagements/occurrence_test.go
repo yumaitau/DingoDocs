@@ -82,6 +82,7 @@ func TestNextOccurrenceCarriesOverOpenFindingsForRetest(t *testing.T) {
 	owner := e.user("Retest Owner")
 	e.member(org, owner, "organisation_owner")
 	client := e.client(org, "Harbour Retest Co")
+	e.exec(`update clients set retention_policy = '{"findingDays":30}'::jsonb where id = $1`, client)
 	eng := e.engagement(org, client, "complete", "")
 	e.exec(`update engagements set recurrence = 'yearly', start_date = '2026-03-01', end_date = '2026-03-14', reference = 'RET-2026' where id = $1`, eng)
 	e.exec(`insert into sla_policies (organisation_id, client_id, severity, days) values ($1, $2, 'high', 30)`, org, client)
@@ -123,5 +124,10 @@ where f.engagement_id = $1`, next); got != "1|true|api.retest.test" {
 	if got := e.scalar(`select concat_ws('|', fv.version::text, fv.change_summary)
 from finding_versions fv join findings f on f.id = fv.finding_id where f.engagement_id = $1`, next); got != "1|Carried over from RET-2026" {
 		t.Fatalf("carried finding version = %v", got)
+	}
+	// Client policy has findingDays=30 and no engagementDays: carried finding gets a finding retention deadline while engagement stays null.
+	if got := e.scalar(`select concat_ws('|', (e.retain_until is null)::text, (f.retain_until is not null)::text)
+from engagements e join findings f on f.engagement_id = e.id where e.id = $1`, next); got != "true|true" {
+		t.Fatalf("retention policy application (engNull|findingSet) = %v, want true|true", got)
 	}
 }

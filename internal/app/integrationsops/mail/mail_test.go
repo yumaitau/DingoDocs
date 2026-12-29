@@ -185,10 +185,24 @@ func TestSendInvitationIncludesOrganisationNameAndRejectsHeaderInjection(t *test
 		t.Fatalf("blank org subject = %q, want %q", got.Subject, email.Subjects[email.PurposeInvitation])
 	}
 
-	if err := s.SendInvitation(context.Background(), "tester@example.net", "https://app.example/invite/tok123", "Bad\r\nBcc: evil@example.net"); err == nil || !strings.Contains(err.Error(), "line break") {
-		t.Fatalf("expected line-break org rejection, got %v", err)
+	// Control characters in valid organisation names are normalised to spaces so
+	// delivery succeeds without allowing email header injection.
+	if err := s.SendInvitation(context.Background(), "tester@example.net", "https://app.example/invite/tok123", "Harbour\r\nSecurity"); err != nil {
+		t.Fatalf("expected sanitised line-break org name to send, got %v", err)
 	}
-	if err := s.SendInvitation(context.Background(), "tester@example.net", "https://app.example/invite/tok123", "Bad\x00Org"); err == nil || !strings.Contains(err.Error(), "null byte") {
-		t.Fatalf("expected null-byte org rejection, got %v", err)
+	if strings.ContainsAny(got.Subject, "\r\n\x00") || !strings.Contains(got.Subject, "Harbour  Security") {
+		t.Fatalf("unexpected sanitised subject: %q", got.Subject)
+	}
+	if err := s.SendInvitation(context.Background(), "tester@example.net", "https://app.example/invite/tok123", "Harbour\x00Security"); err != nil {
+		t.Fatalf("expected sanitised null-byte org name to send, got %v", err)
+	}
+	if strings.ContainsAny(got.Subject, "\r\n\x00") || !strings.Contains(got.Subject, "Harbour Security") {
+		t.Fatalf("unexpected sanitised null-byte subject: %q", got.Subject)
+	}
+	if err := s.SendInvitation(context.Background(), "tester@example.net", "https://app.example/invite/tok123", "\r\n\x00  "); err != nil {
+		t.Fatalf("expected control-only org name to fall back, got %v", err)
+	}
+	if got.Subject != email.Subjects[email.PurposeInvitation] {
+		t.Fatalf("control-only org subject = %q, want %q", got.Subject, email.Subjects[email.PurposeInvitation])
 	}
 }
