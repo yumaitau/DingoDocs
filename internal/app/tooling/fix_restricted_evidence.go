@@ -15,9 +15,11 @@ import (
 
 const fixRestrictedEvidenceUsage = `Usage: dingodocs fix-restricted-evidence [--org <uuid>] [--apply]
 
-Finds evidence files stored as restricted with no restriction reason and no
-named viewer list whose uploader does not hold evidence:view_restricted (the
-pre-Round-6 default for non-privileged uploaders).
+Finds active evidence files stored as restricted with no restriction reason,
+no named viewer list, and no manual audit reclassification to restricted,
+whose uploader is either a service account (uploaded_by IS NULL) or an active
+member who does not hold evidence:view_restricted (the pre-Round-6 default
+for non-privileged uploaders).
 
 Runs in dry-run mode by default and prints the matching count per organisation.
 Pass --apply to reclassify matching files to internal and write an
@@ -90,18 +92,19 @@ func runFixRestrictedEvidenceWithIO(
 	}
 	defer database.Close()
 
-	summaries, err := fixRestrictedEvidence(ctx, database, orgID, apply)
+	mode := "would reclassify"
+	if apply {
+		mode = "reclassified"
+	}
+	summaries, err := fixRestrictedEvidence(ctx, database, orgID, apply, func(s restrictedEvidenceSummary) {
+		_, _ = fmt.Fprintf(stdout, "%s (%s): %s %d file(s)\n", s.OrganisationName, s.OrganisationID, mode, s.Count)
+	})
 	if err != nil {
 		return err
 	}
 	total := 0
 	for _, s := range summaries {
 		total += s.Count
-		mode := "would reclassify"
-		if apply {
-			mode = "reclassified"
-		}
-		_, _ = fmt.Fprintf(stdout, "%s (%s): %s %d file(s)\n", s.OrganisationName, s.OrganisationID, mode, s.Count)
 	}
 	if total == 0 {
 		_, _ = io.WriteString(stdout, "No legacy default-restricted evidence files matched.\n")
@@ -121,10 +124,15 @@ func openDatabaseForTool(ctx context.Context) (*db.DB, error) {
 }
 
 // candidateRestrictedEvidenceWhere selects active evidence rows that were stored
-// as restricted purely because of the old default: no restriction reason, no
-// named viewer list, and uploaded either by a service account (uploaded_by IS NULL)
-// or by a user who lacks evidence:view_restricted on both the organisation and
-// the engagement.
+// as restricted purely because of the old default:
+//   - no restriction reason and no named viewer list,
+//   - never explicitly reclassified to restricted via audit_events, and
+//   - uploaded either by a service account (uploaded_by IS NULL) or by an
+//     active (non-deleted) organisation member who lacks evidence:view_restricted
+//     on both the organisation and the engagement.
+//
+// Files uploaded by removed members are intentionally excluded so a former
+// privileged user's uploads are never silently downgraded.
 const candidateRestrictedEvidenceWhere = `
   e.organisation_id = $1
   and e.classification = 'restricted'
@@ -135,10 +143,23 @@ const candidateRestrictedEvidenceWhere = `
     or jsonb_typeof(e.restrictions->'userIds') <> 'array'
     or jsonb_array_length(e.restrictions->'userIds') = 0
   )
+  and not exists (
+    select 1 from audit_events ae
+    where ae.organisation_id = e.organisation_id
+      and ae.action = 'evidence.reclassified'
+      and ae.target_id = e.id::text
+      and ae.metadata->>'to' = 'restricted'
+  )
   and (
     e.uploaded_by is null
     or (
-      not exists (
+      exists (
+        select 1 from organisation_members om_act
+        where om_act.organisation_id = e.organisation_id
+          and om_act.user_id = e.uploaded_by
+          and om_act.deleted_at is null
+      )
+      and not exists (
         select 1 from organisation_members om
         where om.organisation_id = e.organisation_id
           and om.user_id = e.uploaded_by
@@ -155,7 +176,13 @@ const candidateRestrictedEvidenceWhere = `
     )
   )`
 
-func fixRestrictedEvidence(ctx context.Context, database *db.DB, orgID string, apply bool) ([]restrictedEvidenceSummary, error) {
+func fixRestrictedEvidence(
+	ctx context.Context,
+	database *db.DB,
+	orgID string,
+	apply bool,
+	onOrg func(restrictedEvidenceSummary),
+) ([]restrictedEvidenceSummary, error) {
 	type orgRef struct {
 		id, name string
 	}
@@ -251,15 +278,19 @@ values ($1, null, 'evidence.bulk_reclassified', 'organisation', $2, $3::jsonb)`,
 			return err
 		})
 		if err != nil {
-			return nil, err
+			return summaries, err
 		}
 		if len(matched) > 0 {
-			summaries = append(summaries, restrictedEvidenceSummary{
+			summary := restrictedEvidenceSummary{
 				OrganisationID:   org.id,
 				OrganisationName: org.name,
 				Count:            len(matched),
 				EvidenceIDs:      matched,
-			})
+			}
+			summaries = append(summaries, summary)
+			if onOrg != nil {
+				onOrg(summary)
+			}
 		}
 	}
 	return summaries, nil

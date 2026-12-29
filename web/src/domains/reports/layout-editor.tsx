@@ -486,7 +486,6 @@ function ReportBlock({ section }: { section: ReportSectionDefinition }) {
         }}
         type="button"
         aria-label={`Drag ${section.title || label(section.type)}`}
-        aria-pressed={selected}
         onClick={(event) => {
           event.stopPropagation();
           actions.selectNode(id);

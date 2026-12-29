@@ -338,6 +338,22 @@ values ($1, $2, 'HB26-002', 'Legacy TLS 1.1 on partner gateway', 'medium', 'risk
 values ($1, $2, $3, 'risk_accepted', '=Risk Committee', 'Accepted until Q3 partner cutover')`, orgA, riskAcceptedID, clientUser); err != nil {
 		t.Fatal(err)
 	}
+	// Staff-accepted finding (reopened after an older client acceptance, then
+	// re-accepted by staff with an internal transition comment that must never
+	// leak and an earlier client note that must not resurface).
+	var staffRiskID string
+	if err := hf.d.DB.System().QueryRow(ctx, `insert into findings (organisation_id, engagement_id, identifier, title, severity, status, client_visible, published_at, author_id)
+values ($1, $2, 'HB26-003', 'Staff accepted legacy cipher', 'low', 'risk_accepted', true, now(), $3) returning id::text`, orgA, eng2, tester).Scan(&staffRiskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hf.d.DB.System().Exec(ctx, `insert into remediation_updates (organisation_id, finding_id, submitted_by, status, owner, note, created_at)
+values ($1, $2, $3, 'risk_accepted', 'Stale Old Owner', 'Stale old client rationale', now() - interval '10 days')`, orgA, staffRiskID, clientUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hf.d.DB.System().Exec(ctx, `insert into finding_transitions (organisation_id, finding_id, from_status, to_status, actor_id, comment, finding_version, created_at)
+values ($1, $2, 'retested', 'risk_accepted', $3, 'INTERNAL STAFF COMMENT DO NOT LEAK', 2, now() - interval '1 day')`, orgA, staffRiskID, tester); err != nil {
+		t.Fatal(err)
+	}
 	// Published finding on unshared engagement (must never appear in posture).
 	if _, err := hf.d.DB.System().Exec(ctx, `insert into findings (organisation_id, engagement_id, identifier, title, severity, status, client_visible, published_at, author_id)
 values ($1, $2, 'SEC-001', 'Unshared Critical Secret', 'critical', 'published', true, now(), $3)`, orgA, unsharedEng, tester); err != nil {
@@ -352,6 +368,9 @@ values ($1, $2, 'SEC-001', 'Unshared Critical Secret', 'critical', 'published', 
 	if strings.Contains(bodyStr, "Unshared Critical Secret") || strings.Contains(bodyStr, "Unshared Secret Test") {
 		t.Fatalf("unshared engagement leaked into portal posture: %s", bodyStr)
 	}
+	if strings.Contains(bodyStr, "INTERNAL STAFF COMMENT DO NOT LEAK") || strings.Contains(bodyStr, "Stale old client rationale") || strings.Contains(bodyStr, "Stale Old Owner") {
+		t.Fatalf("internal staff comment or stale pre-reopen client note leaked into portal posture: %s", bodyStr)
+	}
 	var payload struct {
 		Engagements []portal.EngagementView `json:"engagements"`
 		Posture     *portal.PortalPosture   `json:"posture"`
@@ -362,17 +381,26 @@ values ($1, $2, 'SEC-001', 'Unshared Critical Secret', 'critical', 'published', 
 	if payload.Posture == nil {
 		t.Fatal("expected posture summary on /api/app/portal/engagements")
 	}
-	if payload.Posture.SharedEngagements != 2 || payload.Posture.OpenFindings < 2 || payload.Posture.RiskAcceptedCount != 1 {
+	if payload.Posture.SharedEngagements != 2 || payload.Posture.OpenFindings < 2 || payload.Posture.RiskAcceptedCount != 2 {
 		t.Fatalf("unexpected posture counts: %+v", payload.Posture)
 	}
 	if len(payload.Posture.RecurringFindings) != 1 || payload.Posture.RecurringFindings[0].Reason != "recurring_and_failed_retest" {
 		t.Fatalf("unexpected recurring findings: %+v", payload.Posture.RecurringFindings)
 	}
-	if len(payload.Posture.RiskAcceptedItems) != 1 || payload.Posture.RiskAcceptedItems[0].Rationale == nil || *payload.Posture.RiskAcceptedItems[0].Rationale != "Accepted until Q3 partner cutover" {
-		t.Fatalf("unexpected risk accepted register: %+v", payload.Posture.RiskAcceptedItems)
+	if len(payload.Posture.RiskAcceptedItems) != 2 {
+		t.Fatalf("unexpected risk accepted register count: %+v", payload.Posture.RiskAcceptedItems)
 	}
-	if payload.Posture.RiskAcceptedItems[0].AcceptedBy == nil || *payload.Posture.RiskAcceptedItems[0].AcceptedBy == "" {
-		t.Fatalf("expected client contact name in acceptedBy: %+v", payload.Posture.RiskAcceptedItems[0])
+	byIdent := map[string]portal.PortalRiskAcceptedItem{}
+	for _, it := range payload.Posture.RiskAcceptedItems {
+		byIdent[it.Identifier] = it
+	}
+	clientItem := byIdent["HB26-002"]
+	if clientItem.Rationale == nil || *clientItem.Rationale != "Accepted until Q3 partner cutover" || clientItem.AcceptedBy == nil || *clientItem.AcceptedBy == "" {
+		t.Fatalf("unexpected client risk accepted item: %+v", clientItem)
+	}
+	staffItem := byIdent["HB26-003"]
+	if staffItem.AcceptedBy == nil || *staffItem.AcceptedBy != "Assessment team" || staffItem.Rationale != nil {
+		t.Fatalf("unexpected staff risk accepted item (want Assessment team, nil rationale): %+v", staffItem)
 	}
 
 	// CSV posture export neutralises spreadsheet formulas and denies internal users.

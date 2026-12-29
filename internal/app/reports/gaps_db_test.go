@@ -657,6 +657,10 @@ func TestQueueGenerationEnforcesPerOrgActiveLimit(t *testing.T) {
 	if w.Code != 429 || w.Header().Get("Retry-After") != "15" || !strings.Contains(w.Body.String(), `"report_generation_limit"`) {
 		t.Fatalf("over-cap queue-generation => %d Retry-After=%q body=%s, want 429 report_generation_limit", w.Code, w.Header().Get("Retry-After"), w.Body.String())
 	}
+	v1w := h.do("POST", "/api/v1/reports/"+ids[MaxActiveReportGenerationsPerOrg]+"/export", map[string]any{"format": "html"}, true)
+	if v1w.Code != 429 || v1w.Header().Get("Retry-After") != "15" || !strings.Contains(v1w.Body.String(), `"report_generation_limit"`) {
+		t.Fatalf("over-cap /api/v1 export => %d Retry-After=%q body=%s, want 429 report_generation_limit", v1w.Code, v1w.Header().Get("Retry-After"), v1w.Body.String())
+	}
 
 	// Once one active generation completes, queueing succeeds again.
 	h.exec(`update report_versions set render_status = 'completed' where report_id = $1 and organisation_id = $2`, ids[0], h.orgA)

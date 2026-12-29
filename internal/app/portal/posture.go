@@ -42,7 +42,7 @@ func isPortalFindingOpen(status string) bool {
 // GetPosture computes a cross-engagement security posture rollup strictly
 // scoped to the client contact's authorised engagement grants and client-visible
 // published findings. Never includes draft/unpublished findings, internal user
-// identifiers, or internal staff names.
+// identifiers, internal transition comments, or internal staff names.
 func (s *Service) GetPosture(ctx context.Context, a Actor, grants []authz.PortalGrant) (*PortalPosture, map[string]EngagementFindingSummary, error) {
 	perEngagement := make(map[string]EngagementFindingSummary, len(grants))
 	if len(grants) == 0 {
@@ -127,6 +127,15 @@ group by finding_id`, a.OrganisationID, findingIDs)
 		}
 	}
 
+	clientRoles := []string{string(authz.ClientUser), string(authz.ClientAdministrator)}
+
+	type riskTransition struct {
+		contactName *string
+		hasActor    bool
+		createdAt   time.Time
+	}
+	riskTransitions := map[string]riskTransition{}
+
 	type riskUpdate struct {
 		owner       *string
 		note        *string
@@ -135,7 +144,41 @@ group by finding_id`, a.OrganisationID, findingIDs)
 		createdAt   time.Time
 	}
 	riskUpdates := map[string]riskUpdate{}
+
 	if len(riskAcceptedIDs) > 0 {
+		// Latest transition into risk_accepted gives the authoritative actor
+		// and timestamp for both staff and client acceptances; internal
+		// transition comments are never selected.
+		trows, err := q.Query(ctx, `select distinct on (ft.finding_id)
+  ft.finding_id::text,
+  case when m.role::text = any($3) then u.name end,
+  ft.actor_id is not null,
+  ft.created_at
+from finding_transitions ft
+left join users u on u.id = ft.actor_id
+left join organisation_members m on m.user_id = ft.actor_id and m.organisation_id = ft.organisation_id
+where ft.organisation_id = $1
+  and ft.finding_id = any($2::uuid[])
+  and ft.to_status = 'risk_accepted'
+order by ft.finding_id, ft.created_at desc, ft.id desc`,
+			a.OrganisationID, riskAcceptedIDs, clientRoles)
+		if err != nil {
+			return nil, nil, err
+		}
+		for trows.Next() {
+			var fid string
+			var tr riskTransition
+			if err := trows.Scan(&fid, &tr.contactName, &tr.hasActor, &tr.createdAt); err != nil {
+				trows.Close()
+				return nil, nil, err
+			}
+			riskTransitions[fid] = tr
+		}
+		trows.Close()
+		if err := trows.Err(); err != nil {
+			return nil, nil, err
+		}
+
 		urows, err := q.Query(ctx, `select distinct on (ru.finding_id)
   ru.finding_id::text, ru.owner, ru.note,
   case when m.role::text = any($3) then u.name end,
@@ -148,7 +191,7 @@ where ru.organisation_id = $1
   and ru.finding_id = any($2::uuid[])
   and ru.status = 'risk_accepted'
 order by ru.finding_id, ru.created_at desc, ru.id desc`,
-			a.OrganisationID, riskAcceptedIDs, []string{string(authz.ClientUser), string(authz.ClientAdministrator)})
+			a.OrganisationID, riskAcceptedIDs, clientRoles)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -211,10 +254,13 @@ order by ru.finding_id, ru.created_at desc, ru.id desc`,
 		perEngagement[f.engagementID] = es
 
 		eng := engByID[f.engagementID]
-		key := strings.ToLower(strings.TrimSpace(f.title))
-		if key == "" {
-			key = f.id
+		// Scope recurrence grouping per client so contacts granted access to
+		// multiple client accounts do not merge findings across clients.
+		normTitle := strings.ToLower(strings.TrimSpace(f.title))
+		if normTitle == "" {
+			normTitle = f.id
 		}
+		key := eng.ClientID + "\x00" + normTitle
 		grp, ok := byTitle[key]
 		if !ok {
 			grp = &titleGroup{
@@ -253,20 +299,39 @@ order by ru.finding_id, ru.created_at desc, ru.id desc`,
 				ClientOwner:         f.clientOwner,
 				AcceptedAt:          &db.Time{Time: f.updatedAt},
 			}
-			if ru, has := riskUpdates[f.id]; has {
+			tr, hasTr := riskTransitions[f.id]
+			ru, hasRu := riskUpdates[f.id]
+
+			if hasTr {
+				item.AcceptedAt = &db.Time{Time: tr.createdAt}
+				if tr.contactName != nil && strings.TrimSpace(*tr.contactName) != "" {
+					item.AcceptedBy = tr.contactName
+				} else if tr.hasActor {
+					team := "Assessment team"
+					item.AcceptedBy = &team
+				}
+			}
+
+			// Only attach a client remediation update's note/owner/actor when
+			// there is no newer finding_transitions entry (such as a reopen and
+			// later staff re-acceptance that supersedes the old client note).
+			useUpdate := hasRu && (!hasTr || !ru.createdAt.Before(tr.createdAt.Add(-5*time.Second)))
+			if useUpdate {
 				if ru.owner != nil && strings.TrimSpace(*ru.owner) != "" {
 					item.ClientOwner = ru.owner
 				}
 				if ru.note != nil && strings.TrimSpace(*ru.note) != "" {
 					item.Rationale = ru.note
 				}
-				if ru.contactName != nil && strings.TrimSpace(*ru.contactName) != "" {
-					item.AcceptedBy = ru.contactName
-				} else if ru.hasAuthor {
-					team := "Assessment team"
-					item.AcceptedBy = &team
+				if !hasTr {
+					if ru.contactName != nil && strings.TrimSpace(*ru.contactName) != "" {
+						item.AcceptedBy = ru.contactName
+					} else if ru.hasAuthor {
+						team := "Assessment team"
+						item.AcceptedBy = &team
+					}
+					item.AcceptedAt = &db.Time{Time: ru.createdAt}
 				}
-				item.AcceptedAt = &db.Time{Time: ru.createdAt}
 			}
 			posture.RiskAcceptedItems = append(posture.RiskAcceptedItems, item)
 		}

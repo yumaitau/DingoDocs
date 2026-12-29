@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"dingodocs/internal/audit"
 	"dingodocs/internal/db"
 )
 
@@ -738,7 +739,8 @@ func (e *Engine) adminRevokeUserSession(c *rc) (any, error) {
 }
 
 func (e *Engine) adminRevokeUserSessions(c *rc) (any, error) {
-	if _, err := e.adminSession(c, "session", "revoke", "YOU_ARE_NOT_ALLOWED_TO_REVOKE_USERS_SESSIONS", "You are not allowed to revoke users sessions"); err != nil {
+	actor, err := e.adminSession(c, "session", "revoke", "YOU_ARE_NOT_ALLOWED_TO_REVOKE_USERS_SESSIONS", "You are not allowed to revoke users sessions")
+	if err != nil {
 		return nil, err
 	}
 	id, err := c.requireUserID("userId")
@@ -750,8 +752,43 @@ func (e *Engine) adminRevokeUserSessions(c *rc) (any, error) {
 			if err := e.deleteUserSessions(ctx, c.r, id); err != nil {
 				return err
 			}
-			_, err := e.q(ctx).Exec(ctx, `update api_keys set revoked_at = now() where user_id = $1 and kind = 'personal' and revoked_at is null`, id)
-			return err
+			rows, err := e.q(ctx).Query(ctx, `update api_keys set revoked_at = now() where user_id = $1 and kind = 'personal' and revoked_at is null returning organisation_id::text`, id)
+			if err != nil {
+				return err
+			}
+			byOrg := map[string]int{}
+			orgOrder := []string{}
+			for rows.Next() {
+				var orgID string
+				if err := rows.Scan(&orgID); err != nil {
+					rows.Close()
+					return err
+				}
+				if _, seen := byOrg[orgID]; !seen {
+					orgOrder = append(orgOrder, orgID)
+				}
+				byOrg[orgID]++
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for _, orgID := range orgOrder {
+				if err := e.d.Audit.Record(ctx, audit.MetaFrom(c.r), audit.Event{
+					OrganisationID: orgID,
+					ActorID:        actor.ID,
+					Action:         "authentication.sessions.admin_revoked",
+					TargetType:     "user",
+					TargetID:       id,
+					Metadata: map[string]any{
+						"apiAccessEnded": byOrg[orgID],
+						"scope":          "global_admin",
+					},
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
 		}); err != nil {
 			return nil, err
 		}

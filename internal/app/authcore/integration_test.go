@@ -1112,4 +1112,29 @@ where organisation_id = $1 and action = 'authentication.sessions.admin_revoked' 
 order by created_at desc limit 1`, orgA, tester).Scan(&apiAccessEnded); err != nil || apiAccessEnded != 1 {
 		t.Fatalf("audit apiAccessEnded=%d err=%v, want 1", apiAccessEnded, err)
 	}
+
+	// Platform-admin /api/auth/admin/revoke-user-sessions revokes personal keys
+	// globally (now revoking keyB in orgB too) while keeping svcKey active and
+	// recording apiAccessEnded per affected organisation.
+	adminEmail := unique("plat-admin")
+	adminID := h.createUser(adminEmail, pw, true, false)
+	h.addMember(orgA, adminID, "platform_administrator")
+	if _, err := h.pool.Exec(ctx, `update users set role = 'admin' where id = $1`, adminID); err != nil {
+		t.Fatal(err)
+	}
+	ac := h.client()
+	if r := ac.do("POST", "/api/auth/sign-in/email", map[string]any{"email": adminEmail, "password": pw}, nil); r.status != 200 {
+		t.Fatalf("admin sign-in: %d %s", r.status, r.raw)
+	}
+	if r := ac.do("POST", "/api/auth/admin/revoke-user-sessions", map[string]any{"userId": tester}, nil); r.status != 200 {
+		t.Fatalf("admin revoke-user-sessions: %d %s", r.status, r.raw)
+	}
+	checkRevoked(keyB, true)
+	checkRevoked(svcKey, false)
+	var orgBApiEnded int
+	if err := h.pool.QueryRow(ctx, `select coalesce((metadata->>'apiAccessEnded')::int, -1) from audit_events
+where organisation_id = $1 and action = 'authentication.sessions.admin_revoked' and target_id = $2 and metadata->>'scope' = 'global_admin'
+order by created_at desc limit 1`, orgB, tester).Scan(&orgBApiEnded); err != nil || orgBApiEnded != 1 {
+		t.Fatalf("global admin audit apiAccessEnded=%d err=%v, want 1", orgBApiEnded, err)
+	}
 }

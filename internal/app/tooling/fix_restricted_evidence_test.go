@@ -44,10 +44,11 @@ func TestFixRestrictedEvidenceDryRunAndApply(t *testing.T) {
 	consultantID := uuid.NewString()
 	leadID := uuid.NewString()
 	overrideConsultantID := uuid.NewString()
+	removedMemberID := uuid.NewString()
 
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `delete from organisations where id = $1`, orgID)
-		_, _ = pool.Exec(ctx, `delete from users where id = any($1::uuid[])`, []string{consultantID, leadID, overrideConsultantID})
+		_, _ = pool.Exec(ctx, `delete from users where id = any($1::uuid[])`, []string{consultantID, leadID, overrideConsultantID, removedMemberID})
 	})
 
 	exec := func(sql string, args ...any) {
@@ -60,13 +61,19 @@ func TestFixRestrictedEvidenceDryRunAndApply(t *testing.T) {
 	exec(`insert into organisations (id, name, slug) values ($1, 'Recovery Org', $2)`, orgID, "recovery-"+orgID[:8])
 	for _, u := range []struct {
 		id, email, name, role string
+		deleted               bool
 	}{
-		{consultantID, "cons-" + orgID[:8] + "@example.test", "Cons", "consultant"},
-		{leadID, "lead-" + orgID[:8] + "@example.test", "Lead", "lead_consultant"},
-		{overrideConsultantID, "ovr-" + orgID[:8] + "@example.test", "Override", "consultant"},
+		{consultantID, "cons-" + orgID[:8] + "@example.test", "Cons", "consultant", false},
+		{leadID, "lead-" + orgID[:8] + "@example.test", "Lead", "lead_consultant", false},
+		{overrideConsultantID, "ovr-" + orgID[:8] + "@example.test", "Override", "consultant", false},
+		{removedMemberID, "rem-" + orgID[:8] + "@example.test", "Removed Lead", "lead_consultant", true},
 	} {
 		exec(`insert into users (id, email, name, email_verified) values ($1, $2, $3, true)`, u.id, u.email, u.name)
-		exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, $3::organisation_role)`, orgID, u.id, u.role)
+		if u.deleted {
+			exec(`insert into organisation_members (organisation_id, user_id, role, deleted_at) values ($1, $2, $3::organisation_role, now())`, orgID, u.id, u.role)
+		} else {
+			exec(`insert into organisation_members (organisation_id, user_id, role) values ($1, $2, $3::organisation_role)`, orgID, u.id, u.role)
+		}
 	}
 	exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Acme')`, clientID, orgID)
 	exec(`insert into engagements (id, organisation_id, client_id, name, reference, type) values ($1, $2, $3, 'Web Test', 'WEB-1', 'Web')`, engID, orgID, clientID)
@@ -88,6 +95,10 @@ values ($1, $2, $3, $4, $5, $6, 'image/png', 128, $7, 'local', $8, 'restricted',
 	withNamed := insertEvidence("with-named.png", consultantID, `{"userIds":["`+leadID+`"]}`)
 	byLead := insertEvidence("by-lead.png", leadID, `{}`)
 	byOverrideLead := insertEvidence("by-override.png", overrideConsultantID, `{}`)
+	manuallyRestricted := insertEvidence("reclassified-by-lead.png", consultantID, `{}`)
+	exec(`insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
+values ($1, $2, 'evidence.reclassified', 'evidence', $3, '{"from":"internal","to":"restricted"}'::jsonb)`, orgID, leadID, manuallyRestricted)
+	byRemovedMember := insertEvidence("by-removed-lead.png", removedMemberID, `{}`)
 
 	// Dry run reports 2 matches and leaves DB untouched.
 	var dryOut, dryErr bytes.Buffer
@@ -133,6 +144,8 @@ values ($1, $2, $3, $4, $5, $6, 'image/png', 128, $7, 'local', $8, 'restricted',
 	checkClass(withNamed, "restricted")
 	checkClass(byLead, "restricted")
 	checkClass(byOverrideLead, "restricted")
+	checkClass(manuallyRestricted, "restricted")
+	checkClass(byRemovedMember, "restricted")
 
 	var rawMeta []byte
 	if err := pool.QueryRow(ctx, `select metadata from audit_events where organisation_id = $1 and action = 'evidence.bulk_reclassified'`, orgID).Scan(&rawMeta); err != nil {

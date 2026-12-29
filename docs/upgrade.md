@@ -79,7 +79,7 @@ Deployments upgrading from builds before late December 2026 should review these 
 - **Organisation exports strip SCIM domain verification tokens:** `POST /api/exports/organisation` (`mode=data` and `mode=migration`) now removes `securityPolicy.scimDomains[*].token` alongside `securityPolicy.sso.clientSecretEncrypted`. Domain names and verification timestamps are preserved.
 - **Sandboxed evidence preview and attachment enforcement for PDFs, DOCX, MP4, and binary archives:** `GET /api/v1/evidence/{id}/preview` now sends `Content-Security-Policy` with the `sandbox` directive and forces `Content-Disposition: attachment` (preserving the real `Content-Type`) for `application/pdf`, `application/vnd.openxmlformats-officedocument.wordprocessingml.document` (DOCX), `video/mp4`, `application/zip`, `application/vnd.tcpdump.pcap`, and `application/octet-stream` files, while rendering safe image and text formats (`PNG`, `JPEG`, `WebP`, `TXT`, `CSV`, `JSON`, `XML`, `YAML`) inline. Both the staff Evidence register and the client portal hide the inline **Preview** link on attachment-only media types while keeping **Download**.
 - **Evidence upload default classification for non-restricted accounts and MCP:** Uploading evidence via `POST /api/v1/engagements/{id}/evidence` without a `classification` field now defaults to `internal` for callers without `evidence:view_restricted` (such as consultants and service accounts) when neither a non-empty `restrictionReason` (after trimming whitespace) nor `restrictedUserIds` is supplied, defaults to `restricted` whenever a non-empty `restrictionReason` or `restrictedUserIds` is supplied without a classification, and explicitly refuses `restricted` uploads without `evidence:view_restricted`. MCP `capture_evidence` now treats `classification` as optional, defaulting to `internal` (or `restricted` if a non-empty `restrictionReason` is set). Existing automation using a personal key owned by an admin or lead consultant that expects `restricted` via MCP without a `restrictionReason` should pass `classification: "restricted"` explicitly.
-- **Force logout now revokes personal API and MCP keys:** Clicking **Force logout** under **Settings -> Security and operations** (or calling `POST /api/app/platform/revoke-user-sessions` or `POST /api/auth/admin/revoke-user-sessions`) now revokes both the member's browser sessions and their active personal `dd_pat_` API/MCP keys in that organisation, recording `apiAccessEnded` in `authentication.sessions.admin_revoked`. Service-account keys and keys belonging to other organisations are unaffected. Members must generate new personal API keys after a forced logout.
+- **Force logout now revokes personal API and MCP keys:** Clicking **Force logout** under **Settings -> Security and operations** (`POST /api/app/platform/revoke-user-sessions`) revokes both the member's browser sessions and their active personal `dd_pat_` API/MCP keys for that organisation (preserving service-account keys and other organisations), recording `apiAccessEnded` in `authentication.sessions.admin_revoked`. Platform-admin revocation (`POST /api/auth/admin/revoke-user-sessions`) revokes the target user's sessions and personal `dd_pat_` API/MCP keys globally across all organisations (preserving service-account keys) and records `apiAccessEnded` per affected organisation. Members must generate new personal API keys after a forced logout, and administrators should separately rotate any shared service-account keys the member had access to.
 - **Export concurrency protection:** `POST /api/exports/organisation` now allows at most one in-flight full organisation export per organisation at a time (returning HTTP `429` with code `export_in_progress` and `Retry-After: 15` if another run is active), and report generation queueing caps active (`queued` or `running`) report versions at 4 per organisation (returning HTTP `429` with code `report_generation_limit` and `Retry-After: 15`). Automation that queues many reports in parallel should honour `Retry-After`.
 - **Cross-engagement client portal security posture:** `GET /api/app/portal/engagements` now includes a cross-engagement `posture` summary and per-engagement `findingSummary` counts strictly scoped to the signed-in client contact's authorised engagements and client-visible published findings, alongside `GET /api/portal/posture/export` for a spreadsheet-safe CSV download. No database migration is required.
 
@@ -87,7 +87,7 @@ Deployments upgrading from builds before late December 2026 should review these 
 
 Deployments upgrading from builds before late December 2026 may have historical evidence files uploaded by consultants or service accounts that were stored as `restricted` only because of the old default, leaving those files invisible to their own uploaders even after upgrading.
 
-To audit and safely reclassify only those default-restricted rows to `internal` without touching intentionally restricted files:
+To audit and reclassify candidate default-restricted rows to `internal`:
 
 1. Inspect candidate rows first with the built-in dry-run command (read-only; makes no database changes):
 
@@ -97,11 +97,12 @@ DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence
 DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence --org <organisation-uuid>
 ```
 
-2. Optionally inspect exact filenames and uploaders with this read-only SQL query before applying changes:
+2. Inspect exact filenames and uploaders with this equivalent read-only SQL query before applying changes (especially if a consultant may have intentionally uploaded a `restricted` file without a restriction reason before Round 6, which cannot be distinguished from the old default without reviewing filenames):
 
 ```sql
 SELECT e.organisation_id, e.engagement_id, e.id, e.original_filename, e.uploaded_by, e.created_at
 FROM evidence e
+JOIN organisations o ON o.id = e.organisation_id AND o.deleted_at IS NULL
 WHERE e.classification = 'restricted'
   AND e.deleted_at IS NULL
   AND coalesce(btrim(e.restrictions->>'reason'), '') = ''
@@ -110,10 +111,23 @@ WHERE e.classification = 'restricted'
     OR jsonb_typeof(e.restrictions->'userIds') <> 'array'
     OR jsonb_array_length(e.restrictions->'userIds') = 0
   )
+  AND NOT EXISTS (
+    SELECT 1 FROM audit_events ae
+    WHERE ae.organisation_id = e.organisation_id
+      AND ae.action = 'evidence.reclassified'
+      AND ae.target_id = e.id::text
+      AND ae.metadata->>'to' = 'restricted'
+  )
   AND (
     e.uploaded_by IS NULL
     OR (
-      NOT EXISTS (
+      EXISTS (
+        SELECT 1 FROM organisation_members om_act
+        WHERE om_act.organisation_id = e.organisation_id
+          AND om_act.user_id = e.uploaded_by
+          AND om_act.deleted_at IS NULL
+      )
+      AND NOT EXISTS (
         SELECT 1 FROM organisation_members om
         WHERE om.organisation_id = e.organisation_id
           AND om.user_id = e.uploaded_by
@@ -148,4 +162,4 @@ DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence --apply
 DATABASE_URL="$DATABASE_URL" dingodocs fix-restricted-evidence --org <organisation-uuid> --apply
 ```
 
-The command runs inside a per-organisation tenant transaction, updates only active `restricted` files that have no `restrictions.reason`, no `restrictions.userIds`, and an uploader lacking `evidence:view_restricted` on both the organisation and the engagement (or `uploaded_by IS NULL`), and records an `evidence.bulk_reclassified` audit event per affected organisation. Files with a restriction reason, a named viewer list, or a privileged uploader are left untouched. Re-running the command after applying reports zero matches.
+The command runs inside a per-organisation tenant transaction, prints each organisation as it commits, updates only active `restricted` files that have no `restrictions.reason`, no `restrictions.userIds`, no `evidence.reclassified` audit event moving them to `restricted`, and either `uploaded_by IS NULL` or an active (non-deleted) uploader lacking `evidence:view_restricted` on both the organisation and the engagement, and records an `evidence.bulk_reclassified` audit event per affected organisation. Files with a restriction reason, a named viewer list, a manual reclassification to `restricted`, a privileged uploader, or a removed uploader are skipped automatically (review removed-uploader files manually if needed). Because pre-Round-6 uploads by a consultant who explicitly selected `restricted` without a reason cannot be distinguished automatically from the old default, always inspect the dry-run inventory before running `--apply`. Re-running the command after applying reports zero matches.
