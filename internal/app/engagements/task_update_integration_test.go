@@ -303,6 +303,24 @@ func TestUpdateTaskV1RejectsInvalidAssignees(t *testing.T) {
 		// The valid status change in the same patch must not survive either.
 		e.refused(e.task(e.engagement, ""), map[string]any{"status": "done", "assigneeId": assignee}, e.ownerKey, 404, "not_found", "Assignee is not on the engagement")
 	}
+	// Editing a task whose existing assignee has since left the engagement
+	// preserves that unchanged assignee while still blocking reassignment to a
+	// different non-member.
+	formerMember := e.user("Former member")
+	e.member(e.org, formerMember, "consultant")
+	e.engagementMember(e.org, e.engagement, formerMember, "consultant")
+	formerTask := e.task(e.engagement, formerMember)
+	e.exec(`update engagement_members set deleted_at = now() where organisation_id = $1 and engagement_id = $2 and user_id = $3`, e.org, e.engagement, formerMember)
+	r := e.patch(formerTask, map[string]any{"title": "Updated while keeping assignee", "assigneeId": formerMember}, e.ownerKey)
+	if r.Status != 200 {
+		t.Fatalf("preserving unchanged former assignee => %d %s, want 200", r.Status, string(r.Raw))
+	}
+	if data := r.Body["data"].(map[string]any); data["title"] != "Updated while keeping assignee" || data["assigneeId"] != formerMember {
+		t.Fatalf("task after preserving former assignee = %+v", data)
+	}
+	if rejected := e.patch(formerTask, map[string]any{"title": "Reassign to outsider", "assigneeId": notOnEngagement}, e.ownerKey); rejected.Status != 404 || !strings.Contains(string(rejected.Raw), "Assignee is not on the engagement") {
+		t.Fatalf("reassigning to outsider => %d %s, want 404 Assignee is not on the engagement", rejected.Status, string(rejected.Raw))
+	}
 }
 
 // The browser action and the API share updateTask, so concurrent writes from

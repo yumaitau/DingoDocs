@@ -644,10 +644,19 @@ describe("Managed engagement workspace sections", () => {
       body: { rulesId: "rules-1" },
     });
 
-    // Approved unacknowledged rules show Acknowledge rules.
+    // Approved unacknowledged rules show Acknowledge rules for assigned members.
     cleanup();
     const ackPosts = stubWorkspaceApi(
       sampleWorkspace({
+        members: [
+          {
+            id: "m-self",
+            userId: baseProps.userId,
+            role: "consultant",
+            name: "Alice Tester",
+            email: "alice@example.test",
+          },
+        ],
         rules: [
           {
             id: "rules-1",
@@ -1909,5 +1918,144 @@ describe("Managed engagement workspace sections", () => {
     expect(await screen.findByText("Web App Baseline")).toBeInTheDocument();
     expect(screen.queryByText("Apply published runbook")).toBeNull();
     expect(screen.queryByText("Update execution record")).toBeNull();
+  });
+
+  it("hides Acknowledge rules for non-assigned managers, gates TaskStatusSelect by role/assignee, and preserves former task assignees on edit", async () => {
+    const nonMemberAdminWs = sampleWorkspace({
+      canManageScope: true,
+      canEditEngagement: true,
+      members: [
+        {
+          id: "m-other",
+          userId: "user-other",
+          role: "consultant",
+          name: "Assigned Tester",
+          email: "assigned@example.test",
+        },
+      ],
+      rules: [
+        {
+          id: "r-approved",
+          version: 1,
+          permittedTestTimes: "Business hours",
+          sourceIpAddresses: [],
+          approvedTooling: [],
+          prohibitedTechniques: [],
+          stopTestingProcedure: null,
+          escalationProcedure: null,
+          approvedAt: "2026-08-01T00:00:00Z",
+        },
+      ],
+      ruleAcknowledgements: [],
+    });
+    stubWorkspaceApi(nonMemberAdminWs);
+    mount(
+      <EngagementWorkspaceSection {...baseProps} title="Rules of Engagement" />,
+    );
+    expect(await screen.findByText("Business hours")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Acknowledge rules" }),
+    ).toBeNull();
+
+    cleanup();
+    const readOnlyTasksWs = sampleWorkspace({
+      canManageScope: false,
+      canEditEngagement: false,
+      members: [
+        {
+          id: "m-self",
+          userId: baseProps.userId,
+          role: "read_only",
+          name: "Self Viewer",
+          email: "self@example.test",
+        },
+        {
+          id: "m-other",
+          userId: "user-other",
+          role: "consultant",
+          name: "Other Tester",
+          email: "other@example.test",
+        },
+      ],
+      tasks: [
+        {
+          id: "t-other",
+          engagementId: baseProps.engagementId,
+          title: "Someone else task",
+          description: null,
+          status: "todo",
+          priority: "normal",
+          assigneeId: "user-other",
+          dueAt: null,
+        },
+        {
+          id: "t-mine",
+          engagementId: baseProps.engagementId,
+          title: "My assigned task",
+          description: null,
+          status: "in_progress",
+          priority: "high",
+          assigneeId: baseProps.userId,
+          dueAt: null,
+        },
+      ],
+    });
+    stubWorkspaceApi(readOnlyTasksWs);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Tasks" />);
+    const otherRow = (await screen.findByText("Someone else task")).closest(
+      "article",
+    )!;
+    expect(within(otherRow).queryByLabelText("Status")).toBeNull();
+    const myRow = screen.getByText("My assigned task").closest("article")!;
+    expect(within(myRow).getByLabelText("Status")).toBeInTheDocument();
+
+    cleanup();
+    const formerAssigneeWs = sampleWorkspace({
+      canManageScope: true,
+      members: [
+        {
+          id: "m-current",
+          userId: "user-current",
+          role: "consultant",
+          name: "Current Tester",
+          email: "current@example.test",
+        },
+      ],
+      availableMembers: [
+        {
+          userId: "user-former",
+          name: "Alice Former",
+          email: "alice@example.test",
+          role: "consultant",
+        },
+      ],
+      tasks: [
+        {
+          id: "t-former",
+          engagementId: baseProps.engagementId,
+          title: "Legacy task",
+          description: null,
+          status: "todo",
+          priority: "normal",
+          assigneeId: "user-former",
+          dueAt: null,
+        },
+      ],
+    });
+    stubWorkspaceApi(formerAssigneeWs);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Tasks" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit Legacy task" }),
+    );
+    const editForm = screen.getByRole("form", { name: "Edit Legacy task" });
+    const assigneeSelect = within(editForm).getByLabelText(
+      "Assignee",
+    ) as HTMLSelectElement;
+    expect(assigneeSelect).toHaveValue("user-former");
+    expect(
+      within(assigneeSelect).getByRole("option", {
+        name: "Alice Former (former member)",
+      }),
+    ).toBeInTheDocument();
   });
 });

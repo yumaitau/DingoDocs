@@ -669,4 +669,50 @@ describe("EngagementsPage and NewEngagementPage", () => {
     );
     expect(await screen.findByLabelText("Client")).toHaveValue("");
   });
+
+  it("renders read-only report and retention defaults on ClientPage when canManageContacts is false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          client: {
+            id: "c-ro",
+            name: "Northstar Bank",
+            legalName: "Northstar Bank Pty Ltd",
+            industry: "Finance",
+            securityClassification: "CONFIDENTIAL",
+            address: null,
+            reportPreferences: {
+              pageSize: "A4",
+              redactionTerms: "Project Raven",
+            },
+            retentionPolicy: {
+              evidenceDays: 90,
+              findingDays: 365,
+              reportDays: 730,
+              engagementDays: 1095,
+            },
+            updatedAt: "2026-12-20T00:00:00Z",
+          },
+          contacts: [],
+          engagements: [],
+          canManageContacts: false,
+          canCreateEngagement: false,
+        }),
+      ),
+    );
+
+    renderRoutes(
+      [{ path: "/clients/:id", element: <ClientPage /> }],
+      "/clients/c-ro",
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Northstar Bank" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save defaults" })).toBeNull();
+    expect(screen.getByText("A4")).toBeInTheDocument();
+    expect(screen.getByText("Project Raven")).toBeInTheDocument();
+    expect(screen.getByText("90 days")).toBeInTheDocument();
+    expect(screen.getByText("730 days")).toBeInTheDocument();
+  });
 });

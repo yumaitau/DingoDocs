@@ -1313,6 +1313,9 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
     workspace.engagement.status === "cancelled";
   const canManageScope = (workspace.canManageScope ?? true) && !readOnly;
   const canEditEngagement = (workspace.canEditEngagement ?? true) && !readOnly;
+  const isAssignedMember = workspace.members.some(
+    (member) => member.userId === userId,
+  );
   const acknowledged = latest
     ? workspace.ruleAcknowledgements.some(
         (entry) => entry.rulesId === latest.id && entry.userId === userId,
@@ -1321,7 +1324,7 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
   const showRulesAction = latest
     ? !latest.approvedAt
       ? canEditEngagement
-      : acknowledged || canManageScope
+      : acknowledged || (canManageScope && isAssignedMember)
     : false;
   return (
     <Stack>
@@ -2248,7 +2251,12 @@ function toDateTimeLocalValue(iso: string | null, timeZone: string): string {
   return date.toISOString().slice(0, 16);
 }
 
-function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
+function TasksSection({
+  workspace,
+  engagementId,
+  timeZone,
+  userId,
+}: SectionProps) {
   const [search, setSearch] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [urgencyFilter, setUrgencyFilter] = useState("");
@@ -2511,7 +2519,9 @@ function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {readOnly ? (
+                  {readOnly ||
+                  (!canCreate &&
+                    (!task.assigneeId || task.assigneeId !== userId)) ? (
                     <StatusPill tone="neutral">
                       {task.status.replaceAll("_", " ")}
                     </StatusPill>
@@ -2579,6 +2589,16 @@ function TasksSection({ workspace, engagementId, timeZone }: SectionProps) {
                       defaultValue={task.assigneeId ?? ""}
                     >
                       <option value="">Unassigned</option>
+                      {task.assigneeId &&
+                      !workspace.members.some(
+                        (member) => member.userId === task.assigneeId,
+                      ) ? (
+                        <option value={task.assigneeId}>
+                          {memberNames.get(task.assigneeId) ??
+                            "Former team member"}{" "}
+                          (former member)
+                        </option>
+                      ) : null}
                       {workspace.members.map((member) => (
                         <option key={member.userId} value={member.userId}>
                           {member.name}

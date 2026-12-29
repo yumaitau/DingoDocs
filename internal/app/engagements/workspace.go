@@ -1473,7 +1473,7 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 				return err
 			}
 		}
-		if patch.AssigneeID.value != nil {
+		if patch.AssigneeID.value != nil && (before.AssigneeID == nil || *patch.AssigneeID.value != *before.AssigneeID) {
 			if err := s.requireTaskAssignee(ctx, a.OrganisationID, engagementID, *patch.AssigneeID.value); err != nil {
 				return err
 			}

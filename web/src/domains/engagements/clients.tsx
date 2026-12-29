@@ -758,76 +758,121 @@ export function ClientPage() {
               engagements. Finding due dates come from SLA policies.
             </p>
           </div>
-          <ActionForm
-            key={client.updatedAt}
-            path={`${P}/save-client-defaults`}
-            reset={false}
-            className="grid gap-4 p-5 sm:grid-cols-2"
-          >
-            <input name="clientId" type="hidden" value={client.id} />
-            <label className="text-xs font-medium text-slate-500">
-              Default page size
-              <select
-                className="mt-1 h-10 w-full rounded-md border bg-paper px-3 text-sm"
-                defaultValue={
-                  preferences.pageSize === "A4" ||
-                  preferences.pageSize === "LETTER"
-                    ? preferences.pageSize
-                    : ""
-                }
-                name="pageSize"
-              >
-                <option value="">Template default</option>
-                <option value="A4">A4</option>
-                <option value="LETTER">Letter</option>
-              </select>
-            </label>
-            <label className="text-xs font-medium text-slate-500 sm:col-span-2">
-              Redaction terms
-              <textarea
-                className="mt-1 min-h-20 w-full rounded-md border bg-paper px-3 py-2 text-sm"
-                defaultValue={
-                  typeof preferences.redactionTerms === "string"
-                    ? preferences.redactionTerms
-                    : ""
-                }
-                name="redactionTerms"
-                placeholder="One phrase per line"
-              />
-            </label>
-            {(
-              [
-                ["Evidence days", "evidenceDays"],
-                ["Finding days", "findingDays"],
-                ["Report days", "reportDays"],
-                ["Engagement days", "engagementDays"],
-              ] as const
-            ).map(([label, name]) => (
-              <label key={name} className="text-xs font-medium text-slate-500">
-                {label}
-                <input
+          {canManageContacts ? (
+            <ActionForm
+              key={client.updatedAt}
+              path={`${P}/save-client-defaults`}
+              reset={false}
+              className="grid gap-4 p-5 sm:grid-cols-2"
+            >
+              <input name="clientId" type="hidden" value={client.id} />
+              <label className="text-xs font-medium text-slate-500">
+                Default page size
+                <select
                   className="mt-1 h-10 w-full rounded-md border bg-paper px-3 text-sm"
                   defaultValue={
-                    typeof retention[name] === "number"
-                      ? (retention[name] as number)
+                    preferences.pageSize === "A4" ||
+                    preferences.pageSize === "LETTER"
+                      ? preferences.pageSize
                       : ""
                   }
-                  min={1}
-                  max={36500}
-                  name={name}
-                  type="number"
+                  name="pageSize"
+                >
+                  <option value="">Template default</option>
+                  <option value="A4">A4</option>
+                  <option value="LETTER">Letter</option>
+                </select>
+              </label>
+              <label className="text-xs font-medium text-slate-500 sm:col-span-2">
+                Redaction terms
+                <textarea
+                  className="mt-1 min-h-20 w-full rounded-md border bg-paper px-3 py-2 text-sm"
+                  defaultValue={
+                    typeof preferences.redactionTerms === "string"
+                      ? preferences.redactionTerms
+                      : ""
+                  }
+                  name="redactionTerms"
+                  placeholder="One phrase per line"
                 />
               </label>
-            ))}
-            <div className="sm:col-span-2">
-              <button
-                className="h-10 rounded-md bg-[var(--harbour-700)] px-4 text-sm font-medium text-white"
-                type="submit"
-              >
-                Save defaults
-              </button>
-            </div>
-          </ActionForm>
+              {(
+                [
+                  ["Evidence days", "evidenceDays"],
+                  ["Finding days", "findingDays"],
+                  ["Report days", "reportDays"],
+                  ["Engagement days", "engagementDays"],
+                ] as const
+              ).map(([label, name]) => (
+                <label
+                  key={name}
+                  className="text-xs font-medium text-slate-500"
+                >
+                  {label}
+                  <input
+                    className="mt-1 h-10 w-full rounded-md border bg-paper px-3 text-sm"
+                    defaultValue={
+                      typeof retention[name] === "number"
+                        ? (retention[name] as number)
+                        : ""
+                    }
+                    min={1}
+                    max={36500}
+                    name={name}
+                    type="number"
+                  />
+                </label>
+              ))}
+              <div className="sm:col-span-2">
+                <button
+                  className="h-10 rounded-md bg-[var(--harbour-700)] px-4 text-sm font-medium text-white"
+                  type="submit"
+                >
+                  Save defaults
+                </button>
+              </div>
+            </ActionForm>
+          ) : (
+            <dl className="grid gap-4 p-5 sm:grid-cols-2">
+              <ProfileItem
+                label="Default page size"
+                value={
+                  preferences.pageSize === "A4"
+                    ? "A4"
+                    : preferences.pageSize === "LETTER"
+                      ? "Letter"
+                      : "Template default"
+                }
+              />
+              <ProfileItem
+                label="Redaction terms"
+                value={
+                  typeof preferences.redactionTerms === "string" &&
+                  preferences.redactionTerms.trim() !== ""
+                    ? preferences.redactionTerms
+                    : "None"
+                }
+              />
+              {(
+                [
+                  ["Evidence days", "evidenceDays"],
+                  ["Finding days", "findingDays"],
+                  ["Report days", "reportDays"],
+                  ["Engagement days", "engagementDays"],
+                ] as const
+              ).map(([label, name]) => (
+                <ProfileItem
+                  key={name}
+                  label={label}
+                  value={
+                    typeof retention[name] === "number"
+                      ? `${retention[name]} days`
+                      : "Organisation default"
+                  }
+                />
+              ))}
+            </dl>
+          )}
         </section>
       </div>
     </>
