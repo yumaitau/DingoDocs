@@ -37,7 +37,18 @@ Members who are deactivated, banned, or force-logged-out (until that point in ti
 
 The old shared endpoint `/api/auth/saml/acs` now returns `410 Gone`. Replace it in the IdP with the organisation's own ACS URL. SAML Single Logout is not supported: signing out of the IdP does not end DingoDocs sessions, so use force logout or SCIM deactivation to remove access.
 
-Invitations name the organisation in both the email and the acceptance page, expire after 72 hours, store only a SHA-256 token hash, are bound to the invited email, and become unusable after acceptance or revocation. Inviting an address again replaces its earlier invitation once the new email is delivered, so only the newest role can be accepted and a failed email delivery leaves any existing working link intact; an invitation for a role above your own can only be withdrawn by someone who holds it. You cannot invite someone who is already a member: change their role under **Members** instead. A link that has expired, been replaced or been used says so when it is opened, and expired invitations are marked in the pending list. Use the audit page to review authentication failures, MFA changes, invitation lifecycle, session revocation, legal holds, and destruction.
+## Invitations lifecycle
+
+Organisation owners and administrators (`user:manage`) send and withdraw invitations from **Settings → Security and operations** (or **Team**).
+
+1. **Sending:** Enter the recipient's email address and choose a role no higher than your own. Existing organisation members cannot be invited again; change their role under **Members** instead. Each invitation expires after 72 hours (default), stores only a SHA-256 hash of the single-use token, and names the organisation in both the invitation email subject/body and the acceptance page.
+2. **Re-inviting:** Inviting an address that already has a pending invitation sends the replacement email first and withdraws the older link only after delivery succeeds. If SMTP or SES delivery fails, the undelivered replacement is revoked automatically and the earlier working link remains usable. An administrator cannot replace or withdraw a pending invitation for a higher role than their own (for example, an owner-role invitation must be withdrawn by an owner).
+3. **Accepting:** The invitee signs in with the exact invited email address (creating an account first if `SIGN_UP_MODE=open` or `invite`), reviews the organisation name and role on `/invite/<token>`, and accepts once. A link that has expired, been replaced, been withdrawn, or already been used displays the specific reason instead of a generic form.
+4. **Withdrawing:** Use **Revoke** beside a pending invitation to invalidate it immediately. Removing a member from the organisation or deactivating them through SCIM also withdraws any pending invitations for their address. Every invitation creation, delivery failure, acceptance, and revocation is recorded in the audit log (`invitation.*`).
+
+## Organisation exports and retention
+
+Organisation owners and administrators with `organisation:export` can download a JSON organisation export (`data` or `migration` mode) from **Imports & Exports** (`POST /api/exports/organisation`). Exports automatically exclude soft-deleted records, private notes and private comments, `securityPolicy.sso.clientSecretEncrypted`, and `securityPolicy.scimDomains[*].token` DNS verification tokens, while preserving non-secret metadata and audit history.
 
 Retention previews exclude held data. Manual purge requires the displayed `PURGE n` confirmation. Daily scheduled processing runs at 02:15 in `CRON_TIMEZONE`; destroyed blobs are removed while non-sensitive metadata and audit events remain. Review dead-letter jobs through readiness/central monitoring before retrying operational work.
 

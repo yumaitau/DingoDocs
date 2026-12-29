@@ -54,11 +54,31 @@ Run in Chromium against a production-mode binary on this Mac, with a private Pos
 
 **Tried and held:** sign-in lockout with a forged client address on every attempt; password reset links reused, and old sessions after a reset; the same reply for unknown addresses; a removed reviewer's session, old links, download button and API key; a demoted administrator's API key; blank findings on archived, cancelled, foreign and unknown engagements, by a client, and with a foreign asset; five simultaneous publishes of one finding and of one report; oversized, empty, broken and repeated scanner files; no secrets in server logs or the migration bundle; and a tampered bundle naming another organisation's engagement and marking findings published (they arrived as unshared drafts).
 
-**Still open:**
+**Still open (closed in `26b6144`):**
 
-- Findings are not carried into a follow-up engagement; the retest workflow works on the original.
-- A finding removed by undoing an import is skipped if the same file is imported again.
-- Invitation emails do not name the organisation; the page they open now does.
+- Findings can now be carried into a follow-up engagement (`Carry over open findings` on **Schedule → Create next**) as unshared drafts ready for retest with remapped assets, SLA due dates, and `findingDays` retention deadlines.
+- Undoing an applied scanner import (`POST /api/app/importsexchange/imports/{id}/undo`) now frees its `IMP-*` identifiers and clears import-run suppression so re-importing the same file brings those records back cleanly, while protecting findings referenced in reports, findings joined by another import, and manually removed false positives.
+- Invitation emails now include the organisation name in the subject and body, and re-inviting uses two-phase delivery so a failed email send leaves existing working links intact.
+
+## Third real-user and adversarial round (29 December 2026)
+
+Run against a freshly built production-mode binary (`NODE_ENV=production`, embedded SPA, private PostgreSQL 16, local storage) on `127.0.0.1` with synthetic data, targeting four areas not covered in Rounds 1 and 2: leaked API/SCIM/webhook credentials, hostile report templates and export rendering across all 7 formats, organisation backups/exports in the wrong hands, and concurrent editing and publishing.
+
+**Found and fixed, each with a regression test:**
+
+- **Concurrent finding narrative saves silently overwrote earlier edits:** `UpdateNarrative` and `PatchNarrative` did not check an author's loaded version, so two testers (or a tester and an agent) saving edits to the same finding silently overwrote the first writer's work. Added optional `expectedVersion` optimistic concurrency checking across the finding narrative form, `POST /api/app/findings/findings/{id}/narrative`, and `PATCH /api/v1/findings/{id}` so stale saves are rejected cleanly while preserving unsaved text on screen.
+- **Valid interlaced PNG screenshots crashed PDF generation and corrupt PNGs passed silently:** Valid Adam7 interlaced PNGs failed `go-pdf/fpdf` (`interlacing not supported in PNG buffer`), while truncated/corrupt PNGs with a valid IHDR header passed `image.DecodeConfig` and were embedded raw into broken PDF and DOCX files. Updated `loadReportImage` and `ParseReportSections` to decode full PNG/JPEG payloads on save (rejecting corrupt images immediately) and normalise 16-bit and interlaced PNGs to standard 8-bit non-interlaced PNGs during rendering while keeping standard 8-bit PNGs and JPEGs byte-for-byte unchanged.
+- **Report `redactionTerms` leaked into cover branding, classification, document control, contacts, and exam fields:** Redaction scrubbed sections, findings, scope, assets, and running headers/footers, but left `organisationName`, `classification`, `tagline`, `preparedBy`, `documentControl`, `contacts`, and `exam` unredacted across DOCX (`docProps/core.xml` and cover), HTML, Markdown, JSON, PPTX, and PDF. Added `redactDocumentMetadata` across `buildModel`, `SaveDraft`, `CreateRevision`, and `RefreshFindings` and verified zero leakage across all 7 export formats.
+- **Organisation exports leaked SCIM domain verification tokens:** `POST /api/exports/organisation` (`mode=data` and `mode=migration`) stripped `securityPolicy.sso.clientSecretEncrypted` only and left `securityPolicy.scimDomains[*].token` intact (and skipped stripping altogether when `sso` was absent). Updated `withoutSecrets` to strip `token` from every `scimDomains` entry while preserving `domain` and `verifiedAt`.
+
+**Tried and held:**
+
+- **Leaked API, MCP, SCIM, and webhook keys:** Read-only `findings:read` personal keys were rejected (`403`) on finding writes, webhooks, and MCP write tools; full-scope service account keys (`dd_svc_`) were rejected (`403`) on webhooks, notification channels, finding QA/publication, report publication, and report export; MCP refused finding and report publication even for an organisation owner's personal key; a consultant's personal key assigned only to Engagement A could not read or write Engagement B (`404`), did not see Client B in `/api/v1/clients`, and was refused (`403`) on webhooks; SCIM tokens were rejected (`401`) on `/api/v1` and `/api/mcp` and API keys were rejected (`401`) on `/api/scim/v2/Users`; `/api/v1/webhooks` refused loopback SSRF (`422`) and never exposed signing secrets.
+- **Hostile report content across all 7 formats:** 25 MP PNG pixel bombs were rejected (`Input image exceeds pixel limit`); 30-column Markdown pipe tables with spreadsheet formulas (`=CMD|...`), XML 1.0 control bytes (BEL, BS, VT, FF, ESC), Unicode RTL overrides, 5 KB spaceless tokens, `<script>` tags, `javascript:` links, and hostile `customCss` (`</style>`, `url(http://127.0.0.1:...)`, `@import`) rendered valid ZIP/XML packages (`docx`, `xlsx`, `pptx`) with escaped HTML/CSS and neutralised spreadsheet formulas; NUL bytes in template definitions were rejected cleanly (`422`).
+- **Backups and exports:** Organisation exports excluded SSO encrypted secrets, private notes, private comments, soft-deleted rows, API keys, webhook secrets, SCIM bearer tokens, and password hashes.
+- **Concurrent report save vs transition:** Concurrent `SaveDraft` and `Transition` (`draft -> internal_review`) serialised cleanly via row locking without corrupting the report state.
+
+**Still open:** None from Rounds 1, 2, or 3 within the local deployment boundary (external cloud/IdP items remain listed under **What remains untested in this environment** below).
 
 ## What remains untested in this environment
 
