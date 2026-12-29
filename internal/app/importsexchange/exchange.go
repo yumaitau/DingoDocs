@@ -606,6 +606,15 @@ func (s *service) ImportOrganisationBundleWithOptions(ctx context.Context, actor
 			}
 			clientIDMap[sourceID] = targetID
 			g := func(k string) any { return scanner.Get(row, k) }
+			clientName := textOr(g("name"), "Imported client")
+			var clientNameTaken bool
+			if err := q.QueryRow(ctx, `select exists (select 1 from clients where organisation_id = $1 and name = $2 and id <> $3)`,
+				org, clientName, targetID).Scan(&clientNameTaken); err != nil {
+				return err
+			}
+			if clientNameTaken {
+				clientName = clientName + " (" + targetID[:6] + ")"
+			}
 			if _, err := q.Exec(ctx, `insert into clients (id, organisation_id, name, legal_name, trading_name, industry, address, notes,
   security_classification, branding, report_preferences, retention_policy, updated_at, deleted_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb, now(), null)
@@ -615,7 +624,7 @@ on conflict (id) do update set name = excluded.name, legal_name = excluded.legal
   report_preferences = excluded.report_preferences, retention_policy = excluded.retention_policy,
   updated_at = excluded.updated_at, deleted_at = null
 where clients.organisation_id = excluded.organisation_id`,
-				targetID, org, textOr(g("name"), "Imported client"), nullableText(g("legalName")), nullableText(g("tradingName")),
+				targetID, org, clientName, nullableText(g("legalName")), nullableText(g("tradingName")),
 				nullableText(g("industry")), nullableText(g("address")), nullableText(g("notes")),
 				textOr(g("securityClassification"), "Confidential"), jsonOr(g("branding"), "{}"),
 				jsonOr(g("reportPreferences"), "{}"), jsonOr(g("retentionPolicy"), "{}")); err != nil {
@@ -731,7 +740,7 @@ where engagements.organisation_id = excluded.organisation_id
 			if err != nil {
 				return err
 			}
-			if _, err := q.Exec(ctx, `insert into assets (id, organisation_id, engagement_id, name, type, identifier, environment, owner, criticality, notes, source_provenance, updated_at, deleted_at)
+			tag, err := q.Exec(ctx, `insert into assets (id, organisation_id, engagement_id, name, type, identifier, environment, owner, criticality, notes, source_provenance, updated_at, deleted_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, now(), null)
 on conflict (id) do update set name = excluded.name, type = excluded.type, identifier = excluded.identifier,
   environment = excluded.environment, owner = excluded.owner, criticality = excluded.criticality,
@@ -739,10 +748,13 @@ on conflict (id) do update set name = excluded.name, type = excluded.type, ident
 where assets.organisation_id = excluded.organisation_id and assets.engagement_id = excluded.engagement_id`,
 				targetID, org, engagementID, textOr(g("name"), identifier), textOr(g("type"), "application"), identifier,
 				nullableText(g("environment")), nullableText(g("owner")), nullableText(g("criticality")),
-				nullableText(g("notes")), jsonOr(g("sourceProvenance"), "{}")); err != nil {
+				nullableText(g("notes")), jsonOr(g("sourceProvenance"), "{}"))
+			if err != nil {
 				return err
 			}
-			counts.Assets++
+			if tag.RowsAffected() > 0 {
+				counts.Assets++
+			}
 		}
 
 		scopeVersionRows, err := jsIterate(scanner.Get(bundle, "scopeVersions"), "bundle.scopeVersions")
@@ -771,17 +783,6 @@ where assets.organisation_id = excluded.organisation_id and assets.engagement_id
 			version := versionAny.(int64)
 			if version < 1 {
 				version = 1
-			}
-			status := textOr(g("status"), "draft")
-			if status != "draft" && status != "approved" && status != "superseded" {
-				status = "draft"
-			}
-			var approvedAt *time.Time
-			if status == "approved" {
-				approvedAt, err = dateOrNil(g("approvedAt"))
-				if err != nil {
-					return err
-				}
 			}
 			var existingID, existingStatus string
 			err = q.QueryRow(ctx, `select id::text, status from scope_versions where organisation_id = $1 and engagement_id = $2 and version = $3 limit 1`,
@@ -818,9 +819,12 @@ where assets.organisation_id = excluded.organisation_id and assets.engagement_id
 			if idInUse {
 				targetID = newUUID()
 			}
+			// Imports never carry scope approval state: every imported scope
+			// version starts as a draft and requires normal two-person approval
+			// (preventing SoD bypass via a crafted or handover bundle).
 			if _, err := q.Exec(ctx, `insert into scope_versions (id, organisation_id, engagement_id, version, status, change_summary, approved_at, created_by)
-values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				targetID, org, engagementID, version, status, nullableText(g("changeSummary")), approvedAt, actor.UserID); err != nil {
+values ($1, $2, $3, $4, 'draft', $5, null, $6)`,
+				targetID, org, engagementID, version, nullableText(g("changeSummary")), actor.UserID); err != nil {
 				return err
 			}
 			scopeVersionIDMap[sourceID] = targetID
@@ -906,6 +910,15 @@ where scope_items.organisation_id = excluded.organisation_id and scope_items.eng
 			if err != nil {
 				return err
 			}
+			stableKey := textOr(g("stableKey"), "import-"+targetID)
+			var keyTaken bool
+			if err := q.QueryRow(ctx, `select exists (select 1 from finding_templates where organisation_id = $1 and stable_key = $2 and version = $3 and id <> $4)`,
+				org, stableKey, version, targetID).Scan(&keyTaken); err != nil {
+				return err
+			}
+			if keyTaken {
+				stableKey = stableKey + "-" + targetID[:6]
+			}
 			if _, err := q.Exec(ctx, `insert into finding_templates (id, organisation_id, stable_key, version, title, summary,
   executive_description, technical_description, business_impact, technical_impact, likelihood, severity, risk_rationale,
   remediation, verification_steps, "references", tags, assessment_types, mappings)
@@ -918,7 +931,7 @@ on conflict (id) do update set title = excluded.title, summary = excluded.summar
   "references" = excluded."references", tags = excluded.tags, assessment_types = excluded.assessment_types,
   mappings = excluded.mappings
 where finding_templates.organisation_id = excluded.organisation_id`,
-				targetID, org, textOr(g("stableKey"), "import-"+targetID), version, textOr(g("title"), "Imported template"),
+				targetID, org, stableKey, version, textOr(g("title"), "Imported template"),
 				textOr(g("summary"), ""), nullableText(g("executiveDescription")), textOr(g("technicalDescription"), ""),
 				nullableText(g("businessImpact")), nullableText(g("technicalImpact")), nullableText(g("likelihood")),
 				textOr(g("severity"), "informational"), nullableText(g("riskRationale")), textOr(g("remediation"), ""),
@@ -965,13 +978,22 @@ where finding_templates.organisation_id = excluded.organisation_id`,
 			if err != nil {
 				return err
 			}
+			runbookName := textOr(g("name"), "Imported runbook")
+			var nameTaken bool
+			if err := q.QueryRow(ctx, `select exists (select 1 from runbook_templates where organisation_id = $1 and name = $2 and version = $3 and id <> $4)`,
+				org, runbookName, version, targetID).Scan(&nameTaken); err != nil {
+				return err
+			}
+			if nameTaken {
+				runbookName = runbookName + " (" + targetID[:6] + ")"
+			}
 			if _, err := q.Exec(ctx, `insert into runbook_templates (id, organisation_id, name, description, assessment_types, tags,
   version, status, created_by, updated_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
 on conflict (id) do update set name = excluded.name, description = excluded.description,
   assessment_types = excluded.assessment_types, tags = excluded.tags, status = excluded.status, updated_at = excluded.updated_at
 where runbook_templates.organisation_id = excluded.organisation_id`,
-				targetID, org, textOr(g("name"), "Imported runbook"), nullableText(g("description")),
+				targetID, org, runbookName, nullableText(g("description")),
 				stringArray(g("assessmentTypes")), stringArray(g("tags")), version, textOr(g("status"), "draft"), actor.UserID); err != nil {
 				return err
 			}
@@ -1006,13 +1028,28 @@ where runbook_templates.organisation_id = excluded.organisation_id`,
 			if err != nil {
 				return err
 			}
+			isDefault := scanner.Truthy(g("isDefault"))
+			if crossOrg {
+				// Never let a handover bundle hijack the receiving
+				// organisation's default risk matrix.
+				isDefault = false
+			}
+			matrixName := textOr(g("name"), "Imported matrix")
+			var matrixNameTaken bool
+			if err := q.QueryRow(ctx, `select exists (select 1 from risk_matrices where organisation_id = $1 and name = $2 and version = $3 and id <> $4)`,
+				org, matrixName, version, targetID).Scan(&matrixNameTaken); err != nil {
+				return err
+			}
+			if matrixNameTaken {
+				matrixName = matrixName + " (" + targetID[:6] + ")"
+			}
 			if _, err := q.Exec(ctx, `insert into risk_matrices (id, organisation_id, client_id, name, definition, is_default, version, created_by)
 values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
 on conflict (id) do update set name = excluded.name, definition = excluded.definition,
   is_default = excluded.is_default, version = excluded.version
 where risk_matrices.organisation_id = excluded.organisation_id`,
-				targetID, org, clientID, textOr(g("name"), "Imported matrix"),
-				jsonOr(g("definition"), `{"likelihood":[],"impact":[],"ratings":[]}`), scanner.Truthy(g("isDefault")), version, actor.UserID); err != nil {
+				targetID, org, clientID, matrixName,
+				jsonOr(g("definition"), `{"likelihood":[],"impact":[],"ratings":[]}`), isDefault, version, actor.UserID); err != nil {
 				return err
 			}
 			counts.RiskMatrices++

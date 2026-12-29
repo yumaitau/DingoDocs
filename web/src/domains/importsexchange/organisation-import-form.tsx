@@ -56,8 +56,8 @@ export function OrganisationImportForm() {
         />
         <span>
           Import a bundle from another organisation (handover or fresh
-          installation). Imported records receive new IDs in this organisation
-          and findings always start as unpublished drafts.
+          installation). Imported records receive new IDs in this organisation;
+          findings and scope versions always start as drafts.
         </span>
       </label>
       <Button type="submit" disabled={mutation.isPending}>

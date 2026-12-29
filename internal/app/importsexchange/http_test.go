@@ -642,6 +642,12 @@ values ($1, $2, $3, 1, 'approved', 'Initial agreed scope', now(), $4)`, svA, org
 values ($1, $2, $3, 'Portal Scope', 'web_application', 'https://portal.handover.example', 'in_scope', array['authenticated testing'])`, orgA, engA, svA)
 	h.exec(`insert into findings (organisation_id, engagement_id, identifier, title, status, client_visible, published_at, severity)
 values ($1, $2, 'HAND-001', 'Handover Finding', 'published', true, now(), 'high')`, orgA, engA)
+	h.exec(`insert into finding_templates (organisation_id, stable_key, version, title, summary, technical_description, severity, remediation)
+values ($1, 'shared-key', 1, 'Shared Template', 'Summary', 'Tech', 'high', 'Fix')`, orgA)
+	h.exec(`insert into runbook_templates (organisation_id, name, version, status, created_by)
+values ($1, 'Shared Runbook', 1, 'published', $2)`, orgA, ownerA)
+	h.exec(`insert into risk_matrices (organisation_id, name, definition, is_default, version, created_by)
+values ($1, 'Standard Matrix', '{"likelihood":[],"impact":[],"ratings":[]}'::jsonb, true, 1, $2)`, orgA, ownerA)
 
 	expRec := h.do("POST", "/api/exports/organisation?mode=migration", nil, map[string]string{"Cookie": cookieA})
 	if expRec.Code != 200 {
@@ -675,7 +681,8 @@ values ($1, $2, 'HAND-001', 'Handover Finding', 'published', true, now(), 'high'
 	}
 
 	// Opting in imports into Org B with fresh IDs, preserving dates, assets,
-	// and scope while forcing findings back to unpublished drafts.
+	// and scope while forcing findings and scope versions back to draft and
+	// never letting a cross-org matrix hijack Org B's default matrix.
 	got := upload(cookieB, true)
 	if !strings.Contains(got, "clients=1 engagements=1 findings=1") || !strings.Contains(got, "assets=1 scopeVersions=1 scopeItems=1") {
 		t.Fatalf("unexpected handover summary: %s", got)
@@ -691,11 +698,18 @@ values ($1, $2, 'HAND-001', 'Handover Finding', 'published', true, now(), 'high'
 	if n := h.scalar(`select count(*) from assets where organisation_id = $1 and identifier = 'https://portal.handover.example'`, orgB).(int64); n != 1 {
 		t.Fatalf("imported assets = %d, want 1", n)
 	}
-	if n := h.scalar(`select count(*) from scope_versions where organisation_id = $1 and status = 'approved' and version = 1`, orgB).(int64); n != 1 {
-		t.Fatalf("imported scope_versions = %d, want 1", n)
+	// Scope versions must arrive as draft (never approved without SoD).
+	if n := h.scalar(`select count(*) from scope_versions where organisation_id = $1 and status = 'draft' and approved_at is null and version = 1`, orgB).(int64); n != 1 {
+		t.Fatalf("imported draft scope_versions = %d, want 1", n)
+	}
+	if n := h.scalar(`select count(*) from scope_versions where organisation_id = $1 and status = 'approved'`, orgB).(int64); n != 0 {
+		t.Fatalf("imported approved scope_versions = %d, want 0 (must require normal approval)", n)
 	}
 	if n := h.scalar(`select count(*) from scope_items where organisation_id = $1 and value = 'https://portal.handover.example'`, orgB).(int64); n != 1 {
 		t.Fatalf("imported scope_items = %d, want 1", n)
+	}
+	if n := h.scalar(`select count(*) from risk_matrices where organisation_id = $1 and is_default = true`, orgB).(int64); n != 0 {
+		t.Fatalf("cross-org import must not mark imported risk matrix as default, got %d", n)
 	}
 	var fStatus string
 	var fVisible bool
@@ -709,7 +723,16 @@ values ($1, $2, 'HAND-001', 'Handover Finding', 'published', true, now(), 'high'
 		t.Fatalf("expected crossOrganisation audit event in orgB, got %d", n)
 	}
 
-	// Same-org re-import must not mutate an already-approved scope version's items.
+	// Repeating the same handover import into an active organisation must not
+	// fail on client name, engagement reference, template key, runbook name, or
+	// risk matrix name unique indexes.
+	gotAgain := upload(cookieB, true)
+	if !strings.Contains(gotAgain, "clients=1 engagements=1 findings=1") {
+		t.Fatalf("repeated handover import failed: %s", gotAgain)
+	}
+
+	// Same-org re-import must not mutate an already-approved scope version's
+	// items, nor inject a higher-numbered approved scope version without SoD.
 	tamperedSameOrg := strings.Replace(bundleJSON, "https://portal.handover.example", "https://tampered.example", 10)
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)

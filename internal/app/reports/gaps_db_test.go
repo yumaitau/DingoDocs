@@ -705,8 +705,9 @@ values ($1, 'report.generate', 'dead_letter', jsonb_build_object('reportVersionI
 		t.Fatalf("re-queued renderStatus=%q, want completed", rpDone.Current.RenderStatus)
 	}
 
-	// A report.generate job in 'retrying' backoff must still count toward the
-	// per-org concurrency cap.
+	// A report.generate job in 'retrying' backoff (where the failed attempt left
+	// report_versions.render_status = 'failed') must still count toward the
+	// per-org concurrency cap, without blocking that version from retrying itself.
 	capIDs := make([]string, 0, MaxActiveReportGenerationsPerOrg+1)
 	for i := 0; i <= MaxActiveReportGenerationsPerOrg; i++ {
 		capIDs = append(capIDs, h.createReport(t, "Retry Cap "+string(rune('A'+i))))
@@ -716,7 +717,7 @@ values ($1, 'report.generate', 'dead_letter', jsonb_build_object('reportVersionI
 		if err := h.pool.QueryRow(h.ctx, `select id::text from report_versions where report_id = $1 and organisation_id = $2`, capIDs[i], h.orgA).Scan(&vid); err != nil {
 			t.Fatal(err)
 		}
-		h.exec(`update report_versions set render_status = 'not_requested' where id = $1`, vid)
+		h.exec(`update report_versions set render_status = 'failed' where id = $1`, vid)
 		h.exec(`insert into background_jobs (organisation_id, type, status, payload, attempts, max_attempts, available_at)
 values ($1, 'report.generate', 'retrying', jsonb_build_object('reportVersionId', $2::text), 1, 5, now() + interval '5 minutes')`, h.orgA, vid)
 	}
@@ -724,15 +725,21 @@ values ($1, 'report.generate', 'retrying', jsonb_build_object('reportVersionId',
 	if over.Code != 429 || !strings.Contains(over.Body.String(), `"report_generation_limit"`) {
 		t.Fatalf("retrying jobs should count toward cap: got %d %s, want 429 report_generation_limit", over.Code, over.Body.String())
 	}
+	// One of the failed/retrying versions can still re-queue itself without
+	// counting its own retrying job against the cap.
+	selfRetry := h.do("POST", "/api/app/reports/reports/"+capIDs[0]+"/queue-generation", map[string]any{"formats": []string{"html"}}, true)
+	if selfRetry.Code != 200 {
+		t.Fatalf("re-queuing a failed/retrying version itself => %d %s, want 200", selfRetry.Code, selfRetry.Body.String())
+	}
 }
 
 func TestRefreshFindingsUpdatesClientNameDatesAndScope(t *testing.T) {
 	h := newHTTPFixture(t)
 	reportID := h.createReport(t, "Post-Issue Corrections Report")
 
-	// Update client name, engagement dates, and approve a new scope version
-	// while the draft report is open.
-	h.exec(`update clients set name = 'Corrected Client Holdings Pty Ltd' where id = $1 and organisation_id = $2`, h.client, h.orgA)
+	// Update client name and address, engagement dates, and approve a new scope
+	// version while the draft report is open.
+	h.exec(`update clients set name = 'Corrected Client Holdings Pty Ltd', address = '42 Harbour Street, Sydney NSW' where id = $1 and organisation_id = $2`, h.client, h.orgA)
 	h.exec(`update engagements set name = 'Corrected Portal Assessment', reference = 'ENG-CORR-02', start_date = '2026-09-01', end_date = '2026-09-12' where id = $1 and organisation_id = $2`, h.engagement, h.orgA)
 	svID := uuid.NewString()
 	h.exec(`insert into scope_versions (id, organisation_id, engagement_id, version, status, created_by)
@@ -756,6 +763,12 @@ values ($1, $2, $3, 'Corrected Portal', 'web_application', 'https://corrected.ex
 	if model.ClientName != "Corrected Client Holdings Pty Ltd" {
 		t.Fatalf("ClientName = %q, want Corrected Client Holdings Pty Ltd", model.ClientName)
 	}
+	if model.Address == nil || *model.Address != "42 Harbour Street, Sydney NSW" {
+		t.Fatalf("Address = %v, want 42 Harbour Street, Sydney NSW", model.Address)
+	}
+	if model.StartDate == nil || *model.StartDate != "2026-09-01" || model.EndDate == nil || *model.EndDate != "2026-09-12" {
+		t.Fatalf("StartDate/EndDate = %v / %v, want 2026-09-01 / 2026-09-12", model.StartDate, model.EndDate)
+	}
 	if model.EngagementName != "Corrected Portal Assessment" || model.EngagementReference != "ENG-CORR-02" {
 		t.Fatalf("Engagement = %q (%q), want Corrected Portal Assessment (ENG-CORR-02)", model.EngagementName, model.EngagementReference)
 	}
@@ -776,6 +789,16 @@ values ($1, $2, $3, 'Corrected Portal', 'web_application', 'https://corrected.ex
 	}
 	if len(model.Scope) != 1 || model.Scope[0].Value != "https://corrected.example" {
 		t.Fatalf("Scope = %+v, want https://corrected.example", model.Scope)
+	}
+	// Verify rendered HTML cover and document control both carry the updated
+	// client name and testing window dates.
+	htmlBytes, err := Render(model, "html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(htmlBytes)
+	if !strings.Contains(html, "Corrected Client Holdings Pty Ltd") || !strings.Contains(html, "2026-09-01") || !strings.Contains(html, "2026-09-12") {
+		t.Fatalf("rendered HTML missing updated client or dates")
 	}
 }
 

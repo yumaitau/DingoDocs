@@ -2013,6 +2013,7 @@ join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
 where rv.organisation_id = $1
+  and rv.id <> $2
   and rv.status not in ('archived', 'superseded')
   and not rv.immutable
   and r.status not in ('archived', 'superseded')
@@ -2047,7 +2048,7 @@ where rv.organisation_id = $1
         and bj3.payload->>'reportVersionId' = rv.id::text
         and bj3.status in ('queued', 'running', 'retrying')
     )
-  )`, a.OrganisationID).Scan(&active); err != nil {
+  )`, a.OrganisationID, v.ID).Scan(&active); err != nil {
 			return err
 		}
 		if active >= MaxActiveReportGenerationsPerOrg {
@@ -2393,8 +2394,11 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		next := current.clone()
 		next.EditRevision = ptr(uuid.NewString())
 		next.ClientName = fresh.ClientName
+		next.Address = fresh.Address
 		next.EngagementName = fresh.EngagementName
 		next.EngagementReference = fresh.EngagementReference
+		next.StartDate = fresh.StartDate
+		next.EndDate = fresh.EndDate
 		next.Contacts = fresh.Contacts
 		next.DocumentControl = fresh.DocumentControl
 		if current.Classification != "" {
