@@ -1239,4 +1239,90 @@ describe("ReportsPage, ReportPage, and TemplatesPage", () => {
       ).toBeUndefined(),
     );
   });
+
+  it("collapses long finding coverage lists and renders reviewDiff changes since last review request", async () => {
+    const hiddenFindings = Array.from({ length: 12 }, (_, idx) => ({
+      identifier: `PF-${String(idx + 1).padStart(3, "0")}`,
+      title: `Finding ${idx + 1}`,
+      status: "qa_approved",
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          timeZone: "Australia/Sydney",
+          report: {
+            id: "rep-review-diff",
+            title: "Pacific Freight Q4 Report",
+            engagementId: "eng-pf",
+            kind: "pentest",
+            status: "internal_review",
+          },
+          current: {
+            id: "ver-1",
+            version: 1,
+            status: "internal_review",
+            immutable: false,
+            clientVisible: false,
+            renderStatus: "not_requested",
+            renderError: null,
+            renderedAt: null,
+            exportFormats: {},
+          },
+          versions: [],
+          transitions: [],
+          diff: null,
+          reviewDiff: {
+            added: ["PF-013"],
+            removed: [],
+            changed: ["PF-002"],
+            changedSections: ["Executive summary"],
+          },
+          findings: {
+            included: 13,
+            hidden: hiddenFindings,
+            added: [],
+            waiting: [],
+          },
+          exam: null,
+          examIssues: [],
+          examStem: "",
+          guideUrl: "",
+          formats: ["pdf"],
+          nextStatuses: ["approved", "changes_requested"],
+          workflowNotes: [],
+          comments: [],
+          canEdit: true,
+          canExport: true,
+          canQueueGeneration: true,
+          canCreateRevision: false,
+          canComment: true,
+          canPostClientComment: false,
+        }),
+      ),
+    );
+
+    renderRoutes("/reports/rep-review-diff", <ReportPage />, "/reports/:id");
+
+    const reviewHeading = await screen.findByRole("heading", {
+      name: "Changes since last review request",
+    });
+    const reviewRegion = reviewHeading.closest("section")!;
+    expect(
+      within(reviewRegion).getByText(/Added findings: PF-013/),
+    ).toBeInTheDocument();
+    expect(
+      within(reviewRegion).getByText(/Changed findings: PF-002/),
+    ).toBeInTheDocument();
+    expect(
+      within(reviewRegion).getByText(/Changed sections: Executive summary/),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("heading", { name: "Hidden from the client (12)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Show 7 more findings (12 total)"),
+    ).toBeInTheDocument();
+  });
 });

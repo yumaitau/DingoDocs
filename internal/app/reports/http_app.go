@@ -894,6 +894,7 @@ type reportPage struct {
 	Versions    []versionSummary `json:"versions"`
 	Transitions []TransitionRow  `json:"transitions"`
 	Diff        *VersionDiff     `json:"diff"`
+	ReviewDiff  *VersionDiff     `json:"reviewDiff,omitempty"`
 	Exam        *ReportExam      `json:"exam"`
 	ExamIssues  []string         `json:"examIssues"`
 	ExamStem    string           `json:"examStem"`
@@ -1043,6 +1044,12 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 	if out.CanEdit && assertTemplateSwitchable(ws.Report, ws.Current) == nil {
 		if undo := parseTemplateSwitchUndo(ws.Current.TemplateSwitchUndo); undo != nil && undo.AppliedEditRevision == out.ExpectedRevision {
 			out.TemplateSwitchUndo = summariseTemplateSwitchUndo(ws.Current.TemplateSwitchUndo)
+		}
+	}
+	if len(ws.Current.ReviewBaseline) > 0 && string(ws.Current.ReviewBaseline) != "null" {
+		if base, err := parseModel(ws.Current.ReviewBaseline); err == nil {
+			rd := DiffReportVersions(base, model)
+			out.ReviewDiff = &rd
 		}
 	}
 	for _, v := range ws.Versions {

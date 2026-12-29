@@ -565,6 +565,12 @@ type ReportData = {
     changed: string[];
     changedSections: string[];
   } | null;
+  reviewDiff?: {
+    added: string[];
+    removed: string[];
+    changed: string[];
+    changedSections: string[];
+  } | null;
   exam: ReportExam | null;
   examIssues: string[];
   examStem: string;
@@ -662,6 +668,20 @@ function FindingCoverageSection({
   portalHref: string;
 }) {
   const { included, hidden, added, waiting } = coverage;
+  const renderItem = (finding: CoveredFinding, showStatus: boolean) => (
+    <li key={finding.identifier} className="wrap-anywhere">
+      <span className="font-mono text-xs text-slate-600">
+        {finding.identifier}
+      </span>{" "}
+      {finding.title}
+      {showStatus ? (
+        <span className="text-slate-600">
+          {" "}
+          ({finding.status.replaceAll("_", " ")})
+        </span>
+      ) : null}
+    </li>
+  );
   const group = (
     label: string,
     findings: CoveredFinding[],
@@ -670,24 +690,28 @@ function FindingCoverageSection({
   ) =>
     findings.length ? (
       <div className="border-t pt-3">
-        <h3 className="text-sm font-medium">{label}</h3>
+        <h3 className="text-sm font-medium">
+          {label}
+          {findings.length > 5 ? ` (${findings.length})` : ""}
+        </h3>
         <p className="mt-1 text-sm text-slate-600">{explanation}</p>
         <ul className="mt-2 space-y-1 text-sm">
-          {findings.map((finding) => (
-            <li key={finding.identifier} className="wrap-anywhere">
-              <span className="font-mono text-xs text-slate-600">
-                {finding.identifier}
-              </span>{" "}
-              {finding.title}
-              {showStatus ? (
-                <span className="text-slate-600">
-                  {" "}
-                  ({finding.status.replaceAll("_", " ")})
-                </span>
-              ) : null}
-            </li>
-          ))}
+          {findings
+            .slice(0, 5)
+            .map((finding) => renderItem(finding, showStatus))}
         </ul>
+        {findings.length > 5 ? (
+          <details className="mt-2">
+            <summary className="cursor-pointer text-xs font-medium text-[var(--harbour-700)] hover:underline">
+              Show {findings.length - 5} more findings ({findings.length} total)
+            </summary>
+            <ul className="mt-2 space-y-1 text-sm">
+              {findings
+                .slice(5)
+                .map((finding) => renderItem(finding, showStatus))}
+            </ul>
+          </details>
+        ) : null}
       </div>
     ) : null;
   return (
@@ -1405,6 +1429,50 @@ export function ReportPage() {
               }
               portalHref={portalHref}
             />
+          ) : null}
+          {data.reviewDiff ? (
+            <section
+              aria-labelledby="review-diff-heading"
+              className="rounded-xl border border-sky-200 bg-sky-50/70 p-5"
+            >
+              <h2
+                id="review-diff-heading"
+                className="font-semibold text-slate-900"
+              >
+                Changes since last review request
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                Compares this draft against the snapshot captured when changes
+                were requested, so reviewers can check only what changed.
+              </p>
+              {data.reviewDiff.added.length === 0 &&
+              data.reviewDiff.removed.length === 0 &&
+              data.reviewDiff.changed.length === 0 &&
+              data.reviewDiff.changedSections.length === 0 ? (
+                <p className="mt-3 text-sm text-slate-700">
+                  No findings or report sections have changed since changes were
+                  requested.
+                </p>
+              ) : (
+                <ul className="mt-3 space-y-1 text-sm text-slate-800">
+                  <li>
+                    Added findings: {data.reviewDiff.added.join(", ") || "none"}
+                  </li>
+                  <li>
+                    Removed findings:{" "}
+                    {data.reviewDiff.removed.join(", ") || "none"}
+                  </li>
+                  <li>
+                    Changed findings:{" "}
+                    {data.reviewDiff.changed.join(", ") || "none"}
+                  </li>
+                  <li>
+                    Changed sections:{" "}
+                    {data.reviewDiff.changedSections.join(", ") || "none"}
+                  </li>
+                </ul>
+              )}
+            </section>
           ) : null}
           {exam && (
             <section className="rounded-xl border border-sky-200 bg-sky-50 p-5 text-slate-900">
