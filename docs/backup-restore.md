@@ -1,26 +1,78 @@
 # Backup and restore runbook
 
-Treat PostgreSQL and object storage as one recovery set. Pause application writes or use storage/database snapshots with a shared recovery timestamp. Encrypt backups, restrict their service account, record checksums, copy them off-host, and test restoration on a schedule matching the organisation recovery objectives.
+Treat PostgreSQL and object storage as one recovery set. Pause application writes or use storage and database snapshots with a shared recovery timestamp. Encrypt backups, restrict their service account, record checksums, copy them off-host, and test restoration on a schedule matching the organisation's recovery objectives.
 
 ## Backup
 
-1. Record the release/image digest and migration number.
-2. Run `pg_dump -Fc` against PostgreSQL.
-3. Snapshot or archive the local/S3-compatible object store, preserving object keys and metadata.
-4. Hash both artefacts, store them together, and record the operation outside the backed-up system.
+1. Record the running release or image digest and check migration state:
 
-## Restore
+```bash
+DATABASE_URL="$DATABASE_URL" dingodocs migrate status
+```
 
-1. Isolate an empty environment with the recorded application release.
-2. Restore PostgreSQL using `pg_restore --clean --if-exists`, then restore the matching object set.
-3. Apply only migrations newer than the restored schema.
-4. Start one application instance and verify `/api/ready`, authentication, organisation isolation, sampled evidence SHA-256 values, generated-report checksums, and background jobs.
-5. Rotate credentials used during recovery and document the test or incident.
+2. Dump PostgreSQL in custom format (`pg_dump -Fc`). Custom format supports selective restore and clean drops:
+
+```bash
+pg_dump -Fc "$DATABASE_URL" > dingodocs.dump
+```
+
+Or under Docker Compose:
+
+```bash
+docker compose exec -T postgres pg_dump -U dingodocs -Fc dingodocs > dingodocs.dump
+```
+
+3. Archive or snapshot the object store at the same recovery point, preserving object keys and permissions (`0700`/`0600` for local storage):
+
+```bash
+# Local volume under Docker Compose
+docker run --rm -v dingodocs_app_storage:/data -v "$PWD":/backup alpine \
+  tar -czf /backup/dingodocs-storage.tgz -C /data .
+```
+
+For S3, MinIO, R2, or Azure Blob Storage, take a bucket/container snapshot or version-consistent replication checkpoint covering the exact prefix used by DingoDocs.
+
+4. Record SHA-256 checksums for both artefacts and store them together off-host:
+
+```bash
+sha256sum dingodocs.dump dingodocs-storage.tgz > backup.sha256
+```
+
+## Restore onto a fresh server
+
+1. Provision an empty PostgreSQL database and empty storage root with the recorded application release.
+2. **Pre-create the tenant RLS role before running `pg_restore`.** `pg_dump` backs up a single database and does not include PostgreSQL cluster-wide roles. If `dingodocs_tenant` does not exist on the target server, `GRANT ... TO dingodocs_tenant` statements in the dump fail and row-level security will stay inactive. As a PostgreSQL superuser or role with `CREATEROLE`, run (substituting your application database user for `dingodocs_app`):
+
+```sql
+CREATE ROLE dingodocs_tenant NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT dingodocs_tenant TO dingodocs_app;
+```
+
+3. Verify backup checksums, then restore PostgreSQL and the matching storage archive:
+
+```bash
+sha256sum -c backup.sha256
+pg_restore --clean --if-exists -d "$DATABASE_URL" dingodocs.dump
+tar -xzf dingodocs-storage.tgz -C "$LOCAL_STORAGE_ROOT"
+```
+
+4. Check migration state and apply only migrations newer than the restored schema (if upgrading during recovery):
+
+```bash
+DATABASE_URL="$DATABASE_URL" dingodocs migrate status
+DATABASE_URL="$DATABASE_URL" dingodocs migrate
+```
+
+5. Start one application instance (`dingodocs serve`) and verify:
+   - Startup logs show `db.tenant_rls.active` (not `db.tenant_rls.inactive`).
+   - `GET /api/ready` returns HTTP `200` with `database: "ok"` and `storage: "ok"`.
+   - Existing users can sign in, client portal boundaries still isolate clients, sampled evidence downloads match their stored SHA-256 checksums, published report PDF/DOCX exports download intact, and background job counts look healthy.
+6. Rotate any temporary recovery credentials and record the restore drill or incident outcome.
 
 Never restore a database and object snapshot from different recovery points without a documented reconciliation; doing so can orphan or misassociate sensitive evidence.
 
 ## Organisation migration export
 
-An organisation owner can download a checksummed migration export from **Imports & Exports**. It contains the organisation, member mappings, clients, engagements, approved and draft domain records, finding templates and provenance, findings, assets, scope versions/items, evidence metadata, report versions, notes, tasks, audit events, and time entries. It deliberately excludes passwords, sessions, API/webhook secrets, encrypted provider credentials, and evidence/report binary objects.
+An organisation owner can download a checksummed migration export from **Imports & Exports**. It contains the organisation, member mappings, clients, engagements, approved and draft domain records, finding templates and provenance, findings, assets, scope versions and items, evidence metadata, report versions, notes, tasks, runbooks, audit events, and time entries. It deliberately excludes passwords, sessions, API and webhook secrets, encrypted provider credentials, and evidence or report binary objects.
 
-Treat the JSON export and the matching private object-storage archive as one encrypted migration set. Verify the response `x-content-sha256` checksum, transfer both artefacts, and retain the source release/migration number. A migration restore must validate every referenced user and object checksum in an isolated environment before cutover. The PostgreSQL integration suite asserts the export domains, migration-only superset, checksum, tenant boundary, and absence of storage locators; the operational `pg_dump` plus object snapshot remains the authoritative full-disaster-recovery backup.
+Treat the JSON export and the matching private object-storage archive as one encrypted migration set. Verify the response `x-content-sha256` checksum, transfer both artefacts, and retain the source release and migration number. A migration restore must validate every referenced user and object checksum in an isolated environment before cutover. The operational `pg_dump` plus object snapshot remains the authoritative full disaster-recovery backup.

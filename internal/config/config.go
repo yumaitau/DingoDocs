@@ -167,7 +167,7 @@ func (c *Config) ProductionWarnings() []Warning {
 		out = append(out, Warning{
 			Event: "config.insecure_auth_url",
 			Fields: map[string]any{
-				"detail": "BETTER_AUTH_URL is not https://; session cookies will not carry the Secure attribute",
+				"detail": "BETTER_AUTH_URL is not https://; production cookies carry Secure (browsers reject them on non-localhost HTTP) and omit the __Secure- prefix",
 			},
 		})
 	}

@@ -1,14 +1,46 @@
-# Upgrade runbook
+# Upgrade and rollback runbook
 
-Read release notes and migration SQL, confirm supported Go and PostgreSQL versions (plus Node.js if building the SPA from source), and create a coordinated database/storage backup. Rehearse the upgrade on a restored staging copy and run migrations, seed idempotency checks, unit/integration tests, a production build, browser tests, and a representative report export.
+## Standard upgrade procedure
 
-For deployment, drain writes, run the one-shot migration service once, deploy the pinned image digest, then verify liveness, readiness/job counts, sign-in and MFA, tenant boundaries, evidence access, report checksums, SMTP, and configured identity providers. Watch structured logs and dead-letter jobs through the observation window.
+1. Read the release notes and inspect any new SQL files in `internal/db/migrations/`. Confirm supported Go (1.26+), PostgreSQL (16+), and Node.js (if building the SPA from source) versions.
+2. Inspect pending migrations before touching production:
 
-Application images can roll back only while the migrated schema remains backward compatible. Otherwise stop the service and restore the coordinated backup. Never reverse migration SQL against production data without a separately reviewed recovery plan.
+```bash
+DATABASE_URL="$DATABASE_URL" dingodocs migrate status
+```
 
-## Evidence custody and report revisions (migration 0017)
+3. Take a coordinated database and storage backup following [Backup and restore](backup-restore.md) and record the current image digest or binary commit.
+4. Rehearse the upgrade on a restored staging copy: run `dingodocs migrate`, start the new release, and verify `/api/ready`, sign-in, tenant isolation, evidence download, and a representative report export.
+5. During the maintenance window:
+   - Drain or stop the old application instances so background workers are not mid-job during schema changes.
+   - Run the one-shot migration once (`dingodocs migrate`, or `docker compose run --rm migrate`).
+   - Start the new pinned image digest or binary (`dingodocs serve`).
+6. Verify after cutover:
+   - Startup logs confirm `db.tenant_rls.active` and `server.listening` with no unexpected `config.*` warnings.
+   - `GET /api/health` returns `200` and `GET /api/ready` returns `200` with `deadLetter: 0` (or no new dead-letter growth).
+   - Sign-in, MFA/SSO, client portal visibility, evidence downloads, report checksums, and SMTP delivery work.
+   - Watch structured logs (`api.error`, `http.panic`, `readiness.failed`) through the observation window.
 
-Drain the old web and worker processes before resuming writes. Apply 0017, then start both from the same release. An older retention worker can still record destruction before storage succeeds. On versioned S3-compatible buckets, the worker needs permission to list bucket versions and delete object versions for the evidence prefix. Object Lock or missing permissions leave evidence pending. Inspect and retry dead-lettered `retention.delete` jobs after resolving the provider error.
+## Rollback procedure
+
+Database migrations are forward-only; DingoDocs does not run down-migrations against production data.
+
+- **When the new release added only backward-compatible nullable columns or indexes** (for example `0018_finding_severity_locked` and `0019_oplog_timeline`) and no irreversible data transformation occurred:
+  1. Stop the new application instances.
+  2. Redeploy the previous pinned image digest or binary.
+  3. Verify `GET /api/ready`, sign-in, evidence downloads, and report exports.
+- **When a migration modified constraints, backfilled semantics, or is not backward-compatible**:
+  1. Stop all application instances to halt writes.
+  2. Restore the coordinated PostgreSQL dump and object-storage snapshot taken before the upgrade, following [Backup and restore](backup-restore.md#restore-onto-a-fresh-server) (including ensuring the `dingodocs_tenant` role exists before `pg_restore`).
+  3. Start the previous pinned image digest or binary and confirm `dingodocs migrate status`, `/api/ready`, and checksums before reopening traffic.
+
+Never edit `drizzle.__drizzle_migrations` or run hand-written rollback SQL against production data without testing it on a restored copy first.
+
+## Release-specific migration notes
+
+### Evidence custody and report revisions (migration 0017)
+
+Drain the old web and worker processes before resuming writes. Apply migration 0017, then start all processes from the same release. An older retention worker can still record destruction before storage succeeds. On versioned S3-compatible buckets, the worker needs permission to list bucket versions and delete object versions for the evidence prefix. Object Lock or missing permissions leave evidence pending. Inspect and retry dead-lettered `retention.delete` jobs after resolving the provider error.
 
 For historical destruction records, run this read-only inventory on the restored database. Compare each exact storage key against the matching local object root or bucket, including all object versions and delete markers. Confirm bucket identity and listing permissions before treating an absent key as destroyed.
 
@@ -22,6 +54,11 @@ WHERE e.retention_status IN ('destroyed', 'deletion_pending')
 ORDER BY e.organisation_id, e.id;
 ```
 
-Preserve remaining objects with active holds. Reconcile mismatches with the records owner and retain the original audit history. Archived reports disappear from portal views after this upgrade. Existing sign-offs and delivered exports require separate review where the approved version, summary or redaction is in doubt.
+Preserve remaining objects with active holds. Reconcile mismatches with the records owner and retain the original audit history. Archived reports disappear from portal views after this upgrade. Existing sign-offs and delivered exports require separate review where the approved version, summary, or redaction is in doubt.
 
-Migration 0017 snapshots the currently configured redaction terms for each report’s current version. Earlier releases did not record terms removed before the upgrade. Restore any such terms to the effective report configuration before refreshing or creating revisions. Each new snapshot carries its effective terms forward, including terms later removed from the defaults. An already delivered copy keeps its original contents.
+Migration 0017 snapshots the currently configured redaction terms for each report's current version (reading `report_templates.definition->'variables'->>'redactionTerms'` or `clients.report_preferences->>'redactionTerms'`). Earlier releases did not record terms removed before the upgrade. Restore any such terms to the effective report configuration before refreshing or creating revisions. Each new snapshot carries its effective terms forward, including terms later removed from the defaults. An already delivered copy keeps its original contents.
+
+### Finding severity lock and red-team oplog timeline (migrations 0018 and 0019)
+
+- **Migration 0018 (`0018_finding_severity_locked.sql`)** adds `severity_locked boolean NOT NULL DEFAULT false` to `findings`. Existing findings keep their severity with `severity_locked = false`.
+- **Migration 0019 (`0019_oplog_timeline.sql`)** adds nine nullable oplog and purple-team detection columns (`ended_at`, `operator`, `source_host`, `destination_host`, `tool`, `command_output`, `detection_status`, `detection_notes`, `time_to_detect_seconds`) to `timeline_events`. Existing timeline events are preserved unchanged with `NULL` in the new fields.

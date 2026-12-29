@@ -125,7 +125,7 @@ New migrations are SQL files in `internal/db/migrations` with an entry in `meta/
 
 DingoDocs is a single Go binary (`cmd/dingodocs`) serving the REST API, Better Auth–compatible authentication, background jobs and an embedded React SPA (`web/`). Protected operations resolve the authenticated user and revalidate active organisation membership on the server. Tenant-scoped queries run inside a transaction that sets the PostgreSQL RLS role and organisation. UI visibility is never treated as authorisation.
 
-See [Architecture](docs/architecture.md), [Deployment](docs/deployment.md), [AWS Marketplace](docs/aws-marketplace.md), [Testing](docs/testing.md), [Administrator guide](docs/admin-guide.md), [User guide](docs/user-guide.md), [Client portal guide](docs/client-portal-guide.md), [Backup/restore](docs/backup-restore.md), [Upgrade](docs/upgrade.md), [Threat model](docs/threat-model.md), [Data flow](docs/data-flow.md), [Security model](docs/security.md), [API](docs/api.md), and [Integration operations](docs/integrations.md).
+See [Architecture](docs/architecture.md), [Deployment](docs/deployment.md), [Production readiness evidence](docs/production-readiness.md), [AWS Marketplace](docs/aws-marketplace.md), [Testing](docs/testing.md), [Administrator guide](docs/admin-guide.md), [User guide](docs/user-guide.md), [Client portal guide](docs/client-portal-guide.md), [Backup/restore](docs/backup-restore.md), [Upgrade](docs/upgrade.md), [Threat model](docs/threat-model.md), [Data flow](docs/data-flow.md), [Security model](docs/security.md), [API](docs/api.md), and [Integration operations](docs/integrations.md).
 
 ## Project status
 

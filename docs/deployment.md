@@ -1,13 +1,13 @@
 # Deployment and operations
 
-DingoDocs supports **Microsoft Azure** (Azure Container Apps via Bicep and Azure Kubernetes Service via Helm, with native Azure Blob Storage and Managed Identity), **On-Premises & Air-Gapped** hosting (RHEL 9/10 Rootless Podman Quadlets, VMware Tanzu TKG/vSphere, Red Hat OpenShift, and hardened Docker Compose), and **AWS Marketplace**.
+DingoDocs runs as a single Go binary (`dingodocs`) with the React SPA embedded, backed by PostgreSQL 16+ and private file or object storage (local disk, S3, MinIO/Silo, Cloudflare R2, or Azure Blob Storage). It supports **Docker Compose**, standalone single-binary hosting, **Microsoft Azure** (Azure Container Apps via Bicep and Azure Kubernetes Service via Helm), **On-Premises and Air-Gapped** hosting (RHEL 9/10 Rootless Podman Quadlets, VMware Tanzu TKG/vSphere, Red Hat OpenShift), and **AWS Marketplace**.
 
-## Comprehensive branded manuals (Markdown, PDF & editable Word)
+## Comprehensive branded manuals (Markdown, PDF and editable Word)
 
 | Guide                                                        | Markdown source                                                  | Branded PDF                                                                      | Editable Word                                                                      |
 | ------------------------------------------------------------ | ---------------------------------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| **Deployment Prerequisites & Pre-Flight**                    | [deployment-prerequisites.md](admin/deployment-prerequisites.md) | [DingoDocs-Deployment-Prerequisites.pdf](DingoDocs-Deployment-Prerequisites.pdf) | [DingoDocs-Deployment-Prerequisites.docx](DingoDocs-Deployment-Prerequisites.docx) |
-| **Azure Deployment Guide (ACA & AKS)**                       | [azure-deployment-guide.md](admin/azure-deployment-guide.md)     | [DingoDocs-Azure-Deployment-Guide.pdf](DingoDocs-Azure-Deployment-Guide.pdf)     | [DingoDocs-Azure-Deployment-Guide.docx](DingoDocs-Azure-Deployment-Guide.docx)     |
+| **Deployment Prerequisites and Pre-Flight**                  | [deployment-prerequisites.md](admin/deployment-prerequisites.md) | [DingoDocs-Deployment-Prerequisites.pdf](DingoDocs-Deployment-Prerequisites.pdf) | [DingoDocs-Deployment-Prerequisites.docx](DingoDocs-Deployment-Prerequisites.docx) |
+| **Azure Deployment Guide (ACA and AKS)**                     | [azure-deployment-guide.md](admin/azure-deployment-guide.md)     | [DingoDocs-Azure-Deployment-Guide.pdf](DingoDocs-Azure-Deployment-Guide.pdf)     | [DingoDocs-Azure-Deployment-Guide.docx](DingoDocs-Azure-Deployment-Guide.docx)     |
 | **On-Premises Guide (RHEL Podman, VMware Tanzu, OpenShift)** | [on-prem-deployment-guide.md](admin/on-prem-deployment-guide.md) | [DingoDocs-On-Prem-Deployment-Guide.pdf](DingoDocs-On-Prem-Deployment-Guide.pdf) | [DingoDocs-On-Prem-Deployment-Guide.docx](DingoDocs-On-Prem-Deployment-Guide.docx) |
 | **Administrator SOPs (SOP-01 to SOP-12)**                    | [admin-sops.md](admin/admin-sops.md)                             | [DingoDocs-Admin-SOPs.pdf](DingoDocs-Admin-SOPs.pdf)                             | [DingoDocs-Admin-SOPs.docx](DingoDocs-Admin-SOPs.docx)                             |
 
@@ -19,69 +19,243 @@ Rebuild all diagrams (SVG, 2x PNG, `.drawio`) and branded PDF/DOCX manuals deter
 - **Azure Kubernetes Service (AKS + Entra Workload Identity):** [`docs/diagrams/export/dingodocs-azure-aks-architecture.png`](diagrams/export/dingodocs-azure-aks-architecture.png) (`.svg`, `.drawio`)
 - **On-Premises RHEL 9/10 Rootless Podman Quadlets:** [`docs/diagrams/export/dingodocs-onprem-rhel-architecture.png`](diagrams/export/dingodocs-onprem-rhel-architecture.png) (`.svg`, `.drawio`)
 - **On-Premises VMware Tanzu (TKG / vSphere with Tanzu):** [`docs/diagrams/export/dingodocs-onprem-tanzu-architecture.png`](diagrams/export/dingodocs-onprem-tanzu-architecture.png) (`.svg`, `.drawio`)
-- **Security Trust Boundaries & Tenant RLS:** [`docs/diagrams/export/dingodocs-security-trust-boundaries.png`](diagrams/export/dingodocs-security-trust-boundaries.png) (`.svg`, `.drawio`)
+- **Security Trust Boundaries and Tenant RLS:** [`docs/diagrams/export/dingodocs-security-trust-boundaries.png`](diagrams/export/dingodocs-security-trust-boundaries.png) (`.svg`, `.drawio`)
 
-## Quick reference: Docker Compose
+## Step-by-step installation
 
-Create `.env` from `.env.example`, replace both `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY` with unique 32+ byte random values (placeholder values are rejected in production), configure `BETTER_AUTH_URL` and `TRUSTED_ORIGINS`, and run `docker compose up -d`. PostgreSQL must become healthy, then the one-shot migration service applies migrations before the application starts. Mailpit provides local-only SMTP capture (Compose defaults `COMPOSE_SMTP_HOST=mailpit`; set `COMPOSE_SMTP_HOST` and `SMTP_PORT` for an external SMTP relay). MinIO is opt-in through the `s3` profile (set `STORAGE_PROVIDER=minio`, `S3_ENDPOINT=http://minio:9000`, and `S3_BUCKET=dingodocs`).
+### Option A: Docker Compose (recommended for single-host deployments)
 
-For production, replace development database and MinIO credentials, terminate TLS at a trusted reverse proxy, restrict service ports to an internal network, and persist PostgreSQL and file-storage volumes on encrypted media. Do not expose ports 5432, 9000, 9001, 1025, or 8025 publicly.
+1. Copy `.env.example` to `.env`:
 
-## Kubernetes (Helm chart)
+```bash
+cp .env.example .env
+```
 
-A Helm chart lives under `charts/dingodocs/` with production and AWS Marketplace value overrides. Before installing into production, supply real secrets for `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY`, and override the chart's local-friendly defaults (`REQUIRE_EMAIL_VERIFICATION: "true"`, a real `EMAIL_PROVIDER`, and `SIGN_UP_MODE: invite` or `closed` as appropriate).
+2. Generate two distinct 32+ byte random secrets and set them in `.env` (in `NODE_ENV=production`, the server refuses placeholder, shorter-than-32-character, or identical values):
+
+```bash
+openssl rand -hex 32   # use as BETTER_AUTH_SECRET
+openssl rand -hex 32   # use as INTEGRATION_ENCRYPTION_KEY
+```
+
+3. Set production values in `.env`:
+   - `POSTGRES_PASSWORD`: strong random password (never leave `dingodocs` or `replace-with-random-password`).
+   - `BETTER_AUTH_URL` and `TRUSTED_ORIGINS`: your public `https://` origin terminated at a reverse proxy (for example `https://dingodocs.example.com`).
+   - `SIGN_UP_MODE`: `invite` (recommended once the first organisation owner is onboarded) or `closed`.
+   - `EMAIL_PROVIDER` (`smtp` or `ses`), `EMAIL_FROM`, and SMTP relay settings (`COMPOSE_SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS=true`), with `REQUIRE_EMAIL_VERIFICATION=true`.
+   - Optional S3/MinIO: set `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `STORAGE_PROVIDER=minio`, `S3_ENDPOINT=http://minio:9000`, `S3_BUCKET=dingodocs`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and start with `--profile s3`.
+4. Start the stack (PostgreSQL becomes healthy, the one-shot `migrate` service applies embedded SQL migrations, and `app` starts bound to `127.0.0.1:3000` by default with a read-only root filesystem, dropped Linux capabilities, and `no-new-privileges`):
+
+```bash
+docker compose up -d
+```
+
+5. Terminate TLS at a reverse proxy (Caddy, Nginx, Envoy, or cloud load balancer) forwarding to `127.0.0.1:3000` and passing `X-Forwarded-Proto: https`, `X-Forwarded-For`, and `Host`. Do not expose ports `5432`, `9000`, `9001`, `1025`, or `8025` publicly.
+6. Confirm startup health:
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/health
+curl -fsS http://127.0.0.1:3000/api/ready
+docker compose logs app | grep -E "server\.listening|tenant_rls|config\."
+```
+
+Expect `db.tenant_rls.active`, `server.listening`, and `/api/ready` returning HTTP `200` with `database: "ok"` and `storage: "ok"`.
+
+### Option B: Standalone binary on a Linux/macOS host
+
+1. Build the single binary with embedded SPA (Go 1.26+ and Node.js + pnpm 10):
+
+```bash
+pnpm install
+pnpm build   # produces bin/dingodocs
+```
+
+2. Provision PostgreSQL 16+ (prefer a dedicated non-superuser user as shown under [PostgreSQL roles and row-level security](#postgresql-roles-and-row-level-security)) and a private storage directory (`chmod 0700`).
+3. Inspect and apply migrations:
+
+```bash
+DATABASE_URL="$DATABASE_URL" ./bin/dingodocs migrate status
+DATABASE_URL="$DATABASE_URL" ./bin/dingodocs migrate
+```
+
+4. Start the server with `NODE_ENV=production` and distinct 32+ byte `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY`:
+
+```bash
+NODE_ENV=production ./bin/dingodocs serve
+```
+
+### Kubernetes (Helm chart)
+
+A Helm chart lives under `charts/dingodocs/` with production and AWS Marketplace value overrides. Before installing into production, supply real secrets for `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY` (the chart fails rendering if `BETTER_AUTH_SECRET` is omitted and `existingSecret` is empty), and override the local-friendly defaults (`REQUIRE_EMAIL_VERIFICATION: "true"`, a real `EMAIL_PROVIDER`, and `SIGN_UP_MODE: invite` or `closed`).
+
+## Configuration reference (every setting)
+
+All runtime configuration is supplied via environment variables. Secrets must never be committed to source control or exposed to client build variables.
+
+### Core and HTTP
+
+| Variable          | Default                 | Production rule / Notes                                                                                                                                                                          |
+| ----------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `NODE_ENV`        | unset                   | Set to `production` for all live deployments. Enables strict secret validation, `Secure` session cookies, larger DB pool (20 vs 5), strict CSP (no `unsafe-eval`), and refuses `dingodocs seed`. |
+| `PORT`            | `3000`                  | TCP port `dingodocs serve` listens on.                                                                                                                                                           |
+| `HOSTNAME`        | `0.0.0.0`               | Listen address inside the process (Compose maps `${APP_BIND_ADDRESS:-127.0.0.1}:3000:3000`).                                                                                                     |
+| `BETTER_AUTH_URL` | `http://localhost:3000` | Canonical external URL of the app. Must be `https://` in production so browsers accept `Secure` cookies on non-localhost hosts and cookies carry the `__Secure-` prefix.                         |
+| `TRUSTED_ORIGINS` | `http://localhost:3000` | Comma-separated allowed origins for CSRF/same-origin checks on `/api/app/*` and auth routes (`BETTER_AUTH_TRUSTED_ORIGINS` is also respected where set).                                         |
+| `CRON_TIMEZONE`   | `Australia/Sydney`      | IANA timezone for scheduled daily tasks (for example retention processing at 02:15 and task reminders).                                                                                          |
+| `SSL_CERT_FILE`   | unset                   | Optional path to a custom corporate CA bundle for outbound HTTPS calls (Go standard TLS roots).                                                                                                  |
+
+### Database and migrations
+
+| Variable                     | Default  | Production rule / Notes                                                                                                                                                                        |
+| ---------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`               | required | PostgreSQL connection URI. Production refuses the on-prem placeholder password (`replace-with-random-password`) and warns on `dingodocs:dingodocs` or `sslmode=disable` against a remote host. |
+| `DINGODOCS_MIGRATE_ON_SERVE` | `false`  | When exact string `true`, `dingodocs serve` runs embedded migrations before listening. Leave `false` in multi-replica deployments and run `dingodocs migrate` as a one-shot job instead.       |
+
+### Authentication, sessions, and identity providers
+
+| Variable                                                                                                               | Default                                          | Production rule / Notes                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`                                                                                                   | dev fallback outside prod                        | **Required in production.** Must be at least 32 characters, non-placeholder, and distinct from `INTEGRATION_ENCRYPTION_KEY`. Signs session cookies and auth tokens.                         |
+| `INTEGRATION_ENCRYPTION_KEY`                                                                                           | dev fallback outside prod                        | **Required in production.** Must be at least 32 characters, non-placeholder, and distinct from `BETTER_AUTH_SECRET`. Encrypts stored integration/webhook/provider secrets with AES-256-GCM. |
+| `REQUIRE_EMAIL_VERIFICATION`                                                                                           | `true`                                           | Set to `false` only when intentionally disabling email verification (emits a startup warning in production; required if `EMAIL_PROVIDER=none`).                                             |
+| `SIGN_UP_MODE`                                                                                                         | `open`                                           | `open`, `invite` (invitation link required), or `closed` (no self-service sign-up; SAML JIT and admin-created accounts still work). Any other value stops startup.                          |
+| `BETTER_AUTH_ADMIN_USER_IDS`                                                                                           | unset                                            | Comma-separated user UUIDs granted platform-admin break-glass endpoints. Leave empty unless needed.                                                                                         |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                                                                             | unset                                            | Optional deployment-wide Google OAuth provider (active only when both are set).                                                                                                             |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`                                                                             | unset                                            | Optional deployment-wide GitHub OAuth provider (active only when both are set).                                                                                                             |
+| `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`, `ENTRA_TENANT_ID`                                                            | unset                                            | Optional deployment-wide Microsoft Entra ID OAuth provider (active only when all three are set).                                                                                            |
+| `OIDC_PROVIDER_ID`, `OIDC_PROVIDER_LABEL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_DISCOVERY_URL`, `OIDC_SCOPES` | `oidc`, `Single sign-on`, `openid profile email` | Optional deployment-wide generic OpenID Connect provider. `OIDC_DISCOVERY_URL` must be HTTPS; ID tokens are verified against discovery JWKS and issuer.                                     |
+
+### Object storage
+
+| Variable                                                                                 | Default          | Production rule / Notes                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STORAGE_PROVIDER`                                                                       | `local`          | `local`, `s3`, `minio`, `r2`, `azure`, or `azure-blob`.                                                                                                                                                                     |
+| `LOCAL_STORAGE_ROOT`                                                                     | `./storage/data` | Local filesystem root for `STORAGE_PROVIDER=local` (directories `0700`, files `0600`). Must be writable by the `dingodocs` user (`uid 1001` in the container).                                                              |
+| `S3_BUCKET`                                                                              | unset            | Required for `s3`, `minio`, and `r2`.                                                                                                                                                                                       |
+| `S3_REGION`                                                                              | `us-east-1`      | Bucket region (`AWS_REGION` / `AWS_DEFAULT_REGION` used by the AWS SDK chain when appropriate).                                                                                                                             |
+| `S3_ENDPOINT`                                                                            | unset            | Custom endpoint URL for MinIO, R2, or S3-compatible stores.                                                                                                                                                                 |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`                                               | unset            | Static S3 credentials. Omit on AWS to use the IAM task/pod role chain. Production refuses placeholder secrets (`replace-with-random-minio-password`, `changeme`) and refuses `dingodocs-local-only` on non-local endpoints. |
+| `S3_FORCE_PATH_STYLE`                                                                    | `false`          | Exact string `true` forces path-style S3 URLs (always enabled for `minio`).                                                                                                                                                 |
+| `AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_CONTAINER`                                       | unset            | Required for `azure` / `azure-blob`.                                                                                                                                                                                        |
+| `AZURE_CLIENT_ID`                                                                        | unset            | Optional user-assigned Managed Identity client ID for Azure Blob auth.                                                                                                                                                      |
+| `AZURE_STORAGE_ACCOUNT_KEY`, `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_STORAGE_ENDPOINT` | unset            | Optional explicit shared-key, connection string, or custom Azurite/private endpoint auth for Azure Blob Storage.                                                                                                            |
+
+### Email and notifications
+
+| Variable                     | Default                         | Production rule / Notes                                                                                               |
+| ---------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `EMAIL_PROVIDER`             | `smtp`                          | `smtp`, `ses` (Amazon SES using IAM role credentials), or `none` (requires `REQUIRE_EMAIL_VERIFICATION=false`).       |
+| `EMAIL_FROM`                 | `DingoDocs <noreply@localhost>` | Default `From` address for outbound mail.                                                                             |
+| `SMTP_HOST`, `SMTP_PORT`     | `localhost`, `1025`             | SMTP relay host and port (Compose passes `COMPOSE_SMTP_HOST`, defaulting to `mailpit`).                               |
+| `SMTP_FROM`                  | falls back to `EMAIL_FROM`      | Override `From` address for SMTP.                                                                                     |
+| `SMTP_USER`, `SMTP_PASSWORD` | unset                           | Optional SMTP authentication credentials.                                                                             |
+| `SMTP_SECURE`                | `false`                         | Set `true` for implicit TLS (port 465).                                                                               |
+| `SMTP_REQUIRE_TLS`           | `true`                          | Requires STARTTLS when `SMTP_SECURE=false`. Set `false` only for trusted air-gapped internal relays without STARTTLS. |
+| `SES_REGION`, `AWS_REGION`   | unset                           | AWS region for native Amazon SES delivery (and AWS Marketplace entitlement checks in Marketplace builds).             |
+
+### Background jobs, upload limits, and integrations
+
+| Variable                      | Default                    | Production rule / Notes                                                                                                      |
+| ----------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `JOB_RUNTIME`                 | enabled                    | Set to `disabled` to stop the in-process background job dispatcher (for dedicated web/worker splits).                        |
+| `JOB_LEASE_SECONDS`           | `1800`                     | Job lease duration in seconds (clamped to `60` through `86400`).                                                             |
+| `JOB_POLL_MS`                 | `2000`                     | Polling interval in milliseconds for claiming queued jobs.                                                                   |
+| `JOB_DELIVERY_CONCURRENCY`    | `16`                       | Concurrent delivery workers for webhooks, email, and notifications.                                                          |
+| `JOB_NODE_CONCURRENCY`        | `2`                        | Concurrent heavy workers (report generation, retention processing).                                                          |
+| `INTERNAL_APP_ORIGIN`         | `http://127.0.0.1:$PORT`   | Compatibility origin for external job supervisors calling `/api/internal/jobs/*`.                                            |
+| `MAX_UPLOAD_BYTES`            | `104857600` (100 MiB)      | Maximum byte size per uploaded evidence file.                                                                                |
+| `MAX_UPLOAD_REQUEST_BYTES`    | `MAX_UPLOAD_BYTES + 1 MiB` | Maximum aggregate multipart request size for evidence uploads.                                                               |
+| `AI_ENABLED`                  | `false`                    | Enables opt-in AI write-up assistance. Disabled by default; generated output stays draft-only.                               |
+| `OLLAMA_BASE_URL`             | unset                      | Operator-trusted Ollama origin (the only HTTP/private Ollama URL tenants may select in production).                          |
+| `MALWARE_SCAN_URL`            | unset                      | Optional ClamAV/REST malware scan endpoint (`POST` raw evidence bytes). Unset marks uploads `unavailable`.                   |
+| `LANGUAGE_TOOL_URL`           | unset                      | Optional LanguageTool endpoint for finding write-up grammar checks.                                                          |
+| `SIEM_WEBHOOK_URL`            | unset                      | Optional HTTPS SIEM sink for best-effort audit event forwarding (public HTTPS only; private/loopback blocked by SSRF guard). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset                      | Optional OpenTelemetry OTLP exporter endpoint for `dingodocs` tracer spans.                                                  |
+
+### CLI, MCP, and test-only variables
+
+| Variable                                                  | Default | Notes                                                                                                                          |
+| --------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `DINGODOCS_URL`, `DINGODOCS_API_URL`, `DINGODOCS_API_KEY` | unset   | Target URL and bearer API key for `dingodocs mcp` and CLI commands (`export-findings`, `import-findings`, `export-templates`). |
+| `TEST_DATABASE_URL`                                       | unset   | Disposable PostgreSQL URI for Go integration tests and Tester Army (database name must end in `_e2e`; never used by `serve`).  |
 
 ## PostgreSQL roles and row-level security
 
-Tenant isolation uses PostgreSQL row-level security as well as application predicates (see [Security model](security.md#tenant-row-level-security)). Request work switches to the `NOLOGIN` role `dingodocs_tenant`, which is subject to the `tenant_isolation` policies. Migration 0016 creates that role and grants it to the user that runs migrations.
+Tenant isolation uses PostgreSQL row-level security (RLS) alongside explicit `organisation_id` predicates (see [Security model](security.md#tenant-row-level-security)). Request work switches to the `NOLOGIN` role `dingodocs_tenant`, which is subject to `tenant_isolation` policies.
 
-- **Self-hosted or Docker Compose.** No action is needed. The bundled user is a superuser, so the migration creates the role, and a superuser can `SET ROLE` to it, so RLS enforces.
-- **Connecting user.** Prefer a non-superuser application user. It must be a member of `dingodocs_tenant`, and it must own the tables or have privileges on them for the owner path. A superuser connection still works, because tenant work switches roles, but code outside a tenant scope then bypasses RLS entirely. Code running as a superuser outside `WithTenant` is not protected by RLS.
-- **Managed PostgreSQL (RDS, Cloud SQL, Azure, and others) without `CREATEROLE`.** The migration prints `WARNING: dingodocs: cannot create or grant role dingodocs_tenant` and continues. The application logs a `db.tenant_rls.inactive` warning at first use and runs with RLS inactive, relying on application predicates only. To turn RLS on, ask a DBA (a user with `CREATEROLE`, such as `rds_superuser` members) to run the following, substituting the application's connecting user for `dingodocs_app`, then restart the application:
+- **Self-hosted or Docker Compose:** Migration 0016 creates `dingodocs_tenant` and grants it to the migrating user automatically.
+- **Least-privilege non-superuser connecting user (recommended for production):** Run as a DBA/superuser before the first migration, then apply the table/sequence grants as `dingodocs_app` right after `dingodocs migrate`:
 
 ```sql
+-- 1. As DBA / superuser (before first migration):
+CREATE ROLE dingodocs_app LOGIN PASSWORD '<strong-random-password>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+ALTER DATABASE dingodocs OWNER TO dingodocs_app;
+ALTER SCHEMA public OWNER TO dingodocs_app;
 CREATE ROLE dingodocs_tenant NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 GRANT dingodocs_tenant TO dingodocs_app;
 GRANT USAGE ON SCHEMA public TO dingodocs_tenant;
+```
+
+Run `DATABASE_URL="postgres://dingodocs_app:...@host:5432/dingodocs?sslmode=require" dingodocs migrate`, then as `dingodocs_app`:
+
+```sql
+-- 2. As dingodocs_app (after migration):
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO dingodocs_tenant;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO dingodocs_tenant;
--- Run as dingodocs_app (the user that runs migrations) so future tables are covered:
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO dingodocs_tenant;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO dingodocs_tenant;
 ```
 
-On PostgreSQL 16 and later, make sure the membership allows `SET` (the default for `GRANT ... TO`). The startup check probes `SET ROLE` and logs `db.tenant_rls.inactive` if it is refused. To confirm RLS is active, check that the log line is absent, or run `SELECT pg_has_role(current_user, 'dingodocs_tenant', 'SET');` as the application user (use `'MEMBER'` on PostgreSQL 15 and earlier).
+- **Managed PostgreSQL (RDS, Cloud SQL, Azure) without `CREATEROLE`:** If migration 0016 cannot create the role, it prints a warning and continues; the server logs `db.tenant_rls.inactive` and runs with application predicates only until a DBA creates `dingodocs_tenant` and grants it to the connecting user as above.
+- **Verify RLS is active:** Confirm `db.tenant_rls.active` in startup logs, or run `SELECT current_user, usesuper, pg_has_role(current_user, 'dingodocs_tenant', 'SET');` as the application user (PostgreSQL 16+; use `'MEMBER'` on PostgreSQL 15).
 
-## Backup and restore
+## Health, monitoring, and logging
 
-Back up the PostgreSQL database and file store as a coordinated set. A database-only backup does not contain evidence or generated reports.
+- `GET /api/health` (and `HEAD /api/health`): process liveness check; does not touch PostgreSQL or storage. Always returns HTTP `200` while the HTTP listener is responsive, even during database or storage outages.
+- `GET /api/ready`: checks PostgreSQL connectivity (`SELECT 1`), active storage-provider health (including a writeability probe on `LOCAL_STORAGE_ROOT`), and aggregate `background_jobs` counts (`queued`, `running`, `retrying`, `deadLetter`). Returns HTTP `200` (`{"status":"ready",...}`) or HTTP `503` (`{"status":"not_ready"}`) without exposing credentials or raw error text.
 
-```bash
-docker compose exec -T postgres pg_dump -U dingodocs -Fc dingodocs > dingodocs.dump
-docker run --rm -v dingodocs_app_storage:/data -v "$PWD":/backup alpine \
-  tar -czf /backup/dingodocs-storage.tgz -C /data .
-```
+Structured JSON logs are written to stdout/stderr. Key operational events to collect and alert on:
 
-Restore into an empty deployment, stop the application, restore PostgreSQL with `pg_restore`, restore the storage volume, then start the migration and application services. Verify `/api/ready`, sample evidence downloads, and published report checksums before reopening access.
+| Event                                                                                                                                                                       | Level   | Meaning / Alert action                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| `server.listening`                                                                                                                                                          | `info`  | Process bound to configured `HOSTNAME:PORT`.                                                            |
+| `server.shutdown`                                                                                                                                                           | `info`  | Graceful shutdown started on SIGINT/SIGTERM (20s drain timeout).                                        |
+| `db.tenant_rls.active`                                                                                                                                                      | `info`  | Confirmed `SET LOCAL ROLE dingodocs_tenant` is active at boot.                                          |
+| `db.tenant_rls.inactive`                                                                                                                                                    | `warn`  | Tenant RLS role unavailable; **alert** and have DBA create/grant `dingodocs_tenant`.                    |
+| `config.insecure_auth_url`, `config.example_database_credential`, `config.database_tls_disabled`, `config.example_storage_credential`, `config.email_verification_disabled` | `warn`  | Non-fatal production hardening warnings emitted at startup. Resolve before exposing to clients.         |
+| `readiness.failed`                                                                                                                                                          | `error` | `/api/ready` failed; inspect the `dependency` field (`database`, `storage`, or `jobs`) and `errorType`. |
+| `http.panic`                                                                                                                                                                | `error` | Unhandled panic recovered; returns HTTP `500` `internal_error` with request ID. **Alert immediately.**  |
+| `api.error`                                                                                                                                                                 | `error` | Unexpected HTTP 500 error with `requestId` and `errorType`.                                             |
 
-## Upgrade
+Alert on sustained `/api/ready` `503` responses, rising `jobs.deadLetter` counts, any `http.panic` or `db.tenant_rls.inactive`, and repeated authentication failures or lockouts in the audit log.
 
-1. Read release notes and back up the database and storage together.
-2. Pull the new source or image.
-3. Run the migration service against a staging copy and execute tests.
-4. Deploy with `docker compose up -d --build`.
-5. Confirm migration completion, readiness, authentication, storage access, and background-job health.
-6. Keep the prior image available until verification is complete. Database migrations are forward-moving; restore the coordinated backup for rollback when a migration is not backward compatible.
+`x-request-id` is accepted (validated as printable ASCII up to 128 chars) or generated at the edge and echoed on responses, logs, and audit events. Passwords, session tokens, API keys, database DSNs, raw evidence bytes, and report content are never logged.
 
-## Health
+## Troubleshooting
 
-- `/api/health`: process liveness; does not touch dependencies
-- `/api/ready`: PostgreSQL and active storage-provider readiness
+- **Server refuses to start in production:** Read stderr for the exact `ValidateForServe` reason. Common causes are `BETTER_AUTH_SECRET` or `INTEGRATION_ENCRYPTION_KEY` missing, shorter than 32 characters, set to a placeholder, or set to identical values; `DATABASE_URL` containing `replace-with-random-password`; `S3_SECRET_ACCESS_KEY` containing a placeholder; or an invalid `SIGN_UP_MODE`.
+- **Sign-in returns `200` but the next page redirects back to `/sign-in`:** In `NODE_ENV=production`, session cookies always carry `; Secure`. If you access DingoDocs over plain `http://` on a non-localhost hostname or IP, browsers discard the cookie. Terminate TLS in front of DingoDocs and set `BETTER_AUTH_URL` and `TRUSTED_ORIGINS` to `https://<host>`.
+- **`/api/ready` returns `503 not_ready`:** Check logs for `readiness.failed` and its `dependency` field:
+  - `dependency: "storage"`: verify `LOCAL_STORAGE_ROOT` exists, is owned by `uid 1001` (`dingodocs` in the container), is mounted read-write, and has free disk space; for S3/Azure, check bucket/container reachability and credentials.
+  - `dependency: "database"`: check PostgreSQL reachability, TLS (`sslmode`), credentials, and connection limits. Once PostgreSQL recovers, `/api/ready` recovers automatically without restarting DingoDocs.
+- **`pg_restore` fails on a fresh server with `role "dingodocs_tenant" does not exist`:** Pre-create `dingodocs_tenant` and grant it to the application user before running `pg_restore` (see [Backup and restore](backup-restore.md#restore-onto-a-fresh-server)).
+- **Sign-up or sign-in returns `429 Too many requests`:** The per-IP auth rate limiter triggered. Ensure your reverse proxy sends a single trusted client IP in `X-Forwarded-For` (multi-hop untrusted lists fall back to a shared bucket in production).
+- **`EMAIL_PROVIDER=none` fails to send verification mail:** Setting `EMAIL_PROVIDER=none` requires `REQUIRE_EMAIL_VERIFICATION=false`. For production, configure `smtp` or `ses` with `REQUIRE_EMAIL_VERIFICATION=true`.
 
-Readiness also returns aggregate queued/running/retrying/dead-letter job counts; it never returns payloads or dependency error text. `x-request-id` is accepted or generated at the proxy and forwarded through server work and audit events. OpenTelemetry spans use the `dingodocs` tracer; attach the deployment's SDK/exporter and set `OTEL_EXPORTER_OTLP_ENDPOINT` when collection is required.
+## Known limits
 
-Application logs are structured and should be collected by the container platform. Passwords, session tokens, API keys, raw evidence, and report content must never be logged.
+- **Scanner imports:** Limited to `2,000,000` bytes and `10,000` records per upload across 21 supported formats. XML files with entity declarations (`<!ENTITY`) are rejected.
+- **Oplog CSV imports:** Limited to `5 MiB` and `2,000` rows per upload; imported events are always created internal-only (`client_visible = false`).
+- **Evidence uploads:** Default `100 MiB` per file (`MAX_UPLOAD_BYTES`) and `MAX_UPLOAD_BYTES + 1 MiB` per request (`MAX_UPLOAD_REQUEST_BYTES`), restricted to allowed media types verified against file content.
+- **Report templates:** Up to `400` blocks per template, `16 MiB` per save request, and `2 MB` per inline PNG/JPEG screenshot.
+- **Auth rate limiter:** Stored in process memory (per replica, capped at 200,000 keys). In multi-replica deployments, pair with edge/WAF rate limiting.
+- **Federation scope:** Per-organisation SAML 2.0 supports SP-initiated (and optional IdP-initiated) SSO, JIT provisioning, and group-to-role mapping. SAML Single Logout, signed AuthnRequests, encrypted assertions, and per-organisation OIDC sign-in are not implemented (deployment-wide OIDC is supported via `OIDC_*`).
+- **Migrations:** Forward-only SQL migrations; rollback across non-backward-compatible schema changes requires restoring the coordinated backup.
 
-Detailed procedures: [backup and restore](backup-restore.md) and [upgrade](upgrade.md).
+## Related runbooks and evidence
 
-AWS Marketplace images have a separate compile-time identity, entitlement check, and migration lifecycle. See [AWS Marketplace container distribution](aws-marketplace.md).
+- [Backup and restore runbook](backup-restore.md)
+- [Upgrade and rollback runbook](upgrade.md)
+- [Security model](security.md)
+- [Production readiness evidence](production-readiness.md)
+- [AWS Marketplace container distribution](aws-marketplace.md)

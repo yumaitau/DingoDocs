@@ -21,7 +21,25 @@ The practical baseline is OWASP ASVS Level 2 with additional controls for sensit
 
 ## Operational requirements
 
-Use TLS, a high-entropy Better Auth secret, encrypted disks, isolated networks, regular backups, dependency scanning, and a supported PostgreSQL release. Configure an SMTP provider before production and ensure notification templates contain links and metadata only, never finding or evidence content.
+Use TLS, high-entropy unique secrets, encrypted disks, isolated networks, regular coordinated backups, dependency scanning, and a supported PostgreSQL release (PostgreSQL 16+). Configure an SMTP or Amazon SES provider before production and ensure notification templates contain links and metadata only, never finding or evidence content.
+
+### Startup secret hygiene and data-handling controls
+
+When `NODE_ENV=production`, `dingodocs serve` refuses to start if:
+
+- `BETTER_AUTH_SECRET` is unset, a known placeholder, or shorter than 32 characters.
+- `INTEGRATION_ENCRYPTION_KEY` is unset, a known placeholder, shorter than 32 characters, or identical to `BETTER_AUTH_SECRET`.
+- `DATABASE_URL` uses the on-prem template placeholder password (`replace-with-random-password`).
+- `S3_SECRET_ACCESS_KEY` uses a placeholder secret (`replace-with-random-minio-password`, `replace-with-at-least-32-random-bytes`, `changeme`), or uses `dingodocs-local-only` against any non-local endpoint.
+- `SIGN_UP_MODE` is not `open`, `invite`, or `closed`.
+
+`dingodocs seed` also refuses to run when `NODE_ENV=production` so demo credentials cannot be loaded into a live environment.
+
+At startup in production, `dingodocs serve` emits structured `warn` logs (without secret values) if `BETTER_AUTH_URL` is not `https://`, if `DATABASE_URL` uses the local development credentials (`dingodocs:dingodocs`) or sets `sslmode=disable` on a remote host, if local MinIO uses `dingodocs-local-only`, or if `REQUIRE_EMAIL_VERIFICATION=false`.
+
+Session cookies always carry `HttpOnly`, `SameSite=Lax`, and in `NODE_ENV=production` always carry `Secure` (plus the `__Secure-` cookie name prefix when `BETTER_AUTH_URL` starts with `https://`). Browsers will drop `Secure` cookies over non-localhost plain HTTP, so TLS termination with an `https://` `BETTER_AUTH_URL` is required for remote deployments.
+
+Local object storage creates directories as `0700` and evidence/report files as `0600` (`O_EXCL`), refuses symlink traversal, and verifies directory writability during `/api/ready` checks. Unhandled panics return a static HTTP `500` `internal_error` envelope (or abort silently if response headers were already flushed) and log only the Go type name and request ID. Structured logs, readiness responses, email alerts, and client portal payloads must never include passwords, session tokens, API keys, database DSNs, raw evidence bytes, or unshared findings.
 
 AI is disabled by default. Enabling an external provider is an explicit organisation decision and generated content remains an untrusted draft requiring human confirmation.
 
