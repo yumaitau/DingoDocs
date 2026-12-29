@@ -57,18 +57,25 @@ func (s *Service) requireRecordEditor(ctx context.Context, a Actor, engagementID
 
 // UpdateTimelineEntry corrects a timeline event.
 func (s *Service) UpdateTimelineEntry(ctx context.Context, a Actor, entryID string, in TimelineInput) error {
+	if err := validateOplogFields(in); err != nil {
+		return err
+	}
 	return s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		if _, err := s.requireEngagement(ctx, a, in.EngagementID, false); err != nil {
 			return err
 		}
 		q := s.d.DB.Q(ctx)
-		var author, commands *string
+		var author, commands, operator, sourceHost, destHost, tool, cmdOut, detStatus, detNotes *string
 		var phase, description, mappings string
 		var occurred time.Time
+		var endedAt *time.Time
+		var ttd *int
 		var visible bool
-		err := q.QueryRow(ctx, `select consultant_id::text, occurred_at, phase, description, commands, client_visible, attack_mappings::text
+		err := q.QueryRow(ctx, `select consultant_id::text, occurred_at, ended_at, phase, operator, source_host, destination_host, tool,
+description, commands, command_output, client_visible, attack_mappings::text, detection_status, detection_notes, time_to_detect_seconds
 from timeline_events where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for update`,
-			entryID, a.OrganisationID, in.EngagementID).Scan(&author, &occurred, &phase, &description, &commands, &visible, &mappings)
+			entryID, a.OrganisationID, in.EngagementID).Scan(&author, &occurred, &endedAt, &phase, &operator, &sourceHost,
+			&destHost, &tool, &description, &commands, &cmdOut, &visible, &mappings, &detStatus, &detNotes, &ttd)
 		if db.IsNoRows(err) {
 			return apperr.NotFound("Timeline event was not found")
 		}
@@ -84,20 +91,59 @@ from timeline_events where id = $1 and organisation_id = $2 and engagement_id = 
 			}
 		}
 		when := sameMinute(occurred, in.OccurredAt)
+		var nextEnded *time.Time
+		if in.EndedAt != nil {
+			if endedAt != nil {
+				t := sameMinute(*endedAt, *in.EndedAt)
+				nextEnded = &t
+			} else {
+				t := *in.EndedAt
+				nextEnded = &t
+			}
+		}
 		parsed, err := json.Marshal(ParseAttackMappings(in.AttackMappings))
 		if err != nil {
 			return err
 		}
 		var newMappings string
-		if err := q.QueryRow(ctx, `update timeline_events set occurred_at = $4, phase = $5, description = $6, commands = $7, client_visible = $8, attack_mappings = $9
+		if err := q.QueryRow(ctx, `update timeline_events set occurred_at = $4, ended_at = $5, phase = $6, operator = $7,
+source_host = $8, destination_host = $9, tool = $10, description = $11, commands = $12, command_output = $13,
+client_visible = $14, attack_mappings = $15, detection_status = $16, detection_notes = $17, time_to_detect_seconds = $18
 where id = $1 and organisation_id = $2 and engagement_id = $3 returning attack_mappings::text`,
-			entryID, a.OrganisationID, in.EngagementID, when, in.Phase, in.Description, emptyToNil(in.Commands), in.ClientVisible, json.RawMessage(parsed)).Scan(&newMappings); err != nil {
+			entryID, a.OrganisationID, in.EngagementID, when, nextEnded, in.Phase, emptyToNil(in.Operator),
+			emptyToNil(in.SourceHost), emptyToNil(in.DestinationHost), emptyToNil(in.Tool), in.Description,
+			emptyToNil(in.Commands), emptyToNil(in.CommandOutput), in.ClientVisible, json.RawMessage(parsed),
+			emptyToNil(in.DetectionStatus), emptyToNil(in.DetectionNotes), in.TimeToDetectSeconds).Scan(&newMappings); err != nil {
 			return err
 		}
 		stamp := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+		stampOpt := func(t *time.Time) string {
+			if t == nil {
+				return ""
+			}
+			return stamp(*t)
+		}
+		intOpt := func(v *int) int {
+			if v == nil {
+				return -1
+			}
+			return *v
+		}
 		previous, changed := changedValues(
-			map[string]any{"occurredAt": stamp(occurred), "phase": phase, "description": description, "commands": deref(commands), "clientVisible": visible, "attackMappings": mappings},
-			map[string]any{"occurredAt": stamp(when), "phase": in.Phase, "description": in.Description, "commands": deref(in.Commands), "clientVisible": in.ClientVisible, "attackMappings": newMappings})
+			map[string]any{
+				"occurredAt": stamp(occurred), "endedAt": stampOpt(endedAt), "phase": phase,
+				"operator": deref(operator), "sourceHost": deref(sourceHost), "destinationHost": deref(destHost),
+				"tool": deref(tool), "description": description, "commands": deref(commands),
+				"commandOutput": deref(cmdOut), "clientVisible": visible, "attackMappings": mappings,
+				"detectionStatus": deref(detStatus), "detectionNotes": deref(detNotes), "timeToDetectSeconds": intOpt(ttd),
+			},
+			map[string]any{
+				"occurredAt": stamp(when), "endedAt": stampOpt(nextEnded), "phase": in.Phase,
+				"operator": deref(in.Operator), "sourceHost": deref(in.SourceHost), "destinationHost": deref(in.DestinationHost),
+				"tool": deref(in.Tool), "description": in.Description, "commands": deref(in.Commands),
+				"commandOutput": deref(in.CommandOutput), "clientVisible": in.ClientVisible, "attackMappings": newMappings,
+				"detectionStatus": deref(in.DetectionStatus), "detectionNotes": deref(in.DetectionNotes), "timeToDetectSeconds": intOpt(in.TimeToDetectSeconds),
+			})
 		if len(changed) == 0 {
 			return nil
 		}
@@ -199,26 +245,68 @@ func (h *handlers) updateTimeEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 type timelineFields struct {
-	occurredAt, phase, description, commands, mappings, visible *string
+	occurredAt, endedAt, phase, operator, sourceHost, destinationHost, tool, description, commands, commandOutput, mappings, visible, detectionStatus, detectionNotes, timeToDetectSeconds *string
 }
 
 func readTimelineFields(val *v, in input) timelineFields {
 	return timelineFields{
-		occurredAt:  val.str(in, "occurredAt", strSpec{local: true}),
-		phase:       val.str(in, "phase", strSpec{trim: true, min: 2, max: 80}),
-		description: val.str(in, "description", textSpec),
-		commands:    val.str(in, "commands", optionalTextSpec),
-		mappings:    val.str(in, "attackMappings", strSpec{trim: true, max: 2_000, optional: true}),
-		visible:     val.str(in, "clientVisible", strSpec{optional: true}),
+		occurredAt:          val.str(in, "occurredAt", strSpec{local: true}),
+		endedAt:             val.str(in, "endedAt", strSpec{local: true, literalEmpty: true, optional: true}),
+		phase:               val.str(in, "phase", strSpec{trim: true, min: 2, max: 80}),
+		operator:            val.str(in, "operator", strSpec{trim: true, max: 120, optional: true}),
+		sourceHost:          val.str(in, "sourceHost", strSpec{trim: true, max: 240, optional: true}),
+		destinationHost:     val.str(in, "destinationHost", strSpec{trim: true, max: 240, optional: true}),
+		tool:                val.str(in, "tool", strSpec{trim: true, max: 120, optional: true}),
+		description:         val.str(in, "description", textSpec),
+		commands:            val.str(in, "commands", optionalTextSpec),
+		commandOutput:       val.str(in, "commandOutput", optionalTextSpec),
+		mappings:            val.str(in, "attackMappings", strSpec{trim: true, max: 2_000, optional: true}),
+		visible:             val.str(in, "clientVisible", strSpec{optional: true}),
+		detectionStatus:     val.str(in, "detectionStatus", strSpec{enum: DetectionStatuses, literalEmpty: true, optional: true}),
+		detectionNotes:      val.str(in, "detectionNotes", optionalTextSpec),
+		timeToDetectSeconds: val.str(in, "timeToDetectSeconds", strSpec{trim: true, max: 12, optional: true}),
 	}
 }
 
 func (f timelineFields) input(engagementID, timeZone string) (TimelineInput, error) {
 	occurred, err := ParseDateTimeInTimeZone(*f.occurredAt, timeZone)
+	if err != nil {
+		return TimelineInput{}, err
+	}
+	var endedAt *time.Time
+	if s := deref(f.endedAt); s != "" {
+		t, err := ParseDateTimeInTimeZone(s, timeZone)
+		if err != nil {
+			return TimelineInput{}, err
+		}
+		endedAt = &t
+	}
+	var ttd *int
+	if s := deref(f.timeToDetectSeconds); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 {
+			return TimelineInput{}, errTransition("Time to detect must be a non-negative whole number of seconds")
+		}
+		ttd = &n
+	}
 	return TimelineInput{
-		EngagementID: engagementID, OccurredAt: occurred, Phase: *f.phase, Description: *f.description, Commands: f.commands,
-		AttackMappings: deref(f.mappings), ClientVisible: deref(f.visible) == "on",
-	}, err
+		EngagementID:        engagementID,
+		OccurredAt:          occurred,
+		EndedAt:             endedAt,
+		Phase:               *f.phase,
+		Operator:            f.operator,
+		SourceHost:          f.sourceHost,
+		DestinationHost:     f.destinationHost,
+		Tool:                f.tool,
+		Description:         *f.description,
+		Commands:            f.commands,
+		CommandOutput:       f.commandOutput,
+		AttackMappings:      deref(f.mappings),
+		ClientVisible:       deref(f.visible) == "on",
+		DetectionStatus:     f.detectionStatus,
+		DetectionNotes:      f.detectionNotes,
+		TimeToDetectSeconds: ttd,
+	}, nil
 }
 
 type timeFields struct {

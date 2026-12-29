@@ -1137,19 +1137,48 @@ func ParseAttackMappings(value string) []string {
 	return mappings
 }
 
-// TimelineInput mirrors createTimelineEntry input.
+// DetectionStatuses are the permitted purple-team detection outcomes on a timeline event.
+var DetectionStatuses = []string{"detected", "alerted", "blocked", "missed", "not_tested"}
+
+// TimelineInput mirrors createTimelineEntry input plus red-team oplog and
+// purple-team detection fields.
 type TimelineInput struct {
-	EngagementID   string
-	OccurredAt     time.Time
-	Phase          string
-	Description    string
-	Commands       *string
-	ClientVisible  bool
-	AttackMappings string
+	EngagementID        string
+	OccurredAt          time.Time
+	EndedAt             *time.Time
+	Phase               string
+	Operator            *string
+	SourceHost          *string
+	DestinationHost     *string
+	Tool                *string
+	Description         string
+	Commands            *string
+	CommandOutput       *string
+	ClientVisible       bool
+	AttackMappings      string
+	DetectionStatus     *string
+	DetectionNotes      *string
+	TimeToDetectSeconds *int
+}
+
+func validateOplogFields(in TimelineInput) error {
+	if in.EndedAt != nil && in.EndedAt.Before(in.OccurredAt) {
+		return errTransition("End time must not be earlier than occurred time")
+	}
+	if s := deref(in.DetectionStatus); s != "" && !slices.Contains(DetectionStatuses, s) {
+		return errTransition("Invalid detection status")
+	}
+	if in.TimeToDetectSeconds != nil && *in.TimeToDetectSeconds < 0 {
+		return errTransition("Time to detect must be zero or positive")
+	}
+	return nil
 }
 
 // CreateTimelineEntry mirrors createTimelineEntry.
 func (s *Service) CreateTimelineEntry(ctx context.Context, a Actor, in TimelineInput) (TimelineEvent, error) {
+	if err := validateOplogFields(in); err != nil {
+		return TimelineEvent{}, err
+	}
 	var out TimelineEvent
 	err := s.d.DB.Tx(ctx, func(ctx context.Context) error {
 		if in.ClientVisible && a.ServiceAccountID != "" {
@@ -1165,10 +1194,14 @@ func (s *Service) CreateTimelineEntry(ctx context.Context, a Actor, in TimelineI
 		}
 		mappings, _ := json.Marshal(ParseAttackMappings(in.AttackMappings))
 		entry, err := scanTimeline(s.d.DB.Q(ctx).QueryRow(ctx, `insert into timeline_events
-(organisation_id, engagement_id, occurred_at, phase, description, commands, consultant_id, client_visible, attack_mappings)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning `+timelineColumns,
-			a.OrganisationID, in.EngagementID, in.OccurredAt, in.Phase, in.Description, in.Commands, a.UserID,
-			in.ClientVisible, json.RawMessage(mappings)))
+(organisation_id, engagement_id, occurred_at, ended_at, phase, operator, source_host, destination_host, tool,
+ description, commands, command_output, consultant_id, client_visible, attack_mappings,
+ detection_status, detection_notes, time_to_detect_seconds)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) returning `+timelineColumns,
+			a.OrganisationID, in.EngagementID, in.OccurredAt, in.EndedAt, in.Phase, emptyToNil(in.Operator),
+			emptyToNil(in.SourceHost), emptyToNil(in.DestinationHost), emptyToNil(in.Tool), in.Description,
+			emptyToNil(in.Commands), emptyToNil(in.CommandOutput), a.UserID, in.ClientVisible, json.RawMessage(mappings),
+			emptyToNil(in.DetectionStatus), emptyToNil(in.DetectionNotes), in.TimeToDetectSeconds))
 		if err != nil {
 			return err
 		}

@@ -1189,10 +1189,19 @@ describe("Managed engagement workspace sections", () => {
       body: {
         entryId: "tl-1",
         occurredAt: "2026-08-03T12:00",
+        endedAt: "",
         phase: "Recon",
         description: "Typo here",
+        operator: "",
+        sourceHost: "",
+        destinationHost: "",
+        tool: "",
         commands: "",
+        commandOutput: "",
         attackMappings: "T1190, T1566",
+        detectionStatus: "",
+        timeToDetectSeconds: "",
+        detectionNotes: "",
       },
     });
 
@@ -1425,10 +1434,19 @@ describe("Managed engagement workspace sections", () => {
       url: `/api/app/engagements/engagements/${engagementId}/create-timeline-entry`,
       body: {
         occurredAt: "2026-08-05T10:30",
+        endedAt: "",
         phase: "Discovery",
         description: "Enumerated OpenAPI documentation.",
+        operator: "",
+        sourceHost: "",
+        destinationHost: "",
+        tool: "",
         commands: "",
+        commandOutput: "",
         attackMappings: "T1595",
+        detectionStatus: "",
+        timeToDetectSeconds: "",
+        detectionNotes: "",
         clientVisible: "on",
       },
     });
@@ -2056,6 +2074,98 @@ describe("Managed engagement workspace sections", () => {
       within(assigneeSelect).getByRole("option", {
         name: "Alice Former (former member)",
       }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders red-team oplog pills, flags unlisted RoE sources, and filters timeline by detection status", async () => {
+    const oplogWs = sampleWorkspace({
+      canManageScope: true,
+      rules: [
+        {
+          id: "r-approved",
+          version: 1,
+          approvedAt: "2026-08-01T00:00:00Z",
+          permittedTestTimes: "Business hours",
+          sourceIpAddresses: ["203.0.113.10"],
+          approvedTooling: ["impacket"],
+          prohibitedTechniques: [],
+          stopTestingProcedure: null,
+          escalationProcedure: null,
+        },
+      ],
+      timeline: [
+        {
+          id: "tl-1",
+          occurredAt: "2026-08-03T02:00:00Z",
+          endedAt: "2026-08-03T02:05:00Z",
+          phase: "Lateral Movement",
+          description: "Kerberoasted SQL service account.",
+          operator: "alice.red",
+          sourceHost: "203.0.113.10",
+          destinationHost: "dc01.corp.internal",
+          tool: "impacket-GetUserSPNs",
+          commands: "impacket-GetUserSPNs corp.internal/svc -request",
+          commandOutput: "$krb5tgs$23$*svc_sql$",
+          attackMappings: ["T1558.003"],
+          detectionStatus: "alerted",
+          detectionNotes: "SIEM Event 4769 fired.",
+          timeToDetectSeconds: 45,
+          clientVisible: false,
+          consultantId: baseProps.userId,
+        },
+        {
+          id: "tl-2",
+          occurredAt: "2026-08-03T03:00:00Z",
+          phase: "Exfiltration",
+          description: "DNS beacon from unapproved egress node.",
+          operator: "bob.red",
+          sourceHost: "198.51.100.99",
+          destinationHost: "c2.example.test",
+          tool: "Sliver",
+          commands: null,
+          attackMappings: ["T1048"],
+          detectionStatus: "missed",
+          clientVisible: false,
+          consultantId: baseProps.userId,
+        },
+      ],
+    });
+    stubWorkspaceApi(oplogWs);
+    mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
+
+    expect(
+      await screen.findByText("Kerberoasted SQL service account."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/alice\.red/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "tool: impacket-GetUserSPNs · 203.0.113.10 -> dc01.corp.internal",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("alerted (45s)")).toBeInTheDocument();
+    expect(screen.getByText("missed")).toBeInTheDocument();
+    // Only the entry whose sourceHost is outside approvedRules.sourceIpAddresses is flagged.
+    expect(screen.getAllByText("unlisted RoE source")).toHaveLength(1);
+    expect(screen.getByText("$krb5tgs$23$*svc_sql$")).toBeInTheDocument();
+    expect(screen.getByText("SIEM Event 4769 fired.")).toBeInTheDocument();
+
+    // Detection filter narrows to missed events only.
+    fireEvent.change(screen.getByLabelText("Detection"), {
+      target: { value: "missed" },
+    });
+    expect(screen.getByText("Showing 1 of 2 events")).toBeInTheDocument();
+    expect(screen.queryByText("Kerberoasted SQL service account.")).toBeNull();
+    expect(
+      screen.getByText("DNS beacon from unapproved egress node."),
+    ).toBeInTheDocument();
+
+    // Reset restores both events, and oplog form inputs exist inside the collapsible details.
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(
+      screen.getByText("Kerberoasted SQL service account."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Red-team oplog and detection details"),
     ).toBeInTheDocument();
   });
 });

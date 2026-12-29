@@ -116,3 +116,127 @@ func TestOpportunityCanBeEdited(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestTimelineOplogAndDetectionFields(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	author := e.user("Red Operator")
+	e.member(org, author, "organisation_owner")
+	client := e.client(org, "Oplog Client")
+	eng := e.engagement(org, client, "testing", "")
+	e.engagementMember(org, eng, author, "engagement_manager")
+	cookie := e.sessionCookie(author, org)
+	apiKey := e.apiKey(org, author, []string{"engagements:read", "notes:write"}, false)
+	base := "/api/app/engagements/engagements/" + eng
+
+	// 1. Create oplog entry via app action with full red-team + purple-team detection fields.
+	r := e.do("POST", base+"/create-timeline-entry", map[string]any{
+		"occurredAt":          "2026-08-03T12:00",
+		"endedAt":             "2026-08-03T12:15",
+		"phase":               "Lateral Movement",
+		"description":         "Kerberoasted service account SPN from jumpbox.",
+		"operator":            "alice.red",
+		"sourceHost":          "203.0.113.10",
+		"destinationHost":     "dc01.corp.internal",
+		"tool":                "impacket-GetUserSPNs",
+		"commands":            "impacket-GetUserSPNs corp.internal/svc:pass -request",
+		"commandOutput":       "$krb5tgs$23$*svc_sql$...",
+		"attackMappings":      "T1558.003",
+		"detectionStatus":     "alerted",
+		"timeToDetectSeconds": "42",
+		"detectionNotes":      "SIEM fired Event ID 4769 RC4 alert within 42s.",
+	}, cookie, "")
+	if r.Status != 200 {
+		t.Fatalf("create oplog via app failed: %d %s", r.Status, string(r.Raw))
+	}
+	entryID := e.scalar(`select id::text from timeline_events where engagement_id = $1 and phase = 'Lateral Movement'`, eng).(string)
+	gotRow := e.scalar(`select concat_ws('|', coalesce(operator,''), coalesce(source_host,''), coalesce(destination_host,''), coalesce(tool,''), coalesce(detection_status,''), coalesce(time_to_detect_seconds::text,''), ended_at is not null) from timeline_events where id = $1`, entryID).(string)
+	if gotRow != "alice.red|203.0.113.10|dc01.corp.internal|impacket-GetUserSPNs|alerted|42|t" {
+		t.Fatalf("unexpected created oplog row: %s", gotRow)
+	}
+
+	// 2. Reject invalid endedAt (< occurredAt), invalid detectionStatus, and negative timeToDetectSeconds.
+	for name, bad := range map[string]map[string]any{
+		"endedAt before occurredAt": {
+			"occurredAt": "2026-08-03T12:00", "endedAt": "2026-08-03T11:30",
+			"phase": "Recon", "description": "Backwards timestamps",
+		},
+		"invalid detectionStatus": {
+			"occurredAt": "2026-08-03T12:00", "phase": "Recon",
+			"description": "Bogus detection", "detectionStatus": "unknown_status",
+		},
+		"negative timeToDetectSeconds": {
+			"occurredAt": "2026-08-03T12:00", "phase": "Recon",
+			"description": "Negative TTD", "timeToDetectSeconds": "-5",
+		},
+	} {
+		if resp := e.do("POST", base+"/create-timeline-entry", bad, cookie, ""); resp.Status < 400 || resp.Status >= 500 {
+			t.Errorf("%s expected 4xx, got %d %s", name, resp.Status, string(resp.Raw))
+		}
+	}
+
+	// 3. Update oplog fields and verify audit diff captures previous/new values.
+	r = e.do("POST", base+"/update-timeline-entry", map[string]any{
+		"entryId":             entryID,
+		"occurredAt":          "2026-08-03T12:00",
+		"endedAt":             "2026-08-03T12:20",
+		"phase":               "Lateral Movement",
+		"description":         "Kerberoasted service account SPN from jumpbox.",
+		"operator":            "bob.red",
+		"sourceHost":          "203.0.113.10",
+		"destinationHost":     "dc02.corp.internal",
+		"tool":                "Rubeus",
+		"commands":            "Rubeus.exe kerberoast /nowrap",
+		"commandOutput":       "Ticket retrieved.",
+		"attackMappings":      "T1558.003",
+		"detectionStatus":     "blocked",
+		"timeToDetectSeconds": "15",
+		"detectionNotes":      "EDR quarantined Rubeus execution.",
+	}, cookie, "")
+	if r.Status != 200 {
+		t.Fatalf("update oplog failed: %d %s", r.Status, string(r.Raw))
+	}
+	auditDiff := e.scalar(`select concat_ws('|', previous_values->>'operator', new_values->>'operator', previous_values->>'detectionStatus', new_values->>'detectionStatus', new_values->>'timeToDetectSeconds') from audit_events where action = 'timeline.entry.updated' and target_id = $1`, entryID).(string)
+	if auditDiff != "alice.red|bob.red|alerted|blocked|15" {
+		t.Fatalf("unexpected audit diff: %s", auditDiff)
+	}
+
+	// 4. Create & list oplog entry via /api/v1/engagements/{id}/timeline.
+	r = e.do("POST", "/api/v1/engagements/"+eng+"/timeline", map[string]any{
+		"phase":               "Initial Access",
+		"description":         "Delivered macro payload over phish.",
+		"occurredAt":          "2026-08-03T01:00:00Z",
+		"endedAt":             "2026-08-03T01:05:00Z",
+		"operator":            "carol.red",
+		"sourceHost":          "198.51.100.22",
+		"destinationHost":     "wkstn-04.corp.internal",
+		"tool":                "Mythic",
+		"commands":            "shell whoami /priv",
+		"commandOutput":       "corp\\jdoe",
+		"attackMappings":      "T1566.001",
+		"detectionStatus":     "missed",
+		"detectionNotes":      "No email gateway alert observed.",
+		"timeToDetectSeconds": 0,
+	}, nil, apiKey)
+	if r.Status != 201 {
+		t.Fatalf("v1 create oplog failed: %d %s", r.Status, string(r.Raw))
+	}
+	data := r.Body["data"].(map[string]any)
+	if data["operator"] != "carol.red" || data["sourceHost"] != "198.51.100.22" || data["tool"] != "Mythic" || data["detectionStatus"] != "missed" || data["timeToDetectSeconds"] != float64(0) {
+		t.Fatalf("unexpected v1 response: %s", string(r.Raw))
+	}
+	// Reject invalid timeToDetectSeconds on v1.
+	if r := e.do("POST", "/api/v1/engagements/"+eng+"/timeline", map[string]any{
+		"phase": "Recon", "description": "Bad TTD", "timeToDetectSeconds": -1,
+	}, nil, apiKey); r.Status != 400 {
+		t.Fatalf("expected 400 for negative v1 timeToDetectSeconds, got %d %s", r.Status, string(r.Raw))
+	}
+	r = e.do("GET", "/api/v1/engagements/"+eng+"/timeline", nil, nil, apiKey)
+	if r.Status != 200 {
+		t.Fatalf("v1 list timeline failed: %d %s", r.Status, string(r.Raw))
+	}
+	items := r.Body["data"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 timeline items, got %d", len(items))
+	}
+}

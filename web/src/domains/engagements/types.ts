@@ -136,11 +136,20 @@ export type Note = {
 export type TimelineEvent = {
   id: string;
   occurredAt: string;
+  endedAt?: string | null;
   phase: string;
+  operator?: string | null;
+  sourceHost?: string | null;
+  destinationHost?: string | null;
+  tool?: string | null;
   description: string;
   commands: string | null;
+  commandOutput?: string | null;
   consultantId?: string | null;
   attackMappings: string[];
+  detectionStatus?: string | null;
+  detectionNotes?: string | null;
+  timeToDetectSeconds?: number | null;
   clientVisible: boolean;
 };
 

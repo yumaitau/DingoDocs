@@ -206,27 +206,39 @@ func scanTask(row pgx.Row) (Task, error) {
 // ---- timeline events -----------------------------------------------------
 
 type TimelineEvent struct {
-	ID             string  `json:"id"`
-	OrganisationID string  `json:"organisationId"`
-	EngagementID   string  `json:"engagementId"`
-	OccurredAt     db.Time `json:"occurredAt"`
-	Phase          string  `json:"phase"`
-	Description    string  `json:"description"`
-	Commands       *string `json:"commands"`
-	ConsultantID   *string `json:"consultantId"`
-	AttackMappings rawJSON `json:"attackMappings"`
-	ClientVisible  bool    `json:"clientVisible"`
-	CreatedAt      db.Time `json:"createdAt"`
+	ID                  string   `json:"id"`
+	OrganisationID      string   `json:"organisationId"`
+	EngagementID        string   `json:"engagementId"`
+	OccurredAt          db.Time  `json:"occurredAt"`
+	EndedAt             *db.Time `json:"endedAt,omitempty"`
+	Phase               string   `json:"phase"`
+	Operator            *string  `json:"operator,omitempty"`
+	SourceHost          *string  `json:"sourceHost,omitempty"`
+	DestinationHost     *string  `json:"destinationHost,omitempty"`
+	Tool                *string  `json:"tool,omitempty"`
+	Description         string   `json:"description"`
+	Commands            *string  `json:"commands"`
+	CommandOutput       *string  `json:"commandOutput,omitempty"`
+	ConsultantID        *string  `json:"consultantId"`
+	AttackMappings      rawJSON  `json:"attackMappings"`
+	DetectionStatus     *string  `json:"detectionStatus,omitempty"`
+	DetectionNotes      *string  `json:"detectionNotes,omitempty"`
+	TimeToDetectSeconds *int     `json:"timeToDetectSeconds,omitempty"`
+	ClientVisible       bool     `json:"clientVisible"`
+	CreatedAt           db.Time  `json:"createdAt"`
 }
 
-const timelineColumns = `id, organisation_id, engagement_id, occurred_at, phase, description, commands, consultant_id,
-attack_mappings::text, client_visible, created_at`
+const timelineColumns = `id, organisation_id, engagement_id, occurred_at, ended_at, phase, operator, source_host,
+destination_host, tool, description, commands, command_output, consultant_id, attack_mappings::text,
+detection_status, detection_notes, time_to_detect_seconds, client_visible, created_at`
 
 func scanTimeline(row pgx.Row) (TimelineEvent, error) {
 	var t TimelineEvent
 	var mappings *string
-	err := row.Scan(&t.ID, &t.OrganisationID, &t.EngagementID, &t.OccurredAt, &t.Phase, &t.Description, &t.Commands,
-		&t.ConsultantID, &mappings, &t.ClientVisible, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.OrganisationID, &t.EngagementID, &t.OccurredAt, &t.EndedAt, &t.Phase, &t.Operator,
+		&t.SourceHost, &t.DestinationHost, &t.Tool, &t.Description, &t.Commands, &t.CommandOutput,
+		&t.ConsultantID, &mappings, &t.DetectionStatus, &t.DetectionNotes, &t.TimeToDetectSeconds,
+		&t.ClientVisible, &t.CreatedAt)
 	t.AttackMappings = jsonOrNull(mappings)
 	return t, err
 }

@@ -1908,6 +1908,22 @@ function NotesSection({
   );
 }
 
+const DETECTION_STATUS_OPTIONS = [
+  { value: "", label: "Not recorded" },
+  { value: "detected", label: "Detected" },
+  { value: "alerted", label: "Alerted" },
+  { value: "blocked", label: "Blocked" },
+  { value: "missed", label: "Missed" },
+  { value: "not_tested", label: "Not tested" },
+] as const;
+
+function detectionTone(status: string) {
+  if (status === "blocked") return "success" as const;
+  if (status === "detected" || status === "alerted") return "warning" as const;
+  if (status === "missed") return "danger" as const;
+  return "neutral" as const;
+}
+
 function TimelineFields({
   entry,
   canShare,
@@ -1917,6 +1933,17 @@ function TimelineFields({
   canShare: boolean;
   timeZone: string;
 }) {
+  const hasOplog = Boolean(
+    entry?.endedAt ||
+    entry?.operator ||
+    entry?.sourceHost ||
+    entry?.destinationHost ||
+    entry?.tool ||
+    entry?.commandOutput ||
+    entry?.detectionStatus ||
+    entry?.detectionNotes ||
+    entry?.timeToDetectSeconds != null,
+  );
   return (
     <>
       <Field label="Occurred at">
@@ -1968,6 +1995,110 @@ function TimelineFields({
           defaultValue={entry?.attackMappings.join(", ")}
         />
       </Field>
+      <details
+        open={hasOplog}
+        className="rounded-lg border bg-[var(--mist)] p-3 sm:col-span-2"
+      >
+        <summary className="cursor-pointer text-sm font-medium text-slate-700">
+          Red-team oplog and detection details
+        </summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Field label="Operator">
+            <input
+              className={field}
+              name="operator"
+              maxLength={120}
+              placeholder="Operator handle or name"
+              defaultValue={entry?.operator ?? ""}
+            />
+          </Field>
+          <Field label="End time">
+            <input
+              className={field}
+              name="endedAt"
+              type="datetime-local"
+              defaultValue={toDateTimeLocalValue(
+                entry?.endedAt ?? null,
+                timeZone,
+              )}
+            />
+          </Field>
+          <Field label="Source host or IP">
+            <input
+              className={field}
+              name="sourceHost"
+              maxLength={240}
+              placeholder="203.0.113.10 or redirector-01"
+              defaultValue={entry?.sourceHost ?? ""}
+            />
+          </Field>
+          <Field label="Destination host or IP">
+            <input
+              className={field}
+              name="destinationHost"
+              maxLength={240}
+              placeholder="dc01.corp.local"
+              defaultValue={entry?.destinationHost ?? ""}
+            />
+          </Field>
+          <Field label="Tool">
+            <input
+              className={field}
+              name="tool"
+              maxLength={120}
+              placeholder="Sliver, Impacket, BloodHound"
+              defaultValue={entry?.tool ?? ""}
+            />
+          </Field>
+          <Field label="Detection outcome">
+            <select
+              className={field}
+              name="detectionStatus"
+              defaultValue={entry?.detectionStatus ?? ""}
+            >
+              {DETECTION_STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Time to detect (seconds)">
+            <input
+              className={field}
+              name="timeToDetectSeconds"
+              type="number"
+              min={0}
+              step={1}
+              placeholder="e.g. 120"
+              defaultValue={
+                entry?.timeToDetectSeconds != null
+                  ? String(entry.timeToDetectSeconds)
+                  : ""
+              }
+            />
+          </Field>
+          <Field label="Command output" wide>
+            <textarea
+              className={area}
+              name="commandOutput"
+              rows={3}
+              maxLength={10000}
+              defaultValue={entry?.commandOutput ?? ""}
+            />
+          </Field>
+          <Field label="Detection notes" wide>
+            <textarea
+              className={area}
+              name="detectionNotes"
+              rows={2}
+              maxLength={10000}
+              placeholder="SIEM alert ID, EDR telemetry, or analyst response"
+              defaultValue={entry?.detectionNotes ?? ""}
+            />
+          </Field>
+        </div>
+      </details>
       {canShare ? (
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -1993,6 +2124,7 @@ function TimelineSection({
   const [visibilityFilter, setVisibilityFilter] = useState<
     "" | "client" | "internal"
   >("");
+  const [detectionFilter, setDetectionFilter] = useState("");
   const readOnly =
     Boolean(workspace.engagement.archivedAt) ||
     workspace.engagement.status === "archived" ||
@@ -2007,8 +2139,16 @@ function TimelineSection({
   for (const member of workspace.members) {
     memberNames.set(member.userId, member.name);
   }
+  const approvedRules =
+    workspace.rules.find((rule) => Boolean(rule.approvedAt)) ??
+    workspace.rules[0];
+  const approvedSourceIps = new Set(
+    (approvedRules?.sourceIpAddresses ?? [])
+      .map((ip) => ip.trim().toLowerCase())
+      .filter(Boolean),
+  );
   const needle = search.trim().toLowerCase();
-  const hasFilter = Boolean(needle || visibilityFilter);
+  const hasFilter = Boolean(needle || visibilityFilter || detectionFilter);
   const filteredTimeline = hasFilter
     ? workspace.timeline.filter((entry) => {
         if (entry.id === editingId) return true;
@@ -2016,11 +2156,24 @@ function TimelineSection({
         if (visibilityFilter === "internal" && entry.clientVisible) {
           return false;
         }
+        if (
+          detectionFilter &&
+          (entry.detectionStatus ?? "") !== detectionFilter
+        ) {
+          return false;
+        }
         if (!needle) return true;
         return [
           entry.phase,
+          entry.operator ?? "",
+          entry.sourceHost ?? "",
+          entry.destinationHost ?? "",
+          entry.tool ?? "",
           entry.description,
           entry.commands ?? "",
+          entry.commandOutput ?? "",
+          entry.detectionStatus ?? "",
+          entry.detectionNotes ?? "",
           ...entry.attackMappings,
         ]
           .join(" ")
@@ -2032,7 +2185,7 @@ function TimelineSection({
     <Stack>
       <SectionHeader
         title="Attack timeline"
-        description="Timestamped testing activity preserves commands and client visibility state."
+        description="Timestamped testing activity and red-team oplog preserving commands, hosts, tools, detections, and client visibility."
         state={countLabel(workspace.timeline.length, "event")}
       />
       <AttackChain timeline={workspace.timeline} />
@@ -2068,7 +2221,7 @@ function TimelineSection({
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Phase, description, command, or ATT&CK ID"
+              placeholder="Phase, operator, host, tool, command, or ATT&CK ID"
               className={field}
             />
           </div>
@@ -2094,6 +2247,29 @@ function TimelineSection({
               <option value="internal">Internal only</option>
             </select>
           </div>
+          <div className="w-full sm:w-44">
+            <label
+              htmlFor="timeline-detection-filter"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Detection
+            </label>
+            <select
+              id="timeline-detection-filter"
+              value={detectionFilter}
+              onChange={(event) => setDetectionFilter(event.target.value)}
+              className={field}
+            >
+              <option value="">All outcomes</option>
+              {DETECTION_STATUS_OPTIONS.filter((opt) => opt.value !== "").map(
+                (opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
           {hasFilter ? (
             <>
               <Button
@@ -2102,6 +2278,7 @@ function TimelineSection({
                 onClick={() => {
                   setSearch("");
                   setVisibilityFilter("");
+                  setDetectionFilter("");
                 }}
               >
                 Reset
@@ -2131,6 +2308,11 @@ function TimelineSection({
           const authorName = entry.consultantId
             ? memberNames.get(entry.consultantId)
             : undefined;
+          const unlistedRoeSource = Boolean(
+            entry.sourceHost &&
+            approvedSourceIps.size > 0 &&
+            !approvedSourceIps.has(entry.sourceHost.trim().toLowerCase()),
+          );
           return (
             <article key={entry.id} className="border-b p-4 last:border-b-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2139,11 +2321,29 @@ function TimelineSection({
                   {entry.clientVisible ? (
                     <StatusPill tone="info">client visible</StatusPill>
                   ) : null}
+                  {entry.detectionStatus ? (
+                    <StatusPill tone={detectionTone(entry.detectionStatus)}>
+                      {entry.detectionStatus.replaceAll("_", " ")}
+                      {entry.timeToDetectSeconds != null
+                        ? ` (${entry.timeToDetectSeconds}s)`
+                        : ""}
+                    </StatusPill>
+                  ) : null}
+                  {unlistedRoeSource ? (
+                    <StatusPill tone="warning">unlisted RoE source</StatusPill>
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <time className="text-xs text-slate-500">
                     {formatDateTime(entry.occurredAt, timeZone)}
-                    {authorName ? ` · ${authorName}` : ""}
+                    {entry.endedAt
+                      ? ` to ${formatDateTime(entry.endedAt, timeZone)}`
+                      : ""}
+                    {entry.operator
+                      ? ` · ${entry.operator}`
+                      : authorName
+                        ? ` · ${authorName}`
+                        : ""}
                   </time>
                   {canDelete ? (
                     <Button
@@ -2177,6 +2377,18 @@ function TimelineSection({
                   ) : null}
                 </div>
               </div>
+              {entry.tool || entry.sourceHost || entry.destinationHost ? (
+                <p className="mt-1 font-mono text-xs text-slate-500">
+                  {[
+                    entry.tool ? `tool: ${entry.tool}` : "",
+                    entry.sourceHost || entry.destinationHost
+                      ? `${entry.sourceHost || "?"} -> ${entry.destinationHost || "?"}`
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              ) : null}
               <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
                 {entry.description}
               </p>
@@ -2193,6 +2405,22 @@ function TimelineSection({
                 <pre className="mt-2 overflow-x-auto rounded-md bg-slate-950 p-3 text-xs text-white">
                   {entry.commands}
                 </pre>
+              ) : null}
+              {entry.commandOutput ? (
+                <details className="mt-2 rounded-md border bg-[var(--mist)] p-2 text-xs">
+                  <summary className="cursor-pointer font-medium text-slate-700">
+                    Command output
+                  </summary>
+                  <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-xs text-slate-800">
+                    {entry.commandOutput}
+                  </pre>
+                </details>
+              ) : null}
+              {entry.detectionNotes ? (
+                <p className="mt-2 rounded-md border border-slate-200 bg-[var(--mist)] p-2 text-xs text-slate-700">
+                  <span className="font-medium">Detection notes:</span>{" "}
+                  {entry.detectionNotes}
+                </p>
               ) : null}
               {canDelete && editingId === entry.id ? (
                 <ActionForm

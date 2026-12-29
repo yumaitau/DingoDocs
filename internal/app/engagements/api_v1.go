@@ -758,9 +758,41 @@ func (h *handlers) createTimelineV1(w http.ResponseWriter, r *http.Request) {
 	phase := val.str(in, "phase", strSpec{trim: true, min: 1, max: 120})
 	description := val.str(in, "description", strSpec{trim: true, min: 1, max: 20_000})
 	occurredAt := val.str(in, "occurredAt", strSpec{datetime: true, optional: true})
+	endedAt := val.str(in, "endedAt", strSpec{datetime: true, optional: true})
+	operator := val.str(in, "operator", strSpec{trim: true, max: 120, optional: true})
+	sourceHost := val.str(in, "sourceHost", strSpec{trim: true, max: 240, optional: true})
+	destinationHost := val.str(in, "destinationHost", strSpec{trim: true, max: 240, optional: true})
+	tool := val.str(in, "tool", strSpec{trim: true, max: 120, optional: true})
 	commands := val.str(in, "commands", strSpec{trim: true, min: 1, max: 20_000, optional: true})
+	commandOutput := val.str(in, "commandOutput", strSpec{trim: true, max: 20_000, optional: true})
 	clientVisible := val.boolOpt(in, "clientVisible")
 	mappings := val.str(in, "attackMappings", strSpec{trim: true, max: 2_000, optional: true})
+	detectionStatus := val.str(in, "detectionStatus", strSpec{enum: DetectionStatuses, literalEmpty: true, optional: true})
+	detectionNotes := val.str(in, "detectionNotes", strSpec{trim: true, max: 20_000, optional: true})
+	var ttd *int
+	if rawTTD, present := in.get("timeToDetectSeconds"); present && rawTTD != nil && rawTTD != "" {
+		switch n := rawTTD.(type) {
+		case float64:
+			if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > 315_360_000 || n != math.Trunc(n) {
+				val.add([]any{"timeToDetectSeconds"}, "invalid_value", "timeToDetectSeconds must be a non-negative integer")
+			} else {
+				v := int(n)
+				ttd = &v
+			}
+		case string:
+			trimmed := strings.TrimSpace(n)
+			if trimmed != "" {
+				v, err := strconv.Atoi(trimmed)
+				if err != nil || v < 0 || v > 315_360_000 {
+					val.add([]any{"timeToDetectSeconds"}, "invalid_value", "timeToDetectSeconds must be a non-negative integer")
+				} else {
+					ttd = &v
+				}
+			}
+		default:
+			val.add([]any{"timeToDetectSeconds"}, "invalid_type", "timeToDetectSeconds must be a non-negative integer")
+		}
+	}
 	if err := val.err(); err != nil {
 		h.v1Error(w, r, err)
 		return
@@ -779,11 +811,22 @@ func (h *handlers) createTimelineV1(w http.ResponseWriter, r *http.Request) {
 		}
 		occurred = t
 	}
+	var ended *time.Time
+	if endedAt != nil {
+		t, perr := time.Parse(time.RFC3339Nano, *endedAt)
+		if perr != nil {
+			h.v1Error(w, r, errPlain("Invalid endedAt time value"))
+			return
+		}
+		ended = &t
+	}
 	var entry TimelineEvent
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		entry, err = h.s.CreateTimelineEntry(ctx, actorOf(actor), TimelineInput{
-			EngagementID: id, Phase: *phase, Description: *description, Commands: commands, ClientVisible: visible,
-			AttackMappings: deref(mappings), OccurredAt: occurred,
+			EngagementID: id, Phase: *phase, Description: *description, Commands: commands, CommandOutput: commandOutput,
+			ClientVisible: visible, AttackMappings: deref(mappings), OccurredAt: occurred, EndedAt: ended,
+			Operator: operator, SourceHost: sourceHost, DestinationHost: destinationHost, Tool: tool,
+			DetectionStatus: detectionStatus, DetectionNotes: detectionNotes, TimeToDetectSeconds: ttd,
 		})
 		return err
 	})
