@@ -70,7 +70,7 @@ DATABASE_URL="$DATABASE_URL" STORAGE_PROVIDER="$STORAGE_PROVIDER" dingodocs veri
 DATABASE_URL="$DATABASE_URL" STORAGE_PROVIDER="$STORAGE_PROVIDER" dingodocs verify-report-exports
 ```
 
-   For local storage, pass `LOCAL_STORAGE_ROOT="$LOCAL_STORAGE_ROOT"`; for S3, MinIO, R2, or Azure Blob Storage, pass the same `S3_*` or `AZURE_*` variables used by `dingodocs serve`. Use `--org <uuid>` to check one organisation, `--include-deleted` on `verify-evidence` to include soft-deleted non-destroyed evidence rows, or `--json` for machine-readable output.
+For local storage, pass `LOCAL_STORAGE_ROOT="$LOCAL_STORAGE_ROOT"`; for S3, MinIO, R2, or Azure Blob Storage, pass the same `S3_*` or `AZURE_*` variables used by `dingodocs serve`. Use `--org <uuid>` to check one organisation, `--include-deleted` on `verify-evidence` to include soft-deleted non-destroyed evidence rows, or `--json` for machine-readable output.
 
 6. Start one application instance (`dingodocs serve`) and verify:
    - Startup logs show `db.tenant_rls.active` (not `db.tenant_rls.inactive`).
