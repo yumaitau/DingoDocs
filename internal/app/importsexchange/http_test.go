@@ -930,4 +930,32 @@ values ($1, 'series-key', 1, 'Destination Series v1', 'Summary', 'Tech', 'low', 
 	if n := h.scalar(`select count(*) from risk_matrices where organisation_id = $1 and is_default = true`, orgA).(int64); n != 1 {
 		t.Fatalf("same-org colliding matrix copy left %d active default matrices, want 1", n)
 	}
+	if isDef := h.scalar(`select is_default from risk_matrices where id = $1`, existingMatV1).(bool); !isDef {
+		t.Fatalf("original default matrix %s lost is_default=true", existingMatV1)
+	}
+	if n := h.scalar(`select count(*) from risk_matrices where organisation_id = $1 and name like 'Default Matrix Series (%' and is_default = false`, orgA).(int64); n != 2 {
+		t.Fatalf("disambiguated colliding matrix copies with is_default=false = %d, want 2", n)
+	}
+
+	// Omitted `required` on a runbook template step must default to true.
+	omitReqRunbookID := newUUID()
+	omitReqBundle, err := json.Marshal(map[string]any{
+		"organisation": map[string]any{"id": orgA, "name": "Handover Source Firm"},
+		"runbookTemplates": []any{
+			map[string]any{"id": omitReqRunbookID, "name": "Omitted Required Runbook", "version": 1, "status": "published"},
+		},
+		"runbookTemplateSteps": []any{
+			map[string]any{"templateId": omitReqRunbookID, "position": 1, "title": "Default Required Step", "procedure": "Check default"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	omitMsg, omitErr := uploadJSON(cookieA, omitReqBundle, false)
+	if omitErr != "" || !strings.Contains(omitMsg, "runbooks=1") {
+		t.Fatalf("omitted-required runbook import failed: msg=%q err=%q", omitMsg, omitErr)
+	}
+	if req := h.scalar(`select st.required from runbook_template_steps st join runbook_templates rt on rt.id = st.template_id where rt.organisation_id = $1 and rt.name = 'Omitted Required Runbook' and st.position = 1`, orgA).(bool); !req {
+		t.Fatalf("runbook step with omitted required defaulted to false, want true")
+	}
 }

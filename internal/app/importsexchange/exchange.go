@@ -1175,7 +1175,7 @@ where runbook_templates.organisation_id = excluded.organisation_id`,
 				continue
 			}
 			required := true
-			if v := g("required"); v != nil {
+			if v := g("required"); v != nil && v != scanner.Undefined {
 				required = scanner.Truthy(v)
 			}
 			if _, err := q.Exec(ctx, `insert into runbook_template_steps (id, organisation_id, template_id, position, title, objective, procedure, expected_evidence, required)

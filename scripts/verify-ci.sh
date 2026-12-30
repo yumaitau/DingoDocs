@@ -182,7 +182,7 @@ go test ./...
 
 echo "==> [ci.yml:verify] pnpm --filter web test"
 if [ -n "${VITEST_MAX_WORKERS:-}" ]; then
-  pnpm --filter web test -- --maxWorkers="$VITEST_MAX_WORKERS"
+  pnpm --filter web test --maxWorkers="$VITEST_MAX_WORKERS"
 else
   pnpm --filter web test
 fi
