@@ -118,6 +118,9 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 		if tables["runbook_templates"], err = s.selectRows(ctx, "runbook_templates", "", byOrg+" and t.archived_at is null", args); err != nil {
 			return Export{}, err
 		}
+		if tables["runbook_template_steps"], err = s.loadRunbookTemplateSteps(ctx, org); err != nil {
+			return Export{}, err
+		}
 		if tables["risk_matrices"], err = s.selectRows(ctx, "risk_matrices", "", byOrg+" and t.superseded_at is null", args); err != nil {
 			return Export{}, err
 		}
@@ -197,6 +200,7 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 		payload.Set("notes", notes)
 		payload.Set("findingTemplates", objs(tables["finding_templates"]))
 		payload.Set("runbookTemplates", objs(tables["runbook_templates"]))
+		payload.Set("runbookTemplateSteps", objs(tables["runbook_template_steps"]))
 		payload.Set("riskMatrices", keep(tables["risk_matrices"]))
 		payload.Set("members", members)
 		payload.Set("clientContacts", keep(tables["client_contacts"]))
@@ -514,6 +518,49 @@ func isoDateOrNil(v any) (any, error) {
 		return nil, err
 	}
 	return t.Format("2006-01-02"), nil
+}
+
+func (s *service) loadRunbookTemplateSteps(ctx context.Context, organisationID string) ([]*scanner.Obj, error) {
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select st.id::text, st.organisation_id::text, st.template_id::text,
+  st.position, st.title, st.objective, st.procedure, st.expected_evidence, st.required
+from runbook_template_steps st
+join runbook_templates rt on rt.id = st.template_id and rt.organisation_id = st.organisation_id
+where st.organisation_id = $1 and rt.archived_at is null
+order by st.template_id, st.position`, organisationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*scanner.Obj{}
+	for rows.Next() {
+		var id, orgID, templateID, title, procedure string
+		var position int
+		var objective, expectedEvidence *string
+		var required bool
+		if err := rows.Scan(&id, &orgID, &templateID, &position, &title, &objective, &procedure, &expectedEvidence, &required); err != nil {
+			return nil, err
+		}
+		o := scanner.NewObj()
+		o.Set("id", id)
+		o.Set("organisationId", orgID)
+		o.Set("templateId", templateID)
+		o.Set("position", float64(position))
+		o.Set("title", title)
+		if objective != nil {
+			o.Set("objective", *objective)
+		} else {
+			o.Set("objective", nil)
+		}
+		o.Set("procedure", procedure)
+		if expectedEvidence != nil {
+			o.Set("expectedEvidence", *expectedEvidence)
+		} else {
+			o.Set("expectedEvidence", nil)
+		}
+		o.Set("required", required)
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }
 
 func (s *service) resolveImportID(ctx context.Context, organisationID, table, candidate string, crossOrg bool) (string, error) {
@@ -949,6 +996,7 @@ where scope_items.organisation_id = excluded.organisation_id and scope_items.eng
 		}
 		type preparedSeriesItem struct {
 			row      any
+			sourceID string
 			targetID string
 			version  any
 			baseKey  string
@@ -1069,12 +1117,13 @@ where finding_templates.organisation_id = excluded.organisation_id`,
 				return err
 			}
 			baseName := textOr(g("name"), "Imported runbook")
-			preparedRunbooks = append(preparedRunbooks, preparedSeriesItem{row: row, targetID: targetID, version: version, baseKey: baseName})
+			preparedRunbooks = append(preparedRunbooks, preparedSeriesItem{row: row, sourceID: sourceID, targetID: targetID, version: version, baseKey: baseName})
 			runbookSeries[baseName] = append(runbookSeries[baseName], struct {
 				targetID string
 				version  any
 			}{targetID: targetID, version: version})
 		}
+		runbookIDMap := map[string]string{}
 		runbookNameMap := map[string]string{}
 		usedRunbookNames := map[string]bool{}
 		for _, item := range preparedRunbooks {
@@ -1092,6 +1141,7 @@ where finding_templates.organisation_id = excluded.organisation_id`,
 			if runbookName != item.baseKey {
 				targetID = newUUID()
 			}
+			runbookIDMap[item.sourceID] = targetID
 			g := func(k string) any { return scanner.Get(item.row, k) }
 			if _, err := q.Exec(ctx, `insert into runbook_templates (id, organisation_id, name, description, assessment_types, tags,
   version, status, created_by, updated_at)
@@ -1104,6 +1154,39 @@ where runbook_templates.organisation_id = excluded.organisation_id`,
 				return err
 			}
 			counts.Runbooks++
+		}
+
+		runbookStepRows, err := jsIterate(scanner.Get(bundle, "runbookTemplateSteps"), "bundle.runbookTemplateSteps")
+		if err != nil {
+			return err
+		}
+		for idx, row := range runbookStepRows {
+			templateID := runbookIDMap[asUUID(scanner.Get(row, "templateId"))]
+			if templateID == "" {
+				continue
+			}
+			g := func(k string) any { return scanner.Get(row, k) }
+			posAny, err := numberOr(g("position"), float64(idx+1))
+			if err != nil {
+				return err
+			}
+			pos := posAny.(int64)
+			if pos < 1 {
+				continue
+			}
+			required := true
+			if v := g("required"); v != nil {
+				required = scanner.Truthy(v)
+			}
+			if _, err := q.Exec(ctx, `insert into runbook_template_steps (id, organisation_id, template_id, position, title, objective, procedure, expected_evidence, required)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+on conflict (template_id, position) do update set title = excluded.title, objective = excluded.objective,
+  procedure = excluded.procedure, expected_evidence = excluded.expected_evidence, required = excluded.required
+where runbook_template_steps.organisation_id = excluded.organisation_id`,
+				newUUID(), org, templateID, pos, textOr(g("title"), "Imported step"), nullableText(g("objective")),
+				textOr(g("procedure"), ""), nullableText(g("expectedEvidence")), required); err != nil {
+				return err
+			}
 		}
 
 		matrixRows, err := jsIterate(scanner.Get(bundle, "riskMatrices"), "bundle.riskMatrices")
@@ -1165,9 +1248,9 @@ where runbook_templates.organisation_id = excluded.organisation_id`,
 				}
 			}
 			isDefault := scanner.Truthy(g("isDefault"))
-			if crossOrg {
-				// Never let a handover bundle hijack the receiving
-				// organisation's default risk matrix.
+			if crossOrg || matrixName != item.baseKey {
+				// Never let a handover bundle or a disambiguated collision copy
+				// hijack or duplicate the organisation's default risk matrix.
 				isDefault = false
 			}
 			if _, err := q.Exec(ctx, `insert into risk_matrices (id, organisation_id, client_id, name, definition, is_default, version, created_by)

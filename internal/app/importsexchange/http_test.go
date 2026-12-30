@@ -644,8 +644,12 @@ values ($1, $2, $3, 'Portal Scope', 'web_application', 'https://portal.handover.
 values ($1, $2, 'HAND-001', 'Handover Finding', 'published', true, now(), 'high')`, orgA, engA)
 	h.exec(`insert into finding_templates (organisation_id, stable_key, version, title, summary, technical_description, severity, remediation)
 values ($1, 'shared-key', 1, 'Shared Template', 'Summary', 'Tech', 'high', 'Fix')`, orgA)
-	h.exec(`insert into runbook_templates (organisation_id, name, version, status, created_by)
-values ($1, 'Shared Runbook', 1, 'published', $2)`, orgA, ownerA)
+	runbookA := newUUID()
+	runbookStepA := newUUID()
+	h.exec(`insert into runbook_templates (id, organisation_id, name, version, status, created_by)
+values ($1, $2, 'Shared Runbook', 1, 'published', $3)`, runbookA, orgA, ownerA)
+	h.exec(`insert into runbook_template_steps (id, organisation_id, template_id, position, title, objective, procedure, expected_evidence, required)
+values ($1, $2, $3, 1, 'Verify Auth', 'Confirm auth controls', 'Test login bypass vectors', 'HTTP capture', true)`, runbookStepA, orgA, runbookA)
 	h.exec(`insert into risk_matrices (organisation_id, name, definition, is_default, version, created_by)
 values ($1, 'Standard Matrix', '{"likelihood":[],"impact":[],"ratings":[]}'::jsonb, true, 1, $2)`, orgA, ownerA)
 
@@ -710,6 +714,18 @@ values ($1, 'Standard Matrix', '{"likelihood":[],"impact":[],"ratings":[]}'::jso
 	}
 	if n := h.scalar(`select count(*) from risk_matrices where organisation_id = $1 and is_default = true`, orgB).(int64); n != 0 {
 		t.Fatalf("cross-org import must not mark imported risk matrix as default, got %d", n)
+	}
+	// Imported published runbook must arrive with its steps mapped to the new
+	// template ID and fresh step IDs so ApplyRunbookTemplate can use it.
+	var importedRunbookID, importedStepID, importedStepTitle string
+	if err := h.pool.QueryRow(h.ctx, `select rt.id::text, st.id::text, st.title
+from runbook_templates rt
+join runbook_template_steps st on st.template_id = rt.id and st.organisation_id = rt.organisation_id
+where rt.organisation_id = $1 and rt.status = 'published' and st.position = 1`, orgB).Scan(&importedRunbookID, &importedStepID, &importedStepTitle); err != nil {
+		t.Fatalf("imported published runbook missing step: %v", err)
+	}
+	if importedRunbookID == runbookA || importedStepID == runbookStepA || importedStepTitle != "Verify Auth" {
+		t.Fatalf("imported runbook step = (%s, %s, %q), want fresh IDs and title 'Verify Auth'", importedRunbookID, importedStepID, importedStepTitle)
 	}
 	var fStatus string
 	var fVisible bool
@@ -887,5 +903,31 @@ values ($1, 'series-key', 1, 'Destination Series v1', 'Summary', 'Tech', 'low', 
 	}
 	if sameImpKey1 == "same-org-series" || sameImpKey1 != sameImpKey2 {
 		t.Fatalf("same-org partial-collision template history split: v1=%q v2=%q, want same non-'same-org-series' key", sameImpKey1, sameImpKey2)
+	}
+
+	// Same-organisation partial collision on a default risk matrix must clear
+	// is_default on the disambiguated copy so the organisation does not end up
+	// with duplicate active default matrices.
+	existingMatV1, existingMatV2 := newUUID(), newUUID()
+	h.exec(`update risk_matrices set is_default = false where organisation_id = $1`, orgA)
+	h.exec(`insert into risk_matrices (id, organisation_id, name, definition, is_default, version, created_by) values
+($1, $3, 'Default Matrix Series', '{"likelihood":[],"impact":[],"ratings":[]}'::jsonb, true, 1, $4),
+($2, $3, 'Default Matrix Series', '{"likelihood":[],"impact":[],"ratings":[]}'::jsonb, false, 2, $4)`, existingMatV1, existingMatV2, orgA, ownerA)
+	sameMatBundle, err := json.Marshal(map[string]any{
+		"organisation": map[string]any{"id": orgA, "name": "Handover Source Firm"},
+		"riskMatrices": []any{
+			map[string]any{"id": existingMatV1, "name": "Default Matrix Series", "version": 1, "isDefault": true, "definition": map[string]any{"likelihood": []any{}, "impact": []any{}, "ratings": []any{}}},
+			map[string]any{"id": newUUID(), "name": "Default Matrix Series", "version": 2, "isDefault": false, "definition": map[string]any{"likelihood": []any{}, "impact": []any{}, "ratings": []any{}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameMatMsg, sameMatErr := uploadJSON(cookieA, sameMatBundle, false)
+	if sameMatErr != "" || !strings.Contains(sameMatMsg, "matrices=2") {
+		t.Fatalf("same-org partial-collision matrix import failed: msg=%q err=%q", sameMatMsg, sameMatErr)
+	}
+	if n := h.scalar(`select count(*) from risk_matrices where organisation_id = $1 and is_default = true`, orgA).(int64); n != 1 {
+		t.Fatalf("same-org colliding matrix copy left %d active default matrices, want 1", n)
 	}
 }
