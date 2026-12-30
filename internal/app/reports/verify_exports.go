@@ -723,13 +723,15 @@ func docxFindingHasSeverity(text string, f FindingModel) bool {
 	wantHeading := normalizeDOCXExpected(f.Identifier + ": " + f.Title)
 	wantSev := strings.ToUpper(displayLabel(f.Severity))
 	wantSevRaw := strings.ToUpper(strings.TrimSpace(f.Severity))
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		if strings.TrimSpace(line) != strings.TrimSpace(wantHeading) {
-			continue
+	rest := text
+	for {
+		idx := strings.Index(rest, wantHeading)
+		if idx < 0 {
+			return false
 		}
-		for j := i + 1; j < len(lines) && j <= i+3; j++ {
-			next := strings.ToUpper(strings.TrimSpace(lines[j]))
+		after := rest[idx+len(wantHeading):]
+		for _, line := range strings.Split(after, "\n") {
+			next := strings.ToUpper(strings.TrimSpace(line))
 			if next == "" {
 				continue
 			}
@@ -738,8 +740,8 @@ func docxFindingHasSeverity(text string, f FindingModel) bool {
 			}
 			break
 		}
+		rest = after
 	}
-	return false
 }
 
 func decodeStringMap(raw []byte) map[string]string {
