@@ -204,7 +204,11 @@ func VerifyExports(ctx context.Context, database *db.DB, store storage.Provider,
 	if store == nil {
 		return nil, errors.New("storage provider is not configured")
 	}
-	if err := store.HealthCheck(ctx); err != nil {
+	if rh, ok := store.(storage.ReadHealthChecker); ok {
+		if err := rh.ReadHealthCheck(ctx); err != nil {
+			return nil, fmt.Errorf("storage provider health check failed: %w", err)
+		}
+	} else if err := store.HealthCheck(ctx); err != nil {
 		return nil, fmt.Errorf("storage provider health check failed: %w", err)
 	}
 	statuses := opts.Statuses
@@ -472,6 +476,9 @@ func verifyOneVersion(
 }
 
 func isMissingObjectError(ctx context.Context, store storage.Provider, key string, getErr error) bool {
+	if errors.Is(getErr, os.ErrPermission) {
+		return false
+	}
 	if errors.Is(getErr, os.ErrNotExist) {
 		return true
 	}
@@ -546,7 +553,6 @@ func verifyExportFormatContent(format string, data, rawContent []byte, model *Do
 		}
 	case "html":
 		body := string(data)
-		lowerBody := strings.ToLower(body)
 		containsHTML := func(s string) bool {
 			return strings.Contains(body, escapeHTML(s)) || strings.Contains(body, s)
 		}
@@ -561,8 +567,8 @@ func verifyExportFormatContent(format string, data, rawContent []byte, model *Do
 				if title := strings.TrimSpace(f.Title); title != "" && !containsHTML(title) {
 					return "stale_content", fmt.Sprintf("HTML export is missing finding title %q (%s)", title, f.Identifier)
 				}
-				if sev := strings.ToLower(strings.TrimSpace(f.Severity)); sev != "" && !strings.Contains(lowerBody, sev) {
-					return "stale_content", fmt.Sprintf("HTML export is missing severity %q for finding %s", f.Severity, f.Identifier)
+				if sev := strings.TrimSpace(f.Severity); sev != "" && !htmlFindingHasSeverity(body, f) {
+					return "stale_content", fmt.Sprintf("HTML export is missing severity %q on finding %s", f.Severity, f.Identifier)
 				}
 			}
 		}
@@ -578,7 +584,6 @@ func verifyExportFormatContent(format string, data, rawContent []byte, model *Do
 		}
 	case "markdown":
 		body := string(data)
-		lowerBody := strings.ToLower(body)
 		if title := strings.TrimSpace(model.Title); title != "" && !strings.Contains(body, title) {
 			return "stale_content", fmt.Sprintf("Markdown export is missing report title %q", title)
 		}
@@ -590,17 +595,17 @@ func verifyExportFormatContent(format string, data, rawContent []byte, model *Do
 				if title := strings.TrimSpace(f.Title); title != "" && !strings.Contains(body, title) {
 					return "stale_content", fmt.Sprintf("Markdown export is missing finding title %q (%s)", title, f.Identifier)
 				}
-				if sev := strings.ToLower(strings.TrimSpace(f.Severity)); sev != "" && !strings.Contains(lowerBody, sev) {
-					return "stale_content", fmt.Sprintf("Markdown export is missing severity %q for finding %s", f.Severity, f.Identifier)
+				if sev := strings.TrimSpace(f.Severity); sev != "" && !markdownFindingHasSeverity(body, f) {
+					return "stale_content", fmt.Sprintf("Markdown export is missing severity %q on finding %s", f.Severity, f.Identifier)
 				}
 			}
 		}
 		if modelHasSectionType(model, "recommendations") {
 			for _, rec := range model.Recommendations {
-				if id := strings.TrimSpace(rec.Identifier); id != "" && !strings.Contains(body, id) {
+				if id := strings.TrimSpace(rec.Identifier); id != "" && !containsMarkdownCell(body, id) {
 					return "stale_content", fmt.Sprintf("Markdown export is missing recommendation %s", id)
 				}
-				if title := strings.TrimSpace(rec.Title); title != "" && !strings.Contains(body, title) {
+				if title := strings.TrimSpace(rec.Title); title != "" && !containsMarkdownCell(body, title) {
 					return "stale_content", fmt.Sprintf("Markdown export is missing recommendation title %q (%s)", title, rec.Identifier)
 				}
 			}
@@ -610,30 +615,29 @@ func verifyExportFormatContent(format string, data, rawContent []byte, model *Do
 		if err != nil {
 			return "corrupt_format", "DOCX export is not a valid archive: " + err.Error()
 		}
-		lowerText := strings.ToLower(text)
-		if title := strings.TrimSpace(model.Title); title != "" && !strings.Contains(text, title) {
-			return "stale_content", fmt.Sprintf("DOCX export is missing report title %q", title)
+		if title := normalizeDOCXExpected(strings.TrimSpace(model.Title)); title != "" && !strings.Contains(text, title) {
+			return "stale_content", fmt.Sprintf("DOCX export is missing report title %q", model.Title)
 		}
 		if modelHasSectionType(model, "findings") {
 			for _, f := range model.Findings {
-				if id := strings.TrimSpace(f.Identifier); id != "" && !strings.Contains(text, id) {
-					return "stale_content", fmt.Sprintf("DOCX export is missing finding %s", id)
+				if id := normalizeDOCXExpected(strings.TrimSpace(f.Identifier)); id != "" && !strings.Contains(text, id) {
+					return "stale_content", fmt.Sprintf("DOCX export is missing finding %s", f.Identifier)
 				}
-				if title := strings.TrimSpace(f.Title); title != "" && !strings.Contains(text, title) {
-					return "stale_content", fmt.Sprintf("DOCX export is missing finding title %q (%s)", title, f.Identifier)
+				if title := normalizeDOCXExpected(strings.TrimSpace(f.Title)); title != "" && !strings.Contains(text, title) {
+					return "stale_content", fmt.Sprintf("DOCX export is missing finding title %q (%s)", f.Title, f.Identifier)
 				}
-				if sev := strings.ToLower(strings.TrimSpace(f.Severity)); sev != "" && !strings.Contains(lowerText, sev) {
-					return "stale_content", fmt.Sprintf("DOCX export is missing severity %q for finding %s", f.Severity, f.Identifier)
+				if sev := strings.TrimSpace(f.Severity); sev != "" && !docxFindingHasSeverity(text, f) {
+					return "stale_content", fmt.Sprintf("DOCX export is missing severity %q on finding %s", f.Severity, f.Identifier)
 				}
 			}
 		}
 		if modelHasSectionType(model, "recommendations") {
 			for _, rec := range model.Recommendations {
-				if id := strings.TrimSpace(rec.Identifier); id != "" && !strings.Contains(text, id) {
-					return "stale_content", fmt.Sprintf("DOCX export is missing recommendation %s", id)
+				if id := normalizeDOCXExpected(strings.TrimSpace(rec.Identifier)); id != "" && !strings.Contains(text, id) {
+					return "stale_content", fmt.Sprintf("DOCX export is missing recommendation %s", rec.Identifier)
 				}
-				if title := strings.TrimSpace(rec.Title); title != "" && !strings.Contains(text, title) {
-					return "stale_content", fmt.Sprintf("DOCX export is missing recommendation title %q (%s)", title, rec.Identifier)
+				if title := normalizeDOCXExpected(strings.TrimSpace(rec.Title)); title != "" && !strings.Contains(text, title) {
+					return "stale_content", fmt.Sprintf("DOCX export is missing recommendation title %q (%s)", rec.Title, rec.Identifier)
 				}
 			}
 		}
@@ -643,6 +647,99 @@ func verifyExportFormatContent(format string, data, rawContent []byte, model *Do
 		}
 	}
 	return "", ""
+}
+
+func normalizeDOCXExpected(v string) string {
+	v = strings.ReplaceAll(strings.ReplaceAll(v, "\r\n", "\n"), "\r", "\n")
+	return stripInvalidXML(v)
+}
+
+func containsMarkdownCell(body, s string) bool {
+	return strings.Contains(body, markdownCellReplacer.Replace(s)) || strings.Contains(body, s)
+}
+
+func htmlFindingHasSeverity(body string, f FindingModel) bool {
+	wantSev := strings.ToLower(displayLabel(f.Severity))
+	wantHeadingEsc := "<h3>" + escapeHTML(f.Identifier) + ": " + escapeHTML(f.Title) + "</h3>"
+	wantHeadingRaw := "<h3>" + f.Identifier + ": " + f.Title + "</h3>"
+	const marker = `<article class="finding">`
+	rest := body
+	for {
+		idx := strings.Index(rest, marker)
+		if idx < 0 {
+			return false
+		}
+		rest = rest[idx+len(marker):]
+		end := strings.Index(rest, "</article>")
+		block := rest
+		if end >= 0 {
+			block = rest[:end]
+		}
+		if !strings.Contains(block, wantHeadingEsc) && !strings.Contains(block, wantHeadingRaw) {
+			continue
+		}
+		sevStart := strings.Index(block, `<span class="severity">`)
+		if sevStart < 0 {
+			continue
+		}
+		after := block[sevStart+len(`<span class="severity">`):]
+		sevEnd := strings.Index(after, "</span>")
+		if sevEnd < 0 {
+			continue
+		}
+		got := strings.ToLower(strings.TrimSpace(after[:sevEnd]))
+		if got == wantSev || got == strings.ToLower(strings.TrimSpace(f.Severity)) {
+			return true
+		}
+	}
+}
+
+func markdownFindingHasSeverity(body string, f FindingModel) bool {
+	wantHeading := "### " + f.Identifier + ": " + f.Title
+	wantSev := strings.ToLower("**Severity:** " + displayLabel(f.Severity))
+	wantSevRaw := strings.ToLower("**Severity:** " + strings.TrimSpace(f.Severity))
+	rest := body
+	for {
+		idx := strings.Index(rest, wantHeading)
+		if idx < 0 {
+			return false
+		}
+		after := rest[idx+len(wantHeading):]
+		next := len(after)
+		for _, sep := range []string{"\n### ", "\n## "} {
+			if p := strings.Index(after, sep); p >= 0 && p < next {
+				next = p
+			}
+		}
+		block := strings.ToLower(after[:next])
+		if strings.Contains(block, wantSev) || strings.Contains(block, wantSevRaw) {
+			return true
+		}
+		rest = after
+	}
+}
+
+func docxFindingHasSeverity(text string, f FindingModel) bool {
+	wantHeading := normalizeDOCXExpected(f.Identifier + ": " + f.Title)
+	wantSev := strings.ToUpper(displayLabel(f.Severity))
+	wantSevRaw := strings.ToUpper(strings.TrimSpace(f.Severity))
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) != strings.TrimSpace(wantHeading) {
+			continue
+		}
+		for j := i + 1; j < len(lines) && j <= i+3; j++ {
+			next := strings.ToUpper(strings.TrimSpace(lines[j]))
+			if next == "" {
+				continue
+			}
+			if strings.HasPrefix(next, wantSev) || strings.HasPrefix(next, wantSevRaw) {
+				return true
+			}
+			break
+		}
+	}
+	return false
 }
 
 func decodeStringMap(raw []byte) map[string]string {

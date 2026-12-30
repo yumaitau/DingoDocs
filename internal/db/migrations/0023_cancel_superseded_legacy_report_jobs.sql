@@ -1,7 +1,8 @@
 -- Cancel superseded or stale pre-0022 tokenless report.generate jobs so
--- upgrading with multiple queued/retrying legacy jobs on the same version
--- runs only the newest requested job (for example pdf+docx) rather than letting
--- an older retrying html-only job complete first and fence out the newer job.
+-- upgrading with multiple queued/retrying/running legacy jobs on the same
+-- version keeps only the newest requested job (for example pdf+docx) rather
+-- than letting an older retrying html-only job complete first and fence out
+-- the newer job.
 WITH ranked AS (
 	SELECT id,
 	       row_number() OVER (
@@ -10,7 +11,7 @@ WITH ranked AS (
 	       ) AS rn
 	FROM background_jobs
 	WHERE type = 'report.generate'
-	  AND status IN ('queued', 'retrying')
+	  AND status IN ('queued', 'retrying', 'running')
 	  AND coalesce(payload->>'renderToken', '') = ''
 	  AND payload ? 'reportVersionId'
 )
@@ -21,6 +22,7 @@ SET status = 'cancelled',
     last_error = 'Superseded by a newer report generation request (migration 0023)'
 FROM ranked
 WHERE bj.id = ranked.id
+  AND bj.status IN ('queued', 'retrying')
   AND ranked.rn > 1;
 --> statement-breakpoint
 UPDATE background_jobs bj

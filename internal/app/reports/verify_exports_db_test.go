@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -137,13 +139,14 @@ values ($1::uuid, $2, $3, 'VEX-001', 'Verified finding', 'published', 'high', 'F
 	if err := f.svc.GenerateJobForOrg(f.ctx, f.orgA, staleVersionID, []string{"html", "markdown", "docx", "json"}); err != nil {
 		t.Fatal(err)
 	}
-	// Mutate finding severity, title, and remediation in stored content without regenerating exports.
+	// Mutate ONLY finding severity (keeping report title, finding identifier,
+	// and finding title unchanged) to verify severity matching checks each
+	// finding's own block rather than matching the severity-ratings legend.
 	var rawContent []byte
 	if err := f.pool.QueryRow(f.ctx, `select content from report_versions where id = $1`, staleVersionID).Scan(&rawContent); err != nil {
 		t.Fatal(err)
 	}
-	mutated := strings.ReplaceAll(string(rawContent), `"Verified finding"`, `"Rewritten Finding Title"`)
-	mutated = strings.ReplaceAll(mutated, `"Fix it."`, `"Updated remediation guidance."`)
+	mutated := strings.ReplaceAll(string(rawContent), `"Fix it."`, `"Updated remediation guidance."`)
 	mutated = strings.ReplaceAll(mutated, `"severity":"high"`, `"severity":"critical"`)
 	mutated = strings.ReplaceAll(mutated, `"severity": "high"`, `"severity": "critical"`)
 	f.exec(`update reports set status = 'approved' where id = $1`, staleReportID)
@@ -233,7 +236,85 @@ values ($1::uuid, $2, $3, 'VEX-001', 'Verified finding', 'published', 'high', 'F
 	if _, err := VerifyExports(f.ctx, f.svc.DB, failingHealthStore{err: errors.New("connection refused")}, VerifyExportsOptions{OrganisationID: f.orgA}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "health check failed") {
 		t.Fatalf("storage outage err = %v, want health check failure", err)
 	}
+
+	// Read-only storage checks: a store whose ReadHealthCheck succeeds even when
+	// writable HealthCheck fails (e.g. a read-only local mount) must audit cleanly,
+	// and permission errors on Get must report storage_error instead of missing_object.
+	roStore := readOnlyWrapStore{Provider: f.store, writeHealthErr: os.ErrPermission}
+	if _, err := VerifyExports(f.ctx, f.svc.DB, roStore, VerifyExportsOptions{OrganisationID: f.orgA}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("read-only store audit unexpectedly failed: %v", err)
+	}
+	permStore := permDeniedGetStore{Provider: f.store, deniedKey: cleanKeys["html"]}
+	permRes, err := VerifyExports(f.ctx, f.svc.DB, permStore, VerifyExportsOptions{OrganisationID: f.orgA}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("permDeniedGetStore audit err = %v", err)
+	}
+	foundStorageErr := false
+	for _, iss := range permRes.Issues {
+		if iss.ReportVersionID == cleanVersionID && iss.Format == "html" && iss.Code == "storage_error" {
+			foundStorageErr = true
+		}
+	}
+	if !foundStorageErr {
+		t.Fatalf("permission-denied Get was not reported as storage_error: %+v", permRes.Issues)
+	}
+
+	// Fresh exports with pipe-containing recommendation titles (Markdown) and
+	// internal CRLF titles (DOCX) must pass with zero false positives.
+	specialModel := &DocumentModel{
+		ReportID: "r-special", ReportVersionID: "v-special", Version: 1,
+		Title: "Audit\r\nReport",
+		Theme: Theme{PrimaryColour: "#174b6b", AccentColour: "#d59b2d", BodyFont: "Arial", HeadingFont: "Arial", BodySize: 11, ShowPageNumbers: true},
+		Sections: []ModelSection{
+			{Definition: sec("recs", "recommendations", "Recommendations")},
+			{Definition: sec("findings", "findings", "Findings")},
+		},
+		Findings: []FindingModel{
+			{Identifier: "SP-001", Title: "A | B\r\nIssue", Severity: "high", Status: "published", Remediation: ptr("Fix A | B")},
+		},
+		Recommendations: []Recommendation{
+			{Identifier: "SP-001", Title: "A | B\r\nIssue", Severity: "high", Remediation: "Fix A | B"},
+		},
+	}
+	specialRaw, _ := json.Marshal(specialModel)
+	for _, format := range []string{"html", "markdown", "docx", "json"} {
+		rendered, err := renderStored(specialRaw, specialModel, format)
+		if err != nil {
+			t.Fatalf("renderStored(%s) err = %v", format, err)
+		}
+		if code, detail := verifyExportFormatContent(format, rendered, specialRaw, specialModel); code != "" {
+			t.Fatalf("fresh %s export with pipe/CRLF triggered false positive %s: %s", format, code, detail)
+		}
+	}
+	_ = filepath.Clean(".")
 	_ = time.Second
+}
+
+type readOnlyWrapStore struct {
+	storage.Provider
+	writeHealthErr error
+}
+
+func (s readOnlyWrapStore) HealthCheck(context.Context) error     { return s.writeHealthErr }
+func (s readOnlyWrapStore) ReadHealthCheck(context.Context) error { return nil }
+
+type permDeniedGetStore struct {
+	storage.Provider
+	deniedKey string
+}
+
+func (s permDeniedGetStore) ReadHealthCheck(context.Context) error { return nil }
+func (s permDeniedGetStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	if key == s.deniedKey {
+		return nil, &os.PathError{Op: "open", Path: key, Err: os.ErrPermission}
+	}
+	return s.Provider.Get(ctx, key)
+}
+func (s permDeniedGetStore) Exists(ctx context.Context, key string) (bool, error) {
+	if key == s.deniedKey {
+		return false, nil // mirrors Local.Exists suppressing traversal error
+	}
+	return s.Provider.Exists(ctx, key)
 }
 
 type failingHealthStore struct{ err error }

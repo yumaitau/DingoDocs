@@ -1185,11 +1185,25 @@ func TestMigration0023CancelsSupersededLegacyReportJobs(t *testing.T) {
 	oldJobID := uuid.NewString()
 	newJobID := uuid.NewString()
 	staleTargetVersionID := uuid.NewString()
+	// Also verify a second report version where an older retrying html job
+	// coexists with a newer crashed 'running' pdf+docx job: migration 0023 must
+	// rank the running job newest, cancel the older retrying job, and leave the
+	// running job intact so its lease-expiry retry generates pdf+docx.
+	reportID2 := h.createReport(t, "Legacy Running Newer Job")
+	var versionID2 string
+	if err := h.pool.QueryRow(h.ctx, `select id::text from report_versions where report_id = $1 and version = 1`, reportID2).Scan(&versionID2); err != nil {
+		t.Fatal(err)
+	}
+	h.exec(`update report_versions set render_status = 'running', render_token = null, render_attempt_token = null where id = $1`, versionID2)
+	oldRetry2 := uuid.NewString()
+	newerRunning2 := uuid.NewString()
 	h.exec(`insert into background_jobs (id, organisation_id, type, status, payload, created_at) values
 ($1, $4, 'report.generate', 'retrying', jsonb_build_object('reportVersionId', $5::text, 'formats', jsonb_build_array('html')), now() - interval '5 minutes'),
 ($2, $4, 'report.generate', 'queued', jsonb_build_object('reportVersionId', $5::text, 'formats', jsonb_build_array('pdf', 'docx')), now() - interval '1 minute'),
-($3, $4, 'report.generate', 'retrying', jsonb_build_object('reportVersionId', $6::text, 'formats', jsonb_build_array('html')), now() - interval '2 minutes')`,
-		oldJobID, newJobID, uuid.NewString(), h.orgA, versionID, staleTargetVersionID)
+($3, $4, 'report.generate', 'retrying', jsonb_build_object('reportVersionId', $6::text, 'formats', jsonb_build_array('html')), now() - interval '2 minutes'),
+($7, $4, 'report.generate', 'retrying', jsonb_build_object('reportVersionId', $9::text, 'formats', jsonb_build_array('html')), now() - interval '6 minutes'),
+($8, $4, 'report.generate', 'running', jsonb_build_object('reportVersionId', $9::text, 'formats', jsonb_build_array('pdf', 'docx')), now() - interval '2 minutes')`,
+		oldJobID, newJobID, uuid.NewString(), h.orgA, versionID, staleTargetVersionID, oldRetry2, newerRunning2, versionID2)
 
 	rawSQL, err := migrations.FS.ReadFile("0023_cancel_superseded_legacy_report_jobs.sql")
 	if err != nil {
@@ -1201,15 +1215,24 @@ func TestMigration0023CancelsSupersededLegacyReportJobs(t *testing.T) {
 		}
 	}
 
-	var oldStatus, newStatus string
+	var oldStatus, newStatus, oldStatus2, newStatus2 string
 	if err := h.pool.QueryRow(h.ctx, `select status::text from background_jobs where id = $1`, oldJobID).Scan(&oldStatus); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.pool.QueryRow(h.ctx, `select status::text from background_jobs where id = $1`, newJobID).Scan(&newStatus); err != nil {
 		t.Fatal(err)
 	}
+	if err := h.pool.QueryRow(h.ctx, `select status::text from background_jobs where id = $1`, oldRetry2).Scan(&oldStatus2); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(h.ctx, `select status::text from background_jobs where id = $1`, newerRunning2).Scan(&newStatus2); err != nil {
+		t.Fatal(err)
+	}
 	if oldStatus != "cancelled" || newStatus != "queued" {
 		t.Fatalf("after migration 0023: oldStatus=%q newStatus=%q, want cancelled/queued", oldStatus, newStatus)
+	}
+	if oldStatus2 != "cancelled" || newStatus2 != "running" {
+		t.Fatalf("after migration 0023 (running newer job): oldStatus2=%q newStatus2=%q, want cancelled/running", oldStatus2, newStatus2)
 	}
 	var staleCancelled int
 	if err := h.pool.QueryRow(h.ctx, `select count(*)::int from background_jobs where organisation_id = $1 and payload->>'reportVersionId' = $2 and status = 'cancelled'`, h.orgA, staleTargetVersionID).Scan(&staleCancelled); err != nil || staleCancelled != 1 {

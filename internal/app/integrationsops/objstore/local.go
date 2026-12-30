@@ -154,6 +154,21 @@ func (l *Local) Exists(_ context.Context, key string) (bool, error) {
 	return err == nil && st.Mode().IsRegular(), nil
 }
 
+func (l *Local) ReadHealthCheck(context.Context) error {
+	st, err := os.Stat(l.root)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return errors.New("LOCAL_STORAGE_ROOT is not a directory")
+	}
+	f, err := os.Open(l.root)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 func (l *Local) HealthCheck(context.Context) error {
 	if err := os.MkdirAll(l.root, 0o700); err != nil {
 		return err

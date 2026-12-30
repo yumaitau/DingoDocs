@@ -52,3 +52,9 @@ type Destroyer interface {
 type Presigner interface {
 	CreateDownloadURL(ctx context.Context, key string, expires time.Duration, o DownloadURLOptions) (string, error)
 }
+
+// ReadHealthChecker is optional (read-only reachability check that never
+// creates directories or temporary files, used by read-only audit commands).
+type ReadHealthChecker interface {
+	ReadHealthCheck(ctx context.Context) error
+}

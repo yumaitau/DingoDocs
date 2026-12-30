@@ -554,4 +554,7 @@ func TestLocalHealthCheckDetectsReadOnlyDirectory(t *testing.T) {
 	if err := store.HealthCheck(context.Background()); err == nil {
 		t.Fatal("read-only storage root must fail HealthCheck")
 	}
+	if err := store.ReadHealthCheck(context.Background()); err != nil {
+		t.Fatalf("read-only storage root must pass ReadHealthCheck: %v", err)
+	}
 }
