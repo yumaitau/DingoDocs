@@ -96,7 +96,9 @@ describe("CommentActions", () => {
     ).toHaveAttribute("target", "_blank");
     expect(assignSpy).not.toHaveBeenCalled();
     expect(onChanged).not.toHaveBeenCalled();
-    expect(textarea).toHaveValue("Preserved updated wording");
+    expect(screen.getByLabelText("Edit comment")).toHaveValue(
+      "Preserved updated wording",
+    );
     assignSpy.mockRestore();
   });
 });

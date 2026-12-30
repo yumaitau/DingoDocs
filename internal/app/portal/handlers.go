@@ -678,46 +678,47 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 	if mediaType == "" {
 		mediaType = "application/octet-stream"
 	}
-	uploaded, err := evidence.Upload(r.Context(), actor, app.EvidenceUpload{
+	type evidenceUploader interface {
+		UploadWith(ctx context.Context, a app.EvidenceActor, in app.EvidenceUpload,
+			onStored func(ctx context.Context, row app.EvidenceRecord) error) (app.EvidenceRecord, error)
+	}
+	uploadIn := app.EvidenceUpload{
 		EngagementID: engagementID, Filename: header.Filename, MediaType: mediaType,
 		Body: io.Reader(file), Size: header.Size, Classification: "client_visible",
-	})
-	if err != nil {
-		writeActionErr(w, r, err)
-		return
 	}
 	var identifier string
-	var cleanupOrphan bool
-	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
-		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
-			q := h.d.DB.Q(ctx)
-			var status string
-			err := q.QueryRow(ctx, `select identifier, status::text from findings
+	linkFinding := func(ctx context.Context, row app.EvidenceRecord) error {
+		q := h.d.DB.Q(ctx)
+		var status string
+		err := q.QueryRow(ctx, `select identifier, status::text from findings
 where id = $1 and organisation_id = $2 and engagement_id = $3 and client_visible = true
   and published_at is not null and status::text = any($4) and deleted_at is null limit 1 for share`,
-				findingID, a.OrganisationID, engagementID, visibleFindingStatuses).Scan(&identifier, &status)
-			if db.IsNoRows(err) {
-				cleanupOrphan = true
-				return apperr.Domain("The requested portal resource was not found")
-			}
-			if err != nil {
-				return err
-			}
-			if status == "closed" || status == "resolved" {
-				cleanupOrphan = true
-				return apperr.Domain("Remediation evidence cannot be uploaded for a " + status + " finding")
-			}
-			_, err = q.Exec(ctx, `insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1, $2, $3) on conflict do nothing`,
-				a.OrganisationID, uploaded.ID, findingID)
+			findingID, a.OrganisationID, engagementID, visibleFindingStatuses).Scan(&identifier, &status)
+		if db.IsNoRows(err) {
+			return apperr.Domain("The requested portal resource was not found")
+		}
+		if err != nil {
 			return err
-		})
-	})
-	if cleanupOrphan {
-		_ = h.d.Auth.RunInOrganisation(context.WithoutCancel(r.Context()), a, func(ctx context.Context) error {
-			_, e := h.d.DB.Q(ctx).Exec(ctx, `update evidence set deleted_at = now() where id = $1 and organisation_id = $2 and uploaded_by = $3 and deleted_at is null`,
-				uploaded.ID, a.OrganisationID, a.UserID)
-			return e
-		})
+		}
+		if status == "closed" || status == "resolved" {
+			return apperr.Domain("Remediation evidence cannot be uploaded for a " + status + " finding")
+		}
+		_, err = q.Exec(ctx, `insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1, $2, $3) on conflict do nothing`,
+			a.OrganisationID, row.ID, findingID)
+		return err
+	}
+	var uploaded app.EvidenceRecord
+	if up, ok := evidence.(evidenceUploader); ok {
+		uploaded, err = up.UploadWith(r.Context(), actor, uploadIn, linkFinding)
+	} else {
+		uploaded, err = evidence.Upload(r.Context(), actor, uploadIn)
+		if err == nil {
+			err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
+				return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+					return linkFinding(ctx, uploaded)
+				})
+			})
+		}
 	}
 	if err != nil {
 		writeActionErr(w, r, err)

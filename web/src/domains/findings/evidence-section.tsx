@@ -560,9 +560,16 @@ export function EvidenceUploadZone({
     startTransition(async () => {
       try {
         const collected: UploadResult[] = [];
-        const failedFiles: File[] = [];
-        for (let i = 0; i < files.length; i += 1) {
-          const file = files[i];
+        const succeeded = new Set<File>();
+        const removeSucceeded = () => {
+          if (!succeeded.size) return;
+          setFiles((current) => {
+            const next = current.filter((item) => !succeeded.has(item));
+            if (!next.length && inputRef.current) inputRef.current.value = "";
+            return next;
+          });
+        };
+        for (const file of files) {
           const body = new FormData();
           for (const [key, value] of formData) body.append(key, value);
           body.append("files", file);
@@ -592,8 +599,7 @@ export function EvidenceUploadZone({
               );
               if (recovery) {
                 setAuthRecovery(recovery);
-                const remaining = [...failedFiles, ...files.slice(i)];
-                setFiles(remaining);
+                removeSucceeded();
                 setResults(collected);
                 return;
               }
@@ -612,13 +618,11 @@ export function EvidenceUploadZone({
             },
           ];
           collected.push(...batch);
-          if (!batch.every((result) => result.ok)) failedFiles.push(file);
+          if (batch.every((result) => result.ok)) succeeded.add(file);
         }
         setResults(collected);
-        if (collected.some((result) => result.ok)) {
-          setFiles(failedFiles);
-          if (!failedFiles.length && inputRef.current)
-            inputRef.current.value = "";
+        if (succeeded.size > 0) {
+          removeSucceeded();
           await refreshEngagementQueries(queryClient);
         }
       } finally {

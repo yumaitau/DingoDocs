@@ -195,8 +195,8 @@ func (c *Comments) CreateComment(ctx context.Context, a Actor, in CreateInput) (
 	if err != nil {
 		return CommentRecord{}, nil, err
 	}
-	rec, err := scanComment(c.q(ctx).QueryRow(ctx, `insert into comments (organisation_id, target_type, target_id, body, visibility, mentions, author_id)
-values ($1, $2, $3, $4, $5, $6, $7) returning `+commentColumns, a.OrganisationID, in.TargetType, in.TargetID, body, in.Visibility, mentions, a.UserID))
+	rec, err := scanComment(c.q(ctx).QueryRow(ctx, `insert into comments (organisation_id, target_type, target_id, body, visibility, mentions, author_id, created_at)
+values ($1, $2, $3, $4, $5, $6, $7, clock_timestamp()) returning `+commentColumns, a.OrganisationID, in.TargetType, in.TargetID, body, in.Visibility, mentions, a.UserID))
 	if err != nil {
 		return CommentRecord{}, nil, err
 	}
@@ -274,8 +274,8 @@ func (c *Comments) ReplyComment(ctx context.Context, a Actor, in ReplyInput) (Co
 	if err != nil {
 		return CommentRecord{}, nil, err
 	}
-	rec, err := scanComment(c.q(ctx).QueryRow(ctx, `insert into comments (organisation_id, target_type, target_id, body, visibility, parent_id, mentions, author_id)
-values ($1, $2, $3, $4, $5, $6, $7, $8) returning `+commentColumns,
+	rec, err := scanComment(c.q(ctx).QueryRow(ctx, `insert into comments (organisation_id, target_type, target_id, body, visibility, parent_id, mentions, author_id, created_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp()) returning `+commentColumns,
 		a.OrganisationID, root.TargetType, root.TargetID, body, visibility, rootParentID, mentions, a.UserID))
 	if err != nil {
 		return CommentRecord{}, nil, err

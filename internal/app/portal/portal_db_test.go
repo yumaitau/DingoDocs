@@ -2209,13 +2209,23 @@ select $1, organisation_id, report_id, 2, 'client_review', content, true, create
 	}); err != nil {
 		t.Fatal(err)
 	}
+	var seenV1, seenV2 bool
 	for _, c := range page.Comments {
-		if c.ID == reportComment.ID && (c.CanEdit || c.CanRemove) {
-			t.Fatalf("v1 comment should expose CanEdit=false, CanRemove=false during v2 review: %+v", c)
+		if c.ID == reportComment.ID {
+			seenV1 = true
+			if c.CanEdit || c.CanRemove {
+				t.Fatalf("v1 comment should expose CanEdit=false, CanRemove=false during v2 review: %+v", c)
+			}
 		}
-		if c.ID == v2Comment.ID && (!c.CanEdit || !c.CanRemove) {
-			t.Fatalf("new v2 comment should remain editable/removable during v2 review: %+v", c)
+		if c.ID == v2Comment.ID {
+			seenV2 = true
+			if !c.CanEdit || !c.CanRemove {
+				t.Fatalf("new v2 comment should remain editable/removable during v2 review: %+v", c)
+			}
 		}
+	}
+	if !seenV1 || !seenV2 {
+		t.Fatalf("expected both report comments in GetEngagement: seenV1=%v seenV2=%v", seenV1, seenV2)
 	}
 
 	// Unsharing the current report version returns NotFoundError on client ChangeComment.

@@ -64,22 +64,36 @@ func (e *FakeEvidence) AccessCondition(app.EvidenceViewer, string, app.ArgAdder)
 }
 
 func (e *FakeEvidence) Upload(ctx context.Context, a app.EvidenceActor, in app.EvidenceUpload) (app.EvidenceRecord, error) {
+	return e.UploadWith(ctx, a, in, nil)
+}
+
+func (e *FakeEvidence) UploadWith(ctx context.Context, a app.EvidenceActor, in app.EvidenceUpload,
+	onStored func(ctx context.Context, row app.EvidenceRecord) error) (app.EvidenceRecord, error) {
 	body, err := io.ReadAll(in.Body)
 	if err != nil {
 		return app.EvidenceRecord{}, err
 	}
 	in.Body = nil
-	e.Uploaded = append(e.Uploaded, in)
 	sum := sha256.Sum256(append(body, []byte(newID())...))
 	rec := app.EvidenceRecord{EngagementID: in.EngagementID, Filename: in.Filename, MediaType: in.MediaType,
 		SHA256: hex.EncodeToString(sum[:]), Classification: in.Classification, Size: int64(len(body))}
 	err = e.D.DB.WithTenant(ctx, a.OrganisationID, func(ctx context.Context) error {
-		return e.D.DB.Q(ctx).QueryRow(ctx, `insert into evidence (organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key,
+		if err := e.D.DB.Q(ctx).QueryRow(ctx, `insert into evidence (organisation_id, client_id, engagement_id, original_filename, storage_provider, storage_key,
 media_type, size_bytes, sha256, uploaded_by, classification, malware_scan_status)
 select e.organisation_id, e.client_id, e.id, $3, 'local', $4, $5, $6, $7, $8, $9, 'clean' from engagements e where e.id = $1 and e.organisation_id = $2
-returning id`, in.EngagementID, a.OrganisationID, in.Filename, a.OrganisationID+"/"+newID(), in.MediaType, rec.Size, rec.SHA256, a.UserID, in.Classification).Scan(&rec.ID)
+returning id`, in.EngagementID, a.OrganisationID, in.Filename, a.OrganisationID+"/"+newID(), in.MediaType, rec.Size, rec.SHA256, a.UserID, in.Classification).Scan(&rec.ID); err != nil {
+			return err
+		}
+		if onStored != nil {
+			return onStored(ctx, rec)
+		}
+		return nil
 	})
-	return rec, err
+	if err != nil {
+		return app.EvidenceRecord{}, err
+	}
+	e.Uploaded = append(e.Uploaded, in)
+	return rec, nil
 }
 
 // EncryptJiraConfig encrypts like encryptIntegrationSecret (v1.iv.tag.ct,
