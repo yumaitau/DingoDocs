@@ -60,6 +60,7 @@ type readOnlyStorageProbe struct {
 	readHealthCalled  bool
 	writeHealthCalled bool
 	getErrByKey       map[string]error
+	existsErrByKey    map[string]error
 }
 
 func (p *readOnlyStorageProbe) ReadHealthCheck(ctx context.Context) error {
@@ -77,6 +78,13 @@ func (p *readOnlyStorageProbe) Get(ctx context.Context, key string) (io.ReadClos
 		return nil, err
 	}
 	return p.Provider.Get(ctx, key)
+}
+
+func (p *readOnlyStorageProbe) Exists(ctx context.Context, key string) (bool, error) {
+	if err, ok := p.existsErrByKey[key]; ok {
+		return false, err
+	}
+	return p.Provider.Exists(ctx, key)
 }
 
 func TestVerifyEvidenceDB(t *testing.T) {
@@ -179,7 +187,7 @@ func TestVerifyEvidenceDB(t *testing.T) {
 		t.Fatalf("unexpected JSON report: %+v", decoded)
 	}
 
-	// 3. Permission error is reported as storage_error, not missing_object.
+	// 3. Permission / S3 403 / 500 errors are reported as storage_error, not missing_object.
 	permProbe := &readOnlyStorageProbe{
 		Provider:    localStore,
 		getErrByKey: map[string]error{evGood.StorageKey: os.ErrPermission},
@@ -190,6 +198,23 @@ func TestVerifyEvidenceDB(t *testing.T) {
 	}
 	if rep.IssueCount != 1 || rep.Issues[0].Code != "storage_error" {
 		t.Fatalf("expected storage_error for os.ErrPermission, got %+v", rep)
+	}
+	for _, s3Err := range []error{
+		errors.New("operation error S3: GetObject, StatusCode: 403, AccessDenied"),
+		errors.New("operation error S3: GetObject, StatusCode: 500, InternalError"),
+	} {
+		s3Probe := &readOnlyStorageProbe{
+			Provider:       localStore,
+			getErrByKey:    map[string]error{evGood.StorageKey: s3Err},
+			existsErrByKey: map[string]error{evGood.StorageKey: s3Err},
+		}
+		rep, err = VerifyEvidence(ctx, f.deps.DB, s3Probe, VerifyEvidenceOptions{OrganisationID: orgA}, nil)
+		if err != nil {
+			t.Fatalf("s3 error probe failed: %v", err)
+		}
+		if rep.IssueCount != 1 || rep.Issues[0].Code != "storage_error" {
+			t.Fatalf("expected storage_error for %v, got %+v", s3Err, rep)
+		}
 	}
 
 	// 4. Corrupt object bytes on disk: caught as both size_mismatch and checksum_mismatch.

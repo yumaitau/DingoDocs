@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -556,5 +558,50 @@ func TestLocalHealthCheckDetectsReadOnlyDirectory(t *testing.T) {
 	}
 	if err := store.ReadHealthCheck(context.Background()); err != nil {
 		t.Fatalf("read-only storage root must pass ReadHealthCheck: %v", err)
+	}
+}
+
+func TestS3ExistsDistinguishesNotFoundFromErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/present"):
+			w.Header().Set("Content-Length", "5")
+			w.WriteHeader(http.StatusOK)
+		case strings.HasSuffix(r.URL.Path, "/missing"):
+			w.WriteHeader(http.StatusNotFound)
+		case strings.HasSuffix(r.URL.Path, "/forbidden"):
+			w.WriteHeader(http.StatusForbidden)
+		case strings.HasSuffix(r.URL.Path, "/error"):
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	store, err := NewS3(context.Background(), "s3", S3Settings{
+		Bucket:          "test-bucket",
+		Region:          "us-east-1",
+		Endpoint:        srv.URL,
+		AccessKeyID:     "ak",
+		SecretAccessKey: "sk",
+		ForcePathStyle:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	if ok, err := store.Exists(ctx, "present"); err != nil || !ok {
+		t.Fatalf("200 present: got (%v, %v), want (true, nil)", ok, err)
+	}
+	if ok, err := store.Exists(ctx, "missing"); err != nil || ok {
+		t.Fatalf("404 missing: got (%v, %v), want (false, nil)", ok, err)
+	}
+	if ok, err := store.Exists(ctx, "forbidden"); err == nil || ok {
+		t.Fatalf("403 forbidden: got (%v, %v), want (false, non-nil err)", ok, err)
+	}
+	if ok, err := store.Exists(ctx, "error"); err == nil || ok {
+		t.Fatalf("500 error: got (%v, %v), want (false, non-nil err)", ok, err)
 	}
 }

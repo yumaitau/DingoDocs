@@ -53,7 +53,7 @@ func TestEvidenceLimitParsersAndLimiter(t *testing.T) {
 		t.Fatal("expected error for out-of-range MAX_EVIDENCE_UPLOADS_PER_MINUTE")
 	}
 
-	// Unit test sliding window and atomic batch reservation.
+	// Unit test fixed 60-second window and atomic batch reservation.
 	now := time.Unix(1_700_000_000, 0)
 	lim := newUploadRateLimiter()
 	lim.now = func() time.Time { return now }
@@ -65,14 +65,11 @@ func TestEvidenceLimitParsersAndLimiter(t *testing.T) {
 	if ok, retry := lim.consume("org|user:1", 2, 3); ok || retry < 1 || retry > 60 {
 		t.Fatalf("expected batch > remaining to fail, got ok=%v retry=%d", ok, retry)
 	}
-	if ok, _ := lim.peek("org|user:1", 3); !ok {
-		t.Fatal("expected 1 slot to remain after failed batch")
-	}
 	if ok, _ := lim.consume("org|user:1", 1, 3); !ok {
 		t.Fatal("expected final 1 slot to succeed")
 	}
-	if ok, retry := lim.peek("org|user:1", 3); ok || retry < 1 {
-		t.Fatalf("expected peek to reject at cap, got ok=%v retry=%d", ok, retry)
+	if ok, retry := lim.consume("org|user:1", 1, 3); ok || retry < 1 {
+		t.Fatalf("expected consume to reject at cap, got ok=%v retry=%d", ok, retry)
 	}
 	// Different actor is isolated.
 	if ok, _ := lim.consume("org|user:2", 3, 3); !ok {
@@ -256,4 +253,108 @@ func TestEvidenceOrgQuotaAndRateLimitDB(t *testing.T) {
 	if rOther.Code != http.StatusCreated {
 		t.Fatalf("userB should not be blocked by userA rate limit: status=%d body=%s", rOther.Code, rOther.Body.String())
 	}
+
+	// 4. Rate limit consumes 1 slot BEFORE reading body: invalid forms cannot
+	// force unbounded body buffering, and concurrent bursts cannot slip past.
+	userC := f.user("Quota C")
+	f.member(orgID, userC, "consultant")
+	f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`, orgID, engID, userC)
+	cookieC := f.session(userC) + "; dingodocs_active_organisation=" + orgID
+	f.env["MAX_EVIDENCE_UPLOADS_PER_MINUTE"] = "1"
+
+	// First request sends an invalid classification: fails 400 but consumes the 1 slot.
+	var badBuf bytes.Buffer
+	badMW := multipart.NewWriter(&badBuf)
+	_ = badMW.WriteField("classification", "bogus")
+	_ = badMW.Close()
+	reqBad := httptest.NewRequest(http.MethodPost, "http://localhost:3000/api/v1/engagements/"+engID+"/evidence", &badBuf)
+	reqBad.Header.Set("Content-Type", badMW.FormDataContentType())
+	reqBad.Header.Set("Cookie", cookieC)
+	recBad := httptest.NewRecorder()
+	f.handler.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid classification request: status=%d want 400 body=%s", recBad.Code, recBad.Body.String())
+	}
+
+	// Second request must be rejected with 429 BEFORE reading its body.
+	bodyRead := false
+	reqTrack := httptest.NewRequest(http.MethodPost, "http://localhost:3000/api/v1/engagements/"+engID+"/evidence", &trackingReader{onRead: func() { bodyRead = true }})
+	reqTrack.Header.Set("Content-Type", "multipart/form-data; boundary=abc")
+	reqTrack.Header.Set("Cookie", cookieC)
+	recTrack := httptest.NewRecorder()
+	f.handler.ServeHTTP(recTrack, reqTrack)
+	if recTrack.Code != http.StatusTooManyRequests {
+		t.Fatalf("second request after invalid form: status=%d want 429 body=%s", recTrack.Code, recTrack.Body.String())
+	}
+	if bodyRead {
+		t.Fatal("rate-limited request must not read request body")
+	}
+
+	// Concurrent requests with limit=1: only 1 may read its body; others get 429.
+	userD := f.user("Quota D")
+	f.member(orgID, userD, "consultant")
+	f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`, orgID, engID, userD)
+	cookieD := f.session(userD) + "; dingodocs_active_organisation=" + orgID
+	var rlWG sync.WaitGroup
+	var rlMu sync.Mutex
+	readsCount, limitedCount := 0, 0
+	for range 8 {
+		rlWG.Add(1)
+		go func() {
+			defer rlWG.Done()
+			wasRead := false
+			req := httptest.NewRequest(http.MethodPost, "http://localhost:3000/api/v1/engagements/"+engID+"/evidence", &trackingReader{onRead: func() { wasRead = true }})
+			req.Header.Set("Content-Type", "multipart/form-data; boundary=abc")
+			req.Header.Set("Cookie", cookieD)
+			rec := httptest.NewRecorder()
+			f.handler.ServeHTTP(rec, req)
+			rlMu.Lock()
+			defer rlMu.Unlock()
+			if wasRead {
+				readsCount++
+			}
+			if rec.Code == http.StatusTooManyRequests {
+				limitedCount++
+			}
+		}()
+	}
+	rlWG.Wait()
+	if readsCount != 1 || limitedCount != 7 {
+		t.Fatalf("concurrent rate limit: reads=%d limited=%d (want 1 and 7)", readsCount, limitedCount)
+	}
+
+	// Batch larger than MAX_EVIDENCE_UPLOADS_PER_MINUTE returns a clear 400 validation error.
+	userE := f.user("Quota E")
+	f.member(orgID, userE, "consultant")
+	f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`, orgID, engID, userE)
+	cookieE := f.session(userE) + "; dingodocs_active_organisation=" + orgID
+	var multiBuf bytes.Buffer
+	multiMW := multipart.NewWriter(&multiBuf)
+	for i := range 2 {
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="files"; filename="m-%d.txt"`, i))
+		h.Set("Content-Type", "text/plain")
+		p, _ := multiMW.CreatePart(h)
+		_, _ = p.Write([]byte("hello"))
+	}
+	_ = multiMW.Close()
+	reqMulti := httptest.NewRequest(http.MethodPost, "http://localhost:3000/api/v1/engagements/"+engID+"/evidence", &multiBuf)
+	reqMulti.Header.Set("Content-Type", multiMW.FormDataContentType())
+	reqMulti.Header.Set("Cookie", cookieE)
+	recMulti := httptest.NewRecorder()
+	f.handler.ServeHTTP(recMulti, reqMulti)
+	if recMulti.Code != http.StatusBadRequest || !strings.Contains(recMulti.Body.String(), "MAX_EVIDENCE_UPLOADS_PER_MINUTE") {
+		t.Fatalf("oversized batch vs low rate limit: status=%d body=%s", recMulti.Code, recMulti.Body.String())
+	}
+}
+
+type trackingReader struct {
+	onRead func()
+}
+
+func (r *trackingReader) Read(_ []byte) (int, error) {
+	if r.onRead != nil {
+		r.onRead()
+	}
+	return 0, fmt.Errorf("unexpected read")
 }

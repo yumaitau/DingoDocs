@@ -32,7 +32,7 @@ const (
 // exceed the organisation's configured storage quota. Client-facing callers
 // receive a generic message without internal configuration details.
 func StorageQuotaExceededError(limitBytes int64, clientFacing bool) *apperr.Error {
-	msg := fmt.Sprintf("Organisation evidence storage quota exceeded (%s limit). Ask an administrator to purge expired evidence or raise MAX_EVIDENCE_BYTES_PER_ORG.", formatQuotaBytes(limitBytes))
+	msg := fmt.Sprintf("Organisation evidence storage quota exceeded (%s limit). Ask an administrator to raise MAX_EVIDENCE_BYTES_PER_ORG or purge evidence past its retention date.", formatQuotaBytes(limitBytes))
 	if clientFacing {
 		msg = "Evidence storage quota has been reached. Please contact the assessment team."
 	}
@@ -129,36 +129,7 @@ func (l *uploadRateLimiter) pruneLocked(now int64) {
 	}
 }
 
-// peek reports whether at least 1 upload slot is currently available for key
-// without consuming any quota.
-func (l *uploadRateLimiter) peek(key string, limit int) (allowed bool, retryAfter int) {
-	if limit <= 0 {
-		return true, 0
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now().UnixMilli()
-	e, ok := l.entries[key]
-	if !ok || now >= e.expiresAt {
-		if !ok && len(l.entries) >= l.maxEntries {
-			l.pruneLocked(now)
-			if len(l.entries) >= l.maxEntries {
-				return false, uploadRateWindowSeconds
-			}
-		}
-		return true, 0
-	}
-	if e.count >= limit {
-		retry := int(math.Ceil(float64(e.expiresAt-now) / 1000))
-		if retry < 1 {
-			retry = 1
-		}
-		return false, retry
-	}
-	return true, 0
-}
-
-// consume reserves count upload slots in the current 60-second window.
+// consume reserves count upload slots in the current 60-second fixed window.
 // When the remaining capacity is smaller than count, nothing is consumed and
 // (false, retryAfterSeconds) is returned.
 func (l *uploadRateLimiter) consume(key string, count, limit int) (allowed bool, retryAfter int) {
@@ -213,19 +184,8 @@ func uploadRateKey(organisationID, actorKey string) string {
 	return organisationID + "|" + actorKey
 }
 
-// PeekUploadRateLimit reports whether the actor has at least one evidence
-// upload slot available in the current window without consuming quota.
-func (s *EvidenceService) PeekUploadRateLimit(organisationID, actorKey string) (bool, int, error) {
-	limit, err := MaxEvidenceUploadsPerMinute(s.getenv)
-	if err != nil {
-		return false, 0, apperr.ServerFault(err.Error())
-	}
-	ok, retry := s.rateLimiter().peek(uploadRateKey(organisationID, actorKey), limit)
-	return ok, retry, nil
-}
-
 // ConsumeUploadRateLimit reserves count evidence upload slots for the actor
-// in the current 60-second window.
+// in the current 60-second fixed window.
 func (s *EvidenceService) ConsumeUploadRateLimit(organisationID, actorKey string, count int) (bool, int, error) {
 	limit, err := MaxEvidenceUploadsPerMinute(s.getenv)
 	if err != nil {

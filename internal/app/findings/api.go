@@ -1083,7 +1083,9 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 	if a.ServiceAccountID != "" {
 		actorKey = "sa:" + a.ServiceAccountID
 	}
-	if ok, retryAfter, err := h.evidence.PeekUploadRateLimit(a.OrganisationID, actorKey); err != nil {
+	// Consume 1 upload slot BEFORE reading/buffering the multipart body so
+	// invalid, oversized-batch, or concurrent requests cannot bypass the limit.
+	if ok, retryAfter, err := h.evidence.ConsumeUploadRateLimit(a.OrganisationID, actorKey, 1); err != nil {
 		return err
 	} else if !ok {
 		return UploadRateLimitedError(retryAfter)
@@ -1163,10 +1165,20 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 	if len(assetIDs) > 100 {
 		return apperr.Validation(apperr.Issue{Code: "too_big", Origin: "array", Maximum: apperr.Int(100), Inclusive: apperr.Bool(true), Path: []any{"assetIds"}, Message: "A maximum of 100 assets is allowed"})
 	}
-	if ok, retryAfter, err := h.evidence.ConsumeUploadRateLimit(a.OrganisationID, actorKey, len(files)); err != nil {
-		return err
-	} else if !ok {
-		return UploadRateLimitedError(retryAfter)
+	if rateLimit, err := MaxEvidenceUploadsPerMinute(getenv); err != nil {
+		return apperr.ServerFault(err.Error())
+	} else if rateLimit > 0 && len(files) > rateLimit {
+		return apperr.Validation(apperr.Issue{
+			Code: "too_big", Origin: "array", Maximum: apperr.Int(int64(rateLimit)), Inclusive: apperr.Bool(true),
+			Path: []any{}, Message: fmt.Sprintf("A maximum of %d files per minute is allowed (MAX_EVIDENCE_UPLOADS_PER_MINUTE)", rateLimit),
+		})
+	}
+	if len(files) > 1 {
+		if ok, retryAfter, err := h.evidence.ConsumeUploadRateLimit(a.OrganisationID, actorKey, len(files)-1); err != nil {
+			return err
+		} else if !ok {
+			return UploadRateLimitedError(retryAfter)
+		}
 	}
 	results := []uploadResult{}
 	allQuotaExceeded := true

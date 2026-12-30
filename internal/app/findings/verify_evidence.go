@@ -31,8 +31,8 @@ Options:
                        by retention
   --json               Print a machine-readable JSON report to stdout
 
-Rows with retention_status = 'destroyed' are always skipped because retention
-purge intentionally removes their stored objects.
+Rows with retention_status = 'destroyed' or 'deletion_pending' are always
+skipped because retention purge removes their stored objects.
 
 Requires DATABASE_URL and the same storage environment variables used by serve
 (STORAGE_PROVIDER, LOCAL_STORAGE_ROOT / S3_* / AZURE_*).
@@ -213,7 +213,7 @@ func queryVerifyEvidenceBatch(
 	var qArgs db.Args
 	where := []string{
 		"o.deleted_at is null",
-		"ev.retention_status <> 'destroyed'",
+		"ev.retention_status not in ('destroyed', 'deletion_pending')",
 	}
 	if !opts.IncludeDeleted {
 		where = append(where, "ev.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null")

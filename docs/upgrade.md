@@ -236,7 +236,10 @@ WHERE (om.deleted_at IS NOT NULL OR om.role IN ('client_user', 'client_administr
 ORDER BY o.name, u.email;
 ```
 
-For any unintended rows returned, lower the member's role on each engagement's **Team** tab, remove the member or run **Force logout** under **Settings -> Security and operations**, or re-apply their role change under the new release so the cascade cleans up the remaining access and records an audit event.
+For any unintended rows returned:
+
+- **Active `read_only` or client-role members (query 1, or query 2 with `deleted_at IS NULL`):** Lower the member's role on each engagement's **Team** tab, run **Force logout** or **Remove** under **Settings -> Security and operations**, or re-apply their role change under the new release so the cascade cleans up the remaining access and records an audit event.
+- **Soft-deleted pre-upgrade members (query 2 with `deleted_at IS NOT NULL`, for example pre-upgrade SCIM deactivations):** **Remove** and **Force logout** in the UI apply only to active members, so either run a direct database cleanup for the confirmed `organisation_id` and `user_id` (`UPDATE engagement_members SET deleted_at = now() WHERE organisation_id = $1 AND user_id = $2 AND deleted_at IS NULL;` and `UPDATE api_keys SET revoked_at = now() WHERE organisation_id = $1 AND user_id = $2 AND kind = 'personal' AND revoked_at IS NULL;`), or temporarily reactivate and remove the member if you prefer an audited UI action.
 
 #### Verifying stored evidence files (`dingodocs verify-evidence`)
 

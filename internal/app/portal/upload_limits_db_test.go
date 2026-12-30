@@ -19,13 +19,6 @@ type rateLimitedFakeEvidence struct {
 	uploadErr error
 }
 
-func (e *rateLimitedFakeEvidence) PeekUploadRateLimit(_, _ string) (bool, int, error) {
-	if e.remaining <= 0 {
-		return false, 45, nil
-	}
-	return true, 0, nil
-}
-
 func (e *rateLimitedFakeEvidence) ConsumeUploadRateLimit(_, _ string, count int) (bool, int, error) {
 	if e.remaining < count {
 		return false, 45, nil
@@ -98,5 +91,16 @@ func TestPortalUploadRateLimitAndQuotaHTTP(t *testing.T) {
 	retry, err := strconv.Atoi(rec.Header().Get("Retry-After"))
 	if err != nil || retry != 45 {
 		t.Fatalf("expected Retry-After: 45, got %q", rec.Header().Get("Retry-After"))
+	}
+
+	// 3. Invalid requests also consume a slot up front before multipart buffering.
+	ev.remaining = 1
+	rec = hf.do("client", "POST", path, `not-multipart`, true)
+	if rec.Code == http.StatusTooManyRequests {
+		t.Fatalf("first invalid request should consume slot and fail validation, got 429")
+	}
+	rec = hf.do("client", "POST", path, `not-multipart`, true)
+	if code, _ := errorOf(t, rec); rec.Code != http.StatusTooManyRequests || code != "upload_rate_limited" {
+		t.Fatalf("second invalid request must hit 429 before buffering, got status=%d code=%q", rec.Code, code)
 	}
 }
