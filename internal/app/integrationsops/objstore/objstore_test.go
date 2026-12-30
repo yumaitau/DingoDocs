@@ -421,8 +421,8 @@ func TestLocalProviderRejectsSymlinksAndCapsOversizedUploads(t *testing.T) {
 	if _, err := p.Get(ctx, "org/link.txt"); err == nil {
 		t.Fatal("Get followed direct symlink")
 	}
-	if ok, _ := p.Exists(ctx, "org/link.txt"); ok {
-		t.Fatal("Exists reported direct symlink as object")
+	if ok, err := p.Exists(ctx, "org/link.txt"); ok || err == nil {
+		t.Fatalf("Exists on direct symlink: got (%v, %v), want (false, non-nil err)", ok, err)
 	}
 	if err := p.Delete(ctx, "org/link.txt"); err == nil {
 		t.Fatal("Delete accepted direct symlink")
@@ -435,8 +435,8 @@ func TestLocalProviderRejectsSymlinksAndCapsOversizedUploads(t *testing.T) {
 	if _, err := p.Get(ctx, "org/escape/secret.txt"); err == nil {
 		t.Fatal("Get traversed symlinked directory")
 	}
-	if ok, _ := p.Exists(ctx, "org/escape/secret.txt"); ok {
-		t.Fatal("Exists traversed symlinked directory")
+	if ok, err := p.Exists(ctx, "org/escape/secret.txt"); ok || err == nil {
+		t.Fatalf("Exists on symlinked directory: got (%v, %v), want (false, non-nil err)", ok, err)
 	}
 	if err := p.Delete(ctx, "org/escape/secret.txt"); err == nil {
 		t.Fatal("Delete traversed symlinked directory")

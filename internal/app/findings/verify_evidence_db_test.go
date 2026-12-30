@@ -61,6 +61,7 @@ type readOnlyStorageProbe struct {
 	writeHealthCalled bool
 	getErrByKey       map[string]error
 	existsErrByKey    map[string]error
+	onGet             func(key string)
 }
 
 func (p *readOnlyStorageProbe) ReadHealthCheck(ctx context.Context) error {
@@ -74,6 +75,9 @@ func (p *readOnlyStorageProbe) HealthCheck(ctx context.Context) error {
 }
 
 func (p *readOnlyStorageProbe) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	if p.onGet != nil {
+		p.onGet(key)
+	}
 	if err, ok := p.getErrByKey[key]; ok {
 		return nil, err
 	}
@@ -201,7 +205,8 @@ func TestVerifyEvidenceDB(t *testing.T) {
 	}
 	for _, s3Err := range []error{
 		errors.New("operation error S3: GetObject, StatusCode: 403, AccessDenied"),
-		errors.New("operation error S3: GetObject, StatusCode: 500, InternalError"),
+		errors.New("operation error S3: GetObject, StatusCode: 500, InternalError: upstream not found"),
+		errors.New("Storage path must not traverse symbolic links"),
 	} {
 		s3Probe := &readOnlyStorageProbe{
 			Provider:       localStore,
@@ -215,6 +220,32 @@ func TestVerifyEvidenceDB(t *testing.T) {
 		if rep.IssueCount != 1 || rep.Issues[0].Code != "storage_error" {
 			t.Fatalf("expected storage_error for %v, got %+v", s3Err, rep)
 		}
+	}
+
+	// 3b. A concurrent retention purge marking the row deletion_pending and
+	// deleting the object after the batch query must not be reported as missing_object.
+	evConcurrent, err := f.ev.UploadBytes(ctx, actorA, UploadInput{
+		EngagementID: engA, Filename: "concurrent-purge.txt", MediaType: "text/plain",
+		Bytes: []byte("purged mid-audit\n"), Classification: "internal",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	concurrentProbe := &readOnlyStorageProbe{
+		Provider: localStore,
+		onGet: func(key string) {
+			if key == evConcurrent.StorageKey {
+				f.exec(`update evidence set retention_status = 'deletion_pending', deleted_at = now() where id = $1`, evConcurrent.ID)
+				_ = os.Remove(filepath.Join(root, filepath.FromSlash(evConcurrent.StorageKey)))
+			}
+		},
+	}
+	rep, err = VerifyEvidence(ctx, f.deps.DB, concurrentProbe, VerifyEvidenceOptions{OrganisationID: orgA}, nil)
+	if err != nil {
+		t.Fatalf("concurrent purge probe failed: %v", err)
+	}
+	if rep.IssueCount != 0 {
+		t.Fatalf("expected concurrent purge not to report missing_object, got %+v", rep)
 	}
 
 	// 4. Corrupt object bytes on disk: caught as both size_mismatch and checksum_mismatch.

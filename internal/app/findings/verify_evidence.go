@@ -172,7 +172,7 @@ func VerifyEvidence(ctx context.Context, database *db.DB, store storage.Provider
 				return report, err
 			}
 			report.CheckedObjects++
-			if err := verifyOneEvidence(ctx, store, row, addIssue); err != nil {
+			if err := verifyOneEvidence(ctx, database, store, opts, row, addIssue); err != nil {
 				return report, err
 			}
 		}
@@ -265,7 +265,9 @@ limit `+limArg, qArgs.Values()...)
 
 func verifyOneEvidence(
 	ctx context.Context,
+	database *db.DB,
 	store storage.Provider,
+	opts VerifyEvidenceOptions,
 	row verifyEvidenceRow,
 	addIssue func(row verifyEvidenceRow, code, detail string),
 ) error {
@@ -280,6 +282,13 @@ func verifyOneEvidence(
 			return ctx.Err()
 		}
 		if isMissingEvidenceObjectError(ctx, store, key, err) {
+			stillEligible, recheckErr := evidenceRowStillEligible(ctx, database, opts, row.OrganisationID, row.EvidenceID)
+			if recheckErr != nil {
+				return recheckErr
+			}
+			if !stillEligible {
+				return nil
+			}
 			addIssue(row, "missing_object", fmt.Sprintf("storage object %q is missing", key))
 		} else {
 			addIssue(row, "storage_error", fmt.Sprintf("could not access storage key %q: %v", key, err))
@@ -309,6 +318,35 @@ func verifyOneEvidence(
 	return nil
 }
 
+// evidenceRowStillEligible re-checks the row's current retention_status (and
+// deleted_at unless --include-deleted was requested) so an object removed by a
+// concurrent retention purge after the batch query is not misreported as
+// missing_object.
+func evidenceRowStillEligible(ctx context.Context, database *db.DB, opts VerifyEvidenceOptions, orgID, evidenceID string) (bool, error) {
+	var retentionStatus string
+	var deleted bool
+	err := database.System().QueryRow(db.WithoutScope(ctx), `select ev.retention_status,
+  (ev.deleted_at is not null or e.deleted_at is not null or c.deleted_at is not null or o.deleted_at is not null)
+from evidence ev
+join engagements e on e.id = ev.engagement_id and e.organisation_id = ev.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = ev.organisation_id
+join organisations o on o.id = ev.organisation_id
+where ev.id = $1 and ev.organisation_id = $2`, evidenceID, orgID).Scan(&retentionStatus, &deleted)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if retentionStatus == "destroyed" || retentionStatus == "deletion_pending" {
+		return false, nil
+	}
+	if !opts.IncludeDeleted && deleted {
+		return false, nil
+	}
+	return true, nil
+}
+
 func isMissingEvidenceObjectError(ctx context.Context, store storage.Provider, key string, getErr error) bool {
 	if errors.Is(getErr, os.ErrPermission) {
 		return false
@@ -320,8 +358,7 @@ func isMissingEvidenceObjectError(ctx context.Context, store storage.Provider, k
 	if err == nil {
 		return !exists
 	}
-	lower := strings.ToLower(getErr.Error())
-	return strings.Contains(lower, "nosuchkey") || strings.Contains(lower, "not found") || strings.Contains(lower, "blobnotfound")
+	return false
 }
 
 func writeVerifyEvidenceSummary(w io.Writer, report *VerifyEvidenceReport) {

@@ -145,13 +145,19 @@ func (l *Local) Delete(_ context.Context, key string) error {
 func (l *Local) Exists(_ context.Context, key string) (bool, error) {
 	path, err := l.pathFor(key)
 	if err != nil {
-		return false, nil
+		return false, err
 	}
 	if err := l.checkNoSymlinks(key); err != nil {
-		return false, nil
+		return false, err
 	}
 	st, err := os.Lstat(path)
-	return err == nil && st.Mode().IsRegular(), nil
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return st.Mode().IsRegular(), nil
 }
 
 func (l *Local) ReadHealthCheck(context.Context) error {
