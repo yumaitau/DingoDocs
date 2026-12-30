@@ -3818,7 +3818,7 @@
     "/engagements/{id}/evidence": {
       "post": {
         "summary": "Upload validated evidence",
-        "description": "The whole request is limited to MAX_UPLOAD_REQUEST_BYTES (MAX_UPLOAD_BYTES plus 1 MiB by default).",
+        "description": "The whole request is limited to MAX_UPLOAD_REQUEST_BYTES (MAX_UPLOAD_BYTES plus 1 MiB by default). Active organisation evidence storage is capped by MAX_EVIDENCE_BYTES_PER_ORG (10 GiB by default; 0 disables) and per-actor bursts are limited by MAX_EVIDENCE_UPLOADS_PER_MINUTE (60 files per minute by default; 0 disables).",
         "security": [
           {
             "bearerAuth": [
@@ -3945,11 +3945,35 @@
             "$ref": "#/components/responses/PermissionError"
           },
           "413": {
-            "$ref": "#/components/responses/PayloadTooLargeError"
+            "description": "The request body exceeded MAX_UPLOAD_REQUEST_BYTES (Error), or every file exceeded MAX_EVIDENCE_BYTES_PER_ORG (EvidenceUploadResults).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/EvidenceUploadResults"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "422": {
-            "$ref": "#/components/responses/ActionFailedError",
-            "description": "When one file exceeds MAX_UPLOAD_BYTES or the body is not a valid form."
+            "description": "When one file exceeds MAX_UPLOAD_BYTES or the body is not a valid form.",
+            "$ref": "#/components/responses/ActionFailedError"
+          },
+          "429": {
+            "description": "The actor exceeded MAX_EVIDENCE_UPLOADS_PER_MINUTE (includes Retry-After header).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

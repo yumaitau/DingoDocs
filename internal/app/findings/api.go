@@ -1079,6 +1079,15 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	actorKey := "user:" + a.UserID
+	if a.ServiceAccountID != "" {
+		actorKey = "sa:" + a.ServiceAccountID
+	}
+	if ok, retryAfter, err := h.evidence.PeekUploadRateLimit(a.OrganisationID, actorKey); err != nil {
+		return err
+	} else if !ok {
+		return UploadRateLimitedError(retryAfter)
+	}
 	getenv := h.evidence.getenv
 	limit, err := MaxUploadRequestBytes(getenv)
 	if err != nil {
@@ -1154,7 +1163,13 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 	if len(assetIDs) > 100 {
 		return apperr.Validation(apperr.Issue{Code: "too_big", Origin: "array", Maximum: apperr.Int(100), Inclusive: apperr.Bool(true), Path: []any{"assetIds"}, Message: "A maximum of 100 assets is allowed"})
 	}
+	if ok, retryAfter, err := h.evidence.ConsumeUploadRateLimit(a.OrganisationID, actorKey, len(files)); err != nil {
+		return err
+	} else if !ok {
+		return UploadRateLimitedError(retryAfter)
+	}
 	results := []uploadResult{}
+	allQuotaExceeded := true
 	for _, f := range files {
 		row, err := h.evidence.UploadBytes(r.Context(), actor, UploadInput{
 			EngagementID: engagementID, Filename: f.name, MediaType: f.mediaType, Bytes: f.data,
@@ -1163,6 +1178,9 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 			AssetIDs: assetIDs,
 		}, nil)
 		if err != nil {
+			if ae, ok := apperr.As(err); !ok || ae.Status != http.StatusRequestEntityTooLarge {
+				allQuotaExceeded = false
+			}
 			msg, dupID, internal := uploadErrorMessage(err)
 			if internal {
 				logx.Warn("evidence.upload_failed", map[string]any{"filename": f.name, "errorType": fmt.Sprintf("%T", err)})
@@ -1170,6 +1188,7 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 			results = append(results, uploadResult{OK: false, Filename: f.name, Error: msg, DuplicateID: dupID})
 			continue
 		}
+		allQuotaExceeded = false
 		results = append(results, uploadResult{OK: true, ID: row.ID, Filename: row.OriginalFilename, SHA256: row.SHA256, Version: row.Version})
 	}
 	failed, succeeded := false, false
@@ -1184,7 +1203,11 @@ func (h *handlers) handleUpload(w http.ResponseWriter, r *http.Request) error {
 	if failed && succeeded {
 		status = 207
 	} else if failed {
-		status = 400
+		if allQuotaExceeded {
+			status = http.StatusRequestEntityTooLarge
+		} else {
+			status = 400
+		}
 	}
 	httpx.NoStore(w)
 	httpx.WriteJSON(w, status, map[string]any{"results": results})

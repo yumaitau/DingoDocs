@@ -35,6 +35,12 @@ type EvidencePort interface {
 	// scope. in.Body is read up to MAX_UPLOAD_BYTES (+1 to detect excess).
 	UploadWith(ctx context.Context, a app.EvidenceActor, in app.EvidenceUpload,
 		onStored func(ctx context.Context, row app.EvidenceRecord) error) (app.EvidenceRecord, error)
+	// PeekUploadRateLimit reports whether the actor has at least one upload
+	// slot available in the current 60-second window without consuming quota.
+	PeekUploadRateLimit(organisationID, actorKey string) (allowed bool, retryAfter int, err error)
+	// ConsumeUploadRateLimit reserves count upload slots in the current
+	// 60-second window.
+	ConsumeUploadRateLimit(organisationID, actorKey string, count int) (allowed bool, retryAfter int, err error)
 }
 
 var _ EvidencePort = (*EvidenceService)(nil)

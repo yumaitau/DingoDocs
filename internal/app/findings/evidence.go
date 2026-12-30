@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"dingodocs/internal/app"
@@ -75,6 +76,9 @@ type EvidenceService struct {
 	HTTPClient *http.Client
 	// scanHandler registers the evidence.scan job handler (register.go).
 	scanHandler *scanRegistration
+	// uploadLimiter bounds per-actor upload bursts (upload_limits.go).
+	rateMu        sync.Mutex
+	uploadLimiter *uploadRateLimiter
 }
 
 // NewEvidenceService builds the service.
@@ -126,6 +130,10 @@ func (s *EvidenceService) UploadBytes(ctx context.Context, a EvidenceActor, in U
 	upload, err := ValidateUpload(s.getenv, int64(len(in.Bytes)), in.MediaType, in.Filename)
 	if err != nil {
 		return Evidence{}, apperr.Domain(err.Error())
+	}
+	orgQuota, err := MaxEvidenceBytesPerOrg(s.getenv)
+	if err != nil {
+		return Evidence{}, apperr.ServerFault(err.Error())
 	}
 	if _, err := ValidateContentSignature(in.Bytes, in.MediaType); err != nil {
 		return Evidence{}, apperr.Domain(err.Error())
@@ -205,6 +213,17 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 				return EvidenceScopeError("Evidence belongs to another engagement")
 			}
 		}
+		if orgQuota > 0 {
+			var used int64
+			if err := q.QueryRow(ctx, `select coalesce(sum(size_bytes), 0)::bigint from evidence
+where organisation_id = $1 and retention_status <> 'destroyed'`, a.OrganisationID).Scan(&used); err != nil {
+				return err
+			}
+			incoming := int64(len(in.Bytes))
+			if incoming > orgQuota || used > orgQuota-incoming {
+				return StorageQuotaExceededError(orgQuota, a.ClientIDs != nil)
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -250,6 +269,19 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 		}
 		if engArchived != nil || engStatus == "archived" || engStatus == "cancelled" {
 			return apperr.EngagementReadOnly()
+		}
+		if orgQuota > 0 {
+			if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, "evidence-quota:"+a.OrganisationID); err != nil {
+				return err
+			}
+			var used int64
+			if err := q.QueryRow(ctx, `select coalesce(sum(size_bytes), 0)::bigint from evidence
+where organisation_id = $1 and retention_status <> 'destroyed'`, a.OrganisationID).Scan(&used); err != nil {
+				return err
+			}
+			if stored.Size > orgQuota || used > orgQuota-stored.Size {
+				return StorageQuotaExceededError(orgQuota, a.ClientIDs != nil)
+			}
 		}
 		version := 1
 		var parentID *string

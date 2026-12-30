@@ -607,6 +607,22 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		writeActionErr(w, r, err)
 		return
 	}
+	type evidenceRateLimiter interface {
+		PeekUploadRateLimit(organisationID, actorKey string) (allowed bool, retryAfter int, err error)
+		ConsumeUploadRateLimit(organisationID, actorKey string, count int) (allowed bool, retryAfter int, err error)
+	}
+	rateActorKey := "user:" + a.UserID
+	if limiter, ok := h.d.Services.Evidence().(evidenceRateLimiter); ok {
+		allowed, retryAfter, err := limiter.PeekUploadRateLimit(a.OrganisationID, rateActorKey)
+		if err != nil {
+			writeActionErr(w, r, err)
+			return
+		}
+		if !allowed {
+			writeActionErr(w, r, apperr.TooManyRequests("upload_rate_limited", "Too many evidence uploads. Please wait before uploading more files.", retryAfter))
+			return
+		}
+	}
 	if r.ContentLength > serverActionBodyLimit {
 		writeActionErr(w, r, apperr.PayloadTooLarge(serverActionBodyLimit))
 		return
@@ -668,6 +684,17 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		// Defensive: findings installs the Evidence port at startup.
 		writeActionErr(w, r, apperr.ServerFault("Evidence service is not available"))
 		return
+	}
+	if limiter, ok := evidence.(evidenceRateLimiter); ok {
+		allowed, retryAfter, err := limiter.ConsumeUploadRateLimit(a.OrganisationID, rateActorKey, 1)
+		if err != nil {
+			writeActionErr(w, r, err)
+			return
+		}
+		if !allowed {
+			writeActionErr(w, r, apperr.TooManyRequests("upload_rate_limited", "Too many evidence uploads. Please wait before uploading more files.", retryAfter))
+			return
+		}
 	}
 	actor, err := evidence.ScopedActor(r.Context(), a.OrganisationID, a.UserID, []authz.Role{authz.Role(a.Role)})
 	if err != nil {

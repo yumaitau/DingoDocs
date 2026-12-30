@@ -256,10 +256,14 @@ export default function SettingsPage() {
               <div>
                 <h2 className="font-semibold">Members, roles, and sessions</h2>
                 <p className="mt-1 text-sm text-slate-500">
-                  Role changes cannot exceed your privilege. Force logout ends a
-                  member&apos;s active browser sessions and revokes their
-                  personal API and MCP keys for this organisation; they must
-                  sign in again and create new keys.
+                  Role changes cannot exceed your privilege. Lowering a staff
+                  member to read only downgrades their active engagement roles
+                  immediately, and switching them to a client role ends their
+                  staff engagement assignments and personal API and MCP keys;
+                  raising the role later does not restore them automatically.
+                  Force logout ends a member&apos;s active browser sessions and
+                  revokes their personal API and MCP keys for this organisation;
+                  they must sign in again and create new keys.
                 </p>
               </div>
               {data.members.length ? (
@@ -339,48 +343,15 @@ export default function SettingsPage() {
                         : ""}
                     </p>
                   </div>
-                  <form
+                  <MemberRoleForm
                     key={`${member.userId}:${member.role}`}
+                    member={member}
+                    currentUserId={data.userId}
+                    organisationName={data.organisationName}
+                    roles={roles}
+                    pending={updateRole.pending}
                     onSubmit={updateRole.onSubmit}
-                    className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap"
-                  >
-                    <input type="hidden" name="userId" value={member.userId} />
-                    <label className="block w-full sm:w-auto">
-                      <span className="sr-only">Role for {member.email}</span>
-                      <select
-                        className={`${field} w-full`}
-                        name="role"
-                        defaultValue={member.role}
-                        disabled={
-                          member.userId === data.userId ||
-                          !roles.includes(member.role)
-                        }
-                      >
-                        {!roles.includes(member.role) ? (
-                          <option value={member.role} disabled>
-                            {member.role.replaceAll("_", " ")}
-                          </option>
-                        ) : null}
-                        {roles.map((role) => (
-                          <option key={role} value={role}>
-                            {role.replaceAll("_", " ")}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="shrink-0"
-                      disabled={
-                        member.userId === data.userId ||
-                        !roles.includes(member.role) ||
-                        updateRole.pending
-                      }
-                    >
-                      Update role
-                    </Button>
-                  </form>
+                  />
                   <form onSubmit={forceLogout.onSubmit}>
                     <input type="hidden" name="userId" value={member.userId} />
                     <ConfirmButton
@@ -1193,5 +1164,100 @@ export function SsoPolicyForm({
       </form>
       <Result state={save.state} />
     </div>
+  );
+}
+
+function isClientRole(role: string): boolean {
+  return role === "client_user" || role === "client_administrator";
+}
+
+function MemberRoleForm({
+  member,
+  currentUserId,
+  organisationName,
+  roles,
+  pending,
+  onSubmit,
+}: {
+  member: SettingsData["members"][number];
+  currentUserId: string;
+  organisationName: string;
+  roles: string[];
+  pending: boolean;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  const [selectedRole, setSelectedRole] = useState(member.role);
+  const locked =
+    member.userId === currentUserId || !roles.includes(member.role);
+  const downgradeToReadOnly =
+    selectedRole === "read_only" &&
+    member.role !== "read_only" &&
+    !isClientRole(member.role);
+  const switchToClient =
+    isClientRole(selectedRole) && !isClientRole(member.role);
+  const confirm = downgradeToReadOnly
+    ? {
+        title: `Change ${member.name} to read only?`,
+        description: `Every active engagement assignment for ${member.email} will be lowered to read only immediately. Raising their organisation role later will not restore their previous engagement roles automatically.`,
+        confirmLabel: "Change to read only",
+      }
+    : switchToClient
+      ? {
+          title: `Change ${member.name} to ${selectedRole.replaceAll("_", " ")}?`,
+          description: `${member.email} will lose all active staff engagement assignments and have every personal API and MCP key in ${organisationName} revoked immediately. Changing them back to a staff role later will not restore those assignments or keys automatically.`,
+          confirmLabel: `Change to ${selectedRole.replaceAll("_", " ")}`,
+        }
+      : null;
+
+  return (
+    <form
+      onSubmit={onSubmit}
+      className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap"
+    >
+      <input type="hidden" name="userId" value={member.userId} />
+      <label className="block w-full sm:w-auto">
+        <span className="sr-only">Role for {member.email}</span>
+        <select
+          className={`${field} w-full`}
+          name="role"
+          value={selectedRole}
+          onChange={(event) => setSelectedRole(event.target.value)}
+          disabled={locked}
+        >
+          {!roles.includes(member.role) ? (
+            <option value={member.role} disabled>
+              {member.role.replaceAll("_", " ")}
+            </option>
+          ) : null}
+          {roles.map((role) => (
+            <option key={role} value={role}>
+              {role.replaceAll("_", " ")}
+            </option>
+          ))}
+        </select>
+      </label>
+      {confirm ? (
+        <ConfirmButton
+          variant="secondary"
+          size="sm"
+          className="shrink-0"
+          disabled={locked || pending}
+          title={confirm.title}
+          description={confirm.description}
+          confirmLabel={confirm.confirmLabel}
+        >
+          Update role
+        </ConfirmButton>
+      ) : (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="shrink-0"
+          disabled={locked || pending}
+        >
+          Update role
+        </Button>
+      )}
+    </form>
   );
 }

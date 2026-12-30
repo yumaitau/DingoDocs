@@ -718,4 +718,185 @@ describe("settings page member roles", () => {
     expect(forceButtons[0]).toBeEnabled();
     expect(forceButtons[1]).toBeDisabled();
   });
+
+  it("asks for confirmation before lowering a staff member to read only or switching them to a client role", async () => {
+    const submitted: Array<{ userId: string; role: string }> = [];
+    let rolesByUser: Record<string, string> = {
+      "con-1": "consultant",
+      "client-1": "client_user",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/app/platform/settings") {
+          return json({
+            organisationName: "Redbank Security",
+            userId: "admin-1",
+            grantableRoles: [
+              "organisation_administrator",
+              "lead_consultant",
+              "consultant",
+              "read_only",
+              "client_user",
+              "client_administrator",
+            ],
+            members: [
+              {
+                userId: "admin-1",
+                name: "Alex Admin",
+                email: "admin@example.invalid",
+                role: "organisation_administrator",
+                activeSessions: 1,
+              },
+              {
+                userId: "con-1",
+                name: "Casey Consultant",
+                email: "casey@example.invalid",
+                role: rolesByUser["con-1"],
+                activeSessions: 1,
+              },
+              {
+                userId: "client-1",
+                name: "Dana Client",
+                email: "dana@example.invalid",
+                role: rolesByUser["client-1"],
+                activeSessions: 1,
+              },
+            ],
+            pendingInvitations: [],
+            retentionPreview: [],
+            retentionBytesLabel: "0",
+            activeHolds: [],
+            dataRegion: "ap-southeast-2",
+            mfaMode: "optional",
+            mfaGracePeriodDays: 0,
+            jira: { configured: false },
+            scimDomains: [],
+            saml: {
+              entityId: "https://app.example.invalid/saml/redbank",
+              acsUrl:
+                "https://app.example.invalid/api/auth/sso/saml/redbank/acs",
+              metadataUrl:
+                "https://app.example.invalid/api/auth/sso/saml/redbank/metadata",
+              loginUrl:
+                "https://app.example.invalid/api/auth/sso/saml/redbank/login",
+            },
+            sso: {
+              protocol: null,
+              issuer: null,
+              clientId: null,
+              entryPoint: null,
+              hasCertificate: false,
+              scimGroupRolesJson: null,
+              groupRolesJson: null,
+              emailAttribute: null,
+              groupsAttribute: null,
+              jitProvisioning: false,
+              allowIdpInitiated: false,
+              idpEnforcesMfa: false,
+            },
+          });
+        }
+        if (url === "/api/app/platform/update-member-role") {
+          const body = JSON.parse(String(init?.body)) as {
+            userId: string;
+            role: string;
+          };
+          submitted.push(body);
+          rolesByUser = { ...rolesByUser, [body.userId]: body.role };
+          return json({ ok: true });
+        }
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/settings"]}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const caseySelect = (await screen.findByLabelText(
+      "Role for casey@example.invalid",
+    )) as HTMLSelectElement;
+    const caseyForm = caseySelect.closest("form")!;
+
+    // Lowering a consultant to read_only opens a confirmation dialog first.
+    fireEvent.change(caseySelect, { target: { value: "read_only" } });
+    fireEvent.click(
+      within(caseyForm).getByRole("button", { name: "Update role" }),
+    );
+    expect(submitted).toEqual([]);
+    expect(
+      screen.getByText("Change Casey Consultant to read only?"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/will not restore their previous engagement roles/i),
+    ).toBeInTheDocument();
+
+    // Cancelling leaves the role unchanged and sends no request.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(submitted).toEqual([]);
+
+    // Confirming submits the downgrade.
+    fireEvent.click(
+      within(caseyForm).getByRole("button", { name: "Update role" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change to read only" }),
+    );
+    await waitFor(() =>
+      expect(submitted).toEqual([{ userId: "con-1", role: "read_only" }]),
+    );
+
+    // Switching a non-client member to client_user also asks for confirmation.
+    const updatedCaseySelect = (await screen.findByLabelText(
+      "Role for casey@example.invalid",
+    )) as HTMLSelectElement;
+    const updatedCaseyForm = updatedCaseySelect.closest("form")!;
+    fireEvent.change(updatedCaseySelect, { target: { value: "client_user" } });
+    fireEvent.click(
+      within(updatedCaseyForm).getByRole("button", { name: "Update role" }),
+    );
+    expect(submitted).toHaveLength(1);
+    expect(
+      screen.getByText("Change Casey Consultant to client user?"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/personal API and MCP key in Redbank Security revoked/i),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change to client user" }),
+    );
+    await waitFor(() =>
+      expect(submitted).toEqual([
+        { userId: "con-1", role: "read_only" },
+        { userId: "con-1", role: "client_user" },
+      ]),
+    );
+
+    // Switching between client roles does not show the staff-wipe confirmation.
+    const danaSelect = screen.getByLabelText(
+      "Role for dana@example.invalid",
+    ) as HTMLSelectElement;
+    const danaForm = danaSelect.closest("form")!;
+    fireEvent.change(danaSelect, {
+      target: { value: "client_administrator" },
+    });
+    fireEvent.click(
+      within(danaForm).getByRole("button", { name: "Update role" }),
+    );
+    await waitFor(() =>
+      expect(submitted).toEqual([
+        { userId: "con-1", role: "read_only" },
+        { userId: "con-1", role: "client_user" },
+        { userId: "client-1", role: "client_administrator" },
+      ]),
+    );
+  });
 });

@@ -63,11 +63,20 @@ DATABASE_URL="$DATABASE_URL" dingodocs migrate status
 DATABASE_URL="$DATABASE_URL" dingodocs migrate
 ```
 
-5. Start one application instance (`dingodocs serve`) and verify:
+5. Verify object storage integrity against the restored database before opening traffic (both commands are strictly read-only and exit `0` when clean or `1` when any file is missing or checksum-corrupted):
+
+```bash
+DATABASE_URL="$DATABASE_URL" STORAGE_PROVIDER="$STORAGE_PROVIDER" dingodocs verify-evidence
+DATABASE_URL="$DATABASE_URL" STORAGE_PROVIDER="$STORAGE_PROVIDER" dingodocs verify-report-exports
+```
+
+   For local storage, pass `LOCAL_STORAGE_ROOT="$LOCAL_STORAGE_ROOT"`; for S3, MinIO, R2, or Azure Blob Storage, pass the same `S3_*` or `AZURE_*` variables used by `dingodocs serve`. Use `--org <uuid>` to check one organisation, `--include-deleted` on `verify-evidence` to include soft-deleted non-destroyed evidence rows, or `--json` for machine-readable output.
+
+6. Start one application instance (`dingodocs serve`) and verify:
    - Startup logs show `db.tenant_rls.active` (not `db.tenant_rls.inactive`).
    - `GET /api/ready` returns HTTP `200` with `database: "ok"` and `storage: "ok"`.
-   - Existing users can sign in, client portal boundaries still isolate clients, sampled evidence downloads match their stored SHA-256 checksums, published report PDF/DOCX exports download intact, and background job counts look healthy.
-6. Rotate any temporary recovery credentials and record the restore drill or incident outcome.
+   - Existing users can sign in, client portal boundaries still isolate clients, sampled evidence downloads and published report PDF/DOCX exports open cleanly, and background job counts look healthy.
+7. Rotate any temporary recovery credentials and record the restore drill or incident outcome.
 
 Never restore a database and object snapshot from different recovery points without a documented reconciliation; doing so can orphan or misassociate sensitive evidence.
 

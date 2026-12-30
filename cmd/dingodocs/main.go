@@ -4,6 +4,7 @@
 //	dingodocs migrate                # apply embedded migrations (drizzle-compatible)
 //	dingodocs migrate status         # list pending migrations
 //	dingodocs verify-report-exports  # audit stored report exports against report_versions metadata/content
+//	dingodocs verify-evidence        # audit stored evidence objects against database metadata/checksums
 //	dingodocs <tooling cmd>          # export-findings | import-findings | export-templates | gate | seed | mcp
 package main
 
@@ -18,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"dingodocs/internal/app/findings"
 	"dingodocs/internal/app/integrationsops"
 	"dingodocs/internal/app/reports"
 	"dingodocs/internal/app/tooling"
@@ -39,7 +41,7 @@ func main() {
 }
 
 func usage() error {
-	names := "serve, migrate, verify-report-exports"
+	names := "serve, migrate, verify-report-exports, verify-evidence"
 	for _, c := range tooling.Commands() {
 		names += ", " + c.Name
 	}
@@ -47,7 +49,7 @@ func usage() error {
 }
 
 func known(command string) bool {
-	if command == "serve" || command == "migrate" || command == "verify-report-exports" {
+	if command == "serve" || command == "migrate" || command == "verify-report-exports" || command == "verify-evidence" {
 		return true
 	}
 	for _, c := range tooling.Commands() {
@@ -77,6 +79,8 @@ func run(ctx context.Context, args []string) error {
 		return runMigrate(ctx, args[1:])
 	case "verify-report-exports":
 		return runVerifyReportExports(ctx, args[1:])
+	case "verify-evidence":
+		return runVerifyEvidence(ctx, args[1:])
 	case "-h", "--help", "help":
 		return usage()
 	}
@@ -171,6 +175,41 @@ func runVerifyReportExports(ctx context.Context, args []string) error {
 	}
 	if result.IssueCount > 0 {
 		return fmt.Errorf("verify-report-exports found %d discrepancy(ies)", result.IssueCount)
+	}
+	return nil
+}
+
+func runVerifyEvidence(ctx context.Context, args []string) error {
+	opts, help, err := findings.ParseVerifyEvidenceArgs(args)
+	if err != nil {
+		return err
+	}
+	if help {
+		_, _ = fmt.Fprint(os.Stdout, findings.VerifyEvidenceUsage())
+		return nil
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.DatabaseURL == "" {
+		return errors.New("DATABASE_URL is not set")
+	}
+	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	deps := server.NewDeps(ctx, cfg, database)
+	if err := server.Provide(deps); err != nil {
+		return err
+	}
+	result, err := findings.VerifyEvidence(ctx, database, deps.Storage, opts, os.Stdout)
+	if err != nil {
+		return err
+	}
+	if result.IssueCount > 0 {
+		return fmt.Errorf("verify-evidence found %d discrepancy(ies)", result.IssueCount)
 	}
 	return nil
 }
