@@ -289,5 +289,6 @@ func (s *Service) HandleJobForOrg(ctx context.Context, organisationID string, pa
 		}
 		formats = append(formats, str)
 	}
-	return s.GenerateJobForOrg(ctx, organisationID, versionID, formats)
+	renderToken, _ := payload["renderToken"].(string)
+	return s.GenerateJobWithToken(ctx, organisationID, versionID, renderToken, formats)
 }

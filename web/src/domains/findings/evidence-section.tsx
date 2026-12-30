@@ -11,9 +11,14 @@ import {
 import { useRef, useState, useTransition, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { CheckboxList } from "@/components/ui/checkbox-list";
+import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
 import { StatusPill } from "@/components/ui/status-pill";
-import { api, ApiError, identityHeaders, redirectOnAuthError } from "@/lib/api";
+import { api, ApiError, identityHeaders } from "@/lib/api";
 import { canInlinePreviewEvidence } from "@/lib/evidence";
+import {
+  authRecoveryForError,
+  type AuthRecovery,
+} from "@/lib/use-unsaved-changes";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import {
   ActionError,
@@ -397,6 +402,7 @@ function AnnotationForm({
   const annotate = useFormAction(
     `/api/app/findings/evidence/${encodeURIComponent(evidenceId)}/annotations`,
     { engagementId },
+    { preserveOnAuthError: true },
   );
   return (
     <details className="rounded-lg border p-4">
@@ -453,7 +459,10 @@ function AnnotationForm({
           <input className={field} name="points" maxLength={100_000} />
         </label>
         <div className="sm:col-span-2">
-          <ActionError error={annotate.error} />
+          <ActionError
+            error={annotate.error}
+            authRecovery={annotate.authRecovery}
+          />
         </div>
         <Button
           type="submit"
@@ -533,6 +542,7 @@ export function EvidenceUploadZone({
   const [files, setFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
   const [results, setResults] = useState<UploadResult[]>([]);
+  const [authRecovery, setAuthRecovery] = useState<AuthRecovery | null>(null);
   const [pending, startTransition] = useTransition();
 
   function addFiles(items: FileList | null) {
@@ -544,13 +554,15 @@ export function EvidenceUploadZone({
     event.preventDefault();
     if (inFlight.current || pending || !files.length) return;
     inFlight.current = true;
+    setAuthRecovery(null);
     const formData = new FormData(event.currentTarget);
     // One request per file keeps each request within the server's upload cap.
     startTransition(async () => {
       try {
         const collected: UploadResult[] = [];
         const failedFiles: File[] = [];
-        for (const file of files) {
+        for (let i = 0; i < files.length; i += 1) {
+          const file = files[i];
           const body = new FormData();
           for (const [key, value] of formData) body.append(key, value);
           body.append("files", file);
@@ -575,9 +587,17 @@ export function EvidenceUploadZone({
                       code: payload.code,
                       message: payload.message,
                     };
-              if (
-                redirectOnAuthError(new ApiError(response.status, bodyForError))
-              ) {
+              const recovery = authRecoveryForError(
+                new ApiError(response.status, bodyForError),
+              );
+              if (recovery) {
+                setAuthRecovery(recovery);
+                const remaining = [...failedFiles, ...files.slice(i)];
+                setFiles(remaining);
+                setResults(collected);
+                if (collected.some((result) => result.ok)) {
+                  await refreshEngagementQueries(queryClient);
+                }
                 return;
               }
             }
@@ -713,6 +733,7 @@ export function EvidenceUploadZone({
           />
         </fieldset>
       ) : null}
+      {authRecovery ? <SessionRecoveryAlert recovery={authRecovery} /> : null}
       <Button type="submit" disabled={!files.length || pending}>
         {pending
           ? "Uploading…"

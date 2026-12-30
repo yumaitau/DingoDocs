@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -346,6 +347,7 @@ func (h *handlers) exportOrganisation(w http.ResponseWriter, r *http.Request) {
 	header := w.Header()
 	header.Set("Content-Type", "application/json")
 	header.Set("Content-Disposition", `attachment; filename="dingodocs-`+mode+`-`+safeUploadFilename(actor.OrganisationID)+`.json"`)
+	header.Set("Content-Length", strconv.Itoa(len(result.JSON)))
 	header.Set("X-Content-Sha256", result.Checksum)
 	header.Set("Cache-Control", "private, no-store")
 	header.Set("X-Content-Type-Options", "nosniff")

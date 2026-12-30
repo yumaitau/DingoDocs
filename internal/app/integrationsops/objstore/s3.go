@@ -133,6 +133,13 @@ func (p *S3) Put(ctx context.Context, in storage.PutInput) (storage.StoredObject
 	}, nil
 }
 
+type sizedReadCloser struct {
+	io.ReadCloser
+	size int64
+}
+
+func (s sizedReadCloser) Size() int64 { return s.size }
+
 func (p *S3) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	out, err := p.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(p.bucket), Key: aws.String(key)})
 	if err != nil {
@@ -140,6 +147,9 @@ func (p *S3) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	}
 	if out.Body == nil {
 		return nil, errors.New("Object body is unavailable")
+	}
+	if out.ContentLength != nil && *out.ContentLength >= 0 {
+		return sizedReadCloser{ReadCloser: out.Body, size: *out.ContentLength}, nil
 	}
 	return out.Body, nil
 }

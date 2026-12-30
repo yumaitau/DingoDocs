@@ -528,6 +528,8 @@ function FindingCard({
   const comment = usePortalAction([queryKey], { preserveOnAuthError: true });
   const jira = usePortalAction([queryKey]);
   const [jiraStatus, setJiraStatus] = useState<string | null>(null);
+  const isFinalised =
+    finding.status === "closed" || finding.status === "resolved";
   const base = `/api/app/portal/engagements/${encodeURIComponent(id)}`;
   return (
     <article className="rounded-xl border bg-paper">
@@ -639,12 +641,13 @@ function FindingCard({
             targetType="finding"
             targetId={finding.id}
             canWrite={canWrite}
+            canEdit={canWrite && !isFinalised}
             queryKey={queryKey}
           />
         </div>
         {canWrite ? (
           <div className="space-y-4">
-            {finding.status === "closed" || finding.status === "resolved" ? (
+            {isFinalised ? (
               <div className="space-y-2 rounded-lg border p-4">
                 <h4 className="text-sm font-semibold">Update remediation</h4>
                 <p className="text-sm text-slate-600">
@@ -707,46 +710,66 @@ function FindingCard({
                 </Button>
               </form>
             )}
-            <form
-              onSubmit={upload.submitMultipart(
-                `${base}/upload-remediation-evidence`,
-                { findingId: finding.id },
-              )}
-              className="space-y-3 rounded-lg border p-4"
-            >
-              <h4 className="text-sm font-semibold">Remediation evidence</h4>
-              <p className="text-xs text-slate-500">
-                Uploads are shared with your organisation and linked to this
-                finding.
-              </p>
-              {linkedEvidence.length ? (
-                <ul className="space-y-1 text-xs text-slate-700">
-                  {linkedEvidence.map((file) => (
-                    <li key={file.id} className="wrap-anywhere">
-                      {file.originalFilename} ·{" "}
-                      {formatDateTime(file.createdAt, timeZone)}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              <input
-                name="file"
-                type="file"
-                required
-                className="block w-full text-sm"
-              />
-              <ActionError
-                error={upload.error}
-                authRecovery={upload.authRecovery}
-              />
-              <Button
-                type="submit"
-                variant="secondary"
-                disabled={upload.pending}
+            {isFinalised ? (
+              <div className="space-y-2 rounded-lg border p-4">
+                <h4 className="text-sm font-semibold">Remediation evidence</h4>
+                {linkedEvidence.length ? (
+                  <ul className="space-y-1 text-xs text-slate-700">
+                    {linkedEvidence.map((file) => (
+                      <li key={file.id} className="wrap-anywhere">
+                        {file.originalFilename} ·{" "}
+                        {formatDateTime(file.createdAt, timeZone)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <p className="text-sm text-slate-600">
+                  This finding is {finding.status}, so remediation evidence
+                  uploads are closed.
+                </p>
+              </div>
+            ) : (
+              <form
+                onSubmit={upload.submitMultipart(
+                  `${base}/upload-remediation-evidence`,
+                  { findingId: finding.id },
+                )}
+                className="space-y-3 rounded-lg border p-4"
               >
-                Upload evidence
-              </Button>
-            </form>
+                <h4 className="text-sm font-semibold">Remediation evidence</h4>
+                <p className="text-xs text-slate-500">
+                  Uploads are shared with your organisation and linked to this
+                  finding.
+                </p>
+                {linkedEvidence.length ? (
+                  <ul className="space-y-1 text-xs text-slate-700">
+                    {linkedEvidence.map((file) => (
+                      <li key={file.id} className="wrap-anywhere">
+                        {file.originalFilename} ·{" "}
+                        {formatDateTime(file.createdAt, timeZone)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <input
+                  name="file"
+                  type="file"
+                  required
+                  className="block w-full text-sm"
+                />
+                <ActionError
+                  error={upload.error}
+                  authRecovery={upload.authRecovery}
+                />
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  disabled={upload.pending}
+                >
+                  Upload evidence
+                </Button>
+              </form>
+            )}
             <form
               onSubmit={
                 openRetest
@@ -1080,6 +1103,7 @@ function CommentList({
   targetType,
   targetId,
   canWrite,
+  canEdit = canWrite,
   queryKey,
 }: {
   comments: PortalComment[];
@@ -1088,6 +1112,7 @@ function CommentList({
   targetType: "finding" | "report";
   targetId: string;
   canWrite: boolean;
+  canEdit?: boolean;
   queryKey: unknown[];
 }) {
   const client = useQueryClient();
@@ -1112,7 +1137,7 @@ function CommentList({
                 {formatDateTime(comment.createdAt, timeZone)}
                 {comment.editedAt ? " · edited" : ""}
               </p>
-              {canWrite ? (
+              {canEdit ? (
                 <CommentActions comment={comment} onChanged={refresh} />
               ) : null}
               {repliesFor(comment.id).length > 0 && (
@@ -1128,7 +1153,7 @@ function CommentList({
                         {formatDateTime(reply.createdAt, timeZone)}
                         {reply.editedAt ? " · edited" : ""}
                       </p>
-                      {canWrite ? (
+                      {canEdit ? (
                         <CommentActions comment={reply} onChanged={refresh} />
                       ) : null}
                     </li>

@@ -2,6 +2,8 @@ package portal
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -187,6 +189,7 @@ func (h *handlers) exportPosture(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="security-posture-summary.csv"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(csvText)))
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
@@ -496,23 +499,25 @@ func (h *handlers) approveReport(w http.ResponseWriter, r *http.Request) {
 }
 
 // requirePortalFinding verifies writable portal access to engagementID and
-// that findingID is a published, client-visible finding belonging to it.
-func (h *handlers) requirePortalFinding(ctx context.Context, a authz.Actor, engagementID, findingID string) error {
+// that findingID is a published, client-visible finding belonging to it,
+// returning the finding's current status.
+func (h *handlers) requirePortalFinding(ctx context.Context, a authz.Actor, engagementID, findingID string) (string, error) {
 	pa := actorOf(a)
 	if _, err := h.svc.requireWritablePortalEngagement(ctx, pa, engagementID); err != nil {
-		return err
+		return "", err
 	}
-	var exists bool
-	if err := h.d.DB.Q(ctx).QueryRow(ctx, `select exists(select 1 from findings
+	var status string
+	err := h.d.DB.Q(ctx).QueryRow(ctx, `select status::text from findings
 where id = $1 and organisation_id = $2 and engagement_id = $3 and client_visible = true
-  and published_at is not null and status::text = any($4) and deleted_at is null)`,
-		findingID, pa.OrganisationID, engagementID, visibleFindingStatuses).Scan(&exists); err != nil {
-		return err
+  and published_at is not null and status::text = any($4) and deleted_at is null`,
+		findingID, pa.OrganisationID, engagementID, visibleFindingStatuses).Scan(&status)
+	if db.IsNoRows(err) {
+		return "", apperr.Domain("The requested portal resource was not found")
 	}
-	if !exists {
-		return apperr.Domain("The requested portal resource was not found")
+	if err != nil {
+		return "", err
 	}
-	return nil
+	return status, nil
 }
 
 var jiraNotConnectedPattern = regexp.MustCompile(`(?i)not (connected|configured)`)
@@ -544,7 +549,7 @@ func (h *handlers) pushToJira(w http.ResponseWriter, r *http.Request) {
 	var cfg jiraConfig
 	var finding jiraFinding
 	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
-		if err := h.requirePortalFinding(ctx, a, engagementID, findingID); err != nil {
+		if _, err := h.requirePortalFinding(ctx, a, engagementID, findingID); err != nil {
 			return err
 		}
 		cfg, finding, err = h.svc.loadJira(ctx, pa, findingID)
@@ -626,7 +631,14 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
-		return h.requirePortalFinding(ctx, a, engagementID, findingID)
+		status, err := h.requirePortalFinding(ctx, a, engagementID, findingID)
+		if err != nil {
+			return err
+		}
+		if status == "closed" || status == "resolved" {
+			return apperr.Domain("Remediation evidence cannot be uploaded for a " + status + " finding")
+		}
+		return nil
 	})
 	if err != nil {
 		writeActionErr(w, r, err)
@@ -1052,12 +1064,16 @@ func (h *handlers) exportFindings(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 	if format == "csv" {
+		csv := FindingsToCSV(rows)
 		h.exportHeaders(w, "text/csv; charset=utf-8", "portal-findings-"+engagementID+".csv")
-		_, _ = io.WriteString(w, FindingsToCSV(rows))
+		w.Header().Set("Content-Length", strconv.Itoa(len(csv)))
+		_, _ = io.WriteString(w, csv)
 		return
 	}
+	xlsx := FindingsToXLSX(rows)
 	h.exportHeaders(w, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "portal-findings-"+engagementID+".xlsx")
-	_, _ = w.Write(FindingsToXLSX(rows))
+	w.Header().Set("Content-Length", strconv.Itoa(len(xlsx)))
+	_, _ = w.Write(xlsx)
 }
 
 // formatError mirrors the zod enum failure on searchParams.get("format").
@@ -1159,7 +1175,10 @@ func (h *handlers) exportReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	sum := sha256.Sum256(body)
 	h.exportHeaders(w, reportMediaTypes[format], SafeName(report.Title)+"-v"+itoa(report.Version)+"."+format)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("X-Content-Sha256", hex.EncodeToString(sum[:]))
 	_, _ = w.Write(body)
 }
 

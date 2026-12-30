@@ -345,6 +345,39 @@ where id = $1 and organisation_id = $2 and target_type in ('finding', 'report') 
 			if _, err := s.requireWritablePortalEngagement(ctx, actorOf(a), engagementID); err != nil {
 				return err
 			}
+			switch current.TargetType {
+			case "finding":
+				var findingStatus string
+				err := q.QueryRow(ctx, `select status::text from findings
+where id = $1 and organisation_id = $2 and engagement_id = $3 and client_visible = true
+  and published_at is not null and status::text = any($4) and deleted_at is null limit 1 for share`,
+					current.TargetID, a.OrganisationID, engagementID, visibleFindingStatuses).Scan(&findingStatus)
+				if db.IsNoRows(err) {
+					return notFound
+				}
+				if err != nil {
+					return err
+				}
+				if findingStatus == "closed" || findingStatus == "resolved" {
+					return apperr.Domain("Comments cannot be changed on a " + findingStatus + " finding")
+				}
+			case "report":
+				var reportStatus string
+				err := q.QueryRow(ctx, `select rv.status::text from reports r
+join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version
+where r.id = $1 and r.organisation_id = $2 and r.engagement_id = $3 and r.status <> 'archived'
+  and rv.client_visible = true and rv.status::text = any($4) limit 1 for share of r, rv`,
+					current.TargetID, a.OrganisationID, engagementID, portalReportStatuses).Scan(&reportStatus)
+				if db.IsNoRows(err) {
+					return notFound
+				}
+				if err != nil {
+					return err
+				}
+				if reportStatus != "client_review" {
+					return apperr.Domain("Comments cannot be changed after a report has left client review")
+				}
+			}
 		} else {
 			if roles, err = s.D.Checker.AssertEngagementAccess(ctx, a.UserID, a.OrganisationID, engagementID); err != nil {
 				return err

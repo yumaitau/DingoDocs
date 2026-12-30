@@ -504,18 +504,21 @@ where r.id = $1 and r.organisation_id = $2 and rv.status::text in ('client_revie
 			if err := assertEngagementWritable(g.Status, nil); err != nil {
 				return err
 			}
-			var lockedReport string
-			err = q.QueryRow(ctx, `select r.id from reports r
+			var lockedReport, reportStatus string
+			err = q.QueryRow(ctx, `select r.id, rv.status::text from reports r
 join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version
 where r.id = $1 and r.organisation_id = $2 and r.engagement_id = $3 and r.client_id = $4
   and r.status <> 'archived' and rv.client_visible = true and rv.status::text in ('client_review', 'approved', 'published')
 limit 1 for share of r, rv`,
-				in.TargetID, a.OrganisationID, engagementID, g.ClientID).Scan(&lockedReport)
+				in.TargetID, a.OrganisationID, engagementID, g.ClientID).Scan(&lockedReport, &reportStatus)
 			if db.IsNoRows(err) {
 				return authz.PortalNotFound()
 			}
 			if err != nil {
 				return err
+			}
+			if reportStatus != "client_review" {
+				return apperr.Domain("Comments can only be added while a report is in client review")
 			}
 			title = "Comment on report"
 			actionURL = "/reports/" + in.TargetID

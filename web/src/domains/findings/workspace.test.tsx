@@ -182,7 +182,7 @@ describe("findings workspace sections", () => {
     ).toBeEnabled();
   });
 
-  it("aborts batch evidence uploads and redirects on 401", async () => {
+  it("aborts batch evidence uploads on 401 and shows session recovery without redirecting", async () => {
     const assignSpy = vi
       .spyOn(browserNavigation, "assign")
       .mockImplementation(() => {});
@@ -216,12 +216,16 @@ describe("findings workspace sections", () => {
     fireEvent.change(input, { target: { files: [first, second] } });
     fireEvent.click(screen.getByRole("button", { name: "Upload 2 files" }));
 
-    await waitFor(() =>
-      expect(assignSpy).toHaveBeenCalledWith(
-        expect.stringMatching(/^\/sign-in\?next=/),
-      ),
-    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/session expired/i);
+    expect(
+      within(alert).getByRole("link", { name: /sign in in a new tab/i }),
+    ).toHaveAttribute("href", expect.stringMatching(/^\/sign-in\?next=/));
+    expect(assignSpy).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole("button", { name: "Upload 2 files" }),
+    ).toBeEnabled();
   });
 
   it("surfaces ApiError messages from intel enrichment", async () => {
@@ -899,5 +903,86 @@ describe("findings workspace sections", () => {
       "/api/v1/evidence/ev-yaml/preview",
     ]);
     expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(7);
+  });
+
+  it("preserves queued files and metadata in EvidenceUploadZone on 401 session expiry", async () => {
+    let uploadCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/v1/engagements/") && url.endsWith("/evidence")) {
+          uploadCalls += 1;
+          if (uploadCalls === 1) {
+            return new Response(
+              JSON.stringify({
+                results: [{ ok: true, filename: "first.png" }],
+              }),
+              { status: 201, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "authentication_required",
+                message: "Session expired",
+              },
+            }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            assets: [],
+            canUploadEvidence: true,
+            uploadClassifications: ["internal", "client_visible"],
+            evidence: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    );
+
+    mount(<EvidenceSection {...props} />);
+    const uploadHeading = await screen.findByRole("heading", {
+      name: "Upload evidence",
+    });
+    const form = uploadHeading.closest("form")!;
+    const fileInput = form.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    const reasonInput = within(form).getByLabelText(
+      "Restriction reason",
+    ) as HTMLInputElement;
+    fireEvent.change(reasonInput, {
+      target: { value: "Contains customer session token" },
+    });
+    fireEvent.change(fileInput, {
+      target: {
+        files: [
+          new File(["a"], "first.png", { type: "image/png" }),
+          new File(["b"], "second.png", { type: "image/png" }),
+          new File(["c"], "third.png", { type: "image/png" }),
+        ],
+      },
+    });
+
+    fireEvent.click(
+      within(form).getByRole("button", { name: "Upload 3 files" }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/session expired/i);
+    expect(
+      within(alert).getByRole("link", { name: /sign in in a new tab/i }),
+    ).toHaveAttribute("target", "_blank");
+    // First file uploaded; second and third remain queued with metadata intact.
+    expect(screen.getByText("first.png uploaded")).toBeInTheDocument();
+    const queue = within(form).getByRole("list", {
+      name: "Files ready to upload",
+    });
+    expect(within(queue).queryByText("first.png")).toBeNull();
+    expect(within(queue).getByText("second.png")).toBeInTheDocument();
+    expect(within(queue).getByText("third.png")).toBeInTheDocument();
+    expect(reasonInput).toHaveValue("Contains customer session token");
   });
 });

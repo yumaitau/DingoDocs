@@ -2095,3 +2095,82 @@ select $1, organisation_id, report_id, version + 1, 'draft', content || '{"title
 		}
 	}
 }
+
+func TestClientPortalCommentImmutabilityAfterClosureAcceptanceOrUnsharing(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	ca := actorOf(f.client)
+
+	var findingComment, reportComment CommentRecord
+	if err := f.in(f.client, func(ctx context.Context) error {
+		var err error
+		findingComment, _, err = f.svc.AddComment(ctx, ca, CommentInput{
+			TargetType: "finding", TargetID: ids["findingVisible"], Body: "Initial remediation note", ExpectedEngagementID: ids["engagementA"],
+		})
+		if err != nil {
+			return err
+		}
+		reportComment, _, err = f.svc.AddComment(ctx, ca, CommentInput{
+			TargetType: "report", TargetID: ids["reportReview"], Body: "Initial review note", ExpectedEngagementID: ids["engagementA"],
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	edited := "Tampered text"
+	// Unsharing the finding makes the client's comment unreachable for edit/removal.
+	f.exec(`update findings set client_visible = false where id = $1`, ids["findingVisible"])
+	for _, body := range []*string{&edited, nil} {
+		err := f.in(f.client, func(ctx context.Context) error {
+			return f.svc.ChangeComment(ctx, f.client, findingComment.ID, body)
+		})
+		requireName(t, err, "NotFoundError")
+	}
+	f.exec(`update findings set client_visible = true where id = $1`, ids["findingVisible"])
+
+	// Closing or resolving the finding locks client edits and removals.
+	for _, status := range []string{"resolved", "closed"} {
+		f.exec(`update findings set status = $2 where id = $1`, ids["findingVisible"], status)
+		for _, body := range []*string{&edited, nil} {
+			err := f.in(f.client, func(ctx context.Context) error {
+				return f.svc.ChangeComment(ctx, f.client, findingComment.ID, body)
+			})
+			if err == nil || !strings.Contains(err.Error(), "Comments cannot be changed on a "+status+" finding") {
+				t.Fatalf("%s finding ChangeComment(%v) = %v", status, body != nil, err)
+			}
+		}
+	}
+	f.exec(`update findings set status = 'published' where id = $1`, ids["findingVisible"])
+
+	// Moving a report out of client_review (approved or published) blocks both
+	// new client comments and editing/removing existing client comments.
+	for _, status := range []string{"approved", "published"} {
+		f.exec(`update report_versions set status = $2 where id = $1`, ids["reportReviewVersion"], status)
+		f.exec(`update reports set status = $2 where id = $1`, ids["reportReview"], status)
+		err := f.in(f.client, func(ctx context.Context) error {
+			_, _, err := f.svc.AddComment(ctx, ca, CommentInput{
+				TargetType: "report", TargetID: ids["reportReview"], Body: "Late report comment", ExpectedEngagementID: ids["engagementA"],
+			})
+			return err
+		})
+		if err == nil || !strings.Contains(err.Error(), "Comments can only be added while a report is in client review") {
+			t.Fatalf("%s report AddComment = %v", status, err)
+		}
+		for _, body := range []*string{&edited, nil} {
+			err := f.in(f.client, func(ctx context.Context) error {
+				return f.svc.ChangeComment(ctx, f.client, reportComment.ID, body)
+			})
+			if err == nil || !strings.Contains(err.Error(), "Comments cannot be changed after a report has left client review") {
+				t.Fatalf("%s report ChangeComment(%v) = %v", status, body != nil, err)
+			}
+		}
+	}
+
+	// Unsharing the report returns NotFoundError on client ChangeComment.
+	f.exec(`update report_versions set client_visible = false where id = $1`, ids["reportReviewVersion"])
+	err := f.in(f.client, func(ctx context.Context) error {
+		return f.svc.ChangeComment(ctx, f.client, reportComment.ID, &edited)
+	})
+	requireName(t, err, "NotFoundError")
+}

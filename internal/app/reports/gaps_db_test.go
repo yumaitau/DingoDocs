@@ -2,9 +2,13 @@ package reports
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -863,6 +867,165 @@ values ($1, $2, $3, 'Corrected Portal', 'web_application', 'https://corrected.ex
 		if row.Field == documentClassificationLabel && row.Value != "" {
 			t.Fatalf("DocumentControl Classification = %q after empty classification refresh, want empty", row.Value)
 		}
+	}
+}
+
+func TestReportRenderFencingBlocksStaleRetriesAndOverlappingWorkers(t *testing.T) {
+	h := newHTTPFixture(t)
+	reportID := h.createReport(t, "Fenced Render Report")
+	var versionID string
+	if err := h.pool.QueryRow(h.ctx, `select id::text from report_versions where report_id = $1 and organisation_id = $2`, reportID, h.orgA).Scan(&versionID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Queue a render (token T1), simulate a transient failure into retrying,
+	// then save a draft edit. SaveDraft must cancel the retrying job and clear
+	// render_token so a stale worker carrying T1 cannot overwrite the draft or
+	// later approved state.
+	meta := audit.RequestMeta{}
+	author := Actor{OrganisationID: h.orgA, UserID: h.author}
+	if err := h.in(h.orgA, func(ctx context.Context) error {
+		_, err := h.registered().QueueGeneration(ctx, meta, author, reportID, []string{"html"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var jobID, token1 string
+	if err := h.pool.QueryRow(h.ctx, `select id::text, payload->>'renderToken' from background_jobs
+where organisation_id = $1 and type = 'report.generate' and payload->>'reportVersionId' = $2
+order by created_at desc limit 1`, h.orgA, versionID).Scan(&jobID, &token1); err != nil {
+		t.Fatal(err)
+	}
+	if token1 == "" {
+		t.Fatal("expected QueueGeneration to populate renderToken in job payload")
+	}
+	h.exec(`update background_jobs set status = 'retrying', attempts = 1, available_at = now() + interval '5 minutes' where id = $1`, jobID)
+	h.exec(`update report_versions set render_status = 'failed', render_error = 'transient error' where id = $1`, versionID)
+
+	edit := decode[editPage](t, h.do("GET", "/api/app/reports/reports/"+reportID+"/edit", nil, false))
+	saveW := h.do("POST", "/api/app/reports/reports/"+reportID+"/save-draft", map[string]any{
+		"versionId":        edit.VersionID,
+		"expectedRevision": edit.ExpectedRevision,
+		"definition":       string(mustJSON(edit.Definition)),
+		"title":            "Fenced Render Report Updated",
+	}, true)
+	if saveW.Code != 200 {
+		t.Fatalf("save-draft after failed/retrying render => %d %s", saveW.Code, saveW.Body.String())
+	}
+
+	var jobStatus string
+	if err := h.pool.QueryRow(h.ctx, `select status from background_jobs where id = $1`, jobID).Scan(&jobStatus); err != nil {
+		t.Fatal(err)
+	}
+	if jobStatus != "cancelled" {
+		t.Fatalf("superseded retrying job status = %q, want cancelled", jobStatus)
+	}
+
+	// Even if a slow worker had already picked up the old T1 payload before
+	// SaveDraft ran, HandleJobForOrg must fence it out without altering state.
+	if err := h.registered().HandleJobForOrg(h.ctx, h.orgA, map[string]any{
+		"reportVersionId": versionID,
+		"formats":         []any{"html"},
+		"renderToken":     token1,
+	}); err != nil {
+		t.Fatalf("stale HandleJobForOrg err = %v, want nil skip", err)
+	}
+	var renderStatus string
+	var exportKeys map[string]string
+	var rawKeys []byte
+	if err := h.pool.QueryRow(h.ctx, `select render_status, export_keys from report_versions where id = $1`, versionID).Scan(&renderStatus, &rawKeys); err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(rawKeys, &exportKeys)
+	if renderStatus != "not_requested" || len(exportKeys) != 0 {
+		t.Fatalf("stale T1 retry mutated draft: render_status=%q export_keys=%v", renderStatus, exportKeys)
+	}
+
+	// Now test two overlapping workers carrying the SAME active renderToken T2
+	// (simulating lease expiry and reclaim). Worker 1 pauses mid-Put while
+	// Worker 2 reclaims and completes; Worker 1 must be fenced out and clean up
+	// its orphaned object without clobbering Worker 2's export keys.
+	if err := h.in(h.orgA, func(ctx context.Context) error {
+		_, err := h.registered().QueueGeneration(ctx, meta, author, reportID, []string{"html"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var token2 string
+	if err := h.pool.QueryRow(h.ctx, `select render_token from report_versions where id = $1`, versionID).Scan(&token2); err != nil {
+		t.Fatal(err)
+	}
+	if token2 == "" || token2 == token1 {
+		t.Fatalf("expected fresh render_token T2, got %q", token2)
+	}
+
+	baseStore := h.registered().Storage()
+	var w1Key string
+	w1Paused := make(chan struct{})
+	w1Release := make(chan struct{})
+	w1Store := &putHookStore{
+		base: baseStore,
+		onPutKey: func(key string) {
+			w1Key = key
+			close(w1Paused)
+			<-w1Release
+		},
+	}
+	w1Svc := *h.registered()
+	w1Svc.Storage = func() storage.Provider { return w1Store }
+
+	w1Done := make(chan error, 1)
+	go func() {
+		w1Done <- w1Svc.GenerateJobWithToken(h.ctx, h.orgA, versionID, token2, []string{"html"})
+	}()
+	<-w1Paused
+
+	// Worker 2 reclaims the same renderToken T2 and completes while Worker 1 is stalled.
+	if err := h.registered().GenerateJobWithToken(h.ctx, h.orgA, versionID, token2, []string{"html"}); err != nil {
+		close(w1Release)
+		t.Fatalf("worker 2 GenerateJobWithToken err = %v", err)
+	}
+	var w2RawKeys []byte
+	if err := h.pool.QueryRow(h.ctx, `select render_status, export_keys from report_versions where id = $1`, versionID).Scan(&renderStatus, &w2RawKeys); err != nil {
+		close(w1Release)
+		t.Fatal(err)
+	}
+	w2Keys := map[string]string{}
+	_ = json.Unmarshal(w2RawKeys, &w2Keys)
+	if renderStatus != "completed" || w2Keys["html"] == "" {
+		close(w1Release)
+		t.Fatalf("worker 2 did not complete: status=%q keys=%v", renderStatus, w2Keys)
+	}
+
+	// Release Worker 1; it must not overwrite Worker 2's key and must delete its own.
+	close(w1Release)
+	if err := <-w1Done; err != nil {
+		t.Fatalf("fenced worker 1 returned err = %v, want nil", err)
+	}
+	var afterRawKeys []byte
+	if err := h.pool.QueryRow(h.ctx, `select render_status, export_keys from report_versions where id = $1`, versionID).Scan(&renderStatus, &afterRawKeys); err != nil {
+		t.Fatal(err)
+	}
+	afterKeys := map[string]string{}
+	_ = json.Unmarshal(afterRawKeys, &afterKeys)
+	if renderStatus != "completed" || afterKeys["html"] != w2Keys["html"] {
+		t.Fatalf("fenced worker 1 clobbered worker 2: status=%q keys=%v want=%v", renderStatus, afterKeys, w2Keys)
+	}
+	if exists, _ := baseStore.Exists(h.ctx, w1Key); exists {
+		t.Fatalf("fenced worker 1 left orphaned storage object %q", w1Key)
+	}
+
+	// Downloading the completed export must include exact Content-Length and X-Content-Sha256.
+	dl := h.do("POST", "/api/v1/reports/"+reportID+"/exports/html", nil, false)
+	if dl.Code != 200 {
+		t.Fatalf("download html => %d %s", dl.Code, dl.Body.String())
+	}
+	sum := sha256.Sum256(dl.Body.Bytes())
+	if got := dl.Header().Get("Content-Length"); got != strconv.Itoa(dl.Body.Len()) {
+		t.Fatalf("report export Content-Length = %q, want %d", got, dl.Body.Len())
+	}
+	if got := dl.Header().Get("X-Content-Sha256"); got != hex.EncodeToString(sum[:]) {
+		t.Fatalf("report export X-Content-Sha256 = %q, want %x", got, sum)
 	}
 }
 

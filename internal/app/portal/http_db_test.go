@@ -5,10 +5,13 @@ package portal_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -115,9 +118,15 @@ func TestPortalHTTP(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), "F-001,Published portal finding,high,published,,,,open,\n") {
 			t.Fatal(rec.Body.String())
 		}
+		if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(rec.Body.Len()) {
+			t.Fatalf("portal CSV Content-Length = %q, want %d", got, rec.Body.Len())
+		}
 		rec = hf.do("client", "GET", "/api/portal/engagements/"+eng+"/findings/export?format=xlsx", "", false)
 		if rec.Code != 200 || rec.Body.String()[:2] != "PK" {
 			t.Fatal(rec.Code)
+		}
+		if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(rec.Body.Len()) {
+			t.Fatalf("portal XLSX Content-Length = %q, want %d", got, rec.Body.Len())
 		}
 	})
 
@@ -153,6 +162,13 @@ func TestPortalHTTP(t *testing.T) {
 		rec = hf.do("client", "GET", "/api/portal/reports/"+ids["reportPublishedVersion"]+"/export?format=pdf", "", false)
 		if rec.Code != 200 || rec.Header().Get("Content-Disposition") != `attachment; filename="published-report-v1.pdf"` || rec.Header().Get("Content-Type") != "application/pdf" {
 			t.Fatal(rec.Code, rec.Header())
+		}
+		sum := sha256.Sum256(rec.Body.Bytes())
+		if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(rec.Body.Len()) {
+			t.Fatalf("portal report Content-Length = %q, want %d", got, rec.Body.Len())
+		}
+		if got := rec.Header().Get("X-Content-Sha256"); got != hex.EncodeToString(sum[:]) {
+			t.Fatalf("portal report X-Content-Sha256 = %q, want %x", got, sum)
 		}
 		rec = hf.do("client", "GET", "/api/portal/reports/"+ids["reportInternalVersion"]+"/preview", "", false)
 		if rec.Code != 404 || strings.TrimSpace(rec.Body.String()) != `{"error":"Report was not found"}` {

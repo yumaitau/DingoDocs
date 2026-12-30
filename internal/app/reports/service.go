@@ -1520,9 +1520,12 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 		}
 		redactDocumentMetadata(next, v.RedactionTerms)
 		stored, _ := json.Marshal(next)
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, template_switch_undo = null, render_status = 'not_requested', render_error = null, rendered_at = null,
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, template_switch_undo = null, render_status = 'not_requested', render_error = null, render_token = null, render_attempt_token = null, rendered_at = null,
 export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
 approved_by = null, approved_at = null, client_approved_by = null, client_approved_at = null where id = $2 and organisation_id = $3`, stored, v.ID, a.OrganisationID); err != nil {
+			return err
+		}
+		if err := s.cancelPendingReportJobs(ctx, a.OrganisationID, v.ID, "Superseded by a newer draft save"); err != nil {
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1, title = $4 where id = $2 and organisation_id = $3`, s.now(), r.ID, a.OrganisationID, r.Title); err != nil {
@@ -1806,12 +1809,15 @@ from report_versions v where v.report_id = $1 and v.organisation_id = $2 and v.v
 			r.ID, a.OrganisationID, v.Version).Scan(&previousID, &previousVersion, &previousStatus, &previousTitle, &previousTemplateID, &previousTemplateVersion)
 		if db.IsNoRows(err) {
 			for _, sql := range []string{
-				`update report_versions set status = 'archived', template_switch_undo = null, review_baseline = null where report_id = $1 and organisation_id = $2`,
+				`update report_versions set status = 'archived', template_switch_undo = null, review_baseline = null, render_token = null, render_attempt_token = null where report_id = $1 and organisation_id = $2`,
 				`update reports set status = 'archived', updated_at = now() where id = $1 and organisation_id = $2`,
 			} {
 				if _, err := q.Exec(ctx, sql, r.ID, a.OrganisationID); err != nil {
 					return err
 				}
+			}
+			if err := s.cancelPendingReportJobs(ctx, a.OrganisationID, v.ID, "Superseded because the draft was discarded"); err != nil {
+				return err
 			}
 			return s.audit(ctx, meta, a, "report.draft_discarded", "report", r.ID, map[string]any{"version": v.Version, "archived": true}, nil, nil)
 		}
@@ -1820,6 +1826,9 @@ from report_versions v where v.report_id = $1 and v.organisation_id = $2 and v.v
 		}
 		if !canPublish {
 			return apperr.PermissionDenied(string(authz.ReportPublish), "discarding a revision requires permission to publish reports")
+		}
+		if err := s.cancelPendingReportJobs(ctx, a.OrganisationID, v.ID, "Superseded because the draft revision was discarded"); err != nil {
+			return err
 		}
 		if _, err := q.Exec(ctx, `delete from report_versions where id = $1 and organisation_id = $2`, v.ID, a.OrganisationID); err != nil {
 			return err
@@ -1900,10 +1909,16 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 			}
 		}
 		clearTransient := toStatus == "published" || toStatus == "archived"
+		clearRenderToken := clearTransient || toStatus == "superseded" || toStatus == "changes_requested" || toStatus == "draft" || v.RenderStatus == "failed"
 		snapshotBaseline := toStatus == "changes_requested"
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5, client_approved_by = $6, client_approved_at = $7, template_switch_undo = case when $10 then null else template_switch_undo end, review_baseline = case when $10 then null when $11 then content else review_baseline end where id = $8 and organisation_id = $9`,
-			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, clientApprovedBy, clientApprovedAt, v.ID, a.OrganisationID, clearTransient, snapshotBaseline); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5, client_approved_by = $6, client_approved_at = $7, template_switch_undo = case when $10 then null else template_switch_undo end, review_baseline = case when $10 then null when $11 then content else review_baseline end, render_token = case when $12 then null else render_token end, render_attempt_token = case when $12 then null else render_attempt_token end where id = $8 and organisation_id = $9`,
+			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, clientApprovedBy, clientApprovedAt, v.ID, a.OrganisationID, clearTransient, snapshotBaseline, clearRenderToken); err != nil {
 			return err
+		}
+		if clearRenderToken {
+			if err := s.cancelPendingReportJobs(ctx, a.OrganisationID, v.ID, "Superseded by report transition to "+toStatus); err != nil {
+				return err
+			}
 		}
 		if _, err := s.q(ctx).Exec(ctx, `insert into report_transitions (organisation_id, report_id, report_version_id, from_status, to_status, actor_id, comment)
 values ($1, $2, $3, $4, $5, $6, $7)`, a.OrganisationID, r.ID, v.ID, r.Status, toStatus, a.UserID, comment); err != nil {
@@ -2037,7 +2052,11 @@ where rv.organisation_id = $1
 				15,
 			)
 		}
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set render_status = 'queued', render_error = null where id = $1 and organisation_id = $2`, v.ID, a.OrganisationID); err != nil {
+		if err := s.cancelPendingReportJobs(ctx, a.OrganisationID, v.ID, "Superseded by a newer report generation request"); err != nil {
+			return err
+		}
+		renderToken := uuid.NewString()
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set render_status = 'queued', render_error = null, render_token = $3, render_attempt_token = null where id = $1 and organisation_id = $2`, v.ID, a.OrganisationID, renderToken); err != nil {
 			return err
 		}
 		v.RenderStatus = "queued"
@@ -2046,8 +2065,8 @@ where rv.organisation_id = $1
 		for i, f := range selected {
 			anyFormats[i] = f
 		}
-		if _, err := s.Enqueue(ctx, a.OrganisationID, "report.generate", map[string]any{"reportVersionId": v.ID, "formats": anyFormats},
-			"report.generate:"+v.ID+":"+uuid.NewString()); err != nil {
+		if _, err := s.Enqueue(ctx, a.OrganisationID, "report.generate", map[string]any{"reportVersionId": v.ID, "formats": anyFormats, "renderToken": renderToken},
+			"report.generate:"+v.ID+":"+renderToken); err != nil {
 			return err
 		}
 		out = v
@@ -2069,6 +2088,19 @@ on conflict do nothing returning id::text`, organisationID, jobType, body, nulla
 	return id, err
 }
 
+// cancelPendingReportJobs cancels any queued or retrying report.generate jobs
+// for versionID so an older failed attempt cannot wake up after the draft was
+// edited, replaced, discarded, or re-queued.
+func (s *Service) cancelPendingReportJobs(ctx context.Context, organisationID, versionID, reason string) error {
+	_, err := s.q(ctx).Exec(ctx, `update background_jobs
+set status = 'cancelled', failed_at = now(), locked_at = null, last_error = $3
+where organisation_id = $1
+  and type = 'report.generate'
+  and payload->>'reportVersionId' = $2
+  and status in ('queued', 'retrying')`, organisationID, versionID, sliceUTF16(reason, 2000))
+	return err
+}
+
 // GenerateJob mirrors generateReportJob. It runs on the system path
 // (background job, no tenant scope; report_versions are reached by id).
 func (s *Service) GenerateJob(ctx context.Context, reportVersionID string, formats []string) (retErr error) {
@@ -2078,11 +2110,20 @@ func (s *Service) GenerateJob(ctx context.Context, reportVersionID string, forma
 // GenerateJobForOrg runs generateReportJob scoped to organisationID when
 // supplied by the background job dispatcher.
 func (s *Service) GenerateJobForOrg(ctx context.Context, organisationID, reportVersionID string, formats []string) (retErr error) {
+	return s.GenerateJobWithToken(ctx, organisationID, reportVersionID, "", formats)
+}
+
+// GenerateJobWithToken runs generateReportJob fenced by renderToken (when
+// supplied in the queued job payload) and a per-attempt token so stale retries
+// or slow workers whose lease expired cannot overwrite a newer render or draft.
+func (s *Service) GenerateJobWithToken(ctx context.Context, organisationID, reportVersionID, renderToken string, formats []string) (retErr error) {
 	ctx = db.WithoutScope(ctx)
 	if !db.IsUUID(reportVersionID) || (organisationID != "" && !db.IsUUID(organisationID)) {
 		return nil
 	}
+	attemptToken := uuid.NewString()
 	var claimArgs db.Args
+	attemptArg := claimArgs.Add(attemptToken)
 	claimWhere := []string{
 		"v.id = " + claimArgs.Add(reportVersionID),
 		"r.id = v.report_id",
@@ -2097,10 +2138,15 @@ func (s *Service) GenerateJobForOrg(ctx context.Context, organisationID, reportV
 	if organisationID != "" {
 		claimWhere = append(claimWhere, "v.organisation_id = "+claimArgs.Add(organisationID))
 	}
-	// Atomically claim the version and read its fresh content/export maps so
-	// concurrent draft edits cannot produce a stale render or clobber keys.
+	if renderToken != "" {
+		claimWhere = append(claimWhere, "v.render_token = "+claimArgs.Add(renderToken))
+		claimWhere = append(claimWhere, "v.render_status in ('queued', 'running', 'failed')")
+	}
+	// Atomically claim the version with a fresh attempt token and read its
+	// fresh content/export maps so concurrent draft edits or overlapping
+	// workers cannot produce a stale render or clobber keys.
 	v, clientID, err := scanVersionWithClient(s.DB.System().QueryRow(ctx, `update report_versions v
-set render_status = 'running', render_error = null
+set render_status = 'running', render_error = null, render_attempt_token = `+attemptArg+`
 from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
@@ -2131,8 +2177,21 @@ returning `+versionColsV+`, r.client_id::text`, claimArgs.Values()...))
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		msg := sliceUTF16(cause.Error(), 2000)
-		if _, err := s.DB.System().Exec(cleanupCtx, `update report_versions set render_status = 'failed', render_error = $1
-where id = $2 and organisation_id = $3 and not immutable and status not in ('superseded', 'archived') and render_status = 'running'`, msg, v.ID, v.OrganisationID); err != nil {
+		var failArgs db.Args
+		msgArg := failArgs.Add(msg)
+		failWhere := []string{
+			"id = " + failArgs.Add(v.ID),
+			"organisation_id = " + failArgs.Add(v.OrganisationID),
+			"not immutable",
+			"status not in ('superseded', 'archived')",
+			"render_status = 'running'",
+			"render_attempt_token = " + failArgs.Add(attemptToken),
+		}
+		if renderToken != "" {
+			failWhere = append(failWhere, "render_token = "+failArgs.Add(renderToken))
+		}
+		if _, err := s.DB.System().Exec(cleanupCtx, `update report_versions set render_status = 'failed', render_error = `+msgArg+`, render_attempt_token = null
+where `+db.And(failWhere...), failArgs.Values()...); err != nil {
 			logx.Error("report.render_failed_update", map[string]any{"reportVersionId": v.ID})
 		}
 		return cause
@@ -2179,18 +2238,38 @@ where id = $2 and organisation_id = $3 and not immutable and status not in ('sup
 	if checksum == "" {
 		checksum = sums["docx"]
 	}
+	var commitArgs db.Args
+	kbArg := commitArgs.Add(kb)
+	sbArg := commitArgs.Add(sb)
+	pdfArg := commitArgs.Add(nullable(keys["pdf"]))
+	docxArg := commitArgs.Add(nullable(keys["docx"]))
+	sumArg := commitArgs.Add(nullable(checksum))
+	nowArg := commitArgs.Add(s.now())
+	commitWhere := []string{
+		"v.id = " + commitArgs.Add(v.ID),
+		"v.organisation_id = " + commitArgs.Add(v.OrganisationID),
+		"r.id = v.report_id",
+		"r.organisation_id = v.organisation_id",
+		"not v.immutable",
+		"v.status not in ('superseded', 'archived')",
+		"v.render_status = 'running'",
+		"v.render_attempt_token = " + commitArgs.Add(attemptToken),
+		"e.deleted_at is null",
+		"e.archived_at is null",
+		"e.status not in ('archived', 'cancelled')",
+		"c.deleted_at is null",
+	}
+	if renderToken != "" {
+		commitWhere = append(commitWhere, "v.render_token = "+commitArgs.Add(renderToken))
+	}
 	tag, err := s.DB.System().Exec(ctx, `update report_versions v
-set export_keys = $1, export_checksums = $2, storage_key_pdf = $3, storage_key_docx = $4,
-checksum = $5, render_status = 'completed', rendered_at = $6, render_error = null
+set export_keys = `+kbArg+`, export_checksums = `+sbArg+`, storage_key_pdf = `+pdfArg+`, storage_key_docx = `+docxArg+`,
+checksum = `+sumArg+`, render_status = 'completed', rendered_at = `+nowArg+`, render_error = null,
+render_token = null, render_attempt_token = null
 from reports r
 join engagements e on e.id = r.engagement_id and e.organisation_id = r.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where v.id = $7 and v.organisation_id = $8
-  and r.id = v.report_id and r.organisation_id = v.organisation_id
-  and not v.immutable and v.status not in ('superseded', 'archived') and v.render_status = 'running'
-  and e.deleted_at is null and e.archived_at is null and e.status not in ('archived', 'cancelled')
-  and c.deleted_at is null`,
-		kb, sb, nullable(keys["pdf"]), nullable(keys["docx"]), nullable(checksum), s.now(), v.ID, v.OrganisationID)
+where `+db.And(commitWhere...), commitArgs.Values()...)
 	if err != nil {
 		return fail(err)
 	}
@@ -2269,6 +2348,7 @@ func (s *Service) reconcileStaleRender(ctx context.Context, organisationID strin
    where bj.organisation_id = rv.organisation_id
      and bj.type = 'report.generate'
      and bj.payload->>'reportVersionId' = rv.id::text
+     and (rv.render_token is null or bj.payload->>'renderToken' = rv.render_token)
      and bj.status in ('dead_letter', 'failed')
    order by coalesce(bj.failed_at, bj.created_at) desc, bj.id desc
    limit 1),
@@ -2283,6 +2363,7 @@ where rv.id = $2
     where bj2.organisation_id = rv.organisation_id
       and bj2.type = 'report.generate'
       and bj2.payload->>'reportVersionId' = rv.id::text
+      and (rv.render_token is null or bj2.payload->>'renderToken' = rv.render_token)
       and bj2.status in ('queued', 'running', 'retrying')
   )`, organisationID, v.ID).Scan(&reason)
 	if db.IsNoRows(err) {
@@ -2294,7 +2375,7 @@ where rv.id = $2
 	v.RenderStatus = "failed"
 	v.RenderError = &reason
 	if persist {
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set render_status = 'failed', render_error = $1
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set render_status = 'failed', render_error = $1, render_token = null, render_attempt_token = null
 where id = $2 and organisation_id = $3 and render_status in ('queued', 'running')`, reason, v.ID, organisationID); err != nil {
 			return err
 		}
@@ -2401,9 +2482,12 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		redactDocumentMetadata(next, terms)
 		stored, _ := json.Marshal(next)
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions set content = $1, redaction_terms = $2, template_switch_undo = null, render_status = 'not_requested', render_error = null,
-rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
+render_token = null, render_attempt_token = null, rendered_at = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
 approved_by = null, approved_at = null, client_approved_by = null, client_approved_at = null where id = $3 and organisation_id = $4`,
 			stored, terms, v.ID, a.OrganisationID); err != nil {
+			return err
+		}
+		if err := s.cancelPendingReportJobs(ctx, a.OrganisationID, v.ID, "Superseded by refreshed engagement findings"); err != nil {
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update reports set updated_at = $1 where id = $2 and organisation_id = $3`, s.now(), r.ID, a.OrganisationID); err != nil {

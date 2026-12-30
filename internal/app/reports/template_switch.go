@@ -824,10 +824,13 @@ func (s *Service) SwitchTemplate(ctx context.Context, meta audit.RequestMeta, a 
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions
 set content = $1, redaction_terms = $2, template_id = $3, template_version = $4, template_switch_undo = $5,
-    render_status = 'not_requested', render_error = null, rendered_at = null,
+    render_status = 'not_requested', render_error = null, render_token = null, render_attempt_token = null, rendered_at = null,
     export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
     approved_by = null, approved_at = null, client_approved_by = null, client_approved_at = null
 where id = $6 and organisation_id = $7`, stored, mergedTerms, target.ID, target.Version, undoJSON, v.ID, a.OrganisationID); err != nil {
+			return err
+		}
+		if err := s.cancelPendingReportJobs(ctx, a.OrganisationID, v.ID, "Superseded by a template switch"); err != nil {
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update reports
@@ -900,10 +903,13 @@ func (s *Service) UndoTemplateSwitch(ctx context.Context, meta audit.RequestMeta
 		now := s.now()
 		if _, err := s.q(ctx).Exec(ctx, `update report_versions
 set content = $1, redaction_terms = $2, template_id = $3, template_version = $4, template_switch_undo = null,
-    render_status = 'not_requested', render_error = null, rendered_at = null,
+    render_status = 'not_requested', render_error = null, render_token = null, render_attempt_token = null, rendered_at = null,
     export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null, checksum = null,
     approved_by = null, approved_at = null, client_approved_by = null, client_approved_at = null
 where id = $5 and organisation_id = $6`, stored, prevTerms, undo.FromTemplateID, undo.FromTemplateVersion, v.ID, a.OrganisationID); err != nil {
+			return err
+		}
+		if err := s.cancelPendingReportJobs(ctx, a.OrganisationID, v.ID, "Superseded by undoing a template switch"); err != nil {
 			return err
 		}
 		if _, err := s.q(ctx).Exec(ctx, `update reports

@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -113,6 +114,7 @@ func TestOrganisationExportBoundary(t *testing.T) {
 		for k, want := range map[string]string{
 			"Content-Type":        "application/json",
 			"Content-Disposition": `attachment; filename="dingodocs-migration-` + org + `.json"`,
+			"Content-Length":      strconv.Itoa(rec.Body.Len()),
 			"X-Content-Sha256":    hex.EncodeToString(sum[:]),
 			"Cache-Control":       "private, no-store",
 		} {

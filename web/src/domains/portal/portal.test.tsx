@@ -887,7 +887,20 @@ describe("portal security page", () => {
       ],
       reports: [],
       evidence: [],
-      comments: [],
+      comments: [
+        {
+          id: "c-closed",
+          targetType: "finding",
+          targetId: "f-closed",
+          parentId: null,
+          body: "Agreed this header fix is deployed.",
+          createdAt: "2026-08-02T00:00:00Z",
+          editedAt: null,
+          contactName: "Client IT",
+          canEdit: true,
+          canRemove: true,
+        },
+      ],
       remediationUpdates: [],
       retestAttempts: [],
       retestNotes: [],
@@ -915,7 +928,22 @@ describe("portal security page", () => {
         "This finding is resolved, so remediation updates are closed.",
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This finding is closed, so remediation evidence uploads are closed.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This finding is resolved, so remediation evidence uploads are closed.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save update" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Upload evidence" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
   });
 
   it("preserves client remediation notes on 401 session expiry with a new-tab sign-in link", async () => {

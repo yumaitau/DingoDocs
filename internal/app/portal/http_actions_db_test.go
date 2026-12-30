@@ -305,6 +305,17 @@ where ev.original_filename = 'proof.txt' and ev.engagement_id = $1`, eng); s != 
 		if page["jiraConnected"] != false {
 			t.Fatal("Jira offered without a connection", page["jiraConnected"])
 		}
+		// Closed and resolved findings reject new remediation evidence uploads.
+		for _, status := range []string{"closed", "resolved"} {
+			hf.fx.Exec(t, `update findings set status = $2 where id = $1`, ids["findingVisible"], status)
+			before := len(hf.evidence.Uploaded)
+			rec = hf.multipart("client", path, map[string]string{"findingId": ids["findingVisible"]}, []byte("late-proof"))
+			if _, msg := errorOf(t, rec); rec.Code != 422 || msg != "Remediation evidence cannot be uploaded for a "+status+" finding" || len(hf.evidence.Uploaded) != before {
+				hf.fx.Exec(t, `update findings set status = 'published' where id = $1`, ids["findingVisible"])
+				t.Fatalf("%s finding upload => %d %q (uploads=%d), want 422", status, rec.Code, msg, len(hf.evidence.Uploaded)-before)
+			}
+		}
+		hf.fx.Exec(t, `update findings set status = 'published' where id = $1`, ids["findingVisible"])
 	})
 
 	t.Run("security/revoke-session revokes only the caller's sessions", func(t *testing.T) {

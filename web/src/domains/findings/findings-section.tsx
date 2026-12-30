@@ -725,10 +725,15 @@ function FindingRecord({
     onSuccess: onSaved,
   });
   const applyTemplate = useFormAction(`${base}/apply-template`, bound, {
+    preserveOnAuthError: true,
     onSuccess: onSaved,
   });
-  const link = useFormAction(`${base}/evidence-links`, bound);
-  const affected = useFormAction(`${base}/assets`, bound);
+  const link = useFormAction(`${base}/evidence-links`, bound, {
+    preserveOnAuthError: true,
+  });
+  const affected = useFormAction(`${base}/assets`, bound, {
+    preserveOnAuthError: true,
+  });
   const [assetsOpened, setAssetsOpened] = useState(false);
   const assetIds = finding.assetIds ?? [];
   const affectedAssets = assets.filter((asset) => assetIds.includes(asset.id));
@@ -1080,7 +1085,10 @@ function FindingRecord({
                 </ul>
                 {canEditContent ? (
                   <form onSubmit={applyTemplate.onSubmit} className="mt-3">
-                    <ActionError error={applyTemplate.error} />
+                    <ActionError
+                      error={applyTemplate.error}
+                      authRecovery={applyTemplate.authRecovery}
+                    />
                     <Button
                       type="submit"
                       size="sm"
@@ -1154,7 +1162,10 @@ function FindingRecord({
                     }))}
                     listClassName="space-y-2"
                   />
-                  <ActionError error={affected.error} />
+                  <ActionError
+                    error={affected.error}
+                    authRecovery={affected.authRecovery}
+                  />
                   <Button type="submit" size="sm" disabled={affected.pending}>
                     Save affected assets
                   </Button>
@@ -1210,7 +1221,10 @@ function FindingRecord({
                       Upload evidence first.
                     </p>
                   )}
-                  <ActionError error={link.error} />
+                  <ActionError
+                    error={link.error}
+                    authRecovery={link.authRecovery}
+                  />
                   <Button
                     type="submit"
                     size="sm"

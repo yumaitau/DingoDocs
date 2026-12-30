@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"net/url"
@@ -605,8 +606,26 @@ func (h *handlers) download(w http.ResponseWriter, r *http.Request) {
 	defer body.Close()
 	w.Header().Set("Content-Type", res.MediaType)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	if size, ok := readCloserSize(body); ok && size >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	}
+	if sum := res.Version.ExportChecksums[format]; sum != "" {
+		w.Header().Set("X-Content-Sha256", sum)
+	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, body)
+}
+
+func readCloserSize(r io.ReadCloser) (int64, bool) {
+	if s, ok := r.(interface{ Size() int64 }); ok {
+		return s.Size(), true
+	}
+	if st, ok := r.(interface{ Stat() (fs.FileInfo, error) }); ok {
+		if info, err := st.Stat(); err == nil {
+			return info.Size(), true
+		}
+	}
+	return 0, false
 }

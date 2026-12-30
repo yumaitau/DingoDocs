@@ -155,6 +155,13 @@
       "when": 1798650000000,
       "tag": "0021_report_review_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798680000000,
+      "tag": "0022_report_render_fencing",
+      "breakpoints": true
     }
   ]
 }
