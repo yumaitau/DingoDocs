@@ -226,8 +226,8 @@ func TestBuildAnalytics(t *testing.T) {
 		t.Fatalf("\n got %s\nwant %s", b, want)
 	}
 
-	// Closed/resolved findings must not be counted as open even if they have no
-	// remediation updates or only an earlier in_progress update.
+	// Closed, resolved, and risk_accepted findings must not be counted as open
+	// or in_progress even if they have no updates or an earlier open/in_progress update.
 	closedFindings := []PortalFinding{
 		{ID: "x", Severity: "medium", Status: "closed"},
 		{ID: "y", Severity: "low", Status: "resolved"},
@@ -235,6 +235,7 @@ func TestBuildAnalytics(t *testing.T) {
 	}
 	closedUpdates := []PortalRemediationUpdate{
 		{FindingID: "x", Status: "in_progress", CreatedAt: db.Time{Time: now.Add(-time.Hour)}},
+		{FindingID: "z", Status: "open", CreatedAt: db.Time{Time: now.Add(-30 * time.Minute)}},
 	}
 	gotClosed := BuildAnalytics(closedFindings, closedUpdates, nil, now)
 	if gotClosed.OpenCount != 0 {

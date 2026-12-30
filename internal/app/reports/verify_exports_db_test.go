@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -114,16 +116,16 @@ values ($1::uuid, $2, $3, 'VEX-001', 'Verified finding', 'published', 'high', 'F
 		t.Fatalf("clean baseline unexpected: %+v\noutput:\n%s", res, out.String())
 	}
 
-	// 2. Simulate pre-0022 stale partial overwrite (approved report overwritten with only html,
-	//    stale content that differs from report_versions.content, missing object, checksum mismatch,
-	//    and a published version rendered after published_at).
+	// 2. Simulate stale exports where the report title and finding identifier stay
+	//    identical, but finding severity, title, and remediation changed in
+	//    report_versions.content after exports were rendered.
 	var staleReportID, staleVersionID string
 	if err := f.in(f.orgA, func(ctx context.Context) error {
 		tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Verify Template 2", "", mustJSON(ProfessionalPentestTemplate()), nil)
 		if err != nil {
 			return err
 		}
-		c, err := f.svc.CreateReport(ctx, meta, author, engID, tpl.ID, "Original Draft Title", "assessment")
+		c, err := f.svc.CreateReport(ctx, meta, author, engID, tpl.ID, "Unchanged Report Title", "assessment")
 		if err != nil {
 			return err
 		}
@@ -132,18 +134,25 @@ values ($1::uuid, $2, $3, 'VEX-001', 'Verified finding', 'published', 'high', 'F
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.GenerateJobForOrg(f.ctx, f.orgA, staleVersionID, []string{"html", "docx", "json"}); err != nil {
+	if err := f.svc.GenerateJobForOrg(f.ctx, f.orgA, staleVersionID, []string{"html", "markdown", "docx", "json"}); err != nil {
 		t.Fatal(err)
 	}
-	// Now mutate report_versions.content to a newer approved title without regenerating exports,
-	// and mark it approved with only html/docx/json (and also corrupt checksum + remove one key).
+	// Mutate finding severity, title, and remediation in stored content without regenerating exports.
 	var rawContent []byte
 	if err := f.pool.QueryRow(f.ctx, `select content from report_versions where id = $1`, staleVersionID).Scan(&rawContent); err != nil {
 		t.Fatal(err)
 	}
-	mutated := strings.ReplaceAll(string(rawContent), "Original Draft Title", "Updated Final Approved Title")
-	f.exec(`update reports set title = 'Updated Final Approved Title', status = 'approved' where id = $1`, staleReportID)
+	mutated := strings.ReplaceAll(string(rawContent), `"Verified finding"`, `"Rewritten Finding Title"`)
+	mutated = strings.ReplaceAll(mutated, `"Fix it."`, `"Updated remediation guidance."`)
+	mutated = strings.ReplaceAll(mutated, `"severity":"high"`, `"severity":"critical"`)
+	mutated = strings.ReplaceAll(mutated, `"severity": "high"`, `"severity": "critical"`)
+	f.exec(`update reports set status = 'approved' where id = $1`, staleReportID)
 	f.exec(`update report_versions set status = 'approved', content = $2::jsonb where id = $1`, staleVersionID, mutated)
+
+	// Also mark attestVersionID superseded (simulating a v2 revision starting)
+	// with published_at still set and rendered_at > published_at: it must still
+	// be audited in the default run!
+	f.exec(`update report_versions set status = 'superseded', rendered_at = published_at + interval '2 minutes' where id = $1`, attestVersionID)
 
 	// Also create a partial html-only approved report (exact UPG-R4/R6 signature).
 	var htmlOnlyVersionID string
@@ -166,8 +175,7 @@ values ($1::uuid, $2, $3, 'VEX-001', 'Verified finding', 'published', 'high', 'F
 	}
 	f.exec(`update report_versions set status = 'approved' where id = $1`, htmlOnlyVersionID)
 
-	// Corrupt checksum on cleanVersionID's markdown export and delete its pdf object from storage,
-	// and set rendered_at > published_at on attestVersionID.
+	// Corrupt checksum on cleanVersionID's markdown export and delete its pdf object from storage.
 	var cleanKeysRaw []byte
 	if err := f.pool.QueryRow(f.ctx, `select export_keys from report_versions where id = $1`, cleanVersionID).Scan(&cleanKeysRaw); err != nil {
 		t.Fatal(err)
@@ -177,11 +185,10 @@ values ($1::uuid, $2, $3, 'VEX-001', 'Verified finding', 'published', 'high', 'F
 	if err := f.store.Delete(f.ctx, cleanKeys["pdf"]); err != nil {
 		t.Fatal(err)
 	}
-	// Overwrite markdown object bytes so SHA-256 diverges from export_checksums.
 	if err := f.store.Delete(f.ctx, cleanKeys["markdown"]); err != nil {
 		t.Fatal(err)
 	}
-	tampered := []byte("# Clean Published Report\nVEX-001\ntampered")
+	tampered := []byte("# Clean Published Report\nVEX-001\nVerified finding\nhigh\ntampered")
 	if _, err := f.store.Put(f.ctx, storage.PutInput{
 		Key:          cleanKeys["markdown"],
 		Body:         bytes.NewReader(tampered),
@@ -192,7 +199,6 @@ values ($1::uuid, $2, $3, 'VEX-001', 'Verified finding', 'published', 'high', 'F
 	}
 	badSum := sha256.Sum256(tampered)
 	_ = hex.EncodeToString(badSum[:])
-	f.exec(`update report_versions set rendered_at = published_at + interval '2 minutes' where id = $1`, attestVersionID)
 
 	var jsonOut bytes.Buffer
 	res, err = VerifyExports(f.ctx, f.svc.DB, f.store, VerifyExportsOptions{OrganisationID: f.orgA, JSON: true}, &jsonOut)
@@ -209,6 +215,7 @@ values ($1::uuid, $2, $3, 'VEX-001', 'Verified finding', 'published', 'high', 'F
 	}
 	for _, want := range []string{
 		"stale_content:html",
+		"stale_content:markdown",
 		"stale_content:docx",
 		"stale_content:json",
 		"missing_standard_format:",
@@ -220,5 +227,22 @@ values ($1::uuid, $2, $3, 'VEX-001', 'Verified finding', 'published', 'high', 'F
 			t.Fatalf("missing expected issue %q in %+v", want, decoded.Issues)
 		}
 	}
+
+	// Storage outage must fail fast on HealthCheck rather than reporting every
+	// object as missing_object data loss.
+	if _, err := VerifyExports(f.ctx, f.svc.DB, failingHealthStore{err: errors.New("connection refused")}, VerifyExportsOptions{OrganisationID: f.orgA}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "health check failed") {
+		t.Fatalf("storage outage err = %v, want health check failure", err)
+	}
 	_ = time.Second
 }
+
+type failingHealthStore struct{ err error }
+
+func (s failingHealthStore) Name() string { return "failing" }
+func (s failingHealthStore) Put(context.Context, storage.PutInput) (storage.StoredObject, error) {
+	return storage.StoredObject{}, s.err
+}
+func (s failingHealthStore) Get(context.Context, string) (io.ReadCloser, error) { return nil, s.err }
+func (s failingHealthStore) Delete(context.Context, string) error               { return s.err }
+func (s failingHealthStore) Exists(context.Context, string) (bool, error)       { return false, s.err }
+func (s failingHealthStore) HealthCheck(context.Context) error                  { return s.err }

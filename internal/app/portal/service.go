@@ -398,21 +398,16 @@ func BuildAnalytics(findings []PortalFinding, updates []PortalRemediationUpdate,
 
 // EffectiveRemediationStatus derives the client-facing remediation status for a
 // finding so closed, resolved, and risk-accepted findings are not counted or
-// exported as open when no newer remediation update exists.
+// exported under an open or in-progress client remediation status.
 func EffectiveRemediationStatus(findingStatus, latestUpdate string, hasUpdate bool) string {
 	switch findingStatus {
-	case "closed", "resolved":
+	case "closed", "resolved", "risk_accepted":
 		if !hasUpdate {
 			return findingStatus
 		}
 		switch latestUpdate {
 		case "", "open", "in_progress", "not_remediated", "partially_remediated":
 			return findingStatus
-		}
-		return latestUpdate
-	case "risk_accepted":
-		if !hasUpdate {
-			return "risk_accepted"
 		}
 		return latestUpdate
 	default:

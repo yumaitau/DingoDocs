@@ -322,6 +322,21 @@ func TestFilterClientReportModel(t *testing.T) {
 		t.Fatal(res.Recommendations)
 	}
 
+	// Already-issued reports must preserve stored recommendations for allowed
+	// resolved/closed findings so clients do not see issued copies silently change.
+	issued := clientModel()
+	issued.Findings = append(issued.Findings, FindingModel{
+		Identifier: "RES-001", Title: "Historical resolved issue", Severity: "medium", Status: "resolved", Remediation: ptr("Historical advice."),
+	})
+	issued.Recommendations = []Recommendation{
+		{"DRAFT-001", "Unpublished issue", "critical", "Do not show this draft remediation."},
+		{"RES-001", "Historical resolved issue", "medium", "Historical advice."},
+	}
+	issuedFiltered := FilterClientReportModel(issued, map[string]bool{"RES-001": true}, map[string]bool{})
+	if !reflect.DeepEqual(issuedFiltered.Recommendations, []Recommendation{{"RES-001", "Historical resolved issue", "medium", "Historical advice."}}) {
+		t.Fatalf("issued report dropped historical recommendation: %+v", issuedFiltered.Recommendations)
+	}
+
 	// Withheld finding identifiers and titles must also be redacted from
 	// section titles and the generated Table of Contents.
 	withTitled := clientModel()

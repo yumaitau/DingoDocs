@@ -19,6 +19,7 @@ import (
 	"dingodocs/internal/app"
 	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
+	"dingodocs/internal/db/migrations"
 	"dingodocs/internal/jobs"
 	"dingodocs/internal/storage"
 )
@@ -1167,6 +1168,70 @@ values ($1::uuid, $2, $3, $4, $5, $6, 'high', 'Action for '||$4, true, now(), $7
 	}
 	if findingsHeading != "Findings and remediation status" {
 		t.Fatalf("remediation_letter findings heading = %q, want %q", findingsHeading, "Findings and remediation status")
+	}
+}
+
+func TestMigration0023CancelsSupersededLegacyReportJobs(t *testing.T) {
+	h := newHTTPFixture(t)
+	reportID := h.createReport(t, "Legacy Two-Job Upgrade")
+	var versionID string
+	if err := h.pool.QueryRow(h.ctx, `select id::text from report_versions where report_id = $1 and version = 1`, reportID).Scan(&versionID); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate pre-0022 state: an older html-only job failed into retrying, then
+	// the user queued a newer pdf+docx job while render_status was failed.
+	// Neither job carries renderToken.
+	h.exec(`update report_versions set render_status = 'queued', render_token = null, render_attempt_token = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb where id = $1`, versionID)
+	oldJobID := uuid.NewString()
+	newJobID := uuid.NewString()
+	staleTargetVersionID := uuid.NewString()
+	h.exec(`insert into background_jobs (id, organisation_id, type, status, payload, created_at) values
+($1, $4, 'report.generate', 'retrying', jsonb_build_object('reportVersionId', $5::text, 'formats', jsonb_build_array('html')), now() - interval '5 minutes'),
+($2, $4, 'report.generate', 'queued', jsonb_build_object('reportVersionId', $5::text, 'formats', jsonb_build_array('pdf', 'docx')), now() - interval '1 minute'),
+($3, $4, 'report.generate', 'retrying', jsonb_build_object('reportVersionId', $6::text, 'formats', jsonb_build_array('html')), now() - interval '2 minutes')`,
+		oldJobID, newJobID, uuid.NewString(), h.orgA, versionID, staleTargetVersionID)
+
+	rawSQL, err := migrations.FS.ReadFile("0023_cancel_superseded_legacy_report_jobs.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range strings.Split(string(rawSQL), "--> statement-breakpoint") {
+		if q := strings.TrimSpace(stmt); q != "" {
+			h.exec(q)
+		}
+	}
+
+	var oldStatus, newStatus string
+	if err := h.pool.QueryRow(h.ctx, `select status::text from background_jobs where id = $1`, oldJobID).Scan(&oldStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(h.ctx, `select status::text from background_jobs where id = $1`, newJobID).Scan(&newStatus); err != nil {
+		t.Fatal(err)
+	}
+	if oldStatus != "cancelled" || newStatus != "queued" {
+		t.Fatalf("after migration 0023: oldStatus=%q newStatus=%q, want cancelled/queued", oldStatus, newStatus)
+	}
+	var staleCancelled int
+	if err := h.pool.QueryRow(h.ctx, `select count(*)::int from background_jobs where organisation_id = $1 and payload->>'reportVersionId' = $2 and status = 'cancelled'`, h.orgA, staleTargetVersionID).Scan(&staleCancelled); err != nil || staleCancelled != 1 {
+		t.Fatalf("stale legacy job not cancelled by migration 0023: count=%d err=%v", staleCancelled, err)
+	}
+
+	// Executing the remaining newest legacy job produces both pdf and docx cleanly.
+	if err := h.registered().HandleJobForOrg(h.ctx, h.orgA, map[string]any{
+		"reportVersionId": versionID,
+		"formats":         []any{"pdf", "docx"},
+	}); err != nil {
+		t.Fatalf("newest legacy job err = %v", err)
+	}
+	var renderStatus string
+	var keysRaw []byte
+	if err := h.pool.QueryRow(h.ctx, `select render_status::text, export_keys from report_versions where id = $1`, versionID).Scan(&renderStatus, &keysRaw); err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]string{}
+	_ = json.Unmarshal(keysRaw, &keys)
+	if renderStatus != "completed" || keys["pdf"] == "" || keys["docx"] == "" {
+		t.Fatalf("newest legacy job did not produce pdf and docx: status=%q keys=%v", renderStatus, keys)
 	}
 }
 

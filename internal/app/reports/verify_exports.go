@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -32,13 +34,29 @@ checked report version passes and 1 when any discrepancy is found.
 Options:
   --org <uuid>         Limit the audit to one organisation
   --statuses <csv>     Comma-separated report_versions statuses to check
-                       (default: approved,published,client_review)
+                       (default: approved,published,client_review; when
+                       published is included, superseded versions with
+                       published_at set are audited too)
   --all                Check report versions in all statuses (overrides --statuses)
   --json               Print a machine-readable JSON report to stdout
+
+Verification scope by format:
+  - All formats: render_status, presence of pdf/docx on completed approved and
+    published versions, legacy storage_key_pdf/storage_key_docx consistency,
+    rendered_at vs published_at, object existence, and SHA-256 checksums.
+  - json: full structural equality against report_versions.content.
+  - html, markdown, docx: report title plus (when a findings section is present)
+    finding identifiers, titles, and severities, and (when a recommendations
+    section is present) recommendation identifiers and titles.
+  - pdf, xlsx, pptx: container/header integrity (%PDF-/%%EOF or valid ZIP)
+    only; rendered prose is not parsed, so a clean result on a PDF-only version
+    does not prove PDF body text matches later edits to report_versions.content.
 
 Requires DATABASE_URL and the same storage environment variables used by serve
 (STORAGE_PROVIDER, LOCAL_STORAGE_ROOT / S3_* / AZURE_*).
 `
+
+const verifyExportsBatchSize = 100
 
 // VerifyExportsUsage returns the CLI usage text for verify-report-exports.
 func VerifyExportsUsage() string { return verifyExportsUsage }
@@ -169,6 +187,13 @@ type verifyVersionRow struct {
 	Checksum         *string
 }
 
+type verifyCursor struct {
+	OrgName  string
+	ReportID string
+	Version  int
+	Active   bool
+}
+
 // VerifyExports inspects stored report export files against report_versions
 // metadata and stored report content without modifying any database row or
 // stored object.
@@ -179,18 +204,109 @@ func VerifyExports(ctx context.Context, database *db.DB, store storage.Provider,
 	if store == nil {
 		return nil, errors.New("storage provider is not configured")
 	}
+	if err := store.HealthCheck(ctx); err != nil {
+		return nil, fmt.Errorf("storage provider health check failed: %w", err)
+	}
 	statuses := opts.Statuses
 	if len(statuses) == 0 {
 		statuses = DefaultVerifyExportStatuses
 	}
+	includeHistoricalPublished := slices.Contains(statuses, "published")
+
+	report := &VerifyExportsReport{
+		Issues: []VerifyExportsIssue{},
+	}
+	addIssue := func(v verifyVersionRow, format, code, detail string) {
+		report.Issues = append(report.Issues, VerifyExportsIssue{
+			OrganisationID:   v.OrganisationID,
+			OrganisationName: v.OrganisationName,
+			ReportID:         v.ReportID,
+			ReportVersionID:  v.VersionID,
+			ReportTitle:      v.ReportTitle,
+			Version:          v.Version,
+			Status:           v.Status,
+			Format:           format,
+			Code:             code,
+			Detail:           detail,
+		})
+	}
+
+	var cur verifyCursor
+	for {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
+		batch, err := queryVerifyVersionsBatch(ctx, database, opts, statuses, includeHistoricalPublished, cur, verifyExportsBatchSize)
+		if err != nil {
+			return report, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, v := range batch {
+			if err := ctx.Err(); err != nil {
+				return report, err
+			}
+			report.CheckedVersions++
+			if err := verifyOneVersion(ctx, store, v, report, addIssue); err != nil {
+				return report, err
+			}
+		}
+		last := batch[len(batch)-1]
+		cur = verifyCursor{
+			OrgName:  last.OrganisationName,
+			ReportID: last.ReportID,
+			Version:  last.Version,
+			Active:   true,
+		}
+		if len(batch) < verifyExportsBatchSize {
+			break
+		}
+	}
+
+	report.IssueCount = len(report.Issues)
+	if stdout != nil {
+		if opts.JSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(report); err != nil {
+				return report, err
+			}
+		} else {
+			writeVerifyExportsSummary(stdout, report)
+		}
+	}
+	return report, nil
+}
+
+func queryVerifyVersionsBatch(
+	ctx context.Context,
+	database *db.DB,
+	opts VerifyExportsOptions,
+	statuses []string,
+	includeHistoricalPublished bool,
+	cur verifyCursor,
+	limit int,
+) ([]verifyVersionRow, error) {
 	var qArgs db.Args
 	where := []string{"o.deleted_at is null"}
 	if opts.OrganisationID != "" {
 		where = append(where, "rv.organisation_id = "+qArgs.Add(opts.OrganisationID))
 	}
 	if !opts.AllStatuses {
-		where = append(where, "rv.status::text = any("+qArgs.Add(statuses)+")")
+		statusPred := "rv.status::text = any(" + qArgs.Add(statuses) + ")"
+		if includeHistoricalPublished {
+			statusPred = "(" + statusPred + " or rv.published_at is not null)"
+		}
+		where = append(where, statusPred)
 	}
+	if cur.Active {
+		orgArg := qArgs.Add(cur.OrgName)
+		repArg := qArgs.Add(cur.ReportID)
+		verArg := qArgs.Add(cur.Version)
+		where = append(where, fmt.Sprintf("(o.name, r.id, rv.version) > (%s, %s::uuid, %s)", orgArg, repArg, verArg))
+	}
+	limArg := qArgs.Add(limit)
 	rows, err := database.System().Query(db.WithoutScope(ctx), `select
   rv.organisation_id::text,
   o.name,
@@ -213,13 +329,14 @@ from report_versions rv
 join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
 join organisations o on o.id = rv.organisation_id
 where `+db.And(where...)+`
-order by o.name asc, r.id asc, rv.version asc`, qArgs.Values()...)
+order by o.name asc, r.id asc, rv.version asc
+limit `+limArg, qArgs.Values()...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	versions := []verifyVersionRow{}
+	out := make([]verifyVersionRow, 0, limit)
 	for rows.Next() {
 		var row verifyVersionRow
 		var keysRaw, sumsRaw []byte
@@ -233,139 +350,137 @@ order by o.name asc, r.id asc, rv.version asc`, qArgs.Values()...)
 		}
 		row.ExportKeys = decodeStringMap(keysRaw)
 		row.ExportChecksums = decodeStringMap(sumsRaw)
-		versions = append(versions, row)
+		out = append(out, row)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+	return out, rows.Err()
+}
 
-	report := &VerifyExportsReport{
-		CheckedVersions: len(versions),
-		Issues:          []VerifyExportsIssue{},
-	}
-	addIssue := func(v verifyVersionRow, format, code, detail string) {
-		report.Issues = append(report.Issues, VerifyExportsIssue{
-			OrganisationID:   v.OrganisationID,
-			OrganisationName: v.OrganisationName,
-			ReportID:         v.ReportID,
-			ReportVersionID:  v.VersionID,
-			ReportTitle:      v.ReportTitle,
-			Version:          v.Version,
-			Status:           v.Status,
-			Format:           format,
-			Code:             code,
-			Detail:           detail,
-		})
-	}
-
-	for _, v := range versions {
-		hasAnyKey := len(v.ExportKeys) > 0 || strings.TrimSpace(deref(v.StorageKeyPDF)) != "" || strings.TrimSpace(deref(v.StorageKeyDOCX)) != ""
-		if v.Status == "published" && v.RenderStatus != "completed" {
-			addIssue(v, "", "render_not_completed", fmt.Sprintf("published version has render_status=%q", v.RenderStatus))
-		} else if v.RenderStatus == "failed" {
-			detail := "render_status is failed"
-			if msg := strings.TrimSpace(deref(v.RenderError)); msg != "" {
-				detail += ": " + msg
-			}
-			addIssue(v, "", "render_failed", detail)
+func verifyOneVersion(
+	ctx context.Context,
+	store storage.Provider,
+	v verifyVersionRow,
+	report *VerifyExportsReport,
+	addIssue func(v verifyVersionRow, format, code, detail string),
+) error {
+	isPublished := v.Status == "published" || v.PublishedAt != nil
+	hasAnyKey := len(v.ExportKeys) > 0 || strings.TrimSpace(deref(v.StorageKeyPDF)) != "" || strings.TrimSpace(deref(v.StorageKeyDOCX)) != ""
+	if isPublished && v.RenderStatus != "completed" {
+		addIssue(v, "", "render_not_completed", fmt.Sprintf("published version has render_status=%q", v.RenderStatus))
+	} else if v.RenderStatus == "failed" {
+		detail := "render_status is failed"
+		if msg := strings.TrimSpace(deref(v.RenderError)); msg != "" {
+			detail += ": " + msg
 		}
-		if v.Status == "published" && !hasAnyKey {
-			addIssue(v, "", "missing_exports", "published version has no stored export keys")
+		addIssue(v, "", "render_failed", detail)
+	}
+	if isPublished && !hasAnyKey {
+		addIssue(v, "", "missing_exports", "published version has no stored export keys")
+		return nil
+	}
+	if v.RenderStatus == "not_requested" && !hasAnyKey {
+		return nil
+	}
+	if (isPublished || (v.Status == "approved" && v.RenderStatus == "completed")) &&
+		strings.TrimSpace(v.ExportKeys["pdf"]) == "" && strings.TrimSpace(v.ExportKeys["docx"]) == "" {
+		addIssue(v, "", "missing_standard_format", fmt.Sprintf("%s version is missing both pdf and docx in export_keys (present: %s)", v.Status, sortedKeys(v.ExportKeys)))
+	}
+	if isPublished && v.RenderedAt != nil && v.PublishedAt != nil && v.RenderedAt.After(v.PublishedAt.Add(5*time.Second)) {
+		addIssue(v, "", "rendered_after_publish", fmt.Sprintf("rendered_at (%s) is after published_at (%s)", v.RenderedAt.UTC().Format(time.RFC3339), v.PublishedAt.UTC().Format(time.RFC3339)))
+	}
+	if legacyPDF := strings.TrimSpace(deref(v.StorageKeyPDF)); legacyPDF != "" && legacyPDF != strings.TrimSpace(v.ExportKeys["pdf"]) {
+		addIssue(v, "pdf", "legacy_key_mismatch", "storage_key_pdf differs from export_keys.pdf")
+	}
+	if legacyDOCX := strings.TrimSpace(deref(v.StorageKeyDOCX)); legacyDOCX != "" && legacyDOCX != strings.TrimSpace(v.ExportKeys["docx"]) {
+		addIssue(v, "docx", "legacy_key_mismatch", "storage_key_docx differs from export_keys.docx")
+	}
+
+	model, modelErr := parseModel(v.Content)
+	if modelErr != nil {
+		addIssue(v, "", "invalid_content", "stored report_versions.content could not be decoded: "+modelErr.Error())
+	}
+
+	keysToCheck := make(map[string]string, len(v.ExportKeys)+2)
+	for k, val := range v.ExportKeys {
+		if strings.TrimSpace(val) != "" {
+			keysToCheck[k] = val
+		}
+	}
+	if legacyPDF := strings.TrimSpace(deref(v.StorageKeyPDF)); legacyPDF != "" {
+		if _, ok := keysToCheck["pdf"]; !ok {
+			keysToCheck["pdf"] = legacyPDF
+		}
+	}
+	if legacyDOCX := strings.TrimSpace(deref(v.StorageKeyDOCX)); legacyDOCX != "" {
+		if _, ok := keysToCheck["docx"]; !ok {
+			keysToCheck["docx"] = legacyDOCX
+		}
+	}
+	formats := make([]string, 0, len(keysToCheck))
+	for format := range keysToCheck {
+		formats = append(formats, format)
+	}
+	sort.Strings(formats)
+
+	for _, format := range formats {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		key := keysToCheck[format]
+		report.CheckedObjects++
+		rc, err := store.Get(ctx, key)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if isMissingObjectError(ctx, store, key, err) {
+				addIssue(v, format, "missing_object", fmt.Sprintf("storage object %q is missing", key))
+			} else {
+				addIssue(v, format, "storage_error", fmt.Sprintf("could not access storage key %q: %v", key, err))
+			}
 			continue
 		}
-		if v.RenderStatus == "not_requested" && !hasAnyKey {
+		data, readErr := io.ReadAll(rc)
+		_ = rc.Close()
+		if readErr != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			addIssue(v, format, "read_error", fmt.Sprintf("could not read bytes for %q: %v", key, readErr))
 			continue
 		}
-		if (v.Status == "published" || (v.Status == "approved" && v.RenderStatus == "completed")) &&
-			strings.TrimSpace(v.ExportKeys["pdf"]) == "" && strings.TrimSpace(v.ExportKeys["docx"]) == "" {
-			addIssue(v, "", "missing_standard_format", fmt.Sprintf("%s version is missing both pdf and docx in export_keys (present: %s)", v.Status, sortedKeys(v.ExportKeys)))
+		sumBytes := sha256.Sum256(data)
+		actualSHA := hex.EncodeToString(sumBytes[:])
+		if expected := strings.TrimSpace(v.ExportChecksums[format]); expected == "" {
+			addIssue(v, format, "missing_checksum", "export_checksums has no SHA-256 entry for "+format)
+		} else if !strings.EqualFold(expected, actualSHA) {
+			addIssue(v, format, "checksum_mismatch", fmt.Sprintf("stored SHA-256 %s does not match export_checksums %s", actualSHA, expected))
 		}
-		if v.Status == "published" && v.RenderedAt != nil && v.PublishedAt != nil && v.RenderedAt.After(v.PublishedAt.Add(5*time.Second)) {
-			addIssue(v, "", "rendered_after_publish", fmt.Sprintf("rendered_at (%s) is after published_at (%s)", v.RenderedAt.UTC().Format(time.RFC3339), v.PublishedAt.UTC().Format(time.RFC3339)))
-		}
-		if legacyPDF := strings.TrimSpace(deref(v.StorageKeyPDF)); legacyPDF != "" && legacyPDF != strings.TrimSpace(v.ExportKeys["pdf"]) {
-			addIssue(v, "pdf", "legacy_key_mismatch", "storage_key_pdf differs from export_keys.pdf")
-		}
-		if legacyDOCX := strings.TrimSpace(deref(v.StorageKeyDOCX)); legacyDOCX != "" && legacyDOCX != strings.TrimSpace(v.ExportKeys["docx"]) {
-			addIssue(v, "docx", "legacy_key_mismatch", "storage_key_docx differs from export_keys.docx")
-		}
-
-		model, modelErr := parseModel(v.Content)
-		if modelErr != nil {
-			addIssue(v, "", "invalid_content", "stored report_versions.content could not be decoded: "+modelErr.Error())
-		}
-
-		keysToCheck := make(map[string]string, len(v.ExportKeys)+2)
-		for k, val := range v.ExportKeys {
-			if strings.TrimSpace(val) != "" {
-				keysToCheck[k] = val
-			}
-		}
-		if legacyPDF := strings.TrimSpace(deref(v.StorageKeyPDF)); legacyPDF != "" {
-			if _, ok := keysToCheck["pdf"]; !ok {
-				keysToCheck["pdf"] = legacyPDF
-			}
-		}
-		if legacyDOCX := strings.TrimSpace(deref(v.StorageKeyDOCX)); legacyDOCX != "" {
-			if _, ok := keysToCheck["docx"]; !ok {
-				keysToCheck["docx"] = legacyDOCX
-			}
-		}
-		formats := make([]string, 0, len(keysToCheck))
-		for format := range keysToCheck {
-			formats = append(formats, format)
-		}
-		sort.Strings(formats)
-
-		for _, format := range formats {
-			key := keysToCheck[format]
-			report.CheckedObjects++
-			rc, err := store.Get(ctx, key)
-			if err != nil {
-				addIssue(v, format, "missing_object", fmt.Sprintf("could not read storage key %q: %v", key, err))
-				continue
-			}
-			data, readErr := io.ReadAll(rc)
-			_ = rc.Close()
-			if readErr != nil {
-				addIssue(v, format, "read_error", fmt.Sprintf("could not read bytes for %q: %v", key, readErr))
-				continue
-			}
-			sumBytes := sha256.Sum256(data)
-			actualSHA := hex.EncodeToString(sumBytes[:])
-			if expected := strings.TrimSpace(v.ExportChecksums[format]); expected == "" {
-				addIssue(v, format, "missing_checksum", "export_checksums has no SHA-256 entry for "+format)
-			} else if !strings.EqualFold(expected, actualSHA) {
-				addIssue(v, format, "checksum_mismatch", fmt.Sprintf("stored SHA-256 %s does not match export_checksums %s", actualSHA, expected))
-			}
-			if legacySum := strings.TrimSpace(deref(v.Checksum)); legacySum != "" {
-				if (format == "pdf") || (format == "docx" && strings.TrimSpace(keysToCheck["pdf"]) == "") {
-					if !strings.EqualFold(legacySum, actualSHA) {
-						addIssue(v, format, "legacy_checksum_mismatch", fmt.Sprintf("stored SHA-256 %s does not match report_versions.checksum %s", actualSHA, legacySum))
-					}
-				}
-			}
-			if modelErr == nil {
-				if code, detail := verifyExportFormatContent(format, data, model); code != "" {
-					addIssue(v, format, code, detail)
+		if legacySum := strings.TrimSpace(deref(v.Checksum)); legacySum != "" {
+			if (format == "pdf") || (format == "docx" && strings.TrimSpace(keysToCheck["pdf"]) == "") {
+				if !strings.EqualFold(legacySum, actualSHA) {
+					addIssue(v, format, "legacy_checksum_mismatch", fmt.Sprintf("stored SHA-256 %s does not match report_versions.checksum %s", actualSHA, legacySum))
 				}
 			}
 		}
-	}
-
-	report.IssueCount = len(report.Issues)
-	if stdout != nil {
-		if opts.JSON {
-			enc := json.NewEncoder(stdout)
-			enc.SetIndent("", "  ")
-			if err := enc.Encode(report); err != nil {
-				return report, err
+		if modelErr == nil {
+			if code, detail := verifyExportFormatContent(format, data, v.Content, model); code != "" {
+				addIssue(v, format, code, detail)
 			}
-		} else {
-			writeVerifyExportsSummary(stdout, report)
 		}
 	}
-	return report, nil
+	return nil
+}
+
+func isMissingObjectError(ctx context.Context, store storage.Provider, key string, getErr error) bool {
+	if errors.Is(getErr, os.ErrNotExist) {
+		return true
+	}
+	exists, err := store.Exists(ctx, key)
+	if err == nil {
+		return !exists
+	}
+	lower := strings.ToLower(getErr.Error())
+	return strings.Contains(lower, "nosuchkey") || strings.Contains(lower, "not found") || strings.Contains(lower, "blobnotfound")
 }
 
 func writeVerifyExportsSummary(w io.Writer, report *VerifyExportsReport) {
@@ -399,7 +514,7 @@ func sortedKeys(m map[string]string) string {
 	return strings.Join(keys, ",")
 }
 
-func verifyExportFormatContent(format string, data []byte, model *DocumentModel) (string, string) {
+func verifyExportFormatContent(format string, data, rawContent []byte, model *DocumentModel) (string, string) {
 	if len(data) == 0 {
 		return "corrupt_format", "export object is empty"
 	}
@@ -416,37 +531,77 @@ func verifyExportFormatContent(format string, data []byte, model *DocumentModel)
 			return "corrupt_format", "PDF export does not contain %%EOF trailer"
 		}
 	case "json":
-		exported, err := parseModel(data)
-		if err != nil {
+		if _, err := parseModel(data); err != nil {
 			return "corrupt_format", "JSON export could not be decoded: " + err.Error()
 		}
-		if reason := compareDocumentModels(model, exported); reason != "" {
-			return "stale_content", "JSON export differs from report_versions.content: " + reason
+		var wantDoc, gotDoc any
+		if err := json.Unmarshal(rawContent, &wantDoc); err != nil {
+			return "invalid_content", "stored report_versions.content could not be decoded as JSON: " + err.Error()
+		}
+		if err := json.Unmarshal(data, &gotDoc); err != nil {
+			return "corrupt_format", "JSON export could not be decoded as JSON: " + err.Error()
+		}
+		if !reflect.DeepEqual(wantDoc, gotDoc) {
+			return "stale_content", "JSON export does not match stored report_versions.content"
 		}
 	case "html":
 		body := string(data)
-		if title := strings.TrimSpace(model.Title); title != "" &&
-			!strings.Contains(body, escapeHTML(title)) && !strings.Contains(body, title) {
+		lowerBody := strings.ToLower(body)
+		containsHTML := func(s string) bool {
+			return strings.Contains(body, escapeHTML(s)) || strings.Contains(body, s)
+		}
+		if title := strings.TrimSpace(model.Title); title != "" && !containsHTML(title) {
 			return "stale_content", fmt.Sprintf("HTML export is missing report title %q", title)
 		}
 		if modelHasSectionType(model, "findings") {
 			for _, f := range model.Findings {
-				id := strings.TrimSpace(f.Identifier)
-				if id != "" && !strings.Contains(body, escapeHTML(id)) && !strings.Contains(body, id) {
+				if id := strings.TrimSpace(f.Identifier); id != "" && !containsHTML(id) {
 					return "stale_content", fmt.Sprintf("HTML export is missing finding %s", id)
+				}
+				if title := strings.TrimSpace(f.Title); title != "" && !containsHTML(title) {
+					return "stale_content", fmt.Sprintf("HTML export is missing finding title %q (%s)", title, f.Identifier)
+				}
+				if sev := strings.ToLower(strings.TrimSpace(f.Severity)); sev != "" && !strings.Contains(lowerBody, sev) {
+					return "stale_content", fmt.Sprintf("HTML export is missing severity %q for finding %s", f.Severity, f.Identifier)
+				}
+			}
+		}
+		if modelHasSectionType(model, "recommendations") {
+			for _, rec := range model.Recommendations {
+				if id := strings.TrimSpace(rec.Identifier); id != "" && !containsHTML(id) {
+					return "stale_content", fmt.Sprintf("HTML export is missing recommendation %s", id)
+				}
+				if title := strings.TrimSpace(rec.Title); title != "" && !containsHTML(title) {
+					return "stale_content", fmt.Sprintf("HTML export is missing recommendation title %q (%s)", title, rec.Identifier)
 				}
 			}
 		}
 	case "markdown":
 		body := string(data)
+		lowerBody := strings.ToLower(body)
 		if title := strings.TrimSpace(model.Title); title != "" && !strings.Contains(body, title) {
 			return "stale_content", fmt.Sprintf("Markdown export is missing report title %q", title)
 		}
 		if modelHasSectionType(model, "findings") {
 			for _, f := range model.Findings {
-				id := strings.TrimSpace(f.Identifier)
-				if id != "" && !strings.Contains(body, id) {
+				if id := strings.TrimSpace(f.Identifier); id != "" && !strings.Contains(body, id) {
 					return "stale_content", fmt.Sprintf("Markdown export is missing finding %s", id)
+				}
+				if title := strings.TrimSpace(f.Title); title != "" && !strings.Contains(body, title) {
+					return "stale_content", fmt.Sprintf("Markdown export is missing finding title %q (%s)", title, f.Identifier)
+				}
+				if sev := strings.ToLower(strings.TrimSpace(f.Severity)); sev != "" && !strings.Contains(lowerBody, sev) {
+					return "stale_content", fmt.Sprintf("Markdown export is missing severity %q for finding %s", f.Severity, f.Identifier)
+				}
+			}
+		}
+		if modelHasSectionType(model, "recommendations") {
+			for _, rec := range model.Recommendations {
+				if id := strings.TrimSpace(rec.Identifier); id != "" && !strings.Contains(body, id) {
+					return "stale_content", fmt.Sprintf("Markdown export is missing recommendation %s", id)
+				}
+				if title := strings.TrimSpace(rec.Title); title != "" && !strings.Contains(body, title) {
+					return "stale_content", fmt.Sprintf("Markdown export is missing recommendation title %q (%s)", title, rec.Identifier)
 				}
 			}
 		}
@@ -455,14 +610,30 @@ func verifyExportFormatContent(format string, data []byte, model *DocumentModel)
 		if err != nil {
 			return "corrupt_format", "DOCX export is not a valid archive: " + err.Error()
 		}
+		lowerText := strings.ToLower(text)
 		if title := strings.TrimSpace(model.Title); title != "" && !strings.Contains(text, title) {
 			return "stale_content", fmt.Sprintf("DOCX export is missing report title %q", title)
 		}
 		if modelHasSectionType(model, "findings") {
 			for _, f := range model.Findings {
-				id := strings.TrimSpace(f.Identifier)
-				if id != "" && !strings.Contains(text, id) {
+				if id := strings.TrimSpace(f.Identifier); id != "" && !strings.Contains(text, id) {
 					return "stale_content", fmt.Sprintf("DOCX export is missing finding %s", id)
+				}
+				if title := strings.TrimSpace(f.Title); title != "" && !strings.Contains(text, title) {
+					return "stale_content", fmt.Sprintf("DOCX export is missing finding title %q (%s)", title, f.Identifier)
+				}
+				if sev := strings.ToLower(strings.TrimSpace(f.Severity)); sev != "" && !strings.Contains(lowerText, sev) {
+					return "stale_content", fmt.Sprintf("DOCX export is missing severity %q for finding %s", f.Severity, f.Identifier)
+				}
+			}
+		}
+		if modelHasSectionType(model, "recommendations") {
+			for _, rec := range model.Recommendations {
+				if id := strings.TrimSpace(rec.Identifier); id != "" && !strings.Contains(text, id) {
+					return "stale_content", fmt.Sprintf("DOCX export is missing recommendation %s", id)
+				}
+				if title := strings.TrimSpace(rec.Title); title != "" && !strings.Contains(text, title) {
+					return "stale_content", fmt.Sprintf("DOCX export is missing recommendation title %q (%s)", title, rec.Identifier)
 				}
 			}
 		}
@@ -472,32 +643,6 @@ func verifyExportFormatContent(format string, data []byte, model *DocumentModel)
 		}
 	}
 	return "", ""
-}
-
-func compareDocumentModels(want, got *DocumentModel) string {
-	if want.Title != got.Title {
-		return fmt.Sprintf("title %q != %q", got.Title, want.Title)
-	}
-	if want.Version != got.Version {
-		return fmt.Sprintf("version %d != %d", got.Version, want.Version)
-	}
-	if len(want.Findings) != len(got.Findings) {
-		return fmt.Sprintf("finding count %d != %d", len(got.Findings), len(want.Findings))
-	}
-	for i := range want.Findings {
-		if want.Findings[i].Identifier != got.Findings[i].Identifier || want.Findings[i].Title != got.Findings[i].Title {
-			return fmt.Sprintf("finding[%d] %s/%q != %s/%q", i, got.Findings[i].Identifier, got.Findings[i].Title, want.Findings[i].Identifier, want.Findings[i].Title)
-		}
-	}
-	if len(want.Sections) != len(got.Sections) {
-		return fmt.Sprintf("section count %d != %d", len(got.Sections), len(want.Sections))
-	}
-	for i := range want.Sections {
-		if deref(want.Sections[i].Definition.Title) != deref(got.Sections[i].Definition.Title) || deref(want.Sections[i].Content) != deref(got.Sections[i].Content) {
-			return fmt.Sprintf("section[%d] (%s) content differs", i, want.Sections[i].Definition.ID)
-		}
-	}
-	return ""
 }
 
 func decodeStringMap(raw []byte) map[string]string {

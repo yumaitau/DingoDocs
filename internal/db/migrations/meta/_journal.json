@@ -162,6 +162,13 @@
       "when": 1798680000000,
       "tag": "0022_report_render_fencing",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798710000000,
+      "tag": "0023_cancel_superseded_legacy_report_jobs",
+      "breakpoints": true
     }
   ]
 }

@@ -166,7 +166,23 @@ func FilterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEv
 	}
 	out.Sections = sections
 	out.Findings = cloneFindings(visible)
-	out.Recommendations = recommendationsFor(visible)
+	// Preserve stored recommendations for allowed identifiers so already-issued
+	// reports never silently drop historical recommendations for clients, while
+	// still generating open recommendations when a stored model omitted them.
+	recs := []Recommendation{}
+	seenRec := map[string]bool{}
+	for _, r := range model.Recommendations {
+		if allowedIdentifiers[r.Identifier] {
+			recs = append(recs, r)
+			seenRec[r.Identifier] = true
+		}
+	}
+	for _, r := range recommendationsFor(visible) {
+		if !seenRec[r.Identifier] {
+			recs = append(recs, r)
+		}
+	}
+	out.Recommendations = recs
 	out.SeverityCounts = counts
 	out.Evidence = visibleEvidence
 	return out
