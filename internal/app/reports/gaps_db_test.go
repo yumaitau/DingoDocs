@@ -1027,6 +1027,50 @@ order by created_at desc limit 1`, h.orgA, versionID).Scan(&jobID, &token1); err
 	if got := dl.Header().Get("X-Content-Sha256"); got != hex.EncodeToString(sum[:]) {
 		t.Fatalf("report export X-Content-Sha256 = %q, want %x", got, sum)
 	}
+
+	// Legacy tokenless background jobs dispatched via HandleJobForOrg must not
+	// displace a newer tokenised render, and requesting changes while a render
+	// is queued/running must reset render_status to not_requested so editing is
+	// not blocked.
+	if err := h.in(h.orgA, func(ctx context.Context) error {
+		if _, _, err := h.registered().Transition(ctx, meta, author, reportID, "internal_review", nil); err != nil {
+			return err
+		}
+		_, err := h.registered().QueueGeneration(ctx, meta, author, reportID, []string{"html"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.registered().HandleJobForOrg(h.ctx, h.orgA, map[string]any{
+		"reportVersionId": versionID,
+		"formats":         []any{"html"},
+	}); err != nil {
+		t.Fatalf("legacy tokenless HandleJobForOrg err = %v, want nil skip", err)
+	}
+	if err := h.pool.QueryRow(h.ctx, `select render_status from report_versions where id = $1`, versionID).Scan(&renderStatus); err != nil {
+		t.Fatal(err)
+	}
+	if renderStatus != "queued" {
+		t.Fatalf("legacy tokenless job displaced active tokenised render: render_status=%q, want queued", renderStatus)
+	}
+
+	reason := "Please expand remediation detail"
+	if err := h.in(h.orgA, func(ctx context.Context) error {
+		_, _, err := h.registered().Transition(ctx, meta, author, reportID, "changes_requested", &reason)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(h.ctx, `select render_status from report_versions where id = $1`, versionID).Scan(&renderStatus); err != nil {
+		t.Fatal(err)
+	}
+	if renderStatus != "not_requested" {
+		t.Fatalf("changes_requested during queued render left render_status=%q, want not_requested", renderStatus)
+	}
+	rpEditable := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+reportID, nil, false))
+	if !rpEditable.CanEdit {
+		t.Fatalf("expected CanEdit=true immediately after changes_requested cancelled queued render")
+	}
 }
 
 // ---- helpers

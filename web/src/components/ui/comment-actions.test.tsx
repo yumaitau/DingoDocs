@@ -1,5 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserNavigation } from "@/lib/api";
 import { CommentActions } from "./comment-actions";
 
 function stubFetch(status: number, body: unknown) {
@@ -65,5 +72,31 @@ describe("CommentActions", () => {
       "This comment has replies",
     );
     expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("preserves edited text on 401 session expiry without redirecting", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
+    stubFetch(401, {
+      error: { code: "authentication_required", message: "Session expired" },
+    });
+    const onChanged = vi.fn();
+    render(<CommentActions comment={comment} onChanged={onChanged} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const textarea = screen.getByLabelText("Edit comment");
+    fireEvent.change(textarea, {
+      target: { value: "Preserved updated wording" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/session expired/i);
+    expect(
+      within(alert).getByRole("link", { name: /sign in in a new tab/i }),
+    ).toHaveAttribute("target", "_blank");
+    expect(assignSpy).not.toHaveBeenCalled();
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(textarea).toHaveValue("Preserved updated wording");
+    assignSpy.mockRestore();
   });
 });

@@ -363,11 +363,21 @@ where id = $1 and organisation_id = $2 and engagement_id = $3 and client_visible
 				}
 			case "report":
 				var reportStatus string
-				err := q.QueryRow(ctx, `select rv.status::text from reports r
+				var lockedByPriorVersion bool
+				err := q.QueryRow(ctx, `select rv.status::text,
+exists (
+  select 1 from report_versions pv
+  where pv.report_id = r.id
+    and pv.organisation_id = r.organisation_id
+    and pv.version < rv.version
+    and (pv.immutable or pv.status::text in ('approved', 'published', 'superseded'))
+    and ($5 <= coalesce(pv.published_at, pv.client_approved_at, pv.approved_at, rv.created_at) or $5 < rv.created_at)
+)
+from reports r
 join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id and rv.version = r.current_version
 where r.id = $1 and r.organisation_id = $2 and r.engagement_id = $3 and r.status <> 'archived'
   and rv.client_visible = true and rv.status::text = any($4) limit 1 for share of r, rv`,
-					current.TargetID, a.OrganisationID, engagementID, portalReportStatuses).Scan(&reportStatus)
+					current.TargetID, a.OrganisationID, engagementID, portalReportStatuses, current.CreatedAt.Time).Scan(&reportStatus, &lockedByPriorVersion)
 				if db.IsNoRows(err) {
 					return notFound
 				}
@@ -376,6 +386,9 @@ where r.id = $1 and r.organisation_id = $2 and r.engagement_id = $3 and r.status
 				}
 				if reportStatus != "client_review" {
 					return apperr.Domain("Comments cannot be changed after a report has left client review")
+				}
+				if lockedByPriorVersion {
+					return apperr.Domain("Comments from an earlier accepted or published report version cannot be changed")
 				}
 			}
 		} else {

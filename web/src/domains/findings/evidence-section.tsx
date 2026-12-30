@@ -595,9 +595,6 @@ export function EvidenceUploadZone({
                 const remaining = [...failedFiles, ...files.slice(i)];
                 setFiles(remaining);
                 setResults(collected);
-                if (collected.some((result) => result.ok)) {
-                  await refreshEngagementQueries(queryClient);
-                }
                 return;
               }
             }

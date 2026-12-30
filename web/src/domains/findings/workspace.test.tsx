@@ -906,7 +906,11 @@ describe("findings workspace sections", () => {
   });
 
   it("preserves queued files and metadata in EvidenceUploadZone on 401 session expiry", async () => {
+    const assignSpy = vi
+      .spyOn(browserNavigation, "assign")
+      .mockImplementation(() => {});
     let uploadCalls = 0;
+    let expired = false;
     vi.spyOn(globalThis, "fetch").mockImplementation(
       async (input: RequestInfo | URL) => {
         const url = String(input);
@@ -920,6 +924,18 @@ describe("findings workspace sections", () => {
               { status: 201, headers: { "content-type": "application/json" } },
             );
           }
+          expired = true;
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "authentication_required",
+                message: "Session expired",
+              },
+            }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (expired) {
           return new Response(
             JSON.stringify({
               error: {
@@ -975,7 +991,9 @@ describe("findings workspace sections", () => {
     expect(
       within(alert).getByRole("link", { name: /sign in in a new tab/i }),
     ).toHaveAttribute("target", "_blank");
-    // First file uploaded; second and third remain queued with metadata intact.
+    expect(assignSpy).not.toHaveBeenCalled();
+    // First file uploaded; second and third remain queued with metadata intact
+    // without triggering an unauthenticated refetch that would unmount the form.
     expect(screen.getByText("first.png uploaded")).toBeInTheDocument();
     const queue = within(form).getByRole("list", {
       name: "Files ready to upload",

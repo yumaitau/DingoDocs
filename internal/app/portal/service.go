@@ -248,9 +248,28 @@ where organisation_id = $1 and finding_id = any($2::uuid[]) and evidence_id = an
 	}
 	if len(targetIDs) > 0 {
 		canWrite := authz.CanWritePortal(grant.AccessLevel) && assertEngagementWritable(grant.Status, nil) == nil
+		findingStatus := make(map[string]string, len(out.Findings))
+		for _, f := range out.Findings {
+			findingStatus[f.ID] = f.Status
+		}
 		rows, err = q.Query(ctx, `select c.id, c.target_type, c.target_id, c.body, c.parent_id, c.created_at, c.edited_at,
 case when m.role::text = any($3) then u.name end, coalesce(c.author_id = $4 and m.role::text = any($3), false),
-exists (select 1 from comments r where r.organisation_id = c.organisation_id and r.parent_id = c.id and r.deleted_at is null)
+exists (select 1 from comments r where r.organisation_id = c.organisation_id and r.parent_id = c.id and r.deleted_at is null),
+case when c.target_type = 'report' then
+  not exists (
+    select 1 from reports rep
+    join report_versions rv on rv.report_id = rep.id and rv.organisation_id = rep.organisation_id and rv.version = rep.current_version
+    where rep.id = c.target_id and rep.organisation_id = c.organisation_id
+      and rep.status <> 'archived' and rv.client_visible = true and rv.status = 'client_review'
+      and not exists (
+        select 1 from report_versions pv
+        where pv.report_id = rep.id and pv.organisation_id = rep.organisation_id
+          and pv.version < rv.version
+          and (pv.immutable or pv.status::text in ('approved', 'published', 'superseded'))
+          and (c.created_at <= coalesce(pv.published_at, pv.client_approved_at, pv.approved_at, rv.created_at) or c.created_at < rv.created_at)
+      )
+  )
+else false end
 from comments c
 left join users u on u.id = c.author_id
 left join organisation_members m on m.user_id = c.author_id and m.organisation_id = c.organisation_id
@@ -261,12 +280,17 @@ order by c.created_at asc, c.id asc`, a.OrganisationID, targetIDs, []string{stri
 		}
 		for rows.Next() {
 			var c PortalComment
-			var own, hasReplies bool
-			if err := rows.Scan(&c.ID, &c.TargetType, &c.TargetID, &c.Body, &c.ParentID, &c.CreatedAt, &c.EditedAt, &c.ContactName, &own, &hasReplies); err != nil {
+			var own, hasReplies, reportLocked bool
+			if err := rows.Scan(&c.ID, &c.TargetType, &c.TargetID, &c.Body, &c.ParentID, &c.CreatedAt, &c.EditedAt, &c.ContactName, &own, &hasReplies, &reportLocked); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			if own && canWrite {
+			locked := reportLocked
+			if c.TargetType == "finding" {
+				st := findingStatus[c.TargetID]
+				locked = st == "closed" || st == "resolved"
+			}
+			if own && canWrite && !locked {
 				c.CanEdit, c.CanRemove = authz.CommentChanges(authz.CommentFacts{AuthorID: a.UserID, FromClient: true, Visibility: "client", HasReplies: hasReplies}, a.UserID, nil)
 			}
 			out.Comments = append(out.Comments, c)

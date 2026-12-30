@@ -2167,10 +2167,61 @@ func TestClientPortalCommentImmutabilityAfterClosureAcceptanceOrUnsharing(t *tes
 		}
 	}
 
-	// Unsharing the report returns NotFoundError on client ChangeComment.
-	f.exec(`update report_versions set client_visible = false where id = $1`, ids["reportReviewVersion"])
+	// Sharing a later revision (v2) in client_review must NOT unlock comments
+	// written on the already-published v1, while allowing edits to new v2 comments.
+	v2ID := newID()
+	f.exec(`update report_versions set status = 'superseded', immutable = true, published_at = now() - interval '1 minute', client_visible = true where id = $1`, ids["reportReviewVersion"])
+	f.exec(`insert into report_versions (id, organisation_id, report_id, version, status, content, client_visible, created_by, created_at)
+select $1, organisation_id, report_id, 2, 'client_review', content, true, created_by, now() from report_versions where id = $2`, v2ID, ids["reportReviewVersion"])
+	f.exec(`update reports set status = 'client_review', current_version = 2 where id = $1`, ids["reportReview"])
+
+	for _, body := range []*string{&edited, nil} {
+		err := f.in(f.client, func(ctx context.Context) error {
+			return f.svc.ChangeComment(ctx, f.client, reportComment.ID, body)
+		})
+		if err == nil || !strings.Contains(err.Error(), "earlier accepted or published report version") {
+			t.Fatalf("v2 client_review ChangeComment on v1 comment (%v) = %v", body != nil, err)
+		}
+	}
+
+	var v2Comment CommentRecord
+	if err := f.in(f.client, func(ctx context.Context) error {
+		var err error
+		v2Comment, _, err = f.svc.AddComment(ctx, ca, CommentInput{
+			TargetType: "report", TargetID: ids["reportReview"], Body: "Comment on v2", ExpectedEngagementID: ids["engagementA"],
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("AddComment on v2 client_review = %v", err)
+	}
+	v2Edited := "Updated comment on v2"
+	if err := f.in(f.client, func(ctx context.Context) error {
+		return f.svc.ChangeComment(ctx, f.client, v2Comment.ID, &v2Edited)
+	}); err != nil {
+		t.Fatalf("ChangeComment on new v2 comment = %v", err)
+	}
+
+	var page *EngagementData
+	if err := f.in(f.client, func(ctx context.Context) error {
+		var err error
+		page, err = f.svc.GetEngagement(ctx, ca, ids["engagementA"])
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range page.Comments {
+		if c.ID == reportComment.ID && (c.CanEdit || c.CanRemove) {
+			t.Fatalf("v1 comment should expose CanEdit=false, CanRemove=false during v2 review: %+v", c)
+		}
+		if c.ID == v2Comment.ID && (!c.CanEdit || !c.CanRemove) {
+			t.Fatalf("new v2 comment should remain editable/removable during v2 review: %+v", c)
+		}
+	}
+
+	// Unsharing the current report version returns NotFoundError on client ChangeComment.
+	f.exec(`update report_versions set client_visible = false where id = $1`, v2ID)
 	err := f.in(f.client, func(ctx context.Context) error {
-		return f.svc.ChangeComment(ctx, f.client, reportComment.ID, &edited)
+		return f.svc.ChangeComment(ctx, f.client, v2Comment.ID, &edited)
 	})
 	requireName(t, err, "NotFoundError")
 }

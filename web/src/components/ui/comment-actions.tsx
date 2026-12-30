@@ -1,7 +1,12 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
+import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
 import { action, ApiError, redirectOnAuthError } from "@/lib/api";
+import {
+  authRecoveryForError,
+  type AuthRecovery,
+} from "@/lib/use-unsaved-changes";
 
 /** Edit and Remove for one comment, shown only when the server allows them. */
 export function CommentActions({
@@ -20,6 +25,7 @@ export function CommentActions({
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [authRecovery, setAuthRecovery] = useState<AuthRecovery | null>(null);
   const inFlight = useRef(false);
   if (!comment.canEdit && !comment.canRemove) return null;
 
@@ -28,6 +34,7 @@ export function CommentActions({
     inFlight.current = true;
     setPending(true);
     setError(null);
+    setAuthRecovery(null);
     try {
       await action(
         `/api/app/portal/comments/${encodeURIComponent(comment.id)}/${change}`,
@@ -36,6 +43,13 @@ export function CommentActions({
       await onChanged();
       setEditing(false);
     } catch (caught) {
+      if (change === "edit") {
+        const recovery = authRecoveryForError(caught);
+        if (recovery) {
+          setAuthRecovery(recovery);
+          return;
+        }
+      }
       if (redirectOnAuthError(caught)) return;
       setError(
         caught instanceof ApiError
@@ -78,6 +92,7 @@ export function CommentActions({
               onClick={() => {
                 setEditing(false);
                 setError(null);
+                setAuthRecovery(null);
               }}
             >
               Cancel
@@ -111,7 +126,11 @@ export function CommentActions({
           ) : null}
         </div>
       )}
-      {error ? (
+      {authRecovery ? (
+        <div className="mt-2">
+          <SessionRecoveryAlert recovery={authRecovery} />
+        </div>
+      ) : error ? (
         <p role="alert" className="mt-1 text-sm text-red-700">
           {error}
         </p>

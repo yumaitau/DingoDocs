@@ -1910,9 +1910,10 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 		}
 		clearTransient := toStatus == "published" || toStatus == "archived"
 		clearRenderToken := clearTransient || toStatus == "superseded" || toStatus == "changes_requested" || toStatus == "draft" || v.RenderStatus == "failed"
+		resetActiveRender := (toStatus == "changes_requested" || toStatus == "draft") && (v.RenderStatus == "queued" || v.RenderStatus == "running")
 		snapshotBaseline := toStatus == "changes_requested"
-		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5, client_approved_by = $6, client_approved_at = $7, template_switch_undo = case when $10 then null else template_switch_undo end, review_baseline = case when $10 then null when $11 then content else review_baseline end, render_token = case when $12 then null else render_token end, render_attempt_token = case when $12 then null else render_attempt_token end where id = $8 and organisation_id = $9`,
-			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, clientApprovedBy, clientApprovedAt, v.ID, a.OrganisationID, clearTransient, snapshotBaseline, clearRenderToken); err != nil {
+		if _, err := s.q(ctx).Exec(ctx, `update report_versions set status = $1, immutable = $2, approved_by = $3, approved_at = $4, published_at = $5, client_approved_by = $6, client_approved_at = $7, template_switch_undo = case when $10 then null else template_switch_undo end, review_baseline = case when $10 then null when $11 then content else review_baseline end, render_token = case when $12 then null else render_token end, render_attempt_token = case when $12 then null else render_attempt_token end, render_status = case when $13 then 'not_requested' else render_status end, render_error = case when $13 then null else render_error end where id = $8 and organisation_id = $9`,
+			toStatus, v.Immutable || toStatus == "published", approvedBy, approvedAt, publishedAt, clientApprovedBy, clientApprovedAt, v.ID, a.OrganisationID, clearTransient, snapshotBaseline, clearRenderToken, resetActiveRender); err != nil {
 			return err
 		}
 		if clearRenderToken {
@@ -2117,6 +2118,10 @@ func (s *Service) GenerateJobForOrg(ctx context.Context, organisationID, reportV
 // supplied in the queued job payload) and a per-attempt token so stale retries
 // or slow workers whose lease expired cannot overwrite a newer render or draft.
 func (s *Service) GenerateJobWithToken(ctx context.Context, organisationID, reportVersionID, renderToken string, formats []string) (retErr error) {
+	return s.generateJobFenced(ctx, organisationID, reportVersionID, renderToken, false, formats)
+}
+
+func (s *Service) generateJobFenced(ctx context.Context, organisationID, reportVersionID, renderToken string, requireNoToken bool, formats []string) (retErr error) {
 	ctx = db.WithoutScope(ctx)
 	if !db.IsUUID(reportVersionID) || (organisationID != "" && !db.IsUUID(organisationID)) {
 		return nil
@@ -2141,6 +2146,8 @@ func (s *Service) GenerateJobWithToken(ctx context.Context, organisationID, repo
 	if renderToken != "" {
 		claimWhere = append(claimWhere, "v.render_token = "+claimArgs.Add(renderToken))
 		claimWhere = append(claimWhere, "v.render_status in ('queued', 'running', 'failed')")
+	} else if requireNoToken {
+		claimWhere = append(claimWhere, "v.render_token is null")
 	}
 	// Atomically claim the version with a fresh attempt token and read its
 	// fresh content/export maps so concurrent draft edits or overlapping

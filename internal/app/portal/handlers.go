@@ -687,13 +687,38 @@ func (h *handlers) uploadEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var identifier string
+	var cleanupOrphan bool
 	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
-		if _, err := h.d.DB.Q(ctx).Exec(ctx, `insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1, $2, $3) on conflict do nothing`,
-			a.OrganisationID, uploaded.ID, findingID); err != nil {
+		return h.d.DB.Tx(ctx, func(ctx context.Context) error {
+			q := h.d.DB.Q(ctx)
+			var status string
+			err := q.QueryRow(ctx, `select identifier, status::text from findings
+where id = $1 and organisation_id = $2 and engagement_id = $3 and client_visible = true
+  and published_at is not null and status::text = any($4) and deleted_at is null limit 1 for share`,
+				findingID, a.OrganisationID, engagementID, visibleFindingStatuses).Scan(&identifier, &status)
+			if db.IsNoRows(err) {
+				cleanupOrphan = true
+				return apperr.Domain("The requested portal resource was not found")
+			}
+			if err != nil {
+				return err
+			}
+			if status == "closed" || status == "resolved" {
+				cleanupOrphan = true
+				return apperr.Domain("Remediation evidence cannot be uploaded for a " + status + " finding")
+			}
+			_, err = q.Exec(ctx, `insert into evidence_findings (organisation_id, evidence_id, finding_id) values ($1, $2, $3) on conflict do nothing`,
+				a.OrganisationID, uploaded.ID, findingID)
 			return err
-		}
-		return h.d.DB.Q(ctx).QueryRow(ctx, `select identifier from findings where id = $1 and organisation_id = $2`, findingID, a.OrganisationID).Scan(&identifier)
+		})
 	})
+	if cleanupOrphan {
+		_ = h.d.Auth.RunInOrganisation(context.WithoutCancel(r.Context()), a, func(ctx context.Context) error {
+			_, e := h.d.DB.Q(ctx).Exec(ctx, `update evidence set deleted_at = now() where id = $1 and organisation_id = $2 and uploaded_by = $3 and deleted_at is null`,
+				uploaded.ID, a.OrganisationID, a.UserID)
+			return e
+		})
+	}
 	if err != nil {
 		writeActionErr(w, r, err)
 		return
