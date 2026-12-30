@@ -2148,6 +2148,7 @@ func (s *Service) generateJobFenced(ctx context.Context, organisationID, reportV
 		claimWhere = append(claimWhere, "v.render_status in ('queued', 'running', 'failed')")
 	} else if requireNoToken {
 		claimWhere = append(claimWhere, "v.render_token is null")
+		claimWhere = append(claimWhere, "v.render_status in ('queued', 'running', 'failed')")
 	}
 	// Atomically claim the version with a fresh attempt token and read its
 	// fresh content/export maps so concurrent draft edits or overlapping
@@ -2196,6 +2197,8 @@ returning `+versionColsV+`, r.client_id::text`, claimArgs.Values()...))
 		}
 		if renderToken != "" {
 			failWhere = append(failWhere, "render_token = "+failArgs.Add(renderToken))
+		} else if requireNoToken {
+			failWhere = append(failWhere, "render_token is null")
 		}
 		if _, err := s.DB.System().Exec(cleanupCtx, `update report_versions set render_status = 'failed', render_error = `+msgArg+`, render_attempt_token = null
 where `+db.And(failWhere...), failArgs.Values()...); err != nil {
@@ -2268,6 +2271,8 @@ where `+db.And(failWhere...), failArgs.Values()...); err != nil {
 	}
 	if renderToken != "" {
 		commitWhere = append(commitWhere, "v.render_token = "+commitArgs.Add(renderToken))
+	} else if requireNoToken {
+		commitWhere = append(commitWhere, "v.render_token is null")
 	}
 	tag, err := s.DB.System().Exec(ctx, `update report_versions v
 set export_keys = `+kbArg+`, export_checksums = `+sbArg+`, storage_key_pdf = `+pdfArg+`, storage_key_docx = `+docxArg+`,

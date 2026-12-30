@@ -221,9 +221,28 @@ func TestBuildAnalytics(t *testing.T) {
 	attempts := []PortalRetestAttempt{{FindingID: "c", Outcome: ptr("fixed")}, {FindingID: "d"}}
 	got := BuildAnalytics(findings, updates, attempts, now)
 	b, _ := json.Marshal(got)
-	want := `{"openBySeverity":{"high":2,"critical":1},"remediationStatusCounts":{"remediated":1,"in_progress":1,"open":2},"retestOutcomeCounts":{"fixed":1},"overdueCount":1,"openCount":3}`
+	want := `{"openBySeverity":{"high":2,"critical":1},"remediationStatusCounts":{"remediated":1,"in_progress":1,"resolved":1,"open":1},"retestOutcomeCounts":{"fixed":1},"overdueCount":1,"openCount":3}`
 	if string(b) != want {
 		t.Fatalf("\n got %s\nwant %s", b, want)
+	}
+
+	// Closed/resolved findings must not be counted as open even if they have no
+	// remediation updates or only an earlier in_progress update.
+	closedFindings := []PortalFinding{
+		{ID: "x", Severity: "medium", Status: "closed"},
+		{ID: "y", Severity: "low", Status: "resolved"},
+		{ID: "z", Severity: "high", Status: "risk_accepted"},
+	}
+	closedUpdates := []PortalRemediationUpdate{
+		{FindingID: "x", Status: "in_progress", CreatedAt: db.Time{Time: now.Add(-time.Hour)}},
+	}
+	gotClosed := BuildAnalytics(closedFindings, closedUpdates, nil, now)
+	if gotClosed.OpenCount != 0 {
+		t.Fatalf("closed OpenCount = %d, want 0", gotClosed.OpenCount)
+	}
+	cb, _ := json.Marshal(gotClosed.RemediationStatusCounts)
+	if string(cb) != `{"closed":1,"resolved":1,"risk_accepted":1}` {
+		t.Fatalf("closed RemediationStatusCounts = %s, want closed/resolved/risk_accepted", cb)
 	}
 }
 

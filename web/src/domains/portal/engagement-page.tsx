@@ -654,6 +654,11 @@ function FindingCard({
                   This finding is {finding.status}, so remediation updates are
                   closed.
                 </p>
+                <p className="text-xs text-slate-500">
+                  If you disagree with closure or need to share late remediation
+                  details, post a comment below to ask the assessment team to
+                  reopen it.
+                </p>
               </div>
             ) : (
               <form
@@ -726,6 +731,10 @@ function FindingCard({
                 <p className="text-sm text-slate-600">
                   This finding is {finding.status}, so remediation evidence
                   uploads are closed.
+                </p>
+                <p className="text-xs text-slate-500">
+                  Post a comment below if you need the assessment team to reopen
+                  it for additional evidence.
                 </p>
               </div>
             ) : (
@@ -803,9 +812,14 @@ function FindingCard({
                   </ConfirmButton>
                 </>
               ) : finding.status === "closed" ? (
-                <p className="text-sm text-slate-600">
-                  This finding is closed, so it cannot be retested.
-                </p>
+                <div className="space-y-1">
+                  <p className="text-sm text-slate-600">
+                    This finding is closed, so it cannot be retested.
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Post a comment below if you believe it should be reopened.
+                  </p>
+                </div>
               ) : (
                 <>
                   <textarea
@@ -1031,7 +1045,7 @@ function ReportItem({
           queryKey={queryKey}
         />
       </div>
-      {canWrite && report.versionStatus === "client_review" && (
+      {canWrite && report.versionStatus === "client_review" ? (
         <form
           onSubmit={comment.submit(`${base}/add-comment`, {
             targetType: "report",
@@ -1060,7 +1074,13 @@ function ReportItem({
             authRecovery={comment.authRecovery}
           />
         </form>
-      )}
+      ) : canWrite ? (
+        <p className="mt-3 text-xs text-slate-500">
+          This report version is finalised and locked for comments. To request a
+          correction or follow-up revision, contact the assessment team or
+          comment on an affected finding.
+        </p>
+      ) : null}
     </li>
   );
 }

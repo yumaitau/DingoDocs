@@ -1083,10 +1083,8 @@ func (h *handlers) exportFindings(w http.ResponseWriter, r *http.Request) {
 		if f.RetestStatus != nil {
 			row.RetestStatus = *f.RetestStatus
 		}
-		row.RemediationStatus = "open"
-		if s, ok := latest[f.ID]; ok {
-			row.RemediationStatus = s
-		}
+		latestStatus, hasUpdate := latest[f.ID]
+		row.RemediationStatus = EffectiveRemediationStatus(f.Status, latestStatus, hasUpdate)
 		rows = append(rows, row)
 	}
 	if format == "csv" {

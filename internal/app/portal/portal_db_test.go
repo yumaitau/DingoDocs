@@ -2235,3 +2235,68 @@ select $1, organisation_id, report_id, 2, 'client_review', content, true, create
 	})
 	requireName(t, err, "NotFoundError")
 }
+
+func TestPortalReportRevisionStatusAndLatestApprovedScopeSearch(t *testing.T) {
+	f := setup(t)
+	ids := f.ids
+	ca := actorOf(f.client)
+
+	// 1. An unshared v2 revision in internal_review must not leak r.status = "internal_review"
+	//    on the issued published v1 row returned by GetEngagement.
+	v2ID := newID()
+	f.exec(`update report_versions set status = 'superseded', immutable = true, published_at = now() - interval '2 minutes', client_visible = true, content = '{"title":"Issued Published Report"}'::jsonb where id = $1`, ids["reportPublishedVersion"])
+	f.exec(`insert into report_versions (id, organisation_id, report_id, version, status, content, client_visible, created_by, created_at)
+select $1, organisation_id, report_id, 2, 'internal_review', '{"title":"Secret Internal Revision"}'::jsonb, false, created_by, now() from report_versions where id = $2`, v2ID, ids["reportPublishedVersion"])
+	f.exec(`update reports set status = 'internal_review', current_version = 2, title = 'Secret Internal Revision' where id = $1`, ids["reportPublished"])
+
+	page := f.mustPortal(f.client, ids["engagementA"])
+	var foundPublished bool
+	for _, r := range page.Reports {
+		if r.ID == ids["reportPublished"] {
+			foundPublished = true
+			if r.ReportStatus != "published" || r.VersionStatus != "published" {
+				t.Fatalf("issued v1 leaked unshared v2 workflow status: %+v", r)
+			}
+			if r.Title == "Secret Internal Revision" {
+				t.Fatalf("issued v1 leaked unshared v2 title: %+v", r)
+			}
+		}
+		if r.ID == ids["reportReview"] {
+			if r.ReportStatus != "client_review" || r.VersionStatus != "client_review" {
+				t.Fatalf("active client_review version must keep reportStatus=client_review: %+v", r)
+			}
+		}
+	}
+	if !foundPublished {
+		t.Fatal("published report v1 missing from GetEngagement")
+	}
+
+	// 2. ClientSearch must search only the latest approved scope_version, never
+	//    items removed from an earlier superseded approved scope_version.
+	sv1, sv2 := newID(), newID()
+	f.exec(`insert into scope_versions (id, organisation_id, engagement_id, version, status, approved_at, created_by) values
+($1, $3, $4, 10, 'approved', now() - interval '1 hour', $5),
+($2, $3, $4, 11, 'approved', now(), $5)`, sv1, sv2, ids["orgA"], ids["engagementA"], ids["tester"])
+	f.exec(`insert into scope_items (id, organisation_id, engagement_id, scope_version_id, type, name, value, scope_status) values
+($1, $3, $4, $5, 'domain', 'SupersededLegacyHostV10', 'legacy.example.invalid', 'in_scope'),
+($2, $3, $4, $6, 'domain', 'CurrentApprovedHostV11', 'current.example.invalid', 'in_scope')`,
+		newID(), newID(), ids["orgA"], ids["engagementA"], sv1, sv2)
+
+	var oldHits, newHits []SearchResult
+	if err := f.in(f.client, func(ctx context.Context) error {
+		var err error
+		if oldHits, err = f.svc.ClientSearch(ctx, ca, "SupersededLegacyHostV10"); err != nil {
+			return err
+		}
+		newHits, err = f.svc.ClientSearch(ctx, ca, "CurrentApprovedHostV11")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(oldHits) != 0 {
+		t.Fatalf("superseded approved scope item leaked into portal ClientSearch: %+v", oldHits)
+	}
+	if len(newHits) != 1 || newHits[0].Type != "scope" || newHits[0].Title != "CurrentApprovedHostV11" {
+		t.Fatalf("expected latest approved scope item in portal ClientSearch, got %+v", newHits)
+	}
+}

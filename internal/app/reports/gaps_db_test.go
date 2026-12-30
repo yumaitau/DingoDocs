@@ -1071,6 +1071,103 @@ order by created_at desc limit 1`, h.orgA, versionID).Scan(&jobID, &token1); err
 	if !rpEditable.CanEdit {
 		t.Fatalf("expected CanEdit=true immediately after changes_requested cancelled queued render")
 	}
+
+	// Pre-upgrade legacy tokenless jobs must also be skipped when render_status
+	// is not_requested or already completed (even when render_token is NULL),
+	// while still running cleanly for a legitimate queued/failed legacy job.
+	h.exec(`update report_versions set status = 'approved', render_status = 'not_requested', render_token = null, export_keys = '{}'::jsonb, export_checksums = '{}'::jsonb, storage_key_pdf = null, storage_key_docx = null where id = $1`, versionID)
+	if err := h.registered().HandleJobForOrg(h.ctx, h.orgA, map[string]any{
+		"reportVersionId": versionID,
+		"formats":         []any{"html"},
+	}); err != nil {
+		t.Fatalf("legacy job on not_requested approved version err = %v", err)
+	}
+	if err := h.pool.QueryRow(h.ctx, `select render_status from report_versions where id = $1`, versionID).Scan(&renderStatus); err != nil {
+		t.Fatal(err)
+	}
+	if renderStatus != "not_requested" {
+		t.Fatalf("legacy tokenless job overwrote not_requested version: render_status=%q", renderStatus)
+	}
+	// Legitimate pre-upgrade queued legacy job (render_token IS NULL, render_status='queued') completes cleanly.
+	h.exec(`update report_versions set render_status = 'queued', render_token = null where id = $1`, versionID)
+	if err := h.registered().HandleJobForOrg(h.ctx, h.orgA, map[string]any{
+		"reportVersionId": versionID,
+		"formats":         []any{"html"},
+	}); err != nil {
+		t.Fatalf("legitimate legacy queued job err = %v", err)
+	}
+	var completedKeysRaw []byte
+	if err := h.pool.QueryRow(h.ctx, `select render_status, export_keys from report_versions where id = $1`, versionID).Scan(&renderStatus, &completedKeysRaw); err != nil {
+		t.Fatal(err)
+	}
+	completedKeys := map[string]string{}
+	_ = json.Unmarshal(completedKeysRaw, &completedKeys)
+	if renderStatus != "completed" || completedKeys["html"] == "" {
+		t.Fatalf("legitimate legacy queued job did not complete: status=%q keys=%v", renderStatus, completedKeys)
+	}
+	// Another stale legacy tokenless job arriving after completion must NOT overwrite completed export_keys.
+	if err := h.registered().HandleJobForOrg(h.ctx, h.orgA, map[string]any{
+		"reportVersionId": versionID,
+		"formats":         []any{"markdown"},
+	}); err != nil {
+		t.Fatalf("stale legacy job on completed version err = %v", err)
+	}
+	var afterCompletedKeysRaw []byte
+	if err := h.pool.QueryRow(h.ctx, `select export_keys from report_versions where id = $1`, versionID).Scan(&afterCompletedKeysRaw); err != nil {
+		t.Fatal(err)
+	}
+	afterCompletedKeys := map[string]string{}
+	_ = json.Unmarshal(afterCompletedKeysRaw, &afterCompletedKeys)
+	if afterCompletedKeys["html"] != completedKeys["html"] || afterCompletedKeys["markdown"] != "" {
+		t.Fatalf("stale legacy job mutated completed export_keys: got %v, want %v", afterCompletedKeys, completedKeys)
+	}
+}
+
+func TestRemediationLetterAndRetestRecommendations(t *testing.T) {
+	f := newFixture(t)
+	meta := audit.RequestMeta{}
+	author := f.actor(f.author)
+	engID := uuid.NewString()
+	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status)
+values ($1::uuid, $2, $3, 'Retest Letter Test', 'RLT-'||left($1::text, 8), 'Web Application', 'reporting')`, engID, f.orgA, f.client)
+	for _, row := range []struct{ id, title, status string }{
+		{"OPEN-001", "Still open issue", "published"},
+		{"RES-002", "Resolved issue", "resolved"},
+		{"CLS-003", "Closed issue", "closed"},
+		{"ACC-004", "Accepted risk", "risk_accepted"},
+	} {
+		f.exec(`insert into findings (id, organisation_id, engagement_id, identifier, title, status, severity, remediation, client_visible, published_at, author_id)
+values ($1::uuid, $2, $3, $4, $5, $6, 'high', 'Action for '||$4, true, now(), $7)`,
+			uuid.NewString(), f.orgA, engID, row.id, row.title, row.status, f.author)
+	}
+	var letter, retest *Created
+	if err := f.in(f.orgA, func(ctx context.Context) error {
+		tpl, err := f.svc.CreateTemplate(ctx, meta, author, "Letter Tpl", "", mustJSON(ProfessionalPentestTemplate()), nil)
+		if err != nil {
+			return err
+		}
+		if letter, err = f.svc.CreateReport(ctx, meta, author, engID, tpl.ID, "Remediation Letter", "remediation_letter"); err != nil {
+			return err
+		}
+		retest, err = f.svc.CreateReport(ctx, meta, author, engID, tpl.ID, "Retest Report", "retest")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, rep := range []*Created{letter, retest} {
+		if len(rep.Model.Recommendations) != 1 || rep.Model.Recommendations[0].Identifier != "OPEN-001" {
+			t.Fatalf("%s recommendations = %+v, want only OPEN-001", rep.Report.Title, rep.Model.Recommendations)
+		}
+	}
+	var findingsHeading string
+	for _, sec := range letter.Model.Sections {
+		if sec.Definition.Type == "findings" {
+			findingsHeading = deref(sec.Definition.Title)
+		}
+	}
+	if findingsHeading != "Findings and remediation status" {
+		t.Fatalf("remediation_letter findings heading = %q, want %q", findingsHeading, "Findings and remediation status")
+	}
 }
 
 // ---- helpers

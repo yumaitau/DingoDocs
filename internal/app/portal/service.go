@@ -161,7 +161,9 @@ order by identifier asc, id asc`, a.OrganisationID, engagementID, visibleFinding
 		return nil, err
 	}
 
-	rows, err = q.Query(ctx, `select r.id, `+issuedTitleSQL+`, r.status::text, rv.id, rv.version, `+issuedStatusSQL+`,
+	rows, err = q.Query(ctx, `select r.id, `+issuedTitleSQL+`,
+       case when rv.version = r.current_version and r.status::text = any($4) then r.status::text else `+issuedStatusSQL+` end,
+       rv.id, rv.version, `+issuedStatusSQL+`,
        coalesce(rv.content->>'editRevision', 'initial'), rv.published_at, rv.client_approved_at
 from reports r join report_versions rv on rv.report_id = r.id and rv.organisation_id = r.organisation_id
 where r.organisation_id = $1 and r.engagement_id = $2 and r.client_id = $3 and r.status <> 'archived'
@@ -378,10 +380,7 @@ func BuildAnalytics(findings []PortalFinding, updates []PortalRemediationUpdate,
 	latest := LatestRemediation(updates)
 	for _, f := range findings {
 		status, ok := latest[f.ID]
-		if !ok {
-			status = "open"
-		}
-		out.RemediationStatusCounts.inc(status)
+		out.RemediationStatusCounts.inc(EffectiveRemediationStatus(f.Status, status, ok))
 	}
 	for _, at := range attempts {
 		if at.Outcome == nil || *at.Outcome == "" {
@@ -395,6 +394,33 @@ func BuildAnalytics(findings []PortalFinding, updates []PortalRemediationUpdate,
 		}
 	}
 	return out
+}
+
+// EffectiveRemediationStatus derives the client-facing remediation status for a
+// finding so closed, resolved, and risk-accepted findings are not counted or
+// exported as open when no newer remediation update exists.
+func EffectiveRemediationStatus(findingStatus, latestUpdate string, hasUpdate bool) string {
+	switch findingStatus {
+	case "closed", "resolved":
+		if !hasUpdate {
+			return findingStatus
+		}
+		switch latestUpdate {
+		case "", "open", "in_progress", "not_remediated", "partially_remediated":
+			return findingStatus
+		}
+		return latestUpdate
+	case "risk_accepted":
+		if !hasUpdate {
+			return "risk_accepted"
+		}
+		return latestUpdate
+	default:
+		if hasUpdate && latestUpdate != "" {
+			return latestUpdate
+		}
+		return "open"
+	}
 }
 
 // LatestRemediation maps finding id -> latest remediation status (stable

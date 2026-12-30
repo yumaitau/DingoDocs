@@ -709,8 +709,33 @@ func (s *AccountSecurity) UpdateOrganisationMemberRole(ctx context.Context, a au
 		if err := q.QueryRow(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3 returning role`, memberID, role, a.OrganisationID).Scan(&updated); err != nil {
 			return err
 		}
+		meta := map[string]any{"from": memberRole, "to": role}
+		if role == string(authz.ReadOnly) {
+			eng, err := q.Exec(ctx, `update engagement_members set role = 'read_only' where organisation_id = $1 and user_id = $2 and deleted_at is null and role <> 'read_only'`, a.OrganisationID, userID)
+			if err != nil {
+				return err
+			}
+			if n := eng.RowsAffected(); n > 0 {
+				meta["engagementRolesDowngraded"] = n
+			}
+		} else if authz.IsClientRole(role) {
+			eng, err := q.Exec(ctx, `update engagement_members set deleted_at = now() where organisation_id = $1 and user_id = $2 and deleted_at is null`, a.OrganisationID, userID)
+			if err != nil {
+				return err
+			}
+			keys, err := q.Exec(ctx, `update api_keys set revoked_at = now() where organisation_id = $1 and user_id = $2 and kind = 'personal' and revoked_at is null`, a.OrganisationID, userID)
+			if err != nil {
+				return err
+			}
+			if n := eng.RowsAffected(); n > 0 {
+				meta["engagementsEnded"] = n
+			}
+			if n := keys.RowsAffected(); n > 0 {
+				meta["apiAccessEnded"] = n
+			}
+		}
 		return s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "organisation.member.role_changed",
-			TargetType: "user", TargetID: userID, Metadata: map[string]any{"from": memberRole, "to": role}})
+			TargetType: "user", TargetID: userID, Metadata: meta})
 	})
 	return updated, err
 }

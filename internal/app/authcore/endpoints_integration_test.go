@@ -700,6 +700,44 @@ values ($1, $2, 'MCP Key', 'dd_pat_test', encode(sha256('force-logout-key'::byte
 		if h.auditCount(`organisation_id = $1 and action = 'organisation.member.role_changed' and target_id = $2 and metadata->>'from' = 'consultant' and metadata->>'to' = 'reviewer'`, org, invited) != 1 {
 			t.Fatal("role_changed audit")
 		}
+		// Demoting to read_only downgrades active engagement_members roles to read_only;
+		// moving to a client role ends active engagement_members and revokes personal API keys.
+		cascadeClient := uuid.NewString()
+		cascadeEng := uuid.NewString()
+		cascadeKey := uuid.NewString()
+		if _, err := h.pool.Exec(ctx, `insert into clients (id, organisation_id, name) values ($1, $2, 'AuthCore Cascade Client')`, cascadeClient, org); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.pool.Exec(ctx, `insert into engagements (id, organisation_id, client_id, name, reference, type, status) values ($1, $2, $3, 'AuthCore Cascade Eng', $4, 'Web', 'testing')`, cascadeEng, org, cascadeClient, "ACC-"+cascadeEng[:8]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.pool.Exec(ctx, `insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`, org, cascadeEng, invited); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.pool.Exec(ctx, `insert into api_keys (id, organisation_id, kind, user_id, created_by, name, key_prefix, key_hash, scopes)
+values ($1, $2, 'personal', $3, $3, 'Role Cascade PAT', 'dd_pat_rc', $4, array['findings:write'])`, cascadeKey, org, invited, strings.Repeat("a", 64)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := port.UpdateOrganisationMemberRole(ctx, adminActor, invited, "read_only"); err != nil || got != "read_only" {
+			t.Fatalf("demote to read_only = (%q, %v)", got, err)
+		}
+		var engRole string
+		if err := h.pool.QueryRow(ctx, `select role::text from engagement_members where organisation_id = $1 and engagement_id = $2 and user_id = $3 and deleted_at is null`, org, cascadeEng, invited).Scan(&engRole); err != nil || engRole != "read_only" {
+			t.Fatalf("engagement_members role after read_only demotion = (%q, %v), want read_only", engRole, err)
+		}
+		if got, err := port.UpdateOrganisationMemberRole(ctx, adminActor, invited, "client_user"); err != nil || got != "client_user" {
+			t.Fatalf("change to client_user = (%q, %v)", got, err)
+		}
+		var engDeleted, keyRevoked bool
+		if err := h.pool.QueryRow(ctx, `select deleted_at is not null from engagement_members where organisation_id = $1 and engagement_id = $2 and user_id = $3`, org, cascadeEng, invited).Scan(&engDeleted); err != nil || !engDeleted {
+			t.Fatalf("engagement_members deleted_at after client_user = (%v, %v), want true", engDeleted, err)
+		}
+		if err := h.pool.QueryRow(ctx, `select revoked_at is not null from api_keys where id = $1`, cascadeKey).Scan(&keyRevoked); err != nil || !keyRevoked {
+			t.Fatalf("personal api_key revoked_at after client_user = (%v, %v), want true", keyRevoked, err)
+		}
+		if _, err := port.UpdateOrganisationMemberRole(ctx, adminActor, invited, "reviewer"); err != nil {
+			t.Fatal(err)
+		}
 		// Last-owner demotion is refused; with two owners it works.
 		second := h.createUser(unique("owner2"), pw, true, false)
 		h.addMember(org, second, "organisation_owner")

@@ -1,9 +1,10 @@
 // Command dingodocs is the single binary: HTTP server, migrations and CLI.
 //
-//	dingodocs serve            # HTTP server (PORT, HOSTNAME); DINGODOCS_MIGRATE_ON_SERVE=true migrates first
-//	dingodocs migrate          # apply embedded migrations (drizzle-compatible)
-//	dingodocs migrate status   # list pending migrations
-//	dingodocs <tooling cmd>    # export-findings | import-findings | export-templates | gate | seed | mcp
+//	dingodocs serve                  # HTTP server (PORT, HOSTNAME); DINGODOCS_MIGRATE_ON_SERVE=true migrates first
+//	dingodocs migrate                # apply embedded migrations (drizzle-compatible)
+//	dingodocs migrate status         # list pending migrations
+//	dingodocs verify-report-exports  # audit stored report exports against report_versions metadata/content
+//	dingodocs <tooling cmd>          # export-findings | import-findings | export-templates | gate | seed | mcp
 package main
 
 import (
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"dingodocs/internal/app/integrationsops"
+	"dingodocs/internal/app/reports"
 	"dingodocs/internal/app/tooling"
 	"dingodocs/internal/config"
 	"dingodocs/internal/db"
@@ -37,7 +39,7 @@ func main() {
 }
 
 func usage() error {
-	names := "serve, migrate"
+	names := "serve, migrate, verify-report-exports"
 	for _, c := range tooling.Commands() {
 		names += ", " + c.Name
 	}
@@ -45,7 +47,7 @@ func usage() error {
 }
 
 func known(command string) bool {
-	if command == "serve" || command == "migrate" {
+	if command == "serve" || command == "migrate" || command == "verify-report-exports" {
 		return true
 	}
 	for _, c := range tooling.Commands() {
@@ -73,6 +75,8 @@ func run(ctx context.Context, args []string) error {
 		return serve(ctx, licence)
 	case "migrate":
 		return runMigrate(ctx, args[1:])
+	case "verify-report-exports":
+		return runVerifyReportExports(ctx, args[1:])
 	case "-h", "--help", "help":
 		return usage()
 	}
@@ -133,6 +137,41 @@ func runMigrate(ctx context.Context, args []string) error {
 	// Same final line as scripts/run-migrations.ts.
 	logx.Info("db.migrations.applied", map[string]any{"applied": len(result.Applied)})
 	fmt.Println("Database migrations applied")
+	return nil
+}
+
+func runVerifyReportExports(ctx context.Context, args []string) error {
+	opts, help, err := reports.ParseVerifyExportsArgs(args)
+	if err != nil {
+		return err
+	}
+	if help {
+		_, _ = fmt.Fprint(os.Stdout, reports.VerifyExportsUsage())
+		return nil
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.DatabaseURL == "" {
+		return errors.New("DATABASE_URL is not set")
+	}
+	database, err := db.Open(ctx, cfg.DatabaseURL, cfg.Production)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	deps := server.NewDeps(ctx, cfg, database)
+	if err := server.Provide(deps); err != nil {
+		return err
+	}
+	result, err := reports.VerifyExports(ctx, database, deps.Storage, opts, os.Stdout)
+	if err != nil {
+		return err
+	}
+	if result.IssueCount > 0 {
+		return fmt.Errorf("verify-report-exports found %d discrepancy(ies)", result.IssueCount)
+	}
 	return nil
 }
 

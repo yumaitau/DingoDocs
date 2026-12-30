@@ -363,12 +363,29 @@ order by m.id asc for update of m`, organisationID, userID, s.now())
 		if _, err := q.Exec(ctx, `update organisation_members set deleted_at = $2, sessions_revoked_at = $2 where id = $1 and organisation_id = $3`, id, at, organisationID); err != nil {
 			return err
 		}
-		// An invitation still waiting for their address would let them back in.
-		if _, err := q.Exec(ctx, `update organisation_invitations set revoked_at = $3 where organisation_id = $1 and accepted_at is null and revoked_at is null
-  and email = (select lower(email) from users where id = $2)`, organisationID, userID, at); err != nil {
+		engagements, err := q.Exec(ctx, `update engagement_members set deleted_at = $3 where organisation_id = $1 and user_id = $2 and deleted_at is null`, organisationID, userID, at)
+		if err != nil {
 			return err
 		}
-		return s.auditScim(ctx, organisationID, "scim.user.deactivated", userID, nil)
+		if _, err := q.Exec(ctx, `delete from engagement_contacts ec using client_contacts cc
+where ec.organisation_id = $1 and cc.id = ec.contact_id and cc.organisation_id = ec.organisation_id and cc.user_id = $2`, organisationID, userID); err != nil {
+			return err
+		}
+		keys, err := q.Exec(ctx, `update api_keys set revoked_at = $3 where organisation_id = $1 and user_id = $2 and kind = 'personal' and revoked_at is null`, organisationID, userID, at)
+		if err != nil {
+			return err
+		}
+		// An invitation still waiting for their address would let them back in.
+		invitations, err := q.Exec(ctx, `update organisation_invitations set revoked_at = $3 where organisation_id = $1 and accepted_at is null and revoked_at is null
+  and email = (select lower(email) from users where id = $2)`, organisationID, userID, at)
+		if err != nil {
+			return err
+		}
+		return s.auditScim(ctx, organisationID, "scim.user.deactivated", userID, map[string]any{
+			"engagementsEnded":     engagements.RowsAffected(),
+			"apiAccessEnded":       keys.RowsAffected(),
+			"invitationsWithdrawn": invitations.RowsAffected(),
+		})
 	})
 }
 
@@ -852,7 +869,32 @@ func (s *ScimService) PatchScimGroup(ctx context.Context, sc ScimOrgContext, gro
 				if _, err := q.Exec(ctx, `update organisation_members set role = $2 where id = $1 and organisation_id = $3`, id, roleName, sc.OrganisationID); err != nil {
 					return err
 				}
-				if err := s.auditScim(ctx, sc.OrganisationID, "scim.group.role_changed", userID, map[string]any{"group": displayName, "from": role, "to": roleName}); err != nil {
+				meta := map[string]any{"group": displayName, "from": role, "to": roleName}
+				if roleName == string(authz.ReadOnly) {
+					eng, err := q.Exec(ctx, `update engagement_members set role = 'read_only' where organisation_id = $1 and user_id = $2 and deleted_at is null and role <> 'read_only'`, sc.OrganisationID, userID)
+					if err != nil {
+						return err
+					}
+					if n := eng.RowsAffected(); n > 0 {
+						meta["engagementRolesDowngraded"] = n
+					}
+				} else if authz.IsClientRole(roleName) {
+					eng, err := q.Exec(ctx, `update engagement_members set deleted_at = now() where organisation_id = $1 and user_id = $2 and deleted_at is null`, sc.OrganisationID, userID)
+					if err != nil {
+						return err
+					}
+					keys, err := q.Exec(ctx, `update api_keys set revoked_at = now() where organisation_id = $1 and user_id = $2 and kind = 'personal' and revoked_at is null`, sc.OrganisationID, userID)
+					if err != nil {
+						return err
+					}
+					if n := eng.RowsAffected(); n > 0 {
+						meta["engagementsEnded"] = n
+					}
+					if n := keys.RowsAffected(); n > 0 {
+						meta["apiAccessEnded"] = n
+					}
+				}
+				if err := s.auditScim(ctx, sc.OrganisationID, "scim.group.role_changed", userID, meta); err != nil {
 					return err
 				}
 			}

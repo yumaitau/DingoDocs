@@ -341,8 +341,9 @@ describe("portal engagement page", () => {
     ).toBeNull();
   });
 
-  it("displays the client approval timestamp on approved reports", async () => {
+  it("displays the client approval timestamp and locked-comments guidance on finalised reports, plus reopen guidance on closed findings", async () => {
     const data = engagementData();
+    data.findings[0]!.status = "closed";
     data.reports = [
       {
         ...data.reports[0],
@@ -358,6 +359,21 @@ describe("portal engagement page", () => {
       <PortalEngagementPage />,
     );
     expect(await screen.findByText(/approved 27 Dec 2026/)).toBeVisible();
+    expect(
+      screen.getByText(
+        /This report version is finalised and locked for comments/,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /If you disagree with closure or need to share late remediation details, post a comment below to ask the assessment team to reopen it\./,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Post a comment below if you believe it should be reopened.",
+      ),
+    ).toBeVisible();
   });
 
   it("shows clear empty states in engagement analytics before findings or remediation updates exist", async () => {

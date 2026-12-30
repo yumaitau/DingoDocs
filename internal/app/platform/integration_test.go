@@ -1384,6 +1384,72 @@ values ($1, $2, $3, 2, 'draft', '{"title":"SecretDraftTitle97"}'::jsonb, false, 
 		if len(issuedHits) != 1 || issuedHits[0].ID != v1ID || issuedHits[0].Title == nil || *issuedHits[0].Title != "IssuedRedactedTitle97" || issuedHits[0].Subtitle == nil || *issuedHits[0].Subtitle != "published" {
 			t.Fatalf("expected issued report hit with published subtitle, got %+v", issuedHits)
 		}
+
+		// Client scope search must only match the latest approved scope_version.
+		sv1, sv2 := httpx.NewUUID(), httpx.NewUUID()
+		f.exec(`insert into scope_versions (id, organisation_id, engagement_id, version, status, approved_at, created_by) values
+($1, $3, $4, 1, 'approved', now() - interval '1 hour', $5),
+($2, $3, $4, 2, 'approved', now(), $5)`, sv1, sv2, org, engID, owner)
+		f.exec(`insert into scope_items (id, organisation_id, engagement_id, scope_version_id, type, name, value, scope_status) values
+($1, $3, $4, $5, 'domain', 'SupersededScopeNeedle97', 'old.example.invalid', 'in_scope'),
+($2, $3, $4, $6, 'domain', 'CurrentScopeNeedle97', 'new.example.invalid', 'in_scope')`,
+			httpx.NewUUID(), httpx.NewUUID(), org, engID, sv1, sv2)
+		var oldScopeHits, curScopeHits []SearchResult
+		if err := f.d.Auth.RunInOrganisation(context.Background(), clientActor, func(ctx context.Context) error {
+			var err error
+			if oldScopeHits, err = f.h.GlobalSearch(ctx, clientActor, "SupersededScopeNeedle97", 30); err != nil {
+				return err
+			}
+			curScopeHits, err = f.h.GlobalSearch(ctx, clientActor, "CurrentScopeNeedle97", 30)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(oldScopeHits) != 0 {
+			t.Fatalf("superseded approved scope item leaked into platform client GlobalSearch: %+v", oldScopeHits)
+		}
+		if len(curScopeHits) != 1 || curScopeHits[0].Type != "scope" {
+			t.Fatalf("expected latest approved scope item in platform client GlobalSearch, got %+v", curScopeHits)
+		}
+	})
+
+	t.Run("UpdateOrganisationMemberRole cascades to engagement_members and personal api_keys", func(t *testing.T) {
+		tester := f.user("Platform Role Cascade Tester")
+		f.member(org, tester, "consultant")
+		clientID := httpx.NewUUID()
+		engID := httpx.NewUUID()
+		keyID := httpx.NewUUID()
+		f.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'Cascade Client')`, clientID, org)
+		f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status) values ($1, $2, $3, 'Cascade Eng', $4, 'Web', 'testing')`,
+			engID, org, clientID, "CSC-"+engID[:8])
+		f.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`, org, engID, tester)
+		f.exec(`insert into api_keys (id, organisation_id, kind, user_id, created_by, name, key_prefix, key_hash, scopes)
+values ($1, $2, 'personal', $3, $3, 'Cascade PAT', 'dd_pat_csc', $4, array['findings:write'])`, keyID, org, tester, strings.Repeat("c", 64))
+
+		actor := SecurityActor{OrganisationID: org, UserID: owner}
+		if err := f.h.UpdateOrganisationMemberRole(context.Background(), actor, tester, "read_only"); err != nil {
+			t.Fatal(err)
+		}
+		var engRole string
+		var engDeleted, keyRevoked bool
+		if err := f.pool.QueryRow(context.Background(), `select role::text, deleted_at is not null from engagement_members where organisation_id = $1 and engagement_id = $2 and user_id = $3`, org, engID, tester).Scan(&engRole, &engDeleted); err != nil {
+			t.Fatal(err)
+		}
+		if engRole != "read_only" || engDeleted {
+			t.Fatalf("after read_only demotion: engagement role=%q deleted=%v, want read_only/false", engRole, engDeleted)
+		}
+		if err := f.h.UpdateOrganisationMemberRole(context.Background(), actor, tester, "client_user"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.pool.QueryRow(context.Background(), `select deleted_at is not null from engagement_members where organisation_id = $1 and engagement_id = $2 and user_id = $3`, org, engID, tester).Scan(&engDeleted); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.pool.QueryRow(context.Background(), `select revoked_at is not null from api_keys where id = $1`, keyID).Scan(&keyRevoked); err != nil {
+			t.Fatal(err)
+		}
+		if !engDeleted || !keyRevoked {
+			t.Fatalf("after client_user conversion: engDeleted=%v keyRevoked=%v, want true/true", engDeleted, keyRevoked)
+		}
 	})
 }
 

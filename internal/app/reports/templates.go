@@ -450,7 +450,7 @@ func sectionsForKind(kind string) []SectionDefinition {
 				"This letter summarises remediation priorities from {{engagement.name}} for {{client.name}}."),
 			withCondition(sec("chart", "chart", "Finding severity overview"), "hasFindings"),
 			sec("recommendations", "recommendations", "Prioritised recommendations"),
-			sec("findings", "findings", "Open findings"),
+			sec("findings", "findings", "Findings and remediation status"),
 		}
 	case "retest":
 		return []SectionDefinition{

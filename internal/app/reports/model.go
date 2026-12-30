@@ -74,6 +74,9 @@ func severityCountsFor(findings []FindingModel) Counts {
 func recommendationsFor(findings []FindingModel) []Recommendation {
 	out := []Recommendation{}
 	for _, f := range findings {
+		if f.Status == "resolved" || f.Status == "closed" || f.Status == "risk_accepted" {
+			continue
+		}
 		if deref(f.Remediation) != "" {
 			out = append(out, Recommendation{Identifier: f.Identifier, Title: f.Title, Severity: f.Severity, Remediation: deref(f.Remediation)})
 		}

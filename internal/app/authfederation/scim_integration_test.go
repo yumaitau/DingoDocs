@@ -516,14 +516,52 @@ select $1, email, 'consultant', gen_random_uuid()::text, now() + interval '1 day
 		if r := e.do("PATCH", "/api/scim/v2/Groups/T3duZXJz", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"displayName":"Leads","Operations":[{"op":"Add","path":"members","value":[{"value":"`+ids["outsider"]+`"}]}]}`, auth); r.Code != 200 || !strings.Contains(r.Body.String(), `"displayName":"Owners"`) || strings.Contains(r.Body.String(), `"members"`) {
 			t.Fatalf("PATCH /Groups/{id} must not allow body.displayName to override URL group id: %d %s", r.Code, r.Body.String())
 		}
-		// Preserve untrimmed group names (e.g. " Leads " vs "Leads") through URL id decoding.
-		e.exec(`update organisations set security_policy = security_policy || '{"scimGroupRoles":{"Leads":"consultant"," Leads ":"read_only","Owners":"organisation_owner"}}'::jsonb where id = $1`, ids["orgA"])
+		// Preserve untrimmed group names (e.g. " Leads " vs "Leads") through URL id decoding,
+		// and cascade read_only demotion to engagement_members, client_user to engagement_members + personal API keys,
+		// and SCIM deactivation to engagement_members + personal API keys.
+		e.exec(`update organisations set security_policy = security_policy || '{"scimGroupRoles":{"Leads":"consultant"," Leads ":"read_only","Clients":"client_user","Owners":"organisation_owner"}}'::jsonb where id = $1`, ids["orgA"])
 		e.exec(`update organisation_members set role = 'consultant' where organisation_id = $1 and user_id = $2`, ids["orgA"], ids["shared"])
+		scimClientID := uuid.NewString()
+		scimEngID := uuid.NewString()
+		scimKeyID := uuid.NewString()
+		e.exec(`insert into clients (id, organisation_id, name) values ($1, $2, 'SCIM Cascade Co')`, scimClientID, ids["orgA"])
+		e.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status) values ($1, $2, $3, 'SCIM Cascade Eng', $4, 'Web', 'testing')`, scimEngID, ids["orgA"], scimClientID, "SCIM-"+scimEngID[:8])
+		e.exec(`insert into engagement_members (organisation_id, engagement_id, user_id, role) values ($1, $2, $3, 'consultant')`, ids["orgA"], scimEngID, ids["shared"])
+		e.exec(`insert into api_keys (id, organisation_id, kind, user_id, created_by, name, key_prefix, key_hash, scopes)
+values ($1, $2, 'personal', $3, $3, 'SCIM PAT', 'dd_pat_scim', $4, array['findings:write'])`, scimKeyID, ids["orgA"], ids["shared"], strings.Repeat("b", 64))
 		if r := e.do("PATCH", "/api/scim/v2/Groups/IExlYWRzIA", `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Add","path":"members","value":[{"value":"`+ids["shared"]+`"}]}]}`, auth); r.Code != 200 || !strings.Contains(r.Body.String(), `"displayName":" Leads "`) {
 			t.Fatalf("PATCH untrimmed /Groups/{id} => %d %s", r.Code, r.Body.String())
 		}
 		if got := membership(ids["orgA"], ids["shared"]).Role; got != "read_only" {
 			t.Fatalf("untrimmed group ' Leads ' mapped role = %q, want read_only", got)
+		}
+		var scimEngRole string
+		if err := e.pool.QueryRow(ctx, `select role::text from engagement_members where organisation_id = $1 and engagement_id = $2 and user_id = $3 and deleted_at is null`, ids["orgA"], scimEngID, ids["shared"]).Scan(&scimEngRole); err != nil || scimEngRole != "read_only" {
+			t.Fatalf("SCIM read_only demotion left engagement role = (%q, %v), want read_only", scimEngRole, err)
+		}
+		// Moving member to client_user via SCIM ends engagement_members and revokes personal API keys.
+		if r := e.do("PATCH", "/api/scim/v2/Groups", `{"displayName":"Clients","Operations":[{"op":"Add","path":"members","value":[{"value":"`+ids["shared"]+`"}]}]}`, auth); r.Code != 200 {
+			t.Fatalf("SCIM client_user group patch => %d %s", r.Code, r.Body.String())
+		}
+		if e.count(`select count(*)::int from engagement_members where organisation_id = $1 and engagement_id = $2 and user_id = $3 and deleted_at is null`, ids["orgA"], scimEngID, ids["shared"]) != 0 {
+			t.Fatal("SCIM client_user group change did not end engagement_members")
+		}
+		if e.count(`select count(*)::int from api_keys where id = $1 and revoked_at is not null`, scimKeyID) != 1 {
+			t.Fatal("SCIM client_user group change did not revoke personal API key")
+		}
+		// SCIM deactivation also ends active engagement_members and revokes personal API keys.
+		deactKeyID := uuid.NewString()
+		e.exec(`update engagement_members set deleted_at = null, role = 'consultant' where organisation_id = $1 and engagement_id = $2 and user_id = $3`, ids["orgA"], scimEngID, ids["shared"])
+		e.exec(`insert into api_keys (id, organisation_id, kind, user_id, created_by, name, key_prefix, key_hash, scopes)
+values ($1, $2, 'personal', $3, $3, 'SCIM Deact PAT', 'dd_pat_sd', $4, array['findings:read'])`, deactKeyID, ids["orgA"], ids["shared"], strings.Repeat("d", 64))
+		if r := e.do("DELETE", "/api/scim/v2/Users/"+ids["shared"], "", auth); r.Code != 204 {
+			t.Fatalf("SCIM DELETE shared => %d %s", r.Code, r.Body.String())
+		}
+		if e.count(`select count(*)::int from engagement_members where organisation_id = $1 and user_id = $2 and deleted_at is null`, ids["orgA"], ids["shared"]) != 0 {
+			t.Fatal("SCIM deactivation did not end engagement_members")
+		}
+		if e.count(`select count(*)::int from api_keys where id = $1 and revoked_at is not null`, deactKeyID) != 1 {
+			t.Fatal("SCIM deactivation did not revoke personal API key")
 		}
 		// A replaced token stops working.
 		_, token2, _, _ := svc.CreateScimToken(ctx, ids["orgA"], ids["owner"])
