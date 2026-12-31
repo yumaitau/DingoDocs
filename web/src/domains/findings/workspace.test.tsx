@@ -154,7 +154,10 @@ describe("findings workspace sections", () => {
     expect(await screen.findByText(/375 files queued/)).toBeVisible();
     expect(fetch).toHaveBeenCalledTimes(25);
     expect(screen.getByText("site-25.png")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Remove site-25.png" }));
+    // The queue updates before the upload transition finishes refreshing data.
+    const remove = screen.getByRole("button", { name: "Remove site-25.png" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    fireEvent.click(remove);
     expect(screen.queryByText("site-25.png")).toBeNull();
     expect(screen.getByText(/374 files queued/)).toBeVisible();
   });
