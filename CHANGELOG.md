@@ -14,6 +14,7 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ### Uploads and report corrections
 
+- Rendering long lines of literal Markdown punctuation now uses less memory. Report text and formatting stay the same. No settings or upgrade steps change.
 - Staff can queue large evidence selections, review and submit 25 files at a time, remove mistakes and retry after a limit refusal. The Evidence page warns at 90% storage usage. Staff and portal users see the retry delay when supplied.
 - Temporary refresh failures on the Evidence page keep unsent files queued. Staff can refresh stale details without resending a batch.
 - Long finding QA lists show five issues initially and expand on demand.

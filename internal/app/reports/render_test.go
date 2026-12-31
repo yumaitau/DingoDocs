@@ -1242,6 +1242,21 @@ func TestMarkdownStandaloneHeadingsAndQuotes(t *testing.T) {
 	}
 }
 
+func TestMarkdownCoalescesLiteralTokens(t *testing.T) {
+	literal := strings.Repeat("[", 4096)
+	input := literal + " **bold** " + literal
+	want := []mdSpan{{text: literal + " "}, {text: "bold", bold: true}, {text: " " + literal}}
+	var got []mdSpan
+	allocs := testing.AllocsPerRun(3, func() { got = mdInline(input) })
+	if !slices.Equal(got, want) {
+		t.Fatal("literal text or bold boundaries changed")
+	}
+	// Leave room for slice and buffer growth, but reject a copy per token.
+	if allocs > 1000 {
+		t.Errorf("coalescing literal tokens took %.0f allocations", allocs)
+	}
+}
+
 func TestMarkdownHandlesHostileInput(t *testing.T) {
 	for _, unit := range []string{"*a ", "**a ", "*a **b ", "x** ", "`", "[", "[a](https://b", "](https://a)[", "[[a](https://b)", "1. a\n", "|a", "- a\n  1. b\n", "`a``"} {
 		t.Run(unit, func(t *testing.T) {

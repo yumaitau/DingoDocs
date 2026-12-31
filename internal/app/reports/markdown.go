@@ -492,6 +492,7 @@ func mdInline(s string) []mdSpan {
 		}
 	}
 	var out []mdSpan
+	var run strings.Builder
 	b, em := 0, 0
 	for i, t := range tokens {
 		b, em = b+bold[i], em+italic[i]
@@ -506,9 +507,16 @@ func mdInline(s string) []mdSpan {
 			continue
 		}
 		if n := len(out); n > 0 && out[n-1].bold == span.bold && out[n-1].italic == span.italic && out[n-1].code == span.code {
-			out[n-1].text += span.text
+			// Start buffering on the first merge. A long literal run can
+			// contain thousands of tokens, each with the same style.
+			if run.Len() == 0 {
+				run.WriteString(out[n-1].text)
+			}
+			run.WriteString(span.text)
+			out[n-1].text = run.String()
 			continue
 		}
+		run.Reset()
 		out = append(out, span)
 	}
 	return out
