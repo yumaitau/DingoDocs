@@ -989,6 +989,90 @@ describe("Planning pages", () => {
 });
 
 describe("EngagementPage", () => {
+  it.each([
+    ["evidence", 503],
+    ["engagement", "offline"],
+    ["evidence", 403],
+    ["engagement", 404],
+  ] as const)(
+    "handles a failed %s refresh (%s) after an evidence batch",
+    async (target, failure) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const uploaded: string[] = [];
+      let failRefresh = true;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (init?.method === "POST") {
+            const file = (init.body as FormData).get("files") as File;
+            uploaded.push(file.name);
+            return jsonResponse(
+              { results: [{ ok: true, filename: file.name }] },
+              201,
+            );
+          }
+          const section = url.endsWith("/evidence") ? "evidence" : "engagement";
+          if (section === target && uploaded.length && failRefresh) {
+            failRefresh = false;
+            if (failure === "offline") throw new TypeError("Failed to fetch");
+            return jsonResponse({ message: "Refresh failed" }, failure);
+          }
+          return section === "evidence"
+            ? jsonResponse({
+                evidence: [],
+                assets: [],
+                canUploadEvidence: true,
+              })
+            : jsonResponse({
+                engagement: {
+                  name: "Site check",
+                  health: "on_track",
+                  reference: "SITE",
+                  type: "Web",
+                },
+                organisationId: "org-1",
+                userId: "user-1",
+                timeZone: "UTC",
+              });
+        }),
+      );
+      renderRoutes(
+        [{ path: "/engagements/:id", element: <EngagementPage /> }],
+        "/engagements/eng-1?view=evidence",
+      );
+      await screen.findByText("Upload evidence");
+      const files = Array.from(
+        { length: 26 },
+        (_, i) => new File(["x"], `site-${i}.png`),
+      );
+      fireEvent.change(document.querySelector("input[type=file]")!, {
+        target: { files },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Upload 25 files" }));
+
+      if (failure === 403 || failure === 404) {
+        await screen.findByText(
+          failure === 404 ? "Page not found" : "Refresh failed",
+        );
+        expect(screen.queryByText("Upload evidence")).toBeNull();
+        return;
+      }
+      const retry = await screen.findByRole("button", {
+        name: `Refresh ${target}`,
+      });
+      expect(await screen.findByText("site-25.png")).toBeVisible();
+      await waitFor(() => expect(retry).toBeEnabled());
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry).not.toBeInTheDocument());
+      expect(uploaded).toEqual(files.slice(0, 25).map((file) => file.name));
+      const submit = screen.getByRole("button", { name: "Upload 1 file" });
+      await waitFor(() => expect(submit).toBeEnabled());
+      fireEvent.click(submit);
+      await screen.findByText("site-25.png uploaded");
+      expect(uploaded).toEqual(files.map((file) => file.name));
+    },
+  );
+
   it("edits engagement details against the version that was opened", async () => {
     const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
     let engagement = {

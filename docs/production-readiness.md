@@ -280,6 +280,7 @@ Ran the embedded SPA against disposable PostgreSQL 16 and local storage, startin
 
 **Evidence upload and recovery**
 
+- A routed workspace test reproduced a lost 26th file after 25 successful uploads when the register returned HTTP 503 or the engagement refresh lost its connection. Both cases now retain the file, refresh without resending anything and upload the last file once. Separate HTTP 403 and 404 cases still remove the upload view.
 - Selecting 400 PNGs originally retained only 25. After two batches of 25, the third saved 10 and repeated a rate error 15 times. In the revised UI, selecting 400 kept all 400 queued, with 25 shown for review. At the default rate, the first refusal paused the batch and displayed the server's delay. The remaining 338 were sent in reviewed batches with a temporary limit of 500 attempts per minute. All 475 screenshots across both runs appeared in the register.
 - Simulated an over-quota upgrade by lowering the cap below 186,458 stored bytes. New uploads failed while all 60 existing objects passed `verify-evidence`. Raising the cap let the queued 15 upload. With a 240,000-byte test cap the revised page warned before the next batch, saved two files, then paused at the first refusal. The quota test also covers 90%, full, over-limit, disabled and post-destruction states.
 - The 475 unreferenced screenshots originally produced 11,470 pixels of QA warnings above the findings editor. After the retention drill, the revised list opened at five issues (220 pixels), expanded to all 474 and collapsed to five again.

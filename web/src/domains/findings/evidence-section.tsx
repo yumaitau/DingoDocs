@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { CheckboxList } from "@/components/ui/checkbox-list";
 import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
 import { StatusPill } from "@/components/ui/status-pill";
+import { WorkspaceRefreshWarning } from "@/components/ui/workspace-refresh-warning";
 import { api, ApiError, identityHeaders } from "@/lib/api";
 import { canInlinePreviewEvidence } from "@/lib/evidence";
 import {
@@ -20,13 +21,15 @@ import {
   type AuthRecovery,
   useUnsavedChangesWarning,
 } from "@/lib/use-unsaved-changes";
-import type { WorkspaceSectionProps } from "@/lib/workspace";
+import {
+  isTransientRefreshError,
+  type WorkspaceSectionProps,
+} from "@/lib/workspace";
 import {
   ActionError,
   field,
   formatBytes,
   refreshEngagementQueries,
-  sectionQueryOptions,
   useFormAction,
 } from "./ui";
 
@@ -68,8 +71,9 @@ const EVIDENCE_CLASSIFICATIONS = [
 export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
   const [query, setQuery] = useState("");
   const [classification, setClassification] = useState("");
-  const { data } = useQuery({
-    ...sectionQueryOptions,
+  const { data, isError, isFetching, refetch } = useQuery({
+    throwOnError: (error, query) =>
+      query.state.data === undefined || !isTransientRefreshError(error),
     queryKey: ["findings", "engagement", engagementId, "evidence"],
     queryFn: () =>
       api<SectionData>(
@@ -95,6 +99,13 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
 
   return (
     <div className="space-y-6">
+      {isError ? (
+        <WorkspaceRefreshWarning
+          section="evidence"
+          fetching={isFetching}
+          retry={() => void refetch()}
+        />
+      ) : null}
       {canUpload ? (
         <EvidenceUploadZone
           key={engagementId}

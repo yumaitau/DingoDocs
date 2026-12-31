@@ -18,9 +18,11 @@ import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
+import { WorkspaceRefreshWarning } from "@/components/ui/workspace-refresh-warning";
 import { usePageTitle } from "@/lib/head";
 import { revealInScroller } from "@/lib/scroll";
 import { cn, formatDate } from "@/lib/utils";
+import { isTransientRefreshError } from "@/lib/workspace";
 import { assessmentTypes } from "./engagements";
 import type { Engagement } from "./types";
 import {
@@ -85,7 +87,14 @@ export function EngagementPage() {
   );
   usePageTitle(null);
   if (data.isPending) return <Loading />;
-  if (data.isError) return <LoadError error={data.error} />;
+  if (
+    data.isError &&
+    (data.data === undefined ||
+      view !== "evidence" ||
+      !isTransientRefreshError(data.error))
+  ) {
+    return <LoadError error={data.error} />;
+  }
   const {
     engagement,
     clientName,
@@ -123,6 +132,13 @@ export function EngagementPage() {
       />
       <SectionTabs engagementId={id} active={active} />
       <div className="px-4 py-6 sm:px-6 lg:px-8">
+        {data.isError ? (
+          <WorkspaceRefreshWarning
+            section="engagement"
+            fetching={data.isFetching}
+            retry={() => void data.refetch()}
+          />
+        ) : null}
         {active === "Overview" ? (
           <>
             <Overview

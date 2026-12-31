@@ -8,6 +8,8 @@ The production builder and development image use Go 1.27.5 on Alpine 3.24. The p
 
 No migration, new setting or permission change is required. Finish pending browser uploads before reloading the application. The new queue is held only on the open Evidence page. The existing defaults remain 10 GiB per organisation and 60 upload attempts per account per minute. At or above the storage limit, existing objects remain available and new uploads need [additional capacity](admin-guide.md#evidence-storage-quotas-and-upload-rate-limits). Check capacity before upgrading a populated installation.
 
+Temporary background refresh failures now leave pending files in the open tab. Use **Refresh engagement** or **Refresh evidence** to retry the failed request. Reloading the browser still clears the queue.
+
 Newly rendered exports include a report version label and omit bars for zero findings. Stored exports are not rewritten. A fresh client rendering can therefore look different from a previously downloaded copy. Use the portal's publication state and version number to identify the current issue. Preserve prior copies according to your records policy.
 
 ## Standard upgrade procedure
