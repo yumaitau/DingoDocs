@@ -490,6 +490,35 @@ describe("DashboardPage", () => {
 });
 
 describe("AnalyticsPage and TimeRollupTable", () => {
+  it("keeps focus and a closed panel when removing a filter", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        json(
+          makeAnalyticsPayload({
+            filters: {
+              period: "90",
+              status: "open",
+              severity: url.includes("severity=high") ? "high" : "all",
+            },
+          }),
+        ),
+      ),
+    );
+    renderRoute("/analytics", <AnalyticsPage />, "/analytics?severity=high");
+    fireEvent.click(
+      await screen.findByRole("link", { name: "Remove Severity filter, High" }),
+    );
+    const button = await screen.findByRole("button", { name: "Filter" });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(
+      within(
+        screen.getByRole("form", { name: "Analytics filters" }),
+      ).getByLabelText("Severity"),
+    ).toHaveValue("all");
+  });
+
   it("renders empty states, N/A metric fallbacks, and unavailable client option", async () => {
     vi.stubGlobal(
       "fetch",

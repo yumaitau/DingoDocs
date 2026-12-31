@@ -28,14 +28,6 @@ export function humanise(value: string) {
   return value.replaceAll("_", " ");
 }
 
-export function severityClass(severity: string) {
-  if (severity === "critical") return "bg-red-100 text-red-800";
-  if (severity === "high") return "bg-orange-100 text-orange-800";
-  if (severity === "medium") return "bg-amber-100 text-amber-800";
-  if (severity === "low") return "bg-blue-100 text-blue-800";
-  return "bg-slate-100 text-slate-700";
-}
-
 /** Latest remediation per finding (createdAt ascending, last wins). */
 export function latestRemediation(
   updates: Array<{ findingId: string; status: string; createdAt: string }>,

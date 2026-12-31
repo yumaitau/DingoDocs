@@ -1269,6 +1269,38 @@ describe("FindingAssistPanel", () => {
 });
 
 describe("FindingsLibraryPage", () => {
+  it("keeps focus and the open panel when removing a filter", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          templates: [],
+          clients: [],
+          matrices: [],
+          timeZone: "Australia/Sydney",
+          pagination: { page: 1, pageSize: 25, total: 0 },
+        }),
+      ),
+    );
+    renderRoutes(
+      [{ path: "/findings-library", element: <FindingsLibraryPage /> }],
+      "/findings-library?tag=api&framework=OWASP",
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Filter, 2 applied" }),
+    );
+    fireEvent.click(
+      screen.getByRole("link", { name: "Remove Tag filter, api" }),
+    );
+    const button = await screen.findByRole("button", {
+      name: "Filter, 1 applied",
+    });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("Tag")).toHaveValue("");
+    expect(screen.getByLabelText("Framework")).toHaveValue("OWASP");
+  });
+
   it("reads and updates search params and submits risk matrix configuration", async () => {
     const requestedUrls: string[] = [];
     const posts: Array<{ url: string; body: Record<string, unknown> }> = [];

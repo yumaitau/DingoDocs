@@ -12,7 +12,7 @@ Staff compare engagements and write findings. Clients read published results and
 ## Controls and filters
 
 - Use a 6 px gap between label and field, 16 px between fields and 24 px between sections. Match related field widths. Use 40 px controls, 12 px horizontal padding and room for the select arrow. Let errors wrap within the column. Use at least 16 px input text on phones.
-- Start with a filled search box, one or two frequent controls and aligned actions. Put additional criteria behind Filter. Show the applied count and removable criteria outside the disclosure. Preserve the URL, reset links, keyboard submission and export scope. Keep selected records and active filters visible together.
+- Start with a filled search box outlined in the control colour, one or two frequent controls and aligned actions. Put additional criteria behind Filter. Show the applied count and removable criteria outside the disclosure. Return focus to Filter after removal and preserve the disclosure state. Preserve the URL, reset links, keyboard submission and export scope. Keep selected records and active filters visible together.
 - At narrow widths let search take a row and group related fields below it. Never shrink a control to fit its label. Keep touch targets separate.
 - Keep narrative fields at the start of finding authoring. Keep the identifier, versions, unsaved state, review information and conflict messages legible throughout editing. Preserve existing permission and visibility rules.
 
@@ -20,7 +20,7 @@ Staff compare engagements and write findings. Clients read published results and
 
 - Serve Geist, Geist Mono and Inter locally with their licences. Use Geist for reading and headings, Inter for small controls and status labels, and monospace for identifiers and code. Fall back to system fonts.
 - Use 24 px headings, 14 px body text and 12 px supporting labels. Use weights 400 for prose, 500 for controls and 600 for headings and figures. Lead overview metrics with 38 px numbers. Align numeric columns with tabular figures.
-- Use the existing rust accent (`--harbour-600`) for primary actions and focus. Use near black for reading and dark grey for secondary text. Keep normal states quiet. Use green for completion, amber for attention and red for problems. Always include text with status colours.
+- Use the existing rust accent (`--harbour-600`) for primary actions and focus. Use near black for reading and dark grey for secondary text. Keep normal states quiet. Use green for completion, amber for attention and red for problems. Always include text with status colours. Use the same severity badge in both workspaces, with deeper orange for high and pale amber for medium.
 - Use Lucide with a 1.5 stroke and 18 px navigation icons. Keep charts tied to real values. Pair figures with their units and labels.
 
 ## Checks

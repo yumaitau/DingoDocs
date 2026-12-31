@@ -24,16 +24,6 @@ export function titleCase(value: string) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-export function severityTone(value: string) {
-  return value === "critical"
-    ? ("danger" as const)
-    : value === "high" || value === "medium"
-      ? ("warning" as const)
-      : value === "low"
-        ? ("info" as const)
-        : ("neutral" as const);
-}
-
 /** Page data loader: throws to the route error boundary like a server component. */
 export function usePageData<T>(key: QueryKey, path: string) {
   const query = useQuery({

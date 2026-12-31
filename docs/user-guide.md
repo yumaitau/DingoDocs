@@ -27,10 +27,12 @@ The command palette searches clients, engagements, findings, templates, assets, 
 ## Finding records and filtering results
 
 - In **Engagements**, search by name or reference. Choose **Active**, **At risk** or **Mine** to narrow the list. Choose the same filter again to remove it. **Reset** clears both the search and filter.
-- In **Findings Library**, enter search terms and choose a severity or review status. Open **Filter** for tag, framework and assessment type. Choose **Search** to apply. Closing the panel keeps the values in the form.
+- In **Findings Library**, search by title, stable key, CWE, OWASP, tag or mapping. Choose a severity or review status. Open **Filter** for tag, framework and assessment type. Choose **Search** to apply. Closing the panel keeps the values in the form.
 - In **Analytics**, choose the period and workflow. Open **Filter** for severity and client, then choose **Apply filters**. Saved views and links keep their existing parameters.
-- The count on **Filter** shows how many additional criteria are applied. Each appears below the controls. Select a chip to remove that criterion or **Reset** to return to the page defaults. Apply any unsent edits before following a link.
-- In an engagement, select **Findings** and open **Details**. Under **Authoring and scoring**, write the summary, technical detail and remediation before working through scoring and classification. Check the version and any **Unsaved changes** warning before leaving. **Save new version** keeps the existing review workflow.
+- The count on **Filter** shows how many additional criteria are applied. Each appears below the controls. Apply any unsent edits first. Select a chip to remove that criterion. Focus returns to **Filter** and the panel stays open if you had it open. Choose **Reset** to return to the page defaults.
+- In an engagement, select **Findings** and open **Details**. Under **Authoring and scoring**, write the summary, technical detail and remediation before working through scoring and classification. Check the version and any **Unsaved changes** warning before leaving. **Save new version** keeps the existing review workflow. To collapse a long finding, choose **Details** again in its pinned heading. The card comes back into view. Collapsing it keeps your edits on the page without saving them.
+
+Staff and clients see the same text and colours on severity badges. **High** uses a darker orange fill and heavier type than **Medium**. The labels and scores in exported reports are unchanged.
 
 ## Bringing evidence back from site
 

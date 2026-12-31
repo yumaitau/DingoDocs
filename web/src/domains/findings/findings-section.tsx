@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { CheckboxList } from "@/components/ui/checkbox-list";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { CommentActions } from "@/components/ui/comment-actions";
-import { StatusPill } from "@/components/ui/status-pill";
+import { SeverityPill, StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import { useUnsavedChangesWarning } from "@/lib/use-unsaved-changes";
 import { countLabel } from "@/lib/utils";
@@ -34,7 +34,6 @@ import {
   refreshEngagementQueries,
   sectionQueryOptions,
   severities,
-  severityTone,
   statuses,
   useFormAction,
   type Mapping,
@@ -837,9 +836,7 @@ function FindingRecord({
           {dirty && canEditContent ? (
             <StatusPill tone="warning">Unsaved changes</StatusPill>
           ) : null}
-          <StatusPill tone={severityTone(finding.severity)}>
-            {finding.severity}
-          </StatusPill>
+          <SeverityPill value={finding.severity} />
           <StatusPill tone="info">
             {finding.status.replaceAll("_", " ")}
           </StatusPill>
@@ -850,7 +847,19 @@ function FindingRecord({
             aria-expanded={open}
             aria-controls={opened ? bodyId : undefined}
             aria-label={`Details for ${finding.identifier}`}
-            onClick={() => onOpenChange(!open)}
+            onClick={(event) => {
+              const heading = event.currentTarget.closest("header");
+              if (
+                open &&
+                card.current &&
+                heading &&
+                card.current.getBoundingClientRect().top <
+                  heading.getBoundingClientRect().top - 1
+              ) {
+                card.current.scrollIntoView?.({ block: "start" });
+              }
+              onOpenChange(!open);
+            }}
           >
             <ChevronDown
               className={`size-4 ${open ? "rotate-180" : ""}`}
@@ -1550,9 +1559,7 @@ function RemovedFindingsPanel({
                   {item.identifier}
                 </span>
                 <span className="font-medium">{item.title}</span>
-                <StatusPill tone={severityTone(item.severity)}>
-                  {item.severity}
-                </StatusPill>
+                <SeverityPill value={item.severity} />
                 <StatusPill>{item.status.replaceAll("_", " ")}</StatusPill>
               </div>
               <p className="mt-0.5 text-xs text-slate-500">

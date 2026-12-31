@@ -14,6 +14,7 @@ import { NotFound } from "@/app/router";
 import { Button } from "@/components/ui/button";
 import { CommentActions } from "@/components/ui/comment-actions";
 import { Loading } from "@/components/ui/loading";
+import { SeverityPill } from "@/components/ui/status-pill";
 import { Markdown } from "@/components/ui/markdown";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
@@ -22,7 +23,7 @@ import { api, ApiError } from "@/lib/api";
 import type { AuthRecovery } from "@/lib/use-unsaved-changes";
 import { usePageTitle } from "@/lib/head";
 import { useSession } from "@/lib/session";
-import { formatDateTime, humanise, severityClass } from "./format";
+import { formatDateTime, humanise } from "./format";
 import type { PortalComment, PortalEngagementData } from "./types";
 import { usePortalAction } from "./use-action";
 
@@ -540,11 +541,7 @@ function FindingCard({
             <h3 className="mt-1 text-lg font-semibold">{finding.title}</h3>
           </div>
           <div className="flex gap-2">
-            <span
-              className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${severityClass(finding.severity)}`}
-            >
-              {finding.severity}
-            </span>
+            <SeverityPill value={finding.severity} />
             <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium capitalize">
               {humanise(finding.status)}
             </span>

@@ -11,6 +11,7 @@ import {
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Loading } from "@/components/ui/loading";
+import { SeverityPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
@@ -28,14 +29,6 @@ const severityOrder = [
   "low",
   "informational",
 ] as const;
-
-const severityBadge: Record<string, string> = {
-  critical: "bg-red-100 text-red-900 border-red-200",
-  high: "bg-orange-100 text-orange-900 border-orange-200",
-  medium: "bg-amber-100 text-amber-900 border-amber-200",
-  low: "bg-sky-100 text-sky-900 border-sky-200",
-  informational: "bg-slate-100 text-slate-700 border-slate-200",
-};
 
 function recurringReasonLabel(reason: string): string {
   if (reason === "recurring_and_failed_retest")
@@ -312,12 +305,11 @@ function PostureSummary({ posture }: { posture: PortalPosture }) {
       >
         <span className="font-medium text-slate-600">Open by severity:</span>
         {severityOrder.map((sev) => (
-          <span
+          <SeverityPill
             key={sev}
-            className={`rounded-md px-2 py-1 font-medium capitalize ${posture.openBySeverity[sev] ? severityBadge[sev] : "bg-slate-100 text-slate-600"}`}
-          >
-            {sev}: {posture.openBySeverity[sev] ?? 0}
-          </span>
+            value={sev}
+            count={posture.openBySeverity[sev] ?? 0}
+          />
         ))}
       </div>
 
@@ -344,11 +336,7 @@ function PostureSummary({ posture }: { posture: PortalPosture }) {
                     {item.title}
                   </span>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span
-                      className={`rounded-full border px-2 py-0.5 font-medium capitalize ${severityBadge[item.severity] ?? severityBadge.informational}`}
-                    >
-                      {item.severity}
-                    </span>
+                    <SeverityPill value={item.severity} />
                     <span className="text-slate-600">
                       {recurringReasonLabel(item.reason)}
                     </span>
@@ -412,11 +400,7 @@ function PostureSummary({ posture }: { posture: PortalPosture }) {
                       </p>
                     ) : null}
                   </div>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-xs font-medium capitalize ${severityBadge[item.severity] ?? severityBadge.informational}`}
-                  >
-                    {item.severity}
-                  </span>
+                  <SeverityPill value={item.severity} />
                 </div>
               </li>
             ))}

@@ -1,5 +1,5 @@
 import { SlidersHorizontal, X } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { Fragment, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Button } from "./button";
 
@@ -8,11 +8,13 @@ type Criterion = { name: string; label: string; value: string };
 /** Keep every field in the GET form, even when the extra controls are closed.
  * Chips reflect applied parameters, independently of unsubmitted edits. */
 export function FilterRow({
+  fieldKey,
   children,
   extra,
   criteria,
   actions,
 }: {
+  fieldKey: string;
   children: ReactNode;
   extra: ReactNode;
   criteria: Criterion[];
@@ -21,13 +23,16 @@ export function FilterRow({
   const [params] = useSearchParams();
   const [expanded, setExpanded] = useState(false);
   const id = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
   const active = criteria.filter(({ value }) => value);
   return (
     <>
       <div className="filter-row">
-        {children}
+        {/* Reset uncontrolled fields without replacing the disclosure or its focus. */}
+        <Fragment key={fieldKey}>{children}</Fragment>
         <div className="col-span-full flex flex-wrap items-center gap-2 md:col-auto">
           <Button
+            ref={toggle}
             type="button"
             variant="secondary"
             aria-label={
@@ -48,7 +53,7 @@ export function FilterRow({
           {actions}
         </div>
       </div>
-      <div id={id} hidden={!expanded}>
+      <div key={fieldKey} id={id} hidden={!expanded}>
         <div className="mt-4 grid gap-4 md:grid-flow-col md:auto-cols-fr">
           {extra}
         </div>
@@ -63,6 +68,16 @@ export function FilterRow({
               <Link
                 key={name}
                 to={{ search: next.toString() }}
+                onClick={(event) => {
+                  if (
+                    event.button === 0 &&
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.altKey &&
+                    !event.shiftKey
+                  )
+                    toggle.current?.focus();
+                }}
                 aria-label={`Remove ${label} filter, ${value}`}
                 className="inline-flex min-h-8 max-w-full items-center gap-2 rounded-md bg-muted px-3 text-xs font-medium hover:bg-primary-soft"
               >

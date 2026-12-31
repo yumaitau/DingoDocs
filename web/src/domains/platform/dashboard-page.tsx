@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
-import { StatusPill } from "@/components/ui/status-pill";
+import { SeverityPill, StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { PageHeader } from "./page-header";
 import { PageLoading, usePageData } from "./ui";
@@ -361,18 +361,6 @@ export default function DashboardPage() {
 function clampProgress(value: number) {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? Math.min(100, Math.max(0, numeric)) : 0;
-}
-
-function SeverityPill({ value }: { value: Severity }) {
-  const tone =
-    value === "critical"
-      ? "danger"
-      : value === "high" || value === "medium"
-        ? "warning"
-        : value === "low"
-          ? "info"
-          : "neutral";
-  return <StatusPill tone={tone}>{value}</StatusPill>;
 }
 
 function EmptyState({

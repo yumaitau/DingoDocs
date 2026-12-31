@@ -6,7 +6,7 @@
 import { CircleAlert } from "lucide-react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
-import { StatusPill } from "@/components/ui/status-pill";
+import { SeverityPill, StatusPill } from "@/components/ui/status-pill";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { countLabel } from "@/lib/utils";
 import {
@@ -43,12 +43,6 @@ type AuditRow = {
   targetType: string;
   actorName: string | null;
 };
-
-function severityTone(severity: string) {
-  if (severity === "critical") return "danger" as const;
-  if (severity === "high" || severity === "medium") return "warning" as const;
-  return "info" as const;
-}
 
 export function EngagementReportsSection({
   engagementId,
@@ -172,9 +166,7 @@ export function EngagementQaSection({ engagementId }: WorkspaceSectionProps) {
               <p className="mt-1 text-sm text-slate-600">{finding.title}</p>
             </div>
             <div className="flex gap-2">
-              <StatusPill tone={severityTone(finding.severity)}>
-                {finding.severity}
-              </StatusPill>
+              <SeverityPill value={finding.severity} />
               <StatusPill tone="info">
                 {finding.status.replaceAll("_", " ")}
               </StatusPill>

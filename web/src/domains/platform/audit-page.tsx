@@ -167,24 +167,26 @@ export default function AuditPage() {
             isPlaceholderData && "opacity-60",
           )}
         >
-          <table className="w-full min-w-[760px] text-left text-sm">
+          <table className="w-full min-w-[660px] text-left text-sm">
             <thead className="border-b bg-muted text-xs text-slate-600">
               <tr>
-                <th className="px-4 py-3">Event</th>
-                <th className="px-4 py-3">Target</th>
-                <th className="px-4 py-3">Actor</th>
-                <th className="px-4 py-3">Time</th>
-                <th className="px-4 py-3">Request</th>
+                <th className="px-2 py-3 xl:px-4">Event</th>
+                <th className="px-2 py-3 xl:px-4">Target</th>
+                <th className="px-2 py-3 xl:px-4">Actor</th>
+                <th className="px-2 py-3 xl:px-4">Time</th>
+                <th className="px-2 py-3 xl:px-4">Request</th>
               </tr>
             </thead>
             <tbody className="divide-y">
               {rows.map((row) => (
                 <tr key={row.id}>
-                  <td className="px-4 py-3 font-medium">{row.action}</td>
-                  <td className="px-4 py-3 text-xs text-slate-500">
+                  <td className="px-2 py-3 xl:px-4 font-medium">
+                    {row.action}
+                  </td>
+                  <td className="px-2 py-3 xl:px-4 text-xs text-slate-500">
                     {row.targetType} · {row.targetId?.slice(0, 8) || "system"}
                   </td>
-                  <td className="px-4 py-3 text-xs text-slate-600">
+                  <td className="px-2 py-3 xl:px-4 text-xs text-slate-600">
                     {row.actorName || row.actorEmail ? (
                       <div>
                         <p className="font-medium text-slate-800">
@@ -202,10 +204,10 @@ export default function AuditPage() {
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-xs text-slate-500">
+                  <td className="px-2 py-3 xl:px-4 text-xs text-slate-500">
                     {row.createdAtLabel}
                   </td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-500">
+                  <td className="px-2 py-3 xl:px-4 font-mono text-xs text-slate-500">
                     {row.requestId?.slice(0, 12) || "n/a"}
                   </td>
                 </tr>

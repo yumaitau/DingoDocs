@@ -29,3 +29,38 @@ export function StatusPill({
     </span>
   );
 }
+
+function severityColour(value: string) {
+  switch (value) {
+    case "critical":
+      return "bg-red-100 text-red-900";
+    case "high":
+      return "bg-orange-200 text-orange-950 font-semibold";
+    case "medium":
+      return "bg-amber-50 text-amber-900";
+    case "low":
+      return "bg-sky-100 text-sky-900";
+    default:
+      return tones.neutral;
+  }
+}
+
+export function SeverityPill({
+  value,
+  count,
+}: {
+  value: string;
+  count?: number;
+}) {
+  return (
+    <StatusPill
+      className={cn(
+        "capitalize",
+        count === 0 ? tones.neutral : severityColour(value),
+      )}
+    >
+      {value}
+      {count !== undefined && `: ${count}`}
+    </StatusPill>
+  );
+}

@@ -5,7 +5,7 @@ import { useEffect, useRef, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { FilterRow } from "@/components/ui/filter-row";
 import { Button } from "@/components/ui/button";
-import { StatusPill } from "@/components/ui/status-pill";
+import { SeverityPill, StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import type { AuthRecovery } from "@/lib/use-unsaved-changes";
 import { usePageTitle } from "@/lib/head";
@@ -20,7 +20,6 @@ import {
   mappingText,
   PageHeader,
   severities,
-  severityTone,
   useFormAction,
   type Mapping,
 } from "./ui";
@@ -268,13 +267,9 @@ export default function FindingsLibraryPage() {
         ) : null}
 
         <section ref={listRef} className="scroll-mt-4">
-          <form
-            className="mb-4"
-            method="get"
-            key={params.toString()}
-            onSubmit={onSearch}
-          >
+          <form className="mb-4" method="get" onSubmit={onSearch}>
             <FilterRow
+              fieldKey={params.toString()}
               criteria={[
                 { name: "tag", label: "Tag", value: tag },
                 { name: "framework", label: "Framework", value: framework },
@@ -340,7 +335,8 @@ export default function FindingsLibraryPage() {
                   name="q"
                   maxLength={200}
                   defaultValue={q}
-                  placeholder="Title, stable key, CWE, OWASP, tag, or mapping"
+                  placeholder="Title or tag"
+                  title="Title, stable key, CWE, OWASP, tag or mapping"
                   className={`${field} pl-9`}
                 />
               </label>
@@ -503,9 +499,7 @@ function TemplateRecord({
           <p className="mt-1 max-w-3xl text-sm text-slate-600">{row.summary}</p>
         </div>
         <div className="flex shrink-0 gap-2">
-          <StatusPill tone={severityTone(row.severity)}>
-            {row.severity}
-          </StatusPill>
+          <SeverityPill value={row.severity} />
           <StatusPill
             tone={
               row.reviewStatus === "approved"

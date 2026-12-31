@@ -12,7 +12,7 @@ import type { FormEvent, ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
-import { StatusPill } from "@/components/ui/status-pill";
+import { SeverityPill, StatusPill } from "@/components/ui/status-pill";
 import { usePageTitle } from "@/lib/head";
 import { isSafeInternalPath } from "@/lib/internal-path";
 import { formatDate } from "@/lib/utils";
@@ -23,7 +23,6 @@ import {
   Filter,
   InlineError,
   PageLoading,
-  severityTone,
   titleCase,
   useFormAction,
   usePageData,
@@ -182,9 +181,6 @@ export default function AnalyticsPage() {
       />
       <div className="space-y-6 px-4 py-6 sm:px-6">
         <form
-          // Remount when the server-normalised filters change (not on the
-          // URL alone: placeholder data still holds the previous filters).
-          key={JSON.stringify(filters)}
           aria-label="Analytics filters"
           className="analytics-filter"
           method="get"
@@ -192,6 +188,8 @@ export default function AnalyticsPage() {
           onSubmit={applyFilters}
         >
           <FilterRow
+            // Placeholder data keeps the previous filters until the server normalises them.
+            fieldKey={JSON.stringify(filters)}
             criteria={[
               {
                 name: "severity",
@@ -676,9 +674,7 @@ export default function AnalyticsPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <StatusPill tone={severityTone(finding.severity)}>
-                        {finding.severity}
-                      </StatusPill>
+                      <SeverityPill value={finding.severity} />
                     </td>
                     <td className="px-4 py-3">
                       <StatusPill tone="info">

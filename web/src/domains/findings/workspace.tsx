@@ -3,11 +3,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
 import { Link } from "react-router";
-import { StatusPill } from "@/components/ui/status-pill";
+import { SeverityPill, StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { countLabel } from "@/lib/utils";
-import { sectionQueryOptions, severityTone } from "./ui";
+import { sectionQueryOptions } from "./ui";
 
 export { EvidenceSection } from "./evidence-section";
 export { FindingsSection } from "./findings-section";
@@ -65,9 +65,7 @@ export function EngagementQaSection({ engagementId }: WorkspaceSectionProps) {
                 <p className="mt-1 text-sm text-slate-600">{finding.title}</p>
               </div>
               <div className="flex gap-2">
-                <StatusPill tone={severityTone(finding.severity)}>
-                  {finding.severity}
-                </StatusPill>
+                <SeverityPill value={finding.severity} />
                 <StatusPill tone="info">
                   {finding.status.replaceAll("_", " ")}
                 </StatusPill>

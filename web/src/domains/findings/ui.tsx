@@ -106,12 +106,6 @@ export function permittedTransitions(
   );
 }
 
-export function severityTone(severity: string) {
-  if (severity === "critical") return "danger" as const;
-  if (severity === "high" || severity === "medium") return "warning" as const;
-  return "info" as const;
-}
-
 export { PageHeader } from "@/components/ui/page-header";
 
 /** Port of formatDateTime (src/lib/time-zone.ts). */
