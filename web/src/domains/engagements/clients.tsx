@@ -88,7 +88,7 @@ export function ClientsPage() {
           ) : undefined
         }
       />
-      <div ref={listRef} className="px-4 py-6 sm:px-6 lg:px-8">
+      <div ref={listRef} className="px-4 py-6 sm:px-6">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <form
             action="/clients"
@@ -109,7 +109,7 @@ export function ClientsPage() {
                 className="h-9 w-full rounded-md border bg-paper pl-9 pr-3 text-sm"
               />
             </label>
-            <Button type="submit" size="sm" variant="secondary">
+            <Button type="submit" variant="secondary">
               Search
             </Button>
             {query ? (
@@ -222,11 +222,8 @@ export function NewClientPage() {
           { label: "New client" },
         ]}
       />
-      <div className="px-4 py-6 sm:px-6 lg:px-8">
-        <ActionForm
-          path={`${P}/create-client`}
-          className="max-w-2xl space-y-5 rounded-xl border bg-paper p-5 sm:p-7"
-        >
+      <div className="px-4 py-6 sm:px-6">
+        <ActionForm path={`${P}/create-client`} className="max-w-2xl space-y-4">
           <TextField label="Client name" name="name" />
           <TextField label="Legal name" name="legalName" required={false} />
           <TextField label="Industry" name="industry" required={false} />

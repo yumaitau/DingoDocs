@@ -431,7 +431,7 @@ export function markdownEditorExtensions() {
 const parseOptions = { preserveWhitespace: "full" } as const;
 
 const editorClass =
-  "max-w-none min-h-24 rounded-md border bg-paper px-3 py-2 text-sm outline-none focus:border-[var(--harbour-500)] [&>*+*]:mt-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:mt-1 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_code]:text-xs [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-muted [&_pre]:p-3";
+  "max-w-none min-h-36 rounded-md border border-control bg-paper px-3 py-3 text-sm leading-6 focus-visible:outline-primary [&>*+*]:mt-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:mt-1 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_code]:text-xs [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-muted [&_pre]:p-3";
 
 export function MarkdownField({
   name,
@@ -491,7 +491,7 @@ export function MarkdownField({
   }, [editor, disabled]);
 
   return (
-    <div className="space-y-1">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
       {label ? (
         <label htmlFor={id} className="text-sm font-medium">
           {label}
@@ -507,9 +507,9 @@ export function MarkdownField({
             rows={12}
             value={markdown}
             onChange={(event) => setMarkdown(event.target.value)}
-            className="w-full rounded-md border bg-paper px-3 py-2 font-mono text-xs disabled:opacity-60"
+            className="col-span-full w-full rounded-md border bg-paper px-3 py-2 font-mono text-xs disabled:opacity-60"
           />
-          <p id={`${id}-note`} className="text-xs text-slate-500">
+          <p id={`${id}-note`} className="col-span-full text-xs text-slate-500">
             This text uses formatting the visual editor cannot keep, so you are
             editing its Markdown.
           </p>
@@ -517,7 +517,7 @@ export function MarkdownField({
       ) : (
         <>
           {!disabled ? (
-            <div className="flex justify-end">
+            <div className="col-start-2 flex justify-end">
               <button
                 className="min-h-8 text-xs font-medium text-slate-500 hover:text-slate-800"
                 type="button"
@@ -534,7 +534,7 @@ export function MarkdownField({
               </button>
             </div>
           ) : null}
-          <EditorContent editor={editor} />
+          <EditorContent className="col-span-full min-w-0" editor={editor} />
           <input type="hidden" name={name} value={markdown} readOnly />
         </>
       )}

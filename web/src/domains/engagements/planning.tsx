@@ -192,16 +192,34 @@ export function TasksPage() {
         description="Personal, delivery, QA, retesting, and client action items."
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button asChild variant={board ? "secondary" : "primary"}>
+            <Button
+              asChild
+              variant="secondary"
+              className={
+                !board
+                  ? "border-primary bg-primary-soft text-primary-hover"
+                  : undefined
+              }
+            >
               <Link
+                aria-current={!board ? "page" : undefined}
                 to={tasksHref({ board: false, q, priority, status: "", mine })}
               >
                 <List className="size-4" />
                 List
               </Link>
             </Button>
-            <Button asChild variant={board ? "primary" : "secondary"}>
+            <Button
+              asChild
+              variant="secondary"
+              className={
+                board
+                  ? "border-primary bg-primary-soft text-primary-hover"
+                  : undefined
+              }
+            >
               <Link
+                aria-current={board ? "page" : undefined}
                 to={tasksHref({ board: true, q, priority, status: "", mine })}
               >
                 <LayoutGrid className="size-4" />
@@ -219,7 +237,7 @@ export function TasksPage() {
           </div>
         }
       />
-      <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="space-y-6 px-4 py-6 sm:px-6">
         <section className="rounded-xl border bg-paper p-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -341,7 +359,7 @@ export function TasksPage() {
               </select>
             </label>
           ) : null}
-          <Button type="submit" size="sm" variant="secondary">
+          <Button type="submit" variant="secondary">
             Filter
           </Button>
           {hasFilters ? (
@@ -356,7 +374,7 @@ export function TasksPage() {
             to={tasksHref({ board, q, priority, status, mine: !mine })}
             aria-current={mine ? "true" : undefined}
             className={cn(
-              "inline-flex min-h-9 items-center rounded-md border px-3 text-xs font-medium sm:ml-auto",
+              "inline-flex min-h-10 items-center rounded-md border border-control px-3 text-xs font-medium sm:ml-auto",
               mine
                 ? "border-[var(--harbour-500)] bg-[var(--harbour-50)] text-[var(--harbour-700)]"
                 : "bg-paper hover:bg-muted",
@@ -535,7 +553,7 @@ export function SchedulePage() {
         title="Schedule"
         description="Month view of engagements, weekly capacity, and recurrence."
       />
-      <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="space-y-6 px-4 py-6 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <CalendarDays className="size-4 text-slate-500" />
@@ -846,7 +864,7 @@ export function ProgramsPage() {
         title="Programs"
         description="Group engagements by client and year, then roll up finding volume."
       />
-      <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="space-y-6 px-4 py-6 sm:px-6">
         {canManage ? (
           <details
             className="rounded-xl border bg-paper"
@@ -1245,7 +1263,7 @@ export function OpportunitiesPage() {
         title="Opportunities"
         description="Pre-sales pipeline and statement-of-work drafts."
       />
-      <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="space-y-6 px-4 py-6 sm:px-6">
         {canManage ? (
           <details className="rounded-xl border bg-paper" open={!rows.length}>
             <summary className="flex cursor-pointer list-none items-center gap-2 p-5 font-semibold">

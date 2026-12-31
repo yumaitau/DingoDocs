@@ -73,7 +73,7 @@ export default function PreferencesPage() {
       ) : (
         <PageHeader title={title} description={description} />
       )}
-      <div className={data.isClient ? "mt-6" : "px-4 py-6 sm:px-6 lg:px-8"}>
+      <div className={data.isClient ? "mt-6" : "px-4 py-6 sm:px-6"}>
         <section className="max-w-2xl rounded-xl border bg-paper p-5">
           <div className="flex items-start gap-3">
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary-soft text-[var(--harbour-700)]">

@@ -164,9 +164,7 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
               {hasFilter ? (
                 <Button
                   type="button"
-                  size="sm"
                   variant="secondary"
-                  className="h-9"
                   onClick={() => {
                     setQuery("");
                     setClassification("");

@@ -82,6 +82,7 @@ test("owner can reach every workspace and follow seeded assessment records", asy
   const analyticsFilters = page.getByRole("form", {
     name: "Analytics filters",
   });
+  await analyticsFilters.getByRole("button", { name: /^Filter/ }).click();
   await analyticsFilters.getByLabel("Severity").selectOption("high");
   await analyticsFilters.getByLabel("Workflow").selectOption("all");
   await analyticsFilters.getByRole("button", { name: "Apply filters" }).click();

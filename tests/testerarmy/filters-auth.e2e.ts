@@ -17,6 +17,8 @@ for (const [label, key, values] of [
       async ({ app, screen, browser }) => {
         await app.open("/analytics");
         const form = screen.getByRole("form", "Analytics filters");
+        if (label === "Severity")
+          await form.getByRole("button", /^Filter/).click();
         await form.getByLabel(label).selectOption({ value });
         await form.getByRole("button", "Apply filters").click();
         await expect(form.getByLabel(label)).toHaveValue(value);

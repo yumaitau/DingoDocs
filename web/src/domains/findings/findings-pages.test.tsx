@@ -1333,6 +1333,19 @@ describe("FindingsLibraryPage", () => {
       "auth",
     );
     expect(within(searchForm).getByLabelText("Severity")).toHaveValue("high");
+    const filters = within(searchForm).getByRole("button", {
+      name: "Filter, 3 applied",
+    });
+    expect(filters).toHaveAttribute("aria-expanded", "false");
+    expect(within(searchForm).getByLabelText("Tag")).not.toBeVisible();
+    expect(
+      within(searchForm).getByRole("link", { name: "Remove Tag filter, api" }),
+    ).toHaveAttribute(
+      "href",
+      "/findings-library?q=auth&severity=high&framework=OWASP&assessmentType=Web",
+    );
+    fireEvent.click(filters);
+    expect(within(searchForm).getByLabelText("Tag")).toBeVisible();
     expect(within(searchForm).getByLabelText("Tag")).toHaveValue("api");
     expect(within(searchForm).getByLabelText("Framework")).toHaveValue("OWASP");
     expect(within(searchForm).getByLabelText("Assessment type")).toHaveValue(
@@ -1354,6 +1367,8 @@ describe("FindingsLibraryPage", () => {
     fireEvent.change(within(searchForm).getByLabelText("Assessment type"), {
       target: { value: "" },
     });
+    fireEvent.click(filters);
+    expect(within(searchForm).getByLabelText("Framework")).not.toBeVisible();
     fireEvent.submit(searchForm);
 
     await waitFor(() =>

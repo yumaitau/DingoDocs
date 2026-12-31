@@ -222,7 +222,7 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
   return (
     <div
       ref={appShellRef}
-      className="min-h-screen bg-background lg:grid lg:grid-cols-[248px_minmax(0,1fr)]"
+      className="min-h-screen bg-background lg:grid lg:grid-cols-[232px_minmax(0,1fr)]"
       data-command-palette-ready="false"
     >
       <a
@@ -231,7 +231,7 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
       >
         Skip to main content
       </a>
-      <aside className="sticky top-0 hidden h-screen border-r bg-[var(--paper)] lg:block">
+      <aside className="navigation-rail sticky top-0 hidden h-dvh border-r lg:block">
         <Navigation
           pathname={pathname}
           organisationName={organisationName}
@@ -242,7 +242,7 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
       </aside>
 
       <div className="min-w-0">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-[color:var(--paper)]/95 px-4 lg:hidden">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-paper px-4 lg:hidden">
           <button
             type="button"
             aria-label="Open navigation"
@@ -293,7 +293,7 @@ export function AppShell({ children, organisationName, userName }: ShellProps) {
                 event.preventDefault();
               } else returnFocus(event);
             }}
-            className="fixed inset-y-0 left-0 z-50 w-[min(88vw,300px)] border-r bg-paper shadow-xl"
+            className="fixed inset-y-0 left-0 z-50 navigation-rail w-[min(88vw,300px)] border-r shadow-xl"
           >
             <Dialog.Title className="sr-only">Navigation</Dialog.Title>
             <Dialog.Close
@@ -385,7 +385,7 @@ function Navigation({
       <button
         type="button"
         onClick={(event) => onSearch(event.currentTarget)}
-        className="state-transition mt-4 flex h-9 w-full items-center gap-2 rounded-md border bg-[var(--mist)] px-2.5 text-left text-sm text-slate-600 hover:border-slate-300 hover:text-slate-700"
+        className="state-transition mt-4 flex h-10 w-full items-center gap-2 rounded-md bg-muted px-3 text-left text-sm text-slate-600 hover:border-slate-300 hover:text-slate-700"
       >
         <Search className="size-4" aria-hidden="true" />
         <span className="flex-1">Search or jump to</span>
@@ -693,13 +693,13 @@ function NavLink({
       onClick={onClick}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "state-transition flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm font-medium",
+        "state-transition flex min-h-8 items-center gap-3 rounded-md px-3 py-1.5 text-sm font-medium",
         active
-          ? "bg-[var(--harbour-50)] text-[var(--harbour-700)]"
+          ? "bg-[var(--harbour-100)] text-[var(--harbour-700)]"
           : "text-slate-600 hover:bg-muted hover:text-slate-950",
       )}
     >
-      <Icon aria-hidden="true" className="size-4" />
+      <Icon aria-hidden="true" className="size-[18px]" />
       {item.label}
     </Link>
   );
@@ -987,7 +987,7 @@ export function ClientPortalShell({
         Skip to main content
       </a>
       <header className="border-b bg-paper">
-        <div className="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center gap-4 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
           <Link to="/portal" className="flex items-center gap-3">
             <img
               src="/brand/dingodocs-logo-mark.png"
@@ -1009,7 +1009,7 @@ export function ClientPortalShell({
             <NotificationBell align="right" />
           </div>
           <nav
-            className="-mx-3 flex w-[calc(100%+1.5rem)] items-center justify-between gap-1 sm:mx-0 sm:ml-auto sm:w-auto sm:justify-start"
+            className="-mx-3 flex w-[calc(100%+1.5rem)] flex-wrap items-center justify-between gap-1 sm:mx-0 sm:ml-auto sm:w-auto sm:justify-start"
             aria-label="Client portal"
           >
             <Link
@@ -1049,7 +1049,7 @@ export function ClientPortalShell({
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto max-w-6xl px-4 py-8 outline-none sm:px-6"
+        className="mx-auto max-w-6xl px-4 py-6 outline-none sm:px-6"
       >
         {children}
       </main>

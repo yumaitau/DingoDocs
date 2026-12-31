@@ -143,7 +143,7 @@ function EngagementView({
             <p className="text-xs font-medium uppercase tracking-wide text-slate-600">
               {engagement.clientName} · {engagement.reference}
             </p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight">
               {engagement.name}
             </h1>
             <p className="mt-2 text-sm text-slate-600">
@@ -311,8 +311,8 @@ function EngagementView({
         </div>
         {portal.findings.length ? (
           <>
-            <div className="rounded-xl border bg-paper p-4">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_180px_210px_auto] lg:items-end">
+            <div className="min-w-0">
+              <div className="filter-row">
                 <label className="block">
                   <span className="mb-1 block text-xs font-medium text-slate-600">
                     Filter published findings
@@ -362,9 +362,7 @@ function EngagementView({
                 {hasFindingFilter ? (
                   <Button
                     type="button"
-                    size="sm"
                     variant="secondary"
-                    className="h-9"
                     onClick={() => {
                       setFindingQuery("");
                       setFindingSeverity("");
@@ -1250,7 +1248,7 @@ function AnalyticsStat({ label, value }: { label: string; value: string }) {
       <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
         {label}
       </p>
-      <p className="mt-2 text-2xl font-semibold tracking-tight">{value}</p>
+      <p className="metric-value mt-1">{value}</p>
     </div>
   );
 }

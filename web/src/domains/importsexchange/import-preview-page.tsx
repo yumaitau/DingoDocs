@@ -258,7 +258,7 @@ export default function ImportPreviewPage() {
           </StatusPill>
         }
       />
-      <div className="space-y-4 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="space-y-4 px-4 py-6 sm:px-6">
         {preview.run.status === "applied" ? (
           <div
             role="status"

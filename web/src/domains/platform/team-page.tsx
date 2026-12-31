@@ -52,7 +52,7 @@ export default function TeamPage() {
           ) : undefined
         }
       />
-      <div className="space-y-4 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="space-y-4 px-4 py-6 sm:px-6">
         {rows.length ? (
           <section
             aria-label="Filter team members"
@@ -91,8 +91,7 @@ export default function TeamPage() {
               <Button
                 type="button"
                 variant="secondary"
-                size="sm"
-                className="h-9"
+                className="h-10"
                 onClick={() => {
                   setQuery("");
                   setRoleFilter("");

@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/ui/page-header";
 // Port of src/app/(app)/account/security/page.tsx + security-controls.tsx.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState, type FormEvent } from "react";
@@ -65,30 +66,6 @@ export function formatDateTime(
   }
 }
 
-/** Title/description markup of src/components/page-header.tsx. */
-function PageHeader({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <header className="border-b bg-paper px-4 py-5 sm:px-6 lg:px-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-[-0.02em] sm:text-2xl">
-            {title}
-          </h1>
-          <p className="mt-1 max-w-[70ch] text-sm leading-6 text-slate-600">
-            {description}
-          </p>
-        </div>
-      </div>
-    </header>
-  );
-}
-
 export default function AccountSecurityPage() {
   usePageTitle("Account security");
   const session = useSession();
@@ -105,7 +82,7 @@ export default function AccountSecurityPage() {
         title="Account security"
         description="Manage your password, passkeys, multi-factor recovery, and signed-in devices."
       />
-      <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="space-y-6 px-4 py-6 sm:px-6">
         {data ? (
           <SecurityControls
             twoFactorEnabled={data.twoFactorEnabled}

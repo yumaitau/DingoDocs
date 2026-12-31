@@ -529,6 +529,9 @@ describe("AnalyticsPage and TimeRollupTable", () => {
     expect(screen.getAllByText("N/A")).toHaveLength(2);
 
     const filterForm = screen.getByRole("form", { name: "Analytics filters" });
+    fireEvent.click(
+      within(filterForm).getByRole("button", { name: /^Filter/ }),
+    );
     const clientSelect = within(filterForm).getByLabelText(
       "Client",
     ) as HTMLSelectElement;
@@ -1545,6 +1548,7 @@ describe("AuditPage, EngagementAuditSection, PreferencesPage, and AppShell", () 
     expect(
       await screen.findByRole("heading", { name: "Risk analytics" }),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
     expect(
       screen.getByRole("option", { name: "High & critical" }),
     ).toHaveAttribute("value", "high_risk");

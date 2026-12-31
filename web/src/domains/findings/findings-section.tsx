@@ -294,268 +294,12 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
         </section>
       ) : null}
 
-      {canAuthor ? (
-        <section className="rounded-xl border bg-paper p-5">
-          <h2 className="font-semibold">Create engagement finding</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            New findings snapshot the approved template, so later library edits
-            cannot silently change assessment content.
-          </p>
-          <form
-            onSubmit={create.onSubmit}
-            className="mt-4 grid gap-3 md:grid-cols-2"
-          >
-            <Field label="Approved template">
-              <select
-                name="templateId"
-                className={field}
-                required
-                defaultValue=""
-              >
-                <option value="" disabled>
-                  Select a template
-                </option>
-                {templates.map((template) => (
-                  <option key={template.id} value={template.id}>
-                    {template.title} · v{template.version}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Finding identifier">
-              <input
-                className={field}
-                name="identifier"
-                maxLength={80}
-                placeholder="F-001"
-                required
-              />
-            </Field>
-            {data.assets.length ? (
-              <fieldset className="md:col-span-2">
-                <legend className="text-sm font-medium">Affected assets</legend>
-                <CheckboxList
-                  label="Affected assets"
-                  name="assetIds"
-                  options={data.assets.map((asset) => ({
-                    value: asset.id,
-                    label: asset.name,
-                  }))}
-                  listClassName="flex flex-wrap gap-3"
-                />
-              </fieldset>
-            ) : null}
-            <div className="md:col-span-2">
-              <ActionError
-                error={create.error}
-                authRecovery={create.authRecovery}
-              />
-            </div>
-            <Button
-              type="submit"
-              disabled={!templates.length || create.pending}
-              className="md:col-span-2 md:w-fit"
-            >
-              <Plus className="size-4" />
-              Create finding
-            </Button>
-          </form>
-          {!templates.length ? (
-            <p className="mt-3 text-sm text-amber-700">
-              Approve a finding template in the library before creating an
-              engagement finding.
-            </p>
-          ) : null}
-          <details className="mt-4 rounded-lg border border-slate-200 p-4">
-            <summary className="cursor-pointer text-sm font-medium">
-              Or create a blank finding without a template
-            </summary>
-            <p className="mt-1 text-xs text-slate-500">
-              Creates a draft finding directly on this engagement so you can
-              author bespoke issues without adding a library template first.
-            </p>
-            <form
-              onSubmit={createCustom.onSubmit}
-              className="mt-3 grid gap-3 md:grid-cols-3"
-            >
-              <Field label="Blank finding identifier">
-                <input
-                  className={field}
-                  name="identifier"
-                  maxLength={80}
-                  placeholder="WEB-002"
-                  required
-                />
-              </Field>
-              <Field label="Finding title">
-                <input
-                  className={field}
-                  name="title"
-                  minLength={2}
-                  maxLength={240}
-                  placeholder="Business logic bypass in payment flow"
-                  required
-                />
-              </Field>
-              <Field label="Severity">
-                <select className={field} name="severity" defaultValue="medium">
-                  {severities.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              {data.assets.length ? (
-                <fieldset className="md:col-span-3">
-                  <legend className="text-sm font-medium">
-                    Affected assets
-                  </legend>
-                  <CheckboxList
-                    label="Affected assets"
-                    name="assetIds"
-                    options={data.assets.map((asset) => ({
-                      value: asset.id,
-                      label: asset.name,
-                    }))}
-                    listClassName="flex flex-wrap gap-3"
-                  />
-                </fieldset>
-              ) : null}
-              <div className="md:col-span-3">
-                <ActionError
-                  error={createCustom.error}
-                  authRecovery={createCustom.authRecovery}
-                />
-              </div>
-              <Button
-                type="submit"
-                disabled={createCustom.pending}
-                className="md:col-span-3 md:w-fit"
-              >
-                <Plus className="size-4" />
-                Create blank finding
-              </Button>
-            </form>
-          </details>
-        </section>
-      ) : null}
-
-      {rows.length && canTransition ? (
-        <section className="rounded-xl border bg-paper p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="font-semibold">Bulk update</h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Select findings below, choose an action, then submit. Status
-                changes use the same workflow rules as single transitions.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs text-slate-600">
-                {activeSelectedIds.length} selected
-                {hiddenSelectedCount > 0
-                  ? ` (${hiddenSelectedCount} outside filter)`
-                  : ""}
-              </p>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={
-                  bulk.pending ||
-                  visibleIds.length === 0 ||
-                  visibleSelectedCount === visibleIds.length
-                }
-                onClick={() =>
-                  setSelectedIds((prev) => new Set([...prev, ...visibleIds]))
-                }
-              >
-                Select visible
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={bulk.pending || activeSelectedIds.length === 0}
-                onClick={() => setSelectedIds(new Set())}
-              >
-                Clear selection
-              </Button>
-            </div>
-          </div>
-          <form
-            id="bulk-findings"
-            onSubmit={bulk.onSubmit}
-            className="mt-4 grid gap-3 md:grid-cols-3"
-          >
-            {activeSelectedIds.map((id) => (
-              <input key={id} type="hidden" name="ids" value={id} />
-            ))}
-            <Field label="Status">
-              <select className={field} name="status" defaultValue="">
-                <option value="">No change</option>
-                {permittedBulkStatuses(canAuthor, canApprove).map((status) => (
-                  <option key={status} value={status}>
-                    {status.replaceAll("_", " ")}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {canAuthor ? (
-              <Field label="Severity">
-                <select className={field} name="severity" defaultValue="">
-                  <option value="">No change</option>
-                  {severities.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            ) : null}
-            {canApprove ? (
-              <Field label="Client visible">
-                <select className={field} name="clientVisible" defaultValue="">
-                  <option value="">No change</option>
-                  <option value="true">Visible</option>
-                  <option value="false">Hidden</option>
-                </select>
-              </Field>
-            ) : null}
-            <div className="md:col-span-3">
-              <ActionError error={bulk.error} />
-            </div>
-            <Button
-              type="submit"
-              disabled={bulk.pending || activeSelectedIds.length === 0}
-              className="md:col-span-3 md:w-fit"
-            >
-              Apply bulk update
-            </Button>
-          </form>
-          {canAuthor ? (
-            <details className="mt-4 border-t pt-4">
-              <summary className="cursor-pointer text-sm font-medium">
-                Remove selected findings
-              </summary>
-              <RemoveFindings
-                engagementId={engagementId}
-                ids={activeSelectedIds}
-                subject={countLabel(activeSelectedIds.length, "finding")}
-                onRemoved={() => setSelectedIds(new Set())}
-              />
-            </details>
-          ) : null}
-        </section>
-      ) : null}
-
       {rows.length ? (
         <section
           aria-label="Filter engagement findings"
-          className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
+          className="filter-row scroll-mt-20 lg:scroll-mt-4"
         >
-          <label className="block min-w-52 flex-1 text-sm font-medium">
+          <label className="block">
             Filter findings
             <input
               type="search"
@@ -565,7 +309,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
               placeholder="Identifier, title, CVE, or CWE"
             />
           </label>
-          <label className="block w-full text-sm font-medium sm:w-44">
+          <label className="block">
             Filter severity
             <select
               className={field}
@@ -580,7 +324,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
               ))}
             </select>
           </label>
-          <label className="block w-full text-sm font-medium sm:w-48">
+          <label className="block">
             Filter status
             <select
               className={field}
@@ -608,16 +352,292 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
               Reset
             </Button>
           ) : null}
-          <p
-            role="status"
-            className="ml-auto self-center text-xs text-slate-500"
-          >
+          <p role="status" className="col-span-full text-xs text-slate-500">
             {hasFilter
               ? `Showing ${filteredRows.length} of ${rows.length} findings`
               : `${rows.length} ${rows.length === 1 ? "finding" : "findings"}`}
           </p>
         </section>
       ) : null}
+
+      <div
+        className={
+          canAuthor && rows.length && canTransition
+            ? "grid items-start gap-6 xl:grid-cols-2"
+            : "contents"
+        }
+      >
+        {canAuthor ? (
+          <section className="min-w-0">
+            <h2 className="font-semibold">Create engagement finding</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              New findings snapshot the approved template, so later library
+              edits cannot silently change assessment content.
+            </p>
+            <form
+              onSubmit={create.onSubmit}
+              className="mt-4 grid items-end gap-4 md:grid-cols-2"
+            >
+              <Field label="Approved template">
+                <select
+                  name="templateId"
+                  className={field}
+                  required
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    Select a template
+                  </option>
+                  {templates.map((template) => (
+                    <option key={template.id} value={template.id}>
+                      {template.title} · v{template.version}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Finding identifier">
+                <input
+                  className={field}
+                  name="identifier"
+                  maxLength={80}
+                  placeholder="F-001"
+                  required
+                />
+              </Field>
+              {data.assets.length ? (
+                <fieldset className="md:col-span-2">
+                  <legend className="text-sm font-medium">
+                    Affected assets
+                  </legend>
+                  <CheckboxList
+                    label="Affected assets"
+                    name="assetIds"
+                    options={data.assets.map((asset) => ({
+                      value: asset.id,
+                      label: asset.name,
+                    }))}
+                    listClassName="flex flex-wrap gap-3"
+                  />
+                </fieldset>
+              ) : null}
+              <div className="empty:hidden md:col-span-2">
+                <ActionError
+                  error={create.error}
+                  authRecovery={create.authRecovery}
+                />
+              </div>
+              <Button
+                type="submit"
+                variant={rows.length ? "secondary" : "primary"}
+                disabled={!templates.length || create.pending}
+                className="md:col-span-2 md:w-fit"
+              >
+                <Plus className="size-4" />
+                Create finding
+              </Button>
+            </form>
+            {!templates.length ? (
+              <p className="mt-3 text-sm text-amber-700">
+                Approve a finding template in the library before creating an
+                engagement finding.
+              </p>
+            ) : null}
+            <details className="mt-4 border-t pt-4">
+              <summary className="cursor-pointer text-sm font-medium">
+                Or create a blank finding without a template
+              </summary>
+              <p className="mt-1 text-xs text-slate-500">
+                Creates a draft finding directly on this engagement so you can
+                author bespoke issues without adding a library template first.
+              </p>
+              <form
+                onSubmit={createCustom.onSubmit}
+                className="mt-3 grid gap-3 md:grid-cols-3"
+              >
+                <Field label="Blank finding identifier">
+                  <input
+                    className={field}
+                    name="identifier"
+                    maxLength={80}
+                    placeholder="WEB-002"
+                    required
+                  />
+                </Field>
+                <Field label="Finding title">
+                  <input
+                    className={field}
+                    name="title"
+                    minLength={2}
+                    maxLength={240}
+                    placeholder="Business logic bypass in payment flow"
+                    required
+                  />
+                </Field>
+                <Field label="Severity">
+                  <select
+                    className={field}
+                    name="severity"
+                    defaultValue="medium"
+                  >
+                    {severities.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                {data.assets.length ? (
+                  <fieldset className="md:col-span-3">
+                    <legend className="text-sm font-medium">
+                      Affected assets
+                    </legend>
+                    <CheckboxList
+                      label="Affected assets"
+                      name="assetIds"
+                      options={data.assets.map((asset) => ({
+                        value: asset.id,
+                        label: asset.name,
+                      }))}
+                      listClassName="flex flex-wrap gap-3"
+                    />
+                  </fieldset>
+                ) : null}
+                <div className="md:col-span-3">
+                  <ActionError
+                    error={createCustom.error}
+                    authRecovery={createCustom.authRecovery}
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  disabled={createCustom.pending}
+                  className="md:col-span-3 md:w-fit"
+                >
+                  <Plus className="size-4" />
+                  Create blank finding
+                </Button>
+              </form>
+            </details>
+          </section>
+        ) : null}
+
+        {rows.length && canTransition ? (
+          <section className="rounded-lg bg-[var(--mist)] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-semibold">Bulk update</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Select findings below, choose an action, then submit. Status
+                  changes use the same workflow rules as single transitions.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs text-slate-600">
+                  {activeSelectedIds.length} selected
+                  {hiddenSelectedCount > 0
+                    ? ` (${hiddenSelectedCount} outside filter)`
+                    : ""}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={
+                    bulk.pending ||
+                    visibleIds.length === 0 ||
+                    visibleSelectedCount === visibleIds.length
+                  }
+                  onClick={() =>
+                    setSelectedIds((prev) => new Set([...prev, ...visibleIds]))
+                  }
+                >
+                  Select visible
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={bulk.pending || activeSelectedIds.length === 0}
+                  onClick={() => setSelectedIds(new Set())}
+                >
+                  Clear selection
+                </Button>
+              </div>
+            </div>
+            <form
+              id="bulk-findings"
+              onSubmit={bulk.onSubmit}
+              className="mt-4 grid gap-4 md:grid-cols-3"
+            >
+              {activeSelectedIds.map((id) => (
+                <input key={id} type="hidden" name="ids" value={id} />
+              ))}
+              <Field label="Status">
+                <select className={field} name="status" defaultValue="">
+                  <option value="">No change</option>
+                  {permittedBulkStatuses(canAuthor, canApprove).map(
+                    (status) => (
+                      <option key={status} value={status}>
+                        {status.replaceAll("_", " ")}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </Field>
+              {canAuthor ? (
+                <Field label="Severity">
+                  <select className={field} name="severity" defaultValue="">
+                    <option value="">No change</option>
+                    {severities.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              ) : null}
+              {canApprove ? (
+                <Field label="Client visible">
+                  <select
+                    className={field}
+                    name="clientVisible"
+                    defaultValue=""
+                  >
+                    <option value="">No change</option>
+                    <option value="true">Visible</option>
+                    <option value="false">Hidden</option>
+                  </select>
+                </Field>
+              ) : null}
+              <div className="empty:hidden md:col-span-3">
+                <ActionError error={bulk.error} />
+              </div>
+              <Button
+                type="submit"
+                variant="secondary"
+                disabled={bulk.pending || activeSelectedIds.length === 0}
+                className="md:col-span-3 md:w-fit"
+              >
+                Apply bulk update
+              </Button>
+            </form>
+            {canAuthor ? (
+              <details className="mt-4 border-t pt-4">
+                <summary className="cursor-pointer text-sm font-medium">
+                  Remove selected findings
+                </summary>
+                <RemoveFindings
+                  engagementId={engagementId}
+                  ids={activeSelectedIds}
+                  subject={countLabel(activeSelectedIds.length, "finding")}
+                  onRemoved={() => setSelectedIds(new Set())}
+                />
+              </details>
+            ) : null}
+          </section>
+        ) : null}
+      </div>
 
       <div className="space-y-4">
         {rows
@@ -768,10 +788,10 @@ function FindingRecord({
     <article
       ref={card}
       hidden={hidden}
-      className="scroll-mt-20 lg:scroll-mt-4 rounded-xl border bg-paper"
+      className="finding-editor scroll-mt-20 lg:scroll-mt-4 rounded-xl border bg-paper"
     >
       <header
-        className={`flex flex-wrap items-start justify-between gap-3 p-5 ${open ? "border-b" : ""}`}
+        className={`flex flex-wrap items-start justify-between gap-3 rounded-t-xl bg-paper p-4 ${open ? "finding-heading border-b" : ""}`}
       >
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -786,7 +806,7 @@ function FindingRecord({
               </label>
             ) : null}
             <ShieldCheck className="size-4 text-slate-400" />
-            <span className="font-mono text-xs text-slate-500">
+            <span className="font-mono text-xs font-medium text-slate-700">
               {finding.identifier}
             </span>
             <h2 className="font-semibold">{finding.title}</h2>
@@ -845,10 +865,10 @@ function FindingRecord({
           id={bodyId}
           onInput={onEdit}
           hidden={!open}
-          className={`${open ? "grid" : "hidden"} grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.65fr)]`}
+          className={`${open ? "grid" : "hidden"} grid-cols-1 gap-6 p-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,1fr)]`}
         >
           <details open>
-            <summary className="cursor-pointer font-medium">
+            <summary className="cursor-pointer font-semibold">
               Authoring and scoring
             </summary>
             {canAuthor && !canEditContent ? (
@@ -861,7 +881,7 @@ function FindingRecord({
               key={`${finding.id}:${finding.version}`}
               onInput={canEditContent ? onNarrativeEdit : undefined}
               onSubmit={narrative.onSubmit}
-              className="mt-4 grid gap-3 sm:grid-cols-2"
+              className="mt-4 grid gap-4 sm:grid-cols-2"
             >
               <input
                 type="hidden"
@@ -879,6 +899,60 @@ function FindingRecord({
                     required
                   />
                 </Field>
+                <div className="sm:col-span-2">
+                  <Area
+                    label="Executive summary"
+                    name="executiveSummary"
+                    value={finding.executiveSummary}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <MarkdownField
+                    name="technicalDetail"
+                    label="Technical detail"
+                    defaultValue={finding.technicalDetail}
+                    disabled={!canEditContent}
+                  />
+                </div>
+                <Area
+                  label="Reproduction steps"
+                  name="reproductionSteps"
+                  value={finding.reproductionSteps}
+                />
+                <Area
+                  label="Proof of concept"
+                  name="proofOfConcept"
+                  value={finding.proofOfConcept}
+                />
+                <Area
+                  label="Business impact"
+                  name="businessImpact"
+                  value={finding.businessImpact}
+                />
+                <Area
+                  label="Technical impact"
+                  name="technicalImpact"
+                  value={finding.technicalImpact}
+                />
+                <div className="sm:col-span-2">
+                  <MarkdownField
+                    name="remediation"
+                    label="Remediation"
+                    defaultValue={finding.remediation}
+                    disabled={!canEditContent}
+                  />
+                </div>
+                <Area
+                  label="Verification guidance"
+                  name="verificationGuidance"
+                  value={finding.verificationGuidance}
+                />
+                <Area
+                  label="References"
+                  name="references"
+                  value={finding.references.join("\n")}
+                  hint="One URL or reference per line"
+                />
                 <Field label="Severity">
                   <select
                     className={field}
@@ -890,7 +964,7 @@ function FindingRecord({
                     ))}
                   </select>
                 </Field>
-                <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                <label className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
                     name="severityLocked"
@@ -907,7 +981,7 @@ function FindingRecord({
                     placeholder="Auto from vector if empty"
                   />
                 </Field>
-                <Field label="CVSS vector" wide>
+                <Field label="CVSS vector">
                   <input
                     className={field}
                     name="cvssVector"
@@ -985,58 +1059,6 @@ function FindingRecord({
                     ))}
                   </div>
                 </fieldset>
-                <Area
-                  label="Executive summary"
-                  name="executiveSummary"
-                  value={finding.executiveSummary}
-                />
-                <div className="sm:col-span-2">
-                  <MarkdownField
-                    name="technicalDetail"
-                    label="Technical detail"
-                    defaultValue={finding.technicalDetail}
-                    disabled={!canEditContent}
-                  />
-                </div>
-                <Area
-                  label="Reproduction steps"
-                  name="reproductionSteps"
-                  value={finding.reproductionSteps}
-                />
-                <Area
-                  label="Proof of concept"
-                  name="proofOfConcept"
-                  value={finding.proofOfConcept}
-                />
-                <Area
-                  label="Business impact"
-                  name="businessImpact"
-                  value={finding.businessImpact}
-                />
-                <Area
-                  label="Technical impact"
-                  name="technicalImpact"
-                  value={finding.technicalImpact}
-                />
-                <div className="sm:col-span-2">
-                  <MarkdownField
-                    name="remediation"
-                    label="Remediation"
-                    defaultValue={finding.remediation}
-                    disabled={!canEditContent}
-                  />
-                </div>
-                <Area
-                  label="Verification guidance"
-                  name="verificationGuidance"
-                  value={finding.verificationGuidance}
-                />
-                <Area
-                  label="References"
-                  name="references"
-                  value={finding.references.join("\n")}
-                  hint="One URL or reference per line"
-                />
                 <Area
                   label="Framework mappings"
                   name="mappings"

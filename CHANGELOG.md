@@ -2,6 +2,14 @@
 
 All notable user-facing, operational, and security changes to DingoDocs are recorded here.
 
+## Unreleased (January 2027)
+
+### Staff workspace and client portal
+
+- Search fields, filters and actions align across lists. **Filter** in Findings Library and Analytics opens additional criteria. Active criteria remain visible and can be removed individually.
+- Finding narratives come before scoring. Overview figures, table headings, form labels and keyboard focus are clearer on smaller screens.
+- Existing permissions, URLs, saved views and exported report layouts are unchanged. No migration or new settings are required. Earlier walkthrough films show the previous interface.
+
 ## Unreleased (late December 2026)
 
 ### Client erasure

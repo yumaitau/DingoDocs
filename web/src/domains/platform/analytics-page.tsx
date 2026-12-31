@@ -1,3 +1,4 @@
+import { FilterRow } from "@/components/ui/filter-row";
 // Port of src/app/(app)/analytics/page.tsx.
 import {
   AlertTriangle,
@@ -179,81 +180,115 @@ export default function AnalyticsPage() {
         title="Risk analytics"
         description="Filter, compare, and drill into the findings driving client risk and remediation workload."
       />
-      <div className="space-y-8 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div className="space-y-6 px-4 py-6 sm:px-6">
         <form
           // Remount when the server-normalised filters change (not on the
           // URL alone: placeholder data still holds the previous filters).
           key={JSON.stringify(filters)}
           aria-label="Analytics filters"
-          className="grid gap-4 rounded-xl border bg-paper p-4 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1.4fr_auto_auto] xl:items-end"
+          className="analytics-filter"
           method="get"
           action="/analytics"
           onSubmit={applyFilters}
         >
-          <Filter label="Period">
-            <select
-              className={field}
-              defaultValue={filters.period}
-              name="period"
-            >
-              <option value="30">Last 30 days</option>
-              <option value="90">Last 90 days</option>
-              <option value="180">Last 180 days</option>
-              <option value="365">Last 12 months</option>
-              <option value="all">All time</option>
-            </select>
-          </Filter>
-          <Filter label="Severity">
-            <select
-              className={field}
-              defaultValue={filters.severity}
-              name="severity"
-            >
-              <option value="all">All severities</option>
-              <option value="high_risk">High &amp; critical</option>
-              {severities.map((severity) => (
-                <option key={severity} value={severity}>
-                  {titleCase(severity)}
-                </option>
-              ))}
-            </select>
-          </Filter>
-          <Filter label="Workflow">
-            <select
-              className={field}
-              defaultValue={filters.status}
-              name="status"
-            >
-              <option value="open">Open findings</option>
-              <option value="remediated">Resolved or closed</option>
-              <option value="risk_accepted">Risk accepted</option>
-              <option value="all">All workflow states</option>
-            </select>
-          </Filter>
-          <Filter label="Client">
-            <select
-              className={field}
-              defaultValue={filters.clientId ?? ""}
-              name="clientId"
-            >
-              <option value="">All clients</option>
-              {filters.clientId &&
-              !data.clientOptions.some(
-                (client) => client.id === filters.clientId,
-              ) ? (
-                <option value={filters.clientId}>Unavailable client</option>
-              ) : null}
-              {data.clientOptions.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.name}
-                </option>
-              ))}
-            </select>
-          </Filter>
-          <Button type="submit">Apply filters</Button>
-          <Button asChild type="button" variant="secondary">
-            <Link to="/analytics">Reset</Link>
-          </Button>
+          <FilterRow
+            criteria={[
+              {
+                name: "severity",
+                label: "Severity",
+                value:
+                  filters.severity === "all"
+                    ? ""
+                    : filters.severity === "high_risk"
+                      ? "High & critical"
+                      : titleCase(filters.severity),
+              },
+              {
+                name: "clientId",
+                label: "Client",
+                value: filters.clientId
+                  ? (data.clientOptions.find(
+                      (client) => client.id === filters.clientId,
+                    )?.name ?? "Unavailable client")
+                  : "",
+              },
+            ]}
+            extra={
+              <>
+                <Filter label="Severity">
+                  <select
+                    className={field}
+                    defaultValue={filters.severity}
+                    name="severity"
+                  >
+                    <option value="all">All severities</option>
+                    <option value="high_risk">High &amp; critical</option>
+                    {severities.map((severity) => (
+                      <option key={severity} value={severity}>
+                        {titleCase(severity)}
+                      </option>
+                    ))}
+                  </select>
+                </Filter>
+                <Filter label="Client">
+                  <select
+                    className={field}
+                    defaultValue={filters.clientId ?? ""}
+                    name="clientId"
+                  >
+                    <option value="">All clients</option>
+                    {filters.clientId &&
+                    !data.clientOptions.some(
+                      (client) => client.id === filters.clientId,
+                    ) ? (
+                      <option value={filters.clientId}>
+                        Unavailable client
+                      </option>
+                    ) : null}
+                    {data.clientOptions.map((client) => (
+                      <option key={client.id} value={client.id}>
+                        {client.name}
+                      </option>
+                    ))}
+                  </select>
+                </Filter>
+              </>
+            }
+            actions={
+              <>
+                <Button type="submit">Apply filters</Button>
+                <Button asChild type="button" variant="ghost">
+                  <Link to="/analytics">Reset</Link>
+                </Button>
+              </>
+            }
+          >
+            <Filter label="Period">
+              <select
+                className={field}
+                defaultValue={filters.period}
+                name="period"
+              >
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+                <option value="180">Last 180 days</option>
+                <option value="365">Last 12 months</option>
+                <option value="all">All time</option>
+              </select>
+            </Filter>
+            <Filter label="Workflow">
+              <select
+                className={field}
+                defaultValue={filters.status}
+                name="status"
+              >
+                <option value="open">Open findings</option>
+                <option value="remediated">Resolved or closed</option>
+                <option value="risk_accepted">Risk accepted</option>
+                <option value="all">All workflow states</option>
+              </select>
+            </Filter>
+          </FilterRow>
         </form>
 
         <section className="rounded-xl border bg-paper p-4">
@@ -428,22 +463,13 @@ export default function AnalyticsPage() {
           <h2 id="analytics-summary" className="sr-only">
             Risk summary
           </h2>
-          <div className="grid overflow-hidden rounded-xl border bg-paper sm:grid-cols-2 xl:grid-cols-4">
-            {metrics.map(({ label, value, note, icon: Icon }, index) => (
-              <div
-                className={`flex min-h-28 items-start gap-3 p-5 ${
-                  index ? "border-t sm:border-l sm:border-t-0" : ""
-                }`}
-                key={label}
-              >
-                <span className="grid size-8 place-items-center rounded-md bg-[var(--mist)] text-slate-500">
-                  <Icon className="size-4" />
-                </span>
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            {metrics.map(({ label, value, note, icon: Icon }) => (
+              <div className="relative rounded-xl border p-4" key={label}>
+                <Icon className="absolute right-4 top-4 size-4 text-slate-500" />
                 <span>
-                  <span className="block text-2xl font-semibold tabular-nums tracking-[-0.03em]">
-                    {value}
-                  </span>
-                  <span className="mt-0.5 block text-sm font-medium">
+                  <span className="metric-value block pr-5">{value}</span>
+                  <span className="mt-1.5 block text-sm font-medium">
                     {label}
                   </span>
                   <span className="mt-1 block text-xs text-slate-500">

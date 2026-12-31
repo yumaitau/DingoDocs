@@ -617,9 +617,11 @@ describe("EngagementsPage and NewEngagementPage", () => {
     expect(
       await screen.findByRole("link", { name: "Assessment page 1" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Harbour Bank · ENG-2026-01 · API Assessment/),
-    ).toBeInTheDocument();
+    const reference = screen.getByText("ENG-2026-01");
+    expect(reference).toHaveClass("whitespace-nowrap");
+    expect(reference.closest("td")).toHaveTextContent(
+      "Harbour Bank · ENG-2026-01 · API Assessment",
+    );
     expect(screen.getByRole("status")).toHaveTextContent(
       "1 to 25 of 60 engagements",
     );

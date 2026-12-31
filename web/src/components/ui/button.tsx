@@ -4,18 +4,19 @@ import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "state-transition inline-flex min-h-9 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium disabled:pointer-events-none disabled:opacity-50",
+  "ui-button state-transition inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
         primary:
           "bg-primary text-white hover:bg-primary-hover active:translate-y-px",
-        secondary: "border bg-paper text-slate-700 hover:bg-muted",
+        secondary:
+          "border border-control bg-paper text-slate-700 hover:bg-muted",
         ghost: "text-slate-600 hover:bg-muted hover:text-slate-950",
       },
       size: {
-        sm: "min-h-8 px-2.5 text-xs",
-        md: "min-h-9 px-3",
+        sm: "min-h-8 px-3 text-xs",
+        md: "min-h-10 px-3",
         lg: "min-h-11 px-4",
       },
     },

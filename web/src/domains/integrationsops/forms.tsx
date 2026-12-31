@@ -170,7 +170,7 @@ export function ApiKeyForm({
   const expiryBounds = apiKeyDateBounds();
   return (
     <Form onSubmit={onSubmit} className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <input
           className={field}
           name="name"
@@ -254,7 +254,7 @@ export function WebhookForm() {
         <input type="checkbox" name="events" value="*" defaultChecked /> All
         events
       </label>
-      <Button disabled={pending}>
+      <Button variant="secondary" disabled={pending}>
         {pending ? "Creating…" : "Create webhook"}
       </Button>
       <Result state={state} />
@@ -294,7 +294,7 @@ export function NotificationChannelForm({
   );
   return (
     <Form onSubmit={onSubmit} className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <input
           className={field}
           name="name"
@@ -324,7 +324,7 @@ export function NotificationChannelForm({
           placeholder="User UUID for in-app"
         />
       </div>
-      <Button disabled={pending}>
+      <Button variant="secondary" disabled={pending}>
         {pending ? "Creating…" : "Create channel"}
       </Button>
       <Result state={state} />
@@ -376,7 +376,7 @@ export function AiConfigurationForm({
   );
   return (
     <Form onSubmit={onSubmit} className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <select
           className={field}
           name="provider"
@@ -433,7 +433,7 @@ export function AiConfigurationForm({
         />{" "}
         Enable for this organisation
       </label>
-      <Button disabled={pending}>
+      <Button variant="secondary" disabled={pending}>
         {pending ? "Saving…" : "Save AI configuration"}
       </Button>
       <Result state={state} />
@@ -470,7 +470,7 @@ export function AiDraftForm({ confirmation }: { confirmation: string }) {
         />
         {confirmation}. The result will be stored as an untrusted draft.
       </label>
-      <Button disabled={pending}>
+      <Button variant="secondary" disabled={pending}>
         {pending ? "Generating…" : "Generate untrusted draft"}
       </Button>
       <Result state={state} />

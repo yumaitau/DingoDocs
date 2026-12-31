@@ -305,9 +305,9 @@ export function IntegrationsView({ data }: { data: IntegrationsPageData }) {
         title="Integrations and automation"
         description="Capture pen-test write-ups and evidence from the CLI with scoped MCP tools, alongside webhooks and automation."
       />
-      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:px-8 xl:grid-cols-2">
-        <section className="rounded-xl border border-cyan-200 bg-cyan-50 p-5 xl:col-span-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-800">
+      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 xl:grid-cols-2">
+        <section className="min-w-0 xl:col-span-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-primary-hover">
             Built for the terminal
           </p>
           <h2 className="mt-1 text-xl font-semibold text-slate-950">
@@ -321,7 +321,7 @@ export function IntegrationsView({ data }: { data: IntegrationsPageData }) {
             the web app. Imported findings stay draft until a consultant
             publishes them.
           </p>
-          <pre className="mt-4 overflow-x-auto rounded-lg bg-slate-950 p-4 text-xs text-cyan-100">
+          <pre className="mt-4 overflow-x-auto rounded-lg bg-slate-950 p-4 text-xs text-slate-100">
             <code>{`# stdio MCP (CLI agents)
 DINGODOCS_URL=http://localhost:3000
 DINGODOCS_API_KEY=dd_pat_… pnpm mcp
@@ -330,7 +330,7 @@ DINGODOCS_API_KEY=dd_pat_… pnpm mcp
 POST /api/mcp
 Authorization: Bearer dd_svc_…`}</code>
           </pre>
-          <p className="mt-3 text-xs text-cyan-900">
+          <p className="mt-3 text-xs text-slate-700">
             Tools include <code>ingest_scanner_results</code>,{" "}
             <code>add_testing_note</code>, <code>add_timeline_entry</code>,{" "}
             <code>capture_evidence</code>, <code>create_finding_write_up</code>,
@@ -569,7 +569,7 @@ export default function IntegrationsPage() {
       <div
         role="status"
         aria-live="polite"
-        className="px-4 py-6 text-sm text-slate-500 sm:px-6 lg:px-8"
+        className="px-4 py-6 text-sm text-slate-500 sm:px-6"
       >
         Loading…
       </div>

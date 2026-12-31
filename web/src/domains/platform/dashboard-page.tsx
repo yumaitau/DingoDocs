@@ -108,29 +108,24 @@ export default function DashboardPage() {
           ) : undefined
         }
       />
-      <div className="space-y-8 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <section
-          aria-labelledby="operational-summary"
-          className="overflow-hidden rounded-xl border bg-paper"
-        >
+      <div className="space-y-6 px-4 py-6 sm:px-6">
+        <section aria-labelledby="operational-summary" className="min-w-0">
           <h2 id="operational-summary" className="sr-only">
             Operational summary
           </h2>
-          <div className="grid divide-y sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             {metrics.map(({ label, value, icon: Icon, href, note }) => (
               <Link
                 to={href}
                 key={label}
-                className="group flex min-h-28 items-start gap-3 p-4 hover:bg-[var(--harbour-50)] sm:p-5"
+                className="group relative flex min-w-0 flex-col gap-1.5 rounded-xl border p-4 hover:border-control"
               >
-                <span className="mt-0.5 grid size-8 place-items-center rounded-md bg-[var(--mist)] text-slate-500 group-hover:bg-[var(--harbour-100)] group-hover:text-[var(--harbour-700)]">
+                <span className="absolute right-4 top-4 text-slate-500 group-hover:text-primary">
                   <Icon className="size-4" />
                 </span>
                 <span>
-                  <span className="block text-2xl font-semibold tabular-nums tracking-[-0.03em]">
-                    {value}
-                  </span>
-                  <span className="mt-0.5 block text-sm font-medium">
+                  <span className="metric-value block pr-5">{value}</span>
+                  <span className="mt-1.5 block text-sm font-medium">
                     {label}
                   </span>
                   <span className="mt-1 block text-xs text-slate-500">
@@ -142,7 +137,7 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        <div className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.8fr)]">
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.8fr)]">
           <section aria-labelledby="upcoming-heading">
             <div className="mb-3 flex items-center justify-between">
               <h2 id="upcoming-heading" className="text-base font-semibold">

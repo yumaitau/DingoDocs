@@ -267,6 +267,9 @@ describe("platform core pages", () => {
     );
 
     const filterForm = screen.getByRole("form", { name: "Analytics filters" });
+    fireEvent.click(
+      within(filterForm).getByRole("button", { name: /^Filter/ }),
+    );
     fireEvent.change(within(filterForm).getByLabelText("Severity"), {
       target: { value: "high" },
     });

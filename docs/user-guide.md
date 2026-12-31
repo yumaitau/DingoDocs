@@ -24,6 +24,14 @@ On the **Tasks** page, **My tasks** shows only tasks assigned to you, in the lis
 
 The command palette searches clients, engagements, findings, templates, assets, scope, evidence metadata, reports, notes, tasks, and people using PostgreSQL full-text search. Client portal search is intentionally narrower: it searches only authorised engagements, explicitly published/client-visible records, and the latest approved scope version per engagement (items removed in a newer approved scope version are not returned).
 
+## Finding records and filtering results
+
+- In **Engagements**, search by name or reference. Choose **Active**, **At risk** or **Mine** to narrow the list. Choose the same filter again to remove it. **Reset** clears both the search and filter.
+- In **Findings Library**, enter search terms and choose a severity or review status. Open **Filter** for tag, framework and assessment type. Choose **Search** to apply. Closing the panel keeps the values in the form.
+- In **Analytics**, choose the period and workflow. Open **Filter** for severity and client, then choose **Apply filters**. Saved views and links keep their existing parameters.
+- The count on **Filter** shows how many additional criteria are applied. Each appears below the controls. Select a chip to remove that criterion or **Reset** to return to the page defaults. Apply any unsent edits before following a link.
+- In an engagement, select **Findings** and open **Details**. Under **Authoring and scoring**, write the summary, technical detail and remediation before working through scoring and classification. Check the version and any **Unsaved changes** warning before leaving. **Save new version** keeps the existing review workflow.
+
 ## Bringing evidence back from site
 
 1. While disconnected, keep original files and dated notes in approved local storage. DingoDocs needs a connection to the server to save work. Once connected, check the client and engagement reference, enter notes in **Notes**, and preview any scanner files in **Imports & Exports**.

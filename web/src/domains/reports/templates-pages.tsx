@@ -68,7 +68,7 @@ export function TemplatesPage() {
         title="Templates"
         description="Versioned organisation and client report structures, branding, approvals, signatures, and page furniture."
       />
-      <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="space-y-6 px-4 py-6 sm:px-6">
         {data && canManageTemplates ? (
           <section className="rounded-xl border bg-paper p-5">
             <div className="flex items-center gap-2">
@@ -254,7 +254,7 @@ export function NewTemplatePage() {
           { label: "New template" },
         ]}
       />
-      <div className="px-4 py-6 sm:px-6 lg:px-8">
+      <div className="px-4 py-6 sm:px-6">
         {!data ? (
           <PageLoading />
         ) : (
@@ -327,7 +327,7 @@ export function TemplatePage() {
           { label: template.name },
         ]}
       />
-      <div className="px-4 py-6 sm:px-6 lg:px-8">
+      <div className="px-4 py-6 sm:px-6">
         {template.supersededAt ? (
           <p>
             This template has a newer version. Open the latest version from

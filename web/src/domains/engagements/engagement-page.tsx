@@ -131,7 +131,7 @@ export function EngagementPage() {
         }
       />
       <SectionTabs engagementId={id} active={active} />
-      <div className="px-4 py-6 sm:px-6 lg:px-8">
+      <div className="px-4 py-6 sm:px-6">
         {data.isError ? (
           <WorkspaceRefreshWarning
             section="engagement"
@@ -183,7 +183,7 @@ function SectionTabs({
     <nav
       ref={navRef}
       aria-label="Engagement sections"
-      className="scrollbar-subtle overflow-x-auto border-b bg-paper px-4 sm:px-6 lg:px-8"
+      className="scrollbar-subtle mt-3 overflow-x-auto border-b bg-paper px-4 sm:px-6"
     >
       <div className="flex min-w-max gap-1">
         {tabs.map((tab) => (
@@ -223,18 +223,12 @@ function Overview({
   ];
   return (
     <div className="space-y-6">
-      <section className="grid overflow-hidden rounded-xl border bg-paper sm:grid-cols-2 xl:grid-cols-4">
-        {summary.map(([label, value, Icon], index) => (
-          <div
-            key={label}
-            className={cn(
-              "p-5",
-              index ? "border-t sm:border-l sm:border-t-0" : "",
-            )}
-          >
-            <Icon className="size-4 text-slate-400" />
-            <p className="mt-3 text-2xl font-semibold tabular-nums">{value}</p>
-            <p className="mt-0.5 text-xs text-slate-500">{label}</p>
+      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {summary.map(([label, value, Icon]) => (
+          <div key={label} className="relative rounded-xl border p-4">
+            <Icon className="absolute right-4 top-4 size-4 text-slate-500" />
+            <p className="metric-value pr-5">{value}</p>
+            <p className="mt-1.5 text-sm font-medium">{label}</p>
           </div>
         ))}
       </section>

@@ -142,8 +142,8 @@ export default function SettingsPage() {
         title="Security and operations"
         description={`Authentication, sessions, invitations, and retention for ${data.organisationName}.`}
       />
-      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:px-8 xl:grid-cols-2">
-        <section id="invite" className="rounded-xl border bg-paper p-5">
+      <div className="grid grid-cols-1 items-start gap-6 px-4 py-6 sm:px-6 xl:grid-cols-2">
+        <section id="invite" className="min-w-0 xl:rounded-xl xl:border xl:p-5">
           <h2 className="font-semibold">Invite a team member</h2>
           <p className="mt-1 text-sm text-slate-500">
             Email links are random, hashed at rest, single-use, and expire in 72
@@ -151,7 +151,7 @@ export default function SettingsPage() {
           </p>
           <form
             onSubmit={invite.onSubmit}
-            className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"
+            className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_auto]"
           >
             <label className="block sm:col-span-2">
               <span className="sr-only">Invitee email address</span>
@@ -223,7 +223,7 @@ export default function SettingsPage() {
           <InlineError message={revokeInvite.error} />
         </section>
 
-        <section className="rounded-xl border bg-paper p-5">
+        <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">Multi-factor authentication</h2>
           <p className="mt-1 text-sm text-slate-500">
             Require an authenticator app. Members in scope without one are sent
@@ -239,7 +239,7 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        <section className="rounded-xl border bg-paper p-5">
+        <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">Personal account security</h2>
           <p className="mt-1 text-sm text-slate-500">
             Register passkeys, rotate MFA recovery codes, and revoke your
@@ -399,12 +399,12 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        <section className="rounded-xl border bg-paper p-5">
+        <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">Legal holds</h2>
           <p className="mt-1 text-sm text-slate-500">
             Held evidence is excluded from previews and scheduled destruction.
           </p>
-          <form onSubmit={placeHold.onSubmit} className="mt-4 space-y-3">
+          <form onSubmit={placeHold.onSubmit} className="mt-4 space-y-4">
             <label className="block">
               <span className="sr-only">Evidence UUID</span>
               <input
@@ -424,7 +424,9 @@ export default function SettingsPage() {
                 placeholder="Legal or regulatory reason"
               />
             </label>
-            <Button disabled={placeHold.pending}>Place hold</Button>
+            <Button variant="secondary" disabled={placeHold.pending}>
+              Place hold
+            </Button>
           </form>
           <InlineError message={placeHold.error} />
           {data.activeHolds.length ? (
@@ -459,7 +461,7 @@ export default function SettingsPage() {
           <InlineError message={releaseHold.error} />
         </section>
 
-        <section className="rounded-xl border bg-paper p-5">
+        <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">Retention preview and purge</h2>
           <p className="mt-1 text-sm text-slate-500">
             {countLabel(data.retentionPreview.length, "object")} (
@@ -473,7 +475,7 @@ export default function SettingsPage() {
               </li>
             ))}
           </ul>
-          <form onSubmit={purge.onSubmit} className="mt-4 flex gap-2">
+          <form onSubmit={purge.onSubmit} className="mt-4 flex flex-wrap gap-2">
             <label className="min-w-0 flex-1">
               <span className="sr-only">Purge confirmation</span>
               <input
@@ -483,7 +485,11 @@ export default function SettingsPage() {
                 placeholder={`Type PURGE ${data.retentionPreview.length}`}
               />
             </label>
-            <Button disabled={!data.retentionPreview.length || purge.pending}>
+            <Button
+              variant="secondary"
+              className="text-red-800"
+              disabled={!data.retentionPreview.length || purge.pending}
+            >
               Purge permanently
             </Button>
           </form>
@@ -495,7 +501,7 @@ export default function SettingsPage() {
           </p>
         </section>
 
-        <section className="rounded-xl border bg-paper p-5">
+        <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">Data region</h2>
           <p className="mt-1 text-sm text-slate-500">
             Label for residency. Optional S3 client region uses this when a
@@ -506,7 +512,7 @@ export default function SettingsPage() {
             onInput={regionBaseline.markDirty}
             onChange={regionBaseline.markDirty}
             onSubmit={region.onSubmit}
-            className="mt-4 flex gap-2"
+            className="mt-4 flex flex-wrap gap-2"
           >
             {regionBaseline.baseline ? (
               <input
@@ -525,12 +531,14 @@ export default function SettingsPage() {
                 required
               />
             </label>
-            <Button disabled={region.pending}>Save region</Button>
+            <Button variant="secondary" disabled={region.pending}>
+              Save region
+            </Button>
           </form>
           <InlineError message={region.error} />
         </section>
 
-        <section className="rounded-xl border bg-paper p-5">
+        <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">Jira (one-way)</h2>
           <p className="mt-1 text-sm text-slate-500">
             Push findings to Jira issues. Status pull maps known names onto
@@ -541,7 +549,7 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        <section className="rounded-xl border bg-paper p-5">
+        <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">Slack and Teams</h2>
           <p className="mt-1 text-sm text-slate-500">
             Engagement events deliver through Slack and Microsoft Teams
@@ -552,7 +560,7 @@ export default function SettingsPage() {
           </Button>
         </section>
 
-        <section className="rounded-xl border bg-paper p-5">
+        <section className="min-w-0 border-t pt-5 xl:border xl:rounded-xl xl:p-5">
           <h2 className="font-semibold">SCIM 2.0</h2>
           <p className="mt-1 text-sm text-slate-500">
             Bearer token is hashed at rest (SHA-256) and shown once. Endpoints
@@ -634,8 +642,8 @@ export function JiraConnectionForm({
     defaultEnabled,
   });
   return (
-    <div className="space-y-3">
-      <form key={formKey} onSubmit={save.onSubmit} className="space-y-3">
+    <div className="space-y-4">
+      <form key={formKey} onSubmit={save.onSubmit} className="space-y-4">
         <label className="block text-sm font-medium">
           Base URL
           <input
@@ -699,7 +707,7 @@ export function JiraConnectionForm({
           />{" "}
           Enabled
         </label>
-        <Button disabled={save.pending}>
+        <Button variant="secondary" disabled={save.pending}>
           {save.pending ? "Saving…" : "Save Jira"}
         </Button>
       </form>
@@ -723,7 +731,7 @@ export function ScimTokenForm() {
   const create = useStateAction(A("create-scim-token"), queryKey);
   return (
     <form onSubmit={create.onSubmit}>
-      <Button disabled={create.pending}>
+      <Button variant="secondary" disabled={create.pending}>
         {create.pending ? "Creating…" : "Create SCIM token"}
       </Button>
       <Result state={create.state} />
@@ -789,7 +797,7 @@ function ScimDomainRow({ entry }: { entry: ScimDomainView }) {
 export function ScimDomainsForm({ domains }: { domains: ScimDomainView[] }) {
   const add = useStateAction(A("add-scim-domain"), queryKey, { reset: true });
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {domains.length ? (
         <ul className="space-y-2">
           {domains.map((entry) => (
@@ -811,7 +819,7 @@ export function ScimDomainsForm({ domains }: { domains: ScimDomainView[] }) {
           placeholder="example.com"
           aria-label="Email domain"
         />
-        <Button disabled={add.pending}>
+        <Button variant="secondary" disabled={add.pending}>
           {add.pending ? "Adding…" : "Add domain"}
         </Button>
       </form>
@@ -873,7 +881,7 @@ export function MfaPolicyForm({
         onInput={markDirty}
         onChange={markDirty}
         onSubmit={save.onSubmit}
-        className="space-y-3"
+        className="space-y-4"
       >
         {baseline ? (
           <input type="hidden" name="expectedUpdatedAt" value={baseline} />
@@ -905,7 +913,7 @@ export function MfaPolicyForm({
             defaultValue={graceDays}
           />
         </label>
-        <Button disabled={save.pending}>
+        <Button variant="secondary" disabled={save.pending}>
           {save.pending ? "Saving…" : "Save MFA requirement"}
         </Button>
       </form>
@@ -941,7 +949,7 @@ export function SamlServiceProviderDetails({
   urls: SamlServiceProviderView;
 }) {
   return (
-    <div className="space-y-3 rounded-md border bg-muted/40 p-3">
+    <div className="space-y-4 rounded-md border bg-muted/40 p-3">
       <p className="text-sm text-slate-600">
         Give these to your identity provider. The entity ID is also the audience
         your IdP must put in each assertion.
@@ -1039,7 +1047,7 @@ export function SsoPolicyForm({
         onInput={markDirty}
         onChange={markDirty}
         onSubmit={save.onSubmit}
-        className="space-y-3"
+        className="space-y-4"
       >
         {baseline ? (
           <input type="hidden" name="expectedUpdatedAt" value={baseline} />
@@ -1158,7 +1166,7 @@ export function SsoPolicyForm({
             placeholder='{"admins":"organisation_administrator"}'
           />
         </label>
-        <Button disabled={save.pending}>
+        <Button variant="secondary" disabled={save.pending}>
           {save.pending ? "Saving…" : "Save SSO policy"}
         </Button>
       </form>

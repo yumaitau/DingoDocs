@@ -1,5 +1,3 @@
-// Shared findings-domain UI helpers (local copies; the integrator may
-// promote PageHeader/time formatting to shared components).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SessionRecoveryAlert } from "@/components/ui/session-recovery-alert";
@@ -114,31 +112,7 @@ export function severityTone(severity: string) {
   return "info" as const;
 }
 
-/** Port of src/components/page-header.tsx (platform-owned; local copy). */
-export function PageHeader({
-  title,
-  description,
-}: {
-  title: string;
-  description?: string;
-}) {
-  return (
-    <header className="border-b bg-paper px-4 py-5 sm:px-6 lg:px-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-[-0.02em] sm:text-2xl">
-            {title}
-          </h1>
-          {description ? (
-            <p className="mt-1 max-w-[70ch] wrap-anywhere text-sm leading-6 text-slate-600">
-              {description}
-            </p>
-          ) : null}
-        </div>
-      </div>
-    </header>
-  );
-}
+export { PageHeader } from "@/components/ui/page-header";
 
 /** Port of formatDateTime (src/lib/time-zone.ts). */
 export function formatDateTime(

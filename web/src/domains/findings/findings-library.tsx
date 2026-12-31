@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Plus, Search, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
+import { FilterRow } from "@/components/ui/filter-row";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/lib/api";
@@ -143,13 +144,15 @@ export default function FindingsLibraryPage() {
         title="Findings Library"
         description="Versioned, reviewed language and accessible risk models for consistent assessment findings."
       />
-      <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="space-y-6 px-4 py-6 sm:px-6">
         {data && canManageTemplates ? (
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.65fr)]">
-            <details className="self-start rounded-xl border bg-paper p-5">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <details className="self-start rounded-lg border bg-paper px-4 py-3">
               <summary className="cursor-pointer">
                 <Plus className="mr-2 inline size-4" aria-hidden="true" />
-                <h2 className="inline font-semibold">New finding template</h2>
+                <h2 className="inline text-sm font-medium">
+                  New finding template
+                </h2>
               </summary>
               <TemplateForm
                 onSubmit={createAction.onSubmit}
@@ -160,13 +163,13 @@ export default function FindingsLibraryPage() {
                 includeStableKey
               />
             </details>
-            <details className="self-start rounded-xl border bg-paper p-5">
+            <details className="self-start rounded-lg border bg-paper px-4 py-3">
               <summary className="cursor-pointer">
                 <SlidersHorizontal
                   className="mr-2 inline size-4"
                   aria-hidden="true"
                 />
-                <h2 className="inline font-semibold">
+                <h2 className="inline text-sm font-medium">
                   Risk matrix configuration
                 </h2>
               </summary>
@@ -236,13 +239,13 @@ export default function FindingsLibraryPage() {
             </details>
           </div>
         ) : data && data.matrices.length ? (
-          <details className="self-start rounded-xl border bg-paper p-5">
+          <details className="self-start rounded-lg border bg-paper px-4 py-3">
             <summary className="cursor-pointer">
               <SlidersHorizontal
                 className="mr-2 inline size-4"
                 aria-hidden="true"
               />
-              <h2 className="inline font-semibold">Risk matrices</h2>
+              <h2 className="inline text-sm font-medium">Risk matrices</h2>
             </summary>
             <ul className="mt-4 divide-y border-t text-sm">
               {data.matrices.map((matrix) => (
@@ -266,88 +269,112 @@ export default function FindingsLibraryPage() {
 
         <section ref={listRef} className="scroll-mt-4">
           <form
-            className="mb-4 grid max-w-4xl gap-2 sm:grid-cols-2 lg:grid-cols-3"
+            className="mb-4"
             method="get"
             key={params.toString()}
             onSubmit={onSearch}
           >
-            <label className="relative block sm:col-span-2 lg:col-span-3">
-              <Search className="absolute bottom-3 left-3 size-4 text-slate-400" />
-              <span className="text-sm font-medium">Search templates</span>
-              <input
-                name="q"
-                maxLength={200}
-                defaultValue={q}
-                placeholder="Title, stable key, CWE, OWASP, tag, or mapping"
-                className={`${field} pl-9`}
-              />
-            </label>
-            <label className="text-sm font-medium">
-              Severity
-              <select name="severity" defaultValue={severity} className={field}>
-                <option value="">Any</option>
-                {severities.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm font-medium">
-              Review status
-              <select
-                name="reviewStatus"
-                defaultValue={reviewStatus}
-                className={field}
-              >
-                <option value="">Any</option>
-                {reviewStatuses.map((status) => (
-                  <option key={status} value={status}>
-                    {status.replaceAll("_", " ")}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm font-medium">
-              Tag
-              <input
-                name="tag"
-                maxLength={200}
-                defaultValue={tag}
-                placeholder="e.g. api, locale:en"
-                className={field}
-              />
-            </label>
-            <label className="text-sm font-medium">
-              Framework
-              <input
-                name="framework"
-                maxLength={200}
-                defaultValue={framework}
-                placeholder="e.g. OWASP, CWE-89"
-                className={field}
-              />
-            </label>
-            <label className="text-sm font-medium">
-              Assessment type
-              <input
-                name="assessmentType"
-                maxLength={200}
-                defaultValue={assessmentType}
-                placeholder="e.g. API Assessment"
-                className={field}
-              />
-            </label>
-            <div className="flex items-end gap-2">
-              <Button type="submit" variant="secondary">
-                Search
-              </Button>
-              {hasFilters ? (
-                <Button asChild variant="secondary">
-                  <Link to="/findings-library">Reset</Link>
-                </Button>
-              ) : null}
-            </div>
+            <FilterRow
+              criteria={[
+                { name: "tag", label: "Tag", value: tag },
+                { name: "framework", label: "Framework", value: framework },
+                {
+                  name: "assessmentType",
+                  label: "Assessment type",
+                  value: assessmentType,
+                },
+              ]}
+              extra={
+                <>
+                  {" "}
+                  <label className="text-xs font-medium text-slate-700">
+                    Tag
+                    <input
+                      name="tag"
+                      maxLength={200}
+                      defaultValue={tag}
+                      placeholder="e.g. api, locale:en"
+                      className={field}
+                    />
+                  </label>
+                  <label className="text-xs font-medium text-slate-700">
+                    Framework
+                    <input
+                      name="framework"
+                      maxLength={200}
+                      defaultValue={framework}
+                      placeholder="e.g. OWASP, CWE-89"
+                      className={field}
+                    />
+                  </label>
+                  <label className="text-xs font-medium text-slate-700">
+                    Assessment type
+                    <input
+                      name="assessmentType"
+                      maxLength={200}
+                      defaultValue={assessmentType}
+                      placeholder="e.g. API Assessment"
+                      className={field}
+                    />
+                  </label>
+                </>
+              }
+              actions={
+                <>
+                  <Button type="submit" variant="secondary">
+                    Search
+                  </Button>
+                  {hasFilters ? (
+                    <Button asChild variant="ghost">
+                      <Link to="/findings-library">Reset</Link>
+                    </Button>
+                  ) : null}
+                </>
+              }
+            >
+              {" "}
+              <label className="relative block">
+                <Search className="pointer-events-none absolute bottom-3 left-3 size-4 text-slate-500" />
+                <span className="font-medium">Search templates</span>
+                <input
+                  name="q"
+                  maxLength={200}
+                  defaultValue={q}
+                  placeholder="Title, stable key, CWE, OWASP, tag, or mapping"
+                  className={`${field} pl-9`}
+                />
+              </label>
+              <label className="text-sm font-medium">
+                Severity
+                <select
+                  name="severity"
+                  defaultValue={severity}
+                  className={field}
+                >
+                  <option value="">Any</option>
+                  {severities.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-sm font-medium">
+                Review status
+                <select
+                  name="reviewStatus"
+                  defaultValue={reviewStatus}
+                  className={field}
+                >
+                  <option value="">Any</option>
+                  {reviewStatuses.map((status) => (
+                    <option key={status} value={status}>
+                      {status.replaceAll("_", " ")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </FilterRow>
           </form>
           {data?.templates.length ? (
             <p className="mb-3 text-sm text-slate-600" role="status">
@@ -356,7 +383,10 @@ export default function FindingsLibraryPage() {
           ) : null}
           <div
             aria-busy={isPlaceholderData}
-            className={cn("space-y-3", isPlaceholderData && "opacity-60")}
+            className={cn(
+              "divide-y border-y",
+              isPlaceholderData && "opacity-60",
+            )}
           >
             {isPending ? (
               <div
@@ -461,18 +491,18 @@ function TemplateRecord({
     { reset: false, preserveOnAuthError: true },
   );
   return (
-    <article className="rounded-xl border bg-paper">
-      <header className="flex flex-wrap items-start justify-between gap-3 p-5">
+    <article className="py-4">
+      <header className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-semibold">{row.title}</h2>
+            <h2 className="text-[0.9375rem] font-semibold">{row.title}</h2>
             <span className="font-mono text-xs text-slate-500">
               {row.stableKey} · v{row.version}
             </span>
           </div>
           <p className="mt-1 max-w-3xl text-sm text-slate-600">{row.summary}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex shrink-0 gap-2">
           <StatusPill tone={severityTone(row.severity)}>
             {row.severity}
           </StatusPill>
@@ -489,13 +519,13 @@ function TemplateRecord({
           </StatusPill>
         </div>
       </header>
-      <details className="border-t">
-        <summary className="cursor-pointer px-5 py-3 text-sm font-medium">
+      <details className="mt-1.5">
+        <summary className="w-fit cursor-pointer py-1 text-xs font-medium text-slate-600 hover:text-primary">
           Details and review
         </summary>
         <div
           className={cn(
-            "grid grid-cols-1 gap-5 p-5 pt-2",
+            "grid grid-cols-1 gap-6 pt-4",
             canManageTemplates &&
               "xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.5fr)]",
           )}

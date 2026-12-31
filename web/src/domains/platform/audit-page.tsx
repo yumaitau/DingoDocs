@@ -104,12 +104,12 @@ export default function AuditPage() {
         title="Audit Log"
         description="Append-only security and business events for the active organisation."
       />
-      <div ref={listRef} className="space-y-4 px-4 py-6 sm:px-6 lg:px-8">
+      <div ref={listRef} className="space-y-4 px-4 py-6 sm:px-6">
         <form
           key={JSON.stringify(filters)}
           action="/audit"
           aria-label="Audit filters"
-          className="grid gap-4 rounded-xl border bg-paper p-4 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_auto] xl:items-end"
+          className="filter-row audit-filters"
           method="get"
           onSubmit={apply}
         >
@@ -141,7 +141,7 @@ export default function AuditPage() {
               placeholder="Exact target type"
             />
           </Filter>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="col-span-full flex flex-wrap items-center gap-2 md:col-auto">
             <Button type="submit">Apply</Button>
             {hasFilters ? (
               <Button asChild variant="secondary">

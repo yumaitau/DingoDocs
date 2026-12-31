@@ -95,13 +95,13 @@ export function EngagementsPage() {
           ) : undefined
         }
       />
-      <div className="px-4 py-6 sm:px-6 lg:px-8">
+      <div className="px-4 py-6 sm:px-6">
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <form
             action="/engagements"
             method="get"
             onSubmit={onSearch}
-            className="mr-auto flex w-full max-w-md items-center gap-2"
+            className="flex min-w-0 basis-full items-center gap-2 sm:mr-auto sm:max-w-xl sm:flex-1"
           >
             {activeFilter ? (
               <input type="hidden" name="filter" value={activeFilter} />
@@ -119,7 +119,7 @@ export function EngagementsPage() {
                 className="h-9 w-full rounded-md border bg-paper pl-9 pr-3 text-sm"
               />
             </label>
-            <Button type="submit" size="sm" variant="secondary">
+            <Button type="submit" variant="secondary">
               Search
             </Button>
           </form>
@@ -131,7 +131,7 @@ export function EngagementsPage() {
                 to={engagementsHref(query, selected ? "" : filter.key)}
                 aria-current={selected ? "true" : undefined}
                 className={cn(
-                  "inline-flex h-9 items-center rounded-md border px-3 text-xs font-medium",
+                  "inline-flex h-10 items-center rounded-md border border-control px-3 text-sm font-medium",
                   selected
                     ? "border-[var(--harbour-500)] bg-[var(--harbour-50)] text-[var(--harbour-700)]"
                     : "bg-paper text-slate-600 hover:bg-muted",
@@ -163,7 +163,7 @@ export function EngagementsPage() {
               data.isPlaceholderData && "opacity-60",
             )}
           >
-            <table className="w-full min-w-[780px] text-left">
+            <table className="w-full min-w-[700px] text-left">
               <thead className="border-b bg-[var(--mist)] text-xs text-slate-600">
                 <tr>
                   <th className="px-4 py-3 font-medium">Engagement</th>
@@ -190,7 +190,10 @@ export function EngagementsPage() {
                         {engagement.clientName
                           ? `${engagement.clientName} · `
                           : ""}
-                        {engagement.reference} · {engagement.type}
+                        <span className="whitespace-nowrap">
+                          {engagement.reference}
+                        </span>{" "}
+                        · {engagement.type}
                       </div>
                     </td>
                     <td className="px-4 py-3">
@@ -215,7 +218,7 @@ export function EngagementsPage() {
                       </StatusPill>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="w-28">
+                      <div className="w-20 xl:w-28">
                         <div className="mb-1 flex justify-between text-[11px] text-slate-500">
                           <span>{engagement.progress}%</span>
                         </div>
@@ -318,10 +321,10 @@ export function NewEngagementPage() {
           { label: "New engagement" },
         ]}
       />
-      <div className="px-4 py-6 sm:px-6 lg:px-8">
+      <div className="px-4 py-6 sm:px-6">
         <ActionForm
           path={`${P}/create-engagement`}
-          className="max-w-2xl space-y-7 rounded-xl border bg-paper p-5 sm:p-7"
+          className="max-w-2xl space-y-6"
         >
           <fieldset className="space-y-4">
             <legend className="text-base font-semibold">

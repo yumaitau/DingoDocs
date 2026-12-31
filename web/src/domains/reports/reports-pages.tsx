@@ -225,7 +225,7 @@ export function ReportsPage() {
         title="Reports"
         description="Build, preview, review, approve, and publish immutable assessment reports."
       />
-      <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+      <div className="space-y-6 px-4 py-6 sm:px-6">
         {canCreateReport ? (
           <section className="rounded-xl border bg-paper p-5">
             <div className="flex items-center gap-2">
@@ -339,7 +339,7 @@ export function ReportsPage() {
                 ))}
               </select>
             </label>
-            <Button type="submit" size="sm" variant="secondary">
+            <Button type="submit" variant="secondary">
               Filter
             </Button>
             {hasFilters ? (
@@ -1413,10 +1413,10 @@ export function ReportPage() {
           </>
         }
       />
-      <div className="px-4 pt-3 sm:px-6 lg:px-8">
+      <div className="px-4 pt-3 sm:px-6">
         <ActionError error={refresh.error} />
       </div>
-      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:px-8 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid grid-cols-1 gap-6 px-4 py-6 sm:px-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
           {data.findings && !exam ? (
             <FindingCoverageSection
@@ -1896,7 +1896,7 @@ export function EditReportPage() {
           { label: "Write report" },
         ]}
       />
-      <div className="px-4 py-6 sm:px-6 lg:px-8">
+      <div className="px-4 py-6 sm:px-6">
         {data.editable ? (
           <ReportLayoutEditor
             key={data.versionId}
