@@ -152,7 +152,7 @@ function sampleTemplate(overrides: Partial<Template> = {}): Template {
 }
 
 describe("FindingsSection", () => {
-  function mountEditor() {
+  function mountEditor(failFirstRefresh = false) {
     let status = 200;
     let finish!: () => void;
     const saving = new Promise<void>((resolve) => {
@@ -162,12 +162,12 @@ describe("FindingsSection", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
-        if (url.endsWith("/narrative")) {
+        if (url.endsWith("/narrative") || url.endsWith("/apply-template")) {
           const submitted = JSON.parse(String(init?.body));
           await saving;
           finding = sampleFinding({
             version: 2,
-            executiveSummary: submitted.executiveSummary,
+            executiveSummary: submitted.executiveSummary ?? "Template text",
           });
           return jsonResponse({ ok: true });
         }
@@ -191,7 +191,11 @@ describe("FindingsSection", () => {
             isClient: false,
             mfa: { blocked: false },
           });
-        if (url.includes("/findings/"))
+        if (url.includes("/findings/")) {
+          if (finding.version === 2 && failFirstRefresh) {
+            failFirstRefresh = false;
+            return jsonResponse({ error: { message: "Offline" } }, 503);
+          }
           return jsonResponse({
             findings: [finding],
             templates: [],
@@ -201,6 +205,7 @@ describe("FindingsSection", () => {
             captionImages: {},
             timeZone: "UTC",
           });
+        }
         return jsonResponse({
           ...engagementProps,
           engagement: {
@@ -270,6 +275,57 @@ describe("FindingsSection", () => {
     );
     expect(screen.queryByText("Unsaved changes")).toBeNull();
   });
+
+  it.each(["Save new version", "Apply latest approved template"])(
+    "keeps the saved finding locked after %s until refresh loads its new version",
+    async (action) => {
+      const { finish } = mountEditor(true);
+      const field = await screen.findByLabelText("Executive summary");
+      const narrative = action === "Save new version";
+      if (narrative)
+        fireEvent.input(field, { target: { value: "Submitted text" } });
+      fireEvent.submit(
+        screen.getByRole("button", { name: action }).closest("form")!,
+      );
+      finish();
+      const refresh = await screen.findByRole("button", {
+        name: "Refresh findings",
+      });
+      expect(field).toBeDisabled();
+      if (narrative) expect(field).toHaveValue("Submitted text");
+      expect(screen.getByLabelText("Technical detail")).toHaveAttribute(
+        "contenteditable",
+        "false",
+      );
+      expect(
+        screen.getByRole("button", { name: "Save new version" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Apply latest approved template" }),
+      ).toBeDisabled();
+      const filter = screen.getByLabelText("Filter findings");
+      fireEvent.change(filter, { target: { value: "no match" } });
+      fireEvent.change(filter, { target: { value: "" } });
+      expect(screen.getByLabelText("Executive summary")).toBeDisabled();
+      const load = await screen.findByRole("button", {
+        name: "Load saved version",
+      });
+      fireEvent.click(narrative ? refresh : load);
+      await screen.findByText(/Finding v2/);
+      const current = screen.getByLabelText("Executive summary");
+      expect(current).toBeEnabled();
+      expect(current).toHaveValue(
+        narrative ? "Submitted text" : "Template text",
+      );
+      fireEvent.input(current, { target: { value: "Next edit" } });
+      expect(
+        new FormData(current.closest("form")!).get("expectedVersion"),
+      ).toBe("2");
+      expect(
+        screen.getByRole("button", { name: "Save new version" }),
+      ).toBeEnabled();
+    },
+  );
 
   it.each([
     [503, "findings"],
@@ -828,12 +884,15 @@ describe("FindingsSection", () => {
   it("handles narrative saves, template apply banners, transitions, comments, and stable sorted evidence-link forms", async () => {
     const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
     let getCount = 0;
+    let version = 1;
 
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: string, init?: RequestInit) => {
         const url = String(input);
         if (init?.method === "POST") {
+          if (url.endsWith("/apply-template") || url.endsWith("/narrative"))
+            version += 1;
           posts.push({
             url,
             body: JSON.parse(String(init.body)) as Record<string, unknown>,
@@ -846,7 +905,7 @@ describe("FindingsSection", () => {
         const evidenceIds =
           getCount === 1 ? ["ev-b", "ev-a"] : ["ev-a", "ev-b"];
         return jsonResponse({
-          findings: [sampleFinding({ evidenceIds })],
+          findings: [sampleFinding({ evidenceIds, version })],
           templates: [{ id: "tpl-1", title: "BOLA", version: 3 }],
           evidence: [
             {
@@ -907,6 +966,8 @@ describe("FindingsSection", () => {
     });
 
     // Narrative save.
+    await screen.findByText(/Finding v2/);
+    await waitFor(() => expect(screen.getByLabelText("Title")).toBeEnabled());
     const narrativeForm = screen
       .getByRole("button", { name: "Save new version" })
       .closest("form")!;
@@ -935,7 +996,7 @@ describe("FindingsSection", () => {
       (p) => p.url === `/api/app/findings/findings/${findingIdOne}/narrative`,
     )!;
     expect(narrativePost.body.engagementId).toBe(engagementProps.engagementId);
-    expect(narrativePost.body.expectedVersion).toBe("1");
+    expect(narrativePost.body.expectedVersion).toBe("2");
     expect(narrativePost.body.title).toBe("Updated BOLA finding title");
     expect(narrativePost.body.severityLocked).toBe("on");
     expect(narrativePost.body.changeSummary).toBe(

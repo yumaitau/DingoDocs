@@ -43,7 +43,10 @@ Staff and clients see the same text and colours on severity badges. **High** use
 
 Pasting text or choosing **Insert screenshot** in Technical detail or Remediation also marks the card **Unsaved changes**. During a save or template update, wait for the fields to unlock before typing more. Check the version before continuing.
 
-If a refresh fails, keep this tab open. The values on screen may be out of date. Use **Refresh findings** or **Refresh engagement** when the connection returns. If the session expired, follow **Sign in in a new tab** with the same account and organisation, then return and save. Copy any unsaved work before leaving the page. If a save succeeded but the refresh failed, check the saved version in another tab before retrying.
+If a refresh fails, keep this tab open. The values on screen may be out of date. If the session expired, follow **Sign in in a new tab** with the same account and organisation, then return. Copy any unsaved work before leaving the page.
+
+- If the card says **Saved** but the version has not advanced, the write succeeded. The fields stay locked. Choose **Load saved version** or **Refresh findings** when the connection returns. Check the new version and text before continuing. You do not need to submit the same changes again.
+- If the card still shows **Unsaved changes**, use **Refresh findings** or **Refresh engagement** when offered. Check for a version conflict before saving.
 
 ![Finding version conflict with the original unsaved summary still in the editor](screenshots/finding-handover.png)
 

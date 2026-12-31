@@ -8,6 +8,8 @@ After cutover, check the saved filters, finding version, authorised contacts and
 
 Also inspect reports already in **Client review**. The portal now refuses approval if a screenshot block lacks an accepted image. Return the report for changes, upload the image or remove the block, regenerate the exports and repeat review. Previously removed grants are not backfilled into audit history. For earlier departures also check membership removal and SCIM deactivation records. Confirm linked logins outside the first 100 choices appear as **Current account** before editing a contact.
 
+Before closing a tab that shows **Load saved version**, load and confirm the new finding version. If the connection is still down, keep a copy of any other unsaved work and verify the saved version after cutover.
+
 For this same-schema rollback, stop the newer process, start the pinned previous binary with the same database and storage, and repeat the checks. Keep the review and render tokens intact. Do not apply the older migration-specific cleanup below. A rollback retains saved changes and revocations but brings back the old account-link and export behaviour. Revoke grants explicitly before changing any link on older builds.
 
 ## Client erasure review

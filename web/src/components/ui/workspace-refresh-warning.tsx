@@ -16,7 +16,10 @@ export function WorkspaceRefreshWarning({
   retry: () => void;
 }) {
   const recovery = authRecoveryForError(error);
-  if (recovery) return <SessionRecoveryAlert recovery={recovery} />;
+  if (recovery)
+    return (
+      <SessionRecoveryAlert recovery={recovery} nextStep="return to this tab" />
+    );
   return (
     <div
       role="alert"

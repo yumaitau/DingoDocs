@@ -768,14 +768,26 @@ function FindingRecord({
   const bodyId = `finding-${finding.id}`;
   const base = `/api/app/findings/findings/${encodeURIComponent(finding.id)}`;
   const bound = { engagementId };
+  // A write can succeed even when the subsequent list refresh fails.
+  // Remember the submitted version even if another request refreshes the card.
+  const submittedVersion = useRef(initial.version);
+  const [savedFrom, setSavedFrom] = useState<number | null>(null);
+  const startSave = () => {
+    onEdit();
+    submittedVersion.current = initial.version;
+  };
+  const finishSave = () => {
+    setSavedFrom(submittedVersion.current);
+    onSaved();
+  };
   const narrative = useFormAction(`${base}/narrative`, bound, {
     reset: false,
     preserveOnAuthError: true,
-    onSuccess: onSaved,
+    onSuccess: finishSave,
   });
   const applyTemplate = useFormAction(`${base}/apply-template`, bound, {
     preserveOnAuthError: true,
-    onSuccess: onSaved,
+    onSuccess: finishSave,
   });
   const link = useFormAction(`${base}/evidence-links`, bound, {
     preserveOnAuthError: true,
@@ -796,7 +808,9 @@ function FindingRecord({
   );
   const canEditContent =
     canAuthor && editableFindingStatuses.includes(finding.status);
-  const saving = narrative.pending || applyTemplate.pending;
+  const pending = narrative.pending || applyTemplate.pending;
+  const waitingForVersion = savedFrom !== null && finding.version <= savedFrom;
+  const saving = pending || waitingForVersion;
   const locked = !canEditContent || saving;
   return (
     <article
@@ -895,6 +909,18 @@ function FindingRecord({
             <summary className="cursor-pointer font-semibold">
               Authoring and scoring
             </summary>
+            {waitingForVersion && !pending ? (
+              <p role="status" className="mt-3 text-sm text-amber-900">
+                Saved. Load the new version before editing again.{" "}
+                <button
+                  type="button"
+                  className="font-medium underline"
+                  onClick={() => void refreshEngagementQueries(queryClient)}
+                >
+                  Load saved version
+                </button>
+              </p>
+            ) : null}
             {canAuthor && !canEditContent ? (
               <p className="mt-3 rounded-md border border-slate-200 bg-muted px-3 py-2 text-xs text-slate-600">
                 Content can only be edited while the finding is in draft, in
@@ -911,6 +937,7 @@ function FindingRecord({
             <form
               key={`${initial.id}:${initial.version}`}
               onInput={canEditContent ? onNarrativeEdit : undefined}
+              onSubmitCapture={startSave}
               onSubmit={narrative.onSubmit}
               className="mt-4 grid gap-4 sm:grid-cols-2"
             >
@@ -1156,7 +1183,11 @@ function FindingRecord({
                   ))}
                 </ul>
                 {canEditContent ? (
-                  <form onSubmit={applyTemplate.onSubmit} className="mt-3">
+                  <form
+                    onSubmitCapture={startSave}
+                    onSubmit={applyTemplate.onSubmit}
+                    className="mt-3"
+                  >
                     <ActionError
                       error={applyTemplate.error}
                       authRecovery={applyTemplate.authRecovery}

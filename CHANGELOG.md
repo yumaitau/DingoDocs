@@ -9,7 +9,7 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 - An engagement refresh now keeps a tester’s unsaved finding text and original version. A conflict warns the tester to copy and compare before reloading.
 - Replacing the account linked to a contact ends that contact’s existing grants. Staff must grant the replacement access explicitly. Portal administration shows the sign-in address. Engagement audit history identifies the account on new portal grant and revocation records.
 - An empty screenshot block now blocks report generation, client review, approval and publication. The report page follows automatic export retries and explains local storage errors.
-- Finding fields lock while saving. Pasted text and inserted screenshots count as edits. Failed refreshes and expired sessions keep drafts available in the open tab.
+- Finding fields stay locked after a successful save or template update until the new version loads. Use **Load saved version** if the refresh fails. Pasted text and inserted screenshots count as edits. Failed refreshes and expired sessions keep drafts available in the open tab.
 - Contact forms retain linked logins outside the active account list. Member removal and SCIM deactivation record each revoked engagement grant.
 - Portal approval checks screenshots even when the report entered client review before the upgrade.
 - Filtering published findings preserves unfinished questions and remediation forms. Portal evidence, retest and discussion fields have accessible names.

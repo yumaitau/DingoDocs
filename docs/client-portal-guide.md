@@ -8,7 +8,7 @@ After signing in, use **Engagements** in the client portal to search shared reco
 
 ### Read and save a report on a phone or keyboard
 
-1. Open the shared engagement. Under **Published findings**, set **Filter severity** to **Critical**, then check **High**. Clear a conflicting search or status with **Reset**. The count shows how many shared findings match.
+1. Open the shared engagement. Under **Published findings**, choose **Reset** if visible. This clears the search, status and severity. Set **Filter severity** to **Critical**, then switch to **High**. The count shows how many shared findings match.
 2. With standard or administrator access, find the identifier, read **Recommended remediation** and enter a question under **Add comment**. Select **Post comment** once and check **Client discussion**. Changing filters temporarily hides the unfinished form. Reset the filters to return to it. Save before leaving or reloading. Read-only readers can ask their engagement contact for help.
 3. Under **Reports**, check the title, version and publication state. Use **View report** for a browser preview, **PDF** to save a printable copy or **DOCX** for Word. Open the saved PDF and choose Print or Save as PDF in the viewer. Check the version on the pages before distributing it.
 4. With a keyboard, use Tab and Shift+Tab to move between controls, arrow keys to choose a severity and Enter to follow a link or submit a focused button. Pressing Enter in a multiline comment starts another line. If a report disappears, ask the engagement team to check the account and version still shared.

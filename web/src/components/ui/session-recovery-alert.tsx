@@ -8,9 +8,11 @@ import type { AuthRecovery } from "@/lib/use-unsaved-changes";
 export function SessionRecoveryAlert({
   recovery,
   className = "",
+  nextStep = "save again",
 }: {
   recovery: AuthRecovery | null;
   className?: string;
+  nextStep?: string;
 }) {
   if (!recovery) return null;
   return (
@@ -29,7 +31,7 @@ export function SessionRecoveryAlert({
       >
         {recovery.isMfa ? "Complete MFA in a new tab" : "Sign in in a new tab"}
       </a>
-      , then save again.
+      , then {nextStep}.
     </p>
   );
 }
