@@ -301,6 +301,12 @@ Used the embedded SPA, PostgreSQL 16 and local storage with synthetic records. R
 - The original 25 audit events and five accounts remained. Two erasure events recorded pending storage cleanup and completion. Reprinting the receipt produced identical JSON. The test did not erase earlier audit history, backups or externally delivered copies.
 - Database tests also exercised a separate client, missing objects, obsolete exports, future dates, running jobs, linked AI drafts, saved views and resuming cleanup with and without the original volume marker.
 
+## Evidence upload session recovery (1 January 2027)
+
+The [main run on e29e57a](https://github.com/yumaitau/DingoDocs/actions/runs/52971056961) showed the session expiry alert and both queued filenames while the submit button still read **Uploading…**. The test looked for **Upload 2 files** before React finished the upload transition. Both HTTP 401 tests now wait for the enabled retry button. They cover expiry on the first file and after one successful upload, including the recovery link, retained queue and absence of an automatic redirect. Production upload behaviour and test timeouts are unchanged.
+
+The [local CI script](../scripts/verify-ci.sh) runs the web suite once per invocation. For a separate timing check on `203dbec`, the complete `web/src/domains/findings/workspace.test.tsx` file ran in 24 consecutive Vitest processes with one test worker. The first 12 ran normally and the next 12 ran with two additional CPU workers busy. All 27 tests passed in every run (648 executions). The two workspace suites also passed together (50 tests). These runs exercised synthetic responses in jsdom.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:
