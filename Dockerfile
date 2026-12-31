@@ -22,7 +22,7 @@
 
 ARG NODE_VERSION=26.15.1-alpine
 ARG ALPINE_VERSION=3.23
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 ARG APP_VERSION=1.0.0
 ARG COMMIT_SHA=unknown
 
@@ -46,7 +46,7 @@ COPY docs/screenshots ./docs/screenshots
 RUN pnpm --filter web build
 
 # --- Go binary ----------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS build
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine3.24 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

@@ -3,7 +3,7 @@
 # `go run ./cmd/dingodocs serve`, so the server never embeds a stale build
 # left in internal/webui/static. For hot reload, run the Go server and
 # `pnpm --filter web dev --host 0.0.0.0` (Vite on :5173, /api proxied to Go).
-FROM golang:1.27.4-alpine3.23
+FROM golang:1.27.5-alpine3.24
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN apk add --no-cache nodejs-current npm \

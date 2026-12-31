@@ -4,6 +4,10 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (late December 2026)
 
+### Container builds
+
+- Updated the Go toolchain in both container builds to 1.27.5 for standard library security fixes. The production runtime remains on Alpine 3.23.
+
 ### Uploads and report corrections
 
 - Staff can queue large evidence selections, review and submit 25 files at a time, remove mistakes and retry after a limit refusal. The Evidence page warns at 90% storage usage. Staff and portal users see the retry delay when supplied.
