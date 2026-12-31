@@ -14,6 +14,10 @@ Changing a member's organisation role to `read_only` or to a client role under *
 4. In **Client Portal** choose the contact, check the sign-in address, select **read only** for viewing or **standard** for questions and updates, then **Grant access**. Check **Authorised contacts** again. Sharing or hiding a report version requires finding approval permission. Hiding a version affects every reader on that engagement.
 5. Staff with engagement access can check **Audit History** for up to 100 recent events. Compare the actor, timestamp and account on `portal.access_granted` and `portal.access_revoked`. Older events may identify only a contact. Account details are resolved from the recorded ID. The organisation audit log retains older events. Do not infer a historical login from the current contact link.
 
+The picker lists up to 100 active client accounts. A linked login outside that list appears as **Current account** on its own contact, including when disabled. Saving it unchanged neither reactivates it nor changes grants. Choosing **No portal account** explicitly unlinks it and ends those grants.
+
+Removing a member or deactivating them through SCIM records one `portal.access_revoked` event per removed grant in the same transaction. Manual removals name the administrator. SCIM entries have no human actor and record `source` as `scim`. A linked account on a contact does not prove access. Check **Authorised contacts** on the engagement. Reinstatement does not restore grants.
+
 Revocation stops subsequent access through that grant. A page already loaded, an earlier download or an externally delivered message cannot be recalled. The portal inbox checks current access. A new grant does not resend earlier publication notices. Give the new reader the engagement reference through your usual approved channel.
 
 ![Engagement audit history identifying the staff actor and portal reader](screenshots/portal-access-history.png)

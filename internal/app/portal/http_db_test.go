@@ -33,6 +33,10 @@ type httpFixture struct {
 }
 
 func setupHTTP(t *testing.T) *httpFixture {
+	return setupHTTPWithReports(t, server.Domain{Name: "reportsstub", Register: func(_ app.Router, d *app.Deps) error { d.Services.SetReports(portal.FakeReports(d)); return nil }})
+}
+
+func setupHTTPWithReports(t *testing.T, reportDomain server.Domain) *httpFixture {
 	f := portal.SetupFixture(t)
 	cfg, err := config.FromEnv(func(k string) string {
 		return map[string]string{"BETTER_AUTH_SECRET": "portal-test-secret-0123456789abcdef"}[k]
@@ -47,7 +51,7 @@ func setupHTTP(t *testing.T) *httpFixture {
 	f.UseDeps(deps)
 	evidence := &portal.FakeEvidence{D: deps}
 	h, err := server.New(deps, []server.Domain{
-		{Name: "reportsstub", Register: func(_ app.Router, d *app.Deps) error { d.Services.SetReports(portal.FakeReports(d)); return nil }},
+		reportDomain,
 		{Name: "evidencestub", Register: func(_ app.Router, d *app.Deps) error { d.Services.SetEvidence(evidence); return nil }},
 		{Name: "portal", Register: portal.Register},
 	})

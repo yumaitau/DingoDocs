@@ -448,14 +448,15 @@ func (h *handlers) updateClientContact(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			if userID != nil {
+				if previous != nil && strings.EqualFold(*previous, *userID) {
+					return nil
+				}
 				if err := verifyActiveClientPortalUser(ctx, q, actor.OrganisationID, *userID); err != nil {
 					return err
 				}
 			}
-			if userID == nil || previous == nil || !strings.EqualFold(*previous, *userID) {
-				if err := revokeContactAccess(ctx, q, actor, *contactID); err != nil {
-					return err
-				}
+			if err := revokeContactAccess(ctx, q, actor, *contactID); err != nil {
+				return err
 			}
 			if _, err := q.Exec(ctx, `update client_contacts set user_id = $1 where id = $2 and organisation_id = $3 and deleted_at is null`,
 				userID, *contactID, actor.OrganisationID); err != nil {

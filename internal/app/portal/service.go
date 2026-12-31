@@ -814,16 +814,22 @@ where id = $1 and organisation_id = $2 and engagement_id = $3 and client_id = $4
 		if status != "client_review" {
 			return apperr.Conflict(staleReport)
 		}
+		// Validate the exact version matched by the guarded update. A failed
+		// check rolls it back before any review or transition is recorded.
+		var content []byte
 		err = q.QueryRow(ctx, `update report_versions set status = 'approved', client_approved_by = $1, client_approved_at = now()
 where id = $2 and report_id = $3 and organisation_id = $4 and version = $5 and status = 'client_review' and client_visible = true
   and coalesce(content->>'editRevision', 'initial') = $6
-returning id, report_id, version, status::text, client_approved_by, client_approved_at`,
+returning id, report_id, version, status::text, client_approved_by, client_approved_at, content`,
 			a.UserID, exp.VersionID, reportID, a.OrganisationID, currentVersion, exp.Revision).
-			Scan(&out.ID, &out.ReportID, &out.Version, &out.Status, &out.ClientApprovedBy, &out.ClientApprovedAt)
+			Scan(&out.ID, &out.ReportID, &out.Version, &out.Status, &out.ClientApprovedBy, &out.ClientApprovedAt, &content)
 		if db.IsNoRows(err) {
 			return apperr.Conflict(staleReport)
 		}
 		if err != nil {
+			return err
+		}
+		if err := s.D.Services.Reports().CheckClientApproval(content); err != nil {
 			return err
 		}
 		if _, err := q.Exec(ctx, `update reports set status = 'approved', updated_at = now() where id = $1 and organisation_id = $2`, reportID, a.OrganisationID); err != nil {

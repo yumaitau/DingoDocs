@@ -273,6 +273,7 @@ type ClientPageData = {
     role?: string | null;
     phone?: string | null;
     userId?: string | null;
+    portalUserEmail?: string;
     portalUserLinked?: boolean;
   }>;
   contactCount?: number;
@@ -652,6 +653,15 @@ export function ClientPage() {
                         className="h-8 min-w-0 flex-1 rounded-md border bg-paper px-2 text-xs"
                       >
                         <option value="">No portal account</option>
+                        {contact.userId &&
+                        !portalUsers.some(
+                          (user) => user.id === contact.userId,
+                        ) ? (
+                          <option value={contact.userId}>
+                            Current account (
+                            {contact.portalUserEmail ?? contact.userId})
+                          </option>
+                        ) : null}
                         {portalUsers.map((user) => (
                           <option key={user.id} value={user.id}>
                             {user.name} ({user.email})

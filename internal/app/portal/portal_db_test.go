@@ -78,6 +78,8 @@ select organisation_id, id, current_version + 1, 'draft', '{}'::jsonb, $2 from r
 	return id, err
 }
 
+func (fakeReports) CheckClientApproval([]byte) error { return nil }
+
 func (fakeReports) RenderClientVersion(context.Context, string, []byte, string) ([]byte, string, error) {
 	return []byte("<html>rendered</html>"), "text/html; charset=utf-8", nil
 }
@@ -764,6 +766,8 @@ type failingReports struct{ err error }
 func (f failingReports) CreateRevision(context.Context, authz.Actor, string) (string, error) {
 	return "", f.err
 }
+
+func (failingReports) CheckClientApproval([]byte) error { return nil }
 
 func (failingReports) RenderClientVersion(context.Context, string, []byte, string) ([]byte, string, error) {
 	return nil, "", errors.New("unused")

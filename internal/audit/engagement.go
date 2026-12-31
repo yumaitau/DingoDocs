@@ -8,6 +8,22 @@ import (
 	"dingodocs/internal/db"
 )
 
+// RevokeMemberPortalAccess records each removed grant in the caller's membership
+// transaction. SCIM has no human actor.
+func RevokeMemberPortalAccess(ctx context.Context, q db.Querier, organisationID, userID, actorID string) error {
+	_, err := q.Exec(ctx, `with revoked as (
+  delete from engagement_contacts ec using client_contacts cc
+  where ec.organisation_id = $1 and cc.id = ec.contact_id and cc.organisation_id = ec.organisation_id and cc.user_id = $2
+  returning ec.organisation_id, ec.engagement_id, ec.contact_id, ec.access_level, cc.user_id
+)
+insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
+select organisation_id, nullif($3, '')::uuid, 'portal.access_revoked', 'engagement', engagement_id::text,
+       jsonb_build_object('contactId', contact_id, 'portalUserId', user_id, 'accessLevel', access_level)
+       || case when $3 = '' then '{"source":"scim"}'::jsonb else '{}'::jsonb end
+from revoked`, organisationID, userID, actorID)
+	return err
+}
+
 type EngagementEvent struct {
 	ID           string  `json:"id"`
 	CreatedAt    db.Time `json:"createdAt"`

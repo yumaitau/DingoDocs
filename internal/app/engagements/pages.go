@@ -159,6 +159,7 @@ type contactRow struct {
 	Role             *string `json:"role,omitempty"`
 	Phone            *string `json:"phone,omitempty"`
 	UserID           *string `json:"userId,omitempty"`
+	PortalUserEmail  *string `json:"portalUserEmail,omitempty"`
 	PortalUserLinked bool    `json:"portalUserLinked,omitempty"`
 }
 
@@ -228,11 +229,13 @@ func (h *handlers) pageClient(w http.ResponseWriter, r *http.Request) {
 where organisation_id = $1 and client_id = $2 and deleted_at is null`, actor.OrganisationID, id).Scan(&p.ContactCount); err != nil {
 			return err
 		}
-		rows, err := q.Query(ctx, `select id, name, email, contact_type, role, phone, user_id::text from client_contacts
-where organisation_id = $1 and client_id = $2 and deleted_at is null order by name asc, id asc limit 50`, actor.OrganisationID, id)
+		rows, err := q.Query(ctx, `select cc.id, cc.name, cc.email, cc.contact_type, cc.role, cc.phone, cc.user_id::text, u.email
+from client_contacts cc left join users u on u.id = cc.user_id
+  and exists (select 1 from organisation_members m where m.organisation_id = cc.organisation_id and m.user_id = u.id)
+where cc.organisation_id = $1 and cc.client_id = $2 and cc.deleted_at is null order by cc.name asc, cc.id asc limit 50`, actor.OrganisationID, id)
 		if p.Contacts, err = collect(rows, err, func(row pgx.Row) (contactRow, error) {
 			var c contactRow
-			if err := row.Scan(&c.ID, &c.Name, &c.Email, &c.ContactType, &c.Role, &c.Phone, &c.UserID); err != nil {
+			if err := row.Scan(&c.ID, &c.Name, &c.Email, &c.ContactType, &c.Role, &c.Phone, &c.UserID, &c.PortalUserEmail); err != nil {
 				return c, err
 			}
 			c.PortalUserLinked = c.UserID != nil && *c.UserID != ""
@@ -274,6 +277,7 @@ order by u.name asc, u.id asc limit 100`, actor.OrganisationID)
 		} else {
 			for i := range p.Contacts {
 				p.Contacts[i].UserID = nil
+				p.Contacts[i].PortalUserEmail = nil
 			}
 		}
 		page = &p

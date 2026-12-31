@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   cleanup,
   fireEvent,
@@ -8,10 +12,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { GroupGuard } from "@/app/guards";
+import { EngagementPage } from "@/domains/engagements/engagement-page";
 import { browserNavigation } from "@/lib/api";
+import { sessionQueryKey } from "@/lib/session";
 import { aiConfirmation, FindingAssistPanel } from "./assist-panel";
 import FindingsLibraryPage, { type Template } from "./findings-library";
 import { FindingsSection, type FindingRow } from "./findings-section";
@@ -40,7 +46,7 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 function renderRoutes(
-  routes: Array<{ path: string; element: ReactNode }>,
+  routes: Parameters<typeof createMemoryRouter>[0],
   initialEntry: string,
 ) {
   const router = createMemoryRouter(routes, { initialEntries: [initialEntry] });
@@ -146,6 +152,188 @@ function sampleTemplate(overrides: Partial<Template> = {}): Template {
 }
 
 describe("FindingsSection", () => {
+  function mountEditor() {
+    let status = 200;
+    let finish!: () => void;
+    const saving = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let finding = sampleFinding();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/narrative")) {
+          const submitted = JSON.parse(String(init?.body));
+          await saving;
+          finding = sampleFinding({
+            version: 2,
+            executiveSummary: submitted.executiveSummary,
+          });
+          return jsonResponse({ ok: true });
+        }
+        if (status !== 200)
+          return jsonResponse(
+            { error: { message: "Refresh failed", code: "error" } },
+            status,
+          );
+        if (url === "/api/app/session")
+          return jsonResponse({
+            user: {
+              id: "user-1",
+              name: "Tester",
+              email: "tester@example.test",
+            },
+            organisation: {
+              organisationId: "org-1",
+              name: "Acme",
+              role: "consultant",
+            },
+            isClient: false,
+            mfa: { blocked: false },
+          });
+        if (url.includes("/findings/"))
+          return jsonResponse({
+            findings: [finding],
+            templates: [],
+            evidence: [],
+            assets: [],
+            qaIssues: [],
+            captionImages: {},
+            timeZone: "UTC",
+          });
+        return jsonResponse({
+          ...engagementProps,
+          engagement: {
+            name: "Acme",
+            health: "on_track",
+            type: "Web",
+            reference: "ACME",
+          },
+          counts: {},
+        });
+      }),
+    );
+    const { client } = renderRoutes(
+      [
+        {
+          element: <GroupGuard group="app" />,
+          children: [{ path: "/engagements/:id", element: <EngagementPage /> }],
+        },
+        { path: "/sign-in", element: <p>Signed out</p> },
+      ],
+      `/engagements/${engagementProps.engagementId}?view=findings`,
+    );
+    return {
+      finish,
+      reconnectExpired: () => {
+        status = 401;
+        client.setQueryData(sessionQueryKey, (current) => current, {
+          updatedAt: Date.now() - 60_000,
+        });
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      },
+      refresh: (code: number, key: string) => {
+        status = code;
+        return client.invalidateQueries({ queryKey: [key] });
+      },
+    };
+  }
+
+  it("keeps drafts on reconnect when the session expired offline", async () => {
+    const { reconnectExpired } = mountEditor();
+    const field = await screen.findByLabelText("Executive summary");
+    fireEvent.input(field, { target: { value: "Offline draft" } });
+    reconnectExpired();
+    await screen.findAllByText(/Your session expired/);
+    expect(screen.getByLabelText("Executive summary")).toHaveValue(
+      "Offline draft",
+    );
+  });
+
+  it("locks narrative and visual fields during save until the new version loads", async () => {
+    const { finish } = mountEditor();
+    const field = await screen.findByLabelText("Executive summary");
+    fireEvent.input(field, { target: { value: "Submitted text" } });
+    fireEvent.submit(field.closest("form")!);
+    await waitFor(() => expect(field).toBeDisabled());
+    expect(screen.getByLabelText("Technical detail")).toHaveAttribute(
+      "contenteditable",
+      "false",
+    );
+    expect(screen.queryByText("Insert screenshot")).toBeNull();
+    finish();
+    await screen.findByText(/Finding v2/);
+    expect(screen.getByLabelText("Executive summary")).toBeEnabled();
+    expect(screen.getByLabelText("Executive summary")).toHaveValue(
+      "Submitted text",
+    );
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it.each([
+    [503, "findings"],
+    [503, "engagements"],
+    [401, "findings"],
+    [401, "engagements"],
+  ] as const)("keeps drafts on %i refreshing %s", async (code, key) => {
+    const { refresh } = mountEditor();
+    const field = await screen.findByLabelText("Executive summary");
+    fireEvent.input(field, { target: { value: "Copy this draft" } });
+    await refresh(code, key);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      code === 401 ? /session expired/i : /could not refresh/i,
+    );
+    if (code === 401)
+      expect(within(alert).getByRole("link")).toHaveAttribute(
+        "target",
+        "_blank",
+      );
+    expect(screen.getByLabelText("Executive summary")).toHaveValue(
+      "Copy this draft",
+    );
+    await refresh(200, key);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByLabelText("Executive summary")).toHaveValue(
+      "Copy this draft",
+    );
+  });
+
+  it.each(["paste", "screenshot"])(
+    "marks visual %s as an edit and preserves it across filters",
+    async (kind) => {
+      mountEditor();
+      const editor = await screen.findByLabelText("Technical detail");
+      expect(screen.queryByText("Unsaved changes")).toBeNull();
+      if (kind === "paste") {
+        fireEvent.paste(editor, {
+          clipboardData: {
+            getData: (type: string) =>
+              type === "text/plain" ? "Pasted notes" : "",
+            files: [],
+          },
+        });
+      } else {
+        vi.spyOn(window, "prompt").mockReturnValue(
+          "https://example.test/proof.png",
+        );
+        fireEvent.click(screen.getAllByText("Insert screenshot")[0]);
+      }
+      const detail = () =>
+        new FormData(
+          screen.getByLabelText("Executive summary").closest("form")!,
+        ).get("technicalDetail");
+      const text = kind === "paste" ? "Pasted notes" : "proof.png";
+      await waitFor(() => expect(detail()).toContain(text));
+      expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+      const filter = screen.getByLabelText("Filter findings");
+      fireEvent.change(filter, { target: { value: "nothing matches" } });
+      fireEvent.change(filter, { target: { value: "" } });
+      expect(detail()).toContain(text);
+    },
+  );
+
   it("keeps local text and its base version when a colleague saves before a refresh", async () => {
     let finding = sampleFinding();
     vi.stubGlobal(

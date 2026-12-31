@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"dingodocs/internal/app"
+	"dingodocs/internal/apperr"
 	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
@@ -60,6 +61,18 @@ func (p *port) CreateRevisionWithMeta(ctx context.Context, meta audit.RequestMet
 		return err
 	})
 	return id, err
+}
+
+// CheckClientApproval also covers versions already in review at upgrade.
+func (p *port) CheckClientApproval(content []byte) error {
+	model, err := parseModel(content)
+	if err != nil {
+		return err
+	}
+	if err := checkScreenshots(model); err != nil {
+		return apperr.Domain("A screenshot is missing. Ask the report author to correct the report before you approve it.")
+	}
+	return nil
 }
 
 // RenderClientVersion mirrors presentClientReport + renderReport for the

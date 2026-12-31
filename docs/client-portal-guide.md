@@ -21,6 +21,8 @@ A finding can have one open retest at a time, and a closed finding cannot be ret
 
 Shared report versions can be previewed in the browser, downloaded as **PDF** or **DOCX**, commented on, and approved from the portal while in client review. A client approval records the approving account and time. Published and superseded report versions remain available only while the engagement team keeps that version shared.
 
+If **Approve report** says a screenshot is missing, the report stays in client review. Tell the report author which title and version you were reading. Open the corrected report and check the screenshot before approving it.
+
 When a retest is requested, DingoDocs snapshots the original finding version and the latest remediation submission. The engagement team can schedule and assign the retest, attach evidence, keep internal notes separate from client-visible notes, record a comparison, and select an explicit outcome. They can also cancel it, with a reason you can read, and you are told when that happens. A cancelled retest leaves the finding as it was. Completing a retest versions the finding and creates a draft revision from the latest published report without changing the original report.
 
 If a remediation upload hits the rate limit, wait for the displayed number of seconds and retry. If storage is full, keep the original file and contact the assessment team. A failed upload is not proof of delivery. Check that the filename appears under the finding.

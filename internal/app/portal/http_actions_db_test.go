@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"dingodocs/internal/app/portal"
+	"dingodocs/internal/app/reports"
 	"dingodocs/internal/server"
 )
 
@@ -59,6 +60,26 @@ func (hf *httpFixture) scalar(t *testing.T, sql string, args ...any) string {
 		return ""
 	}
 	return *v
+}
+
+func TestPortalApprovalRequiresScreenshot(t *testing.T) {
+	hf := setupHTTPWithReports(t, server.Domain{Name: "reports", Register: reports.Register})
+	ids := hf.ids
+	version := ids["reportReviewVersion"]
+	hf.fx.Exec(t, `update report_versions set content='{"sections":[{"definition":{"type":"image","options":{"caption":"Proof"}}}]}' where id=$1`, version)
+	path := "/api/app/portal/engagements/" + ids["engagementA"] + "/approve-report"
+	body := `{"reportId":"` + ids["reportReview"] + `","versionId":"` + version + `","revision":"initial"}`
+	rec := hf.do("client", "POST", path, body, true)
+	if rec.Code != 422 || !strings.Contains(rec.Body.String(), "screenshot") || !strings.Contains(rec.Body.String(), "report author") {
+		t.Fatalf("incomplete report approval: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := hf.scalar(t, `select status::text from report_versions where id=$1`, version); got != "client_review" {
+		t.Fatal(got)
+	}
+	hf.fx.Exec(t, `update report_versions set content='{"sections":[]}' where id=$1`, version)
+	if rec := hf.do("client", "POST", path, body, true); rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
 }
 
 func TestPortalHTTPActions(t *testing.T) {

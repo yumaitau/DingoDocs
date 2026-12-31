@@ -14,6 +14,7 @@ import { CheckboxList } from "@/components/ui/checkbox-list";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { CommentActions } from "@/components/ui/comment-actions";
 import { SeverityPill, StatusPill } from "@/components/ui/status-pill";
+import { WorkspaceRefreshWarning } from "@/components/ui/workspace-refresh-warning";
 import { api } from "@/lib/api";
 import { useUnsavedChangesWarning } from "@/lib/use-unsaved-changes";
 import { countLabel } from "@/lib/utils";
@@ -32,7 +33,6 @@ import {
   permittedBulkStatuses,
   permittedTransitions,
   refreshEngagementQueries,
-  sectionQueryOptions,
   severities,
   statuses,
   useFormAction,
@@ -158,8 +158,9 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   const [showAllIssues, setShowAllIssues] = useState(false);
   const [statusFilter, setStatusFilter] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const { data } = useQuery({
-    ...sectionQueryOptions,
+  const { data, error, isFetching, refetch } = useQuery({
+    // A background failure must not unmount local drafts.
+    throwOnError: (_, query) => query.state.data === undefined,
     queryKey: ["findings", "engagement", engagementId, "findings"],
     queryFn: () =>
       api<SectionData>(
@@ -259,6 +260,14 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
 
   return (
     <div className="space-y-6">
+      {error ? (
+        <WorkspaceRefreshWarning
+          section="findings"
+          error={error}
+          fetching={isFetching}
+          retry={() => void refetch()}
+        />
+      ) : null}
       {qaIssues.length ? (
         <section className="rounded-xl border border-amber-200 bg-amber-50 p-5">
           <h2 className="font-semibold text-amber-950">QA lint</h2>
@@ -635,7 +644,12 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
 
       <div className="space-y-4">
         {rows
-          .filter((row) => visibleSet.has(row.id) || editedIds.has(row.id))
+          .filter(
+            (row) =>
+              visibleSet.has(row.id) ||
+              editedIds.has(row.id) ||
+              drafts.has(row.id),
+          )
           .map((finding) => (
             <FindingRecord
               key={finding.id}
@@ -782,6 +796,8 @@ function FindingRecord({
   );
   const canEditContent =
     canAuthor && editableFindingStatuses.includes(finding.status);
+  const saving = narrative.pending || applyTemplate.pending;
+  const locked = !canEditContent || saving;
   return (
     <article
       ref={card}
@@ -903,7 +919,7 @@ function FindingRecord({
                 name="expectedVersion"
                 value={initial.version}
               />
-              <fieldset disabled={!canEditContent} className="contents">
+              <fieldset disabled={locked} className="contents">
                 <Field label="Title" wide>
                   <input
                     className={field}
@@ -926,7 +942,8 @@ function FindingRecord({
                     name="technicalDetail"
                     label="Technical detail"
                     defaultValue={initial.technicalDetail}
-                    disabled={!canEditContent}
+                    disabled={locked}
+                    onEdit={onNarrativeEdit}
                   />
                 </div>
                 <Area
@@ -954,7 +971,8 @@ function FindingRecord({
                     name="remediation"
                     label="Remediation"
                     defaultValue={initial.remediation}
-                    disabled={!canEditContent}
+                    disabled={locked}
+                    onEdit={onNarrativeEdit}
                   />
                 </div>
                 <Area
@@ -1117,7 +1135,7 @@ function FindingRecord({
                   <Button
                     type="submit"
                     className="sm:col-span-2 sm:w-fit"
-                    disabled={narrative.pending || conflict}
+                    disabled={saving || conflict}
                   >
                     Save new version
                   </Button>
@@ -1146,7 +1164,7 @@ function FindingRecord({
                     <Button
                       type="submit"
                       size="sm"
-                      disabled={applyTemplate.pending || Boolean(draft)}
+                      disabled={saving || Boolean(draft)}
                     >
                       Apply latest approved template
                     </Button>

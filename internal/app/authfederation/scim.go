@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 )
@@ -367,8 +368,7 @@ order by m.id asc for update of m`, organisationID, userID, s.now())
 		if err != nil {
 			return err
 		}
-		if _, err := q.Exec(ctx, `delete from engagement_contacts ec using client_contacts cc
-where ec.organisation_id = $1 and cc.id = ec.contact_id and cc.organisation_id = ec.organisation_id and cc.user_id = $2`, organisationID, userID); err != nil {
+		if err := audit.RevokeMemberPortalAccess(ctx, q, organisationID, userID, ""); err != nil {
 			return err
 		}
 		keys, err := q.Exec(ctx, `update api_keys set revoked_at = $3 where organisation_id = $1 and user_id = $2 and kind = 'personal' and revoked_at is null`, organisationID, userID, at)

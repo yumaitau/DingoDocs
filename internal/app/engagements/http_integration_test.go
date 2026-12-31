@@ -1866,6 +1866,42 @@ func TestTaskEditAndDraftScopeItemDeletion(t *testing.T) {
 
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }
 
+func TestContactKeepsLinkedAccountOutsidePicker(t *testing.T) {
+	e := newEnv(t)
+	org, owner, reader := e.org(), e.user("Owner"), e.user("Zoe")
+	e.member(org, owner, "organisation_owner")
+	e.member(org, reader, "client_user")
+	client := e.client(org, "Accounts")
+	contact := httpx.NewUUID()
+	e.exec(`insert into client_contacts (id,organisation_id,client_id,user_id,name,email) values ($1,$2,$3,$4,'Accounts','accounts@example.test')`, contact, org, client, reader)
+	engagement := e.engagement(org, client, "testing", "")
+	e.exec(`insert into engagement_contacts (organisation_id,engagement_id,contact_id) values ($1,$2,$3)`, org, engagement, contact)
+	consultant := e.user("Consultant")
+	e.member(org, consultant, "consultant")
+	e.engagementMember(org, engagement, consultant, "consultant")
+	page := e.do("GET", "/api/app/engagements/clients/"+client, nil, e.sessionCookie(consultant, org), "")
+	if page.Status != 200 || strings.Contains(string(page.Raw), reader) {
+		t.Fatalf("non-manager contact page status %d or exposed linked login", page.Status)
+	}
+	for range 100 {
+		e.member(org, e.user("Alex"), "client_user")
+	}
+	cookie := e.sessionCookie(owner, org)
+	for _, disabled := range []bool{false, true} {
+		if disabled {
+			e.exec(`update users set disabled_at=now() where id=$1`, reader)
+		}
+		page := e.do("GET", "/api/app/engagements/clients/"+client, nil, cookie, "")
+		if page.Status != 200 || !strings.Contains(string(page.Raw), reader+"@test.invalid") {
+			t.Errorf("missing linked account beyond first 100, disabled=%v", disabled)
+		}
+		r := e.do("POST", "/api/app/engagements/update-client-contact", map[string]any{"clientId": client, "contactId": contact, "userId": reader}, cookie, "")
+		if r.Status != 200 || e.scalar(`select count(*)::int from engagement_contacts where contact_id=$1`, contact) != int32(1) {
+			t.Errorf("unchanged link, disabled=%v: %d %s", disabled, r.Status, r.Raw)
+		}
+	}
+}
+
 func TestChangingPortalAccountEndsGrantsForPreviousAccount(t *testing.T) {
 	e := newEnv(t)
 	org := e.org()

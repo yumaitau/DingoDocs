@@ -252,6 +252,8 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
               email: "alex@example.test",
               contactType: "primary",
               role: "Head of Security",
+              userId: "outside-list",
+              portalUserEmail: "linked@example.test",
               portalUserLinked: true,
             },
           ],
@@ -348,6 +350,8 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
     const contactLinkSelect = screen.getByLabelText(
       "Portal account for Alex Morgan",
     );
+    expect(contactLinkSelect).toHaveValue("outside-list");
+    expect(contactLinkSelect).toHaveDisplayValue(/linked@example.test/);
     fireEvent.change(contactLinkSelect, { target: { value: "u-portal-1" } });
     fireEvent.submit(contactLinkSelect.closest("form")!);
     await waitFor(() => expect(posts).toHaveLength(2));

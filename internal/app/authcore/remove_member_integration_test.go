@@ -73,6 +73,10 @@ func TestRemovingAMemberEndsTheirAccess(t *testing.T) {
 	if err := port.RemoveOrganisationMember(ctx, actor(admin), leaver); err != nil {
 		t.Fatal(err)
 	}
+	if n := h.auditCount(`organisation_id=$1 and actor_id=$2 and target_type='engagement' and target_id=$3 and action='portal.access_revoked'
+and metadata->>'contactId'=$4 and metadata->>'portalUserId'=$5 and metadata ? 'accessLevel'`, org, admin, engagement, contact, leaver); n != 1 {
+		t.Fatal("missing portal revocation", n)
+	}
 	if got := left(); got != "Leavers other org|0|0|Leavers other org" {
 		t.Fatal(got)
 	}

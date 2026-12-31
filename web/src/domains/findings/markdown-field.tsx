@@ -438,12 +438,14 @@ export function MarkdownField({
   label,
   defaultValue,
   className,
+  onEdit,
   disabled = false,
 }: {
   name: string;
   label?: string;
   defaultValue?: string | null;
   className?: string;
+  onEdit?: () => void;
   disabled?: boolean;
 }) {
   const id = useId();
@@ -469,6 +471,8 @@ export function MarkdownField({
       const next = htmlToMarkdown(current.getHTML());
       // Keep the author's own spacing until the text really changes.
       setMarkdown(sameMarkdown(next, saved) ? saved : next);
+      // Paste and image commands can bypass the form's native input event.
+      onEdit?.();
     },
   });
 

@@ -6,6 +6,8 @@ The move from `7b97bae` to `2953153` and the handover fixes use the same schema.
 
 After cutover, check the saved filters, finding version, authorised contacts and worker queue. Review contacts whose sign-in account was changed before upgrading. The upgrade cannot reconstruct prior account links or revoke earlier grants automatically. Revoke any unintended grants. Check existing report drafts for empty screenshot blocks before generation or client review. Already issued files are unchanged.
 
+Also inspect reports already in **Client review**. The portal now refuses approval if a screenshot block lacks an accepted image. Return the report for changes, upload the image or remove the block, regenerate the exports and repeat review. Previously removed grants are not backfilled into audit history. For earlier departures also check membership removal and SCIM deactivation records. Confirm linked logins outside the first 100 choices appear as **Current account** before editing a contact.
+
 For this same-schema rollback, stop the newer process, start the pinned previous binary with the same database and storage, and repeat the checks. Keep the review and render tokens intact. Do not apply the older migration-specific cleanup below. A rollback retains saved changes and revocations but brings back the old account-link and export behaviour. Revoke grants explicitly before changing any link on older builds.
 
 ## Client erasure review

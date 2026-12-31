@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Editor } from "@tiptap/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   htmlToMarkdown,
   markdownEditorExtensions,
@@ -201,6 +201,31 @@ describe("MarkdownField conversion", () => {
     );
     expect(formValue(container)).toBe(stored);
     expect(container.querySelector("textarea")).toBeNull();
+  });
+
+  it("does not report loading or replacing saved content as an edit", async () => {
+    const onEdit = vi.fn();
+    const field = (value: string) => (
+      <MarkdownField
+        name="detail"
+        label="Detail"
+        defaultValue={value}
+        onEdit={onEdit}
+      />
+    );
+    const { container, rerender } = render(field("First version"));
+    await waitFor(() =>
+      expect(container.querySelector(".ProseMirror")).toHaveTextContent(
+        "First version",
+      ),
+    );
+    rerender(field("Second version"));
+    await waitFor(() =>
+      expect(container.querySelector(".ProseMirror")).toHaveTextContent(
+        "Second version",
+      ),
+    );
+    expect(onEdit).not.toHaveBeenCalled();
   });
 
   it("offers the Markdown source when the visual editor would lose text", async () => {

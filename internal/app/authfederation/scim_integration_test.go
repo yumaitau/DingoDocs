@@ -550,6 +550,9 @@ values ($1, $2, 'personal', $3, $3, 'SCIM PAT', 'dd_pat_scim', $4, array['findin
 			t.Fatal("SCIM client_user group change did not revoke personal API key")
 		}
 		// SCIM deactivation also ends active engagement_members and revokes personal API keys.
+		contact := uuid.NewString()
+		e.exec(`insert into client_contacts (id,organisation_id,client_id,user_id,name,email) values ($1,$2,$3,$4,'Reader','reader@example.test')`, contact, ids["orgA"], scimClientID, ids["shared"])
+		e.exec(`insert into engagement_contacts (organisation_id,engagement_id,contact_id,access_level) values ($1,$2,$3,'standard')`, ids["orgA"], scimEngID, contact)
 		deactKeyID := uuid.NewString()
 		e.exec(`update engagement_members set deleted_at = null, role = 'consultant' where organisation_id = $1 and engagement_id = $2 and user_id = $3`, ids["orgA"], scimEngID, ids["shared"])
 		e.exec(`insert into api_keys (id, organisation_id, kind, user_id, created_by, name, key_prefix, key_hash, scopes)
@@ -562,6 +565,11 @@ values ($1, $2, 'personal', $3, $3, 'SCIM Deact PAT', 'dd_pat_sd', $4, array['fi
 		}
 		if e.count(`select count(*)::int from api_keys where id = $1 and revoked_at is not null`, deactKeyID) != 1 {
 			t.Fatal("SCIM deactivation did not revoke personal API key")
+		}
+		if e.count(`select count(*)::int from audit_events where organisation_id=$1 and actor_id is null and action='portal.access_revoked'
+and target_type='engagement' and target_id=$2 and metadata->>'portalUserId'=$3 and metadata->>'contactId'=$4
+and metadata->>'accessLevel'='standard' and metadata->>'source'='scim'`, ids["orgA"], scimEngID, ids["shared"], contact) != 1 {
+			t.Fatal("missing SCIM portal revocation")
 		}
 		// A replaced token stops working.
 		_, token2, _, _ := svc.CreateScimToken(ctx, ids["orgA"], ids["owner"])

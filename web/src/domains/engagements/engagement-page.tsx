@@ -90,8 +90,8 @@ export function EngagementPage() {
   if (
     data.isError &&
     (data.data === undefined ||
-      view !== "evidence" ||
-      !isTransientRefreshError(data.error))
+      (view !== "findings" &&
+        (view !== "evidence" || !isTransientRefreshError(data.error))))
   ) {
     return <LoadError error={data.error} />;
   }
@@ -135,6 +135,8 @@ export function EngagementPage() {
         {data.isError ? (
           <WorkspaceRefreshWarning
             section="engagement"
+            error={data.error}
+            preserveDrafts={view === "findings"}
             fetching={data.isFetching}
             retry={() => void data.refetch()}
           />

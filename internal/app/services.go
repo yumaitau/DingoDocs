@@ -129,6 +129,7 @@ type Findings interface {
 // Consumers: portal (createReportRevision, client report rendering).
 type Reports interface {
 	CreateRevision(ctx context.Context, a authz.Actor, reportID string) (versionID string, err error)
+	CheckClientApproval(content []byte) error
 	// RenderClientVersion renders a stored report version for a client
 	// (presentClientReport + renderReport) in format pdf|docx|html.
 	RenderClientVersion(ctx context.Context, organisationID string, content []byte, format string) ([]byte, string, error)

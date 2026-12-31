@@ -72,6 +72,13 @@ export function GroupGuard({
   const query = useQuery({
     queryKey: sessionQueryKey,
     queryFn: fetchSession,
+    // The findings workspace handles expired sessions inline on reconnect.
+    // A simultaneous session redirect would unmount its unsaved editors.
+    refetchOnReconnect: !(
+      group === "app" &&
+      location.pathname.startsWith("/engagements/") &&
+      new URLSearchParams(location.search).get("view") === "findings"
+    ),
     staleTime: 30_000,
   });
   if (isSigningOut(client)) return <Loading />;

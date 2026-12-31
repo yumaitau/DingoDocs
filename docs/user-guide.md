@@ -41,6 +41,10 @@ Staff and clients see the same text and colours on severity badges. **High** use
 3. If someone saves first, the server refuses your stale save. Posting a comment or saving another finding can also refresh the card. The heading then shows the latest version while the form keeps your unsaved text and identifies the earlier version. A disabled save prevents replacing the newer work.
 4. Copy each changed field to an approved temporary location before reloading. Check other cards for **Unsaved changes** too. Reload, compare with the saved version and merge only the missing text. Save again with a new summary. Ask the reviewer to return locked work for changes. Leaving the page or closing the tab can lose local text.
 
+Pasting text or choosing **Insert screenshot** in Technical detail or Remediation also marks the card **Unsaved changes**. During a save or template update, wait for the fields to unlock before typing more. Check the version before continuing.
+
+If a refresh fails, keep this tab open. The values on screen may be out of date. Use **Refresh findings** or **Refresh engagement** when the connection returns. If the session expired, follow **Sign in in a new tab** with the same account and organisation, then return and save. Copy any unsaved work before leaving the page. If a save succeeded but the refresh failed, check the saved version in another tab before retrying.
+
 ![Finding version conflict with the original unsaved summary still in the editor](screenshots/finding-handover.png)
 
 ## Bringing evidence back from site
