@@ -315,10 +315,19 @@ describe("FindingsSection", () => {
           },
         });
       } else {
+        // jsdom provides layout stubs for elements but not text ranges.
+        vi.spyOn(document, "createRange").mockImplementation(() =>
+          Object.assign(new Range(), {
+            getClientRects: () => editor.getClientRects(),
+            getBoundingClientRect: () => editor.getBoundingClientRect(),
+          }),
+        );
         vi.spyOn(window, "prompt").mockReturnValue(
           "https://example.test/proof.png",
         );
         fireEvent.click(screen.getAllByText("Insert screenshot")[0]);
+        // Tiptap restores focus and scrolls the selection on the next frame.
+        await waitFor(() => expect(editor).toHaveFocus());
       }
       const detail = () =>
         new FormData(
