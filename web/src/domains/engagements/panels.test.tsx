@@ -140,3 +140,18 @@ describe("engagement Reports / QA / Audit History tabs", () => {
     expect(screen.getByText("ready for review")).toBeTruthy();
   });
 });
+
+it("shows the outgoing reader separately from the person revoking access", async () => {
+  renderTab("Audit History", [
+    {
+      id: "a1",
+      action: "portal.access_revoked",
+      targetType: "engagement",
+      actorName: "Alex Morgan",
+      createdAt: "2027-01-01T00:00:00.000Z",
+      portalAccess: "Portal account · Kit Brown (kit@example.test) · standard",
+    },
+  ]);
+  expect(await screen.findByText("engagement · Alex Morgan")).toBeTruthy();
+  expect(screen.getByText(/Kit Brown/)).toBeTruthy();
+});

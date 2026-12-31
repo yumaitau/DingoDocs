@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
@@ -285,45 +286,20 @@ func (h *handler) auditPage(w http.ResponseWriter, r *http.Request) {
 }
 
 type engagementAuditEvent struct {
-	ID         string  `json:"id"`
-	CreatedAt  db.Time `json:"createdAt"`
-	Action     string  `json:"action"`
-	TargetType string  `json:"targetType"`
-	ActorName  *string `json:"actorName"`
-	// CreatedAtLabel is formatDateTime(createdAt, timeZone).
+	audit.EngagementEvent
 	CreatedAtLabel string `json:"createdAtLabel"`
 }
 
-// listEngagementAuditEvents mirrors listEngagementAuditEvents.
 func listEngagementAuditEvents(ctx context.Context, q db.Querier, organisationID, engagementID, timeZone string) ([]engagementAuditEvent, error) {
-	// $2 is the engagement id as text (audit_events.target_id is text) and
-	// $3 the same id as uuid for the per-table subqueries; one parameter
-	// cannot be both (Postgres infers text, then uuid = text fails).
-	rows, err := q.Query(ctx, `select a.id, a.created_at, a.action, a.target_type, u.name
-from audit_events a left join users u on u.id = a.actor_id
-where a.organisation_id = $1 and (
-  a.target_id = $2
-  or (a.target_type = 'finding' and a.target_id in (select id::text from findings where organisation_id = $1 and engagement_id = $3))
-  or (a.target_type = 'report' and a.target_id in (select id::text from reports where organisation_id = $1 and engagement_id = $3))
-  or (a.target_type = 'evidence' and a.target_id in (select id::text from evidence where organisation_id = $1 and engagement_id = $3))
-  or (a.target_type = 'task' and a.target_id in (select id::text from tasks where organisation_id = $1 and engagement_id = $3))
-  or (a.target_type = 'asset' and a.target_id in (select id::text from assets where organisation_id = $1 and engagement_id = $3))
-)
-order by a.created_at desc, a.id desc limit 100`, organisationID, engagementID, engagementID)
+	events, err := audit.EngagementEvents(ctx, q, organisationID, engagementID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []engagementAuditEvent{}
-	for rows.Next() {
-		var e engagementAuditEvent
-		if err := rows.Scan(&e.ID, &e.CreatedAt.Time, &e.Action, &e.TargetType, &e.ActorName); err != nil {
-			return nil, err
-		}
-		e.CreatedAtLabel = FormatDateTime(&e.CreatedAt.Time, timeZone)
-		out = append(out, e)
+	out := make([]engagementAuditEvent, 0, len(events))
+	for _, e := range events {
+		out = append(out, engagementAuditEvent{EngagementEvent: e, CreatedAtLabel: FormatDateTime(&e.CreatedAt.Time, timeZone)})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // engagementAudit is the data for the engagement "Audit History" section.

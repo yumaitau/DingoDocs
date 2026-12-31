@@ -4,6 +4,13 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (January 2027)
 
+### Finding and client handovers
+
+- An engagement refresh now keeps a tester’s unsaved finding text and original version. A conflict warns the tester to copy and compare before reloading.
+- Replacing the account linked to a contact ends that contact’s existing grants. Staff must grant the replacement access explicitly. Portal administration shows the sign-in address. Engagement audit history identifies the account on new portal grant and revocation records.
+- An empty screenshot block now blocks report generation, client review, approval and publication. The report page follows automatic export retries and explains local storage errors.
+- Filtering published findings preserves unfinished questions and remediation forms. Portal evidence, retest and discussion fields have accessible names.
+
 ### Staff workspace and client portal
 
 - Search fields, filters and actions align across lists. **Filter** in Findings Library and Analytics opens additional criteria. Removing a criterion returns keyboard focus to **Filter** and leaves the panel open or closed as you had it.

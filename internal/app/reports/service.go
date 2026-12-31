@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1861,8 +1862,9 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 		}
 		clientVisible = v.ClientVisible
 		printedTitle = r.Title
-		if m, err := parseModel(v.Content); err == nil && m.Title != "" {
-			printedTitle = m.Title
+		model, modelErr := parseModel(v.Content)
+		if modelErr == nil && model.Title != "" {
+			printedTitle = model.Title
 		}
 		if !allowedTransition(r.Status, toStatus) {
 			return domainErr(fmt.Sprintf("Report cannot transition from %s to %s", r.Status, toStatus))
@@ -1878,6 +1880,14 @@ func (s *Service) Transition(ctx context.Context, meta audit.RequestMeta, a Acto
 		}
 		if toStatus == "approved" && v.ApprovedBy != nil && *v.ApprovedBy == a.UserID {
 			return domainErr("Final approval requires a different approver from QA")
+		}
+		if toStatus == "published" || toStatus == "client_review" || toStatus == "approved" {
+			if modelErr != nil {
+				return modelErr
+			}
+			if err := checkScreenshots(model); err != nil {
+				return err
+			}
 		}
 		if toStatus == "published" && v.RenderStatus != "completed" {
 			return domainErr("Generate final exports before publication")
@@ -1976,6 +1986,18 @@ func nilTime(t *db.Time) any {
 // generation jobs per organisation so one user cannot flood the worker queue.
 const MaxActiveReportGenerationsPerOrg = 4
 
+// Authors can save unfinished screenshot blocks, but issuing a caption
+// without its image makes a completed export look like the full report.
+func checkScreenshots(m *DocumentModel) error {
+	for _, section := range m.Sections {
+		d := section.Definition
+		if d.Type == "image" && SafeReportImage(d.Options["imageDataUri"]) == "" {
+			return domainErr("A screenshot is missing. Upload an image or remove the empty block in the draft, then generate exports again.")
+		}
+	}
+	return nil
+}
+
 // QueueGeneration mirrors queueReportGeneration.
 func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a Actor, reportID string, formats []string) (*VersionRow, error) {
 	selected := []string{}
@@ -2022,6 +2044,13 @@ func (s *Service) QueueGeneration(ctx context.Context, meta audit.RequestMeta, a
 		}
 		if v.RenderStatus == "queued" || v.RenderStatus == "running" {
 			return domainErr("Report generation is already in progress")
+		}
+		model, err := parseModel(v.Content)
+		if err != nil {
+			return err
+		}
+		if err := checkScreenshots(model); err != nil {
+			return err
 		}
 		var active int
 		if err := s.q(ctx).QueryRow(ctx, `select count(*)::int from report_versions rv
@@ -2185,6 +2214,10 @@ returning `+versionColsV+`, r.client_id::text`, claimArgs.Values()...))
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		msg := sliceUTF16(cause.Error(), 2000)
+		var pathErr *os.PathError
+		if errors.As(cause, &pathErr) {
+			msg = "Could not save the export. Ask an administrator to check storage access and free space."
+		}
 		var failArgs db.Args
 		msgArg := failArgs.Add(msg)
 		failWhere := []string{
@@ -2223,6 +2256,9 @@ where `+db.And(failWhere...), failArgs.Values()...); err != nil {
 	}
 	model, err := parseModel(v.Content)
 	if err != nil {
+		return fail(err)
+	}
+	if err := checkScreenshots(model); err != nil {
 		return fail(err)
 	}
 	for _, format := range selected {
@@ -2337,6 +2373,24 @@ from report_transitions where organisation_id = $1 and report_id = $2 order by c
 	}
 	if err := s.reconcileStaleRender(ctx, organisationID, w.Current, false); err != nil {
 		return nil, err
+	}
+	// A failed attempt can still be in backoff. Only the job for this
+	// version and render token can complete the current export.
+	if w.Current.RenderStatus == "failed" {
+		var retrying bool
+		err := s.q(ctx).QueryRow(ctx, `select exists (
+  select 1 from report_versions rv join background_jobs j on j.organisation_id = rv.organisation_id
+  where rv.organisation_id = $1 and rv.id = $2 and j.type = 'report.generate'
+    and j.payload->>'reportVersionId' = rv.id::text
+    and j.payload->>'renderToken' is not distinct from rv.render_token
+    and j.status in ('retrying','running')
+)`, organisationID, w.Current.ID).Scan(&retrying)
+		if err != nil {
+			return nil, err
+		}
+		if retrying {
+			w.Current.RenderStatus = "retrying"
+		}
 	}
 	return w, nil
 }

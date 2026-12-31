@@ -172,19 +172,14 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   // Findings with edits stay mounted when a filter hides them, so a filter
   // never discards what someone typed.
   const [editedIds, setEditedIds] = useState<Set<string>>(() => new Set());
-  // Track unsaved narrative edits separately so comments, transitions, or
-  // removals never leave a stuck beforeunload warning.
-  const [dirtyNarrativeIds, setDirtyNarrativeIds] = useState<Set<string>>(
-    () => new Set(),
+  // Keep the version and editor defaults from the first keystroke. A comment
+  // or a save on another card refetches the whole engagement.
+  const [drafts, setDrafts] = useState<Map<string, FindingRow>>(
+    () => new Map(),
   );
-  const hasUnsavedNarratives = Boolean(
-    data?.findings.some(
-      (row) =>
-        dirtyNarrativeIds.has(row.id) &&
-        editableFindingStatuses.includes(row.status),
-    ),
+  useUnsavedChangesWarning(
+    Boolean(data?.findings.some((row) => drafts.has(row.id))),
   );
-  useUnsavedChangesWarning(hasUnsavedNarratives);
   // Decided once per engagement, so adding a finding does not close the others.
   const [first, setFirst] = useState<{
     engagementId: string;
@@ -194,7 +189,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
     setFirst({ engagementId, ids: new Set(data.findings.map((f) => f.id)) });
     setToggled({});
     setEditedIds(new Set());
-    setDirtyNarrativeIds(new Set());
+    setDrafts(new Map());
   }
   const isOpen = (id: string) =>
     toggled[id] ??
@@ -645,21 +640,23 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
             <FindingRecord
               key={finding.id}
               hidden={!visibleSet.has(finding.id)}
-              dirty={dirtyNarrativeIds.has(finding.id)}
+              draft={drafts.get(finding.id)}
               onEdit={() =>
                 setEditedIds((prev) =>
                   prev.has(finding.id) ? prev : new Set(prev).add(finding.id),
                 )
               }
               onNarrativeEdit={() =>
-                setDirtyNarrativeIds((prev) =>
-                  prev.has(finding.id) ? prev : new Set(prev).add(finding.id),
+                setDrafts((prev) =>
+                  prev.has(finding.id)
+                    ? prev
+                    : new Map(prev).set(finding.id, finding),
                 )
               }
               onSaved={() =>
-                setDirtyNarrativeIds((prev) => {
+                setDrafts((prev) => {
                   if (!prev.has(finding.id)) return prev;
-                  const next = new Set(prev);
+                  const next = new Map(prev);
                   next.delete(finding.id);
                   return next;
                 })
@@ -720,7 +717,7 @@ function FindingRecord({
   open,
   onOpenChange,
   hidden,
-  dirty,
+  draft,
   onEdit,
   onNarrativeEdit,
   onSaved,
@@ -740,11 +737,13 @@ function FindingRecord({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   hidden: boolean;
-  dirty: boolean;
+  draft: FindingRow | undefined;
   onEdit: () => void;
   onNarrativeEdit: () => void;
   onSaved: () => void;
 }) {
+  const initial = draft ?? finding;
+  const conflict = initial.version !== finding.version;
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
     if (linked) card.current?.scrollIntoView?.({ block: "start" });
@@ -833,7 +832,7 @@ function FindingRecord({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {dirty && canEditContent ? (
+          {draft ? (
             <StatusPill tone="warning">Unsaved changes</StatusPill>
           ) : null}
           <SeverityPill value={finding.severity} />
@@ -886,8 +885,15 @@ function FindingRecord({
                 progress, or changes requested.
               </p>
             ) : null}
+            {draft && (conflict || !canEditContent) ? (
+              <p role="alert" className="mt-3 text-sm text-amber-900">
+                This finding changed while you were editing v{initial.version}.
+                Copy your unsaved text, then reload and compare it with the
+                latest version.
+              </p>
+            ) : null}
             <form
-              key={`${finding.id}:${finding.version}`}
+              key={`${initial.id}:${initial.version}`}
               onInput={canEditContent ? onNarrativeEdit : undefined}
               onSubmit={narrative.onSubmit}
               className="mt-4 grid gap-4 sm:grid-cols-2"
@@ -895,7 +901,7 @@ function FindingRecord({
               <input
                 type="hidden"
                 name="expectedVersion"
-                value={finding.version}
+                value={initial.version}
               />
               <fieldset disabled={!canEditContent} className="contents">
                 <Field label="Title" wide>
@@ -904,7 +910,7 @@ function FindingRecord({
                     name="title"
                     minLength={2}
                     maxLength={240}
-                    defaultValue={finding.title}
+                    defaultValue={initial.title}
                     required
                   />
                 </Field>
@@ -912,61 +918,61 @@ function FindingRecord({
                   <Area
                     label="Executive summary"
                     name="executiveSummary"
-                    value={finding.executiveSummary}
+                    value={initial.executiveSummary}
                   />
                 </div>
                 <div className="sm:col-span-2">
                   <MarkdownField
                     name="technicalDetail"
                     label="Technical detail"
-                    defaultValue={finding.technicalDetail}
+                    defaultValue={initial.technicalDetail}
                     disabled={!canEditContent}
                   />
                 </div>
                 <Area
                   label="Reproduction steps"
                   name="reproductionSteps"
-                  value={finding.reproductionSteps}
+                  value={initial.reproductionSteps}
                 />
                 <Area
                   label="Proof of concept"
                   name="proofOfConcept"
-                  value={finding.proofOfConcept}
+                  value={initial.proofOfConcept}
                 />
                 <Area
                   label="Business impact"
                   name="businessImpact"
-                  value={finding.businessImpact}
+                  value={initial.businessImpact}
                 />
                 <Area
                   label="Technical impact"
                   name="technicalImpact"
-                  value={finding.technicalImpact}
+                  value={initial.technicalImpact}
                 />
                 <div className="sm:col-span-2">
                   <MarkdownField
                     name="remediation"
                     label="Remediation"
-                    defaultValue={finding.remediation}
+                    defaultValue={initial.remediation}
                     disabled={!canEditContent}
                   />
                 </div>
                 <Area
                   label="Verification guidance"
                   name="verificationGuidance"
-                  value={finding.verificationGuidance}
+                  value={initial.verificationGuidance}
                 />
                 <Area
                   label="References"
                   name="references"
-                  value={finding.references.join("\n")}
+                  value={initial.references.join("\n")}
                   hint="One URL or reference per line"
                 />
                 <Field label="Severity">
                   <select
                     className={field}
                     name="severity"
-                    defaultValue={finding.severity}
+                    defaultValue={initial.severity}
                   >
                     {severities.map((item) => (
                       <option key={item}>{item}</option>
@@ -977,7 +983,7 @@ function FindingRecord({
                   <input
                     type="checkbox"
                     name="severityLocked"
-                    defaultChecked={Boolean(finding.severityLocked)}
+                    defaultChecked={Boolean(initial.severityLocked)}
                   />
                   Lock severity (skip risk-matrix override)
                 </label>
@@ -986,7 +992,7 @@ function FindingRecord({
                     className={field}
                     name="cvssScore"
                     inputMode="decimal"
-                    defaultValue={finding.cvssScore ?? ""}
+                    defaultValue={initial.cvssScore ?? ""}
                     placeholder="Auto from vector if empty"
                   />
                 </Field>
@@ -995,7 +1001,7 @@ function FindingRecord({
                     className={field}
                     name="cvssVector"
                     maxLength={180}
-                    defaultValue={finding.cvssVector ?? ""}
+                    defaultValue={initial.cvssVector ?? ""}
                     placeholder="CVSS:3.1/… or CVSS:4.0/…"
                   />
                 </Field>
@@ -1004,7 +1010,7 @@ function FindingRecord({
                     className={field}
                     name="likelihood"
                     maxLength={120}
-                    defaultValue={finding.likelihood ?? ""}
+                    defaultValue={initial.likelihood ?? ""}
                   />
                 </Field>
                 <Field label="Impact">
@@ -1012,14 +1018,14 @@ function FindingRecord({
                     className={field}
                     name="impact"
                     maxLength={120}
-                    defaultValue={finding.impact ?? ""}
+                    defaultValue={initial.impact ?? ""}
                   />
                 </Field>
                 <Field label="CWE">
                   <input
                     className={field}
                     name="cwe"
-                    defaultValue={finding.cwe ?? ""}
+                    defaultValue={initial.cwe ?? ""}
                     placeholder="CWE-287"
                   />
                 </Field>
@@ -1027,7 +1033,7 @@ function FindingRecord({
                   <input
                     className={field}
                     name="owasp"
-                    defaultValue={finding.owasp ?? ""}
+                    defaultValue={initial.owasp ?? ""}
                     placeholder="A01:2021"
                   />
                 </Field>
@@ -1035,7 +1041,7 @@ function FindingRecord({
                   <input
                     className={field}
                     name="attackTechniques"
-                    defaultValue={finding.attackTechniques.join(", ")}
+                    defaultValue={initial.attackTechniques.join(", ")}
                     placeholder="T1190, T1059"
                   />
                 </Field>
@@ -1043,7 +1049,7 @@ function FindingRecord({
                   <input
                     className={field}
                     name="cve"
-                    defaultValue={finding.cve ?? ""}
+                    defaultValue={initial.cve ?? ""}
                     placeholder="CVE-2024-1234"
                   />
                 </Field>
@@ -1061,7 +1067,7 @@ function FindingRecord({
                           type="checkbox"
                           name="complianceTags"
                           value={tag}
-                          defaultChecked={finding.complianceTags.includes(tag)}
+                          defaultChecked={initial.complianceTags.includes(tag)}
                         />
                         {tag}
                       </label>
@@ -1071,14 +1077,14 @@ function FindingRecord({
                 <Area
                   label="Framework mappings"
                   name="mappings"
-                  value={mappingText(finding.mappings)}
+                  value={mappingText(initial.mappings)}
                   hint="Framework | Reference | Optional title"
                 />
                 <Field label="Client owner">
                   <input
                     className={field}
                     name="clientOwner"
-                    defaultValue={finding.clientOwner ?? ""}
+                    defaultValue={initial.clientOwner ?? ""}
                   />
                 </Field>
                 <Field label="Due date">
@@ -1086,7 +1092,7 @@ function FindingRecord({
                     className={field}
                     name="dueAt"
                     type="date"
-                    defaultValue={finding.dueAt?.slice(0, 10) ?? ""}
+                    defaultValue={initial.dueAt?.slice(0, 10) ?? ""}
                   />
                 </Field>
                 {canEditContent ? (
@@ -1111,7 +1117,7 @@ function FindingRecord({
                   <Button
                     type="submit"
                     className="sm:col-span-2 sm:w-fit"
-                    disabled={narrative.pending}
+                    disabled={narrative.pending || conflict}
                   >
                     Save new version
                   </Button>
@@ -1140,7 +1146,7 @@ function FindingRecord({
                     <Button
                       type="submit"
                       size="sm"
-                      disabled={applyTemplate.pending}
+                      disabled={applyTemplate.pending || Boolean(draft)}
                     >
                       Apply latest approved template
                     </Button>

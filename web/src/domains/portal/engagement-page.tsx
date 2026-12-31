@@ -96,6 +96,8 @@ function EngagementView({
   const [findingQuery, setFindingQuery] = useState("");
   const [findingSeverity, setFindingSeverity] = useState("");
   const [findingStatus, setFindingStatus] = useState("");
+  // A filter should hide edited forms without dropping questions, updates or files.
+  const [edited, setEdited] = useState<Set<string>>(() => new Set());
   const ownersByFinding = new Map<string, string[]>();
   for (const update of portal.remediationUpdates) {
     if (!update.owner) continue;
@@ -130,6 +132,7 @@ function EngagementView({
         return fields.some((value) => value.toLowerCase().includes(needle));
       })
     : portal.findings;
+  const visible = new Set(filteredFindings.map((finding) => finding.id));
   return (
     <div className="space-y-8">
       <div>
@@ -382,10 +385,16 @@ function EngagementView({
                 </p>
               ) : null}
             </div>
-            {filteredFindings.length ? (
-              filteredFindings.map((finding) => (
+            {portal.findings.map((finding) =>
+              visible.has(finding.id) || edited.has(finding.id) ? (
                 <FindingCard
                   key={finding.id}
+                  hidden={!visible.has(finding.id)}
+                  onEdit={() =>
+                    setEdited((ids) =>
+                      ids.has(finding.id) ? ids : new Set(ids).add(finding.id),
+                    )
+                  }
                   portal={portal}
                   finding={finding}
                   id={id}
@@ -393,10 +402,11 @@ function EngagementView({
                   canWrite={canWrite}
                   queryKey={[...key]}
                 />
-              ))
-            ) : (
-              <EmptyState message="No published findings match the active filter." />
+              ) : null,
             )}
+            {!filteredFindings.length ? (
+              <EmptyState message="No published findings match the active filter." />
+            ) : null}
           </>
         ) : (
           <EmptyState message="No published findings have been shared." />
@@ -495,13 +505,19 @@ function ActionError({
 }
 
 function FindingCard({
+  hidden,
+  onEdit,
   portal,
   finding,
   id,
   timeZone,
   canWrite,
   queryKey,
-}: CardProps & { finding: PortalEngagementData["findings"][number] }) {
+}: CardProps & {
+  hidden: boolean;
+  onEdit: () => void;
+  finding: PortalEngagementData["findings"][number];
+}) {
   const updates = portal.remediationUpdates.filter(
     (update) => update.findingId === finding.id,
   );
@@ -531,7 +547,11 @@ function FindingCard({
     finding.status === "closed" || finding.status === "resolved";
   const base = `/api/app/portal/engagements/${encodeURIComponent(id)}`;
   return (
-    <article className="rounded-xl border bg-paper">
+    <article
+      hidden={hidden}
+      onInput={onEdit}
+      className="rounded-xl border bg-paper"
+    >
       <div className="border-b p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -757,6 +777,7 @@ function FindingCard({
                 ) : null}
                 <input
                   name="file"
+                  aria-label={`Remediation evidence for ${finding.identifier}`}
                   type="file"
                   required
                   className="block w-full text-sm"
@@ -821,6 +842,7 @@ function FindingCard({
                     name="note"
                     rows={2}
                     maxLength={5000}
+                    aria-label={`Retest note for ${finding.identifier}`}
                     placeholder="What changed and what should be verified?"
                     className="w-full rounded-md border p-3 text-sm"
                   />
@@ -849,6 +871,7 @@ function FindingCard({
                 <MessageSquare className="size-4" /> Add comment
               </h4>
               <textarea
+                aria-label={`Add comment on ${finding.identifier}`}
                 name="body"
                 required
                 rows={2}
@@ -1053,6 +1076,7 @@ function ReportItem({
               name="body"
               required
               maxLength={5000}
+              aria-label="Comment on this report"
               placeholder="Comment on this report"
               className="min-h-10 min-w-44 flex-1 rounded-md border px-3 text-sm"
             />
@@ -1222,6 +1246,7 @@ function ReplyForm({
           name="body"
           required
           maxLength={5000}
+          aria-label="Reply"
           placeholder="Reply"
           className="min-h-9 min-w-40 flex-1 rounded-md border bg-paper px-3 text-sm"
         />

@@ -415,6 +415,20 @@ values ($1, $2, 'Client key must not bypass portal policy', 'personal', $3, $4, 
 		// TS checked evidence access through getEvidenceForAccess (findings);
 		// the portal-side behaviour is that revoking the grant removes every
 		// portal read, then grantPortalAccess restores it.
+		// The address in the contact book can differ from the account that signs in.
+		f.exec(`update client_contacts set email='alias@example.test' where id=$1`, ids["contactA"])
+		if err := f.in(f.tester, func(ctx context.Context) error {
+			admin, err := f.svc.GetAdministration(ctx, ids["orgA"], ids["engagementA"])
+			if err != nil {
+				return err
+			}
+			if len(admin.Grants) != 1 || admin.Grants[0].Email != ids["clientUser"]+"@test.invalid" {
+				t.Fatalf("authorised account = %+v", admin.Grants)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 		var grantID string
 		if err := f.d.DB.System().QueryRow(f.ctx, `select id from engagement_contacts where contact_id = $1`, ids["contactA"]).Scan(&grantID); err != nil {
 			t.Fatal(err)
@@ -437,7 +451,7 @@ values ($1, $2, 'Client key must not bypass portal policy', 'personal', $3, $4, 
 			t.Fatal("grant restore failed")
 		}
 		var actions []string
-		rows, _ := f.d.DB.System().Query(f.ctx, `select action from audit_events where organisation_id = $1 and action like 'portal.access_%' order by created_at`, ids["orgA"])
+		rows, _ := f.d.DB.System().Query(f.ctx, `select action from audit_events where organisation_id = $1 and action like 'portal.access_%' and metadata->>'portalUserId'=$2 order by created_at`, ids["orgA"], ids["clientUser"])
 		for rows.Next() {
 			var a string
 			_ = rows.Scan(&a)

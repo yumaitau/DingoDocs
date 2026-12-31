@@ -596,7 +596,11 @@ type ReportData = {
 export function reportPollInterval(
   renderStatus: string | undefined,
 ): number | false {
-  return renderStatus === "queued" || renderStatus === "running" ? 2000 : false;
+  return renderStatus === "queued" ||
+    renderStatus === "running" ||
+    renderStatus === "retrying"
+    ? 2000
+    : false;
 }
 
 function TransitionForm({
@@ -1588,7 +1592,13 @@ export function ReportPage() {
               {current.renderError ? (
                 <p className="mt-1 text-red-700">{current.renderError}</p>
               ) : null}
-              {current.renderedAt ? (
+              {current.renderStatus === "retrying" ? (
+                <p role="status" className="mt-1 text-sm">
+                  The last attempt failed. Generation will retry automatically.
+                  This page updates when the files are ready.
+                </p>
+              ) : null}
+              {current.renderStatus === "completed" && current.renderedAt ? (
                 <p className="mt-1 text-xs text-slate-500">
                   Rendered {formatDateTime(current.renderedAt, data.timeZone)}
                 </p>

@@ -14,6 +14,7 @@ type AuditEvent = {
   action: string;
   targetType: string;
   actorName: string | null;
+  portalAccess?: string;
   createdAtLabel: string;
 };
 
@@ -61,6 +62,11 @@ export function EngagementAuditSection({
                 {event.targetType}
                 {event.actorName ? ` · ${event.actorName}` : ""}
               </p>
+              {event.portalAccess ? (
+                <p className="mt-1 wrap-anywhere text-sm">
+                  {event.portalAccess}
+                </p>
+              ) : null}
             </article>
           ))}
         </RecordList>

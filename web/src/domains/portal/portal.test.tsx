@@ -271,6 +271,30 @@ describe("portal engagement page", () => {
     expect(downloadBtn.closest("form")).toHaveAttribute("method", "post");
   });
 
+  it("preserves an unfinished question while checking another severity", async () => {
+    mockFetch(() => engagementData());
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    const title = await screen.findByText("Synthetic published portal finding");
+    const question = screen.getByRole("textbox", {
+      name: /Add comment on ARMY-PORTAL/,
+    });
+    expect(
+      screen.getByLabelText(/Remediation evidence for ARMY-PORTAL/),
+    ).toBeVisible();
+    expect(screen.getByLabelText(/Retest note for ARMY-PORTAL/)).toBeVisible();
+    fireEvent.input(question, { target: { value: "Which statement?" } });
+    fireEvent.change(screen.getByLabelText("Filter severity"), {
+      target: { value: "low" },
+    });
+    expect(title).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByDisplayValue("Which statement?")).toBeVisible();
+  });
+
   it("filters published findings by search, severity, and status and resets cleanly", async () => {
     const data = engagementData();
     data.findings.push({

@@ -247,6 +247,14 @@ describe("EngagementAuditSection", () => {
             actorName: "Owner Person",
             createdAtLabel: "2 Sept 2026, 12:00 am UTC",
           },
+          {
+            id: "a2",
+            action: "portal.access_revoked",
+            targetType: "engagement",
+            actorName: "Owner Person",
+            portalAccess: "Portal account · Sam West (sam@example.test)",
+            createdAtLabel: "2 Sept 2026, 12:02 am UTC",
+          },
         ],
       }),
     );
@@ -266,7 +274,10 @@ describe("EngagementAuditSection", () => {
     expect(
       await screen.findByRole("heading", { name: "finding.created" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("1 event")).toBeInTheDocument();
+    expect(screen.getByText("2 events")).toBeInTheDocument();
+    expect(
+      screen.getByText("Portal account · Sam West (sam@example.test)"),
+    ).toBeInTheDocument();
     expect(screen.getByText("finding · Owner Person")).toBeInTheDocument();
     expect(fetch.mock.calls[0]?.[0]).toBe(
       "/api/app/platform/engagements/e1/audit",

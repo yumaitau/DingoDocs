@@ -42,6 +42,7 @@ type AuditRow = {
   action: string;
   targetType: string;
   actorName: string | null;
+  portalAccess?: string;
 };
 
 export function EngagementReportsSection({
@@ -208,6 +209,9 @@ export function EngagementAuditSection({
               {event.targetType}
               {event.actorName ? ` · ${event.actorName}` : ""}
             </p>
+            {event.portalAccess ? (
+              <p className="mt-1 wrap-anywhere text-sm">{event.portalAccess}</p>
+            ) : null}
           </article>
         ))}
       </RecordList>

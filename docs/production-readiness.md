@@ -307,6 +307,31 @@ The [main run on e29e57a](https://github.com/yumaitau/DingoDocs/actions/runs/529
 
 The [local CI script](../scripts/verify-ci.sh) runs the web suite once per invocation. For a separate timing check on `203dbec`, the complete `web/src/domains/findings/workspace.test.tsx` file ran in 24 consecutive Vitest processes with one test worker. The first 12 ran normally and the next 12 ran with two additional CPU workers busy. All 27 tests passed in every run (648 executions). The two workspace suites also passed together (50 tests). These runs exercised synthetic responses in jsdom.
 
+## Thirteenth real-user round (1 January 2027)
+
+Used the embedded SPA in separate browser sessions, native PostgreSQL 16 with tenant scoping active, local files and invented records. The starting point was `2953153`. No external mail relay or cloud service was involved.
+
+### Tester and reader handovers
+
+- A consultant continued WEB-001 while the first tester kept an unsaved multiline summary open. Posting a comment refreshed the list and replaced the local text with the consultant’s summary while still displaying **Unsaved changes**. The revised [finding editor](user-guide.md#continue-another-testers-finding) retained the text and v3 base after the consultant saved v4. The first tester copied the edits, reloaded, compared and saved v5 with both contributions. The server remains authoritative. Neither person sees the other’s unsubmitted text.
+- Relinking a contact from Kit to Álex previously gave Álex the existing grant immediately. After the fix both accounts had no access until a new grant. The database test covers two engagements and saving the same account without revocation. Staff can check the sign-in address under **Authorised contacts** and distinguish the reader from the staff member in [Audit History](admin-guide.md#replace-a-client-reader). Live testing caught a second implementation of that tab, now covered by the same history query. Legacy events without a recorded account identify the contact only.
+- Shared the approved report and published it with Álex as the sole client reader. Only Álex received the publication notice among the three client accounts. After revocation, Álex’s inbox omitted it and the old PDF link returned 404. Granted Alex Li read-only access, then corrected it to standard. Alex Li saw the report without receiving the previous reader’s notification. An already downloaded file stays with its recipient.
+
+### One hour before delivery
+
+- A blank image block produced a completed PDF and DOCX containing just its caption. The revised queue refused that draft with HTTP 422 and instructions to supply or remove the screenshot. Saving a PNG and generating again worked. Checks cover the worker and progression to client review, approval and publication. The check concerns embedded screenshot blocks. Authors still need to verify the right picture and caption.
+- Made the export directory read-only during generation. Previously the page printed a local path and stayed on **failed** after the worker succeeded. Restored writes before the first automatic retry. The [report page](user-guide.md#recover-a-report-export) now showed storage guidance and **retrying**, then **completed** without reloading. Both files passed `verify-report-exports --all`.
+- Stopped the serving process during an export with the completion write delayed. PostgreSQL committed that write after the worker exited. On restart the job finished on its second claim without replacing the completed output. On a second run, interrupted the completion transaction before commit. After the test lease of 60 seconds expired, the worker completed the draft v2 on attempt two. The staff page refreshed to **completed**. Both v2 files showed version 2 and the image on page 3. Only the published v1 was visible in the portal. All four stored objects across both versions verified.
+- Opened the portal PDF and the Word file rendered with LibreOffice. Each had four pages with the Northstar title, ENG-2026-001 and version 1, the Critical INV-009 and Low INV-010 findings, screenshot and caption, and signature lines. WEB-001 remained a draft and was absent. The DOCX embedded the original PNG byte for byte. The phone, keyboard and staff PDF downloads had identical extracted text. Microsoft Word compatibility remains unverified.
+
+### Phone and keyboard
+
+At 390 × 844 CSS pixels, **Critical** showed one of two published findings with no horizontal page overflow. Switching to Low and back erased a half-written question on the original build. The revised [portal](client-portal-guide.md#read-and-save-a-report-on-a-phone-or-keyboard) retained both lines, posted them to the right finding and saved the PDF. A second reader used Tab, Shift+Tab, the severity selector and Enter to post a separate question and download PDF and DOCX. The remediation file, retest note and comment controls now have accessible names.
+
+### Upgrade and rollback
+
+Rehearsed on a restored database and file archive. Followed the [runbook](upgrade.md#staff-and-portal-handovers) from `7b97bae` to `2953153` with a named task view, an open finding and a queued export held by a delayed availability time. A temporary database connection error during setup left the unsaved text in the old tab. Repeated cutover with the corrected connection, checked the backup hashes, applied zero migrations and released the queued job. The old tab saved its two lines as v2. The view survived, the export completed in one attempt and both stored files verified. After stopping the new server and returning to the older binary on the same database and storage, readiness, the saved finding and both files still checked out. No review or worker tokens were cleared.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:

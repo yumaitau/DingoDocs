@@ -957,3 +957,24 @@ func TestRetentionJobHandlersWithPostgres(t *testing.T) {
 		t.Fatal(err, store.deleted)
 	}
 }
+
+func TestEngagementAuditShowsAccountAtTimeOfGrant(t *testing.T) {
+	f := newFixture(t)
+	org := f.org("Access history")
+	owner, previous, next := f.user("Manager"), f.user("First reader"), f.user("Second reader")
+	f.member(org, owner, "organisation_owner")
+	f.member(org, previous, "client_user")
+	f.member(org, next, "client_user")
+	client := f.client(org, "Accounts")
+	eng := f.engagement(org, client, "First week")
+	contact := httpx.NewUUID()
+	f.exec(`insert into client_contacts (id,organisation_id,client_id,user_id,name,email)
+values ($1,$2,$3,$4,'Billing','billing@example.test')`, contact, org, client, next)
+	f.exec(`insert into audit_events (organisation_id,actor_id,action,target_type,target_id,metadata)
+values ($1,$2,'portal.access_granted','engagement',$3,jsonb_build_object('contactId',$4::text,'portalUserId',$5::text)),
+($1,$2,'portal.access_revoked','engagement',$3,jsonb_build_object('contactId',$4::text))`, org, owner, eng, contact, previous)
+	resp, body := f.signedIn(owner).do("GET", "/api/app/platform/engagements/"+eng+"/audit", nil)
+	if resp.StatusCode != 200 || !strings.Contains(string(body), "First reader") || !strings.Contains(string(body), "billing@example.test") || strings.Contains(string(body), "Second reader") {
+		t.Fatalf("audit must identify the original account and label legacy contact records: %s", body)
+	}
+}

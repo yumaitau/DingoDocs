@@ -146,6 +146,56 @@ function sampleTemplate(overrides: Partial<Template> = {}): Template {
 }
 
 describe("FindingsSection", () => {
+  it("keeps local text and its base version when a colleague saves before a refresh", async () => {
+    let finding = sampleFinding();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          findings: [finding],
+          templates: [],
+          evidence: [],
+          assets: [],
+          qaIssues: [],
+          captionImages: {},
+          timeZone: "Australia/Sydney",
+        }),
+      ),
+    );
+    const { client } = renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+    const local = "Totals, credits & returns\nCheck the second page";
+    fireEvent.input(await screen.findByLabelText("Executive summary"), {
+      target: { value: local },
+    });
+    finding = sampleFinding({
+      version: 2,
+      title: "Updated by Lee",
+      executiveSummary: "New totals",
+    });
+    await client.invalidateQueries();
+    expect(
+      await screen.findByRole("heading", { name: "Updated by Lee" }),
+    ).toBeInTheDocument();
+    const summary = screen.getByLabelText("Executive summary");
+    expect(summary).toHaveValue(local);
+    expect(new FormData(summary.closest("form")!).get("expectedVersion")).toBe(
+      "1",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/copy.*reload/i);
+    expect(
+      screen.getByRole("button", { name: "Save new version" }),
+    ).toBeDisabled();
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+  });
+
   it("renders empty state and disables finding creation when no approved templates exist", async () => {
     vi.stubGlobal(
       "fetch",

@@ -60,9 +60,10 @@ describe("report page form actions", () => {
     expect(init.keepalive).toBe(false);
   });
 
-  it("polls report status only while exports are queued or running", () => {
+  it("polls report status only while exports are queued, running or retrying", () => {
     expect(reportPollInterval("queued")).toBe(2000);
     expect(reportPollInterval("running")).toBe(2000);
+    expect(reportPollInterval("retrying")).toBe(2000);
     expect(reportPollInterval("completed")).toBe(false);
     expect(reportPollInterval("failed")).toBe(false);
     expect(reportPollInterval("not_requested")).toBe(false);

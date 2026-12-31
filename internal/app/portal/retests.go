@@ -807,7 +807,7 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 	writable := assertEngagementWritable(engStatus, archivedAt) == nil
 	out.CanManageAccess = writable && canManageAccess
 	out.CanManageVisibility = writable && canManageVisibility
-	rows, err := q.Query(ctx, `select cc.id, cc.name, cc.email, cc.role from client_contacts cc
+	rows, err := q.Query(ctx, `select cc.id, cc.name, u.email, cc.role from client_contacts cc
 join users u on u.id = cc.user_id
 where cc.organisation_id = $1 and cc.client_id = $2 and cc.user_id is not null and cc.deleted_at is null
   and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
@@ -827,8 +827,9 @@ order by cc.name asc, cc.id asc`, organisationID, out.ClientID)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = q.Query(ctx, `select ec.id, ec.contact_id, ec.access_level, cc.name, cc.email
+	rows, err = q.Query(ctx, `select ec.id, ec.contact_id, ec.access_level, cc.name, u.email
 from engagement_contacts ec join client_contacts cc on cc.id = ec.contact_id and cc.organisation_id = ec.organisation_id
+join users u on u.id = cc.user_id
 where ec.organisation_id = $1 and ec.engagement_id = $2 and cc.client_id = $3 and cc.deleted_at is null
 order by cc.name asc, ec.id asc`, organisationID, engagementID, out.ClientID)
 	if err != nil {
@@ -927,12 +928,12 @@ limit 1 for share of e, c`, engagementID, a.OrganisationID).Scan(&clientID, &eng
 		if err := assertEngagementWritable(engStatus, archivedAt); err != nil {
 			return err
 		}
-		var verifiedContact string
-		err = q.QueryRow(ctx, `select cc.id from client_contacts cc
+		var portalUserID string
+		err = q.QueryRow(ctx, `select cc.user_id from client_contacts cc
 join users u on u.id = cc.user_id
 where cc.id = $1 and cc.organisation_id = $2 and cc.client_id = $3 and cc.user_id is not null and cc.deleted_at is null
   and u.disabled_at is null and not (u.banned and (u.ban_expires is null or u.ban_expires > now()))
-limit 1 for share of cc`, contactID, a.OrganisationID, clientID).Scan(&verifiedContact)
+limit 1 for share of cc`, contactID, a.OrganisationID, clientID).Scan(&portalUserID)
 		if db.IsNoRows(err) {
 			return authz.PortalNotFound()
 		}
@@ -952,7 +953,7 @@ where engagement_contacts.organisation_id = excluded.organisation_id returning `
 		return s.insertAudit(ctx, audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.access_granted",
 			TargetType: "engagement", TargetID: engagementID,
-			Metadata: map[string]any{"contactId": contactID, "accessLevel": accessLevel},
+			Metadata: map[string]any{"contactId": contactID, "accessLevel": accessLevel, "portalUserId": portalUserID},
 		})
 	})
 	return g, err
@@ -971,10 +972,14 @@ returning `+grantColumns, grantID, engagementID, a.OrganisationID))
 		if err != nil {
 			return err
 		}
+		var portalUserID *string
+		if err := s.q(ctx).QueryRow(ctx, `select user_id from client_contacts where id = $1 and organisation_id = $2`, g.ContactID, a.OrganisationID).Scan(&portalUserID); err != nil {
+			return err
+		}
 		return s.insertAudit(ctx, audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "portal.access_revoked",
 			TargetType: "engagement", TargetID: g.EngagementID,
-			Metadata: map[string]any{"contactId": g.ContactID},
+			Metadata: map[string]any{"contactId": g.ContactID, "portalUserId": portalUserID, "accessLevel": g.AccessLevel},
 		})
 	})
 	return g, err

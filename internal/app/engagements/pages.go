@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
@@ -990,39 +991,8 @@ and f.status in ('ready_for_review', 'changes_requested', 'peer_reviewed', 'qa_a
 	})
 }
 
-type auditRow struct {
-	ID         string  `json:"id"`
-	CreatedAt  db.Time `json:"createdAt"`
-	Action     string  `json:"action"`
-	TargetType string  `json:"targetType"`
-	ActorName  *string `json:"actorName"`
-}
-
-// ListEngagementAuditEvents mirrors listEngagementAuditEvents.
-func (s *Service) ListEngagementAuditEvents(ctx context.Context, organisationID, engagementID string) ([]auditRow, error) {
-	if !db.IsUUID(organisationID) || !db.IsUUID(engagementID) {
-		return []auditRow{}, nil
-	}
-	rows, err := s.d.DB.Q(ctx).Query(ctx, `select a.id, a.created_at, a.action, a.target_type, u.name
-from audit_events a left join users u on u.id = a.actor_id
-where a.organisation_id = $1
-  and exists (
-    select 1 from engagements e
-    join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-    where e.id = $2::uuid and e.organisation_id = $1::uuid and e.deleted_at is null and c.deleted_at is null
-  )
-  and (
-  a.target_id = $2::uuid::text
-  or (a.target_type = 'finding' and a.target_id in (select id::text from findings where organisation_id = $1::uuid and engagement_id = $2::uuid))
-  or (a.target_type = 'report' and a.target_id in (select id::text from reports where organisation_id = $1::uuid and engagement_id = $2::uuid))
-  or (a.target_type = 'evidence' and a.target_id in (select id::text from evidence where organisation_id = $1::uuid and engagement_id = $2::uuid))
-  or (a.target_type = 'task' and a.target_id in (select id::text from tasks where organisation_id = $1::uuid and engagement_id = $2::uuid))
-  or (a.target_type = 'asset' and a.target_id in (select id::text from assets where organisation_id = $1::uuid and engagement_id = $2::uuid))
-) order by a.created_at desc, a.id desc limit 100`, organisationID, engagementID)
-	return collect(rows, err, func(row pgx.Row) (auditRow, error) {
-		var x auditRow
-		return x, row.Scan(&x.ID, &x.CreatedAt, &x.Action, &x.TargetType, &x.ActorName)
-	})
+func (s *Service) ListEngagementAuditEvents(ctx context.Context, organisationID, engagementID string) ([]audit.EngagementEvent, error) {
+	return audit.EngagementEvents(ctx, s.d.DB.Q(ctx), organisationID, engagementID)
 }
 
 // panel loads a panel after HasEngagementAccess confirmed access (the

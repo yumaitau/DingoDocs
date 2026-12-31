@@ -386,6 +386,21 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 	ok(w, "")
 }
 
+// Contact grants belong to the account that received them. The caller holds
+// the contact row lock and has not changed its linked account yet.
+func revokeContactAccess(ctx context.Context, q db.Querier, actor authz.Actor, contactID string) error {
+	_, err := q.Exec(ctx, `with revoked as (
+  delete from engagement_contacts where organisation_id = $1 and contact_id = $2
+  returning engagement_id, contact_id, access_level
+)
+insert into audit_events (organisation_id, actor_id, action, target_type, target_id, metadata)
+select cc.organisation_id, $3, 'portal.access_revoked', 'engagement', r.engagement_id::text,
+       jsonb_build_object('contactId', cc.id, 'portalUserId', cc.user_id, 'accessLevel', r.access_level)
+from revoked r join client_contacts cc on cc.id = r.contact_id and cc.organisation_id = $1`,
+		actor.OrganisationID, contactID, actor.UserID)
+	return err
+}
+
 func (h *handlers) updateClientContact(w http.ResponseWriter, r *http.Request) {
 	actor, _, err := h.d.Auth.RequirePermission(w, r, authz.ClientManage, "")
 	if err != nil {
@@ -425,8 +440,9 @@ func (h *handlers) updateClientContact(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			var existingEmail string
-			if err := q.QueryRow(ctx, `select email from client_contacts where id = $1 and client_id = $2 and organisation_id = $3 and deleted_at is null limit 1 for update`,
-				*contactID, *clientID, actor.OrganisationID).Scan(&existingEmail); db.IsNoRows(err) {
+			var previous *string
+			if err := q.QueryRow(ctx, `select email, user_id from client_contacts where id = $1 and client_id = $2 and organisation_id = $3 and deleted_at is null limit 1 for update`,
+				*contactID, *clientID, actor.OrganisationID).Scan(&existingEmail, &previous); db.IsNoRows(err) {
 				return errPlain("Contact not found")
 			} else if err != nil {
 				return err
@@ -436,15 +452,14 @@ func (h *handlers) updateClientContact(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
+			if userID == nil || previous == nil || !strings.EqualFold(*previous, *userID) {
+				if err := revokeContactAccess(ctx, q, actor, *contactID); err != nil {
+					return err
+				}
+			}
 			if _, err := q.Exec(ctx, `update client_contacts set user_id = $1 where id = $2 and organisation_id = $3 and deleted_at is null`,
 				userID, *contactID, actor.OrganisationID); err != nil {
 				return err
-			}
-			if userID == nil {
-				if _, err := q.Exec(ctx, `delete from engagement_contacts where organisation_id = $1 and contact_id = $2`,
-					actor.OrganisationID, *contactID); err != nil {
-					return err
-				}
 			}
 			return h.s.record(ctx, auditEvent(actor, "client_contact.updated", "client", *clientID, map[string]any{
 				"contactId":        *contactID,
@@ -495,8 +510,7 @@ func (h *handlers) deleteClientContact(w http.ResponseWriter, r *http.Request) {
 			} else if err != nil {
 				return err
 			}
-			if _, err := q.Exec(ctx, `delete from engagement_contacts where organisation_id = $1 and contact_id = $2`,
-				actor.OrganisationID, *contactID); err != nil {
+			if err := revokeContactAccess(ctx, q, actor, *contactID); err != nil {
 				return err
 			}
 			if _, err := q.Exec(ctx, `update client_contacts set deleted_at = now(), user_id = null where id = $1 and organisation_id = $2 and deleted_at is null`,

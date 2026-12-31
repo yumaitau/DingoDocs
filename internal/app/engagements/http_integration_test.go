@@ -1865,3 +1865,46 @@ func TestTaskEditAndDraftScopeItemDeletion(t *testing.T) {
 }
 
 func stringify(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) }
+
+func TestChangingPortalAccountEndsGrantsForPreviousAccount(t *testing.T) {
+	e := newEnv(t)
+	org := e.org()
+	owner, previous, next := e.user("Owner"), e.user("Outgoing"), e.user("Incoming")
+	e.member(org, owner, "organisation_owner")
+	e.member(org, previous, "client_user")
+	e.member(org, next, "client_user")
+	client := e.client(org, "Accounts")
+	contact := httpx.NewUUID()
+	e.exec(`insert into client_contacts (id, organisation_id, client_id, user_id, name, email)
+values ($1,$2,$3,$4,'Accounts','accounts@example.test')`, contact, org, client, previous)
+	var engagement string
+	for range 2 {
+		eng := e.engagement(org, client, "testing", "")
+		engagement = eng
+		e.exec(`insert into engagement_contacts (organisation_id, engagement_id, contact_id, access_level)
+values ($1,$2,$3,'standard')`, org, eng, contact)
+	}
+	cookie := e.sessionCookie(owner, org)
+	for _, tc := range []struct {
+		user   string
+		grants int32
+	}{{previous, 2}, {next, 0}} {
+		r := e.do("POST", "/api/app/engagements/update-client-contact", map[string]any{
+			"clientId": client, "contactId": contact, "userId": tc.user,
+		}, cookie, "")
+		if r.Status != 200 {
+			t.Fatal(r.Status, string(r.Raw))
+		}
+		if n := e.scalar(`select count(*)::int from engagement_contacts where contact_id=$1`, contact); n != tc.grants {
+			t.Fatalf("grants after account save = %v, want %d", n, tc.grants)
+		}
+	}
+	if n := e.scalar(`select count(distinct target_id)::int from audit_events where organisation_id=$1
+and action='portal.access_revoked' and metadata->>'contactId'=$2 and metadata->>'portalUserId'=$3`, org, contact, previous); n != int32(2) {
+		t.Fatalf("revocations attributed to outgoing account = %v", n)
+	}
+	r := e.do("GET", "/api/app/engagements/engagements/"+engagement+"/audit", nil, cookie, "")
+	if r.Status != 200 || !strings.Contains(string(r.Raw), "Outgoing") || strings.Contains(string(r.Raw), "Incoming") {
+		t.Fatalf("wrong reader in Audit History: %s", r.Raw)
+	}
+}

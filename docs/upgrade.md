@@ -1,5 +1,13 @@
 # Upgrade and rollback runbook
 
+## Staff and portal handovers
+
+The move from `7b97bae` to `2953153` and the handover fixes use the same schema. No new settings or migration are required. Follow the standard procedure below. Save open edits, record saved view names and the report version and formats for each queued export. A tab left open still runs the earlier interface. Reload after saving to pick up the new editor and account warnings.
+
+After cutover, check the saved filters, finding version, authorised contacts and worker queue. Review contacts whose sign-in account was changed before upgrading. The upgrade cannot reconstruct prior account links or revoke earlier grants automatically. Revoke any unintended grants. Check existing report drafts for empty screenshot blocks before generation or client review. Already issued files are unchanged.
+
+For this same-schema rollback, stop the newer process, start the pinned previous binary with the same database and storage, and repeat the checks. Keep the review and render tokens intact. Do not apply the older migration-specific cleanup below. A rollback retains saved changes and revocations but brings back the old account-link and export behaviour. Revoke grants explicitly before changing any link on older builds.
+
 ## Client erasure review
 
 Upgrade the server and CLI together. No migration or automatic removal runs. See [Client erasure on local storage](client-erasure.md) for the owner preview, offline confirmation, recovery markers and backup exclusions.

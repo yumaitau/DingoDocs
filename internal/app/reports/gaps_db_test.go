@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -264,12 +265,24 @@ values ($1::uuid,$2::uuid,$3,$4,$5,'local',$2::text||'/'||$1::text,'image/png',6
 		if failing.deletes != 1 {
 			t.Fatalf("cleanup attempted %d deletes, want 1", failing.deletes)
 		}
+		failing.putErr = &os.PathError{Op: "open", Path: "/private/export.pdf", Err: os.ErrPermission}
+		err = svc.GenerateJob(f.ctx, created.Version.ID, []string{"pdf"})
+		if !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("underlying job error = %v", err)
+		}
+		if err := f.pool.QueryRow(f.ctx, `select render_error from report_versions where id=$1`, created.Version.ID).Scan(&renderError); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(deref(renderError), "storage access") || strings.Contains(deref(renderError), "/private/") {
+			t.Fatalf("staff-facing error = %q", deref(renderError))
+		}
 	})
 }
 
 // failingStore accepts one put, then fails puts and every delete (the TS
 // test's provider).
 type failingStore struct {
+	putErr  error
 	mu      sync.Mutex
 	puts    int
 	deletes int
@@ -280,6 +293,9 @@ func (s *failingStore) Put(_ context.Context, in storage.PutInput) (storage.Stor
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.puts++
+	if s.putErr != nil {
+		return storage.StoredObject{}, s.putErr
+	}
 	if s.puts > 1 {
 		return storage.StoredObject{}, errors.New("storage write failed")
 	}
@@ -519,6 +535,12 @@ func TestOSAIExamPDFIsNeverPresigned(t *testing.T) {
 	h := newHTTPFixtureWith(t, func(d *app.Deps) { d.Storage = store })
 	tpl := OSAIReportTemplate()
 	tpl.Exam.OSID = "OS-123456"
+	// Fill the starter placeholders so this exercises a downloadable exam PDF.
+	for i, section := range tpl.Sections {
+		if section.Type == "image" {
+			tpl.Sections[i].Options = map[string]any{"imageDataUri": onePixelPNG}
+		}
+	}
 	w := h.do("POST", "/api/app/reports/create-report-template", map[string]any{"name": "Exam", "definition": string(mustJSON(tpl))}, true)
 	if w.Code != 200 {
 		t.Fatalf("template %d %s", w.Code, w.Body.String())
@@ -1296,4 +1318,36 @@ func (h *httpFixture) waitRender(t *testing.T, reportID string) reportPage {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return rp
+}
+
+func TestExportRequiresScreenshotInImageBlock(t *testing.T) {
+	h := newHTTPFixture(t)
+	def := BlankTemplate()
+	def.Sections = append(def.Sections, SectionDefinition{ID: "proof", Type: "image"})
+	id := h.createReportFrom(t, "Missing screenshot", def)
+	w := h.do("POST", "/api/app/reports/reports/"+id+"/queue-generation", map[string]any{"formats": []string{"pdf", "docx"}}, true)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "screenshot") {
+		t.Fatalf("empty screenshot queued: %d %s", w.Code, w.Body.String())
+	}
+	h.exec(`update report_versions set render_status='completed',status='approved' where report_id=$1`, id)
+	h.exec(`update reports set status='approved' where id=$1`, id)
+	w = h.do("POST", "/api/app/reports/reports/"+id+"/transition", map[string]any{"toStatus": "published"}, true)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "screenshot") {
+		t.Fatalf("pre-upgrade incomplete export published: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestReportPageTracksOnlyCurrentRenderRetry(t *testing.T) {
+	h := newHTTPFixture(t)
+	id := h.createReport(t, "Interrupted report")
+	h.exec(`update report_versions set render_status='failed',render_token='current' where report_id=$1`, id)
+	h.exec(`insert into background_jobs(organisation_id,type,status,payload,attempts,max_attempts,available_at)
+select organisation_id,'report.generate','retrying',jsonb_build_object('reportVersionId',id::text,'renderToken','current'),1,5,now()+interval '1 minute' from report_versions where report_id=$1`, id)
+	for _, want := range []string{"retrying", "failed"} {
+		rp := decode[reportPage](t, h.do("GET", "/api/app/reports/reports/"+id, nil, false))
+		if rp.Current.RenderStatus != want {
+			t.Fatalf("workspace status = %s, want %s", rp.Current.RenderStatus, want)
+		}
+		h.exec(`update report_versions set render_token='replacement' where report_id=$1`, id)
+	}
 }

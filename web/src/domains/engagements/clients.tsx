@@ -661,6 +661,13 @@ export function ClientPage() {
                       <Button type="submit" size="sm" variant="secondary">
                         Save
                       </Button>
+                      {contact.portalUserLinked ? (
+                        <p className="basis-full text-xs text-slate-600">
+                          Changing or unlinking this account revokes access to
+                          all engagements for this contact. Grant access again
+                          on each engagement you want to share.
+                        </p>
+                      ) : null}
                     </ActionForm>
                   ) : null}
                 </li>
