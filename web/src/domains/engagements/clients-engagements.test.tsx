@@ -211,6 +211,7 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
         return jsonResponse({
           client: {
             id: "c-1",
+            organisationId: "org-1",
             name: "Harbour Logistics",
             legalName: "Harbour Logistics Ltd",
             industry: "Logistics",
@@ -227,6 +228,22 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
               engagementDays: 365,
             },
             updatedAt: "2026-12-20T00:00:00Z",
+          },
+          erasure: {
+            contacts: 1,
+            engagements: 3,
+            findings: 4,
+            reports: 1,
+            versions: 2,
+            evidence: 1,
+            templates: 0,
+            programmes: 0,
+            opportunities: 0,
+            riskMatrices: 0,
+            slaPolicies: 0,
+            blocked: true,
+            holds: 1,
+            retainUntil: "2027-01-01T00:00:00Z",
           },
           contacts: [
             {
@@ -284,6 +301,12 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Alex Morgan")).toBeInTheDocument();
     expect(screen.getByText("portal account")).toBeInTheDocument();
+    expect(screen.getByText(/Removal blocked/)).toHaveTextContent(
+      "Active holds: 1. Latest retention date: 2027-01-01 00:00:00.000 UTC",
+    );
+    expect(screen.getByText(/dingodocs erase-client/)).toHaveTextContent(
+      "dingodocs erase-client --org org-1 --client c-1",
+    );
     expect(screen.getByText("10 Circular Quay, Sydney")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "View engagements" }),

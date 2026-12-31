@@ -1,5 +1,9 @@
 # Upgrade and rollback runbook
 
+## Client erasure review
+
+Upgrade the server and CLI together. No migration or automatic removal runs. See [Client erasure on local storage](client-erasure.md) for the owner preview, offline confirmation, recovery markers and backup exclusions.
+
 ## Container build toolchain
 
 The production builder and development image use Go 1.27.5 on Alpine 3.24. The production runtime stays on Alpine 3.23. Operators using a private registry mirror need `golang:1.27.5-alpine3.24`. If the build cannot resolve the tag, check the mirror before rebuilding. The production `GO_VERSION` build argument defaults to `1.27.5`. Remove any older override. `ALPINE_VERSION` now selects only the runtime and still defaults to `3.23`. Rebuild to pick up the standard library fixes. Existing binaries do not change in place. No database or application settings change.

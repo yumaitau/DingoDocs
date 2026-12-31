@@ -4,6 +4,10 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (late December 2026)
 
+### Client erasure
+
+- Organisation owners can review client records, retention dates and active holds. Operators can preview and remove local client data offline with `erase-client`, resume interrupted storage cleanup and retrieve a scoped receipt. Existing audit history, external copies and backups remain.
+
 ### Container builds
 
 - Updated the Go toolchain in both container builds to 1.27.5 for standard library security fixes. The production runtime remains on Alpine 3.23.

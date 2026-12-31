@@ -41,7 +41,7 @@ func main() {
 }
 
 func usage() error {
-	names := "serve, migrate, verify-report-exports, verify-evidence"
+	names := "serve, migrate, verify-report-exports, verify-evidence, erase-client"
 	for _, c := range tooling.Commands() {
 		names += ", " + c.Name
 	}
@@ -49,7 +49,7 @@ func usage() error {
 }
 
 func known(command string) bool {
-	if command == "serve" || command == "migrate" || command == "verify-report-exports" || command == "verify-evidence" {
+	if command == "serve" || command == "migrate" || command == "verify-report-exports" || command == "verify-evidence" || command == "erase-client" {
 		return true
 	}
 	for _, c := range tooling.Commands() {
@@ -79,6 +79,8 @@ func run(ctx context.Context, args []string) error {
 		return runMigrate(ctx, args[1:])
 	case "verify-report-exports":
 		return runVerifyReportExports(ctx, args[1:])
+	case "erase-client":
+		return runClientErasure(ctx, args[1:])
 	case "verify-evidence":
 		return runVerifyEvidence(ctx, args[1:])
 	case "-h", "--help", "help":

@@ -292,6 +292,15 @@ Ran the embedded SPA against disposable PostgreSQL 16 and local storage, startin
 - Read the client PDF and DOCX downloads. The original report lacked a printed version. The replacement showed version 2, one Medium finding and the corresponding recommendation. `verify-report-exports` checked 14 objects across the two versions. Zero-count chart bars were visible in the Word copy. The next draft Word export showed only the Medium bar. Regression tests distinguish zero from a small positive count.
 - Requested a retest as the client, scheduled and completed it as staff, then backdated the synthetic attempt by one year. The portal retained its outcome and shared note. With two expired evidence files, placing a hold reduced the purge preview from two to one. Confirming the purge destroyed only the unheld file. The remaining 475 objects, including the scanner archive, passed verification. This checks evidence retention, not complete erasure of all client data or legal compliance.
 
+## Client departure (1 January 2027)
+
+Used the embedded SPA, PostgreSQL 16 and local storage with synthetic records. Removing individual contacts or running retention alone previously left the client workspace and exports. The [owner review and offline command](client-erasure.md) now cover the live client scope.
+
+- An active evidence hold blocked the confirmed command. After release the preview counted one contact, engagement, finding, report, report version and evidence file, eight local files and three jobs. The files comprised the evidence and seven exports. One report job was still queued.
+- After removal, the scoped database rows, notification, jobs and local files were gone. Client search and global search returned no results. The client and report endpoints returned HTTP 404. The previously linked portal account saw no engagements.
+- The original 25 audit events and five accounts remained. Two erasure events recorded pending storage cleanup and completion. Reprinting the receipt produced identical JSON. The test did not erase earlier audit history, backups or externally delivered copies.
+- Database tests also exercised a separate client, missing objects, obsolete exports, future dates, running jobs, linked AI drafts, saved views and resuming cleanup with and without the original volume marker.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:

@@ -251,6 +251,22 @@ type ClientEngagementSummary = {
 };
 
 type ClientPageData = {
+  erasure?: {
+    templates: number;
+    programmes: number;
+    opportunities: number;
+    riskMatrices: number;
+    slaPolicies: number;
+    contacts: number;
+    engagements: number;
+    findings: number;
+    reports: number;
+    versions: number;
+    evidence: number;
+    holds: number;
+    retainUntil: string | null;
+    blocked: boolean;
+  };
   client: Client;
   contacts: Array<{
     id: string;
@@ -306,6 +322,7 @@ export function ClientPage() {
     canManageContacts = true,
     canCreateEngagement = false,
   } = data.data;
+  const scope = data.data.erasure;
   const preferences = client.reportPreferences ?? {};
   const retention = client.retentionPolicy ?? {};
   return (
@@ -874,6 +891,61 @@ export function ClientPage() {
             </dl>
           )}
         </section>
+        {scope ? (
+          <section className="space-y-3 rounded-xl border bg-paper p-5 text-sm">
+            <h2 className="text-base font-semibold">Client erasure review</h2>
+            <p>
+              Offline removal covers this profile, contacts and portal grants,
+              engagements and their work, local evidence and report exports.
+              Linked comments, saved views, AI drafts and delivery jobs are also
+              removed. Counts include archived records.
+            </p>
+            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {Object.entries({
+                Contacts: scope.contacts,
+                Engagements: scope.engagements,
+                Findings: scope.findings,
+                Reports: scope.reports,
+                "Report versions": scope.versions,
+                "Evidence files": scope.evidence,
+                "Report templates": scope.templates,
+                Programs: scope.programmes,
+                Opportunities: scope.opportunities,
+                "Risk matrices": scope.riskMatrices,
+                "SLA policies": scope.slaPolicies,
+              }).map(([label, n]) => (
+                <ProfileItem key={label} label={label} value={String(n)} />
+              ))}
+            </dl>
+            <p className="font-medium">
+              {scope.blocked
+                ? "Removal blocked."
+                : "No active hold or future retention date recorded."}{" "}
+              Active holds: {scope.holds}. Latest retention date:{" "}
+              {scope.retainUntil
+                ? new Date(scope.retainUntil)
+                    .toISOString()
+                    .replace("T", " ")
+                    .replace("Z", " UTC")
+                : "None set"}
+              .
+            </p>
+            <p>
+              Holds apply until released. Confirm legal and contractual
+              obligations separately. Audit history and shared accounts remain.
+              Check backup expiry, downloaded files and external copies with the
+              operator.
+            </p>
+            <p>
+              Ask the operator to preview local storage and jobs, then obtain
+              approval before removal. Keep the completion receipt.
+            </p>
+            <code className="block break-all rounded bg-muted p-3 text-xs">
+              dingodocs erase-client --org {client.organisationId} --client{" "}
+              {client.id}
+            </code>
+          </section>
+        ) : null}
       </div>
     </>
   );

@@ -180,6 +180,7 @@ type clientEngagementSummary struct {
 }
 
 type clientPage struct {
+	Erasure             *ErasureScope             `json:"erasure,omitempty"`
 	Client              Client                    `json:"client"`
 	Contacts            []contactRow              `json:"contacts"`
 	ContactCount        int                       `json:"contactCount"`
@@ -215,6 +216,13 @@ func (h *handlers) pageClient(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		p := clientPage{Client: c}
+		if authz.Role(actor.Role) == authz.OrganisationOwner {
+			scope, err := clientScope(ctx, q, actor.OrganisationID, id)
+			if err != nil {
+				return err
+			}
+			p.Erasure = &scope
+		}
 		if err := q.QueryRow(ctx, `select count(*)::int from client_contacts
 where organisation_id = $1 and client_id = $2 and deleted_at is null`, actor.OrganisationID, id).Scan(&p.ContactCount); err != nil {
 			return err

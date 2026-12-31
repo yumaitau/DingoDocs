@@ -2,6 +2,8 @@
 
 Treat PostgreSQL and object storage as one recovery set. Pause application writes or use storage and database snapshots with a shared recovery timestamp. Encrypt backups, restrict their service account, record checksums, copy them off-host, and test restoration on a schedule matching the organisation's recovery objectives.
 
+Before restoring access, reconcile [client erasures](client-erasure.md) made after the backup. Database dumps and object archives remain until the operator expires them. Record the actual rotation dates for each store.
+
 ## Backup
 
 1. Record the running release or image digest and check migration state:
