@@ -163,6 +163,27 @@ func TestEvidenceOrgQuotaAndRateLimitDB(t *testing.T) {
 	}
 	firstID := firstResp.Results[0].ID
 
+	// Only a coarse warning is shared. Existing files remain readable over quota.
+	for _, tc := range []struct{ quota, warning string }{
+		{"100", ""}, {"67", ""}, {"66", "near"}, {"60", "full"}, {"59", "full"}, {"0", ""},
+	} {
+		f.env["MAX_EVIDENCE_BYTES_PER_ORG"] = tc.quota
+		f.env["MAX_EVIDENCE_UPLOADS_PER_MINUTE"] = "7"
+		page := f.get("/api/app/findings/engagements/"+engID+"/evidence", cookieA)
+		var data struct {
+			StorageWarning   string
+			UploadsPerMinute int
+			Evidence         []EvidenceRow
+		}
+		if page.Code != 200 || json.Unmarshal(page.Body.Bytes(), &data) != nil ||
+			data.StorageWarning != tc.warning || data.UploadsPerMinute != 7 ||
+			len(data.Evidence) != 1 || data.Evidence[0].ID != firstID {
+			t.Fatalf("quota %s: expected warning %q, rate 7 and existing evidence, got %d %s", tc.quota, tc.warning, page.Code, page.Body.String())
+		}
+	}
+	f.env["MAX_EVIDENCE_BYTES_PER_ORG"] = "100"
+	f.env["MAX_EVIDENCE_UPLOADS_PER_MINUTE"] = "0"
+
 	// Second 60-byte upload pushes total to 120 > 100: must fail with 413 and leak no file.
 	beforeFiles := countFilesUnder(t, f.env["LOCAL_STORAGE_ROOT"])
 	rec = postEvidenceMultipart(t, f.handler, engID, cookieA, "second.txt", "text/plain", bytes.Repeat([]byte("b"), 60))

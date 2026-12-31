@@ -291,7 +291,7 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 			d.moveDown(1)
 			d.color("#52606d")
 			d.setFont("body", 14)
-			d.text(m.ClientName+" | "+m.EngagementReference, 0, "L")
+			d.text(m.ClientName+" | "+m.EngagementReference+" | "+m.versionLabel(), 0, "L")
 			if m.Exam != nil {
 				var parts []string
 				for _, p := range []string{m.Exam.CandidateName, m.Exam.CandidateEmail, m.Exam.OSID} {
@@ -406,7 +406,7 @@ func RenderPDF(m *DocumentModel) ([]byte, error) {
 		d.setFont("body", 8)
 		d.label(or(m.Theme.HeaderLeft, m.OrganisationName), 72, 34, contentW/2, 10, "L")
 		d.label(or(m.Theme.HeaderRight, m.Classification), 72+contentW/2, 34, contentW/2, 10, "R")
-		d.label(or(m.Theme.FooterLeft, m.EngagementReference), 72, footerY, contentW/2, 10, "L")
+		d.label(m.versionLabel()+" | "+or(m.Theme.FooterLeft, m.EngagementReference), 72, footerY, contentW/2, 10, "L")
 		if m.Theme.ShowPageNumbers {
 			d.label(fmt.Sprintf("Page %d of %d", page, total), 72+contentW/2, footerY, contentW/2, 10, "R")
 		}
@@ -736,7 +736,7 @@ func pdfSeverityChart(d *pdfDoc, c Counts, primary string) {
 	barW := math.Min(44, math.Max(16, slotW-16))
 	d.setFont("body", 9)
 	for i, e := range c {
-		barH := math.Max(4, float64(e.Value)/float64(maxVal)*pdfChartHeight)
+		barH := severityBar(e.Value, maxVal, pdfChartHeight, 4)
 		slotX := pdfMarginSide + float64(i)*slotW
 		barX := slotX + (slotW-barW)/2
 		y := baseY - barH

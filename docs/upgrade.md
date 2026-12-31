@@ -1,5 +1,11 @@
 # Upgrade and rollback runbook
 
+## Evidence queues and report revisions
+
+No migration, new setting or permission change is required. Finish pending browser uploads before reloading the application. The new queue is held only on the open Evidence page. The existing defaults remain 10 GiB per organisation and 60 upload attempts per account per minute. At or above the storage limit, existing objects remain available and new uploads need [additional capacity](admin-guide.md#evidence-storage-quotas-and-upload-rate-limits). Check capacity before upgrading a populated installation.
+
+Newly rendered exports include a report version label and omit bars for zero findings. Stored exports are not rewritten. A fresh client rendering can therefore look different from a previously downloaded copy. Use the portal's publication state and version number to identify the current issue. Preserve prior copies according to your records policy.
+
 ## Standard upgrade procedure
 
 1. Read the release notes and inspect any new SQL files in `internal/db/migrations/`. Confirm supported Go (1.26+), PostgreSQL (16+), and Node.js (if building the SPA from source) versions.

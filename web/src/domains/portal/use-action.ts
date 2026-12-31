@@ -51,11 +51,21 @@ export function usePortalAction(
         } else if (redirectOnAuthError(caught)) {
           return;
         }
-        setError(
-          caught instanceof ApiError
-            ? caught.message
-            : "The action could not be completed",
-        );
+        if (
+          caught instanceof ApiError &&
+          caught.code === "upload_rate_limited" &&
+          caught.retryAfter
+        ) {
+          setError(
+            `${caught.message} Retry after ${caught.retryAfter} ${caught.retryAfter === 1 ? "second" : "seconds"}.`,
+          );
+        } else {
+          setError(
+            caught instanceof ApiError
+              ? caught.message
+              : "The action could not be completed",
+          );
+        }
       } finally {
         inFlight.current = false;
         setPending(false);

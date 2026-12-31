@@ -138,6 +138,103 @@ describe("findings workspace sections", () => {
     expect(formatBytes(2048)).toBe("2.0 KB");
   });
 
+  it("keeps the whole selection and submits only the 25 files shown", async () => {
+    respond(201, { results: [{ ok: true, filename: "sent.png" }] });
+    mount(<EvidenceUploadZone engagementId={props.engagementId} assets={[]} />);
+    const files = Array.from(
+      { length: 400 },
+      (_, i) => new File(["x"], `site-${i}.png`),
+    );
+    fireEvent.change(document.querySelector("input[type=file]")!, {
+      target: { files },
+    });
+    expect(screen.getByText(/400 files queued/)).toBeVisible();
+    expect(screen.queryByText("site-25.png")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Upload 25 files" }));
+    expect(await screen.findByText(/375 files queued/)).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(25);
+    expect(screen.getByText("site-25.png")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Remove site-25.png" }));
+    expect(screen.queryByText("site-25.png")).toBeNull();
+    expect(screen.getByText(/374 files queued/)).toBeVisible();
+  });
+
+  it.each([429, 413])(
+    "pauses on %i and preserves the refused and unattempted files",
+    async (status) => {
+      const send = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ results: [{ ok: true, filename: "a.png" }] }),
+        )
+        .mockResolvedValueOnce(
+          status === 429
+            ? Response.json(
+                {
+                  error: {
+                    code: "upload_rate_limited",
+                    message: "Too many uploads.",
+                  },
+                },
+                { status, headers: { "Retry-After": "34" } },
+              )
+            : Response.json(
+                {
+                  results: [
+                    {
+                      ok: false,
+                      filename: "b.png",
+                      error: "Storage quota exceeded",
+                    },
+                  ],
+                },
+                { status },
+              ),
+        );
+      vi.stubGlobal("fetch", send);
+      mount(
+        <EvidenceUploadZone engagementId={props.engagementId} assets={[]} />,
+      );
+      fireEvent.change(document.querySelector("input[type=file]")!, {
+        target: {
+          files: ["a", "b", "c"].map((n) => new File(["x"], n + ".png")),
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Upload 3 files" }));
+      expect(await screen.findByText("a.png uploaded")).toBeVisible();
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("b.png")).toBeVisible();
+      expect(screen.getByText("c.png")).toBeVisible();
+      expect(
+        screen.getByText(
+          status === 429
+            ? /34 seconds.*Remaining files are queued/
+            : /Storage quota exceeded.*Remaining files are queued/,
+        ),
+      ).toBeVisible();
+    },
+  );
+
+  it.each(["near", "full"])(
+    "warns uploaders when storage is %s",
+    async (storageWarning) => {
+      respond(200, {
+        assets: [],
+        evidence: [],
+        canUploadEvidence: true,
+        uploadsPerMinute: 7,
+        storageWarning,
+      });
+      mount(<EvidenceSection {...props} />);
+      expect(await screen.findByText(/7 upload attempts/)).toBeVisible();
+      expect(
+        screen.getByText(
+          storageWarning === "near" ? /almost full/ : /storage is full/,
+        ),
+      ).toBeVisible();
+    },
+  );
+
   it("retains failed files in EvidenceUploadZone after a partial batch upload", async () => {
     let call = 0;
     vi.stubGlobal(

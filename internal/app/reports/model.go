@@ -17,6 +17,13 @@ import (
 
 const maxAssetLines = 10
 
+func (m *DocumentModel) versionLabel() string {
+	if m.Version < 1 {
+		return "Unversioned report"
+	}
+	return "Report version " + strconv.Itoa(m.Version)
+}
+
 // ReportableFindingStatuses mirrors reportableFindingStatuses.
 var ReportableFindingStatuses = []string{
 	"qa_approved", "published", "remediation_in_progress", "ready_for_retest",

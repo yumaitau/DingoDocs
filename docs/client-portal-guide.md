@@ -14,4 +14,8 @@ Shared report versions can be previewed in the browser, downloaded as **PDF** or
 
 When a retest is requested, DingoDocs snapshots the original finding version and the latest remediation submission. The engagement team can schedule and assign the retest, attach evidence, keep internal notes separate from client-visible notes, record a comparison, and select an explicit outcome. They can also cancel it, with a reason you can read, and you are told when that happens. A cancelled retest leaves the finding as it was. Completing a retest versions the finding and creates a draft revision from the latest published report without changing the original report.
 
+If a remediation upload hits the rate limit, wait for the displayed number of seconds and retry. If storage is full, keep the original file and contact the assessment team. A failed upload is not proof of delivery. Check that the filename appears under the finding.
+
+For corrections, comment on the affected finding or contact the team. Check **Reports** for the published version and compare its number with the PDF or Word footer. A superseded copy is historical. Older downloads may have no printed version. Download the intended copy from the portal if unsure.
+
 Use organisation-approved channels for urgent disclosure. Do not include credentials in filenames, comments, or support messages. Revoke unfamiliar sessions from **Security** and notify the engagement contact immediately.

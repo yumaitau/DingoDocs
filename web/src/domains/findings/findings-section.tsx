@@ -156,6 +156,7 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   const encodedEngagementId = encodeURIComponent(engagementId);
   const [search, setSearch] = useState("");
   const [severityFilter, setSeverityFilter] = useState("");
+  const [showAllIssues, setShowAllIssues] = useState(false);
   const [statusFilter, setStatusFilter] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const { data } = useQuery({
@@ -219,6 +220,8 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
   );
   if (!data) return null;
   const { findings: rows, templates, evidence, qaIssues } = data;
+  const issuePreview = 5;
+  const remainingIssues = qaIssues.length - issuePreview;
   const canAuthor = data.canAuthorFindings ?? true;
   const canApprove = data.canApproveFindings ?? true;
   const canTransition = canAuthor || canApprove;
@@ -266,14 +269,28 @@ export function FindingsSection({ engagementId }: WorkspaceSectionProps) {
         <section className="rounded-xl border border-amber-200 bg-amber-50 p-5">
           <h2 className="font-semibold text-amber-950">QA lint</h2>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-950">
-            {qaIssues.map((issue) => (
-              <li
-                key={`${issue.code}:${issue.findingId ?? ""}:${issue.message}`}
-              >
-                {issue.message}
-              </li>
-            ))}
+            {(showAllIssues ? qaIssues : qaIssues.slice(0, issuePreview)).map(
+              (issue) => (
+                <li
+                  key={`${issue.code}:${issue.findingId ?? ""}:${issue.message}`}
+                >
+                  {issue.message}
+                </li>
+              ),
+            )}
           </ul>
+          {remainingIssues > 0 ? (
+            <button
+              type="button"
+              className="mt-2 text-sm font-medium underline"
+              aria-expanded={showAllIssues}
+              onClick={() => setShowAllIssues(!showAllIssues)}
+            >
+              {showAllIssues
+                ? "Show fewer issues"
+                : `Show ${remainingIssues} more ${remainingIssues === 1 ? "issue" : "issues"}`}
+            </button>
+          ) : null}
         </section>
       ) : null}
 

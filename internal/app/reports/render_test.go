@@ -75,6 +75,34 @@ func fixtureModel() *DocumentModel {
 
 const onePixelPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII="
 
+func TestExportReportVersion(t *testing.T) {
+	m := fixtureModel()
+	m.Version = 12
+	m.Theme.ShowPageNumbers = false
+	for _, cover := range []bool{true, false} {
+		if !cover {
+			m.Sections = m.Sections[1:]
+		}
+		docx := assertValidZipXML(t, mustRender(t, m, "docx"))
+		texts := map[string]string{
+			"PDF":         pdfText(pdfRuns(t, mustRender(t, m, "pdf"))),
+			"Word footer": docx["word/footer1.xml"],
+			"HTML":        RenderHTML(m),
+			"Markdown":    RenderMarkdown(m),
+			"PowerPoint":  assertValidZipXML(t, mustRender(t, m, "pptx"))["ppt/slides/slide1.xml"],
+			"Excel":       assertValidZipXML(t, mustRender(t, m, "xlsx"))["xl/worksheets/sheet1.xml"],
+		}
+		if cover {
+			texts["Word cover"] = docx["word/document.xml"]
+		}
+		for format, content := range texts {
+			if !strings.Contains(content, "Report version 12") {
+				t.Errorf("%s missing report version (cover=%t)", format, cover)
+			}
+		}
+	}
+}
+
 func TestGoldenMarkdown(t *testing.T) {
 	want, err := os.ReadFile("testdata/starter-report.golden.txt")
 	if err != nil {
@@ -859,6 +887,19 @@ func TestPaleBrandColoursStayReadableAsText(t *testing.T) {
 	html := RenderHTML(m)
 	if !strings.Contains(html, ".kicker{color:"+readableOnWhite("#f2c14e")) || !strings.Contains(html, "border-left:5px solid var(--accent)") {
 		t.Error("HTML should darken accent text and keep the accent for borders")
+	}
+}
+
+func TestZeroCountsDoNotDrawSeverityBars(t *testing.T) {
+	m := fixtureModel()
+	m.SeverityCounts = Counts{{"critical", 0}, {"high", 1}, {"medium", 100}}
+	html := RenderHTML(m)
+	if !strings.Contains(html, `width="44" height="0"`) || !strings.Contains(html, `width="44" height="4"`) {
+		t.Error("expected no bar for zero and a visible bar for a small positive count")
+	}
+	word := assertValidZipXML(t, mustRender(t, m, "docx"))["word/document.xml"]
+	if strings.Count(word, "█") != 21 {
+		t.Error("expected Word bar lengths 0, 1 and 20")
 	}
 }
 

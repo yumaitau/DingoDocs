@@ -663,6 +663,8 @@ type EvidenceSectionData struct {
 	Assets                []engagementAsset `json:"assets"`
 	CanUploadEvidence     bool              `json:"canUploadEvidence"`
 	UploadClassifications []string          `json:"uploadClassifications,omitempty"`
+	StorageWarning        string            `json:"storageWarning,omitempty"`
+	UploadsPerMinute      int               `json:"uploadsPerMinute,omitempty"`
 }
 
 // GET /api/app/findings/engagements/{id}/evidence
@@ -676,6 +678,7 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 	var assets []engagementAsset
 	var canUpload bool
 	var viewer EvidenceActor
+	var data EvidenceSectionData
 	err = x.run(r, a, func(ctx context.Context) error {
 		roles, err := x.checker.RolesForOperation(ctx, a.UserID, a.OrganisationID, engagementID)
 		if err != nil {
@@ -687,6 +690,13 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		viewer = actor
+		if canUpload {
+			data.UploadsPerMinute, _ = MaxEvidenceUploadsPerMinute(x.evidence.getenv)
+			data.StorageWarning, err = x.evidence.storageWarning(ctx, a.OrganisationID)
+			if err != nil {
+				return err
+			}
+		}
 		if rows, err = x.evidence.ListEngagement(ctx, actor, engagementID); err != nil {
 			return err
 		}
@@ -697,7 +707,8 @@ func (x *actions) evidenceSection(w http.ResponseWriter, r *http.Request) {
 		x.writeErr(w, r, err)
 		return
 	}
-	data := EvidenceSectionData{Evidence: make([]EvidenceRow, len(rows)), Assets: assets, CanUploadEvidence: canUpload}
+	data.Evidence = make([]EvidenceRow, len(rows))
+	data.Assets, data.CanUploadEvidence = assets, canUpload
 	if canUpload {
 		if viewer.CanViewRestricted {
 			data.UploadClassifications = []string{"restricted", "internal", "client_visible"}

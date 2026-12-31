@@ -4,6 +4,12 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (late December 2026)
 
+### Uploads and report corrections
+
+- Staff can queue large evidence selections, review and submit 25 files at a time, remove mistakes and retry after a limit refusal. The Evidence page warns at 90% storage usage. Staff and portal users see the retry delay when supplied.
+- Long finding QA lists show five issues initially and expand on demand.
+- Newly rendered reports identify their revision, including PDF and Word footers. Zero-count severity categories no longer draw a bar in PDF, Word or HTML.
+
 ### Added
 
 - **Read-only evidence object integrity audit CLI (`dingodocs verify-evidence`):** Added `dingodocs verify-evidence [--org <uuid>] [--include-deleted] [--json]` to verify every active (non-destroyed) stored evidence file against `evidence.size_bytes` and `evidence.sha256` without modifying the database or object storage (checking storage read health first, paginating in batches, streaming SHA-256 verification in constant memory, skipping `retention_status` of `destroyed` or `deletion_pending`, and distinguishing `missing_object`, `storage_error`, `read_error`, `size_mismatch`, `missing_checksum`, and `checksum_mismatch` across local, S3, and Azure storage, including fixing `S3.Exists` so 403/500 errors are reported as `storage_error` instead of `missing_object` in both `verify-evidence` and `verify-report-exports`). Exits `0` when clean and `1` when discrepancies are found, giving operators a direct integrity check after server moves or backup restores alongside `dingodocs verify-report-exports`.

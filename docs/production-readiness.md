@@ -274,6 +274,23 @@ Run against a live production-mode `bin/dingodocs serve` instance (`NODE_ENV=pro
 - **Dedicated one-click finding split / merge workflow:** Remains a future UX enhancement (no data-loss or security gap).
 - **Binary evidence archive export/import:** Organisation JSON exports intentionally exclude raw evidence files (`evidence binaries skipped=N`); full server-to-server migration including evidence files uses the coordinated PostgreSQL + storage backup/restore procedure in [Backup and restore](backup-restore.md) followed by `dingodocs verify-evidence` and `dingodocs verify-report-exports`.
 
+## Twelfth real-user round (31 December 2026)
+
+Ran the embedded SPA against disposable PostgreSQL 16 and local storage, starting at `090fbd7`. All accounts, client records, notes, screenshots and scanner data were synthetic. Additional accounts and the portal grant were local fixtures.
+
+**Evidence upload and recovery**
+
+- Selecting 400 PNGs originally retained only 25. After two batches of 25, the third saved 10 and repeated a rate error 15 times. In the revised UI, selecting 400 kept all 400 queued, with 25 shown for review. At the default rate, the first refusal paused the batch and displayed the server's delay. The remaining 338 were sent in reviewed batches with a temporary limit of 500 attempts per minute. All 475 screenshots across both runs appeared in the register.
+- Simulated an over-quota upgrade by lowering the cap below 186,458 stored bytes. New uploads failed while all 60 existing objects passed `verify-evidence`. Raising the cap let the queued 15 upload. With a 240,000-byte test cap the revised page warned before the next batch, saved two files, then paused at the first refusal. The quota test also covers 90%, full, over-limit, disabled and post-destruction states.
+- The 475 unreferenced screenshots originally produced 11,470 pixels of QA warnings above the findings editor. After the retention drill, the revised list opened at five issues (220 pixels), expanded to all 474 and collapsed to five again.
+
+**Client work and records**
+
+- Created three overlapping January engagements for separate clients. The consultant assigned to one saw only that engagement in the list and import selector. Entered two days of field notes after reconnecting. An unterminated CSV field was rejected. The corrected file with a quoted comma and multiline description imported two drafts.
+- Published and shared a report, posted a client dispute, returned the finding for correction with an authorised reason, changed High to Medium and repeated independent review. The same reviewer could not also give finding QA approval. The portal showed the newly shared version 2 as published and version 1 as superseded. A subsequent unshared draft did not appear there.
+- Read the client PDF and DOCX downloads. The original report lacked a printed version. The replacement showed version 2, one Medium finding and the corresponding recommendation. `verify-report-exports` checked 14 objects across the two versions. Zero-count chart bars were visible in the Word copy. The next draft Word export showed only the Medium bar. Regression tests distinguish zero from a small positive count.
+- Requested a retest as the client, scheduled and completed it as staff, then backdated the synthetic attempt by one year. The portal retained its outcome and shared note. With two expired evidence files, placing a hold reduced the purge preview from two to one. Confirming the purge destroyed only the unheld file. The remaining 475 objects, including the scanner archive, passed verification. This checks evidence retention, not complete erasure of all client data or legal compliance.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:

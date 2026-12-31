@@ -192,6 +192,39 @@ describe("FindingsSection", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps long QA lists out of the way without dropping issues", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          findings: [],
+          templates: [],
+          evidence: [],
+          assets: [],
+          captionImages: {},
+          qaIssues: Array.from({ length: 475 }, (_, i) => ({
+            code: "unused",
+            message: `Unused screenshot ${i + 1}`,
+          })),
+        }),
+      ),
+    );
+    renderRoutes(
+      [
+        {
+          path: "/engagements/:id",
+          element: <FindingsSection {...engagementProps} />,
+        },
+      ],
+      `/engagements/${engagementProps.engagementId}`,
+    );
+    expect(await screen.findByText("Unused screenshot 1")).toBeVisible();
+    const toggle = screen.getByText("Show 470 more issues");
+    expect(screen.queryByText("Unused screenshot 475")).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText("Unused screenshot 475")).toBeVisible();
+  });
+
   it("renders QA lint issues, creates a finding with assets, and submits bulk updates", async () => {
     const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
     vi.stubGlobal(

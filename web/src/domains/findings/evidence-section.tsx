@@ -18,6 +18,7 @@ import { canInlinePreviewEvidence } from "@/lib/evidence";
 import {
   authRecoveryForError,
   type AuthRecovery,
+  useUnsavedChangesWarning,
 } from "@/lib/use-unsaved-changes";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import {
@@ -47,6 +48,8 @@ type SectionData = {
   evidence: EvidenceRow[];
   assets: Array<{ id: string; name: string }>;
   canUploadEvidence?: boolean;
+  storageWarning?: "near" | "full";
+  uploadsPerMinute?: number;
   uploadClassifications?: string[];
 };
 
@@ -94,6 +97,9 @@ export function EvidenceSection({ engagementId }: WorkspaceSectionProps) {
     <div className="space-y-6">
       {canUpload ? (
         <EvidenceUploadZone
+          key={engagementId}
+          storageWarning={data.storageWarning}
+          uploadsPerMinute={data.uploadsPerMinute}
           engagementId={engagementId}
           assets={data.assets}
           uploadClassifications={data.uploadClassifications}
@@ -524,11 +530,15 @@ function errorMessage(error: UploadResponse["error"]) {
   return typeof error === "string" ? error : error?.message;
 }
 
+const batchSize = 25;
+
 export function EvidenceUploadZone({
+  storageWarning,
+  uploadsPerMinute,
   engagementId,
   assets,
   uploadClassifications,
-}: {
+}: Pick<SectionData, "storageWarning" | "uploadsPerMinute"> & {
   engagementId: string;
   assets: Array<{ id: string; name: string }>;
   uploadClassifications?: string[];
@@ -545,9 +555,14 @@ export function EvidenceUploadZone({
   const [authRecovery, setAuthRecovery] = useState<AuthRecovery | null>(null);
   const [pending, startTransition] = useTransition();
 
+  const batchFiles = files.slice(0, batchSize);
+  useUnsavedChangesWarning(files.length > 0);
+
   function addFiles(items: FileList | null) {
-    if (!items) return;
-    setFiles((current) => [...current, ...Array.from(items)].slice(0, 25));
+    if (!items?.length || inFlight.current) return;
+    const selected = Array.from(items);
+    setFiles((current) => current.concat(selected));
+    if (inputRef.current) inputRef.current.value = "";
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -569,7 +584,7 @@ export function EvidenceUploadZone({
             return next;
           });
         };
-        for (const file of files) {
+        for (const file of batchFiles) {
           const body = new FormData();
           for (const [key, value] of formData) body.append(key, value);
           body.append("files", file);
@@ -594,9 +609,31 @@ export function EvidenceUploadZone({
                       code: payload.code,
                       message: payload.message,
                     };
-              const recovery = authRecoveryForError(
-                new ApiError(response.status, bodyForError),
-              );
+              const error = new ApiError(response.status, bodyForError);
+              if (response.status === 429) {
+                const seconds = Number(response.headers.get("Retry-After"));
+                const retry =
+                  Number.isFinite(seconds) && seconds > 0
+                    ? ` Retry after ${seconds} ${seconds === 1 ? "second" : "seconds"}.`
+                    : "";
+                collected.push({
+                  ok: false,
+                  filename: file.name,
+                  error: `${error.message}${retry} Upload paused. Remaining files are queued.`,
+                });
+                break;
+              }
+              // A per-file 413 result is a quota refusal. A request-size
+              // error has an error envelope and need not stop smaller files.
+              if (response.status === 413 && payload.results?.length) {
+                const result = payload.results[0];
+                collected.push({
+                  ...result,
+                  error: `${result.error ?? "Storage quota exceeded."} Upload paused. Remaining files are queued.`,
+                });
+                break;
+              }
+              const recovery = authRecoveryForError(error);
               if (recovery) {
                 setAuthRecovery(recovery);
                 removeSucceeded();
@@ -639,12 +676,28 @@ export function EvidenceUploadZone({
       <div>
         <h2 className="font-semibold">Upload evidence</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Add up to 25 files. The server verifies file signatures, hashes
-          content, detects duplicates, and queues malware scanning.
+          Upload up to 25 files at a time. Keep this tab open and stay on
+          Evidence until the queue is empty. The server verifies file
+          signatures, hashes content, detects duplicates, and queues malware
+          scanning.
         </p>
+        {uploadsPerMinute ? (
+          <p className="mt-1 text-sm text-slate-600">
+            Limit per account across this organisation: {uploadsPerMinute}{" "}
+            upload {uploadsPerMinute === 1 ? "attempt" : "attempts"} per minute.
+          </p>
+        ) : null}
+        {storageWarning ? (
+          <p role="alert" className="mt-2 text-sm text-amber-800">
+            {storageWarning === "full"
+              ? "Evidence storage is full. Existing files are unaffected. Ask an administrator to make space before uploading."
+              : "Evidence storage is almost full. Contact an administrator before a large upload."}
+          </p>
+        ) : null}
       </div>
       <button
         type="button"
+        disabled={pending}
         onClick={() => inputRef.current?.click()}
         onDragEnter={(event) => {
           event.preventDefault();
@@ -680,19 +733,50 @@ export function EvidenceUploadZone({
         accept="image/png,image/jpeg,image/webp,video/mp4,text/plain,text/csv,application/json,application/xml,application/pdf,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.tcpdump.pcap,application/yaml"
       />
       {files.length ? (
-        <ul className="grid gap-1 text-sm" aria-label="Files ready to upload">
-          {files.map((file, index) => (
-            <li
-              key={`${file.name}-${index}`}
-              className="flex justify-between gap-4"
+        <>
+          <div className="flex items-center justify-between gap-3 text-sm">
+            <p role="status">
+              {files.length} {files.length === 1 ? "file" : "files"} queued.{" "}
+              {files.length > batchSize
+                ? "Only the first 25 shown below will be sent."
+                : ""}
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={pending}
+              onClick={() => setFiles([])}
             >
-              <span className="truncate">{file.name}</span>
-              <span className="shrink-0 text-xs text-slate-500">
-                {formatBytes(file.size)}
-              </span>
-            </li>
-          ))}
-        </ul>
+              Clear queue
+            </Button>
+          </div>
+          <ul className="grid gap-1 text-sm" aria-label="Files ready to upload">
+            {batchFiles.map((file, index) => (
+              <li
+                key={`${file.name}-${index}`}
+                className="flex justify-between gap-4"
+              >
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  {file.name}
+                </span>
+                <span className="shrink-0 text-xs text-slate-500">
+                  {formatBytes(file.size)}
+                </span>
+                <button
+                  type="button"
+                  className="text-xs underline"
+                  aria-label={`Remove ${file.name}`}
+                  disabled={pending}
+                  onClick={() =>
+                    setFiles((current) => current.filter((_, i) => i !== index))
+                  }
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
       ) : null}
       <div className="grid gap-3 md:grid-cols-3">
         <label className="text-sm font-medium">
@@ -738,7 +822,7 @@ export function EvidenceUploadZone({
       <Button type="submit" disabled={!files.length || pending}>
         {pending
           ? "Uploading…"
-          : `Upload ${files.length || ""} file${files.length === 1 ? "" : "s"}`}
+          : `Upload ${batchFiles.length || ""} file${batchFiles.length === 1 ? "" : "s"}`}
       </Button>
       <div aria-live="polite" className="space-y-1 text-sm">
         {results.map((result, index) => (

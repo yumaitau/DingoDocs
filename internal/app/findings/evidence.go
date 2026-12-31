@@ -214,9 +214,8 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 			}
 		}
 		if orgQuota > 0 {
-			var used int64
-			if err := q.QueryRow(ctx, `select coalesce(sum(size_bytes), 0)::bigint from evidence
-where organisation_id = $1 and retention_status <> 'destroyed'`, a.OrganisationID).Scan(&used); err != nil {
+			used, err := evidenceStorageUsed(ctx, q, a.OrganisationID)
+			if err != nil {
 				return err
 			}
 			incoming := int64(len(in.Bytes))
@@ -274,9 +273,8 @@ where e.id = $1 and e.organisation_id = $2 and e.deleted_at is null and c.delete
 			if _, err := q.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, "evidence-quota:"+a.OrganisationID); err != nil {
 				return err
 			}
-			var used int64
-			if err := q.QueryRow(ctx, `select coalesce(sum(size_bytes), 0)::bigint from evidence
-where organisation_id = $1 and retention_status <> 'destroyed'`, a.OrganisationID).Scan(&used); err != nil {
+			used, err := evidenceStorageUsed(ctx, q, a.OrganisationID)
+			if err != nil {
 				return err
 			}
 			if stored.Size > orgQuota || used > orgQuota-stored.Size {

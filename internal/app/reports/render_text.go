@@ -219,7 +219,7 @@ func RenderHTML(m *DocumentModel) string {
 		}
 		b.WriteString("</div></section>")
 	}
-	b.WriteString("</main></body></html>")
+	b.WriteString(`<footer class="meta">` + m.versionLabel() + "</footer></main></body></html>")
 	return b.String()
 }
 
@@ -240,7 +240,7 @@ func renderHTMLSection(m *DocumentModel, d SectionDefinition, content *string) s
 		if deref(m.Tagline) != "" {
 			b.WriteString(`<p class="meta">` + escapeHTML(*m.Tagline) + "</p>")
 		}
-		b.WriteString("<h1>" + escapeHTML(m.Title) + `</h1><p class="meta">` + escapeHTML(m.ClientName) + " | " + escapeHTML(m.EngagementReference) + "</p>")
+		b.WriteString("<h1>" + escapeHTML(m.Title) + `</h1><p class="meta">` + escapeHTML(m.ClientName) + " | " + escapeHTML(m.EngagementReference) + " | " + m.versionLabel() + "</p>")
 		if deref(m.StartDate) != "" || deref(m.EndDate) != "" {
 			b.WriteString(`<p class="meta">Testing window: ` + escapeHTML(or(m.StartDate, "not recorded")) + " – " + escapeHTML(or(m.EndDate, "not recorded")) + "</p>")
 		}
@@ -455,6 +455,14 @@ func htmlCellTable(headers []tableCell, rows [][]tableCell) string {
 	return b.String()
 }
 
+// Keep small positive counts visible without suggesting findings where there are none.
+func severityBar(value, highest int, scale, minimum float64) float64 {
+	if value <= 0 {
+		return 0
+	}
+	return math.Max(minimum, float64(value)/float64(highest)*scale)
+}
+
 func htmlSeverityChart(c Counts, primary string) string {
 	highest := 1
 	for _, e := range c {
@@ -465,7 +473,7 @@ func htmlSeverityChart(c Counts, primary string) string {
 	const chartHeight = 130.0
 	var bars strings.Builder
 	for i, e := range c {
-		barHeight := math.Max(4, float64(e.Value)/float64(highest)*chartHeight)
+		barHeight := severityBar(e.Value, highest, chartHeight, 4)
 		x := 40 + i*72
 		y := 20 + chartHeight - barHeight
 		fmt.Fprintf(&bars, `<rect x="%d" y="%s" width="44" height="%s" fill="%s"/><text x="%d" y="%s" text-anchor="middle" font-size="12" fill="#17202a">%d</text><text x="%d" y="%s" text-anchor="middle" font-size="11" fill="#53616d">%s</text>`,
@@ -479,6 +487,7 @@ func RenderMarkdown(m *DocumentModel) string {
 	m = printableModel(m)
 	out := []string{
 		"# " + m.Title, "",
+		m.versionLabel(), "",
 		"**Client:** " + m.ClientName,
 		"**Engagement:** " + m.EngagementName + " (" + m.EngagementReference + ")",
 		"**Classification:** " + m.Classification, "",

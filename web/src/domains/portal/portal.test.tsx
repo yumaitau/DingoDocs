@@ -534,6 +534,32 @@ describe("portal engagement page", () => {
       expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
+  it("shows the retry delay after a remediation upload is rate limited", async () => {
+    mockFetch((url) =>
+      url.pathname.endsWith("/upload-remediation-evidence")
+        ? Response.json(
+            {
+              error: {
+                code: "upload_rate_limited",
+                message: "Too many uploads.",
+              },
+            },
+            { status: 429, headers: { "Retry-After": "17" } },
+          )
+        : engagementData(),
+    );
+    renderAt(
+      `/portal/engagements/${engagementId}`,
+      "/portal/engagements/:id",
+      <PortalEngagementPage />,
+    );
+    const form = (
+      await screen.findByRole("button", { name: "Upload evidence" })
+    ).closest("form")!;
+    fireEvent.submit(form);
+    expect(await within(form).findByText(/17 seconds/)).toBeVisible();
+  });
+
   it("lists the files sent for a finding, and offers Jira only when connected", async () => {
     const data = engagementData();
     data.jiraConnected = false;

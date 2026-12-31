@@ -176,7 +176,7 @@ func renderXLSX(m *DocumentModel) []byte {
 		}
 		fmt.Fprintf(&cols, `<col min="%d" max="%d" width="%d" customWidth="1"/>`, c+1, c+1, min(60, max(longest, len(header))+3))
 	}
-	sheet := xmlHeader + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>` + cols.String() + `</cols><sheetData>` + sheetRows.String() + `</sheetData></worksheet>`
+	sheet := xmlHeader + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>` + cols.String() + `</cols><sheetData>` + sheetRows.String() + `</sheetData><headerFooter><oddFooter>&amp;C` + m.versionLabel() + `</oddFooter></headerFooter></worksheet>`
 	return createStoredZip([]zipEntry{
 		{"[Content_Types].xml", []byte(xmlHeader + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -268,7 +268,7 @@ func pptxSlide(index int, title, body string) string {
 }
 
 func renderPPTX(m *DocumentModel) []byte {
-	slides := []string{pptxSlide(1, m.Title, m.ClientName+" · "+m.EngagementReference+"\n"+m.Classification)}
+	slides := []string{pptxSlide(1, m.Title, m.ClientName+" · "+m.EngagementReference+"\n"+m.versionLabel()+"\n"+m.Classification)}
 	for _, c := range m.SeverityCounts {
 		title := displayLabel(c.Key) + " findings"
 		body, used := fmt.Sprintf("%d finding(s)\n", c.Value), 2
@@ -723,7 +723,7 @@ func (w *docxWriter) severityBars(c Counts, primary, primaryText string) {
 	var b strings.Builder
 	fmt.Fprintf(&b, `<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa"/><w:tblInd w:w="120" w:type="dxa"/>%s</w:tblPr><w:tblGrid><w:gridCol w:w="%d"/><w:gridCol w:w="%d"/></w:tblGrid>`, w.textWidth(), docxBorders, labelWidth, barWidth)
 	for _, e := range c {
-		bars := int(math.Max(1, math.Round(float64(e.Value)/float64(highest)*20)))
+		bars := int(math.Round(severityBar(e.Value, highest, 20, 1)))
 		fmt.Fprintf(&b, `<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/>%s</w:tcPr><w:p><w:pPr><w:keepNext/>%s</w:pPr>%s</w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF3F6"/>%s</w:tcPr><w:p><w:pPr><w:keepNext/>%s</w:pPr>%s</w:p></w:tc></w:tr>`,
 			labelWidth, docxCellMargins, docxCellSpacing, run(fmt.Sprintf("%s: %d", displayLabel(e.Key), e.Value), `<w:b/><w:color w:val="`+primaryText+`"/>`),
 			barWidth, docxCellMargins, docxCellSpacing, run(strings.Repeat("█", bars), `<w:color w:val="`+primary+`"/>`))
@@ -790,7 +790,7 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 				w.para(`<w:spacing w:after="200"/>`, run(*m.Tagline, `<w:color w:val="`+muted+`"/><w:sz w:val="22"/>`+fontProps(m.Theme.BodyFont)))
 			}
 			w.para(`<w:spacing w:after="240"/>`, run(m.Title, `<w:b/><w:color w:val="`+primary+`"/><w:sz w:val="58"/>`+fontProps(m.Theme.HeadingFont)))
-			w.para(`<w:spacing w:after="240"/>`, run(m.ClientName+" | "+m.EngagementReference, `<w:color w:val="`+muted+`"/><w:sz w:val="28"/>`+fontProps(m.Theme.BodyFont)))
+			w.para(`<w:spacing w:after="240"/>`, run(m.ClientName+" | "+m.EngagementReference+" | "+m.versionLabel(), `<w:color w:val="`+muted+`"/><w:sz w:val="28"/>`+fontProps(m.Theme.BodyFont)))
 			if deref(m.StartDate) != "" || deref(m.EndDate) != "" {
 				w.para(`<w:spacing w:after="200"/>`, run("Testing window: "+or(m.StartDate, "not recorded")+" - "+or(m.EndDate, "not recorded"),
 					`<w:color w:val="`+muted+`"/><w:sz w:val="22"/>`+fontProps(m.Theme.BodyFont)))
@@ -851,7 +851,7 @@ func RenderDOCX(m *DocumentModel) ([]byte, error) {
 		header += `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>` + run(*m.Theme.Watermark, `<w:b/><w:color w:val="D9E0E5"/><w:sz w:val="36"/>`) + `</w:p>`
 	}
 	header += `</w:hdr>`
-	footerRuns := run(or(m.Theme.FooterLeft, m.EngagementReference), furniture)
+	footerRuns := run(m.versionLabel()+" | "+or(m.Theme.FooterLeft, m.EngagementReference), furniture)
 	if m.Theme.ShowPageNumbers {
 		mp := rPr(furniture)
 		field := func(code string) string {

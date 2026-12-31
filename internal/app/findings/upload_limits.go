@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"dingodocs/internal/apperr"
+	"dingodocs/internal/db"
 )
 
 const (
@@ -27,6 +29,33 @@ const (
 	uploadRateWindowSeconds            = 60
 	maxUploadRateEntries               = 50_000
 )
+
+func evidenceStorageUsed(ctx context.Context, q db.Querier, organisationID string) (int64, error) {
+	var used int64
+	err := q.QueryRow(ctx, `select coalesce(sum(size_bytes), 0)::bigint from evidence
+where organisation_id = $1 and retention_status <> 'destroyed'`, organisationID).Scan(&used)
+	return used, err
+}
+
+// Return only a coarse warning. Uploaders may have access to just one engagement.
+// A malformed upload setting must not prevent reading existing evidence.
+func (s *EvidenceService) storageWarning(ctx context.Context, organisationID string) (string, error) {
+	limit, err := MaxEvidenceBytesPerOrg(s.getenv)
+	if err != nil || limit == 0 {
+		return "", nil
+	}
+	used, err := evidenceStorageUsed(ctx, s.d.DB.Q(ctx), organisationID)
+	if err != nil {
+		return "", err
+	}
+	if used >= limit {
+		return "full", nil
+	}
+	if limit-used <= limit/10 {
+		return "near", nil
+	}
+	return "", nil
+}
 
 // StorageQuotaExceededError returns a 413 error when an evidence upload would
 // exceed the organisation's configured storage quota. Client-facing callers
