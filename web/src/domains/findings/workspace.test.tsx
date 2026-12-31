@@ -321,11 +321,14 @@ describe("findings workspace sections", () => {
     expect(
       within(alert).getByRole("link", { name: /sign in in a new tab/i }),
     ).toHaveAttribute("href", expect.stringMatching(/^\/sign-in\?next=/));
+    // The recovery alert can render before the upload transition finishes.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Upload 2 files" }),
+      ).toBeEnabled(),
+    );
     expect(assignSpy).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(
-      screen.getByRole("button", { name: "Upload 2 files" }),
-    ).toBeEnabled();
   });
 
   it("surfaces ApiError messages from intel enrichment", async () => {
@@ -1091,6 +1094,11 @@ describe("findings workspace sections", () => {
     expect(
       within(alert).getByRole("link", { name: /sign in in a new tab/i }),
     ).toHaveAttribute("target", "_blank");
+    await waitFor(() =>
+      expect(
+        within(form).getByRole("button", { name: "Upload 2 files" }),
+      ).toBeEnabled(),
+    );
     expect(assignSpy).not.toHaveBeenCalled();
     // First file uploaded; second and third remain queued with metadata intact
     // without triggering an unauthenticated refetch that would unmount the form.
