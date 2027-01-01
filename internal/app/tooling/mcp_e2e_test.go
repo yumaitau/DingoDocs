@@ -47,7 +47,7 @@ func serveMCP(t *testing.T, database *db.DB, url string, observe func(*http.Requ
 		t.Fatal(err)
 	}
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
-	env := map[string]string{"DATABASE_URL": url, "PORT": port}
+	env := map[string]string{"DATABASE_URL": url, "PORT": port, "LOCAL_STORAGE_ROOT": t.TempDir()}
 	cfg, err := config.FromEnv(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)

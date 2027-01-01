@@ -2364,6 +2364,13 @@ describe("Managed engagement workspace sections", () => {
         screen.getByText("No timeline events match the active filter."),
       ).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+      choose("Detection", "__none__");
+      expect(screen.getByText("Showing 3 of 3 events")).toBeInTheDocument();
+      choose("Detection", "missed");
+      expect(
+        screen.getByText("No timeline events match the active filter."),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Reset" }));
       choose("Tool used", "Sliver");
       expect(screen.getByText("Showing 1 of 3 events")).toBeInTheDocument();
       expect(screen.getByText("Description two")).toBeInTheDocument();

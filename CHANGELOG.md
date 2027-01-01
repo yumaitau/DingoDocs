@@ -4,6 +4,11 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (January 2027)
 
+### Detection coverage
+
+- **Detection** on the Timeline tab counts log entries by outcome, gives the median time to detect with the number of entries it rests on, and lists every ATT&CK technique with its outcomes, missed ones first. Entries without a recorded outcome are shown as such and never count as missed. The log's detection filter can find them too.
+- Reports have a **detection** block with the same figures, in all export formats. The purple team starter includes it. Only client visible entries count, and staff see how many are left out. Existing reports and saved templates do not change. No migration is required.
+
 ### Corrected claims and instructions
 
 - **Do not rotate `BETTER_AUTH_SECRET` on a schedule.** Earlier administrator manuals told you to, every 180 days. A change makes every authenticator secret and backup code unreadable and locks out everybody who uses them. The manual now has a procedure, tried on one development server, and says what has not been tried. If this has just happened, the old secret was not exposed and nobody has enrolled again, put the old secret back. Otherwise follow the manual.

@@ -2304,7 +2304,7 @@ function TimelineSection({
         }
         if (
           detectionFilter &&
-          (entry.detectionStatus ?? "") !== detectionFilter
+          (entry.detectionStatus || noValue) !== detectionFilter
         ) {
           return false;
         }
@@ -2545,6 +2545,7 @@ function TimelineSection({
                     </option>
                   ),
                 )}
+                <option value={noValue}>Not recorded</option>
               </select>
             </div>
             {valueFilters.map((filter) => (
