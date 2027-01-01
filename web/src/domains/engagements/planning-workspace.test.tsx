@@ -993,6 +993,43 @@ describe("EngagementPage", () => {
   // longer than a query waits, which says nothing about the page.
   beforeAll(() => import("@/domains/findings/workspace"), 30_000);
 
+  it("keeps the spelling of the client's name on Overview", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          engagement: {
+            name: "Site check",
+            health: "on_track",
+            reference: "SITE",
+            type: "web application",
+            status: "testing",
+            securityClassification: "Confidential",
+            startDate: null,
+            endDate: null,
+            reportingDeadline: null,
+          },
+          clientName: "North-west co-operative",
+          counts: { findings: 0, evidence: 0, tasks: 0, members: 1 },
+          nextStatuses: [],
+          organisationId: "org-1",
+          userId: "user-1",
+          timeZone: "UTC",
+        }),
+      ),
+    );
+    renderRoutes(
+      [{ path: "/engagements/:id", element: <EngagementPage /> }],
+      "/engagements/eng-1",
+    );
+    expect(
+      await screen.findByText("North-west co-operative", { selector: "dd" }),
+    ).not.toHaveClass("capitalize");
+    expect(screen.getByText("web application", { selector: "dd" })).toHaveClass(
+      "capitalize",
+    );
+  });
+
   it.each([
     ["evidence", 503],
     ["engagement", "offline"],
