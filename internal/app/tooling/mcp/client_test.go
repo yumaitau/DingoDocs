@@ -280,3 +280,20 @@ func TestListToolsReportTheFullTotal(t *testing.T) {
 		}
 	}
 }
+
+// An older server does not send a total; the tool must not hide that.
+func TestListToolsSayWhenTheServerGivesNoTotal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"1"}],"requestId":null}`))
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, fixtureKey)
+	got, err := c.ListNotes(context.Background(), "x", "")
+	if err != nil || !strings.HasPrefix(jsonv.Stringify(got, ""), `{"data":[{"id":"1"}],"notice":"This DingoDocs server does not say how long the list is`) {
+		t.Errorf("%v %v", jsonv.Stringify(got, ""), err)
+	}
+	if got, err := c.ListNotes(context.Background(), "x", "2"); err == nil || !strings.Contains(err.Error(), "Update the server") {
+		t.Errorf("page 2 repeated page 1: %v %v", got, err)
+	}
+}

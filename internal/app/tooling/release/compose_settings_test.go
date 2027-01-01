@@ -19,7 +19,8 @@ func TestComposeFilesPassEveryDocumentedSetting(t *testing.T) {
 		}
 		return string(b)
 	}
-	documented := map[string]bool{}
+	// Named in the text of the guide, outside its tables.
+	documented := map[string]bool{"HTTPS_PROXY": true, "HTTP_PROXY": true, "NO_PROXY": true}
 	for _, m := range regexp.MustCompile(`(?m)^#? ?([A-Z][A-Z0-9_]+)=`).FindAllStringSubmatch(read(".env.example"), -1) {
 		documented[m[1]] = true
 	}
@@ -63,6 +64,13 @@ func TestComposeFilesPassEveryDocumentedSetting(t *testing.T) {
 			if elsewhere[setting] == "" && except[setting] == "" && passed[setting] == "" {
 				t.Errorf("%s ignores %s", path, setting)
 			}
+		}
+		// Storage and database traffic must never go to the proxy.
+		if !strings.HasPrefix(passed["NO_PROXY"], "minio,postgres,") {
+			t.Errorf("%s: NO_PROXY is %q", path, passed["NO_PROXY"])
+		}
+		if passed["SSL_CERT_FILE"] != "" && !strings.Contains(app, "\n      - ./certs:/certs:ro\n") {
+			t.Errorf("%s does not mount the folder for SSL_CERT_FILE", path)
 		}
 		for setting, value := range passed {
 			// The host's shell wins over .env. Names it often has set already

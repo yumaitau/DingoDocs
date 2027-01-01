@@ -74,6 +74,11 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-dingodocs}
+      # A proxy has names of its own in .env, because the same variables in the
+      # host's shell would win over .env. The other containers stay direct.
+      HTTPS_PROXY: ${DINGODOCS_HTTPS_PROXY:-}
+      HTTP_PROXY: ${DINGODOCS_HTTP_PROXY:-}
+      NO_PROXY: minio,postgres,mailpit,${DINGODOCS_NO_PROXY:-}
     ports:
       - "${APP_BIND_ADDRESS:-127.0.0.1}:3000:3000"
     volumes:

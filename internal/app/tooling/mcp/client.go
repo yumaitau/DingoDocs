@@ -636,6 +636,14 @@ func (c *Client) requestPage(ctx context.Context, path string) (any, error) {
 	if pagination, ok := obj.Get("pagination"); ok {
 		return jsonv.NewObject("data", data, "pagination", pagination), nil
 	}
+	// Servers before January 2027 cut assets, notes and templates without a
+	// word, and some of them ignore page.
+	if u, err := url.Parse(path); err == nil && u.Query().Has("page") {
+		return nil, errors.New("This DingoDocs server can't return further pages of this list. Update the server")
+	}
+	if _, isList := data.([]any); isList {
+		return jsonv.NewObject("data", data, "notice", "This DingoDocs server does not say how long the list is, so entries may be missing. Update the server"), nil
+	}
 	return data, nil
 }
 

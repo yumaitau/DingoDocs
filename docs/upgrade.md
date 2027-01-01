@@ -10,8 +10,9 @@ The date of issue on new and refreshed drafts follows the time zone of the perso
 
 ## Complete lists, and settings in Compose (no migration)
 
-- **MCP clients:** `list_engagements`, `list_findings`, `list_tasks`, `list_notes`, `list_assets` and `list_templates` now return `{ data, pagination }` instead of the bare list. Change scripts that read the answer as a list. Agents that read the tool descriptions need no change. In the REST API, `pagination` is added to assets, notes and templates, and `data` stays as it was.
+- **MCP clients:** `list_engagements`, `list_findings`, `list_tasks`, `list_notes`, `list_assets` and `list_templates` now return `{ data, pagination }` instead of the bare list. Change scripts that read the answer as a list. Agents that read the tool descriptions need no change. If `dingodocs mcp` is newer than the server, the three lists without a total carry a `notice` that entries may be missing. In the REST API, `pagination` is added to assets, notes and templates, and `data` stays as it was.
 - **Compose:** replace `compose.yaml` (or the root `docker-compose.yml`) with the new file to have single sign-on, job and other settings passed on. First look through `.env`: values that had no effect until now will take effect, for example a second sign-in method. The hardened stack also needs the `certs` folder beside the file. It may be empty.
+- **Hosts where Docker itself has a proxy** (`proxies` in `~/.docker/config.json`): Docker gives that proxy to the containers, and the new Compose files replace its `noProxy` list with their own. Copy the list into `DINGODOCS_NO_PROXY` in `.env`. Otherwise internal services such as Ollama or a trace collector are called through the proxy. `docker compose config` doesn't show what Docker adds.
 - **Deleting an account:** `POST /api/auth/admin/remove-user` answers `409` with `USER_HAS_RECORDS` when the account appears in the audit history or in records that need it. It was a `500`. Nothing is changed in either case; ban the account instead.
 
 ## Operation log: files, comparison and handover (migration 0024)

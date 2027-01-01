@@ -238,6 +238,10 @@ func TestWorkspaceIntegration(t *testing.T) {
 			if found != (owner == f.actor) {
 				t.Fatalf("owner %s saw private note: %v", owner, found)
 			}
+			// The total must not give away a note the caller can't see.
+			if total := res.Body["pagination"].(map[string]any)["total"]; total != float64(len(res.Body["data"].([]any))) {
+				t.Fatalf("owner %s: total %v for %d notes", owner, total, len(res.Body["data"].([]any)))
+			}
 		}
 	})
 

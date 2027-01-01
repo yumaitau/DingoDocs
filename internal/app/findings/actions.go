@@ -976,78 +976,91 @@ func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) [
 		defer client.CloseIdleConnections()
 	}
 	var issues []QaLintIssue
-	var unchecked []string
-	reason := ""
+	reason, notChecked := "", 0
 	if _, err := outbound.AssertPublicHTTPURL(ctx, endpoint, opts); err != nil {
 		reason = "address_refused"
 	}
 	for _, c := range pending {
+		add := func(code, message string) {
+			issues = append(issues, QaLintIssue{FindingID: c.finding.ID, Identifier: c.finding.Identifier, Code: code, Message: c.finding.Identifier + ": " + message})
+		}
+		var result grammarResult
 		// After a refused address or a failed connection the rest would fail
 		// the same way, each after its own time limit.
-		if reason == "address_refused" || reason == "no_answer" {
-			unchecked = append(unchecked, c.finding.Identifier)
+		if reason != "address_refused" && reason != "no_answer" {
+			result = checkGrammar(ctx, client, endpoint, c.text)
+			if result.failure != "" {
+				reason = result.failure
+			}
+		} else {
+			result.failure = reason
+		}
+		if result.failure != "" {
+			notChecked++
+			add("grammar_not_checked", "Grammar was not checked. The LanguageTool service refused the request or gave no usable answer. Ask an administrator to check LANGUAGE_TOOL_URL.")
 			continue
 		}
-		messages, failure := grammarMessages(ctx, client, endpoint, c.text)
-		if failure != "" {
-			reason = failure
-			unchecked = append(unchecked, c.finding.Identifier)
-			continue
+		for _, m := range result.messages {
+			add("grammar", m)
 		}
-		for _, m := range messages {
-			issues = append(issues, QaLintIssue{FindingID: c.finding.ID, Identifier: c.finding.Identifier, Code: "grammar", Message: c.finding.Identifier + ": " + m})
+		if result.cut {
+			add("grammar_partly_checked", "Grammar was checked only in the first 20,000 characters.")
+		}
+		if result.incomplete {
+			add("grammar_partly_checked", "Grammar was only partly checked, because LanguageTool did not finish.")
 		}
 	}
-	if len(unchecked) > 0 {
-		logx.Warn("finding.grammar_check_failed", map[string]any{"reason": reason, "findings": len(unchecked)})
-		issues = append(issues, QaLintIssue{Code: "grammar_not_checked", Message: grammarNotChecked(unchecked)})
+	if notChecked > 0 {
+		logx.Warn("finding.grammar_check_failed", map[string]any{"reason": reason, "findings": notChecked})
 	}
 	return issues
 }
 
-// grammarMessages asks LanguageTool about one text. failure is "" when the
-// answer can be relied on.
-func grammarMessages(ctx context.Context, client *http.Client, endpoint, text string) (messages []string, failure string) {
+// grammarResult is LanguageTool's answer about one text. It can be relied on
+// when failure is "", and covers the whole text unless cut or incomplete.
+type grammarResult struct {
+	messages        []string
+	cut, incomplete bool
+	failure         string
+}
+
+func checkGrammar(ctx context.Context, client *http.Client, endpoint, text string) grammarResult {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	body := url.Values{"language": {"en-US"}, "text": {utf16Slice(text, 20_000)}}.Encode()
+	sent := utf16Slice(text, 20_000)
+	body := url.Values{"language": {"en-US"}, "text": {sent}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(body))
 	if err != nil {
-		return nil, "address_refused"
+		return grammarResult{failure: "address_refused"}
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, "no_answer"
+		return grammarResult{failure: "no_answer"}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, "status_" + strconv.Itoa(resp.StatusCode)
+		return grammarResult{failure: "status_" + strconv.Itoa(resp.StatusCode)}
 	}
 	var data struct {
+		Warnings struct {
+			IncompleteResults bool `json:"incompleteResults"`
+		} `json:"warnings"`
 		Matches *[]struct {
 			Message string `json:"message"`
 		} `json:"matches"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&data); err != nil || data.Matches == nil {
-		return nil, "unreadable_answer"
+		return grammarResult{failure: "unreadable_answer"}
 	}
+	result := grammarResult{cut: len(sent) < len(text), incomplete: data.Warnings.IncompleteResults}
 	for _, m := range *data.Matches {
 		if m.Message != "" {
-			messages = append(messages, m.Message)
+			result.messages = append(result.messages, m.Message)
 		}
 	}
-	return messages, ""
-}
-
-func grammarNotChecked(identifiers []string) string {
-	const named = 5
-	list := strings.Join(identifiers[:min(named, len(identifiers))], ", ")
-	if more := len(identifiers) - named; more > 0 {
-		list += " and " + strconv.Itoa(more) + " more"
-	}
-	return "Grammar was not checked for " + list + ". The LanguageTool service refused the request or gave no usable answer. Ask an administrator to check LANGUAGE_TOOL_URL."
+	return result
 }
 
 // findingAction resolves the common (engagementId body, finding {id}) guard:

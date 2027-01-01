@@ -452,7 +452,7 @@ values ($1,$2,$3,$4,'restricted.png','local',$5,'image/png',68,repeat('e',64),$6
 		defer delete(f.env, "LANGUAGE_TOOL_URL")
 		rec = f.act(path, consultant, map[string]any{})
 		wantOK(t, rec)
-		if !strings.Contains(rec.Body.String(), `"code":"grammar","message":"XSS-1: Possible typo"`) || calls.Load() == 0 || strings.Contains(rec.Body.String(), "grammar_not_checked") {
+		if !strings.Contains(rec.Body.String(), `"code":"grammar","message":"XSS-1: Possible typo"`) || calls.Load() == 0 || strings.Contains(rec.Body.String(), "ly_checked") || strings.Contains(rec.Body.String(), "not_checked") {
 			t.Fatal(rec.Body.String())
 		}
 	})

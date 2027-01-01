@@ -186,6 +186,12 @@ func TestV1RoutesContract(t *testing.T) {
 			if len(seen) != 2 {
 				t.Fatal(sub, "the pages repeat an entry")
 			}
+			// A deleted entry is neither listed nor counted.
+			gone := e.do("POST", base+sub, map[string]any{"name": "Gone", "type": "host", "identifier": "gone.example.test", "title": "Gone", "body": "Body"}, nil, writeKey)
+			if gone.Status != 201 {
+				t.Fatal(gone.Status, string(gone.Raw))
+			}
+			e.exec(`update `+sub[1:]+` set deleted_at = now() where id = $1`, gone.Body["data"].(map[string]any)["id"])
 			limit := map[string]string{"/assets": "500", "/notes": "100"}[sub]
 			if r := e.do("GET", base+sub, nil, nil, readKey); string(mustJSON(r.Body["pagination"])) != `{"page":1,"pageSize":`+limit+`,"total":2}` {
 				t.Fatal(sub, string(r.Raw))
