@@ -341,6 +341,23 @@ At 390 × 844 CSS pixels, **Critical** showed one of two published findings with
 
 Rehearsed on a restored database and file archive. Followed the [runbook](upgrade.md#staff-and-portal-handovers) from `7b97bae` to `2953153` with a named task view, an open finding and a queued export held by a delayed availability time. A temporary database connection error during setup left the unsaved text in the old tab. Repeated cutover with the corrected connection, checked the backup hashes, applied zero migrations and released the queued job. The old tab saved its two lines as v2. The view survived, the export completed in one attempt and both stored files verified. After stopping the new server and returning to the older binary on the same database and storage, readiness, the saved finding and both files still checked out. No review or worker tokens were cleared.
 
+## Operation log (1 January 2027)
+
+Ran the web application against a development server with PostgreSQL 16, local files and invented records, starting from `72cd4e1` with migration `0024`. The demo organisation held one engagement, three entries and two linked files.
+
+**Found and fixed, each with a test that fails without the fix:**
+
+- An organisation export and a handover to another firm left the whole operation log out. Both export modes now contain it. The database test hands an entry to a second organisation, where it arrives internal with the tester's name as operator, and imports an old bundle over a corrected entry without undoing the correction.
+- Two people correcting one entry overwrote each other. In the browser the second save was refused and the typed text stayed in the form.
+- Removing an entry recorded only its phase. The audit history now keeps its text, command, hosts, times and linked files.
+- An oplog CSV row without a start time was given the time of the import. The file is now refused and the message names the row.
+- The **unlisted RoE source** mark compared exact text, so an address inside a listed network was marked wrongly. It also used rules nobody had approved. Networks and ranges are now read, and only approved versions count.
+- The timeline API and the MCP tool returned the newest 100 entries without saying that there were more. Both now give the total.
+
+**Tried and held:** linking a file of another engagement, of another organisation, and a restricted file without the right to open it (each refused with no entry left behind); a tester editing an entry that holds a restricted link (the link stayed, its name was not shown); the log and the deconfliction CSV requested from another organisation (404); a formula in tool and file names; commands and descriptions in the deconfliction CSV (absent); a half-written entry while switching between the log and the deconfliction view; both views at 390 pixels without sideways scrolling.
+
+**Limits:** permitted times in free words are shown as not checked, never as within the rules. Names of source hosts are not looked up. Imported CSV files do not restore links to evidence. Not tried: logs of several thousand entries, and a screen reader.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:
