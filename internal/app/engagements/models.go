@@ -226,11 +226,16 @@ type TimelineEvent struct {
 	TimeToDetectSeconds *int     `json:"timeToDetectSeconds,omitempty"`
 	ClientVisible       bool     `json:"clientVisible"`
 	CreatedAt           db.Time  `json:"createdAt"`
+	Version             int      `json:"version"`
+	// Filled by completeTimeline.
+	Evidence            []TimelineEvidence `json:"evidence"`
+	UnavailableEvidence int                `json:"unavailableEvidence"`
+	RulesCheck          *RulesCheck        `json:"rulesCheck,omitempty"`
 }
 
 const timelineColumns = `id, organisation_id, engagement_id, occurred_at, ended_at, phase, operator, source_host,
 destination_host, tool, description, commands, command_output, consultant_id, attack_mappings::text,
-detection_status, detection_notes, time_to_detect_seconds, client_visible, created_at`
+detection_status, detection_notes, time_to_detect_seconds, client_visible, created_at, version`
 
 func scanTimeline(row pgx.Row) (TimelineEvent, error) {
 	var t TimelineEvent
@@ -238,7 +243,7 @@ func scanTimeline(row pgx.Row) (TimelineEvent, error) {
 	err := row.Scan(&t.ID, &t.OrganisationID, &t.EngagementID, &t.OccurredAt, &t.EndedAt, &t.Phase, &t.Operator,
 		&t.SourceHost, &t.DestinationHost, &t.Tool, &t.Description, &t.Commands, &t.CommandOutput,
 		&t.ConsultantID, &mappings, &t.DetectionStatus, &t.DetectionNotes, &t.TimeToDetectSeconds,
-		&t.ClientVisible, &t.CreatedAt)
+		&t.ClientVisible, &t.CreatedAt, &t.Version)
 	t.AttackMappings = jsonOrNull(mappings)
 	return t, err
 }

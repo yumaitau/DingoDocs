@@ -15,6 +15,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { countLabel } from "@/lib/utils";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { AttackChain } from "./attack-chain";
+import { Deconfliction } from "./deconfliction";
 import {
   EngagementAuditSection,
   EngagementQaSection,
@@ -33,6 +34,7 @@ import type {
   RunbookStep,
   RunbookTemplate,
   ScopeItem,
+  TimelineEvent,
   Workspace,
 } from "./types";
 import {
@@ -1945,15 +1947,65 @@ function detectionTone(status: string) {
   return "neutral" as const;
 }
 
+const noValue = "__none__";
+
+/** One way to narrow the log, offering the values the entries hold. */
+function TimelineValueFilter({
+  label,
+  id,
+  values,
+  value,
+  onChange,
+}: {
+  label: string;
+  id: string;
+  values: string[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const known = [...new Map(values.map((v) => [v.toLowerCase(), v])).values()]
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, "en-AU", { numeric: true }));
+  return (
+    <div className="w-full sm:w-44">
+      <label
+        htmlFor={id}
+        className="mb-1 block text-xs font-medium text-slate-600"
+      >
+        {label}
+      </label>
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className={field}
+      >
+        <option value="">All</option>
+        {known.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+        {values.some((v) => !v) ? (
+          <option value={noValue}>Not recorded</option>
+        ) : null}
+      </select>
+    </div>
+  );
+}
+
 function TimelineFields({
   entry,
+  evidenceOptions,
   canShare,
   timeZone,
 }: {
-  entry?: Workspace["timeline"][number];
+  entry?: TimelineEvent;
+  evidenceOptions: LinkOption[];
   canShare: boolean;
   timeZone: string;
 }) {
+  const linked = new Set(entry?.evidence?.map((file) => file.id));
   const hasOplog = Boolean(
     entry?.endedAt ||
     entry?.operator ||
@@ -2121,6 +2173,30 @@ function TimelineFields({
           </Field>
         </div>
       </details>
+      {evidenceOptions.length ? (
+        <>
+          <input type="hidden" name="evidenceLinks" value="1" />
+          <CheckGroup
+            label="Evidence and recordings"
+            name="evidenceIds"
+            options={evidenceOptions.map((option) => ({
+              value: option.id,
+              label: option.label,
+              checked: linked.has(option.id),
+            }))}
+          />
+        </>
+      ) : (
+        <p className="text-xs text-slate-500 sm:col-span-2">
+          To link a screenshot or recording, upload it under Evidence first.
+        </p>
+      )}
+      {entry?.unavailableEvidence ? (
+        <p className="text-xs text-slate-600 sm:col-span-2">
+          {countLabel(entry.unavailableEvidence, "other linked file")} you
+          can&apos;t open will stay linked.
+        </p>
+      ) : null}
       {canShare ? (
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -2135,6 +2211,17 @@ function TimelineFields({
   );
 }
 
+/**
+ * The version this form was opened with. A background refresh does not replace
+ * it, so saving over somebody else's correction is refused.
+ */
+function OpenedVersion({ version }: { version?: number }) {
+  const [opened] = useState(version);
+  return opened ? (
+    <input type="hidden" name="expectedVersion" value={opened} />
+  ) : null;
+}
+
 function TimelineSection({
   workspace,
   engagementId,
@@ -2147,6 +2234,11 @@ function TimelineSection({
     "" | "client" | "internal"
   >("");
   const [detectionFilter, setDetectionFilter] = useState("");
+  const [operatorFilter, setOperatorFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [destinationFilter, setDestinationFilter] = useState("");
+  const [toolFilter, setToolFilter] = useState("");
+  const [view, setView] = useState<"log" | "deconfliction">("log");
   const [importCsv, setImportCsv] = useState("");
   const [importSummary, setImportSummary] = useState("");
   const [importFileError, setImportFileError] = useState("");
@@ -2158,16 +2250,46 @@ function TimelineSection({
   const canEditEngagement = Boolean(workspace.canEditEngagement);
   const canApproveFindings = Boolean(workspace.canApproveFindings);
   const memberNames = namesOf(workspace);
-  const approvedRules =
-    workspace.rules.find((rule) => Boolean(rule.approvedAt)) ??
-    workspace.rules[0];
-  const approvedSourceIps = new Set(
-    (approvedRules?.sourceIpAddresses ?? [])
-      .map((ip) => ip.trim().toLowerCase())
-      .filter(Boolean),
-  );
+  const evidenceOptions = workspace.evidenceOptions ?? [];
+  const operatorOf = (entry: TimelineEvent) =>
+    (
+      entry.operator ||
+      (entry.consultantId && memberNames.get(entry.consultantId)) ||
+      ""
+    ).trim();
+  const valueFilters = [
+    {
+      label: "Operator",
+      value: operatorFilter,
+      set: setOperatorFilter,
+      of: operatorOf,
+    },
+    {
+      label: "Source host",
+      value: sourceFilter,
+      set: setSourceFilter,
+      of: (entry: TimelineEvent) => (entry.sourceHost ?? "").trim(),
+    },
+    {
+      label: "Destination host",
+      value: destinationFilter,
+      set: setDestinationFilter,
+      of: (entry: TimelineEvent) => (entry.destinationHost ?? "").trim(),
+    },
+    {
+      label: "Tool used",
+      value: toolFilter,
+      set: setToolFilter,
+      of: (entry: TimelineEvent) => (entry.tool ?? "").trim(),
+    },
+  ];
   const needle = search.trim().toLowerCase();
-  const hasFilter = Boolean(needle || visibilityFilter || detectionFilter);
+  const hasFilter = Boolean(
+    needle ||
+    visibilityFilter ||
+    detectionFilter ||
+    valueFilters.some((filter) => filter.value),
+  );
   const filteredTimeline = hasFilter
     ? workspace.timeline.filter((entry) => {
         if (entry.id === editingId) return true;
@@ -2181,10 +2303,18 @@ function TimelineSection({
         ) {
           return false;
         }
+        for (const filter of valueFilters) {
+          if (!filter.value) continue;
+          const wanted = filter.value === noValue ? "" : filter.value;
+          if (filter.of(entry).toLowerCase() !== wanted.toLowerCase()) {
+            return false;
+          }
+        }
         if (!needle) return true;
         return [
           entry.phase,
-          entry.operator ?? "",
+          operatorOf(entry),
+          ...(entry.evidence ?? []).map((file) => file.filename),
           entry.sourceHost ?? "",
           entry.destinationHost ?? "",
           entry.tool ?? "",
@@ -2219,342 +2349,406 @@ function TimelineSection({
           ) : undefined
         }
       />
-      <AttackChain timeline={workspace.timeline} />
-      {canWrite ? (
-        <ActionDetails label="Add timeline event" open>
-          <ActionForm
-            path={action(engagementId, "create-timeline-entry")}
-            reset
-            preserveOnAuthError
-            warnUnsaved
-            className="grid gap-3 sm:grid-cols-2"
+      <div role="group" aria-label="Timeline view" className="flex gap-2">
+        {(
+          [
+            ["log", "Log"],
+            ["deconfliction", "Deconfliction"],
+          ] as const
+        ).map(([value, label]) => (
+          <Button
+            key={value}
+            type="button"
+            size="sm"
+            variant={view === value ? "primary" : "secondary"}
+            aria-pressed={view === value}
+            onClick={() => setView(value)}
           >
-            <TimelineFields
-              canShare={workspace.canApproveFindings !== false}
-              timeZone={timeZone}
-            />
-            <Button type="submit">Add event</Button>
-          </ActionForm>
-        </ActionDetails>
+            {label}
+          </Button>
+        ))}
+      </div>
+      {view === "deconfliction" ? (
+        <Deconfliction
+          timeline={workspace.timeline}
+          engagementId={engagementId}
+          timeZone={timeZone}
+          operatorOf={operatorOf}
+        />
       ) : null}
-      {canWrite ? (
-        <ActionDetails label="Import oplog CSV">
-          <ActionForm
-            path={action(engagementId, "import-oplog")}
-            reset={false}
-            onDone={(data) => {
-              const summary = data as
-                | { imported?: number; skipped?: number; format?: string }
-                | undefined;
-              const imported = summary?.imported ?? 0;
-              const skipped = summary?.skipped ?? 0;
-              const format = summary?.format ?? "csv";
-              setImportCsv("");
-              setImportFileError("");
-              setImportSummary(
-                `Imported ${countLabel(imported, "event")} (${format} format${skipped ? `, ${skipped} blank skipped` : ""}).`,
-              );
-            }}
-            className="grid gap-3"
-          >
-            <p className="text-xs text-slate-600">
-              Supports DingoDocs oplog CSV and Ghostwriter oplog CSV exports.
-              Imported entries start as internal only.
-            </p>
-            <Field label="Choose CSV file (optional)">
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-700"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (!file) return;
-                  setImportFileError("");
-                  setImportSummary("");
-                  file
-                    .text()
-                    .then((text) => setImportCsv(text))
-                    .catch(() =>
-                      setImportFileError(
-                        "Could not read the selected CSV file.",
-                      ),
-                    );
-                }}
+      {/* Hidden, not removed, so a half-written entry survives the switch. */}
+      <div hidden={view !== "log"} className="space-y-5 [&[hidden]]:hidden">
+        <AttackChain timeline={workspace.timeline} />
+        {canWrite ? (
+          <ActionDetails label="Add timeline event" open>
+            <ActionForm
+              path={action(engagementId, "create-timeline-entry")}
+              reset
+              preserveOnAuthError
+              warnUnsaved
+              className="grid gap-3 sm:grid-cols-2"
+            >
+              <TimelineFields
+                evidenceOptions={evidenceOptions}
+                canShare={workspace.canApproveFindings !== false}
+                timeZone={timeZone}
               />
-            </Field>
-            <Field label="Oplog CSV content">
-              <textarea
-                className={area}
-                name="csv"
-                rows={5}
-                value={importCsv}
-                onChange={(event) => setImportCsv(event.target.value)}
-                placeholder="start_date,end_date,source_ip,dest_ip,tool,command,description,output,operator_name,tags"
-                required
-              />
-            </Field>
-            {importFileError ? (
-              <p role="alert" className="text-xs text-red-700">
-                {importFileError}
+              <Button type="submit">Add event</Button>
+            </ActionForm>
+          </ActionDetails>
+        ) : null}
+        {canWrite ? (
+          <ActionDetails label="Import oplog CSV">
+            <ActionForm
+              path={action(engagementId, "import-oplog")}
+              reset={false}
+              onDone={(data) => {
+                const summary = data as
+                  | { imported?: number; skipped?: number; format?: string }
+                  | undefined;
+                const imported = summary?.imported ?? 0;
+                const skipped = summary?.skipped ?? 0;
+                const format = summary?.format ?? "csv";
+                setImportCsv("");
+                setImportFileError("");
+                setImportSummary(
+                  `Imported ${countLabel(imported, "event")} (${format} format${skipped ? `, ${skipped} blank skipped` : ""}).`,
+                );
+              }}
+              className="grid gap-3"
+            >
+              <p className="text-xs text-slate-600">
+                Supports DingoDocs oplog CSV and Ghostwriter oplog CSV exports.
+                Imported entries start as internal only.
               </p>
-            ) : null}
-            {importSummary ? (
-              <p
-                role="status"
-                className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800"
-              >
-                {importSummary}
-              </p>
-            ) : null}
-            <Button type="submit" size="sm" className="w-fit">
-              Import oplog CSV
-            </Button>
-          </ActionForm>
-        </ActionDetails>
-      ) : null}
-      {workspace.timeline.length ? (
-        <section
-          aria-label="Timeline filters"
-          className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
-        >
-          <div className="min-w-52 flex-1">
-            <label
-              htmlFor="timeline-search-filter"
-              className="mb-1 block text-xs font-medium text-slate-600"
-            >
-              Search timeline
-            </label>
-            <input
-              id="timeline-search-filter"
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Phase, operator, host, tool, command, or ATT&CK ID"
-              className={field}
-            />
-          </div>
-          <div className="w-full sm:w-44">
-            <label
-              htmlFor="timeline-audience-filter"
-              className="mb-1 block text-xs font-medium text-slate-600"
-            >
-              Audience
-            </label>
-            <select
-              id="timeline-audience-filter"
-              value={visibilityFilter}
-              onChange={(event) =>
-                setVisibilityFilter(
-                  event.target.value as "" | "client" | "internal",
-                )
-              }
-              className={field}
-            >
-              <option value="">All events</option>
-              <option value="client">Client visible</option>
-              <option value="internal">Internal only</option>
-            </select>
-          </div>
-          <div className="w-full sm:w-44">
-            <label
-              htmlFor="timeline-detection-filter"
-              className="mb-1 block text-xs font-medium text-slate-600"
-            >
-              Detection
-            </label>
-            <select
-              id="timeline-detection-filter"
-              value={detectionFilter}
-              onChange={(event) => setDetectionFilter(event.target.value)}
-              className={field}
-            >
-              <option value="">All outcomes</option>
-              {DETECTION_STATUS_OPTIONS.filter((opt) => opt.value !== "").map(
-                (opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ),
-              )}
-            </select>
-          </div>
-          {hasFilter ? (
-            <>
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => {
-                  setSearch("");
-                  setVisibilityFilter("");
-                  setDetectionFilter("");
-                }}
-              >
-                Reset
-              </Button>
-              <p className="w-full text-xs text-slate-500">
-                Showing {filteredTimeline.length} of{" "}
-                {countLabel(workspace.timeline.length, "event")}
-              </p>
-            </>
-          ) : null}
-        </section>
-      ) : null}
-      <RecordList
-        empty={
-          hasFilter
-            ? "No timeline events match the active filter."
-            : "No timeline events."
-        }
-      >
-        {filteredTimeline.map((entry) => {
-          const isAuthor =
-            Boolean(entry.consultantId) && entry.consultantId === userId;
-          const canDelete =
-            canWrite &&
-            (isAuthor || canEditEngagement) &&
-            (!entry.clientVisible || canApproveFindings);
-          const authorName = entry.consultantId
-            ? memberNames.get(entry.consultantId)
-            : undefined;
-          const unlistedRoeSource = Boolean(
-            entry.sourceHost &&
-            approvedSourceIps.size > 0 &&
-            !approvedSourceIps.has(entry.sourceHost.trim().toLowerCase()),
-          );
-          return (
-            <article key={entry.id} className="border-b p-4 last:border-b-0">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-medium">{entry.phase}</h3>
-                  {entry.clientVisible ? (
-                    <StatusPill tone="info">client visible</StatusPill>
-                  ) : null}
-                  {entry.detectionStatus ? (
-                    <StatusPill tone={detectionTone(entry.detectionStatus)}>
-                      {entry.detectionStatus.replaceAll("_", " ")}
-                      {entry.timeToDetectSeconds != null
-                        ? ` (${entry.timeToDetectSeconds}s)`
-                        : ""}
-                    </StatusPill>
-                  ) : null}
-                  {unlistedRoeSource ? (
-                    <StatusPill tone="warning">unlisted RoE source</StatusPill>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <time className="text-xs text-slate-500">
-                    {formatDateTime(entry.occurredAt, timeZone)}
-                    {entry.endedAt
-                      ? ` to ${formatDateTime(entry.endedAt, timeZone)}`
-                      : ""}
-                    {entry.operator
-                      ? ` · ${entry.operator}`
-                      : authorName
-                        ? ` · ${authorName}`
-                        : ""}
-                  </time>
-                  {canDelete ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      aria-label={`Edit ${entry.phase} event`}
-                      aria-expanded={editingId === entry.id}
-                      onClick={() =>
-                        setEditingId(editingId === entry.id ? null : entry.id)
-                      }
-                    >
-                      {editingId === entry.id ? "Close" : "Edit"}
-                    </Button>
-                  ) : null}
-                  {canDelete ? (
-                    <ActionForm
-                      path={action(engagementId, "delete-timeline-entry")}
-                      reset={false}
-                    >
-                      <input type="hidden" name="entryId" value={entry.id} />
-                      <ConfirmButton
-                        title="Remove timeline event?"
-                        description={`Remove "${entry.phase}" from the attack timeline?`}
-                        confirmLabel="Remove event"
-                        aria-label={`Remove ${entry.phase} event`}
-                      >
-                        Remove
-                      </ConfirmButton>
-                    </ActionForm>
-                  ) : null}
-                </div>
-              </div>
-              {entry.tool || entry.sourceHost || entry.destinationHost ? (
-                <p className="mt-1 font-mono text-xs text-slate-500">
-                  {[
-                    entry.tool ? `tool: ${entry.tool}` : "",
-                    entry.sourceHost || entry.destinationHost
-                      ? `${entry.sourceHost || "?"} -> ${entry.destinationHost || "?"}`
-                      : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+              <Field label="Choose CSV file (optional)">
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-700"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    setImportFileError("");
+                    setImportSummary("");
+                    file
+                      .text()
+                      .then((text) => setImportCsv(text))
+                      .catch(() =>
+                        setImportFileError(
+                          "Could not read the selected CSV file.",
+                        ),
+                      );
+                  }}
+                />
+              </Field>
+              <Field label="Oplog CSV content">
+                <textarea
+                  className={area}
+                  name="csv"
+                  rows={5}
+                  value={importCsv}
+                  onChange={(event) => setImportCsv(event.target.value)}
+                  placeholder="start_date,end_date,source_ip,dest_ip,tool,command,description,output,operator_name,tags"
+                  required
+                />
+              </Field>
+              {importFileError ? (
+                <p role="alert" className="text-xs text-red-700">
+                  {importFileError}
                 </p>
               ) : null}
-              <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
-                {entry.description}
-              </p>
-              {entry.attackMappings.length ? (
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {entry.attackMappings.map((mapping, index) => (
-                    <StatusPill key={`${mapping}-${index}`} tone="neutral">
-                      {mapping}
-                    </StatusPill>
-                  ))}
-                </div>
-              ) : null}
-              {entry.commands ? (
-                <pre className="mt-2 overflow-x-auto rounded-md bg-slate-950 p-3 text-xs text-white">
-                  {entry.commands}
-                </pre>
-              ) : null}
-              {entry.commandOutput ? (
-                <details className="mt-2 rounded-md border bg-[var(--mist)] p-2 text-xs">
-                  <summary className="cursor-pointer font-medium text-slate-700">
-                    Command output
-                  </summary>
-                  <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-xs text-slate-800">
-                    {entry.commandOutput}
-                  </pre>
-                </details>
-              ) : null}
-              {entry.detectionNotes ? (
-                <p className="mt-2 rounded-md border border-slate-200 bg-[var(--mist)] p-2 text-xs text-slate-700">
-                  <span className="font-medium">Detection notes:</span>{" "}
-                  {entry.detectionNotes}
-                </p>
-              ) : null}
-              {canDelete && editingId === entry.id ? (
-                <ActionForm
-                  path={action(engagementId, "update-timeline-entry")}
-                  reset={false}
-                  preserveOnAuthError
-                  warnUnsaved
-                  onDone={() => setEditingId(null)}
-                  aria-label={`Edit ${entry.phase} event`}
-                  className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
+              {importSummary ? (
+                <p
+                  role="status"
+                  className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800"
                 >
-                  <input type="hidden" name="entryId" value={entry.id} />
-                  <TimelineFields
-                    entry={entry}
-                    canShare={canApproveFindings}
-                    timeZone={timeZone}
-                  />
-                  <Button type="submit" size="sm" className="sm:w-fit">
-                    Save changes
-                  </Button>
-                </ActionForm>
+                  {importSummary}
+                </p>
               ) : null}
-            </article>
-          );
-        })}
-      </RecordList>
+              <Button type="submit" size="sm" className="w-fit">
+                Import oplog CSV
+              </Button>
+            </ActionForm>
+          </ActionDetails>
+        ) : null}
+        {workspace.timeline.length ? (
+          <section
+            aria-label="Timeline filters"
+            className="flex flex-wrap items-end gap-3 rounded-xl border bg-paper p-4"
+          >
+            <div className="min-w-52 flex-1">
+              <label
+                htmlFor="timeline-search-filter"
+                className="mb-1 block text-xs font-medium text-slate-600"
+              >
+                Search timeline
+              </label>
+              <input
+                id="timeline-search-filter"
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Phase, operator, host, tool, command, or ATT&CK ID"
+                className={field}
+              />
+            </div>
+            <div className="w-full sm:w-44">
+              <label
+                htmlFor="timeline-audience-filter"
+                className="mb-1 block text-xs font-medium text-slate-600"
+              >
+                Audience
+              </label>
+              <select
+                id="timeline-audience-filter"
+                value={visibilityFilter}
+                onChange={(event) =>
+                  setVisibilityFilter(
+                    event.target.value as "" | "client" | "internal",
+                  )
+                }
+                className={field}
+              >
+                <option value="">All events</option>
+                <option value="client">Client visible</option>
+                <option value="internal">Internal only</option>
+              </select>
+            </div>
+            <div className="w-full sm:w-44">
+              <label
+                htmlFor="timeline-detection-filter"
+                className="mb-1 block text-xs font-medium text-slate-600"
+              >
+                Detection
+              </label>
+              <select
+                id="timeline-detection-filter"
+                value={detectionFilter}
+                onChange={(event) => setDetectionFilter(event.target.value)}
+                className={field}
+              >
+                <option value="">All outcomes</option>
+                {DETECTION_STATUS_OPTIONS.filter((opt) => opt.value !== "").map(
+                  (opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ),
+                )}
+              </select>
+            </div>
+            {valueFilters.map((filter) => (
+              <TimelineValueFilter
+                key={filter.label}
+                label={filter.label}
+                id={`timeline-${filter.label.toLowerCase().replaceAll(" ", "-")}-filter`}
+                values={workspace.timeline.map(filter.of)}
+                value={filter.value}
+                onChange={filter.set}
+              />
+            ))}
+            {hasFilter ? (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setSearch("");
+                    setVisibilityFilter("");
+                    setDetectionFilter("");
+                    for (const filter of valueFilters) filter.set("");
+                  }}
+                >
+                  Reset
+                </Button>
+                <p className="w-full text-xs text-slate-500">
+                  Showing {filteredTimeline.length} of{" "}
+                  {countLabel(workspace.timeline.length, "event")}
+                </p>
+              </>
+            ) : null}
+          </section>
+        ) : null}
+        <RecordList
+          empty={
+            hasFilter
+              ? "No timeline events match the active filter."
+              : "No timeline events."
+          }
+        >
+          {filteredTimeline.map((entry) => {
+            const isAuthor =
+              Boolean(entry.consultantId) && entry.consultantId === userId;
+            const canDelete =
+              canWrite &&
+              (isAuthor || canEditEngagement) &&
+              (!entry.clientVisible || canApproveFindings);
+            return (
+              <article key={entry.id} className="border-b p-4 last:border-b-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-medium">{entry.phase}</h3>
+                    {entry.clientVisible ? (
+                      <StatusPill tone="info">client visible</StatusPill>
+                    ) : null}
+                    {entry.detectionStatus ? (
+                      <StatusPill tone={detectionTone(entry.detectionStatus)}>
+                        {entry.detectionStatus.replaceAll("_", " ")}
+                        {entry.timeToDetectSeconds != null
+                          ? ` (${entry.timeToDetectSeconds}s)`
+                          : ""}
+                      </StatusPill>
+                    ) : null}
+                    {entry.rulesCheck?.source === "unlisted" ? (
+                      <StatusPill tone="warning">
+                        unlisted RoE source
+                      </StatusPill>
+                    ) : null}
+                    {entry.rulesCheck?.time === "outside" ? (
+                      <StatusPill tone="warning">
+                        outside permitted times
+                      </StatusPill>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <time className="text-xs text-slate-500">
+                      {formatDateTime(entry.occurredAt, timeZone)}
+                      {entry.endedAt
+                        ? ` to ${formatDateTime(entry.endedAt, timeZone)}`
+                        : ""}
+                      {operatorOf(entry) ? ` · ${operatorOf(entry)}` : ""}
+                    </time>
+                    {canDelete ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        aria-label={`Edit ${entry.phase} event`}
+                        aria-expanded={editingId === entry.id}
+                        onClick={() =>
+                          setEditingId(editingId === entry.id ? null : entry.id)
+                        }
+                      >
+                        {editingId === entry.id ? "Close" : "Edit"}
+                      </Button>
+                    ) : null}
+                    {canDelete ? (
+                      <ActionForm
+                        path={action(engagementId, "delete-timeline-entry")}
+                        reset={false}
+                      >
+                        <input type="hidden" name="entryId" value={entry.id} />
+                        <ConfirmButton
+                          title="Remove timeline event?"
+                          description={`Remove "${entry.phase}" from the attack timeline?`}
+                          confirmLabel="Remove event"
+                          aria-label={`Remove ${entry.phase} event`}
+                        >
+                          Remove
+                        </ConfirmButton>
+                      </ActionForm>
+                    ) : null}
+                  </div>
+                </div>
+                {entry.tool || entry.sourceHost || entry.destinationHost ? (
+                  <p className="mt-1 font-mono text-xs text-slate-500">
+                    {[
+                      entry.tool ? `tool: ${entry.tool}` : "",
+                      entry.sourceHost || entry.destinationHost
+                        ? `${entry.sourceHost || "?"} -> ${entry.destinationHost || "?"}`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                ) : null}
+                <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                  {entry.description}
+                </p>
+                {entry.attackMappings.length ? (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {entry.attackMappings.map((mapping, index) => (
+                      <StatusPill key={`${mapping}-${index}`} tone="neutral">
+                        {mapping}
+                      </StatusPill>
+                    ))}
+                  </div>
+                ) : null}
+                {entry.commands ? (
+                  <pre className="mt-2 overflow-x-auto rounded-md bg-slate-950 p-3 text-xs text-white">
+                    {entry.commands}
+                  </pre>
+                ) : null}
+                {entry.commandOutput ? (
+                  <details className="mt-2 rounded-md border bg-[var(--mist)] p-2 text-xs">
+                    <summary className="cursor-pointer font-medium text-slate-700">
+                      Command output
+                    </summary>
+                    <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-xs text-slate-800">
+                      {entry.commandOutput}
+                    </pre>
+                  </details>
+                ) : null}
+                {entry.detectionNotes ? (
+                  <p className="mt-2 rounded-md border border-slate-200 bg-[var(--mist)] p-2 text-xs text-slate-700">
+                    <span className="font-medium">Detection notes:</span>{" "}
+                    {entry.detectionNotes}
+                  </p>
+                ) : null}
+                {entry.evidence?.length || entry.unavailableEvidence ? (
+                  <div className="mt-2 text-xs text-slate-700">
+                    <span className="font-medium">Evidence:</span>
+                    <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                      {entry.evidence?.map((file) => (
+                        <li key={file.id} className="wrap-anywhere">
+                          <a
+                            className="inline-flex min-h-6 items-center text-[var(--harbour-700)] underline"
+                            href={`/api/v1/evidence/${encodeURIComponent(file.id)}/preview`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {file.filename}
+                          </a>
+                        </li>
+                      ))}
+                      {entry.unavailableEvidence ? (
+                        <li>
+                          {countLabel(entry.unavailableEvidence, "linked file")}{" "}
+                          not available to you
+                        </li>
+                      ) : null}
+                    </ul>
+                  </div>
+                ) : null}
+                {canDelete && editingId === entry.id ? (
+                  <ActionForm
+                    path={action(engagementId, "update-timeline-entry")}
+                    reset={false}
+                    preserveOnAuthError
+                    warnUnsaved
+                    onDone={() => setEditingId(null)}
+                    aria-label={`Edit ${entry.phase} event`}
+                    className="mt-4 grid gap-3 rounded-lg border bg-[var(--mist)] p-4 sm:grid-cols-2"
+                  >
+                    <input type="hidden" name="entryId" value={entry.id} />
+                    <OpenedVersion version={entry.version} />
+                    <TimelineFields
+                      entry={entry}
+                      evidenceOptions={evidenceOptions}
+                      canShare={canApproveFindings}
+                      timeZone={timeZone}
+                    />
+                    <Button type="submit" size="sm" className="sm:w-fit">
+                      Save changes
+                    </Button>
+                  </ActionForm>
+                ) : null}
+              </article>
+            );
+          })}
+        </RecordList>
+      </div>
     </Stack>
   );
 }

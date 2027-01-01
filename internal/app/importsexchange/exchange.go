@@ -50,7 +50,7 @@ func (s *service) selectRows(ctx context.Context, table, from, where string, arg
 	return out, rows.Err()
 }
 
-var exportRefKeys = []string{"clientId", "engagementId", "findingId", "evidenceId", "reportId", "reportVersionId", "retestAttemptId"}
+var exportRefKeys = []string{"clientId", "engagementId", "findingId", "evidenceId", "reportId", "reportVersionId", "retestAttemptId", "timelineEventId"}
 
 // Export is the exportOrganisation result.
 type Export struct {
@@ -84,7 +84,7 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 		return Export{}, err
 	}
 	tables := map[string][]*scanner.Obj{}
-	for _, table := range []string{"clients", "engagements", "findings", "assets", "scope_versions", "scope_items", "reports", "tasks", "audit_events", "time_entries", "notes", "finding_templates"} {
+	for _, table := range []string{"clients", "engagements", "findings", "assets", "scope_versions", "scope_items", "reports", "tasks", "audit_events", "time_entries", "notes", "finding_templates", "timeline_events", "timeline_event_evidence"} {
 		if tables[table], err = load(table); err != nil {
 			return Export{}, err
 		}
@@ -172,6 +172,9 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 	liveRetestAttempts := keep(tables["retest_attempts"])
 	live["retestAttemptId"] = idsOf(liveRetestAttempts)
 
+	liveTimeline := keep(tables["timeline_events"])
+	live["timelineEventId"] = idsOf(liveTimeline)
+
 	payload := scanner.NewObj()
 	payload.Set("format", "dingodocs-organisation")
 	payload.Set("version", float64(1))
@@ -190,6 +193,8 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 	payload.Set("tasks", keep(tables["tasks"]))
 	payload.Set("auditEvents", objs(tables["audit_events"]))
 	payload.Set("timeEntries", keep(tables["time_entries"]))
+	payload.Set("timelineEvents", liveTimeline)
+	payload.Set("timelineEventEvidence", keep(tables["timeline_event_evidence"]))
 	if mode == "migration" {
 		notes := []any{}
 		for _, row := range keep(tables["notes"]) {
@@ -241,7 +246,7 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 		OrganisationID: org, ActorID: actor.UserID, Action: "organisation." + mode + "_exported",
 		TargetType: "organisation", TargetID: org,
 		Metadata: orderedJSON("checksum", checksum, "counts", orderedJSON(
-			"engagements", len(liveEngagements), "findings", len(liveFindings), "evidence", len(liveEvidence))),
+			"engagements", len(liveEngagements), "findings", len(liveFindings), "evidence", len(liveEvidence), "timelineEvents", len(liveTimeline))),
 	})
 	return Export{JSON: out, Checksum: checksum}, err
 }
@@ -328,6 +333,7 @@ type ImportCounts struct {
 	RiskMatrices    int `json:"riskMatrices"`
 	EvidenceSkipped int `json:"evidenceSkipped"`
 	ReportsSkipped  int `json:"reportsSkipped,omitempty"`
+	TimelineEvents  int `json:"timelineEvents,omitempty"`
 	MembersSkipped  int `json:"membersSkipped,omitempty"`
 }
 
@@ -986,6 +992,12 @@ where scope_items.organisation_id = excluded.organisation_id and scope_items.eng
 			}
 		}
 
+		timelineIDMap, err := s.importBundleTimeline(ctx, actor, bundle, engagementIDMap, writableEngagements, crossOrg, &counts)
+		if err != nil {
+			return err
+		}
+		_ = timelineIDMap
+
 		var templateRows []any
 		for _, key := range []string{"findingTemplates", "templates"} {
 			list, err := jsIterate(scanner.Get(bundle, key), "bundle."+key)
@@ -1437,6 +1449,9 @@ func importMessage(c ImportCounts) string {
 		c.Clients, c.Engagements, c.Findings, c.Templates, c.Runbooks, c.RiskMatrices)
 	if c.Assets > 0 || c.ScopeVersions > 0 || c.ScopeItems > 0 {
 		base += fmt.Sprintf(" assets=%d scopeVersions=%d scopeItems=%d", c.Assets, c.ScopeVersions, c.ScopeItems)
+	}
+	if c.TimelineEvents > 0 {
+		base += fmt.Sprintf(" logEntries=%d", c.TimelineEvents)
 	}
 	skipped := []string{fmt.Sprintf("evidence binaries skipped=%d", c.EvidenceSkipped)}
 	if c.ReportsSkipped > 0 {

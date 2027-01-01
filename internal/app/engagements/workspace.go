@@ -1172,6 +1172,10 @@ type TimelineInput struct {
 	DetectionStatus     *string
 	DetectionNotes      *string
 	TimeToDetectSeconds *int
+	// EvidenceIDs replaces the linked files; nil leaves them as they are.
+	EvidenceIDs *[]string
+	// ExpectedVersion refuses a correction of an entry that changed meanwhile.
+	ExpectedVersion *int
 }
 
 const maxTimeToDetectSeconds = 315_360_000
@@ -1220,10 +1224,28 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
 		if err != nil {
 			return err
 		}
-		out = entry
+		metadata := map[string]any{"engagementId": in.EngagementID}
+		if in.EvidenceIDs != nil {
+			_, linked, err := s.setTimelineEvidence(ctx, a, in.EngagementID, entry.ID, *in.EvidenceIDs)
+			if err != nil {
+				return err
+			}
+			if len(linked) > 0 {
+				metadata["evidenceIds"] = linked
+			}
+		}
+		rules, err := s.engagementRules(ctx, a.OrganisationID, in.EngagementID)
+		if err != nil {
+			return err
+		}
+		created := []TimelineEvent{entry}
+		if err := s.completeTimeline(ctx, a, in.EngagementID, rules, created); err != nil {
+			return err
+		}
+		out = created[0]
 		return s.record(ctx, audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "timeline.entry.created",
-			TargetType: "timeline_event", TargetID: entry.ID, Metadata: map[string]any{"engagementId": in.EngagementID},
+			TargetType: "timeline_event", TargetID: entry.ID, Metadata: metadata,
 		})
 	})
 	return out, err
@@ -1240,30 +1262,25 @@ func (s *Service) DeleteTimelineEntry(ctx context.Context, a Actor, engagementID
 			return apperr.NotFound("Timeline event was not found")
 		}
 		q := s.d.DB.Q(ctx)
-		var consultantID *string
-		var phase string
-		var clientVisible bool
-		err := q.QueryRow(ctx, `select consultant_id::text, phase, client_visible from timeline_events
-where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for update`,
-			entryID, a.OrganisationID, engagementID).Scan(&consultantID, &phase, &clientVisible)
+		entry, err := scanTimeline(q.QueryRow(ctx, `select `+timelineColumns+` from timeline_events
+where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for update`, entryID, a.OrganisationID, engagementID))
 		if db.IsNoRows(err) {
 			return apperr.NotFound("Timeline event was not found")
 		}
 		if err != nil {
 			return err
 		}
-		isAuthor := consultantID != nil && *consultantID == a.UserID
-		required := authz.ScopeManage
-		if !isAuthor {
-			required = authz.EngagementEdit
-		}
-		if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, required, engagementID); err != nil {
+		if err := s.requireRecordEditor(ctx, a, engagementID, entry.ConsultantID); err != nil {
 			return err
 		}
-		if clientVisible {
+		if entry.ClientVisible {
 			if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, engagementID); err != nil {
 				return err
 			}
+		}
+		evidenceIDs, err := timelineEvidenceIDs(ctx, q, a.OrganisationID, entryID)
+		if err != nil {
+			return err
 		}
 		if _, err := q.Exec(ctx, `delete from timeline_events where id = $1 and organisation_id = $2 and engagement_id = $3`,
 			entryID, a.OrganisationID, engagementID); err != nil {
@@ -1271,8 +1288,8 @@ where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for update
 		}
 		return s.record(ctx, audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "timeline.entry.deleted",
-			TargetType: "timeline_event", TargetID: entryID,
-			Metadata: map[string]any{"engagementId": engagementID, "phase": phase, "clientVisible": clientVisible},
+			TargetType: "timeline_event", TargetID: entryID, PreviousValues: timelineValues(entry, evidenceIDs),
+			Metadata: map[string]any{"engagementId": engagementID, "phase": entry.Phase, "clientVisible": entry.ClientVisible},
 		})
 	})
 }

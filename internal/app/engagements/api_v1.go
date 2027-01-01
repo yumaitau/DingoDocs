@@ -711,23 +711,60 @@ func (h *handlers) listTimelineV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
+	in := queryInput(r.URL)
+	var val v
+	page := val.coerceInt(in, "page", 1, 1, 0)
+	pageSize := val.coerceInt(in, "pageSize", 100, 1, 100)
+	filters := map[string]*string{}
+	for _, key := range []string{"operator", "sourceHost", "destinationHost", "tool"} {
+		filters[key] = val.str(in, key, strSpec{trim: true, max: 240, optional: true})
+	}
+	if err := val.err(); err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
+	var args db.Args
+	conds := []string{"te.organisation_id = " + args.Add(actor.OrganisationID), "te.engagement_id = " + args.Add(id),
+		"e.deleted_at is null", "c.deleted_at is null"}
+	for _, f := range []struct{ key, column string }{
+		// As on screen, an entry without an operator belongs to its author.
+		{"operator", "coalesce(nullif(te.operator, ''), u.name)"}, {"sourceHost", "te.source_host"},
+		{"destinationHost", "te.destination_host"}, {"tool", "te.tool"},
+	} {
+		if value := deref(filters[f.key]); value != "" {
+			conds = append(conds, "lower("+f.column+") = lower("+args.Add(value)+"::text)")
+		}
+	}
+	from := ` from timeline_events te
+join engagements e on e.id = te.engagement_id and e.organisation_id = te.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+left join users u on u.id = te.consultant_id where ` + db.And(conds...)
 	var data []TimelineEvent
+	var total int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
 			return err
 		}
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("te", timelineColumns)+` from timeline_events te
-join engagements e on e.id = te.engagement_id and e.organisation_id = te.organisation_id
-join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where te.organisation_id = $1 and te.engagement_id = $2 and e.deleted_at is null and c.deleted_at is null order by te.occurred_at desc, te.id desc limit 100`, actor.OrganisationID, id)
-		data, err = collect(rows, err, scanTimeline)
-		return err
+		q := h.d.DB.Q(ctx)
+		rows, err := q.Query(ctx, `select `+prefixColumns("te", timelineColumns)+from+` order by te.occurred_at desc, te.id desc limit `+
+			strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(safeOffset(page, pageSize), 10), args.Values()...)
+		if data, err = collect(rows, err, scanTimeline); err != nil {
+			return err
+		}
+		if err := q.QueryRow(ctx, `select count(*)::int`+from, args.Values()...).Scan(&total); err != nil {
+			return err
+		}
+		rules, err := h.s.engagementRules(ctx, actor.OrganisationID, id)
+		if err != nil {
+			return err
+		}
+		return h.s.completeTimeline(ctx, actorOf(actor), id, rules, data)
 	})
 	if err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
-	h.v1Write(w, 200, dataResponse{Data: data, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, pageResponse{Data: data, Pagination: pagination{page, pageSize, total}, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 func (h *handlers) createTimelineV1(w http.ResponseWriter, r *http.Request) {
@@ -766,6 +803,7 @@ func (h *handlers) createTimelineV1(w http.ResponseWriter, r *http.Request) {
 	commands := val.str(in, "commands", strSpec{trim: true, min: 1, max: 20_000, optional: true})
 	commandOutput := val.str(in, "commandOutput", strSpec{trim: true, max: 20_000, optional: true})
 	clientVisible := val.boolOpt(in, "clientVisible")
+	evidenceIDs := val.uuidArrayOpt(in, "evidenceIds", maxTimelineEvidence)
 	mappings := val.str(in, "attackMappings", strSpec{trim: true, max: 2_000, optional: true})
 	detectionStatus := val.str(in, "detectionStatus", strSpec{enum: DetectionStatuses, literalEmpty: true, optional: true})
 	detectionNotes := val.str(in, "detectionNotes", strSpec{trim: true, max: 20_000, optional: true})
@@ -826,7 +864,7 @@ func (h *handlers) createTimelineV1(w http.ResponseWriter, r *http.Request) {
 			EngagementID: id, Phase: *phase, Description: *description, Commands: commands, CommandOutput: commandOutput,
 			ClientVisible: visible, AttackMappings: deref(mappings), OccurredAt: occurred, EndedAt: ended,
 			Operator: operator, SourceHost: sourceHost, DestinationHost: destinationHost, Tool: tool,
-			DetectionStatus: detectionStatus, DetectionNotes: detectionNotes, TimeToDetectSeconds: ttd,
+			DetectionStatus: detectionStatus, DetectionNotes: detectionNotes, TimeToDetectSeconds: ttd, EvidenceIDs: &evidenceIDs,
 		})
 		return err
 	})

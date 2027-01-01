@@ -211,7 +211,7 @@ export function CheckGroup({
 }: {
   label: string;
   name: string;
-  options: Array<{ value: string; label: string }>;
+  options: Array<{ value: string; label: string; checked?: boolean }>;
 }) {
   return (
     <fieldset className="sm:col-span-2">

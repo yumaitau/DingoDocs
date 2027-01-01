@@ -2191,6 +2191,14 @@ describe("Managed engagement workspace sections", () => {
           detectionStatus: "missed",
           clientVisible: false,
           consultantId: baseProps.userId,
+          rulesCheck: {
+            result: "outside",
+            rulesVersion: 1,
+            source: "unlisted",
+            sourceReason: "Not in the listed sources: 203.0.113.10.",
+            time: "not_checked",
+            timeReason: "The permitted times could not be read.",
+          },
         },
       ],
     });
@@ -2200,7 +2208,7 @@ describe("Managed engagement workspace sections", () => {
     expect(
       await screen.findByText("Kerberoasted SQL service account."),
     ).toBeInTheDocument();
-    expect(screen.getByText(/alice\.red/)).toBeInTheDocument();
+    expect(screen.getByText(/ · alice\.red$/)).toBeInTheDocument();
     expect(
       screen.getByText(
         "tool: impacket-GetUserSPNs · 203.0.113.10 -> dc01.corp.internal",
@@ -2208,7 +2216,7 @@ describe("Managed engagement workspace sections", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("alerted (45s)")).toBeInTheDocument();
     expect(screen.getByText("missed")).toBeInTheDocument();
-    // Only the entry whose sourceHost is outside approvedRules.sourceIpAddresses is flagged.
+    // Only the entry the server found outside the listed sources is flagged.
     expect(screen.getAllByText("unlisted RoE source")).toHaveLength(1);
     expect(screen.getByText("$krb5tgs$23$*svc_sql$")).toBeInTheDocument();
     expect(screen.getByText("SIEM Event 4769 fired.")).toBeInTheDocument();
@@ -2268,6 +2276,167 @@ describe("Managed engagement workspace sections", () => {
     expect(
       await screen.findByText("Imported 2 events (ghostwriter format)."),
     ).toBeInTheDocument();
+  });
+
+  describe("operation log", () => {
+    const check = (
+      result: "outside" | "not_checked" | "within",
+      time: "within" | "outside" | "not_checked",
+    ) => ({
+      result,
+      rulesVersion: 2,
+      source: "listed" as const,
+      sourceReason: "Within 203.0.113.0/28.",
+      time,
+      timeReason: "Permitted times: “Mon-Fri 09:00-17:00 AEST”.",
+    });
+    const entry = (id: string, extra: object) => ({
+      id,
+      occurredAt: "2026-08-03T02:00:00Z",
+      phase: `Phase ${id}`,
+      description: `Description ${id}`,
+      commands: null,
+      attackMappings: [],
+      clientVisible: false,
+      consultantId: baseProps.userId,
+      version: 3,
+      operator: "alice",
+      sourceHost: "203.0.113.5",
+      destinationHost: "dc01",
+      tool: "nmap",
+      evidence: [],
+      unavailableEvidence: 0,
+      rulesCheck: check("within", "within"),
+      ...extra,
+    });
+    const logWorkspace = (extra: object = {}) =>
+      sampleWorkspace({
+        canManageScope: true,
+        canApproveFindings: true,
+        evidenceOptions: [
+          { id: "ev-1", label: "session.mp4" },
+          { id: "ev-2", label: "screen.png" },
+        ],
+        timeline: [
+          entry("one", {
+            evidence: [
+              { id: "ev-1", filename: "session.mp4", mediaType: "video/mp4" },
+            ],
+            unavailableEvidence: 2,
+          }),
+          entry("two", {
+            operator: "Bob",
+            tool: "Sliver",
+            rulesCheck: check("outside", "outside"),
+          }),
+          entry("three", {
+            operator: "ALICE",
+            destinationHost: null,
+            rulesCheck: check("not_checked", "not_checked"),
+          }),
+        ],
+        ...extra,
+      });
+    const choose = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+    it("narrows by operator, hosts and tool together with search", async () => {
+      stubWorkspaceApi(logWorkspace());
+      mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
+      await screen.findByText("Description one");
+      expect(
+        within(screen.getByLabelText("Operator", { selector: "select" }))
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["All", "ALICE", "Bob"]);
+      fireEvent.change(
+        screen.getByLabelText("Operator", { selector: "select" }),
+        { target: { value: "ALICE" } },
+      );
+      expect(screen.getByText("Showing 2 of 3 events")).toBeInTheDocument();
+      choose("Destination host", "dc01");
+      expect(screen.getByText("Showing 1 of 3 events")).toBeInTheDocument();
+      choose("Destination host", "__none__");
+      expect(screen.getByText("Description three")).toBeInTheDocument();
+      expect(screen.queryByText("Description one")).toBeNull();
+      choose("Search timeline", "Description one");
+      expect(
+        screen.getByText("No timeline events match the active filter."),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+      choose("Tool used", "Sliver");
+      expect(screen.getByText("Showing 1 of 3 events")).toBeInTheDocument();
+      expect(screen.getByText("Description two")).toBeInTheDocument();
+    });
+
+    it("shows linked files and sends the links and the opened version with a correction", async () => {
+      const posts = stubWorkspaceApi(logWorkspace());
+      mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
+      expect(
+        await screen.findByRole("link", { name: "session.mp4" }),
+      ).toHaveAttribute("href", "/api/v1/evidence/ev-1/preview");
+      expect(
+        screen.getByText("2 linked files not available to you"),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Edit Phase one event" }),
+      );
+      const form = screen.getByRole("form", { name: "Edit Phase one event" });
+      expect(
+        within(form).getByRole("checkbox", { name: "session.mp4" }),
+      ).toBeChecked();
+      expect(
+        within(form).getByText(
+          "2 other linked files you can't open will stay linked.",
+        ),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        within(form).getByRole("checkbox", { name: "session.mp4" }),
+      );
+      fireEvent.submit(form);
+      await waitFor(() => expect(posts).toHaveLength(1));
+      const body = posts[0]!.body as Record<string, unknown>;
+      expect(body).toMatchObject({ evidenceLinks: "1", expectedVersion: "3" });
+      expect(body).not.toHaveProperty("evidenceIds");
+    });
+
+    it("lists what is outside the rules and what could not be checked", async () => {
+      stubWorkspaceApi(logWorkspace());
+      mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
+      const draft = (await screen.findAllByLabelText("Description"))[0]!;
+      fireEvent.change(draft, { target: { value: "Half written" } });
+      fireEvent.click(screen.getByRole("button", { name: "Deconfliction" }));
+      expect(screen.getByText("1 outside the rules")).toBeVisible();
+      expect(screen.getByText("1 not checked")).toBeVisible();
+      expect(screen.getByText("1 within the rules")).toBeVisible();
+      expect(
+        screen
+          .getAllByRole("heading", { level: 3 })
+          .map((heading) => heading.textContent)
+          .filter((text) => text?.startsWith("Phase")),
+      ).toEqual(["Phase two", "Phase three"]);
+      expect(screen.getAllByText(/Mon-Fri 09:00-17:00 AEST/)[0]).toBeVisible();
+      expect(
+        screen.getByRole("link", { name: "Download deconfliction CSV" }),
+      ).toHaveAttribute(
+        "href",
+        `/api/app/engagements/engagements/${engagementId}/deconfliction.csv`,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Log" }));
+      expect(draft).toHaveValue("Half written");
+    });
+
+    it("does not call an entry compared when the server sent no result", async () => {
+      stubWorkspaceApi(
+        logWorkspace({ timeline: [entry("old", { rulesCheck: undefined })] }),
+      );
+      mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Deconfliction" }),
+      );
+      expect(screen.getByText("1 not checked")).toBeVisible();
+      expect(screen.getByText("0 within the rules")).toBeVisible();
+    });
   });
 
   it("names a departed assignee on their tasks and in the owner filter", async () => {

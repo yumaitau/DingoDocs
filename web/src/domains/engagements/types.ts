@@ -152,6 +152,21 @@ export type TimelineEvent = {
   detectionNotes?: string | null;
   timeToDetectSeconds?: number | null;
   clientVisible: boolean;
+  version?: number;
+  /** Linked files this person may open; the others are only counted. */
+  evidence?: Array<{ id: string; filename: string; mediaType: string }>;
+  unavailableEvidence?: number;
+  rulesCheck?: RulesCheck;
+};
+
+/** One log entry compared with the approved rules of engagement. */
+export type RulesCheck = {
+  result: "outside" | "not_checked" | "within";
+  rulesVersion: number | null;
+  source: "listed" | "unlisted" | "not_checked";
+  sourceReason: string;
+  time: "within" | "outside" | "not_checked";
+  timeReason: string;
 };
 
 export type Task = {
@@ -190,6 +205,7 @@ export type Workspace = {
   ruleAcknowledgements: Array<{ rulesId: string; userId: string }>;
   notes: Note[];
   timeline: TimelineEvent[];
+  evidenceOptions?: LinkOption[];
   tasks: Task[];
   timeEntries: TimeEntry[];
   canManageMembers?: boolean;

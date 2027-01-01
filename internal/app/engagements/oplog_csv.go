@@ -42,6 +42,7 @@ type oplogExportRow struct {
 	timeToDetectSeconds *int
 	detectionNotes      string
 	clientVisible       bool
+	evidence            string
 }
 
 // exportOplog downloads an engagement's attack timeline / red-team oplog as CSV.
@@ -73,7 +74,7 @@ coalesce(te.source_host, ''), coalesce(te.destination_host, ''),
 coalesce(te.tool, ''), te.description,
 coalesce(te.commands, ''), coalesce(te.command_output, ''),
 te.attack_mappings, coalesce(te.detection_status, ''),
-te.time_to_detect_seconds, coalesce(te.detection_notes, ''), te.client_visible
+te.time_to_detect_seconds, coalesce(te.detection_notes, ''), te.client_visible, te.id::text
 from timeline_events te
 left join users u on u.id = te.consultant_id
 where te.organisation_id = $1 and te.engagement_id = $2
@@ -83,14 +84,16 @@ order by te.occurred_at asc, te.id asc`, actor.OrganisationID, id)
 		}
 		defer rows.Close()
 		var entries []oplogExportRow
+		var events []TimelineEvent
 		for rows.Next() {
 			var e oplogExportRow
 			var rawMappings []byte
+			var event TimelineEvent
 			if err := rows.Scan(
 				&e.occurredAt, &e.endedAt, &e.phase, &e.operator,
 				&e.sourceHost, &e.destinationHost, &e.tool, &e.description,
 				&e.commands, &e.commandOutput, &rawMappings, &e.detectionStatus,
-				&e.timeToDetectSeconds, &e.detectionNotes, &e.clientVisible,
+				&e.timeToDetectSeconds, &e.detectionNotes, &e.clientVisible, &event.ID,
 			); err != nil {
 				return err
 			}
@@ -98,9 +101,23 @@ order by te.occurred_at asc, te.id asc`, actor.OrganisationID, id)
 				_ = json.Unmarshal(rawMappings, &e.attackMappings)
 			}
 			entries = append(entries, e)
+			events = append(events, event)
 		}
 		if err := rows.Err(); err != nil {
 			return err
+		}
+		if err := h.s.completeTimeline(ctx, actorOf(actor), id, nil, events); err != nil {
+			return err
+		}
+		for i, event := range events {
+			var files []string
+			for _, file := range event.Evidence {
+				files = append(files, file.Filename+" (sha256 "+file.SHA256+")")
+			}
+			if event.UnavailableEvidence > 0 {
+				files = append(files, fmt.Sprintf("%d linked but not available to this account", event.UnavailableEvidence))
+			}
+			entries[i].evidence = strings.Join(files, "; ")
 		}
 		if body, err = oplogCSV(entries, actor.TimeZone); err != nil {
 			return err
@@ -134,13 +151,7 @@ func oplogCSV(entries []oplogExportRow, timeZone string) ([]byte, error) {
 	if err != nil {
 		location = time.UTC
 	}
-	// Neutralise spreadsheet formula injection on every free-text column.
-	text := func(value string) string {
-		if formulaStart.MatchString(value) {
-			return "'" + value
-		}
-		return value
-	}
+	text := csvText
 	var out bytes.Buffer
 	out.WriteString("\ufeff")
 	w := csv.NewWriter(&out)
@@ -149,7 +160,7 @@ func oplogCSV(entries []oplogExportRow, timeZone string) ([]byte, error) {
 		"Occurred At", "Ended At", "Phase", "Operator",
 		"Source Host", "Destination Host", "Tool", "Description",
 		"Commands", "Command Output", "ATT&CK Mappings",
-		"Detection Status", "Time To Detect (s)", "Detection Notes", "Client Visible",
+		"Detection Status", "Time To Detect (s)", "Detection Notes", "Client Visible", "Evidence",
 	})
 	for _, e := range entries {
 		ended := ""
@@ -180,6 +191,7 @@ func oplogCSV(entries []oplogExportRow, timeZone string) ([]byte, error) {
 			ttd,
 			text(e.detectionNotes),
 			visible,
+			text(e.evidence),
 		})
 	}
 	w.Flush()
@@ -214,7 +226,7 @@ func (h *handlers) importOplog(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	entries, skipped, format, err := parseOplogCSV(rawCSV, id, actor.TimeZone, time.Now().UTC())
+	entries, skipped, format, err := parseOplogCSV(rawCSV, id, actor.TimeZone)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -417,7 +429,7 @@ var ghostwriterHeaderHints = map[string]bool{
 	"oplogid":         true,
 }
 
-func parseOplogCSV(raw, engagementID, timeZone string, now time.Time) ([]TimelineInput, int, string, error) {
+func parseOplogCSV(raw, engagementID, timeZone string) ([]TimelineInput, int, string, error) {
 	cleaned := strings.TrimPrefix(raw, "\ufeff")
 	reader := csv.NewReader(strings.NewReader(cleaned))
 	reader.FieldsPerRecord = -1
@@ -492,13 +504,15 @@ func parseOplogCSV(raw, engagementID, timeZone string, now time.Time) ([]Timelin
 			return nil, 0, "", apperr.ValidationField("csv", fmt.Sprintf("Oplog import is limited to %d rows per upload", maxOplogImportRows))
 		}
 
-		occurred := now
-		if rawStart := cell(rec, "occurred_at"); rawStart != "" {
-			parsed, perr := parseOplogTimestamp(rawStart, location)
-			if perr != nil {
-				return nil, 0, "", apperr.ValidationField("csv", fmt.Sprintf("Row %d: invalid start timestamp %q", rowNum, rawStart))
-			}
-			occurred = parsed
+		// A missing time is refused: the time of the import would read as
+		// the time of the activity.
+		rawStart := cell(rec, "occurred_at")
+		if rawStart == "" {
+			return nil, 0, "", apperr.ValidationField("csv", fmt.Sprintf("Row %d: no start time. Add when the activity happened, then import the file again. Nothing was imported", rowNum))
+		}
+		occurred, perr := parseOplogTimestamp(rawStart, location)
+		if perr != nil {
+			return nil, 0, "", apperr.ValidationField("csv", fmt.Sprintf("Row %d: invalid start timestamp %q", rowNum, rawStart))
 		}
 		var ended *time.Time
 		if rawEnd := cell(rec, "ended_at"); rawEnd != "" {

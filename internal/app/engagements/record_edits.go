@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"dingodocs/internal/app"
@@ -55,6 +57,33 @@ func (s *Service) requireRecordEditor(ctx context.Context, a Actor, engagementID
 	return err
 }
 
+// timelineValues is what the audit history keeps of an entry.
+func timelineValues(e TimelineEvent, evidenceIDs []string) map[string]any {
+	stamp := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	ended, ttd := "", any(nil)
+	if e.EndedAt != nil {
+		ended = stamp(e.EndedAt.Time)
+	}
+	if e.TimeToDetectSeconds != nil {
+		ttd = *e.TimeToDetectSeconds
+	}
+	return map[string]any{
+		"occurredAt": stamp(e.OccurredAt.Time), "endedAt": ended, "phase": e.Phase,
+		"operator": deref(e.Operator), "sourceHost": deref(e.SourceHost), "destinationHost": deref(e.DestinationHost),
+		"tool": deref(e.Tool), "description": e.Description, "commands": deref(e.Commands),
+		"commandOutput": deref(e.CommandOutput), "clientVisible": e.ClientVisible, "attackMappings": string(e.AttackMappings),
+		"detectionStatus": deref(e.DetectionStatus), "detectionNotes": deref(e.DetectionNotes), "timeToDetectSeconds": ttd,
+		"evidenceIds": strings.Join(evidenceIDs, ", "),
+	}
+}
+
+func timelineEvidenceIDs(ctx context.Context, q db.Querier, organisationID, entryID string) ([]string, error) {
+	var ids []string
+	err := q.QueryRow(ctx, `select coalesce(array_agg(evidence_id::text order by evidence_id::text), '{}') from timeline_event_evidence
+where timeline_event_id = $1 and organisation_id = $2`, entryID, organisationID).Scan(&ids)
+	return ids, err
+}
+
 // UpdateTimelineEntry corrects a timeline event.
 func (s *Service) UpdateTimelineEntry(ctx context.Context, a Actor, entryID string, in TimelineInput) error {
 	if err := validateOplogFields(in); err != nil {
@@ -65,36 +94,30 @@ func (s *Service) UpdateTimelineEntry(ctx context.Context, a Actor, entryID stri
 			return err
 		}
 		q := s.d.DB.Q(ctx)
-		var author, commands, operator, sourceHost, destHost, tool, cmdOut, detStatus, detNotes *string
-		var phase, description, mappings string
-		var occurred time.Time
-		var endedAt *time.Time
-		var ttd *int
-		var visible bool
-		err := q.QueryRow(ctx, `select consultant_id::text, occurred_at, ended_at, phase, operator, source_host, destination_host, tool,
-description, commands, command_output, client_visible, attack_mappings::text, detection_status, detection_notes, time_to_detect_seconds
-from timeline_events where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for update`,
-			entryID, a.OrganisationID, in.EngagementID).Scan(&author, &occurred, &endedAt, &phase, &operator, &sourceHost,
-			&destHost, &tool, &description, &commands, &cmdOut, &visible, &mappings, &detStatus, &detNotes, &ttd)
+		stored, err := scanTimeline(q.QueryRow(ctx, `select `+timelineColumns+` from timeline_events
+where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for update`, entryID, a.OrganisationID, in.EngagementID))
 		if db.IsNoRows(err) {
 			return apperr.NotFound("Timeline event was not found")
 		}
 		if err != nil {
 			return err
 		}
-		if err := s.requireRecordEditor(ctx, a, in.EngagementID, author); err != nil {
+		if err := s.requireRecordEditor(ctx, a, in.EngagementID, stored.ConsultantID); err != nil {
 			return err
 		}
-		if visible || in.ClientVisible {
+		if in.ExpectedVersion != nil && *in.ExpectedVersion != stored.Version {
+			return errTransition("This entry changed in another window. Copy your text, reload, and add it again.")
+		}
+		if stored.ClientVisible || in.ClientVisible {
 			if _, err := s.d.Checker.RequireActorPermission(ctx, a.UserID, a.OrganisationID, authz.FindingApprove, in.EngagementID); err != nil {
 				return err
 			}
 		}
-		when := sameMinute(occurred, in.OccurredAt)
+		when := sameMinute(stored.OccurredAt.Time, in.OccurredAt)
 		var nextEnded *time.Time
 		if in.EndedAt != nil {
-			if endedAt != nil {
-				t := sameMinute(*endedAt, *in.EndedAt)
+			if stored.EndedAt != nil {
+				t := sameMinute(stored.EndedAt.Time, *in.EndedAt)
 				nextEnded = &t
 			} else {
 				t := *in.EndedAt
@@ -113,45 +136,29 @@ from timeline_events where id = $1 and organisation_id = $2 and engagement_id = 
 		if err != nil {
 			return err
 		}
-		var newMappings string
-		if err := q.QueryRow(ctx, `update timeline_events set occurred_at = $4, ended_at = $5, phase = $6, operator = $7,
+		linked, err := timelineEvidenceIDs(ctx, q, a.OrganisationID, entryID)
+		if err != nil {
+			return err
+		}
+		relinked := linked
+		if in.EvidenceIDs != nil {
+			if _, relinked, err = s.setTimelineEvidence(ctx, a, in.EngagementID, entryID, *in.EvidenceIDs); err != nil {
+				return err
+			}
+		}
+		next, err := scanTimeline(q.QueryRow(ctx, `update timeline_events set occurred_at = $4, ended_at = $5, phase = $6, operator = $7,
 source_host = $8, destination_host = $9, tool = $10, description = $11, commands = $12, command_output = $13,
-client_visible = $14, attack_mappings = $15, detection_status = $16, detection_notes = $17, time_to_detect_seconds = $18
-where id = $1 and organisation_id = $2 and engagement_id = $3 returning attack_mappings::text`,
+client_visible = $14, attack_mappings = $15, detection_status = $16, detection_notes = $17, time_to_detect_seconds = $18,
+version = version + 1
+where id = $1 and organisation_id = $2 and engagement_id = $3 returning `+timelineColumns,
 			entryID, a.OrganisationID, in.EngagementID, when, nextEnded, in.Phase, emptyToNil(in.Operator),
 			emptyToNil(in.SourceHost), emptyToNil(in.DestinationHost), emptyToNil(in.Tool), in.Description,
 			emptyToNil(in.Commands), emptyToNil(in.CommandOutput), in.ClientVisible, json.RawMessage(parsed),
-			emptyToNil(in.DetectionStatus), emptyToNil(in.DetectionNotes), in.TimeToDetectSeconds).Scan(&newMappings); err != nil {
+			emptyToNil(in.DetectionStatus), emptyToNil(in.DetectionNotes), in.TimeToDetectSeconds))
+		if err != nil {
 			return err
 		}
-		stamp := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
-		stampOpt := func(t *time.Time) string {
-			if t == nil {
-				return ""
-			}
-			return stamp(*t)
-		}
-		intOpt := func(v *int) any {
-			if v == nil {
-				return nil
-			}
-			return *v
-		}
-		previous, changed := changedValues(
-			map[string]any{
-				"occurredAt": stamp(occurred), "endedAt": stampOpt(endedAt), "phase": phase,
-				"operator": deref(operator), "sourceHost": deref(sourceHost), "destinationHost": deref(destHost),
-				"tool": deref(tool), "description": description, "commands": deref(commands),
-				"commandOutput": deref(cmdOut), "clientVisible": visible, "attackMappings": mappings,
-				"detectionStatus": deref(detStatus), "detectionNotes": deref(detNotes), "timeToDetectSeconds": intOpt(ttd),
-			},
-			map[string]any{
-				"occurredAt": stamp(when), "endedAt": stampOpt(nextEnded), "phase": in.Phase,
-				"operator": deref(in.Operator), "sourceHost": deref(in.SourceHost), "destinationHost": deref(in.DestinationHost),
-				"tool": deref(in.Tool), "description": in.Description, "commands": deref(in.Commands),
-				"commandOutput": deref(in.CommandOutput), "clientVisible": in.ClientVisible, "attackMappings": newMappings,
-				"detectionStatus": deref(in.DetectionStatus), "detectionNotes": deref(in.DetectionNotes), "timeToDetectSeconds": intOpt(in.TimeToDetectSeconds),
-			})
+		previous, changed := changedValues(timelineValues(stored, linked), timelineValues(next, relinked))
 		if len(changed) == 0 {
 			return nil
 		}
@@ -253,11 +260,25 @@ func (h *handlers) updateTimeEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 type timelineFields struct {
-	occurredAt, endedAt, phase, operator, sourceHost, destinationHost, tool, description, commands, commandOutput, mappings, visible, detectionStatus, detectionNotes, timeToDetectSeconds *string
+	occurredAt, endedAt, phase, operator, sourceHost, destinationHost, tool, description, commands, commandOutput, mappings, visible, detectionStatus, detectionNotes, timeToDetectSeconds, expectedVersion *string
+
+	evidenceIDs *[]string
 }
 
 func readTimelineFields(val *v, in input) timelineFields {
+	// A form sends nothing for a list with no ticks, so it marks the list as
+	// present. Callers that do not mention files keep the links.
+	var evidenceIDs *[]string
+	if in.has("evidenceIds") || in.has("evidenceLinks") {
+		ids := slices.DeleteFunc(in.all("evidenceIds"), func(id string) bool { return id == "" })
+		if slices.ContainsFunc(ids, func(id string) bool { return !db.IsUUID(id) }) {
+			val.add([]any{"evidenceIds"}, "invalid_format", "Invalid evidence identifier")
+		}
+		evidenceIDs = &ids
+	}
 	return timelineFields{
+		evidenceIDs:         evidenceIDs,
+		expectedVersion:     val.str(in, "expectedVersion", strSpec{trim: true, max: 12, optional: true}),
 		occurredAt:          val.str(in, "occurredAt", strSpec{local: true}),
 		endedAt:             val.str(in, "endedAt", strSpec{local: true, literalEmpty: true, optional: true}),
 		phase:               val.str(in, "phase", strSpec{trim: true, min: 2, max: 80}),
@@ -297,7 +318,17 @@ func (f timelineFields) input(engagementID, timeZone string) (TimelineInput, err
 		}
 		ttd = &n
 	}
+	var expected *int
+	if s := deref(f.expectedVersion); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 {
+			return TimelineInput{}, apperr.ValidationField("expectedVersion", "expectedVersion must be a positive integer")
+		}
+		expected = &n
+	}
 	return TimelineInput{
+		EvidenceIDs:         f.evidenceIDs,
+		ExpectedVersion:     expected,
 		EngagementID:        engagementID,
 		OccurredAt:          occurred,
 		EndedAt:             endedAt,

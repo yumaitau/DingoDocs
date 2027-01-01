@@ -38,6 +38,7 @@ func (h *handlers) registerPages(r appRouter) {
 	g.Get(pagePrefix+"/engagements/{id}/reports", h.pageEngagementReports)
 	g.Get(pagePrefix+"/engagements/{id}/time.csv", h.exportTime)
 	g.Get(pagePrefix+"/engagements/{id}/oplog.csv", h.exportOplog)
+	g.Get(pagePrefix+"/engagements/{id}/deconfliction.csv", h.exportDeconfliction)
 	g.Get(pagePrefix+"/engagements/{id}/qa", h.pageEngagementQA)
 	g.Get(pagePrefix+"/engagements/{id}/audit", h.pageEngagementAudit)
 	g.Get(pagePrefix+"/schedule", h.pageSchedule)
@@ -679,6 +680,7 @@ type Workspace struct {
 	RuleAcknowledgements []ackRow          `json:"ruleAcknowledgements"`
 	Notes                []Note            `json:"notes"`
 	Timeline             []TimelineEvent   `json:"timeline"`
+	EvidenceOptions      []LinkOption      `json:"evidenceOptions"`
 	Tasks                []Task            `json:"tasks"`
 	TimeEntries          []TimeEntry       `json:"timeEntries"`
 	CanManageMembers     bool              `json:"canManageMembers"`
@@ -835,6 +837,14 @@ order by occurred_at desc, id desc`, org, engagementID)
 	if ws.Timeline, err = collect(rows, err, scanTimeline); err != nil {
 		return nil, err
 	}
+	if err := s.completeTimeline(ctx, a, engagementID, ws.Rules, ws.Timeline); err != nil {
+		return nil, err
+	}
+	options, err := s.GetRunbookLinkOptionsForActor(ctx, a, engagementID)
+	if err != nil {
+		return nil, err
+	}
+	ws.EvidenceOptions = options.Evidence
 	rows, err = q.Query(ctx, `select `+taskColumns+` from tasks where organisation_id = $1 and engagement_id = $2
 order by created_at desc, id desc`, org, engagementID)
 	if ws.Tasks, err = collect(rows, err, scanTask); err != nil {

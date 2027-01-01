@@ -169,6 +169,13 @@
       "when": 1798710000000,
       "tag": "0023_cancel_superseded_legacy_report_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798800000000,
+      "tag": "0024_operation_log_record",
+      "breakpoints": true
     }
   ]
 }

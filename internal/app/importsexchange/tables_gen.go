@@ -494,6 +494,14 @@ var tableColumns = map[string][]column{
 		{"timeToDetectSeconds", "time_to_detect_seconds", "integer"},
 		{"clientVisible", "client_visible", "boolean"},
 		{"createdAt", "created_at", "timestamp with time zone"},
+		{"version", "version", "integer"},
+	},
+	"timeline_event_evidence": {
+		{"organisationId", "organisation_id", "uuid"},
+		{"timelineEventId", "timeline_event_id", "uuid"},
+		{"evidenceId", "evidence_id", "uuid"},
+		{"createdBy", "created_by", "uuid"},
+		{"createdAt", "created_at", "timestamp with time zone"},
 	},
 	"runbook_templates": {
 		{"id", "id", "uuid"},
