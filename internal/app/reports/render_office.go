@@ -292,7 +292,7 @@ func pptxSlide(index int, title, body string) string {
 
 func renderPPTX(m *DocumentModel) []byte {
 	slides := []string{pptxSlide(1, m.Title, m.ClientName+" · "+m.EngagementReference+"\n"+m.versionLabel()+"\n"+m.Classification)}
-	for _, c := range m.SeverityCounts {
+	for _, c := range m.SeverityCounts.ordered() {
 		title := displayLabel(c.Key) + " findings"
 		body, used := fmt.Sprintf("%d finding(s)\n", c.Value), 2
 		listed := false

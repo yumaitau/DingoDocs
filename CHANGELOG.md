@@ -4,6 +4,16 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (January 2027)
 
+### What clients see, and first use by a small firm
+
+- Reports say what became of a finding after it was issued: **Resolved**, **Retested, not resolved**, **Risk accepted** and so on, in PDF, Word, HTML and Markdown. Earlier, an updated report still showed a fixed finding as if it were open.
+- Client contacts are told when a report is shared with them. Sharing after publication used to send nothing.
+- The date of issue follows the time zone of the person who makes the report. It was the UTC date, which is the day before on most Australian mornings. Severity tables always run from critical to informational.
+- A client who has to set up two-factor sign-in sees the portal menu and the reason, and the recovery codes stay on screen. An unverified sign-in points to the new link in the inbox.
+- A failed invitation email is named as the cause. The approver of the rules of engagement can read **Evidence handling** and **Data destruction**. A draft scope says who can approve it.
+- QA lint lists findings that link to a picture, because reports print the address and not the picture.
+- The guides cover creating the database and the first owner, roles for a firm of three, the way from a retest to an updated report, and keeping both server secrets with the backup plan.
+
 ### Detection coverage
 
 - **Detection** on the Timeline tab counts log entries by outcome, gives the median time to detect with the number of entries it rests on, and lists every ATT&CK technique with its outcomes, missed ones first. Entries without a recorded outcome are shown as such and never count as missed. The log's detection filter can find them too.

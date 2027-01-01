@@ -667,6 +667,12 @@ function ScopeSection({ workspace, engagementId }: SectionProps) {
             : "No version"
         }
       />
+      {draft && !canEditEngagement && !readOnly ? (
+        <p className="rounded-md border bg-paper px-3 py-2 text-sm text-slate-600">
+          Version {draft.version} waits for approval by an engagement manager or
+          lead consultant other than its author.
+        </p>
+      ) : null}
       {!draft ? (
         canManageScope ? (
           <ActionDetails
@@ -1389,6 +1395,14 @@ function RulesSection({ workspace, engagementId, userId }: SectionProps) {
             <Item
               label="Escalation procedure"
               value={latest.escalationProcedure ?? "Not specified"}
+            />
+            <Item
+              label="Evidence handling"
+              value={latest.evidenceHandling ?? "Not specified"}
+            />
+            <Item
+              label="Data destruction"
+              value={latest.dataDestruction ?? "Not specified"}
             />
           </dl>
           {showRulesAction ? (

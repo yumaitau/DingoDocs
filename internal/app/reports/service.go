@@ -699,15 +699,33 @@ func applyClientPreferences(def *TemplateDefinition, prefs map[string]any) {
 	def.Variables["redactionTerms"] = next
 }
 
+const issueDateLabel = "Date of issue"
+
+// issueDate is today for the person making the report. In UTC it would be
+// yesterday for most of an Australian morning.
+func (s *Service) issueDate(ctx context.Context, userID string) (string, error) {
+	var zone string
+	if err := s.q(ctx).QueryRow(ctx, `select coalesce((select time_zone from users where id::text = $1), 'UTC')`, userID).Scan(&zone); err != nil {
+		return "", err
+	}
+	location, err := time.LoadLocation(zone)
+	if err != nil {
+		location = time.UTC
+	}
+	return s.now().In(location).Format("2006-01-02"), nil
+}
+
 type buildInput struct {
 	OrganisationID, ReportID, ReportVersionID string
-	Version                                   int
-	Title                                     string
-	Engagement                                *engagementRow
-	Template                                  *TemplateRow
-	Kind                                      string
-	Preferences                               map[string]any
-	PreviousTerms                             []string
+	// ActorID is the person making the report. Its dates are in their time zone.
+	ActorID       string
+	Version       int
+	Title         string
+	Engagement    *engagementRow
+	Template      *TemplateRow
+	Kind          string
+	Preferences   map[string]any
+	PreviousTerms []string
 	// RetainedSnapshot, when set (for template switching), evaluates section
 	// conditions, finding counts, and generated.date against the report's
 	// frozen snapshot instead of live engagement records.
@@ -971,6 +989,10 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 	}
 	var findings []FindingModel
 	var counts Counts
+	issued, err := s.issueDate(ctx, in.ActorID)
+	if err != nil {
+		return nil, nil, err
+	}
 	var generatedDate string
 	if in.RetainedSnapshot != nil {
 		scope = redactScopeList(in.RetainedSnapshot.Scope, terms)
@@ -978,10 +1000,13 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		register = redactEvidenceList(in.RetainedSnapshot.Evidence, terms)
 		findings = redactFindingList(in.RetainedSnapshot.Findings, terms)
 		counts = severityCountsFor(findings)
-		if len(in.RetainedSnapshot.GeneratedAt) >= 10 {
-			generatedDate = in.RetainedSnapshot.GeneratedAt[:10]
-		} else {
-			generatedDate = s.now().UTC().Format("2006-01-02")
+		for _, row := range in.RetainedSnapshot.DocumentControl {
+			if row.Field == issueDateLabel {
+				generatedDate = row.Value
+			}
+		}
+		if generatedDate == "" {
+			generatedDate = issued
 		}
 	} else {
 		for i := range scope {
@@ -1008,7 +1033,7 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 			findings = append(findings, redactFinding(m, terms))
 		}
 		counts = severityCountsFor(findings)
-		generatedDate = s.now().UTC().Format("2006-01-02")
+		generatedDate = issued
 	}
 	variables := map[string]string{
 		"organisation.name":      organisationName,
@@ -1177,7 +1202,7 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 			{"Client", modelClientName},
 			{"Engagement", engagementName + " (" + engagementRef + ")"},
 			{documentClassificationLabel, def.Classification},
-			{"Date of issue", generatedDate},
+			{issueDateLabel, generatedDate},
 			{"Testing window", testingWindow},
 			{"Prepared by", or(branding.PreparedBy, organisationName)},
 		},
@@ -1380,6 +1405,7 @@ func (s *Service) CreateReport(ctx context.Context, meta audit.RequestMeta, a Ac
 	title = strings.TrimSpace(title)
 	reportID, versionID := uuid.NewString(), uuid.NewString()
 	model, terms, err := s.buildModel(ctx, buildInput{
+		ActorID:        a.UserID,
 		OrganisationID: a.OrganisationID, ReportID: reportID, ReportVersionID: versionID, Version: 1,
 		Title: title, Engagement: e, Template: t, Preferences: defaults.ReportPreferences, Kind: kind,
 	})
@@ -1730,6 +1756,7 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 			return err
 		}
 		content, terms, err := s.buildModel(ctx, buildInput{
+			ActorID:       a.UserID,
 			PreviousTerms: current.RedactionTerms, OrganisationID: a.OrganisationID, ReportID: r.ID,
 			ReportVersionID: id, Version: version, Title: r.Title, Engagement: e, Template: t, Kind: r.Kind,
 		})
@@ -2525,6 +2552,7 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 			return err
 		}
 		fresh, terms, err := s.buildModel(ctx, buildInput{
+			ActorID:       a.UserID,
 			PreviousTerms: v.RedactionTerms, OrganisationID: a.OrganisationID, ReportID: r.ID, ReportVersionID: v.ID,
 			Version: v.Version, Title: r.Title, Engagement: e, Template: t, Kind: r.Kind,
 		})

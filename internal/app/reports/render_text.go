@@ -532,7 +532,7 @@ func RenderMarkdown(m *DocumentModel) string {
 					sev += " | " + *f.CVSSVector
 				}
 				out = append(out, "### "+f.Identifier+": "+f.Title, "", sev, "", deref(f.ExecutiveSummary), "")
-				for _, fb := range FindingFieldBlocks(f) {
+				for _, fb := range append(statusBlock(f), FindingFieldBlocks(f)...) {
 					out = append(out, "#### "+fb.Label, fb.Text, "")
 				}
 			}

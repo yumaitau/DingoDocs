@@ -37,9 +37,7 @@ const DefaultMethodology = `Testing followed a risk-based methodology aligned wi
 3. Vulnerability analysis — combine automated scanners with manual verification. Scanner output is treated as untrusted until a consultant confirms impact.
 4. Exploitation and proof — demonstrate practical risk only where authorised. Proof of concept is limited to the minimum evidence required.
 5. Post-exploitation and impact — assess blast radius, data exposure, and privilege pathways without unnecessary persistence.
-6. Reporting and verification guidance — document each confirmed finding with business impact, reproduction, and remediation that a client engineer can action.
-
-Automated scanners and MCP-connected tools may contribute notes, evidence, and draft findings throughout the engagement. Those drafts are not client-visible until they complete the assessing organisation's review and publication workflow.`
+6. Reporting and verification guidance — document each confirmed finding with business impact, reproduction, and remediation that a client engineer can action.`
 
 // OSAIGuideURL mirrors OSAI_GUIDE_URL.
 const OSAIGuideURL = "https://help.offsec.com/hc/en-us/articles/46593096734612-OSAI-Exam-Guide"

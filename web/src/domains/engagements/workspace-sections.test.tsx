@@ -644,6 +644,21 @@ describe("Managed engagement workspace sections", () => {
     ).toBeNull();
   });
 
+  it("tells a reviewer who can approve a draft scope", async () => {
+    stubWorkspaceApi(
+      sampleWorkspace({
+        canManageScope: false,
+        canEditEngagement: false,
+        currentScope: { id: "sv-1", version: 1, status: "draft" } as never,
+      }),
+    );
+    mount(<EngagementWorkspaceSection {...baseProps} title="Scope" />);
+    expect(
+      await screen.findByText(/waits for approval by an engagement manager/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve scope" })).toBeNull();
+  });
+
   it("renders RulesSection lifecycle from creation through approval and acknowledgement", async () => {
     const createPosts = stubWorkspaceApi(sampleWorkspace());
     mount(
@@ -689,6 +704,8 @@ describe("Managed engagement workspace sections", () => {
             prohibitedTechniques: ["DoS"],
             stopTestingProcedure: "Halt on outage.",
             escalationProcedure: "Call SOC.",
+            evidenceHandling: "Encrypted store only.",
+            dataDestruction: "Wipe after 30 days.",
             approvedAt: null,
           },
         ],
@@ -699,6 +716,9 @@ describe("Managed engagement workspace sections", () => {
     );
     expect(await screen.findByText("Version 1 · draft")).toBeInTheDocument();
     expect(screen.queryByText("Create new version")).not.toBeInTheDocument();
+    // The approver signs off these two as well, so they must be readable.
+    expect(screen.getByText("Encrypted store only.")).toBeInTheDocument();
+    expect(screen.getByText("Wipe after 30 days.")).toBeInTheDocument();
     fireEvent.submit(
       screen.getByRole("button", { name: "Approve rules" }).closest("form")!,
     );

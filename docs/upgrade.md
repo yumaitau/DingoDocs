@@ -1,5 +1,11 @@
 # Upgrade and rollback runbook
 
+## Reports after a retest (no migration)
+
+New exports and the client's preview print the status of a finding once it has moved on since publication, for example **Resolved** or **Risk accepted**. Files already generated do not change. If you issued an updated report after a retest with an earlier release, its PDF and Word files do not say which findings were fixed. Create a new revision, check the statuses and publish it again. The findings in the portal were right all along.
+
+The date of issue on new and refreshed drafts follows the time zone of the person making them. Check the time zone under **Preferences**.
+
 ## Operation log: files, comparison and handover (migration 0024)
 
 Migration `0024_operation_log_record` adds a `version` column to `timeline_events` (existing entries start at 1) and the table `timeline_event_evidence` with the same tenant isolation as other engagement records. It rewrites no existing text and needs no new setting. Follow the standard procedure below. Save open timeline edits before the cutover and reload afterwards.

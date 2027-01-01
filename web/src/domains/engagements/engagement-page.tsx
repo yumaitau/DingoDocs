@@ -241,7 +241,7 @@ function Overview({
             <h2 className="text-base font-semibold">Engagement brief</h2>
           </div>
           <dl className="grid gap-x-8 gap-y-5 p-5 sm:grid-cols-2">
-            <BriefItem label="Client" value={client} />
+            <BriefItem label="Client" value={client} asWritten />
             <BriefItem label="Assessment type" value={engagement.type} />
             <BriefItem
               label="Status"
@@ -303,15 +303,20 @@ function BriefItem({
   label,
   value,
   icon: Icon,
+  asWritten = false,
 }: {
   label: string;
   value: string;
   icon?: LucideIcon;
+  /** Names keep the spelling they were given. */
+  asWritten?: boolean;
 }) {
   return (
     <div>
       <dt className="text-xs font-medium text-slate-500">{label}</dt>
-      <dd className="mt-1 flex items-center gap-1.5 text-sm capitalize">
+      <dd
+        className={`mt-1 flex items-center gap-1.5 text-sm ${asWritten ? "" : "capitalize"}`}
+      >
         {Icon ? <Icon className="size-3.5 text-slate-400" /> : null}
         {value}
       </dd>

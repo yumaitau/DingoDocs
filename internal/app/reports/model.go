@@ -482,10 +482,20 @@ func FindingFieldBlocks(f FindingModel) []fieldBlock {
 	}
 }
 
+// statusBlock tells the client what happened to an issued finding since. It is
+// apart from FindingFieldBlocks because the Excel export reads those by position
+// and has its own status column.
+func statusBlock(f FindingModel) []fieldBlock {
+	if label := remediationLabels[f.Status]; label != "" {
+		return []fieldBlock{{"Status", label, false}}
+	}
+	return nil
+}
+
 // recordedFieldBlocks drops the fields nobody filled in, so documents do not
 // show a run of labels with nothing under them.
 func recordedFieldBlocks(f FindingModel) []fieldBlock {
-	var out []fieldBlock
+	out := statusBlock(f)
 	for _, fb := range FindingFieldBlocks(f) {
 		if strings.TrimSpace(fb.Text) != "" {
 			out = append(out, fb)
@@ -518,13 +528,39 @@ func displayLabel(value string) string {
 	return strings.Join(words, " ")
 }
 
+// ordered lists the counts from critical to informational. Stored report
+// content is jsonb, which sorts object keys by length, so the slice order of
+// Counts read from the database is low, high, medium, critical, informational.
+func (c Counts) ordered() Counts {
+	out := slices.Clone(c)
+	rank := func(key string) int {
+		if i := slices.Index(severityOrder, key); i >= 0 {
+			return i
+		}
+		return len(severityOrder)
+	}
+	slices.SortStableFunc(out, func(a, b Count) int { return rank(a.Key) - rank(b.Key) })
+	return out
+}
+
 // SeverityChartRows mirrors severityChartRows.
 func SeverityChartRows(c Counts) [][]string {
 	rows := [][]string{}
-	for _, e := range c {
+	for _, e := range c.ordered() {
 		rows = append(rows, []string{displayLabel(e.Key), fmt.Sprint(e.Value)})
 	}
 	return rows
+}
+
+// remediationLabels words the statuses a finding reaches after it was issued.
+// A finding that is still as first reported prints no status line.
+var remediationLabels = map[string]string{
+	"remediation_in_progress": "Remediation in progress",
+	"ready_for_retest":        "Fix reported, waiting for a retest",
+	"retested":                "Retested, not resolved",
+	"resolved":                "Resolved",
+	"risk_accepted":           "Risk accepted",
+	"closed":                  "Closed",
 }
 
 // RiskMatrixTable mirrors riskMatrixTable.

@@ -106,6 +106,8 @@ export type Rules = {
   prohibitedTechniques: string[];
   stopTestingProcedure: string | null;
   escalationProcedure: string | null;
+  evidenceHandling?: string | null;
+  dataDestruction?: string | null;
   approvedAt: string | null;
 };
 

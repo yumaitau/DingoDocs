@@ -724,6 +724,7 @@ func (s *Service) PreviewTemplateSwitch(ctx context.Context, a Actor, reportID, 
 		return nil, err
 	}
 	bi := buildInput{
+		ActorID:       a.UserID,
 		PreviousTerms: v.RedactionTerms, OrganisationID: a.OrganisationID, ReportID: r.ID,
 		ReportVersionID: v.ID, Version: v.Version, Title: r.Title, Engagement: e, Template: target, Kind: r.Kind,
 		RetainedSnapshot: currentModel,
@@ -778,6 +779,7 @@ func (s *Service) SwitchTemplate(ctx context.Context, meta audit.RequestMeta, a 
 			return err
 		}
 		bi := buildInput{
+			ActorID:       a.UserID,
 			PreviousTerms: v.RedactionTerms, OrganisationID: a.OrganisationID, ReportID: r.ID,
 			ReportVersionID: v.ID, Version: v.Version, Title: r.Title, Engagement: e, Template: target, Kind: r.Kind,
 			RetainedSnapshot: currentModel,
