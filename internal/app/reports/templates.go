@@ -376,7 +376,7 @@ func EssentialEightReportTemplate() TemplateDefinition {
 			secC("maturity-overview", "prose", "Essential Eight maturity summary",
 				"Assess each ASD Essential Eight mitigation strategy against the target maturity level (Maturity Level One, Two, or Three):\n\n1. Patch applications\n2. Patch operating systems\n3. Multi-factor authentication\n4. Restrict administrative privileges\n5. Application control\n6. Restrict Microsoft Office macros\n7. User application hardening\n8. Regular backups\n\nRecord the assessed maturity level, key evidence, and any compensating ASD ISM controls for each strategy. State what was tested and what was not, and which version of the Essential Eight maturity model and the ISM was used. This report is not an IRAP assessment or a certification."),
 			sec("scope", "scope", "Assessment scope"),
-			sec("compliance", "compliance", "Findings with ISM or Essential Eight references"),
+			sec("compliance", "compliance", "Findings with framework references"),
 			withCondition(sec("severity-chart", "chart", "Control gap severity overview"), "hasFindings"),
 			withBreak(sec("findings", "findings", "Technical findings and control gaps")),
 			sec("recommendations", "recommendations", "Prioritised maturity uplift roadmap"),

@@ -77,7 +77,7 @@ Alerts on deadLetter &gt; 0 &amp; 5xx" style="rounded=1;whiteSpace=wrap;html=1;f
         <mxCell id="aks_sent" value="Log Analytics &amp; Sentinel
 Central security audit workspace
 AKS audit + PG + KV + Blob logs
-SIEM webhook + KQL hunting" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="674" width="316" height="110" as="geometry"/></mxCell>
+KQL hunting on platform logs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="674" width="316" height="110" as="geometry"/></mxCell>
       </root>
     </mxGraphModel>
   </diagram>

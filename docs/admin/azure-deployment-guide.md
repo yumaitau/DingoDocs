@@ -33,7 +33,7 @@ This guide gives platform engineers and cloud security administrators a complete
 
 ## 1. What gets deployed and architecture
 
-Every component runs inside the customer's own Microsoft Entra tenant and Azure subscription (default region **`australiaeast`** for Australian data sovereignty). Application data stays in the subscription unless an integration, mail, AI or a lookup is used. No vendor control plane is required.
+Every component runs inside the customer's own Microsoft Entra tenant and Azure subscription (default region **`australiaeast`** for Australian data sovereignty). Application data stays in the subscription unless an integration, mail, AI, a lookup, SIEM forwarding, traces or an external identity provider is used. No vendor control plane is required.
 
 | Azure area            | Resources created                                                                                                                                                                                                                                    | Bicep module / Helm template             | Security controls                                                                                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -157,7 +157,7 @@ az acr import --name "$ACR_NAME" \
   --image dingodocs:1.0.0
 ```
 
-Then re-run `deploy-azure.sh` (or `az containerapp update`) pointing `--image "${ACR_NAME}.azurecr.io/dingodocs:1.0.0"`.
+Then point the app and the migration job at `${ACR_NAME}.azurecr.io/dingodocs:1.0.0`. To change only the image, use `az containerapp update`. You can also run `deploy-azure.sh` again with `--image`. Before every repeat run, set `DINGODOCS_PG_ADMIN_PASSWORD`, `DINGODOCS_BETTER_AUTH_SECRET` and `DINGODOCS_INTEGRATION_ENCRYPTION_KEY` to the current values. New ones would lock out everybody with an authenticator app and make stored integration credentials unreadable. The script stops if they are missing and the resource group already has a Key Vault.
 :::
 
 ### 4.4 Step 4: Front Restricted ACA with Azure Application Gateway WAF v2
@@ -313,7 +313,7 @@ DingoDocs includes a native Azure Blob Storage provider (`internal/storage/stora
 
 - **User Delegation SAS:** When generating time-limited evidence or report download links, DingoDocs requests a short-lived User Delegation Key from Azure Storage via Managed Identity and signs a read-only (`sp=r`), HTTPS-only (`spr=https`) SAS token clamped between **30 and 900 seconds**.
 - **Anti-XSS header enforcement:** Every SAS URL sets `rscd` (`Content-Disposition: attachment` with RFC 5987 UTF-8 filename encoding) and `rsct` (`Content-Type`). Only passive image types (`image/png`, `image/jpeg`, `image/gif`, `image/webp`) keep their stored MIME type; **PDF, HTML, SVG, and XML are forced to `application/octet-stream`** so uploaded pentest evidence can never execute script on the `blob.core.windows.net` origin.
-- **Deletion of every stored version (`destroy()`):** When evidence retention expires or an administrator permanently deletes evidence, DingoDocs enumerates every blob version and snapshot for that exact key (`includeVersions: true, includeSnapshots: true`) and purges each one before verifying zero versions remain.
+- **Deletion of every stored version (`destroy()`):** When evidence retention expires or an administrator permanently deletes evidence, DingoDocs enumerates every blob version and snapshot for that exact key (`includeVersions: true, includeSnapshots: true`) and purges each one before verifying zero versions remain. With the supplied Bicep templates, deleted versions stay recoverable through soft delete for 30 days.
 
 ---
 
@@ -355,7 +355,7 @@ Each organisation in DingoDocs can independently configure SAML 2.0 under **Sett
 
 Pass your agency's existing Sentinel Log Analytics Workspace Resource ID to `existingLogAnalyticsWorkspaceId` in `main.bicep`. Bicep automatically binds diagnostic settings from Container Apps, PostgreSQL Flexible Server, Key Vault, Storage Blob Services, and ACR to that workspace.
 
-Verify ingestion in Microsoft Sentinel / Log Analytics with these KQL queries. They show application logs only. Audit events are in the `audit_events` table and need their own export (SOP-10):
+Verify ingestion in Microsoft Sentinel / Log Analytics with these KQL queries. They show application logs and Key Vault access, not DingoDocs audit events. Those are in the `audit_events` table and need their own export (SOP-10):
 
 ```kql
 // 1. Confirm DingoDocs application logs and zero RLS warnings
@@ -422,7 +422,7 @@ Never store long-lived Azure service principal secrets in CI. Use **Workload Ide
 
 ### 11.2 Azure DevOps Pipelines
 
-Create an **Azure Resource Manager service connection using Workload Identity Federation** scoped to `rg-dingodocs-prod`. Invoke `deploy/azure/deploy-azure.sh` in an `AzureCLI@2` task with `addSpnToEnvironment: true` and gate the production stage behind an Azure DevOps Environment approval check.
+Create an **Azure Resource Manager service connection using Workload Identity Federation** scoped to `rg-dingodocs-prod`. Invoke `deploy/azure/deploy-azure.sh` in an `AzureCLI@2` task with `addSpnToEnvironment: true` and gate the production stage behind an Azure DevOps Environment approval check. Before every repeat run, set `DINGODOCS_PG_ADMIN_PASSWORD`, `DINGODOCS_BETTER_AUTH_SECRET` and `DINGODOCS_INTEGRATION_ENCRYPTION_KEY` to the current values. New ones would lock out everybody with an authenticator app and make stored integration credentials unreadable. The script stops if they are missing and the resource group already has a Key Vault. Keep them as secret pipeline variables.
 
 ---
 

@@ -52,30 +52,30 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 ## 2. SOP-02: Secret and encryption key rotation
 
-- **Trigger:** Scheduled 180-day rotation, staff departure, or suspected credential exposure. `BETTER_AUTH_SECRET` is the exception: rotate it only after a suspected exposure.
+- **Trigger:** Scheduled 180-day rotation, staff departure, or suspected credential exposure. `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY` are exceptions: change them only after a suspected exposure.
 - **Roles required:** Azure Key Vault Secrets Officer / RHEL `dingodocs` admin / Kubernetes cluster admin + PostgreSQL DBA.
 
 ### Impact matrix by secret
 
-| Secret                                       | Rotation impact                                                                                                                                                                      | Coordinated action required                                                                                                                                                                        |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BETTER_AUTH_SECRET`                         | **Ends all browser sessions and makes every stored authenticator secret and backup code unreadable. Everybody who uses an authenticator app is locked out, administrators included** | **Do not rotate on a schedule.** After a suspected exposure, follow [Changing the sign-in secret](#changing-the-sign-in-secret)                                                                    |
-| `DATABASE_URL` password                      | Brief connection reset unless dual-user or staggered                                                                                                                                 | Create new password on DB user, update secret store, trigger rolling restart, confirm `/api/ready`                                                                                                 |
-| `ENTRA_CLIENT_SECRET` / `OIDC_CLIENT_SECRET` | Zero downtime if second Entra secret is added first                                                                                                                                  | Create new client secret in Entra ID → update DingoDocs secret → restart pods → verify SSO → delete old Entra secret                                                                               |
-| `SMTP_PASSWORD` / `S3_SECRET_ACCESS_KEY`     | Zero downtime with dual keypair                                                                                                                                                      | Provision new key → update secret → roll replicas → test email/evidence → revoke old key                                                                                                           |
-| `INTEGRATION_ENCRYPTION_KEY`                 | **Decrypts stored integration credentials (webhooks, SAML IdP secrets, AI keys)**                                                                                                    | **Never overwrite blindly.** Back up PostgreSQL first, re-encrypt stored integration records during a controlled maintenance window, or re-save integration credentials immediately after rotation |
+| Secret                                       | Rotation impact                                                                                                                                                                                                           | Coordinated action required                                                                                                                                             |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`                         | **Ends all browser sessions and makes every stored authenticator secret and backup code unreadable. Everybody who signs in with an authenticator app is locked out, administrators included. Only a passkey still works** | **Do not rotate on a schedule.** After a suspected exposure, follow [Changing the sign-in secret](#changing-the-sign-in-secret)                                         |
+| `DATABASE_URL` password                      | Brief connection reset unless dual-user or staggered                                                                                                                                                                      | Create new password on DB user, update secret store, trigger rolling restart, confirm `/api/ready`                                                                      |
+| `ENTRA_CLIENT_SECRET` / `OIDC_CLIENT_SECRET` | Zero downtime if second Entra secret is added first                                                                                                                                                                       | Create new client secret in Entra ID → update DingoDocs secret → restart pods → verify SSO → delete old Entra secret                                                    |
+| `SMTP_PASSWORD` / `S3_SECRET_ACCESS_KEY`     | Zero downtime with dual keypair                                                                                                                                                                                           | Provision new key → update secret → roll replicas → test email/evidence → revoke old key                                                                                |
+| `INTEGRATION_ENCRYPTION_KEY`                 | **Stored integration credentials become unreadable (webhooks, notification channels, Jira, AI, organisation SSO)**                                                                                                        | **Do not change on a schedule.** There is no re-encryption tool. After a suspected exposure, back up PostgreSQL, change the key and enter every stored credential again |
 
 ::: warning
-**Never print or commit secrets.** On RHEL Podman, rotate a secret by creating a versioned secret name (for example `dingodocs_better_auth_secret_v2`), updating the Quadlet `Secret=` line, running `systemctl --user daemon-reload && systemctl --user restart dingodocs-app.service`, and removing the old secret with `podman secret rm`.
+**Never print or commit secrets.** On RHEL Podman, rotate a secret by creating a versioned secret name (for example `dingodocs_smtp_password_v2`), updating the Quadlet `Secret=` line, running `systemctl --user daemon-reload && systemctl --user restart dingodocs-app.service`, and removing the old secret with `podman secret rm`. For `BETTER_AUTH_SECRET`, follow the steps below and keep the old secret until step 6.
 :::
 
 ### Changing the sign-in secret
 
-`BETTER_AUTH_SECRET` signs sessions and encrypts authenticator secrets and backup codes. There is no second key and no conversion. After a change, a correct authenticator code fails with an error, so everybody's second factor has to be cleared and set up again. Rehearse these steps on a restored copy first.
+`BETTER_AUTH_SECRET` signs sessions and encrypts authenticator secrets and backup codes. There is no second key and no conversion. After a change, a correct authenticator code fails with an error, so everybody's second factor has to be cleared and set up again.
 
-1. Announce a maintenance window. Close access for everybody except the administrators, for example at the reverse proxy: between steps 4 and 6 a password alone is enough to sign in.
+1. Announce a maintenance window. Close access for everybody except the administrators, for example at the reverse proxy. From step 4 until each person has enrolled again, a password alone opens their account.
 2. Back up PostgreSQL, and keep the old secret in the secret store until step 6 has succeeded.
-3. Replace the secret, restart every replica and check `/api/ready`.
+3. Replace the secret, restart every replica and check `/api/ready`. Wait until no replica with the old secret is running: `/api/ready` does not show which secret a replica uses.
 4. Clear the second factors, which nobody can use any more:
    ```sql
    BEGIN;
@@ -83,11 +83,13 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
    DELETE FROM two_factor;
    COMMIT;
    ```
-   Passkeys are stored separately and keep working.
+   Passkey sign-in keeps working, but an organisation that requires MFA still asks those people for an authenticator app.
 5. Sign in with a password, open **Account security** and set up the authenticator again. Sign out and confirm that the next sign-in asks for the new code.
-6. Open access and ask everybody to enrol again at once. An organisation that requires MFA sends people to the enrolment page before they can work. Delete the old secret when this has succeeded.
+6. Open access in groups, ask people to enrol at once and check who still has to: `SELECT email FROM users WHERE NOT two_factor_enabled;`. Only an organisation whose MFA rule covers the person, with no grace period left, forces enrolment. If you need that, set the rule to all users with 0 days of grace before you open access. Delete the old secret when everybody has enrolled.
 
-**Going back:** before step 4, put the old secret back and restart. The old authenticator codes work again. After step 4 you also need the database backup.
+**Going back:** before step 4, put the old secret back and restart. The old authenticator codes work again. After step 4, going back means restoring the backup, which loses everything recorded since. Do it only before step 6. If you later restore a backup from before the change, repeat step 4.
+
+**What was rehearsed:** these steps, on one development server with one account. Not rehearsed: several replicas, an organisation that requires MFA, passkeys, and restoring the backup after step 4. Rehearse them on a restored copy of your own installation first.
 
 ---
 

@@ -69,8 +69,7 @@ Generates SHA256SUMS.txt manifest
 Replicate encrypted archive to off-host SAN/NAS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EEF8F2;strokeColor=#007444;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="410" width="316" height="118" as="geometry"/></mxCell>
         <mxCell id="rhel_clam" value="Optional Sidecars (On-Prem)
 ClamAV REST (MALWARE_SCAN_URL)
-LanguageTool (LANGUAGE_TOOL_URL)
-Zero external SaaS dependency" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="550" width="316" height="100" as="geometry"/></mxCell>
+Runs inside your own network" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#CD8301;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1238" y="550" width="316" height="100" as="geometry"/></mxCell>
         <mxCell id="rhel_ocp" value="Scale-Up Path: Red Hat OpenShift
 values-onprem-rhel-openshift.yaml
 restricted-v2 SCC (arbitrary UID compatible)

@@ -520,7 +520,7 @@ def build_aks():
     b.card("aks_sent", 1238, 674, 316, 110, "sentinel.svg", "Log Analytics & Sentinel",
            ["Central security audit workspace",
             "AKS audit + PG + KV + Blob logs",
-            "SIEM webhook + KQL hunting"], accent=BRAND, fill="#FFFFFF", ico_size=40)
+            "KQL hunting on platform logs"], accent=BRAND, fill="#FFFFFF", ico_size=40)
 
     # ---------------- Arrows ----------------
     b.arrow([(258, 190), (282, 190), (282, 424), (258, 424)], colour=BRAND, marker="arrowBrand")

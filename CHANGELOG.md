@@ -6,7 +6,8 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ### Corrected claims and instructions
 
-- **Do not rotate `BETTER_AUTH_SECRET` on a schedule.** Earlier administrator manuals told you to, every 180 days. A change makes every authenticator secret and backup code unreadable and locks out everybody who uses them. The manual now has a rehearsed procedure and a way back. If this has happened to you, put the old secret back.
+- **Do not rotate `BETTER_AUTH_SECRET` on a schedule.** Earlier administrator manuals told you to, every 180 days. A change makes every authenticator secret and backup code unreadable and locks out everybody who uses them. The manual now has a procedure, tried on one development server, and says what has not been tried. If this has just happened, the old secret was not exposed and nobody has enrolled again, put the old secret back. Otherwise follow the manual.
+- **Running `deploy-azure.sh` a second time replaced the same secrets.** The script now stops when the resource group already has a Key Vault and the current values are missing.
 - The Essential Eight and ISM report layout no longer fills in a protective marking and says that it is neither an IRAP assessment nor a certification. Templates and reports you have saved keep their text.
 - The manuals no longer suggest suitability for classified networks, FIPS or a complete offline installation, which has not been rehearsed. They list the services DingoDocs contacts and how to switch them off, and say plainly that `SIEM_WEBHOOK_URL` forwards only some audit events.
 - Screens and guides give the real session limits: eight hours without use, 12 hours in total.

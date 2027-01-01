@@ -99,7 +99,7 @@ param smtpUser string = ''
 @description('SMTP password (stored in Key Vault when provided).')
 param smtpPassword string = ''
 
-@description('Optional SIEM webhook URL (HTTPS only) for best-effort audit event forwarding.')
+@description('Optional SIEM webhook URL (public HTTPS only). Receives some audit events, with at most one attempt each.')
 param siemWebhookUrl string = ''
 
 @description('Resource tags applied to all resources.')

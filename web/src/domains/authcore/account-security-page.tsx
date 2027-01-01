@@ -94,8 +94,8 @@ export default function AccountSecurityPage() {
           <div className="border-b p-5">
             <h2 className="font-semibold">Signed-in devices</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Sessions end after eight hours without use and after 12 hours at
-              the latest. You can end them at any time.
+              Sessions end after about eight hours without use and after 12
+              hours at the latest. You can end them at any time.
             </p>
             {mfaBlocked ? (
               <p className="mt-2 text-xs text-amber-800">
