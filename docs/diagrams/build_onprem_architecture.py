@@ -353,8 +353,7 @@ def build_rhel():
             "Replicate encrypted archive to off-host SAN/NAS"], accent=GREEN, fill=GREEN_TINT, ico_size=40)
     b.card("rhel_clam", 1238, 550, 316, 100, "shield", "Optional Sidecars (On-Prem)",
            ["ClamAV REST (MALWARE_SCAN_URL)",
-            "LanguageTool (LANGUAGE_TOOL_URL)",
-            "Zero external SaaS dependency"], accent=OCHRE, fill="#FFFFFF", ico_size=38)
+            "Runs inside your own network"], accent=OCHRE, fill="#FFFFFF", ico_size=38)
     b.card("rhel_ocp", 1238, 672, 316, 144, "rhel", "Scale-Up Path: Red Hat OpenShift",
            ["values-onprem-rhel-openshift.yaml",
             "restricted-v2 SCC (arbitrary UID compatible)",
@@ -599,10 +598,10 @@ def build_security():
             "Presigned URLs clamped 30–900s, attachment",
             "PDF/HTML/SVG forced application/octet-stream",
             "destroy() purges every object version/snapshot"], accent=RHEL_RED, fill="#FFFFFF")
-    b.card("sec_audit", 1232, 496, 322, 114, "siem", "Redacted Audit Log & SIEM / Sentinel",
+    b.card("sec_audit", 1232, 496, 322, 114, "siem", "Audit Log for SIEM / Sentinel",
            ["Immutable audit_events table per organisation",
             "Secrets/tokens/evidence redacted before log",
-            "Forwarded to Sentinel / Splunk / SIEM webhook"], accent=BRAND, fill="#FFFFFF")
+            "Collect from PostgreSQL for Sentinel / Splunk"], accent=BRAND, fill="#FFFFFF")
     b.card("sec_bkp", 1232, 634, 322, 76, "backup", "Coordinated Encrypted Backups",
            ["PostgreSQL dump + Storage manifest + SHA-256"], accent=GREEN, fill="#FFFFFF")
 
@@ -627,7 +626,7 @@ def build_security():
         ("3", RHEL_RED, "Zero Bucket XSS: presigned Azure SAS / S3 URLs force attachment disposition and application/octet-stream for active types (PDF/HTML/SVG)."),
         ("4", TEAL, "Zero Static Cloud Keys: Azure ACA and AKS use Managed Identity / Workload Identity; RHEL uses Podman Secrets; Tanzu uses K8s/Vault Secrets."),
         ("5", TANZU_BLUE, "SSRF & Egress Hardening: outbound webhooks and notifications re-validate resolved IPs at connect time and refuse redirects."),
-        ("6", GREEN, "Cryptographic Disposal & Audit: destroy() removes every object version/snapshot; audit events redact secrets and forward to SIEM/Sentinel."),
+        ("6", GREEN, "Disposal & Audit: destroy() removes every object version/snapshot; collect audit_events from PostgreSQL for your SIEM/Sentinel."),
     ])
     return b
 

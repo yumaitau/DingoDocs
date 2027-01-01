@@ -1,6 +1,6 @@
 # Integration operations
 
-Set `INTEGRATION_ENCRYPTION_KEY` to a separately managed high-entropy secret before creating webhooks, notification channels, or AI provider configuration. Back up and rotate it through a planned re-encryption procedure; losing it makes encrypted configuration unusable. Never expose it to the browser or through a client `VITE_` build variable.
+Set `INTEGRATION_ENCRYPTION_KEY` to a separately managed high-entropy secret before creating webhooks, notification channels, or AI provider configuration. Back it up and do not change it on a schedule: there is no re-encryption tool, and after a change or a loss every stored credential has to be entered again. Never expose it to the browser or through a client `VITE_` build variable.
 
 Use service accounts for unattended scanners and personal tokens for user-owned CLI agents. Review key scopes regularly and revoke unused keys. To rotate a service key, create another service credential with the same service account name, move the client to it, then revoke the old key; both keys work until then. During incident response, revoke every key that belongs to an affected service account; there is no separate control to disable the account. Audit events record creation, revocation, webhook rotation, AI configuration, scanner ingest, and AI drafts without plaintext secrets.
 

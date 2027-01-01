@@ -21,7 +21,7 @@ This guide provides complete, production-ready deployment procedures for hosting
 5. [Path C: Red Hat OpenShift Container Platform (OCP 4.14+)](#5-path-c-red-hat-openshift-container-platform-ocp-414)
 6. [Path D: Hardened single-host Docker Compose + Caddy TLS](#6-path-d-hardened-single-host-docker-compose--caddy-tls)
 7. [Corporate PKI CA trust](#7-corporate-pki-ca-trust)
-8. [On-premises local AI (Ollama), ClamAV malware scanning, and LanguageTool](#8-on-premises-local-ai-ollama-clamav-malware-scanning-and-languagetool)
+8. [On-premises local AI (Ollama) and ClamAV malware scanning](#8-on-premises-local-ai-ollama-and-clamav-malware-scanning)
 9. [Corporate SSO (Keycloak, Red Hat SSO, ADFS, Entra ID, SAML 2.0)](#9-corporate-sso-keycloak-red-hat-sso-adfs-entra-id-saml-20)
 10. [Coordinated backups, systemd timers, Velero, and disaster recovery](#10-coordinated-backups-systemd-timers-velero-and-disaster-recovery)
 11. [Post-deployment verification checks](#11-post-deployment-verification-checks)

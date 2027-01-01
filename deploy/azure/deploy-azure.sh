@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Idempotent Azure deployment runner for DingoDocs (Azure Container Apps + PostgreSQL Flexible Server + Blob Storage + Key Vault).
+# Azure deployment runner for DingoDocs (Azure Container Apps + PostgreSQL Flexible Server + Blob Storage + Key Vault).
 # Never echoes secret values. Supports --what-if dry run.
+#
+# The first run creates the secrets. A repeat run needs the current ones in DINGODOCS_PG_ADMIN_PASSWORD,
+# DINGODOCS_BETTER_AUTH_SECRET and DINGODOCS_INTEGRATION_ENCRYPTION_KEY, and stops without them.
 #
 # Usage:
 #   ./deploy/azure/deploy-azure.sh \
@@ -51,7 +54,7 @@ while [[ $# -gt 0 ]]; do
     --what-if) WHAT_IF=1; shift ;;
     --skip-migrate) SKIP_MIGRATE=1; shift ;;
     -h|--help)
-      sed -n '2,17p' "$0"
+      sed -n '2,20p' "$0"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -89,7 +92,27 @@ echo "==> Ensuring resource group $RESOURCE_GROUP in $LOCATION..."
 az group create --name "$RESOURCE_GROUP" --location "$LOCATION" \
   --tags application=DingoDocs environment="$ENVIRONMENT" managedBy=bicep >/dev/null
 
-# Supply secrets via environment variables for repeat runs, or generate high-entropy secrets in memory on first deploy.
+# New secrets on an existing installation would lock out everybody with an authenticator app and make stored
+# integration credentials unreadable. Generate them only when this resource group has no Key Vault yet. If that
+# cannot be found out, stop as well.
+if [[ "$WHAT_IF" -eq 0 ]]; then
+  missing=""
+  for name in DINGODOCS_PG_ADMIN_PASSWORD DINGODOCS_BETTER_AUTH_SECRET DINGODOCS_INTEGRATION_ENCRYPTION_KEY; do
+    [[ -n "${!name:-}" ]] || missing="$missing $name"
+  done
+  if [[ -n "$missing" ]]; then
+    vaults="$(az keyvault list --resource-group "$RESOURCE_GROUP" --query 'length(@)' -o tsv)" \
+      || { echo "Error: could not check whether $RESOURCE_GROUP already has a Key Vault. Nothing was deployed." >&2; exit 1; }
+    if [[ "$vaults" != "0" ]]; then
+      echo "Error: $RESOURCE_GROUP already has a Key Vault, so DingoDocs is probably installed. Nothing was deployed." >&2
+      echo "Set the current values of:$missing" >&2
+      echo "To change only the image, use: az containerapp update" >&2
+      exit 1
+    fi
+  fi
+fi
+
+# First run: generate the secrets in memory.
 POSTGRES_ADMIN_PASSWORD="${DINGODOCS_PG_ADMIN_PASSWORD:-$(openssl rand -base64 24 | tr -d '/+=')}"
 BETTER_AUTH_SECRET="${DINGODOCS_BETTER_AUTH_SECRET:-$(openssl rand -hex 32)}"
 INTEGRATION_ENCRYPTION_KEY="${DINGODOCS_INTEGRATION_ENCRYPTION_KEY:-$(openssl rand -hex 32)}"

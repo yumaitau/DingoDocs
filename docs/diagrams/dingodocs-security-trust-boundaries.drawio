@@ -69,10 +69,10 @@ Azure Blob (User Delegation SAS) or S3/MinIO
 Presigned URLs clamped 30–900s, attachment
 PDF/HTML/SVG forced application/octet-stream
 destroy() purges every object version/snapshot" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#B51E23;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="326" width="322" height="146" as="geometry"/></mxCell>
-        <mxCell id="sec_audit" value="Redacted Audit Log &amp; SIEM / Sentinel
+        <mxCell id="sec_audit" value="Audit Log for SIEM / Sentinel
 Immutable audit_events table per organisation
 Secrets/tokens/evidence redacted before log
-Forwarded to Sentinel / Splunk / SIEM webhook" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="496" width="322" height="114" as="geometry"/></mxCell>
+Collect from PostgreSQL for Sentinel / Splunk" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#A0371D;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="496" width="322" height="114" as="geometry"/></mxCell>
         <mxCell id="sec_bkp" value="Coordinated Encrypted Backups
 PostgreSQL dump + Storage manifest + SHA-256" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#007444;fontFamily=DM Sans;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1"><mxGeometry x="1232" y="634" width="322" height="76" as="geometry"/></mxCell>
       </root>
