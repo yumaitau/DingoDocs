@@ -67,6 +67,15 @@ describe("guardDecision (Next layout parity)", () => {
       ),
     ).toBeNull();
   });
+  it("keeps a client on the security page once MFA is set up, so the recovery codes stay readable", () => {
+    const enrolled = {
+      ...base,
+      isClient: true,
+      mfa: { inScope: true, satisfied: true, blocked: false },
+    };
+    expect(guardDecision("app", enrolled, at("/account/security"))).toBeNull();
+    expect(guardDecision("app", enrolled, at("/clients"))).toBe("/portal");
+  });
   it("handles revoked sessions", () => {
     expect(
       guardDecision("app", { ...base, revoked: true }, at("/dashboard")),

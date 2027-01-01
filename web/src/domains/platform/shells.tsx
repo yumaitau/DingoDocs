@@ -970,7 +970,8 @@ export function ClientPortalShell({
   const engagementsActive =
     pathname === "/portal" || pathname.startsWith("/portal/engagements/");
   const preferencesActive = pathname === "/account/preferences";
-  const securityActive = pathname === "/portal/security";
+  const securityActive =
+    pathname === "/portal/security" || pathname === "/account/security";
   const linkClass = (active: boolean) =>
     cn(
       "rounded-md px-3 py-2 text-sm font-medium",

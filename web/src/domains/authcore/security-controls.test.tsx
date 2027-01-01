@@ -401,6 +401,10 @@ describe("SecurityControls", () => {
         ),
       ).toBeVisible();
       expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+      // People are redirected here from every page, so the page says why.
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /requires an authenticator app/,
+      );
     } finally {
       vi.unstubAllGlobals();
     }

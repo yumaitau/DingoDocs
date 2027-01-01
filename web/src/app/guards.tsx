@@ -8,8 +8,9 @@
  * Redirect rules (must stay identical to the Next layouts):
  *  app:    no session -> /sign-in?next=<path>; revoked -> /sign-in?error=session_revoked;
  *          no organisation -> /onboarding; MFA blocked and not
- *          /account/security -> /account/security; client role (unless MFA
- *          blocked on /account/security) -> /portal
+ *          /account/security -> /account/security; client role (except on
+ *          /account/security, where finishing MFA enrolment must leave the new
+ *          recovery codes on screen) -> /portal
  *  portal: no session -> /sign-in?next=<path>; no organisation -> /onboarding;
  *          internal role -> /dashboard; MFA blocked -> /account/security
  *  bare:   no session -> /sign-in?next=<path>
@@ -51,8 +52,7 @@ export function guardDecision(
   const onSecurity = isAccountSecurityPath(location.pathname);
   if (group === "app") {
     if (session.mfa.blocked && !onSecurity) return ACCOUNT_SECURITY;
-    if (session.isClient && !(session.mfa.blocked && onSecurity))
-      return "/portal";
+    if (session.isClient && !onSecurity) return "/portal";
     return null;
   }
   // portal
@@ -97,7 +97,7 @@ export function GroupGuard({
     organisationName: session.organisation.name,
     userName: session.user.name || session.user.email,
   };
-  return group === "portal" ? (
+  return group === "portal" || session.isClient ? (
     <ClientPortalShell {...props}>{content}</ClientPortalShell>
   ) : (
     <AppShell {...props}>{content}</AppShell>

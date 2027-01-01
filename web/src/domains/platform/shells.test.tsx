@@ -679,6 +679,57 @@ describe("signing out while a page is loading", () => {
     expect(new Set(visited)).toEqual(new Set(["/sign-in"]));
   });
 
+  it("shows a client the portal menu, not the staff menu, while MFA enrolment is required", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async (url: string) =>
+          new Response(
+            JSON.stringify(
+              String(url).includes("/api/app/session")
+                ? {
+                    user: {
+                      id: "u1",
+                      name: "Portal Person",
+                      email: "p@x.test",
+                    },
+                    session: { id: "s1", expiresAt: "", createdAt: "" },
+                    organisation: {
+                      organisationId: "o1",
+                      name: "Acme Security",
+                    },
+                    isClient: true,
+                    mfa: { inScope: true, satisfied: false, blocked: true },
+                  }
+                : {},
+            ),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+    const router = createMemoryRouter(
+      [
+        {
+          element: <GroupGuard group="app" />,
+          children: [
+            { path: "/account/security", element: <h1>Account security</h1> },
+          ],
+        },
+      ],
+      { initialEntries: ["/account/security"] },
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("heading", { name: "Account security" });
+    expect(
+      screen.getByRole("navigation", { name: "Client portal" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Clients" })).toBeNull();
+  });
+
   it("lands on plain /sign-in under GroupGuard without spurious 401 session refetch, then guards /portal again", async () => {
     const json = (status: number, body: unknown) =>
       new Response(JSON.stringify(body), {

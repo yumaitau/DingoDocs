@@ -83,6 +83,16 @@ export default function AccountSecurityPage() {
         description="Manage your password, passkeys, multi-factor recovery, and signed-in devices."
       />
       <div className="space-y-6 px-4 py-6 sm:px-6">
+        {mfaBlocked ? (
+          <p
+            role="status"
+            className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          >
+            {session.data?.organisation?.name ?? "Your organisation"} requires
+            an authenticator app. Set one up under Multi-factor authentication
+            and save your recovery codes. The other pages open once you finish.
+          </p>
+        ) : null}
         {data ? (
           <SecurityControls
             twoFactorEnabled={data.twoFactorEnabled}
