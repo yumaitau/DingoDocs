@@ -129,6 +129,8 @@ Use the **Cleanup** tab of an engagement to record every file, account, persiste
 6. When somebody has checked that it is gone, choose **Verified removed**. This needs who checked and when.
 7. Use the **Status** and **Host** filters to find what is left. The line above the list says how many items are still in place and how many removals nobody has verified.
 
+![Cleanup tab with one item still in place, one removed and one verified](screenshots/cleanup-record.png)
+
 With nothing recorded the page says **No cleanup items recorded**. That does not mean nothing was left behind.
 
 **Who may do it.** The rules are those of timeline entries. Anyone on the engagement can read the record. Testers who can manage scope can record items and change or delete their own. Changing a colleague's item needs permission to edit the engagement. Making an item client visible, and any change to an item the client can see, needs approval permission. API keys of service accounts can record items but never release them. An archived or cancelled engagement is read-only.
