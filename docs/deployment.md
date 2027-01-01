@@ -79,11 +79,34 @@ DATABASE_URL="$DATABASE_URL" ./bin/dingodocs migrate status
 DATABASE_URL="$DATABASE_URL" ./bin/dingodocs migrate
 ```
 
-4. Start the server with `NODE_ENV=production` and distinct 32+ byte `BETTER_AUTH_SECRET` and `INTEGRATION_ENCRYPTION_KEY`:
+4. Put the settings in a private file (`chmod 600`) that your service manager loads. The binary does not read `.env` by itself. Use distinct 32+ byte values for the two secrets and keep a copy of both outside the server, because a [restore](backup-restore.md) needs them:
 
 ```bash
-NODE_ENV=production ./bin/dingodocs serve
+export NODE_ENV=production PORT=3000 HOSTNAME=127.0.0.1
+export DATABASE_URL='postgres://dingodocs_app:<password>@db.example.com:5432/dingodocs?sslmode=require'
+export BETTER_AUTH_SECRET='<openssl rand -hex 32>' INTEGRATION_ENCRYPTION_KEY='<a second openssl rand -hex 32>'
+export BETTER_AUTH_URL=https://dingodocs.example.com TRUSTED_ORIGINS=https://dingodocs.example.com
+export STORAGE_PROVIDER=local LOCAL_STORAGE_ROOT=/var/lib/dingodocs
+export EMAIL_PROVIDER=smtp SMTP_HOST=mail.example.com SMTP_PORT=587
+export EMAIL_FROM='Your Firm <noreply@example.com>' SMTP_FROM='Your Firm <noreply@example.com>'
+export SIGN_UP_MODE=open   # only until the first owner exists, see below
 ```
+
+5. Start the server and check `/api/ready` as in step 6 of Option A:
+
+```bash
+./bin/dingodocs serve
+```
+
+### Create the first owner
+
+A production installation starts without any account, and `dingodocs seed` is refused.
+
+1. Start with `SIGN_UP_MODE=open`. Keep the address private until step 3 is done, because anybody who can reach it can sign up.
+2. Open `/sign-up`, create your account and follow the link in the verification email. The next page asks for the name of your organisation. Whoever creates the organisation is its owner.
+3. Set `SIGN_UP_MODE=invite` and restart. Everybody else joins through an invitation from **Settings**. See the [Administrator guide](admin-guide.md#roles-for-a-small-firm) for the roles to choose.
+
+If the verification email does not arrive, look for `auth.email.failed` in the log. Correct the mail settings and restart, then try to sign in. That sends a new link.
 
 ### Kubernetes (Helm chart)
 
@@ -193,7 +216,9 @@ Tenant isolation uses PostgreSQL row-level security (RLS) alongside explicit `or
 - **Least-privilege non-superuser connecting user (recommended for production):** Run as a DBA/superuser before the first migration, then apply the table/sequence grants as `dingodocs_app` right after `dingodocs migrate`:
 
 ```sql
--- 1. As DBA / superuser (before first migration):
+-- 1. As DBA / superuser (before first migration). In psql, \c connects to the new database:
+CREATE DATABASE dingodocs;
+\c dingodocs
 CREATE ROLE dingodocs_app LOGIN PASSWORD '<strong-random-password>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
 ALTER DATABASE dingodocs OWNER TO dingodocs_app;
 ALTER SCHEMA public OWNER TO dingodocs_app;

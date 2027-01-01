@@ -1,6 +1,6 @@
 # Client portal guide
 
-Client users receive a short-lived invitation for a named email address. Sign in with that same verified address, accept the invitation once, and enable MFA or a passkey. Contact the engagement team if the invitation expires or was sent to the wrong address; links must not be forwarded.
+Client users receive a short-lived invitation for a named email address. Sign in with that same verified address, accept the invitation once, and enable MFA or a passkey. Contact the engagement team if the invitation expires or was sent to the wrong address; links must not be forwarded. If the firm requires an authenticator app, the first page after you accept is **Account security**. Set the app up there, save the recovery codes, then choose **Engagements**.
 
 Client access is constrained to named contacts explicitly assigned to an engagement. To onboard a client contact, an administrator invites the client user from **Security and operations**, adds a contact on the client record (`/clients/<id>`) linked to that active client account, and grants per-engagement access from the engagement's **Client Portal** tab.
 
