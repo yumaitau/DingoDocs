@@ -16,6 +16,7 @@ import (
 	"dingodocs/internal/db"
 	"dingodocs/internal/email"
 	"dingodocs/internal/events"
+	"dingodocs/internal/logx"
 )
 
 // Local copies of the src/server/services/account-security.ts functions the
@@ -274,6 +275,7 @@ where m.organisation_id = $1 and lower(u.email) = $2 and m.deleted_at is null)`,
 		base = "http://localhost:3000"
 	}
 	if err := email.SendInvitation(ctx, h.d.Email, addr, base+"/invite/"+token, orgName); err != nil {
+		logx.Error("auth.email.failed", map[string]any{"purpose": string(email.PurposeInvitation), "errorType": fmt.Sprintf("%T", err)})
 		cleanupCtx := context.WithoutCancel(ctx)
 		_ = h.d.DB.Tx(cleanupCtx, func(ctx context.Context) error {
 			q := h.d.DB.Q(ctx)
@@ -287,7 +289,7 @@ where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is
 				Metadata: map[string]any{"emailDomain": domain, "role": role},
 			})
 		})
-		return "", err
+		return "", apperr.Domain("The invitation email could not be sent, so no new invitation was created. Any earlier invitation link still works. Check the mail server settings, then try again.")
 	}
 	reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()

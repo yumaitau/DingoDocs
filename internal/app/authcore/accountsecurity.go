@@ -18,6 +18,7 @@ import (
 	"dingodocs/internal/db"
 	"dingodocs/internal/email"
 	"dingodocs/internal/events"
+	"dingodocs/internal/logx"
 )
 
 // AccountSecurity ports src/server/services/account-security.ts and
@@ -275,6 +276,7 @@ values ($1, $2, $3, $4, $5, $6) returning id`, a.OrganisationID, emailAddr, role
 		base = "http://localhost:3000"
 	}
 	if err := email.SendInvitation(ctx, s.d.Email, emailAddr, base+"/invite/"+token, orgName); err != nil {
+		logx.Error("auth.email.failed", map[string]any{"purpose": string(email.PurposeInvitation), "errorType": fmt.Sprintf("%T", err)})
 		// Delivery failed: withdraw the undelivered replacement using a
 		// non-cancellable context so a cancelled client request never leaves an
 		// undelivered invitation pending, while keeping earlier working links intact.
@@ -288,7 +290,7 @@ where id = $1 and organisation_id = $2 and accepted_at is null and revoked_at is
 			return s.audit(ctx, audit.Event{OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: "invitation.delivery_failed",
 				TargetType: "invitation", TargetID: id, Metadata: map[string]any{"emailDomain": domain, "role": role}})
 		})
-		return "", err
+		return "", apperr.Domain("The invitation email could not be sent, so no new invitation was created. Any earlier invitation link still works. Check the mail server settings, then try again.")
 	}
 	// Delivery succeeded: withdraw older pending invitations for this address
 	// so only the newest link and role can be accepted. Use a bounded

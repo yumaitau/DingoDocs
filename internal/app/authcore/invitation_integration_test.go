@@ -55,8 +55,8 @@ func TestInvitationLinksStayInStepWithTheLatestDecision(t *testing.T) {
 	// If sending a replacement email fails, the earlier working link must stay
 	// valid and no undelivered pending replacement may be left behind.
 	h.mail.setFailNext(errors.New("smtp connection refused"))
-	if _, err := port.CreateSecureInvitation(ctx, ownerActor, inviteeEmail, "consultant"); err == nil {
-		t.Fatal("expected email delivery failure")
+	if _, err := port.CreateSecureInvitation(ctx, ownerActor, inviteeEmail, "consultant"); !strings.Contains(domainMessage(err), "invitation email could not be sent") {
+		t.Fatal("delivery failure must say that the email was not sent:", err)
 	}
 	c := h.signIn(inviteeEmail, pw, ip(211))
 	lookup := func(token string) (int, map[string]any, string) {
