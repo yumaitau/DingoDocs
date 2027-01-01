@@ -371,6 +371,8 @@ Checked with the Go server, the web application in development mode and PostgreS
 
 Rehearsed on `86d090c` with PostgreSQL 16, the development server and an invented account. Enrolled an authenticator, then restarted with another `BETTER_AUTH_SECRET`. The password was accepted and the correct code failed with HTTP 500. With the old secret back, the same code worked. With the new secret and the stored second factors cleared in the database, sign-in, a new enrolment and the next sign-in with the new code all worked. The [administrator SOP](admin/admin-sops.md#changing-the-sign-in-secret) describes these steps. Not rehearsed: several replicas, an organisation that enforces MFA, and passkeys during the change.
 
+A second run of `deploy/azure/deploy-azure.sh` used to create new secrets, with the same lockout. The script now stops when the resource group has a Key Vault and the current values are missing, or when that can't be found out. A test runs the real script against a stand-in for the Azure CLI in six situations. Three of them deployed with the old script. Nothing was deployed to Azure.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:
