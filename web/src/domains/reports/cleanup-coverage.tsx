@@ -33,7 +33,7 @@ export function CleanupCoverageNotice({
       <p className="mt-1 text-sm text-slate-600">
         The cleanup section lists{" "}
         {included ? countLabel(included, "item") : "no items"}. Only items
-        marked client visible are included.
+        marked client visible reach the client.
       </p>
       {staffOnly ? (
         <p
@@ -41,9 +41,10 @@ export function CleanupCoverageNotice({
           className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
         >
           {countLabel(staffOnly, "cleanup item")} on this engagement{" "}
-          {staffOnly === 1 ? "is" : "are"} staff only and not in the report
+          {staffOnly === 1 ? "is" : "are"} staff only
           {staffOnlyInPlace ? `, ${staffOnlyInPlace} still in place` : ""}. The
-          report does not tell the client.
+          client&apos;s copy leaves {staffOnly === 1 ? "it" : "them"} out and
+          does not say so.
         </p>
       ) : null}
       {withdrawn ? (

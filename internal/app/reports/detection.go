@@ -129,7 +129,7 @@ const (
 // parseMarkdown. Otherwise the summary below it would print as code.
 func closeFence(markdown string) string {
 	open, indented := false, false
-	for _, line := range strings.Split(markdown, "\n") {
+	for _, line := range normaliseLines(markdown) {
 		fence := strings.HasPrefix(line, "```")
 		if open {
 			if fence || indented && strings.HasPrefix(strings.TrimLeft(line, " \t"), "```") {
@@ -162,7 +162,7 @@ func withDetectionSummary(m *DocumentModel) *DocumentModel {
 	out.Sections = slices.Clone(m.Sections)
 	for i, section := range out.Sections {
 		if section.Definition.Type == detectionSection {
-			out.Sections[i].Content = ptr(strings.TrimSpace(closeFence(deref(section.Content)) + "\n\n" + strings.Join(lines, "\n")))
+			out.Sections[i].Content = ptr(strings.TrimLeft(closeFence(deref(section.Content))+"\n\n"+strings.Join(lines, "\n"), "\r\n"))
 		}
 	}
 	return &out
