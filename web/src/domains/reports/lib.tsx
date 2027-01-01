@@ -75,6 +75,7 @@ export const sectionTypes = [
   "recommendations",
   "compliance",
   "cleanup",
+  "detection",
   "glossary",
   "contacts",
 ] as const;

@@ -43,6 +43,10 @@ import {
   CleanupCoverageNotice,
   type CleanupCoverage,
 } from "./cleanup-coverage";
+import {
+  DetectionCoverageNotice,
+  type DetectionCoverage,
+} from "./detection-coverage";
 import { ReportLayoutEditor } from "./layout-editor";
 import {
   field,
@@ -583,6 +587,7 @@ type ReportData = {
   nextStatuses: string[];
   findings?: FindingCoverage;
   cleanup?: CleanupCoverage;
+  detection?: DetectionCoverage;
   workflowNotes?: string[];
   comments?: ReportComment[];
   canEdit?: boolean;
@@ -1450,6 +1455,17 @@ export function ReportPage() {
               }
             />
           ) : null}
+          {data.detection ? (
+            <DetectionCoverageNotice
+              coverage={data.detection}
+              engagementId={data.report.engagementId}
+              canRefresh={
+                canEdit &&
+                !current.immutable &&
+                ["draft", "changes_requested"].includes(current.status)
+              }
+            />
+          ) : null}
           {data.reviewDiff ? (
             <section
               aria-labelledby="review-diff-heading"
@@ -1897,6 +1913,7 @@ type EditData = {
   definition: ReportTemplateDefinition;
   customCss: string;
   cleanup?: CleanupCoverage;
+  detection?: DetectionCoverage;
 };
 
 export function EditReportPage() {
@@ -1928,6 +1945,14 @@ export function EditReportPage() {
           <div className="mb-5 max-w-2xl">
             <CleanupCoverageNotice
               coverage={data.cleanup}
+              canRefresh={data.editable}
+            />
+          </div>
+        ) : null}
+        {data.detection ? (
+          <div className="mb-5 max-w-2xl">
+            <DetectionCoverageNotice
+              coverage={data.detection}
               canRefresh={data.editable}
             />
           </div>

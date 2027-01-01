@@ -115,8 +115,9 @@ func FilterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEv
 	return filterClientReportModel(model, allowedIdentifiers, allowedEvidenceSHA256, nil)
 }
 
-// filterClientReportModel also takes the cleanup items released to the client.
-func filterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEvidenceSHA256, allowedCleanup map[string]bool) *DocumentModel {
+// filterClientReportModel also takes the IDs of the cleanup items and operation
+// log entries released to the client.
+func filterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEvidenceSHA256, released map[string]bool) *DocumentModel {
 	out := model.clone()
 	visible := []FindingModel{}
 	for _, f := range model.Findings {
@@ -197,7 +198,8 @@ func filterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEv
 	out.Recommendations = recs
 	out.SeverityCounts = counts
 	out.Evidence = visibleEvidence
-	out.Cleanup = clientCleanup(model.Cleanup, allowedCleanup, withheld)
+	out.Cleanup = clientCleanup(model.Cleanup, released, withheld)
+	out.Detection = clientDetection(model.Detection, released, withheld)
 	return out
 }
 
@@ -373,6 +375,9 @@ func DiffReportVersions(left, right *DocumentModel) VersionDiff {
 	}
 	if canonicalJSON(left.Cleanup) != canonicalJSON(right.Cleanup) {
 		changed = append(changed, "Cleanup items")
+	}
+	if canonicalJSON(left.Detection) != canonicalJSON(right.Detection) {
+		changed = append(changed, "Detection outcomes")
 	}
 	if canonicalJSON(left.Exam) != canonicalJSON(right.Exam) {
 		changed = append(changed, "Exam details")
@@ -663,6 +668,8 @@ func structuredSection(m *DocumentModel, t string) *structured {
 		return complianceSection(m.Findings)
 	case cleanupSection:
 		return cleanupStructured(m)
+	case detectionSection:
+		return detectionStructured(m)
 	}
 	return nil
 }
@@ -786,7 +793,7 @@ func hasContent(m *DocumentModel, s ModelSection) bool {
 // documents and their contents lists do not announce empty pages. The stored
 // model is not touched.
 func printableModel(m *DocumentModel) *DocumentModel {
-	out := *m
+	out := *withDetectionSummary(m)
 	filter := func(keep func(ModelSection) bool) {
 		var sections []ModelSection
 		omitted := false // since the last section that stayed

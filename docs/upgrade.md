@@ -78,6 +78,7 @@ Database migrations are forward-only; DingoDocs does not run down-migrations aga
   - Cleanup items cannot be seen or changed, and organisation exports leave them out. Keep a separate list of anything still in place at a client.
   - Client erasure still deletes the items with their engagement but does not count them.
   - Reports with a cleanup block print the heading and text without the table, and templates or drafts that contain the block cannot be saved. Refreshing findings on such a draft drops its copied items. Files already generated do not change. After upgrading again, use **Refresh findings** on open drafts.
+- **When drafts or templates already use the detection block** (no migration): the older binary opens the draft and prints the heading and text without the figures. It refuses to save a draft or template that contains the block. **Refresh findings** in the older binary drops the copied figures from the draft. The operation log keeps everything they were made from. Files already generated do not change. After upgrading again, use **Refresh findings** on open drafts.
 - **When a migration modified constraints, backfilled semantics, or is not backward-compatible**:
   1. Stop all application instances to halt writes.
   2. Restore the coordinated PostgreSQL dump and object-storage snapshot taken before the upgrade, following [Backup and restore](backup-restore.md#restore-onto-a-fresh-server) (including ensuring the `dingodocs_tenant` role exists before `pg_restore`).
@@ -118,6 +119,12 @@ Migration 0017 snapshots the currently configured redaction terms for each repor
 ### Cleanup items (migration 0025)
 
 **Migration 0025 (`0025_cleanup_items.sql`)** creates two empty tables, `cleanup_items` and `cleanup_item_evidence`, with row-level security like the other engagement tables. It changes no existing table or row, and existing templates and report versions stay as they are. Deleting an engagement deletes its items. Deleting an operation log entry only clears the link. The migration gives `dingodocs_tenant` access to both tables if that role exists. If a database administrator creates the role later, grant it these tables too.
+
+### Detection figures (no migration)
+
+The **Detection** view and the detection report block read fields the operation log has had since migration 0019. There is no migration, no new setting and nothing to backfill. Existing reports, saved templates and their exports stay as they are. Only new templates made from the purple team starter contain the block.
+
+Before you use the block, look at which operation log entries are marked **Client visible**. Until now that mark did not put anything in a report. With the block, the ATT&CK IDs, outcomes and detection times of those entries reach the client. For going back to an older binary, see [Rollback procedure](#rollback-procedure).
 
 ### Security hardening notes (late December 2026)
 

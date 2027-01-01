@@ -254,6 +254,7 @@ type DocumentModel struct {
 	Assets              []AssetRow       `json:"assets"`
 	Evidence            []EvidenceRow    `json:"evidence"`
 	Cleanup             *CleanupRegister `json:"cleanup,omitempty"`
+	Detection           *DetectionCounts `json:"detection,omitempty"`
 	SeverityCounts      Counts           `json:"severityCounts"`
 	Signatures          []Signature      `json:"signatures"`
 }

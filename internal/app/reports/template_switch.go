@@ -204,7 +204,7 @@ func isStructuralSectionType(secType string) bool {
 	switch secType {
 	case "cover", "document_control", "table_of_contents", "page_break",
 		"findings", "scope", "assets", "chart", "risk_matrix", "evidence",
-		"severity_ratings", "recommendations", "compliance", cleanupSection:
+		"severity_ratings", "recommendations", "compliance", cleanupSection, detectionSection:
 		return true
 	default:
 		return false
@@ -793,7 +793,7 @@ func (s *Service) SwitchTemplate(ctx context.Context, meta audit.RequestMeta, a 
 		if err := validateMergedSections(merged.Sections); err != nil {
 			return err
 		}
-		if err := s.attachCleanup(ctx, a.OrganisationID, e.ID, merged, currentModel.Cleanup, mergedTerms); err != nil {
+		if err := s.attachRecords(ctx, a.OrganisationID, e.ID, merged, currentModel, mergedTerms); err != nil {
 			return err
 		}
 		newEditRev := uuid.NewString()

@@ -1209,11 +1209,7 @@ where fa.organisation_id = $1 and fa.finding_id::text = any($2) and a.deleted_at
 		Signatures:     signatures,
 	}
 	redactDocumentMetadata(model, terms)
-	var keptCleanup *CleanupRegister
-	if in.RetainedSnapshot != nil {
-		keptCleanup = in.RetainedSnapshot.Cleanup
-	}
-	if err := s.attachCleanup(ctx, in.OrganisationID, in.Engagement.ID, model, keptCleanup, terms); err != nil {
+	if err := s.attachRecords(ctx, in.OrganisationID, in.Engagement.ID, model, in.RetainedSnapshot, terms); err != nil {
 		return nil, nil, err
 	}
 	return model, terms, nil
@@ -1527,7 +1523,7 @@ func (s *Service) SaveDraft(ctx context.Context, meta audit.RequestMeta, a Actor
 			r.Title = *title
 		}
 		redactDocumentMetadata(next, v.RedactionTerms)
-		if err := s.attachCleanup(ctx, a.OrganisationID, r.EngagementID, next, current.Cleanup, v.RedactionTerms); err != nil {
+		if err := s.attachRecords(ctx, a.OrganisationID, r.EngagementID, next, current, v.RedactionTerms); err != nil {
 			return err
 		}
 		stored, _ := json.Marshal(next)
@@ -1758,7 +1754,7 @@ func (s *Service) CreateRevision(ctx context.Context, meta audit.RequestMeta, a 
 			content.OrganisationName = previous.OrganisationName
 			content.EditRevision = ptr(uuid.NewString())
 			redactDocumentMetadata(content, terms)
-			if err := s.attachCleanup(ctx, a.OrganisationID, e.ID, content, nil, terms); err != nil {
+			if err := s.attachRecords(ctx, a.OrganisationID, e.ID, content, nil, terms); err != nil {
 				return err
 			}
 		}
@@ -2559,7 +2555,7 @@ func (s *Service) RefreshFindings(ctx context.Context, meta audit.RequestMeta, a
 		next.RiskMatrix, next.Assets, next.Evidence, next.Scope = fresh.RiskMatrix, fresh.Assets, fresh.Evidence, fresh.Scope
 		next.Sections = redactSections(refreshSummarySections(current, fresh, deref(e.Status)), terms)
 		redactDocumentMetadata(next, terms)
-		if err := s.attachCleanup(ctx, a.OrganisationID, e.ID, next, nil, terms); err != nil {
+		if err := s.attachRecords(ctx, a.OrganisationID, e.ID, next, nil, terms); err != nil {
 			return err
 		}
 		stored, _ := json.Marshal(next)
@@ -2622,17 +2618,26 @@ and (case when jsonb_typeof(ev.restrictions->'userIds') = 'array' then jsonb_arr
 	for _, sha := range shas {
 		allowedSHA[sha] = true
 	}
-	allowedCleanup := map[string]bool{}
+	allowedRecords := map[string]bool{}
 	if model.Cleanup != nil {
 		released, err := s.releasedCleanup(ctx, organisationID, engagementID)
 		if err != nil {
 			return nil, err
 		}
 		for _, item := range released {
-			allowedCleanup[item.ID] = true
+			allowedRecords[item.ID] = true
 		}
 	}
-	return filterClientReportModel(model, allowedIDs, allowedSHA, allowedCleanup), nil
+	if model.Detection != nil {
+		released, err := s.releasedDetection(ctx, organisationID, engagementID)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range released {
+			allowedRecords[entry.ID] = true
+		}
+	}
+	return filterClientReportModel(model, allowedIDs, allowedSHA, allowedRecords), nil
 }
 
 // renderStored renders a stored version. JSON re-indents the stored jsonb

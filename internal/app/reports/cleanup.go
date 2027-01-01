@@ -190,19 +190,27 @@ func cleanupSlides(m *DocumentModel, index int) []string {
 			open++
 		}
 	}
-	var slides []string
-	title, body, used := "Cleanup", fmt.Sprintf("%d of %d listed still in place\n", open, len(rows)), 2
-	listed := false
+	var lines []string
 	for _, row := range rows {
 		description := []rune(strings.Join(strings.Fields(row[2]), " "))
 		if len(description) > 160 {
 			description = append(description[:159], '…')
 		}
-		line := row[4] + ": " + row[0] + " on " + row[1] + ". " + string(description)
+		lines = append(lines, row[4]+": "+row[0]+" on "+row[1]+". "+string(description))
+	}
+	return pptxListSlides(index, "Cleanup", fmt.Sprintf("%d of %d listed still in place\n", open, len(rows)), 2, lines)
+}
+
+// pptxListSlides puts lines under body, which already takes up used lines, and
+// carries on with further slides instead of running off one.
+func pptxListSlides(index int, title, body string, used int, lines []string) []string {
+	var slides []string
+	heading, listed := title, false
+	for _, line := range lines {
 		n := pptxLines(line, 18)
 		if listed && used+n > pptxBodyLines {
-			slides = append(slides, pptxSlide(index+len(slides), title, body))
-			title, body, used, listed = "Cleanup (continued)", "", 0, false
+			slides = append(slides, pptxSlide(index+len(slides), heading, body))
+			heading, body, used, listed = title+" (continued)", "", 0, false
 		}
 		if body != "" {
 			body += "\n"
@@ -211,7 +219,7 @@ func cleanupSlides(m *DocumentModel, index int) []string {
 		used += n
 		listed = true
 	}
-	return append(slides, pptxSlide(index+len(slides), title, body))
+	return append(slides, pptxSlide(index+len(slides), heading, body))
 }
 
 // cleanupCoverage tells staff how a report's cleanup section differs from the

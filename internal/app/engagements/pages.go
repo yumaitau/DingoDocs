@@ -15,6 +15,7 @@ import (
 	"dingodocs/internal/audit"
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
+	"dingodocs/internal/detection"
 	"dingodocs/internal/httpx"
 )
 
@@ -680,6 +681,7 @@ type Workspace struct {
 	RuleAcknowledgements []ackRow          `json:"ruleAcknowledgements"`
 	Notes                []Note            `json:"notes"`
 	Timeline             []TimelineEvent   `json:"timeline"`
+	Detection            detection.Summary `json:"detection"`
 	EvidenceOptions      []LinkOption      `json:"evidenceOptions"`
 	Tasks                []Task            `json:"tasks"`
 	TimeEntries          []TimeEntry       `json:"timeEntries"`
@@ -840,6 +842,7 @@ order by occurred_at desc, id desc`, org, engagementID)
 	if err := s.completeTimeline(ctx, a, engagementID, ws.Rules, ws.Timeline); err != nil {
 		return nil, err
 	}
+	ws.Detection = detectionSummary(ws.Timeline)
 	options, err := s.GetRunbookLinkOptionsForActor(ctx, a, engagementID)
 	if err != nil {
 		return nil, err

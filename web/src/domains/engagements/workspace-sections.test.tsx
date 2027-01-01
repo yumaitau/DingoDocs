@@ -2431,6 +2431,22 @@ describe("Managed engagement workspace sections", () => {
       expect(draft).toHaveValue("Half written");
     });
 
+    it("opens the detection view and keeps a half-written entry", async () => {
+      stubWorkspaceApi(logWorkspace());
+      mount(<EngagementWorkspaceSection {...baseProps} title="Timeline" />);
+      const draft = (await screen.findAllByLabelText("Description"))[0]!;
+      fireEvent.change(draft, { target: { value: "Half written" } });
+      fireEvent.click(screen.getByRole("button", { name: "Detection" }));
+      expect(screen.getByRole("button", { name: "Detection" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(screen.getByText(/detection figures did not load/)).toBeVisible();
+      expect(draft).not.toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Log" }));
+      expect(draft).toHaveValue("Half written");
+    });
+
     it("does not call an entry compared when the server sent no result", async () => {
       stubWorkspaceApi(
         logWorkspace({ timeline: [entry("old", { rulesCheck: undefined })] }),

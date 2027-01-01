@@ -104,6 +104,36 @@ Write source addresses as single addresses, networks such as `203.0.113.0/28` or
 
 `AEST` always means UTC+10 and `AEDT` always UTC+11. Use a place such as `Australia/Sydney` if the times should follow daylight saving. An entry with no end time is compared by its start only, and the reason says so.
 
+### See what was detected
+
+1. When you record or correct an entry, open **Red-team oplog and detection details**. Set **Detection outcome** and, if the defenders gave you one, the time to detect in seconds. Enter the ATT&CK IDs in the entry as well. Use only what the client's defenders told you.
+2. On **Timeline**, choose **Detection**. The top shows how many entries were missed, detected, alerted, blocked, not tested and not recorded, and the median time to detect.
+3. Read the table below it. Each row is one ATT&CK technique with its entries and their outcomes. Techniques with the most missed entries come first. **No technique recorded** at the end counts entries without an ATT&CK ID.
+4. To change a figure, go back to **Log** and correct the entry.
+
+![Detection view with six outcomes, the median time to detect and a table of techniques](screenshots/detection-coverage.png)
+
+**Who may do it.** Everyone on the engagement can read the view. It counts the whole log, including internal entries. Setting an outcome follows the rules for [recording and correcting entries](#keep-an-operation-log). Clients do not see the view.
+
+**How the figures are made**
+
+- **Not recorded** means nobody wrote down a result. **Not tested** means nobody checked whether the activity was noticed. Neither counts as missed, and neither counts as detected.
+- The median is the middle of all recorded times. With an even number of times it is the average of the middle two. It uses only entries recorded as detected, alerted or blocked, and the text says how many of those have a time. Without a time there is no median. If an entry with another outcome has a time, the page says so and leaves it out.
+- An entry with several techniques counts once under each of them, so the rows can add up to more than the number of entries. A sub-technique such as `T1558.003` has its own row and is not added to `T1558`.
+- Two entries for the same activity count twice. Remove the duplicate under **Log**.
+- There are no percentages, because a few entries on one technique say little about the rest of it.
+
+**Put it in a report.** The purple team starter has the figures under **Detection and telemetry scorecard**. In any other template or draft, add the **detection** block. You can write your own text in the block. The figures and the table follow below it.
+
+- Only entries marked **Client visible** count, because the ATT&CK IDs of internal entries must not reach the client. Marking an entry needs the right to approve findings. The report can therefore show other figures than the **Detection** view.
+- The report page and the editor tell staff how many entries are left out and how many of those were missed. The report does not. Check this before you share it, so that missed activity is not left out by accident.
+- The figures are a copy made when the report is created or the block is added. **Refresh findings** updates them, and a new revision starts with the current log. Saving the draft or changing to another template with the block keeps the copy.
+- Redaction terms apply to technique names. If no entry is listed, the report says so and makes no statement about what was detected.
+- Excel exports have the sheets **Detection** and **Detection by technique**. PowerPoint exports have slides for both.
+- If you take **Client visible** off an entry after publication, the client's preview and downloads from the portal are counted again without it. Copies already downloaded keep it.
+
+Existing reports and saved templates do not change, including copies of the purple team starter made before this version. Add the block to use it there.
+
 ### Import a log
 
 **Import oplog CSV** reads DingoDocs and Ghostwriter CSV exports of up to 5 MiB and 2,000 rows. Imported entries start as internal. Every row needs a start time. If one is missing or can't be read, nothing is imported and the message names the row. Files named in the **Evidence** column are not linked by an import, so link them again under **Edit**. Importing the same file twice adds its entries twice.

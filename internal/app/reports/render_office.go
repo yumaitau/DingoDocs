@@ -181,19 +181,24 @@ func renderXLSX(m *DocumentModel) []byte {
 			deref(f.CVE), deref(f.EPSSScore), kev, strings.Join(f.ComplianceTags, "; "), deref(f.CVSSScore), deref(f.CVSSVector),
 		})
 	}
-	// A report with a cleanup section gets a second sheet. Without one the
+	// Cleanup and detection sections get sheets of their own. Without them the
 	// workbook is the same as before.
 	var types, sheets, rels string
 	extra := []zipEntry{}
+	tables := []xlsxExtraSheet{}
 	if hasCleanupSection(m) {
 		cleanup := append([][]string{cleanupHeaders}, cleanupRows(m)...)
 		if len(cleanup) == 1 {
 			cleanup = append(cleanup, []string{"", "", noCleanupItems, "", "", ""})
 		}
-		types = "\n" + `<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
-		sheets = `<sheet name="Cleanup" sheetId="2" r:id="rId3"/>`
-		rels = "\n" + `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>`
-		extra = append(extra, zipEntry{"xl/worksheets/sheet2.xml", xlsxSheet(cleanup, m.versionLabel())})
+		tables = append(tables, xlsxExtraSheet{"Cleanup", cleanup})
+	}
+	for i, table := range append(tables, detectionSheets(m)...) {
+		part := fmt.Sprintf("worksheets/sheet%d.xml", i+2)
+		types += "\n" + `<Override PartName="/xl/` + part + `" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+		sheets += fmt.Sprintf(`<sheet name="%s" sheetId="%d" r:id="rId%d"/>`, table.name, i+2, i+3)
+		rels += "\n" + fmt.Sprintf(`<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="%s"/>`, i+3, part)
+		extra = append(extra, zipEntry{"xl/" + part, xlsxSheet(table.rows, m.versionLabel())})
 	}
 	return createStoredZip(append([]zipEntry{
 		{"[Content_Types].xml", []byte(xmlHeader + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -314,6 +319,7 @@ func renderPPTX(m *DocumentModel) []byte {
 		slides = append(slides, pptxSlide(len(slides)+1, title, body))
 	}
 	slides = append(slides, cleanupSlides(m, len(slides)+1)...)
+	slides = append(slides, detectionSlides(m, len(slides)+1)...)
 	return pptxPackage(slides, m.Theme)
 }
 

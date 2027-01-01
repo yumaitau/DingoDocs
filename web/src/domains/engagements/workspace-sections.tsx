@@ -17,6 +17,7 @@ import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { AttackChain } from "./attack-chain";
 import { CleanupSection } from "./cleanup-section";
 import { Deconfliction } from "./deconfliction";
+import { Detection } from "./detection";
 import {
   EngagementAuditSection,
   EngagementQaSection,
@@ -2240,7 +2241,9 @@ function TimelineSection({
   const [sourceFilter, setSourceFilter] = useState("");
   const [destinationFilter, setDestinationFilter] = useState("");
   const [toolFilter, setToolFilter] = useState("");
-  const [view, setView] = useState<"log" | "deconfliction">("log");
+  const [view, setView] = useState<"log" | "deconfliction" | "detection">(
+    "log",
+  );
   const [importCsv, setImportCsv] = useState("");
   const [importSummary, setImportSummary] = useState("");
   const [importFileError, setImportFileError] = useState("");
@@ -2356,6 +2359,7 @@ function TimelineSection({
           [
             ["log", "Log"],
             ["deconfliction", "Deconfliction"],
+            ["detection", "Detection"],
           ] as const
         ).map(([value, label]) => (
           <Button
@@ -2377,6 +2381,9 @@ function TimelineSection({
           timeZone={timeZone}
           operatorOf={operatorOf}
         />
+      ) : null}
+      {view === "detection" ? (
+        <Detection summary={workspace.detection} />
       ) : null}
       {/* Hidden, not removed, so a half-written entry survives the switch. */}
       <div hidden={view !== "log"} className="space-y-5 [&[hidden]]:hidden">

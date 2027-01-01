@@ -159,6 +159,22 @@ export type TimelineEvent = {
   rulesCheck?: RulesCheck;
 };
 
+export type DetectionCounts = Record<
+  "missed" | "detected" | "alerted" | "blocked" | "notTested" | "notRecorded",
+  number
+>;
+type DetectionGroup = { entries: number; outcomes: DetectionCounts };
+
+/** The whole log counted by detection outcome and ATT&CK technique. */
+export type DetectionSummary = DetectionGroup & {
+  medianSeconds: number | null;
+  medianTime: string;
+  timedEntries: number;
+  unusedTimes: number;
+  techniques: Array<DetectionGroup & { id: string }>;
+  withoutTechnique: DetectionGroup;
+};
+
 /** One log entry compared with the approved rules of engagement. */
 export type RulesCheck = {
   result: "outside" | "not_checked" | "within";
@@ -206,6 +222,7 @@ export type Workspace = {
   ruleAcknowledgements: Array<{ rulesId: string; userId: string }>;
   notes: Note[];
   timeline: TimelineEvent[];
+  detection?: DetectionSummary;
   evidenceOptions?: LinkOption[];
   tasks: Task[];
   timeEntries: TimeEntry[];
