@@ -144,6 +144,15 @@ func scannerInput(extra ...Field) *Schema {
 	}, extra...)...)
 }
 
+func pageField() Field { return F("page", Int().Min(1).Max(100_000).Opt()) }
+
+func optionalPage(input *jsonv.Object) string {
+	if v, ok := input.Get("page"); ok {
+		return jsonv.JSString(v)
+	}
+	return ""
+}
+
 func engagementOnly() *Schema { return Obj(F("engagementId", uuid())) }
 
 func optionalEngagement(input *jsonv.Object) string {
@@ -161,11 +170,11 @@ func argString(input *jsonv.Object, key string) string {
 var Tools = []*Tool{
 	{
 		Name: "list_engagements", Title: "List engagements",
-		Description:    "List the engagements accessible to this scoped DingoDocs credential.",
+		Description:    "List the engagements accessible to this scoped DingoDocs credential. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
 		RequiredScopes: []string{"engagements:read"}, Annotations: readOnly,
-		InputSchema: Obj(),
-		Call: func(ctx context.Context, api API, _ *jsonv.Object) (any, error) {
-			return api.ListEngagements(ctx)
+		InputSchema: Obj(pageField()),
+		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
+			return api.ListEngagements(ctx, optionalPage(in))
 		},
 	},
 	{
@@ -202,11 +211,11 @@ var Tools = []*Tool{
 	},
 	{
 		Name: "list_findings", Title: "List findings",
-		Description:    "List findings, optionally limited to one engagement.",
+		Description:    "List findings, optionally limited to one engagement. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
 		RequiredScopes: []string{"findings:read"}, Annotations: readOnly,
-		InputSchema: Obj(F("engagementId", uuid().Opt())),
+		InputSchema: Obj(F("engagementId", uuid().Opt()), pageField()),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
-			return api.ListFindings(ctx, optionalEngagement(in))
+			return api.ListFindings(ctx, optionalEngagement(in), optionalPage(in))
 		},
 	},
 	{
@@ -258,11 +267,11 @@ var Tools = []*Tool{
 	},
 	{
 		Name: "list_notes", Title: "List testing notes",
-		Description:    "List notes and testing-journal entries for an engagement.",
+		Description:    "List notes and testing-journal entries for an engagement. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
 		RequiredScopes: []string{"engagements:read"}, Annotations: readOnly,
-		InputSchema: engagementOnly(),
+		InputSchema: Obj(F("engagementId", uuid()), pageField()),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
-			return api.ListNotes(ctx, argString(in, "engagementId"))
+			return api.ListNotes(ctx, argString(in, "engagementId"), optionalPage(in))
 		},
 	},
 	{
@@ -311,11 +320,11 @@ var Tools = []*Tool{
 	},
 	{
 		Name: "list_assets", Title: "List assets",
-		Description:    "List assets discovered or recorded on an engagement.",
+		Description:    "List assets discovered or recorded on an engagement. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
 		RequiredScopes: []string{"engagements:read"}, Annotations: readOnly,
-		InputSchema: engagementOnly(),
+		InputSchema: Obj(F("engagementId", uuid()), pageField()),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
-			return api.ListAssets(ctx, argString(in, "engagementId"))
+			return api.ListAssets(ctx, argString(in, "engagementId"), optionalPage(in))
 		},
 	},
 	{
@@ -395,17 +404,18 @@ var Tools = []*Tool{
 	},
 	{
 		Name: "list_templates", Title: "List finding templates",
-		Description:    "List finding templates in the organisation library. Read-only; does not create or approve templates.",
+		Description:    "List finding templates in the organisation library. Read-only; does not create or approve templates. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
 		RequiredScopes: []string{"findings:read"}, Annotations: readOnly,
 		InputSchema: Obj(
 			F("q", Str().Trim().Max(200).Opt()),
 			F("approvedOnly", Bool().Opt()),
+			pageField(),
 		),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
 			q, _ := in.Get("q")
 			qs, _ := q.(string)
 			approved, _ := in.Get("approvedOnly")
-			return api.ListTemplates(ctx, qs, approved == true)
+			return api.ListTemplates(ctx, qs, approved == true, optionalPage(in))
 		},
 	},
 	{
@@ -475,11 +485,11 @@ var Tools = []*Tool{
 	},
 	{
 		Name: "list_tasks", Title: "List tasks",
-		Description:    "List engagement tasks, optionally limited to one engagement.",
+		Description:    "List engagement tasks, optionally limited to one engagement. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
 		RequiredScopes: []string{"tasks:read"}, Annotations: readOnly,
-		InputSchema: Obj(F("engagementId", uuid().Opt())),
+		InputSchema: Obj(F("engagementId", uuid().Opt()), pageField()),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
-			return api.ListTasks(ctx, optionalEngagement(in))
+			return api.ListTasks(ctx, optionalEngagement(in), optionalPage(in))
 		},
 	},
 	{

@@ -2,10 +2,16 @@
   {
     "name": "list_engagements",
     "title": "List engagements",
-    "description": "List the engagements accessible to this scoped DingoDocs credential.",
+    "description": "List the engagements accessible to this scoped DingoDocs credential. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
     "inputSchema": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        }
+      },
       "additionalProperties": false
     },
     "annotations": {
@@ -178,7 +184,7 @@
   {
     "name": "list_findings",
     "title": "List findings",
-    "description": "List findings, optionally limited to one engagement.",
+    "description": "List findings, optionally limited to one engagement. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -186,6 +192,11 @@
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
         }
       },
       "additionalProperties": false
@@ -647,7 +658,7 @@
   {
     "name": "list_notes",
     "title": "List testing notes",
-    "description": "List notes and testing-journal entries for an engagement.",
+    "description": "List notes and testing-journal entries for an engagement. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -655,6 +666,11 @@
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
         }
       },
       "required": [
@@ -839,7 +855,7 @@
   {
     "name": "list_assets",
     "title": "List assets",
-    "description": "List assets discovered or recorded on an engagement.",
+    "description": "List assets discovered or recorded on an engagement. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -847,6 +863,11 @@
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
         }
       },
       "required": [
@@ -1203,7 +1224,7 @@
   {
     "name": "list_templates",
     "title": "List finding templates",
-    "description": "List finding templates in the organisation library. Read-only; does not create or approve templates.",
+    "description": "List finding templates in the organisation library. Read-only; does not create or approve templates. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1213,6 +1234,11 @@
         },
         "approvedOnly": {
           "type": "boolean"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
         }
       },
       "additionalProperties": false
@@ -1424,7 +1450,7 @@
   {
     "name": "list_tasks",
     "title": "List tasks",
-    "description": "List engagement tasks, optionally limited to one engagement.",
+    "description": "List engagement tasks, optionally limited to one engagement. Returns data and pagination; when pagination.total is larger than the number of entries received, ask for the next page.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1432,6 +1458,11 @@
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
         }
       },
       "additionalProperties": false

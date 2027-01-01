@@ -279,3 +279,15 @@ func IsUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
+
+// IsKeptRecord reports that a delete was refused because other records still
+// need the row: a foreign key that restricts it, or the append-only audit
+// history (migration 0013), which a foreign key may not clear either.
+func IsKeptRecord(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	return pgErr.Code == "23503" || pgErr.Code == "23001" ||
+		pgErr.Code == "P0001" && pgErr.Message == "audit_events is append-only"
+}

@@ -23,6 +23,8 @@ All 31 tools are live over stdio (`pnpm mcp` + `DINGODOCS_URL` or `DINGODOCS_API
 - **Notes & timeline:** `add_testing_note`, `list_notes`, `add_timeline_entry`, `list_timeline`
 - **Reports:** `create_report`, `transition_report`, `export_report`
 
+`list_engagements`, `list_findings`, `list_tasks`, `list_notes`, `list_assets`, `list_templates` and `list_timeline` return one page as `{ data, pagination }`. When `pagination.total` is larger than the number of entries received, call the tool again with the next `page` before drawing a conclusion from the list.
+
 ## Logging operations as they happen
 
 An agent can keep the operation log while an authorised engagement runs. It records what has been done. DingoDocs carries nothing out and gives no instructions.

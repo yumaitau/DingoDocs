@@ -27,7 +27,7 @@ type fakeAPI struct {
 	reports     []string
 }
 
-func (f *fakeAPI) ListEngagements(context.Context) (any, error) {
+func (f *fakeAPI) ListEngagements(context.Context, string) (any, error) {
 	return []any{jsonv.NewObject("id", "eng-1")}, nil
 }
 

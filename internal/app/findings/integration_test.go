@@ -1037,7 +1037,12 @@ func TestFindingsAPI(t *testing.T) {
 			t.Fatal(rec.Code, rec.Body.String())
 		}
 		rec = f.do("GET", "/api/v1/templates?q=weak", cookie, nil, nil)
-		if rec.Code != 200 || strings.Count(rec.Body.String(), `"stableKey":"weak-tls"`) != 2 || !strings.Contains(rec.Body.String(), `"requestId":null`) {
+		if rec.Code != 200 || strings.Count(rec.Body.String(), `"stableKey":"weak-tls"`) != 2 || !strings.Contains(rec.Body.String(), `"pagination":{"page":1,"pageSize":200,"total":2},"requestId":null`) {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		// The total counts all pages, also from a page past the end.
+		rec = f.do("GET", "/api/v1/templates?q=weak&page=2", cookie, nil, nil)
+		if rec.Code != 200 || !strings.HasPrefix(rec.Body.String(), `{"data":[],"pagination":{"page":2,"pageSize":200,"total":2}`) {
 			t.Fatal(rec.Code, rec.Body.String())
 		}
 		rec = f.do("GET", "/api/v1/templates/"+f.id(), cookie, nil, nil)

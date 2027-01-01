@@ -369,24 +369,37 @@ func (h *handlers) listAssetsV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
+	in := queryInput(r.URL)
+	var val v
+	page := val.coerceInt(in, "page", 1, 1, 0)
+	pageSize := val.coerceInt(in, "pageSize", 500, 1, 500)
+	if err := val.err(); err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
+	const from = ` from assets a
+join engagements e on e.id = a.engagement_id and e.organisation_id = a.organisation_id
+join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
+where a.organisation_id = $1 and a.engagement_id = $2 and a.deleted_at is null and e.deleted_at is null and c.deleted_at is null`
 	var data []Asset
+	var total int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
 			return err
 		}
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("a", assetColumns)+` from assets a
-join engagements e on e.id = a.engagement_id and e.organisation_id = a.organisation_id
-join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where a.organisation_id = $1 and a.engagement_id = $2 and a.deleted_at is null and e.deleted_at is null and c.deleted_at is null
-order by a.name asc, a.id asc limit 500`, actor.OrganisationID, id)
-		data, err = collect(rows, err, scanAsset)
-		return err
+		q := h.d.DB.Q(ctx)
+		rows, err := q.Query(ctx, `select `+prefixColumns("a", assetColumns)+from+` order by a.name asc, a.id asc limit $3 offset $4`,
+			actor.OrganisationID, id, pageSize, safeOffset(page, pageSize))
+		if data, err = collect(rows, err, scanAsset); err != nil {
+			return err
+		}
+		return q.QueryRow(ctx, `select count(*)::int`+from, actor.OrganisationID, id).Scan(&total)
 	})
 	if err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
-	h.v1Write(w, 200, dataResponse{Data: data, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, pageResponse{Data: data, Pagination: pagination{page, pageSize, total}, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 func errNoOwner() error { return errPlain("API key does not have an attributable owner") }
@@ -453,7 +466,16 @@ func (h *handlers) listNotesV1(w http.ResponseWriter, r *http.Request) {
 		h.v1Error(w, r, err)
 		return
 	}
+	in := queryInput(r.URL)
+	var val v
+	page := val.coerceInt(in, "page", 1, 1, 0)
+	pageSize := val.coerceInt(in, "pageSize", 100, 1, 100)
+	if err := val.err(); err != nil {
+		h.v1Error(w, r, err)
+		return
+	}
 	var data []Note
+	var total int
 	err = h.d.Auth.RunInOrganisation(r.Context(), actor, func(ctx context.Context) error {
 		if err := h.d.Checker.AssertActorEngagementAccess(ctx, actor, id); err != nil {
 			return err
@@ -465,18 +487,23 @@ func (h *handlers) listNotesV1(w http.ResponseWriter, r *http.Request) {
 		var args db.Args
 		where := db.And("n.organisation_id = "+args.Add(actor.OrganisationID), "n.engagement_id = "+args.Add(id),
 			authz.VisibleToAuthor("n.visibility", "n.author_id", viewer, &args), "n.deleted_at is null", "e.deleted_at is null", "c.deleted_at is null")
-		rows, err := h.d.DB.Q(ctx).Query(ctx, `select `+prefixColumns("n", noteColumns)+` from notes n
+		from := ` from notes n
 join engagements e on e.id = n.engagement_id and e.organisation_id = n.organisation_id
 join clients c on c.id = e.client_id and c.organisation_id = e.organisation_id
-where `+where+` order by n.created_at desc, n.id desc limit 100`, args.Values()...)
-		data, err = collect(rows, err, scanNote)
-		return err
+where ` + where
+		q := h.d.DB.Q(ctx)
+		rows, err := q.Query(ctx, `select `+prefixColumns("n", noteColumns)+from+` order by n.created_at desc, n.id desc limit `+
+			strconv.Itoa(pageSize)+` offset `+strconv.FormatInt(safeOffset(page, pageSize), 10), args.Values()...)
+		if data, err = collect(rows, err, scanNote); err != nil {
+			return err
+		}
+		return q.QueryRow(ctx, `select count(*)::int`+from, args.Values()...).Scan(&total)
 	})
 	if err != nil {
 		h.v1Error(w, r, err)
 		return
 	}
-	h.v1Write(w, 200, dataResponse{Data: data, RequestID: httpx.RequestIDOrNil(r)})
+	h.v1Write(w, 200, pageResponse{Data: data, Pagination: pagination{page, pageSize, total}, RequestID: httpx.RequestIDOrNil(r)})
 }
 
 func (h *handlers) createNoteV1(w http.ResponseWriter, r *http.Request) {

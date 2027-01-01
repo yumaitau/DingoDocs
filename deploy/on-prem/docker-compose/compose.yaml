@@ -43,6 +43,21 @@ services:
       SIGN_UP_MODE: ${SIGN_UP_MODE:-invite}
       REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-true}
       PASSWORD_BREACH_CHECK: ${PASSWORD_BREACH_CHECK:-true}
+      BETTER_AUTH_ADMIN_USER_IDS: ${BETTER_AUTH_ADMIN_USER_IDS:-}
+      # Single sign-on. Each provider is off until all its values are set.
+      OIDC_PROVIDER_ID: ${OIDC_PROVIDER_ID:-}
+      OIDC_PROVIDER_LABEL: ${OIDC_PROVIDER_LABEL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_DISCOVERY_URL: ${OIDC_DISCOVERY_URL:-}
+      OIDC_SCOPES: ${OIDC_SCOPES:-}
+      ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
+      ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       STORAGE_PROVIDER: minio
       S3_ENDPOINT: http://minio:9000
       S3_REGION: on-prem
@@ -52,6 +67,8 @@ services:
       S3_FORCE_PATH_STYLE: "true"
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-smtp}
       EMAIL_FROM: ${EMAIL_FROM:-DingoDocs <noreply@example.com>}
+      SES_REGION: ${SES_REGION:-}
+      AWS_REGION: ${AWS_REGION:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-false}
@@ -64,11 +81,30 @@ services:
       MAX_UPLOAD_REQUEST_BYTES: ${MAX_UPLOAD_REQUEST_BYTES:-}
       MAX_EVIDENCE_BYTES_PER_ORG: ${MAX_EVIDENCE_BYTES_PER_ORG:-}
       MAX_EVIDENCE_UPLOADS_PER_MINUTE: ${MAX_EVIDENCE_UPLOADS_PER_MINUTE:-}
+      JOB_LEASE_SECONDS: ${JOB_LEASE_SECONDS:-}
+      JOB_RUNTIME: ${JOB_RUNTIME:-}
+      JOB_POLL_MS: ${JOB_POLL_MS:-}
+      JOB_DELIVERY_CONCURRENCY: ${JOB_DELIVERY_CONCURRENCY:-}
+      JOB_NODE_CONCURRENCY: ${JOB_NODE_CONCURRENCY:-}
+      INTERNAL_APP_ORIGIN: ${INTERNAL_APP_ORIGIN:-}
+      MALWARE_SCAN_URL: ${MALWARE_SCAN_URL:-}
+      LANGUAGE_TOOL_URL: ${LANGUAGE_TOOL_URL:-}
+      SIEM_WEBHOOK_URL: ${SIEM_WEBHOOK_URL:-}
       AI_ENABLED: ${AI_ENABLED:-false}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-dingodocs}
+      # These four have names of their own in .env, because the same variables
+      # in the host's shell would win over .env and mean something else there.
+      # A private certificate authority: put the full PEM bundle in ./certs.
+      SSL_CERT_FILE: ${DINGODOCS_SSL_CERT_FILE:-}
+      HTTPS_PROXY: ${DINGODOCS_HTTPS_PROXY:-}
+      HTTP_PROXY: ${DINGODOCS_HTTP_PROXY:-}
+      # The bundled storage and database are never reached through a proxy.
+      NO_PROXY: minio,postgres,${DINGODOCS_NO_PROXY:-}
+    volumes:
+      - ./certs:/certs:ro
     depends_on:
       migrate:
         condition: service_completed_successfully

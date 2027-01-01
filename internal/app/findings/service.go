@@ -525,15 +525,8 @@ const TemplatePageSize = 200
 // SearchTemplates mirrors searchFindingTemplates. Pages start at 1.
 func (s *Service) SearchTemplates(ctx context.Context, org, query string, approvedOnly bool, page int) ([]Template, error) {
 	var args db.Args
-	where := []string{"organisation_id = " + args.Add(org)}
-	if approvedOnly {
-		where = append(where, "review_status = 'approved'")
-	}
-	if search := strings.TrimSpace(query); search != "" {
-		p := args.Add("%" + templateLikeEscaper.Replace(search) + "%")
-		where = append(where, fmt.Sprintf(`title ilike %[1]s escape '\' or summary ilike %[1]s escape '\' or stable_key ilike %[1]s escape '\' or tags::text ilike %[1]s escape '\' or mappings::text ilike %[1]s escape '\'`, p))
-	}
-	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+templateColumns("")+` from finding_templates where `+db.And(where...)+`
+	where := templateSearch(&args, org, query, approvedOnly)
+	rows, err := s.d.DB.Q(ctx).Query(ctx, `select `+templateColumns("")+` from finding_templates where `+where+`
 order by title asc, version desc, id desc limit `+args.Add(TemplatePageSize)+` offset `+args.Add(int64(page-1)*TemplatePageSize), args.Values()...)
 	if err != nil {
 		return nil, err
@@ -548,6 +541,27 @@ order by title asc, version desc, id desc limit `+args.Add(TemplatePageSize)+` o
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// countTemplates counts what SearchTemplates finds over all pages.
+func (s *Service) countTemplates(ctx context.Context, org, query string, approvedOnly bool) (int, error) {
+	var args db.Args
+	where := templateSearch(&args, org, query, approvedOnly)
+	var total int
+	err := s.d.DB.Q(ctx).QueryRow(ctx, `select count(*)::int from finding_templates where `+where, args.Values()...).Scan(&total)
+	return total, err
+}
+
+func templateSearch(args *db.Args, org, query string, approvedOnly bool) string {
+	where := []string{"organisation_id = " + args.Add(org)}
+	if approvedOnly {
+		where = append(where, "review_status = 'approved'")
+	}
+	if search := strings.TrimSpace(query); search != "" {
+		p := args.Add("%" + templateLikeEscaper.Replace(search) + "%")
+		where = append(where, fmt.Sprintf(`title ilike %[1]s escape '\' or summary ilike %[1]s escape '\' or stable_key ilike %[1]s escape '\' or tags::text ilike %[1]s escape '\' or mappings::text ilike %[1]s escape '\'`, p))
+	}
+	return db.And(where...)
 }
 
 // allTemplates returns every page of SearchTemplates.

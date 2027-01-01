@@ -135,7 +135,7 @@ func TestStdioServerLogsToolFailures(t *testing.T) {
 
 type panickingAPI struct{ API }
 
-func (panickingAPI) ListEngagements(context.Context) (any, error) {
+func (panickingAPI) ListEngagements(context.Context, string) (any, error) {
 	panic("unexpected nil dereference")
 }
 

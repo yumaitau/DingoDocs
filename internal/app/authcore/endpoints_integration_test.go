@@ -460,9 +460,22 @@ func TestAdminPluginEndpoints(t *testing.T) {
 		t.Fatal(r.status, r.raw)
 	}
 	// A user with audit history cannot be hard-deleted: audit_events.actor_id
-	// is ON DELETE SET NULL and the append-only trigger rejects that update
-	// (same database behaviour under the Node app). Remove a fresh user.
-	_ = userID
+	// is ON DELETE SET NULL and the append-only trigger rejects that update.
+	// The refusal says so and leaves the account and its sessions alone.
+	var auditRows int
+	_ = h.pool.QueryRow(context.Background(), `select count(*) from audit_events where actor_id = $1`, userID).Scan(&auditRows)
+	if auditRows == 0 {
+		t.Fatal("the test needs a user with audit history")
+	}
+	sessions := h.sessionCount(userID)
+	if r := admin.do("POST", "/api/auth/admin/remove-user", map[string]any{"userId": userID}, nil); r.status != 409 || r.body["code"] != "USER_HAS_RECORDS" || !strings.Contains(r.raw, "Ban it instead") {
+		t.Fatal(r.status, r.raw)
+	}
+	var kept int
+	_ = h.pool.QueryRow(context.Background(), `select count(*) from audit_events where actor_id = $1`, userID).Scan(&kept)
+	if kept < auditRows || h.sessionCount(userID) != sessions {
+		t.Fatal("a refused removal changed something", auditRows, kept, sessions, h.sessionCount(userID))
+	}
 	removable := h.createUser(unique("removable"), "", true, false)
 	if r := admin.do("POST", "/api/auth/admin/remove-user", map[string]any{"userId": removable}, nil); r.status != 200 || r.raw != `{"success":true}` {
 		t.Fatal(r.status, r.raw)

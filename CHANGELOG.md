@@ -4,6 +4,13 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (January 2027)
 
+### Lists, checks and settings that kept quiet
+
+- **Agents no longer miss entries without knowing.** The MCP tools for engagements, findings, tasks, notes, assets and templates stopped after the first page. They now return `{ data, pagination }` and take `page`. Scripts that read the answer as a bare list need a change. In the REST API, assets, notes and templates have `pagination` too, and older notes and further assets can be read.
+- **A failed grammar check says so.** When LanguageTool refuses or does not answer, the QA lint API names the findings that were not checked. It used to report nothing, as if the text were fine.
+- **Deleting an account that appears in the audit history** is refused with the reason and the advice to ban it. It was a server error. The audit history stays complete.
+- **The Compose files pass on every documented setting.** Single sign-on, job settings and, in the hardened stack, the malware scanner, SIEM address and platform administrators were ignored without a word. The hardened stack also takes a proxy and a private certificate authority. `JOB_DATABASE_POOL_MAX` is gone from the guides, because nothing ever read it: requests and jobs share at most 20 database connections per server. No migration is required. See the [upgrade notes](docs/upgrade.md#complete-lists-and-settings-in-compose-no-migration) before you replace your file.
+
 ### What clients see, and first use by a small firm
 
 - Reports say what became of a finding after it was issued: **Resolved**, **Retested, partly fixed**, **Risk accepted** and so on, in PDF, Word, HTML and Markdown. Earlier, an updated report still showed a fixed finding as if it were open.

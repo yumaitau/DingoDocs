@@ -1350,7 +1350,6 @@
           {
             "name": "page",
             "in": "query",
-            "description": "A page with fewer than 200 templates is the last one",
             "schema": {
               "type": "integer",
               "minimum": 1,
@@ -1382,26 +1381,22 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data",
-                    "requestId"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/FindingTemplate"
-                      }
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/PaginatedResponse"
                     },
-                    "requestId": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "The X-Request-Id sent with the request, or null when none was sent. The X-Request-Id response header is always set."
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/FindingTemplate"
+                          }
+                        }
+                      }
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -2222,7 +2217,7 @@
     },
     "/engagements/{id}/notes": {
       "get": {
-        "summary": "List the latest 100 engagement notes",
+        "summary": "List engagement notes, newest first",
         "security": [
           {
             "bearerAuth": [
@@ -2242,6 +2237,25 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
           }
         ],
         "responses": {
@@ -2250,26 +2264,22 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data",
-                    "requestId"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/Note"
-                      }
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/PaginatedResponse"
                     },
-                    "requestId": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "The X-Request-Id sent with the request, or null when none was sent. The X-Request-Id response header is always set."
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Note"
+                          }
+                        }
+                      }
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -2731,7 +2741,7 @@
     },
     "/engagements/{id}/assets": {
       "get": {
-        "summary": "List up to 500 engagement assets, ordered by name",
+        "summary": "List engagement assets, ordered by name",
         "security": [
           {
             "bearerAuth": [
@@ -2751,6 +2761,25 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 500
+            }
           }
         ],
         "responses": {
@@ -2759,26 +2788,22 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data",
-                    "requestId"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/Asset"
-                      }
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/PaginatedResponse"
                     },
-                    "requestId": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "The X-Request-Id sent with the request, or null when none was sent. The X-Request-Id response header is always set."
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Asset"
+                          }
+                        }
+                      }
                     }
-                  }
+                  ]
                 }
               }
             }

@@ -824,6 +824,9 @@ func (e *Engine) adminRemoveUser(c *rc) (any, error) {
 		_, err := e.q(ctx).Exec(ctx, `delete from users where id = $1`, id)
 		return err
 	}); err != nil {
+		if db.IsKeptRecord(err) {
+			return nil, apiErr(409, "USER_HAS_RECORDS", "This account appears in the audit history or in other records that must keep its name, so it can't be deleted. Ban it instead. Nothing was changed.")
+		}
 		return nil, err
 	}
 	return successResponse{true}, nil

@@ -436,7 +436,7 @@ values ($1,$2,$3,$4,'restricted.png','local',$5,'image/png',68,repeat('e',64),$6
 		if !strings.HasPrefix(rec.Body.String(), `{"ok":true,"data":{"issues":[`) || len(out.Data.Issues) == 0 {
 			t.Fatal(rec.Body.String())
 		}
-		// LanguageTool: matches become grammar issues; 5xx for one finding is skipped.
+		// LanguageTool: matches become grammar issues.
 		var calls atomic.Int32
 		lt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
@@ -452,7 +452,7 @@ values ($1,$2,$3,$4,'restricted.png','local',$5,'image/png',68,repeat('e',64),$6
 		defer delete(f.env, "LANGUAGE_TOOL_URL")
 		rec = f.act(path, consultant, map[string]any{})
 		wantOK(t, rec)
-		if !strings.Contains(rec.Body.String(), `"code":"grammar","message":"XSS-1: Possible typo"`) || calls.Load() == 0 {
+		if !strings.Contains(rec.Body.String(), `"code":"grammar","message":"XSS-1: Possible typo"`) || calls.Load() == 0 || strings.Contains(rec.Body.String(), "grammar_not_checked") {
 			t.Fatal(rec.Body.String())
 		}
 	})

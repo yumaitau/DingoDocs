@@ -312,6 +312,16 @@ curl -fsS https://<DINGODOCS_DOMAIN>/api/ready
 
 PostgreSQL (`5432`) and MinIO (`9000`/`9001`) are kept strictly on the internal Compose network and are never published on host interfaces.
 
+Settings from the [configuration reference](../deployment.md#configuration-reference-every-setting) go into `.env` under their own names, including single sign-on, `SIEM_WEBHOOK_URL`, `MALWARE_SCAN_URL` and `JOB_*`. File storage is fixed to the bundled MinIO. Four settings have another name here, because the same variable in the shell that runs `docker compose` would win over `.env`:
+
+| In `.env`                                       | Meaning                                                                                                                            |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `DINGODOCS_SSL_CERT_FILE`                       | `/certs/ca-bundle.pem`, after you have put the bundle in the `certs` folder (section 7)                                            |
+| `DINGODOCS_HTTPS_PROXY`, `DINGODOCS_HTTP_PROXY` | Your proxy. See [Outgoing connections](../deployment.md#outgoing-connections) for what uses it                                     |
+| `DINGODOCS_NO_PROXY`                            | Hosts to reach directly, for example an internal identity provider or Ollama. The bundled storage and database are always included |
+
+To see what the container will get, run `docker compose -f compose.yaml config`. The output contains your secrets, so don't share it.
+
 ---
 
 ## 7. Corporate PKI CA trust
@@ -323,6 +333,7 @@ NODE_EXTRA_CA_CERTS=/etc/ssl/certs/corp-ca-bundle.pem
 SSL_CERT_FILE=/etc/ssl/certs/corp-ca-bundle.pem
 ```
 
+- **Docker Compose:** Put the bundle in the `certs` folder beside `compose.yaml` and set `DINGODOCS_SSL_CERT_FILE=/certs/ca-bundle.pem`. The file must be readable for everyone (`chmod 644`).
 - **RHEL Podman:** Mounts `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:ro,z` directly from the host's `update-ca-trust` store.
 - **VMware Tanzu:** Mounts ConfigMap `corp-ca-bundle` (`ca-bundle.pem`) via `extraVolumes` and `extraVolumeMounts` in `values-onprem-tanzu.yaml`.
 - **OpenShift:** Uses the `config.openshift.io/inject-trusted-cabundle=true` ConfigMap mounted at `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`.

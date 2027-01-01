@@ -24,6 +24,7 @@ import (
 	"dingodocs/internal/authz"
 	"dingodocs/internal/db"
 	"dingodocs/internal/httpx"
+	"dingodocs/internal/logx"
 	"dingodocs/internal/outbound"
 )
 
@@ -940,10 +941,31 @@ func (x *actions) qaLint(w http.ResponseWriter, r *http.Request) {
 	}{issues})
 }
 
-// grammarIssues mirrors the LanguageTool part of runFindingQaLintAction.
+// grammarIssues mirrors the LanguageTool part of runFindingQaLintAction. A
+// finding that could not be checked is named in an issue of its own, because
+// silence would read as "no grammar problems".
 func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) []QaLintIssue {
 	endpoint := strings.TrimSpace(s.d.Config.Get("LANGUAGE_TOOL_URL"))
 	if endpoint == "" {
+		return nil
+	}
+	type checkable struct {
+		finding EngagementFinding
+		text    string
+	}
+	var pending []checkable
+	for _, f := range rows {
+		var parts []string
+		for _, p := range []*string{f.ExecutiveSummary, f.TechnicalDetail, f.Remediation} {
+			if p != nil && *p != "" {
+				parts = append(parts, *p)
+			}
+		}
+		if text := strings.Join(parts, "\n\n"); strings.TrimSpace(text) != "" {
+			pending = append(pending, checkable{f, text})
+		}
+	}
+	if len(pending) == 0 {
 		return nil
 	}
 	development := s.d.Config.Get("NODE_ENV") != "production"
@@ -954,62 +976,78 @@ func (s *Service) grammarIssues(ctx context.Context, rows []EngagementFinding) [
 		defer client.CloseIdleConnections()
 	}
 	var issues []QaLintIssue
-	urlChecked := false
-	for _, f := range rows {
-		var parts []string
-		for _, p := range []*string{f.ExecutiveSummary, f.TechnicalDetail, f.Remediation} {
-			if p != nil && *p != "" {
-				parts = append(parts, *p)
-			}
-		}
-		text := strings.Join(parts, "\n\n")
-		if strings.TrimSpace(text) == "" {
+	var unchecked []string
+	reason := ""
+	if _, err := outbound.AssertPublicHTTPURL(ctx, endpoint, opts); err != nil {
+		reason = "address_refused"
+	}
+	for _, c := range pending {
+		// After a refused address or a failed connection the rest would fail
+		// the same way, each after its own time limit.
+		if reason == "address_refused" || reason == "no_answer" {
+			unchecked = append(unchecked, c.finding.Identifier)
 			continue
 		}
-		if !urlChecked {
-			if _, err := outbound.AssertPublicHTTPURL(ctx, endpoint, opts); err != nil {
-				return issues
-			}
-			urlChecked = true
-		}
-		body := url.Values{"language": {"en-US"}, "text": {utf16Slice(text, 20_000)}}.Encode()
-		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, strings.NewReader(body))
-		if err != nil {
-			cancel()
-			return issues
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		resp, err := client.Do(req)
-		if err != nil {
-			cancel()
-			return issues
-		}
-		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-			resp.Body.Close()
-			cancel()
+		messages, failure := grammarMessages(ctx, client, endpoint, c.text)
+		if failure != "" {
+			reason = failure
+			unchecked = append(unchecked, c.finding.Identifier)
 			continue
 		}
-		var data struct {
-			Matches []struct {
-				Message string `json:"message"`
-			} `json:"matches"`
-		}
-		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&data)
-		resp.Body.Close()
-		cancel()
-		if decodeErr != nil {
-			return issues
-		}
-		for _, m := range data.Matches {
-			if m.Message == "" {
-				continue
-			}
-			issues = append(issues, QaLintIssue{FindingID: f.ID, Identifier: f.Identifier, Code: "grammar", Message: f.Identifier + ": " + m.Message})
+		for _, m := range messages {
+			issues = append(issues, QaLintIssue{FindingID: c.finding.ID, Identifier: c.finding.Identifier, Code: "grammar", Message: c.finding.Identifier + ": " + m})
 		}
 	}
+	if len(unchecked) > 0 {
+		logx.Warn("finding.grammar_check_failed", map[string]any{"reason": reason, "findings": len(unchecked)})
+		issues = append(issues, QaLintIssue{Code: "grammar_not_checked", Message: grammarNotChecked(unchecked)})
+	}
 	return issues
+}
+
+// grammarMessages asks LanguageTool about one text. failure is "" when the
+// answer can be relied on.
+func grammarMessages(ctx context.Context, client *http.Client, endpoint, text string) (messages []string, failure string) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	body := url.Values{"language": {"en-US"}, "text": {utf16Slice(text, 20_000)}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(body))
+	if err != nil {
+		return nil, "address_refused"
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "no_answer"
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, "status_" + strconv.Itoa(resp.StatusCode)
+	}
+	var data struct {
+		Matches *[]struct {
+			Message string `json:"message"`
+		} `json:"matches"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&data); err != nil || data.Matches == nil {
+		return nil, "unreadable_answer"
+	}
+	for _, m := range *data.Matches {
+		if m.Message != "" {
+			messages = append(messages, m.Message)
+		}
+	}
+	return messages, ""
+}
+
+func grammarNotChecked(identifiers []string) string {
+	const named = 5
+	list := strings.Join(identifiers[:min(named, len(identifiers))], ", ")
+	if more := len(identifiers) - named; more > 0 {
+		list += " and " + strconv.Itoa(more) + " more"
+	}
+	return "Grammar was not checked for " + list + ". The LanguageTool service refused the request or gave no usable answer. Ask an administrator to check LANGUAGE_TOOL_URL."
 }
 
 // findingAction resolves the common (engagementId body, finding {id}) guard:

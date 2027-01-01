@@ -762,16 +762,25 @@ func (h *handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var data []Template
+	var total int
 	err = h.auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 		var err error
-		data, err = h.svc.SearchTemplates(ctx, a.OrganisationID, deref(q), approved == "true", page)
+		if data, err = h.svc.SearchTemplates(ctx, a.OrganisationID, deref(q), approved == "true", page); err != nil {
+			return err
+		}
+		total, err = h.svc.countTemplates(ctx, a.OrganisationID, deref(q), approved == "true")
 		return err
 	})
 	if err != nil {
 		h.writeErr(w, r, err)
 		return
 	}
-	h.writeJSON(w, 200, data, r)
+	httpx.NoStore(w)
+	httpx.WriteJSON(w, 200, struct {
+		Data       []Template        `json:"data"`
+		Pagination LibraryPagination `json:"pagination"`
+		RequestID  any               `json:"requestId"`
+	}{data, LibraryPagination{page, TemplatePageSize, total}, httpx.RequestIDOrNil(r)})
 }
 
 // POST /api/v1/templates

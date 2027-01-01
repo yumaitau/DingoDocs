@@ -26,30 +26,30 @@ import (
 
 // API is what the tool catalog calls. *Client implements it; tests use fakes.
 type API interface {
-	ListEngagements(ctx context.Context) (any, error)
+	ListEngagements(ctx context.Context, page string) (any, error)
 	GetEngagement(ctx context.Context, engagementID string) (any, error)
 	UpdateEngagement(ctx context.Context, engagementID string, patch *jsonv.Object) (any, error)
-	ListFindings(ctx context.Context, engagementID string) (any, error)
+	ListFindings(ctx context.Context, engagementID, page string) (any, error)
 	GetFinding(ctx context.Context, findingID string) (any, error)
 	CreateFinding(ctx context.Context, input *jsonv.Object) (any, error)
 	UpdateFinding(ctx context.Context, findingID string, patch *jsonv.Object) (any, error)
-	ListNotes(ctx context.Context, engagementID string) (any, error)
+	ListNotes(ctx context.Context, engagementID, page string) (any, error)
 	AddNote(ctx context.Context, input *jsonv.Object) (any, error)
 	ListTimeline(ctx context.Context, input *jsonv.Object) (any, error)
 	AddTimelineEntry(ctx context.Context, input *jsonv.Object) (any, error)
-	ListAssets(ctx context.Context, engagementID string) (any, error)
+	ListAssets(ctx context.Context, engagementID, page string) (any, error)
 	CreateAsset(ctx context.Context, input *jsonv.Object) (any, error)
 	ListScope(ctx context.Context, engagementID string) (any, error)
 	IngestScannerResults(ctx context.Context, input *jsonv.Object, mode string) (any, error)
 	CaptureEvidence(ctx context.Context, input *jsonv.Object) (any, error)
 	LinkEvidence(ctx context.Context, findingID string, evidenceIDs []any) (any, error)
-	ListTemplates(ctx context.Context, q string, approvedOnly bool) (any, error)
+	ListTemplates(ctx context.Context, q string, approvedOnly bool, page string) (any, error)
 	GetTemplate(ctx context.Context, templateID string) (any, error)
 	CreateFindingFromTemplate(ctx context.Context, input *jsonv.Object) (any, error)
 	CreateReport(ctx context.Context, input *jsonv.Object) (any, error)
 	TransitionReport(ctx context.Context, reportID, status string) (any, error)
 	ExportReport(ctx context.Context, reportID, format string) (any, error)
-	ListTasks(ctx context.Context, engagementID string) (any, error)
+	ListTasks(ctx context.Context, engagementID, page string) (any, error)
 	CreateTask(ctx context.Context, input *jsonv.Object) (any, error)
 	UpdateTask(ctx context.Context, taskID string, patch *jsonv.Object) (any, error)
 	TransitionFinding(ctx context.Context, findingID, status string, reason any) (any, error)
@@ -182,8 +182,8 @@ func str(o *jsonv.Object, key string) string {
 	return s
 }
 
-func (c *Client) ListEngagements(ctx context.Context) (any, error) {
-	return c.request(ctx, "engagements?pageSize=100", "GET", nil, "")
+func (c *Client) ListEngagements(ctx context.Context, page string) (any, error) {
+	return c.requestPage(ctx, "engagements?"+listQuery("", page))
 }
 
 func (c *Client) GetEngagement(ctx context.Context, id string) (any, error) {
@@ -194,16 +194,27 @@ func (c *Client) UpdateEngagement(ctx context.Context, id string, patch *jsonv.O
 	return c.jsonRequest(ctx, "engagements/"+url.PathEscape(id), "PATCH", patch)
 }
 
-func listQuery(engagementID string) string {
+// The list calls return {data, pagination}; page "" asks for the first page.
+func pageQuery(page string) string {
+	if page == "" {
+		return ""
+	}
+	return "?page=" + url.QueryEscape(page)
+}
+
+func listQuery(engagementID, page string) string {
 	q := "pageSize=100"
 	if engagementID != "" {
 		q += "&engagementId=" + url.QueryEscape(engagementID)
 	}
+	if page != "" {
+		q += "&page=" + url.QueryEscape(page)
+	}
 	return q
 }
 
-func (c *Client) ListFindings(ctx context.Context, engagementID string) (any, error) {
-	return c.request(ctx, "findings?"+listQuery(engagementID), "GET", nil, "")
+func (c *Client) ListFindings(ctx context.Context, engagementID, page string) (any, error) {
+	return c.requestPage(ctx, "findings?"+listQuery(engagementID, page))
 }
 
 func (c *Client) GetFinding(ctx context.Context, id string) (any, error) {
@@ -218,8 +229,8 @@ func (c *Client) UpdateFinding(ctx context.Context, id string, patch *jsonv.Obje
 	return c.jsonRequest(ctx, "findings/"+url.PathEscape(id), "PATCH", patch)
 }
 
-func (c *Client) ListNotes(ctx context.Context, engagementID string) (any, error) {
-	return c.request(ctx, "engagements/"+url.PathEscape(engagementID)+"/notes", "GET", nil, "")
+func (c *Client) ListNotes(ctx context.Context, engagementID, page string) (any, error) {
+	return c.requestPage(ctx, "engagements/"+url.PathEscape(engagementID)+"/notes"+pageQuery(page))
 }
 
 // AddNote sends {kind:"testing_journal", visibility:"team", ...body}.
@@ -249,8 +260,8 @@ func (c *Client) AddTimelineEntry(ctx context.Context, input *jsonv.Object) (any
 	return c.jsonRequest(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/timeline", "POST", withoutKey(input, "engagementId"))
 }
 
-func (c *Client) ListAssets(ctx context.Context, engagementID string) (any, error) {
-	return c.request(ctx, "engagements/"+url.PathEscape(engagementID)+"/assets", "GET", nil, "")
+func (c *Client) ListAssets(ctx context.Context, engagementID, page string) (any, error) {
+	return c.requestPage(ctx, "engagements/"+url.PathEscape(engagementID)+"/assets"+pageQuery(page))
 }
 
 func (c *Client) CreateAsset(ctx context.Context, input *jsonv.Object) (any, error) {
@@ -449,7 +460,7 @@ func (c *Client) LinkEvidence(ctx context.Context, findingID string, evidenceIDs
 	return c.jsonRequest(ctx, "findings/"+url.PathEscape(findingID)+"/evidence", "POST", jsonv.NewObject("evidenceIds", evidenceIDs))
 }
 
-func (c *Client) ListTemplates(ctx context.Context, q string, approvedOnly bool) (any, error) {
+func (c *Client) ListTemplates(ctx context.Context, q string, approvedOnly bool, page string) (any, error) {
 	var parts []string
 	if q != "" {
 		parts = append(parts, "q="+formEscape(q))
@@ -457,11 +468,14 @@ func (c *Client) ListTemplates(ctx context.Context, q string, approvedOnly bool)
 	if approvedOnly {
 		parts = append(parts, "approvedOnly=true")
 	}
+	if page != "" {
+		parts = append(parts, "page="+url.QueryEscape(page))
+	}
 	suffix := ""
 	if len(parts) > 0 {
 		suffix = "?" + strings.Join(parts, "&")
 	}
-	return c.request(ctx, "templates"+suffix, "GET", nil, "")
+	return c.requestPage(ctx, "templates"+suffix)
 }
 
 // formEscape mirrors URLSearchParams serialisation (application/x-www-form-urlencoded).
@@ -487,8 +501,8 @@ func (c *Client) ExportReport(ctx context.Context, id, format string) (any, erro
 	return c.jsonRequest(ctx, "reports/"+url.PathEscape(id)+"/export", "POST", jsonv.NewObject("format", format))
 }
 
-func (c *Client) ListTasks(ctx context.Context, engagementID string) (any, error) {
-	return c.request(ctx, "tasks?"+listQuery(engagementID), "GET", nil, "")
+func (c *Client) ListTasks(ctx context.Context, engagementID, page string) (any, error) {
+	return c.requestPage(ctx, "tasks?"+listQuery(engagementID, page))
 }
 
 func (c *Client) CreateTask(ctx context.Context, input *jsonv.Object) (any, error) {

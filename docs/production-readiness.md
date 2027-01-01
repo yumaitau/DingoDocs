@@ -379,6 +379,15 @@ One continuous story on `72cd4e1` with invented data: a firm of three and two cl
 - **Open:** a removed member can create a separate organisation on an invite-only server. New reports use US Letter unless A4 is chosen for the client. The contacts table in reports has no email or phone.
 - **Not covered:** Microsoft Word, a real mail relay, TLS termination, containers and cloud storage. Word files were read in LibreOffice.
 
+## Lists, checks and settings that kept quiet (1 January 2027)
+
+Four faults from a readiness check, corrected on top of `31cef2c` and checked with Go tests against PostgreSQL 16:
+
+- **Lists cut short:** the MCP tools left out everything after the first page without saying so. Every paged tool now returns the total and takes `page`. Assets and notes were read over two pages, without a repeated entry.
+- **Grammar check:** a server error, another service at the address, a web page, a stopped service and a refused address each name the findings that were not checked. Checked with a stand-in for LanguageTool. No screen starts this check yet; only the API does.
+- **Deleting an account** with audit history is refused with a reason. The audit entries and the person's sessions were unchanged afterwards.
+- **Compose:** a test compares every setting in the guide with both files. Both were also rendered with `docker compose config`. That showed a certificate path and a proxy from the host's shell replacing the values in `.env`, so these settings have names of their own. The containers were not started, and no identity provider, proxy or private certificate authority was tried with them.
+
 ## Detection coverage (1 January 2027)
 
 Checked with the Go server, the web application in development mode and PostgreSQL 16, using invented entries. Opened the view by keyboard and at 390 pixels wide without sideways scrolling. Created a report from the purple team starter, generated all seven formats and read the PDF, Word and PowerPoint files. Eight released entries were counted. One internal entry was not, and the report page told staff about it. A new entry reached the report only after **Refresh findings**.

@@ -166,6 +166,34 @@ func TestV1RoutesContract(t *testing.T) {
 		if note.Status != 201 || note.Body["data"].(map[string]any)["kind"] != "testing_journal" || note.Body["data"].(map[string]any)["visibility"] != "team" {
 			t.Fatal(note.Status, string(note.Raw))
 		}
+		// A list that is cut off says how much there is, and the rest can be read.
+		for sub, more := range map[string]map[string]any{
+			"/assets": {"name": "Second host", "type": "host", "identifier": "second.example.test"},
+			"/notes":  {"title": "Second note", "body": "Body"},
+		} {
+			if r := e.do("POST", base+sub, more, nil, writeKey); r.Status != 201 {
+				t.Fatal(r.Status, string(r.Raw))
+			}
+			seen := map[any]bool{}
+			for _, page := range []string{"1", "2"} {
+				r := e.do("GET", base+sub+"?pageSize=1&page="+page, nil, nil, readKey)
+				rows, _ := r.Body["data"].([]any)
+				if r.Status != 200 || len(rows) != 1 || string(mustJSON(r.Body["pagination"])) != `{"page":`+page+`,"pageSize":1,"total":2}` {
+					t.Fatal(sub, page, r.Status, string(r.Raw))
+				}
+				seen[rows[0].(map[string]any)["id"]] = true
+			}
+			if len(seen) != 2 {
+				t.Fatal(sub, "the pages repeat an entry")
+			}
+			limit := map[string]string{"/assets": "500", "/notes": "100"}[sub]
+			if r := e.do("GET", base+sub, nil, nil, readKey); string(mustJSON(r.Body["pagination"])) != `{"page":1,"pageSize":`+limit+`,"total":2}` {
+				t.Fatal(sub, string(r.Raw))
+			}
+			if r := e.do("GET", base+sub+"?pageSize="+limit+"1", nil, nil, readKey); r.Status != 400 {
+				t.Fatal(sub, r.Status, string(r.Raw))
+			}
+		}
 		tl := e.do("POST", base+"/timeline", map[string]any{"phase": "recon", "description": "d", "attackMappings": "T1190, junk, T1190", "occurredAt": "2026-10-18T09:00:00Z"}, nil, writeKey)
 		if tl.Status != 201 || string(mustJSON(tl.Body["data"].(map[string]any)["attackMappings"])) != `["T1190"]` ||
 			tl.Body["data"].(map[string]any)["occurredAt"] != "2026-10-18T09:00:00.000Z" {

@@ -54,7 +54,7 @@ func TestClientRejectsOversizedResponse(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(srv.URL, fixtureKey)
-	_, err := c.ListEngagements(context.Background())
+	_, err := c.ListEngagements(context.Background(), "")
 	if err == nil || !strings.Contains(err.Error(), "exceeded size limit") {
 		t.Fatalf("got err = %v, want size limit error", err)
 	}
@@ -82,7 +82,7 @@ func TestClientTrimsTrailingSlashesAndReadLineLimited(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(srv.URL+"///", fixtureKey)
-	if _, err := c.ListEngagements(context.Background()); err != nil {
+	if _, err := c.ListEngagements(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if gotPath != "/api/v1/engagements" {
@@ -105,7 +105,7 @@ func TestClientRefusesRedirectsAndCapsLocalFileReads(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(srv.URL, fixtureKey)
-	if _, err := c.ListEngagements(context.Background()); err == nil || !strings.Contains(err.Error(), "302") {
+	if _, err := c.ListEngagements(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "302") {
 		t.Fatalf("expected 302 refusal without following redirect, got %v", err)
 	}
 
@@ -241,14 +241,42 @@ func TestTimelineToolsPassEveryField(t *testing.T) {
 	}
 }
 
-func TestListTimelineReportsTheFullTotal(t *testing.T) {
+// Every list that the API cuts into pages says how long it is and can be read on.
+func TestListToolsReportTheFullTotal(t *testing.T) {
+	const engagement = "00000000-0000-4000-8000-000000000001"
+	var asked string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.RequestURI()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[{"id":"1"}],"pagination":{"page":1,"pageSize":1,"total":240},"requestId":null}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"1"}],"pagination":{"page":3,"pageSize":1,"total":240},"requestId":null}`))
 	}))
 	defer srv.Close()
-	got, err := NewClient(srv.URL, fixtureKey).ListTimeline(context.Background(), jsonv.NewObject("engagementId", "x", "pageSize", 1))
-	if err != nil || jsonv.Stringify(got, "") != `{"data":[{"id":"1"}],"pagination":{"page":1,"pageSize":1,"total":240}}` {
-		t.Fatalf("%v %v", jsonv.Stringify(got, ""), err)
+	for tool, path := range map[string]string{
+		"list_engagements": "/engagements?pageSize=100&page=3",
+		"list_findings":    "/findings?pageSize=100&engagementId=" + engagement + "&page=3",
+		"list_tasks":       "/tasks?pageSize=100&engagementId=" + engagement + "&page=3",
+		"list_notes":       "/engagements/" + engagement + "/notes?page=3",
+		"list_assets":      "/engagements/" + engagement + "/assets?page=3",
+		"list_templates":   "/templates?page=3",
+		"list_timeline":    "/engagements/" + engagement + "/timeline?page=3",
+	} {
+		arguments := `{"engagementId":"` + engagement + `","page":3}`
+		if tool == "list_engagements" || tool == "list_templates" {
+			arguments = `{"page":3}`
+		}
+		request, err := jsonv.Decode([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tool + `","arguments":` + arguments + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := Handle(context.Background(), request, NewClient(srv.URL, fixtureKey), Principal{Scopes: []string{"engagements:read", "findings:read", "tasks:read"}}, Options{})
+		if err != nil {
+			t.Fatal(tool, err)
+		}
+		if got := jsonv.Stringify(res, ""); !strings.Contains(got, `240`) || !strings.Contains(got, "pagination") {
+			t.Errorf("%s hides the total: %s", tool, got)
+		}
+		if !strings.HasSuffix(asked, path) {
+			t.Errorf("%s asked for %s", tool, asked)
+		}
 	}
 }

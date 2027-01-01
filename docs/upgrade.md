@@ -8,6 +8,12 @@ If you sent your client the staff files of an updated report after a retest, tho
 
 The date of issue on new and refreshed drafts follows the time zone of the person making them. Check the time zone under **Preferences**.
 
+## Complete lists, and settings in Compose (no migration)
+
+- **MCP clients:** `list_engagements`, `list_findings`, `list_tasks`, `list_notes`, `list_assets` and `list_templates` now return `{ data, pagination }` instead of the bare list. Change scripts that read the answer as a list. Agents that read the tool descriptions need no change. In the REST API, `pagination` is added to assets, notes and templates, and `data` stays as it was.
+- **Compose:** replace `compose.yaml` (or the root `docker-compose.yml`) with the new file to have single sign-on, job and other settings passed on. First look through `.env`: values that had no effect until now will take effect, for example a second sign-in method. The hardened stack also needs the `certs` folder beside the file. It may be empty.
+- **Deleting an account:** `POST /api/auth/admin/remove-user` answers `409` with `USER_HAS_RECORDS` when the account appears in the audit history or in records that need it. It was a `500`. Nothing is changed in either case; ban the account instead.
+
 ## Operation log: files, comparison and handover (migration 0024)
 
 Migration `0024_operation_log_record` adds a `version` column to `timeline_events` (existing entries start at 1) and the table `timeline_event_evidence` with the same tenant isolation as other engagement records. It rewrites no existing text and needs no new setting. Follow the standard procedure below. Save open timeline edits before the cutover and reload afterwards.
