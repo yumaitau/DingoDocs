@@ -53,6 +53,7 @@ func Register(r app.Router, d *app.Deps) error {
 	// /api/app/engagements: page data (server components) and server actions.
 	h.registerPages(r)
 	h.registerActions(r)
+	registerCleanup(r, h)
 	return nil
 }
 

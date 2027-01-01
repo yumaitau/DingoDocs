@@ -15,5 +15,15 @@ CREATE TABLE "timeline_event_evidence" (
 );
 --> statement-breakpoint
 CREATE INDEX "timeline_event_evidence_evidence_idx" ON "timeline_event_evidence" USING btree ("organisation_id","evidence_id");--> statement-breakpoint
-ALTER TABLE "timeline_event_evidence" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
-CREATE POLICY tenant_isolation ON "timeline_event_evidence" USING (organisation_id::text = current_setting('app.organisation_id', true)) WITH CHECK (organisation_id::text = current_setting('app.organisation_id', true));
+-- tenant_isolation as in 0016. The grant repeats 0016's default privileges for
+-- installations where another database user runs the migrations.
+DO $$
+BEGIN
+  ALTER TABLE "timeline_event_evidence" ENABLE ROW LEVEL SECURITY;
+  CREATE POLICY tenant_isolation ON "timeline_event_evidence"
+    USING (organisation_id = nullif(current_setting('app.organisation_id', true), '')::uuid)
+    WITH CHECK (organisation_id = nullif(current_setting('app.organisation_id', true), '')::uuid);
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dingodocs_tenant') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON "timeline_event_evidence" TO dingodocs_tenant;
+  END IF;
+END $$;

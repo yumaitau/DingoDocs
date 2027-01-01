@@ -4,7 +4,7 @@ Use this procedure after the organisation approves removal of a client's live wo
 
 ## Review as the organisation owner
 
-1. Open **Clients**, select the client and scroll to **Client erasure review**. Check the organisation, client and counts, including archived work. The panel is read-only. Only the organisation owner sees it.
+1. Open **Clients**, select the client and scroll to **Client erasure review**. Check the organisation, client and counts, including archived work. The counts include cleanup items, the record of what a test left in the client's systems. Read [Record what was left behind](user-guide.md#record-what-was-left-behind) and settle any item still in place first, because erasure deletes that record and not the item. The panel is read-only. Only the organisation owner sees it.
 2. Check active evidence holds and the latest stored retain-until date in UTC across evidence, findings, reports and engagements. One future date or open hold blocks the whole client. A hold has no automatic end date. Follow the authorised hold process and wait for the recorded period to expire. Changing defaults does not change existing dates.
 3. Ask your records lead to document any applicable legal or contractual retention, its basis and end date. DingoDocs cannot determine legal obligations. A blank date means no recorded deadline. It does not grant permission to delete.
 4. Give the operator the preview command shown on the page. Agree a maintenance window and record approval against the organisation and client IDs. Identify copies outside the application and record their expiry separately.
@@ -41,6 +41,7 @@ dingodocs erase-client --org "$ORG_ID" --client "$CLIENT_ID" \
 
 Give the client the reviewed completion JSON with the separate records decision and backup expiry schedule. It confirms removal of the scoped live records and local directory. It does not certify physical overwriting or complete erasure everywhere.
 
+- Audit events of cleanup items keep the hosts, descriptions and names that were recorded or changed.
 - Append-only audit history remains, including earlier events that may contain names or email addresses. Shared accounts and organisation-wide records remain. Review disconnected free text, unlinked AI drafts, reused templates and shared identities separately.
 - Check downloads, sent messages, external integrations, forwarded logs, snapshots, replicas and exports outside the directory. DingoDocs cannot recall delivered copies.
 - Existing database dumps, transaction logs and storage backups can still contain the client. DingoDocs sets **no automatic expiry** for operator-created backups. Without an external rotation policy, copies may remain indefinitely. Record the last affected copy and its actual expiry for each store. If unknown, report it as unknown. After a [restore](backup-restore.md), reconcile all subsequent erasures before reopening access.

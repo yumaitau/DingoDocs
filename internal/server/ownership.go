@@ -51,6 +51,7 @@ var ownershipRules = []rule{
 	{"/api/v1/engagements/{id}/scope", "engagements"},
 	{"/api/v1/engagements/{id}/time", "engagements"},
 	{"/api/v1/engagements/{id}/timeline", "engagements"},
+	{"/api/v1/engagements/{id}/cleanup-items", "engagements"},
 	{"/api/v1/engagements/{id}/runbook-steps/{stepId}", "engagements"},
 	{"/api/v1/tasks", "engagements"},
 	{"/api/v1/tasks/{id}", "engagements"},

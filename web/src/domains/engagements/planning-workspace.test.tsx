@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { EngagementPage } from "./engagement-page";
 import {
   OpportunitiesPage,
@@ -989,6 +989,10 @@ describe("Planning pages", () => {
 });
 
 describe("EngagementPage", () => {
+  // The Evidence tab loads on demand. On a busy machine the first load takes
+  // longer than a query waits, which says nothing about the page.
+  beforeAll(() => import("@/domains/findings/workspace"), 30_000);
+
   it.each([
     ["evidence", 503],
     ["engagement", "offline"],

@@ -905,6 +905,7 @@ type reportPage struct {
 	WorkflowNotes        []string                   `json:"workflowNotes,omitempty"`
 	Comments             []reportComment            `json:"comments"`
 	Findings             findingCoverage            `json:"findings"`
+	Cleanup              *cleanupCoverage           `json:"cleanup,omitempty"`
 	CanEdit              bool                       `json:"canEdit"`
 	CanExport            bool                       `json:"canExport"`
 	CanQueueGeneration   bool                       `json:"canQueueGeneration"`
@@ -938,6 +939,7 @@ func (h *handlers) reportPageData(w http.ResponseWriter, r *http.Request) {
 	var comments []reportComment
 	var model *DocumentModel
 	var coverage findingCoverage
+	var cleanup *cleanupCoverage
 	var currentTemplate *TemplateRef
 	var availableTemplates []templateOption
 	writable := false
@@ -1005,7 +1007,10 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 		if model, err = parseModel(ws.Current.Content); err != nil {
 			return err
 		}
-		coverage, err = h.svc.findingCoverage(ctx, actor.OrganisationID, ws.Report.EngagementID, model)
+		if coverage, err = h.svc.findingCoverage(ctx, actor.OrganisationID, ws.Report.EngagementID, model); err != nil {
+			return err
+		}
+		cleanup, err = h.svc.cleanupCoverage(ctx, actor.OrganisationID, ws.Report.EngagementID, model, ws.Current.RedactionTerms)
 		return err
 	})
 	if err != nil {
@@ -1026,6 +1031,7 @@ order by c.created_at asc, c.id asc`, actor.OrganisationID, ws.Report.ID, actor.
 		GuideURL: OSAIGuideURL, Formats: Formats, NextStatuses: next, WorkflowNotes: notes,
 		Comments:  emptyList(comments),
 		Findings:  coverage,
+		Cleanup:   cleanup,
 		CanEdit:   writable && hasAnyPermission(roles, authz.FindingCreate),
 		CanExport: canExport,
 		CanQueueGeneration: writable && canExport &&
@@ -1085,6 +1091,7 @@ type editPage struct {
 	Editable         bool                `json:"editable"`
 	Definition       *TemplateDefinition `json:"definition"`
 	CustomCSS        string              `json:"customCss"`
+	Cleanup          *cleanupCoverage    `json:"cleanup,omitempty"`
 }
 
 // GET /api/app/reports/reports/{id}/edit (EditReportPage)
@@ -1100,19 +1107,21 @@ func (h *handlers) editPageData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writable := false
+	model, err := parseModel(ws.Current.Content)
+	if err != nil {
+		writeV1Error(w, r, err)
+		return
+	}
+	var cleanup *cleanupCoverage
 	err = h.d.Auth.RunInOrganisation(r.Context(), org, func(ctx context.Context) error {
 		e, err := h.svc.requireEngagement(ctx, org.OrganisationID, ws.Report.EngagementID)
 		if err != nil {
 			return err
 		}
 		writable = assertWritable(deref(e.Status), e.ArchivedAt) == nil
-		return nil
+		cleanup, err = h.svc.cleanupCoverage(ctx, org.OrganisationID, e.ID, model, ws.Current.RedactionTerms)
+		return err
 	})
-	if err != nil {
-		writeV1Error(w, r, err)
-		return
-	}
-	model, err := parseModel(ws.Current.Content)
 	if err != nil {
 		writeV1Error(w, r, err)
 		return
@@ -1122,7 +1131,7 @@ func (h *handlers) editPageData(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, editPage{
 		Report: ws.Report, VersionID: ws.Current.ID, ExpectedRevision: or(model.EditRevision, "initial"),
 		Editable:   writable && !ws.Current.Immutable && (ws.Current.Status == "draft" || ws.Current.Status == "changes_requested"),
-		Definition: &layout, CustomCSS: deref(model.Theme.CustomCSS),
+		Definition: &layout, CustomCSS: deref(model.Theme.CustomCSS), Cleanup: cleanup,
 	})
 }
 

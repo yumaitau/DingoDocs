@@ -358,6 +358,13 @@ Ran the web application against a development server with PostgreSQL 16, local f
 
 **Limits:** permitted times in free words are shown as not checked, never as within the rules. Names of source hosts are not looked up. Imported CSV files do not restore links to evidence. Not tried: logs of several thousand entries, and a screen reader.
 
+## Cleanup record (1 January 2027)
+
+Checked with the Go server, the web application in development mode and PostgreSQL 16 with tenant scoping active. Recorded four items at 390 pixels wide, one of them for staff only. Generated a red team report in all seven formats and read the PDF, Word and PowerPoint files: the three released items were listed, the staff-only item was not, and the editor told staff about the item left out. A client account saw the three released items, read-only.
+
+- **Held:** status changes forwards and backwards with their audit events; a stale save; links to another engagement's log entry or file; a restricted file (counted, not named); another organisation; read-only accounts and service accounts trying to release an item; redaction terms in the table; a handover, where the item keeps its link to the imported log entry; an old bundle over a recorded removal; client erasure. Forty-nine exports of seven report models without the new block matched `72cd4e1`. PDFs were compared by drawn text and position, since their bytes differ on every render.
+- **Limits:** report times are in UTC. Evidence and log links stay out of reports and the portal. An imported item without a date is refused. Microsoft Word itself was not available; LibreOffice was used.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:

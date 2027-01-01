@@ -253,6 +253,7 @@ type DocumentModel struct {
 	Scope               []ScopeRow       `json:"scope"`
 	Assets              []AssetRow       `json:"assets"`
 	Evidence            []EvidenceRow    `json:"evidence"`
+	Cleanup             *CleanupRegister `json:"cleanup,omitempty"`
 	SeverityCounts      Counts           `json:"severityCounts"`
 	Signatures          []Signature      `json:"signatures"`
 }

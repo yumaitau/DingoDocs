@@ -24,7 +24,7 @@ var SectionTypes = []string{
 	"findings", "scope", "assets", "chart", "risk_matrix", "evidence", "appendix",
 	"page_break", "table_of_contents", "confidentiality", "document_control",
 	"methodology", "severity_ratings", "recommendations", "glossary", "contacts",
-	"compliance",
+	"compliance", cleanupSection,
 }
 
 const (

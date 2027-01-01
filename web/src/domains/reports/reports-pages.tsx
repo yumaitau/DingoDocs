@@ -39,6 +39,10 @@ import {
 import { usePageTitle } from "@/lib/head";
 import { safeInternalPath } from "@/lib/internal-path";
 import { cn, countLabel } from "@/lib/utils";
+import {
+  CleanupCoverageNotice,
+  type CleanupCoverage,
+} from "./cleanup-coverage";
 import { ReportLayoutEditor } from "./layout-editor";
 import {
   field,
@@ -578,6 +582,7 @@ type ReportData = {
   formats: string[];
   nextStatuses: string[];
   findings?: FindingCoverage;
+  cleanup?: CleanupCoverage;
   workflowNotes?: string[];
   comments?: ReportComment[];
   canEdit?: boolean;
@@ -1434,6 +1439,17 @@ export function ReportPage() {
               portalHref={portalHref}
             />
           ) : null}
+          {data.cleanup ? (
+            <CleanupCoverageNotice
+              coverage={data.cleanup}
+              engagementId={data.report.engagementId}
+              canRefresh={
+                canEdit &&
+                !current.immutable &&
+                ["draft", "changes_requested"].includes(current.status)
+              }
+            />
+          ) : null}
           {data.reviewDiff ? (
             <section
               aria-labelledby="review-diff-heading"
@@ -1880,6 +1896,7 @@ type EditData = {
   editable: boolean;
   definition: ReportTemplateDefinition;
   customCss: string;
+  cleanup?: CleanupCoverage;
 };
 
 export function EditReportPage() {
@@ -1907,6 +1924,14 @@ export function EditReportPage() {
         ]}
       />
       <div className="px-4 py-6 sm:px-6">
+        {data.cleanup ? (
+          <div className="mb-5 max-w-2xl">
+            <CleanupCoverageNotice
+              coverage={data.cleanup}
+              canRefresh={data.editable}
+            />
+          </div>
+        ) : null}
         {data.editable ? (
           <ReportLayoutEditor
             key={data.versionId}

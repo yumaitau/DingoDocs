@@ -112,6 +112,11 @@ func clientConditionMatches(c *ReportCondition, context map[string]bool) bool {
 
 // FilterClientReportModel mirrors filterClientReportModel.
 func FilterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEvidenceSHA256 map[string]bool) *DocumentModel {
+	return filterClientReportModel(model, allowedIdentifiers, allowedEvidenceSHA256, nil)
+}
+
+// filterClientReportModel also takes the cleanup items released to the client.
+func filterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEvidenceSHA256, allowedCleanup map[string]bool) *DocumentModel {
 	out := model.clone()
 	visible := []FindingModel{}
 	for _, f := range model.Findings {
@@ -192,6 +197,7 @@ func FilterClientReportModel(model *DocumentModel, allowedIdentifiers, allowedEv
 	out.Recommendations = recs
 	out.SeverityCounts = counts
 	out.Evidence = visibleEvidence
+	out.Cleanup = clientCleanup(model.Cleanup, allowedCleanup, withheld)
 	return out
 }
 
@@ -364,6 +370,9 @@ func DiffReportVersions(left, right *DocumentModel) VersionDiff {
 	}
 	if canonicalJSON(emptyList(left.Evidence)) != canonicalJSON(emptyList(right.Evidence)) {
 		changed = append(changed, "Evidence register")
+	}
+	if canonicalJSON(left.Cleanup) != canonicalJSON(right.Cleanup) {
+		changed = append(changed, "Cleanup items")
 	}
 	if canonicalJSON(left.Exam) != canonicalJSON(right.Exam) {
 		changed = append(changed, "Exam details")
@@ -652,6 +661,8 @@ func structuredSection(m *DocumentModel, t string) *structured {
 		return &structured{kind: "table", headers: []string{"Role", "Name", "Email", "Phone"}, rows: rows}
 	case "compliance":
 		return complianceSection(m.Findings)
+	case cleanupSection:
+		return cleanupStructured(m)
 	}
 	return nil
 }

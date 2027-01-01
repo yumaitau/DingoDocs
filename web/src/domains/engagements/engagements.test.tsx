@@ -87,8 +87,8 @@ describe("schedule month navigation", () => {
 });
 
 describe("engagement workspace", () => {
-  it("keeps the 17 tab slugs used by ?view=", () => {
-    expect(tabs).toHaveLength(17);
+  it("keeps the 18 tab slugs used by ?view=", () => {
+    expect(tabs).toHaveLength(18);
     expect(tabs.map(slug)).toContain("rules-of-engagement");
     expect(tabs.map(slug)).toContain("time-tracking");
     expect(tabs.map(slug)).toContain("audit-history");

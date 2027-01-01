@@ -30,6 +30,7 @@ type ErasureScope struct {
 	Reports       int        `json:"reports"`
 	Versions      int        `json:"versions"`
 	Evidence      int        `json:"evidence"`
+	CleanupItems  int        `json:"cleanupItems"`
 	Holds         int        `json:"holds"`
 	RetainUntil   *time.Time `json:"retainUntil"`
 	Blocked       bool       `json:"blocked"`
@@ -52,7 +53,8 @@ func clientScope(ctx context.Context, q db.Querier, org, id string) (ErasureScop
  (select count(*) from report_versions where organisation_id=$1 and report_id in (select id from r)),
  (select count(*) from ev),(select count(*) from evidence_legal_holds h join evidence e on e.id=h.evidence_id
  where e.organisation_id=$1 and e.client_id=$2 and h.released_at is null),
- max(retain_until),coalesce(max(retain_until)>now(),false) from dates`, org, id).Scan(&s.Templates, &s.Programmes, &s.Opportunities, &s.RiskMatrices, &s.SLAPolicies, &s.Contacts, &s.Engagements, &s.Findings, &s.Reports, &s.Versions, &s.Evidence, &s.Holds, &s.RetainUntil, &s.Blocked)
+ (select count(*) from cleanup_items where organisation_id=$1 and engagement_id in (select id from eng)),
+ max(retain_until),coalesce(max(retain_until)>now(),false) from dates`, org, id).Scan(&s.Templates, &s.Programmes, &s.Opportunities, &s.RiskMatrices, &s.SLAPolicies, &s.Contacts, &s.Engagements, &s.Findings, &s.Reports, &s.Versions, &s.Evidence, &s.Holds, &s.CleanupItems, &s.RetainUntil, &s.Blocked)
 	s.Blocked = s.Blocked || s.Holds > 0
 	return s, err
 }

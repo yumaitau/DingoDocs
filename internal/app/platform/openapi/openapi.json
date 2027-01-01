@@ -2575,6 +2575,160 @@
         }
       }
     },
+    "/engagements/{id}/cleanup-items": {
+      "get": {
+        "summary": "List every cleanup item, what is still in place first",
+        "description": "What the test left in the client's systems and whether it has been removed. An empty list means nothing was recorded, not that nothing was left behind. Linked evidence the caller may not see is omitted.",
+        "security": [
+          {
+            "bearerAuth": [
+              "engagements:read"
+            ]
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cleanup items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "requestId"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CleanupItem"
+                      }
+                    },
+                    "requestId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The X-Request-Id sent with the request, or null when none was sent. The X-Request-Id response header is always set."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError",
+            "description": "The engagement is not visible to the caller. Callers with organisation-wide access, including service-account keys, get an empty result for an unknown engagement instead."
+          }
+        }
+      },
+      "post": {
+        "summary": "Record something the test left behind",
+        "description": "A record only: DingoDocs does not connect to or remove anything. Service-account keys cannot set clientVisible. Changing or deleting an item is done in the workspace.",
+        "security": [
+          {
+            "bearerAuth": [
+              "notes:write"
+            ]
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCleanupItem"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Cleanup item created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "requestId"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CleanupItem"
+                    },
+                    "requestId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The X-Request-Id sent with the request, or null when none was sent. The X-Request-Id response header is always set."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError",
+            "description": "The engagement is not available to the caller, or a linked operation log entry or evidence file is not on this engagement"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError",
+            "description": "The engagement is read-only, or the status, people and dates do not fit together"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLargeError"
+          }
+        }
+      }
+    },
     "/engagements/{id}/assets": {
       "get": {
         "summary": "List up to 500 engagement assets, ordered by name",
@@ -4506,6 +4660,87 @@
           }
         }
       },
+      "CreateCleanupItem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "host",
+          "description"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "file",
+              "account",
+              "persistence",
+              "configuration_change",
+              "other"
+            ]
+          },
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000
+          },
+          "placedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Defaults to now"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "left_in_place",
+              "removed",
+              "verified_removed"
+            ],
+            "default": "left_in_place"
+          },
+          "removedBy": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "Ignored unless the item is removed"
+          },
+          "removedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "verifiedBy": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "Required, with verifiedAt, for verified_removed"
+          },
+          "verifiedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timelineEventId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "evidenceIds": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "clientVisible": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
       "LogTime": {
         "type": "object",
         "required": [
@@ -6110,6 +6345,159 @@
           },
           "timeReason": {
             "type": "string"
+          }
+        }
+      },
+      "CleanupItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "organisationId",
+          "engagementId",
+          "kind",
+          "host",
+          "description",
+          "placedAt",
+          "status",
+          "removedBy",
+          "removedAt",
+          "verifiedBy",
+          "verifiedAt",
+          "timelineEventId",
+          "clientVisible",
+          "createdBy",
+          "createdByName",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "evidence",
+          "unavailableEvidence"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organisationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "engagementId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "file",
+              "account",
+              "persistence",
+              "configuration_change",
+              "other"
+            ]
+          },
+          "host": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "placedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was put in place"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "left_in_place",
+              "removed",
+              "verified_removed"
+            ]
+          },
+          "removedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "verifiedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verifiedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "timelineEventId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Linked operation log entry. Null when none is linked or the entry was deleted."
+          },
+          "clientVisible": {
+            "type": "boolean"
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "createdByName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "filename"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "filename": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "unavailableEvidence": {
+            "type": "integer",
+            "description": "Linked files the caller may not open. They are counted, not named."
           }
         }
       },

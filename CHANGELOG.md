@@ -4,6 +4,12 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (January 2027)
 
+### Cleanup record
+
+- Engagements have a **Cleanup** tab for the files, accounts, persistence and configuration changes a test left in the client's systems, with status, who removed them and who verified it. DingoDocs keeps the record and removes nothing itself.
+- Items are internal until staff release them. Released items appear read-only in the client portal and in a new cleanup block for reports. The red team starter includes the block. Existing reports and saved templates keep their text.
+- Cleanup items are part of organisation exports, handovers and client erasure, and available as `GET` and `POST /api/v1/engagements/{id}/cleanup-items`. Migration `0025` is required.
+
 ### Operation log
 
 - Timeline entries can hold links to evidence files and recordings. The links survive edits and appear in the oplog CSV with file name and SHA-256 hash. Files a reader may not open are counted, never named.

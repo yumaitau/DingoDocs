@@ -84,7 +84,7 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 		return Export{}, err
 	}
 	tables := map[string][]*scanner.Obj{}
-	for _, table := range []string{"clients", "engagements", "findings", "assets", "scope_versions", "scope_items", "reports", "tasks", "audit_events", "time_entries", "notes", "finding_templates", "timeline_events", "timeline_event_evidence"} {
+	for _, table := range []string{"clients", "engagements", "findings", "assets", "scope_versions", "scope_items", "reports", "tasks", "audit_events", "time_entries", "notes", "finding_templates", "timeline_events", "timeline_event_evidence", "cleanup_items", "cleanup_item_evidence"} {
 		if tables[table], err = load(table); err != nil {
 			return Export{}, err
 		}
@@ -195,6 +195,8 @@ func (s *service) ExportOrganisation(ctx context.Context, actor authz.Actor, mod
 	payload.Set("timeEntries", keep(tables["time_entries"]))
 	payload.Set("timelineEvents", liveTimeline)
 	payload.Set("timelineEventEvidence", keep(tables["timeline_event_evidence"]))
+	payload.Set("cleanupItems", keep(tables["cleanup_items"]))
+	payload.Set("cleanupItemEvidence", keep(tables["cleanup_item_evidence"]))
 	if mode == "migration" {
 		notes := []any{}
 		for _, row := range keep(tables["notes"]) {
@@ -326,6 +328,7 @@ type ImportCounts struct {
 	Assets          int `json:"assets,omitempty"`
 	ScopeVersions   int `json:"scopeVersions,omitempty"`
 	ScopeItems      int `json:"scopeItems,omitempty"`
+	CleanupItems    int `json:"cleanupItems,omitempty"`
 	Findings        int `json:"findings"`
 	FindingsSkipped int `json:"findingsSkipped"`
 	Templates       int `json:"templates"`
@@ -991,12 +994,13 @@ where scope_items.organisation_id = excluded.organisation_id and scope_items.eng
 				counts.ScopeItems++
 			}
 		}
-
 		timelineIDMap, err := s.importBundleTimeline(ctx, actor, bundle, engagementIDMap, writableEngagements, crossOrg, &counts)
 		if err != nil {
 			return err
 		}
-		_ = timelineIDMap
+		if err := s.importBundleCleanup(ctx, actor, bundle, engagementIDMap, writableEngagements, timelineIDMap, crossOrg, &counts); err != nil {
+			return err
+		}
 
 		var templateRows []any
 		for _, key := range []string{"findingTemplates", "templates"} {
@@ -1452,6 +1456,9 @@ func importMessage(c ImportCounts) string {
 	}
 	if c.TimelineEvents > 0 {
 		base += fmt.Sprintf(" logEntries=%d", c.TimelineEvents)
+	}
+	if c.CleanupItems > 0 {
+		base += fmt.Sprintf(" cleanupItems=%d", c.CleanupItems)
 	}
 	skipped := []string{fmt.Sprintf("evidence binaries skipped=%d", c.EvidenceSkipped)}
 	if c.ReportsSkipped > 0 {

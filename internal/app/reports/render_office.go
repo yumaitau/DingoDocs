@@ -126,6 +126,33 @@ func xlsxColumn(index int) string {
 	return label
 }
 
+// xlsxSheet is a worksheet whose first row is a frozen header.
+func xlsxSheet(rows [][]string, footer string) []byte {
+	var sheetRows strings.Builder
+	for r, row := range rows {
+		style := 1 // wrapped, top aligned
+		if r == 0 {
+			style = 2 // header
+		}
+		fmt.Fprintf(&sheetRows, `<row r="%d">`, r+1)
+		for c, cell := range row {
+			fmt.Fprintf(&sheetRows, `<c r="%s%d" s="%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, xlsxColumn(c), r+1, style, escapeXML(guardSpreadsheetFormula(cell)))
+		}
+		sheetRows.WriteString("</row>")
+	}
+	var cols strings.Builder
+	for c, header := range rows[0] {
+		longest := 0
+		for _, row := range rows[1:] {
+			for _, line := range normaliseLines(row[c]) {
+				longest = max(longest, utf8.RuneCountInString(line))
+			}
+		}
+		fmt.Fprintf(&cols, `<col min="%d" max="%d" width="%d" customWidth="1"/>`, c+1, c+1, min(60, max(longest, len(header))+3))
+	}
+	return []byte(xmlHeader + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>` + cols.String() + `</cols><sheetData>` + sheetRows.String() + `</sheetData><headerFooter><oddFooter>&amp;C` + footer + `</oddFooter></headerFooter></worksheet>`)
+}
+
 func renderXLSX(m *DocumentModel) []byte {
 	headers := []string{"Identifier", "Title", "Severity", "Status", "Executive summary", "Technical detail",
 		"Reproduction steps", "Proof of concept", "Business impact", "Technical impact", "Remediation",
@@ -154,46 +181,37 @@ func renderXLSX(m *DocumentModel) []byte {
 			deref(f.CVE), deref(f.EPSSScore), kev, strings.Join(f.ComplianceTags, "; "), deref(f.CVSSScore), deref(f.CVSSVector),
 		})
 	}
-	var sheetRows strings.Builder
-	for r, row := range rows {
-		style := 1 // wrapped, top aligned
-		if r == 0 {
-			style = 2 // header
+	// A report with a cleanup section gets a second sheet. Without one the
+	// workbook is the same as before.
+	var types, sheets, rels string
+	extra := []zipEntry{}
+	if hasCleanupSection(m) {
+		cleanup := append([][]string{cleanupHeaders}, cleanupRows(m)...)
+		if len(cleanup) == 1 {
+			cleanup = append(cleanup, []string{"", "", noCleanupItems, "", "", ""})
 		}
-		fmt.Fprintf(&sheetRows, `<row r="%d">`, r+1)
-		for c, cell := range row {
-			fmt.Fprintf(&sheetRows, `<c r="%s%d" s="%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, xlsxColumn(c), r+1, style, escapeXML(guardSpreadsheetFormula(cell)))
-		}
-		sheetRows.WriteString("</row>")
+		types = "\n" + `<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+		sheets = `<sheet name="Cleanup" sheetId="2" r:id="rId3"/>`
+		rels = "\n" + `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>`
+		extra = append(extra, zipEntry{"xl/worksheets/sheet2.xml", xlsxSheet(cleanup, m.versionLabel())})
 	}
-	var cols strings.Builder
-	for c, header := range headers {
-		longest := 0
-		for _, row := range rows[1:] {
-			for _, line := range normaliseLines(row[c]) {
-				longest = max(longest, utf8.RuneCountInString(line))
-			}
-		}
-		fmt.Fprintf(&cols, `<col min="%d" max="%d" width="%d" customWidth="1"/>`, c+1, c+1, min(60, max(longest, len(header))+3))
-	}
-	sheet := xmlHeader + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>` + cols.String() + `</cols><sheetData>` + sheetRows.String() + `</sheetData><headerFooter><oddFooter>&amp;C` + m.versionLabel() + `</oddFooter></headerFooter></worksheet>`
-	return createStoredZip([]zipEntry{
+	return createStoredZip(append([]zipEntry{
 		{"[Content_Types].xml", []byte(xmlHeader + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
 <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
 <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` + types + `
 </Types>`)},
 		{"_rels/.rels", []byte(xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>`)},
 		{"xl/workbook.xml", []byte(xmlHeader + `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<bookViews><workbookView/></bookViews><sheets><sheet name="Findings" sheetId="1" r:id="rId1"/></sheets>
+<bookViews><workbookView/></bookViews><sheets><sheet name="Findings" sheetId="1" r:id="rId1"/>` + sheets + `</sheets>
 </workbook>`)},
 		{"xl/_rels/workbook.xml.rels", []byte(xmlHeader + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` + rels + `
 </Relationships>`)},
 		{"xl/styles.xml", []byte(xmlHeader + `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
@@ -202,8 +220,8 @@ func renderXLSX(m *DocumentModel) []byte {
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
 <cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>
 </styleSheet>`)},
-		{"xl/worksheets/sheet1.xml", []byte(sheet)},
-	})
+		{"xl/worksheets/sheet1.xml", xlsxSheet(rows, m.versionLabel())},
+	}, extra...))
 }
 
 // ---- PPTX ----------------------------------------------------------------
@@ -295,6 +313,7 @@ func renderPPTX(m *DocumentModel) []byte {
 		}
 		slides = append(slides, pptxSlide(len(slides)+1, title, body))
 	}
+	slides = append(slides, cleanupSlides(m, len(slides)+1)...)
 	return pptxPackage(slides, m.Theme)
 }
 

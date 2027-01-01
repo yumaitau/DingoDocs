@@ -23,6 +23,7 @@ import { api, ApiError } from "@/lib/api";
 import type { AuthRecovery } from "@/lib/use-unsaved-changes";
 import { usePageTitle } from "@/lib/head";
 import { useSession } from "@/lib/session";
+import { PortalCleanup } from "./cleanup";
 import { formatDateTime, humanise } from "./format";
 import type { PortalComment, PortalEngagementData } from "./types";
 import { usePortalAction } from "./use-action";
@@ -420,6 +421,10 @@ function EngagementView({
         canWrite={canWrite}
         queryKey={[...key]}
       />
+
+      {portal.cleanup?.length ? (
+        <PortalCleanup items={portal.cleanup} timeZone={timeZone} />
+      ) : null}
 
       <section className="rounded-xl border bg-paper">
         <SectionHeading

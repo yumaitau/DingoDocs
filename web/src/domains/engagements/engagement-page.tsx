@@ -48,6 +48,7 @@ export const tabs = [
   "Evidence",
   "Notes",
   "Timeline",
+  "Cleanup",
   "Tasks",
   "Time Tracking",
   "Reports",

@@ -363,6 +363,9 @@ where organisation_id = $1 and retest_attempt_id = any($2::uuid[]) and visibilit
 			return nil, err
 		}
 	}
+	if out.Cleanup, err = s.releasedCleanup(ctx, a.OrganisationID, engagementID); err != nil {
+		return nil, err
+	}
 	out.Analytics = BuildAnalytics(out.Findings, out.RemediationUpdates, out.RetestAttempts, s.now())
 	return out, nil
 }

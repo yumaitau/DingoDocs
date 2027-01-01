@@ -1,4 +1,5 @@
 // JSON shapes returned by internal/app/portal (see handlers.go / types.go).
+import type { PortalCleanupItem } from "./cleanup";
 
 export type EngagementFindingSummary = {
   total: number;
@@ -200,6 +201,8 @@ export type PortalEngagementData = {
   remediationUpdates: RemediationUpdate[];
   retestAttempts: PortalRetestAttempt[];
   retestNotes: RetestNote[];
+  /** Items released by the assessment team; absent or empty by default. */
+  cleanup?: PortalCleanupItem[];
   jiraConnected?: boolean;
   analytics: {
     openBySeverity: Record<string, number>;

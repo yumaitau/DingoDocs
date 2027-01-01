@@ -15,6 +15,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { countLabel } from "@/lib/utils";
 import type { WorkspaceSectionProps } from "@/lib/workspace";
 import { AttackChain } from "./attack-chain";
+import { CleanupSection } from "./cleanup-section";
 import { Deconfliction } from "./deconfliction";
 import {
   EngagementAuditSection,
@@ -131,6 +132,7 @@ export function EngagementWorkspaceSection({
   title,
   ...props
 }: WorkspaceSectionProps & { title: string }) {
+  if (title === "Cleanup") return <CleanupSection {...props} />;
   const Panel = panels[title];
   if (Panel) return <Panel {...props} />;
   const External = external[title];

@@ -236,6 +236,7 @@ describe("ClientsPage, NewClientPage, and ClientPage", () => {
             reports: 1,
             versions: 2,
             evidence: 1,
+            cleanupItems: 7,
             templates: 0,
             programmes: 0,
             opportunities: 0,

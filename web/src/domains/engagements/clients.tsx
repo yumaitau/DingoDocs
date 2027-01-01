@@ -260,6 +260,7 @@ type ClientPageData = {
     reports: number;
     versions: number;
     evidence: number;
+    cleanupItems: number;
     holds: number;
     retainUntil: string | null;
     blocked: boolean;
@@ -922,6 +923,7 @@ export function ClientPage() {
                 Reports: scope.reports,
                 "Report versions": scope.versions,
                 "Evidence files": scope.evidence,
+                "Cleanup items": scope.cleanupItems,
                 "Report templates": scope.templates,
                 Programs: scope.programmes,
                 Opportunities: scope.opportunities,

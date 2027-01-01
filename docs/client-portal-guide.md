@@ -25,6 +25,12 @@ If **Approve report** says a screenshot is missing, the report stays in client r
 
 When a retest is requested, DingoDocs snapshots the original finding version and the latest remediation submission. The engagement team can schedule and assign the retest, attach evidence, keep internal notes separate from client-visible notes, record a comparison, and select an explicit outcome. They can also cancel it, with a reason you can read, and you are told when that happens. A cancelled retest leaves the finding as it was. Completing a retest versions the finding and creates a draft revision from the latest published report without changing the original report.
 
+### Cleanup after testing
+
+The engagement team can share what the test left in your systems, such as files, accounts or changed settings. Nothing is shared until they choose to. When they do, the engagement page shows **Cleanup after testing** with the type, host, description and status of each item, and who removed and checked it.
+
+**Left in place** means the item is recorded as still there. **Removed** means somebody recorded its removal. **Verified removed** means somebody also checked that it is gone. You can read this list but not change it. If your own staff remove an item, tell the engagement team who did it and when. If the section is missing, no items have been shared. Ask the team if you need to know whether anything was left.
+
 If a remediation upload hits the rate limit, wait for the displayed number of seconds and retry. If storage is full, keep the original file and contact the assessment team. A failed upload is not proof of delivery. Check that the filename appears under the finding.
 
 For corrections, comment on the affected finding or contact the team. Check **Reports** for the published version and compare its number with the PDF or Word footer. A superseded copy is historical. Older downloads may have no printed version. Download the intended copy from the portal if unsure.

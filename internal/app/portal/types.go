@@ -397,6 +397,7 @@ type EngagementData struct {
 	RemediationUpdates []PortalRemediationUpdate `json:"remediationUpdates"`
 	RetestAttempts     []PortalRetestAttempt     `json:"retestAttempts"`
 	RetestNotes        []PortalRetestNote        `json:"retestNotes"`
+	Cleanup            []PortalCleanupItem       `json:"cleanup"`
 	Analytics          Analytics                 `json:"analytics"`
 	// JiraConnected is false when pushing to Jira could only say it is not set up.
 	JiraConnected bool `json:"jiraConnected"`

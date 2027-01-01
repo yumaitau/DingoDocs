@@ -46,6 +46,7 @@ export const engagementTabs = [
   "Evidence",
   "Notes",
   "Timeline",
+  "Cleanup",
   "Tasks",
   "Time Tracking",
   "Reports",

@@ -52,6 +52,7 @@ const palette = [
   "page_break",
   "findings",
   "compliance",
+  "cleanup",
   "scope",
   "evidence",
   "table_of_contents",

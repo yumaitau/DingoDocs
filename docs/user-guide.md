@@ -117,6 +117,40 @@ Write source addresses as single addresses, networks such as `203.0.113.0/28` or
 
 On **Findings**, **QA lint** shows the first five issues. Select **Show more** with the displayed count to inspect the rest, then **Show fewer issues** to collapse them. All checks still run.
 
+## Record what was left behind
+
+Use the **Cleanup** tab of an engagement to record every file, account, persistence mechanism and configuration change the test puts in the client's systems, and whether it has been removed. This is a record that people keep. DingoDocs does not look for, connect to or remove anything.
+
+1. Open the engagement and choose **Cleanup**. Under **Record a cleanup item**, choose the **Type** and enter the **Host**. In **What was left**, write the path, account name, task name or setting, so that somebody else can find it.
+2. Enter when it was put in place. The form uses your own time zone, which it shows beside the field.
+3. If it helps, choose the **Operation log entry** from the Timeline and tick the **Evidence** files that belong to it. Both must be on the same engagement. You only see the names of files you may open. Others are counted.
+4. Choose **Record item**. New items are internal and start as **Left in place**.
+5. When the item has been removed, choose **Change status**, then **Removed**. Enter who removed it and when. A name is enough, because the client's own staff often do this. Leave a field empty if nobody knows.
+6. When somebody has checked that it is gone, choose **Verified removed**. This needs who checked and when.
+7. Use the **Status** and **Host** filters to find what is left. The line above the list says how many items are still in place and how many removals nobody has verified.
+
+With nothing recorded the page says **No cleanup items recorded**. That does not mean nothing was left behind.
+
+**Who may do it.** The rules are those of timeline entries. Anyone on the engagement can read the record. Testers who can manage scope can record items and change or delete their own. Changing a colleague's item needs permission to edit the engagement. Making an item client visible, and any change to an item the client can see, needs approval permission. API keys of service accounts can record items but never release them. An archived or cancelled engagement is read-only.
+
+**Show it to the client.** Tick **Client visible** on the item. The client then sees its type, host, description, status, dates and names in the portal. Evidence and operation log links stay internal. Untick it to withdraw the item.
+
+**Put it in a report.** The red team starter has a cleanup table. In any other template or draft, add the **cleanup** block. The table lists client visible items, those still in place first. It is a copy made when the block is added or the report is created. Use **Refresh findings** to update it. Saving the draft or changing the template keeps the copy. Times are in UTC. Redaction terms apply to hosts, descriptions and names. The report page tells staff how many items are left out because they are staff only. The report itself does not. If no item is listed, the report says so and adds that this does not confirm that nothing was left behind. Excel exports have a **Cleanup** sheet and PowerPoint exports have cleanup slides.
+
+Templates saved before this version, including copies of the red team starter, keep their written cleanup section. Add the block to use the table. Published reports do not change. If you withdraw an item after publication, the client's preview and downloads from the portal leave it out. Copies already downloaded keep it.
+
+**When something goes wrong**
+
+- **This cleanup item changed in another window:** somebody saved it first. Copy your text, reload and enter your change again.
+- **Marked as removed by mistake:** choose **Change status**, then **Left in place**. The audit history keeps both states with names and times.
+- **Record who verified the removal and when:** fill in both fields, or choose **Removed** if nobody has checked.
+- **The removal cannot be earlier than the time the item was put in place:** correct whichever time is wrong. Times in the future are refused too.
+- **Recorded by mistake:** choose **Delete**. This deletes the record, not the item in the client's system. The audit history keeps what it said.
+- **An operation log entry was deleted:** the cleanup item stays and loses only the link.
+- **The report lacks an item:** check that it is client visible, then use **Refresh findings**.
+
+Repeat engagements start with an empty cleanup record. An organisation export contains the items and their links. An import brings items in as internal. It cannot restore evidence links, because evidence files are not part of a bundle.
+
 ## Client portal security posture
 
 When a client contact signs in to `/portal`, the landing page shows **Security posture across shared tests** whenever at least one client-visible finding has been shared across their authorised engagements:
