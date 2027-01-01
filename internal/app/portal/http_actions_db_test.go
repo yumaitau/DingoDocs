@@ -295,10 +295,20 @@ values ($1, 'finding', $2, 'mention', 'client', $3, $4)`, ids["orgA"], ids["find
 		hf.fx.Exec(t, `update report_versions set status = 'published' where id = $1`, ids["reportPublishedVersion"])
 		share("true")
 		share("true") // already shared, so nobody is told twice
+		share("false")
+		share("true") // nor after hiding it for a moment
 		hf.fx.Exec(t, `update report_versions set status = 'superseded' where id = $1`, ids["reportPublishedVersion"])
 		got := shared()[before:]
 		if len(got) != 1 || got[0].Audience != events.AudienceClient || !got[0].InboxOnly || got[0].EngagementID != ids["engagementA"] || !strings.HasPrefix(got[0].Title, "Report published: ") {
 			t.Fatalf("client notice after sharing: %+v", got)
+		}
+		before = len(shared())
+		share("false")
+		hf.fx.Exec(t, `update report_versions set status = 'client_review' where id = $1`, ids["reportPublishedVersion"])
+		share("true")
+		hf.fx.Exec(t, `update report_versions set status = 'superseded' where id = $1`, ids["reportPublishedVersion"])
+		if got := shared()[before:]; len(got) != 1 || !strings.HasPrefix(got[0].Title, "Report ready for your review: ") {
+			t.Fatalf("notice for a report in review: %+v", got)
 		}
 	})
 

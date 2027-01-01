@@ -79,22 +79,32 @@ DATABASE_URL="$DATABASE_URL" ./bin/dingodocs migrate status
 DATABASE_URL="$DATABASE_URL" ./bin/dingodocs migrate
 ```
 
-4. Put the settings in a private file (`chmod 600`) that your service manager loads. The binary does not read `.env` by itself. Use distinct 32+ byte values for the two secrets and keep a copy of both outside the server, because a [restore](backup-restore.md) needs them:
+4. Put the settings in a private file (`chmod 600`), one per line, for example `/etc/dingodocs/dingodocs.env`. Name it as `EnvironmentFile=` in your systemd unit, or load it in a shell as shown in step 5. The binary does not read `.env` by itself. Use distinct 32+ byte values for the two secrets (`openssl rand -hex 32` makes one) and keep a copy of both outside the server, because a [restore](backup-restore.md) needs them:
 
 ```bash
-export NODE_ENV=production PORT=3000 HOSTNAME=127.0.0.1
-export DATABASE_URL='postgres://dingodocs_app:<password>@db.example.com:5432/dingodocs?sslmode=require'
-export BETTER_AUTH_SECRET='<openssl rand -hex 32>' INTEGRATION_ENCRYPTION_KEY='<a second openssl rand -hex 32>'
-export BETTER_AUTH_URL=https://dingodocs.example.com TRUSTED_ORIGINS=https://dingodocs.example.com
-export STORAGE_PROVIDER=local LOCAL_STORAGE_ROOT=/var/lib/dingodocs
-export EMAIL_PROVIDER=smtp SMTP_HOST=mail.example.com SMTP_PORT=587
-export EMAIL_FROM='Your Firm <noreply@example.com>' SMTP_FROM='Your Firm <noreply@example.com>'
-export SIGN_UP_MODE=open   # only until the first owner exists, see below
+NODE_ENV=production
+PORT=3000
+HOSTNAME=127.0.0.1
+DATABASE_URL='postgres://dingodocs_app:<password>@db.example.com:5432/dingodocs?sslmode=require'
+BETTER_AUTH_SECRET='<first random value>'
+INTEGRATION_ENCRYPTION_KEY='<second random value>'
+BETTER_AUTH_URL=https://dingodocs.example.com
+TRUSTED_ORIGINS=https://dingodocs.example.com
+STORAGE_PROVIDER=local
+LOCAL_STORAGE_ROOT=/var/lib/dingodocs
+EMAIL_PROVIDER=smtp
+SMTP_HOST=mail.example.com
+SMTP_PORT=587
+EMAIL_FROM='Your Firm <noreply@example.com>'
+SMTP_FROM='Your Firm <noreply@example.com>'
+# Only until the first owner exists, see below.
+SIGN_UP_MODE=open
 ```
 
 5. Start the server and check `/api/ready` as in step 6 of Option A:
 
 ```bash
+set -a; . /etc/dingodocs/dingodocs.env; set +a
 ./bin/dingodocs serve
 ```
 

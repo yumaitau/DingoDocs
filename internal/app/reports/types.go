@@ -128,6 +128,9 @@ type FindingModel struct {
 	ComplianceTags    []string          `json:"complianceTags"`
 	CVSSVector        *string           `json:"cvssVector"`
 	CVSSScore         *string           `json:"cvssScore"`
+	// RetestOutcome is set while Status is "retested": that status also covers
+	// a partial fix and a retest nobody could carry out.
+	RetestOutcome *string `json:"retestOutcome,omitempty"`
 }
 
 // Theme mirrors ReportDocumentModel["theme"].

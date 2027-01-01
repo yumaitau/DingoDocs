@@ -208,12 +208,12 @@ DingoDocs separates authoring, peer review, quality assurance, and client public
 
 1. Keep **Delivery status** on the engagement's **Overview** up to date. It does not follow the report, and the client reads it in the portal, where an engagement you never moved still says **Scoping**.
 2. For A4 pages, choose **A4** under **Report and retention defaults** on the client before you create the report. Without a choice the built-in layouts print on US Letter.
-3. Read the whole report before review. The starter text in **Executive summary** and **Assessment methodology** is yours to edit. The date of issue is the day the draft was created or last refreshed, so choose **Refresh findings** on the day you issue it and generate the exports again.
+3. Read the whole report before review. The starter text in **Executive summary** and **Assessment methodology** is yours to edit. The date of issue is the day the draft was created or last refreshed, so choose **Refresh findings** just before you submit it for review. Once it is in review, refreshing means requesting changes and repeating the review.
 4. Publish the findings and the report, then share them under **Client Portal**. The client's bell announces a report when a published version is shared, or when a shared version is published. No email is sent, so tell your contact yourself when it is urgent.
 
 ### After a retest
 
-1. Somebody who can approve findings records the outcome under **Retesting**. The first result after publication creates a new draft version of the report. Later results do not change that draft.
+1. The owner or an engagement manager records the outcome under **Retesting**. Their first result after publication creates a new draft version of the report. A lead consultant can record an outcome too, but cannot create that draft. The owner or engagement manager then opens the published report and chooses **Create new revision**. Later results do not change that draft.
 2. After the last result, open the report, choose **Refresh findings** and say in **Executive summary** which findings were fixed and which were not. Then take the version through review, publication and sharing again.
 
 ### Correcting an issued assessment

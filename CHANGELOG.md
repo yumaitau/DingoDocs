@@ -6,7 +6,7 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ### What clients see, and first use by a small firm
 
-- Reports say what became of a finding after it was issued: **Resolved**, **Retested, not resolved**, **Risk accepted** and so on, in PDF, Word, HTML and Markdown. Earlier, an updated report still showed a fixed finding as if it were open.
+- Reports say what became of a finding after it was issued: **Resolved**, **Retested, partly fixed**, **Risk accepted** and so on, in PDF, Word, HTML and Markdown. Earlier, an updated report still showed a fixed finding as if it were open.
 - Client contacts are told when a report is shared with them. Sharing after publication used to send nothing.
 - The date of issue follows the time zone of the person who makes the report. It was the UTC date, which is the day before on most Australian mornings. Severity tables always run from critical to informational.
 - A client who has to set up two-factor sign-in sees the portal menu and the reason, and the recovery codes stay on screen. An unverified sign-in points to the new link in the inbox.

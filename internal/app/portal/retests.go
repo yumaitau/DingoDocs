@@ -1032,7 +1032,7 @@ where id = $2 and organisation_id = $3 and engagement_id = $4 and deleted_at is 
 // SetReportVisibility mirrors setReportPortalVisibility.
 //
 // The returned events tell the client contacts about a version that is shared
-// for the first time. Publishing emits report.published too, but it reaches
+// for the first time in its state. Publishing emits report.published too, but it reaches
 // clients only when the version was shared before it was published.
 func (s *Service) SetReportVisibility(ctx context.Context, a Actor, engagementID, versionID string, visible bool) ([]events.Event, error) {
 	var evs []events.Event
@@ -1093,7 +1093,22 @@ where rv.id = $1 and rv.organisation_id = $2 and rv.report_id = $3 limit 1 for u
 		if visible {
 			action = "portal.report_shared"
 		}
-		if heading := sharedReportHeading(status); visible && !wasVisible && heading != "" {
+		metadata := map[string]any{"engagementId": engagementID}
+		heading := sharedReportHeading(status)
+		if visible && !wasVisible && heading != "" {
+			// Hiding a version and sharing it again is no news.
+			var told bool
+			if err := q.QueryRow(ctx, `select exists (select 1 from audit_events where organisation_id = $1 and action = 'portal.report_shared'
+and target_id = $2 and metadata->>'clientNotice' = $3)`, a.OrganisationID, versionID, status).Scan(&told); err != nil {
+				return err
+			}
+			if told {
+				heading = ""
+			} else {
+				metadata["clientNotice"] = status
+			}
+		}
+		if visible && !wasVisible && heading != "" {
 			evs = append(evs, events.Event{
 				OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EngagementID: engagementID,
 				EventType: "report.published", Title: heading + title, ActionURL: "/reports/" + reportID,
@@ -1101,8 +1116,7 @@ where rv.id = $1 and rv.organisation_id = $2 and rv.report_id = $3 limit 1 for u
 			})
 		}
 		return s.insertAudit(ctx, audit.Event{
-			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "report_version", TargetID: versionID,
-			Metadata: map[string]any{"engagementId": engagementID},
+			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "report_version", TargetID: versionID, Metadata: metadata,
 		})
 	})
 	if err != nil {

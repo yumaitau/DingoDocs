@@ -486,7 +486,11 @@ func FindingFieldBlocks(f FindingModel) []fieldBlock {
 // apart from FindingFieldBlocks because the Excel export reads those by position
 // and has its own status column.
 func statusBlock(f FindingModel) []fieldBlock {
-	if label := remediationLabels[f.Status]; label != "" {
+	label := remediationLabels[f.Status]
+	if outcome := retestLabels[deref(f.RetestOutcome)]; f.Status == "retested" && outcome != "" {
+		label = outcome
+	}
+	if label != "" {
 		return []fieldBlock{{"Status", label, false}}
 	}
 	return nil
@@ -557,10 +561,18 @@ func SeverityChartRows(c Counts) [][]string {
 var remediationLabels = map[string]string{
 	"remediation_in_progress": "Remediation in progress",
 	"ready_for_retest":        "Fix reported, waiting for a retest",
-	"retested":                "Retested, not resolved",
+	"retested":                "Retested",
 	"resolved":                "Resolved",
 	"risk_accepted":           "Risk accepted",
 	"closed":                  "Closed",
+}
+
+// retestLabels words the outcomes that leave a finding "retested". Reports
+// stored before the outcome was kept say only that it was retested.
+var retestLabels = map[string]string{
+	"not_remediated":       "Retested, not fixed",
+	"partially_remediated": "Retested, partly fixed",
+	"unable_to_verify":     "Retest could not be completed",
 }
 
 // RiskMatrixTable mirrors riskMatrixTable.

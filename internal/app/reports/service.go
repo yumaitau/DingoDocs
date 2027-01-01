@@ -862,7 +862,7 @@ func (s *Service) buildModel(ctx context.Context, in buildInput) (*DocumentModel
 	}
 	rows, err = q.Query(ctx, `select id::text, identifier, title, severity::text as severity_text, status::text as status_text, executive_summary, technical_detail, reproduction_steps,
 proof_of_concept, business_impact, technical_impact, remediation, "references", mappings, cwe, owasp, attack_techniques, cve, epss_score, kev,
-compliance_tags, cvss_vector, cvss_score::text
+compliance_tags, cvss_vector, cvss_score::text, case when status = 'retested' then retest_status end
 from findings where organisation_id = $1 and engagement_id = $2 and status::text = any($3) and deleted_at is null
 order by findings.severity desc, findings.identifier asc, findings.id asc`, in.OrganisationID, in.Engagement.ID, ReportableFindingStatuses)
 	if err != nil {
@@ -875,7 +875,7 @@ order by findings.severity desc, findings.identifier asc, findings.id asc`, in.O
 		var refs, techniques, tags []string
 		err := r.Scan(&x.id, &x.m.Identifier, &x.m.Title, &x.m.Severity, &x.m.Status, &x.m.ExecutiveSummary, &x.m.TechnicalDetail, &x.m.ReproductionSteps,
 			&x.m.ProofOfConcept, &x.m.BusinessImpact, &x.m.TechnicalImpact, &x.m.Remediation, &refs, &mappings, &x.m.CWE, &x.m.OWASP, &techniques,
-			&x.m.CVE, &x.m.EPSSScore, &kev, &tags, &x.m.CVSSVector, &x.m.CVSSScore)
+			&x.m.CVE, &x.m.EPSSScore, &kev, &tags, &x.m.CVSSVector, &x.m.CVSSScore, &x.m.RetestOutcome)
 		x.m.References, x.m.AttackTechniques, x.m.ComplianceTags = strList(refs), strList(techniques), strList(tags)
 		x.m.KEV = &kev
 		x.m.Mappings = []json.RawMessage{}

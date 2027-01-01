@@ -19,7 +19,7 @@ Nobody approves their own work, so a firm of three needs a role for every second
 - A scope needs `engagement:edit` from somebody other than its author: an owner, administrator, engagement manager or lead consultant. Somebody who is only **Reviewer** on the engagement sees no **Approve scope** button. If the owner drafts the scope, make the second person lead consultant on that engagement.
 - Peer review and QA approval of a finding need two different people, neither of them its author.
 - The person who created the report version cannot give it QA approval, and the person who gave QA approval cannot give the final one.
-- Recording the outcome of a retest needs the right to approve findings. A consultant can be assigned a retest but passes the result to one of the other two.
+- Recording the outcome of a retest needs the right to approve findings. A consultant can be assigned a retest but passes the result to one of the other two. Let the owner record it: only somebody who may publish reports also gets the new draft version of the report.
 
 ### Replace a client reader
 

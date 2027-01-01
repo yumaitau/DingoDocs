@@ -2,7 +2,9 @@
 
 ## Reports after a retest (no migration)
 
-New exports and the client's preview print the status of a finding once it has moved on since publication, for example **Resolved** or **Risk accepted**. Files already generated do not change. If you issued an updated report after a retest with an earlier release, its PDF and Word files do not say which findings were fixed. Create a new revision, check the statuses and publish it again. The findings in the portal were right all along.
+New exports and the client's preview print the status of a finding once it has moved on since publication, for example **Resolved** or **Risk accepted**. The files staff download were generated earlier and do not change. The portal makes the client's PDF and Word files at each download, so a report that is already published shows the status there after the upgrade. It can therefore differ from a copy the client saved before.
+
+If you sent your client the staff files of an updated report after a retest, those do not say which findings were fixed. Create a new revision, check the statuses and publish it again, or ask the client to download the report from the portal. For a finding that was retested and not resolved, older reports say only **Retested**. A new revision names the outcome: not fixed, partly fixed, or retest could not be completed.
 
 The date of issue on new and refreshed drafts follows the time zone of the person making them. Check the time zone under **Preferences**.
 

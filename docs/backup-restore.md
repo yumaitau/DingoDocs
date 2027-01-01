@@ -49,7 +49,7 @@ sha256sum dingodocs.dump dingodocs-storage.tgz > backup.sha256
 
 ## Restore onto a fresh server
 
-1. Provision an empty PostgreSQL database and empty storage root with the recorded application release.
+1. Provision an empty PostgreSQL 16+ server and an empty storage root with the recorded application release. Step 2 creates the database. If your provider has already created it, leave out the line `CREATE DATABASE`.
 2. **Pre-create the tenant RLS role before running `pg_restore`.** `pg_dump` backs up a single database and does not include PostgreSQL cluster-wide roles. If `dingodocs_tenant` does not exist on the target server, `GRANT ... TO dingodocs_tenant` statements in the dump fail and row-level security will stay inactive. The application user is missing on a new server too. As a PostgreSQL superuser, run (substituting your application database user for `dingodocs_app`):
 
 ```sql
