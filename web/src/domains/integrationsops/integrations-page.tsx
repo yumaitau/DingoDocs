@@ -317,9 +317,9 @@ export function IntegrationsView({ data }: { data: IntegrationsPageData }) {
             Give your CLI agent or scanner a scoped credential and stream
             evidence, testing-journal notes, timeline events, draft findings,
             and Nuclei/Nmap/Nessus/ZAP/Burp imports as the engagement happens.
-            Every mutation uses the same tenant boundaries and audit trail as
-            the web app. Imported findings stay draft until a consultant
-            publishes them.
+            Changes follow the same tenant boundaries as the web app and are
+            recorded under the person who created the key. Imported findings
+            stay draft until a consultant publishes them.
           </p>
           <pre className="mt-4 overflow-x-auto rounded-lg bg-slate-950 p-4 text-xs text-slate-100">
             <code>{`# stdio MCP (CLI agents)

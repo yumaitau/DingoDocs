@@ -59,7 +59,7 @@
 <text x="100" y="753" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">SHA-256 verified transfer</text>
 <text x="100" y="768" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#5A433B">podman load / internal Quay</text>
 <rect x="314" y="86" width="872" height="770" rx="10" fill="#FDF2F2" stroke="#E7B4B6" stroke-width="1.4"/>
-<text x="330" y="111" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#B51E23">RHEL 9 / RHEL 10 Server (SELinux: Enforcing · FIPS-ready · firewalld :8443/:443 only)</text>
+<text x="330" y="111" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#B51E23">RHEL 9 / RHEL 10 Server (SELinux: Enforcing · firewalld :8443/:443 only)</text>
 <text x="330" y="127" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="10.2" fill="#5A433B">Dedicated non-root service user: dingodocs (loginctl enable-linger) · systemd --user Quadlets (~/.config/containers/systemd/)</text>
 <rect x="1071.0" y="96" width="103.0" height="20" rx="4" fill="#FFFFFF" stroke="#E7B4B6" stroke-width="1"/>
 <text x="1122.5" y="109.5" text-anchor="middle" font-family="DM Sans, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#B51E23">Rootless Podman</text>

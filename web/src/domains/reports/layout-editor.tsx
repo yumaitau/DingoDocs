@@ -199,7 +199,7 @@ export function ReportLayoutEditor({
             <option value="red-team">Red team exercise</option>
             <option value="purple-team">Purple team exercise</option>
             <option value="essential-eight">
-              Essential Eight and ISM assurance
+              Essential Eight and ISM assessment (draft layout)
             </option>
             <option value="cve-advisory">CVE security advisory</option>
             <option value="poc-exploit">PoC exploit write-up</option>

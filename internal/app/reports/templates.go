@@ -24,7 +24,7 @@ var DefaultSeverityRatings = []RatingRow{
 	{"Informational", "0.0", "An observation that does not currently present a practical exploit path. Recorded to support hardening and future assessments."},
 }
 
-const DefaultConfidentialityNotice = `This report is confidential and intended solely for the named client. It may contain information that could assist an attacker if disclosed. Recipients must store, transmit, and destroy the document according to the classification marked on every page.
+const DefaultConfidentialityNotice = `This report is confidential and intended solely for the named client. It may contain information that could assist an attacker if disclosed. Recipients must store, transmit, and destroy the document according to its classification.
 
 Do not forward this report, screenshots, or extracts outside the authorised distribution list without written approval from the assessing organisation. Findings remain valid only for the tested systems, the approved scope, and the testing window recorded in this document.
 
@@ -97,7 +97,7 @@ func ProfessionalPentestTemplate() TemplateDefinition {
 			withBreak(sec("glossary", "glossary", "Appendix A — Glossary")),
 			sec("contacts", "contacts", "Appendix B — Contacts"),
 			secC("appendix", "appendix", "Appendix C — Report controls",
-				"This document is controlled according to the classification shown in its header and footer. Published versions are immutable. Subsequent corrections are issued as a new numbered revision."),
+				"This document is controlled according to its classification. Published versions are immutable. Subsequent corrections are issued as a new numbered revision."),
 		},
 		ReusableContent: map[string]string{"methodology": DefaultMethodology},
 		Variables:       map[string]string{},
@@ -362,7 +362,9 @@ func PurpleTeamReportTemplate() TemplateDefinition {
 }
 
 // EssentialEightReportTemplate provides an Australian Signals Directorate (ASD)
-// Essential Eight and Information Security Manual (ISM) assurance report starter.
+// Essential Eight and Information Security Manual (ISM) assessment report starter.
+// It is a layout for the assessor to fill in. It claims no assessment, maturity
+// level or compliance, and the agency chooses the protective marking.
 func EssentialEightReportTemplate() TemplateDefinition {
 	return TemplateDefinition{
 		Sections: []SectionDefinition{
@@ -372,9 +374,9 @@ func EssentialEightReportTemplate() TemplateDefinition {
 			withBreak(sec("toc", "table_of_contents", "Table of contents")),
 			secC("executive-summary", "executive_summary", "Executive summary", ""),
 			secC("maturity-overview", "prose", "Essential Eight maturity summary",
-				"Assess each ASD Essential Eight mitigation strategy against the target maturity level (Maturity Level One, Two, or Three):\n\n1. Patch applications\n2. Patch operating systems\n3. Multi-factor authentication\n4. Restrict administrative privileges\n5. Application control\n6. Restrict Microsoft Office macros\n7. User application hardening\n8. Regular backups\n\nRecord the assessed maturity level, key evidence, and any compensating ASD ISM controls for each strategy."),
+				"Assess each ASD Essential Eight mitigation strategy against the target maturity level (Maturity Level One, Two, or Three):\n\n1. Patch applications\n2. Patch operating systems\n3. Multi-factor authentication\n4. Restrict administrative privileges\n5. Application control\n6. Restrict Microsoft Office macros\n7. User application hardening\n8. Regular backups\n\nRecord the assessed maturity level, key evidence, and any compensating ASD ISM controls for each strategy. State what was tested and what was not, and which version of the Essential Eight maturity model and the ISM was used. This report is not an IRAP assessment or a certification."),
 			sec("scope", "scope", "Assessment scope"),
-			sec("compliance", "compliance", "ASD ISM and Essential Eight control mapping"),
+			sec("compliance", "compliance", "Findings with ISM or Essential Eight references"),
 			withCondition(sec("severity-chart", "chart", "Control gap severity overview"), "hasFindings"),
 			withBreak(sec("findings", "findings", "Technical findings and control gaps")),
 			sec("recommendations", "recommendations", "Prioritised maturity uplift roadmap"),
@@ -388,13 +390,12 @@ func EssentialEightReportTemplate() TemplateDefinition {
 			PrimaryColour: "#12453b",
 			AccentColour:  "#d59b2d",
 			WhiteLabel:    ptr(true),
-			Tagline:       ptr("Essential Eight and ISM assurance report"),
+			Tagline:       ptr("Essential Eight and ISM assessment report"),
 		},
 		Typography:     Typography{BodyFont: "Arial", HeadingFont: "Arial", BodySize: 11},
 		Header:         PageHeader{Left: ptr("{{organisation.name}}"), Right: ptr("{{report.classification}}"), ShowRule: ptr(true)},
 		Footer:         PageFooter{Left: ptr("{{engagement.reference}}"), ShowPageNumbers: ptr(true)},
-		Watermark:      ptr("OFFICIAL: Sensitive"),
-		Classification: "OFFICIAL: Sensitive",
+		Classification: "[Protective marking set by the agency]",
 		Approvals: []Approval{
 			{Role: "peer_reviewer", Required: true},
 			{Role: "quality_assurance", Required: true},

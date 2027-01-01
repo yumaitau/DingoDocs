@@ -33,7 +33,7 @@ This guide provides complete, production-ready deployment procedures for hosting
 
 DingoDocs is designed from the ground up for sovereign and disconnected security assessment labs:
 
-- **Zero external SaaS dependencies:** No Redis, no external telemetry, no licence phone-home, and optional fully local AI via Ollama.
+- **No required external service once the password breach check is off** (`PASSWORD_BREACH_CHECK=false`): No Redis, no external telemetry, no licence phone-home, and optional fully local AI via Ollama.
 - **Hardened container contract:** Every deployment runs non-root (`UID 1001`, or arbitrary namespace UID on OpenShift `restricted-v2`), drops all Linux capabilities (`ALL`), mounts a read-only root filesystem with writable mounts only for `/tmp` and `/app/storage/data`, and enforces PostgreSQL Row-Level Security (`dingodocs_tenant`).
 
 | Capability                   | RHEL 9/10 Rootless Podman                     | VMware Tanzu (TKG / vSphere)                                  | Red Hat OpenShift (OCP)            | Single-Host Docker Compose           |
@@ -50,7 +50,7 @@ DingoDocs is designed from the ground up for sovereign and disconnected security
 
 ## 2. Air-gapped and sovereign environment preparation
 
-For disconnected enclaves (PROTECTED, SECRET, OT/ICS, or restricted corporate networks), prepare an immutable, SHA-256 verified OCI bundle on an internet-connected staging host and transfer it across your media guard or jump host.
+For networks without internet access, prepare an immutable, SHA-256 verified OCI bundle on an internet-connected staging host and transfer it across your media guard or jump host.
 
 ### 2.1 Export and verify the air-gap OCI bundle (`skopeo`)
 
@@ -329,9 +329,9 @@ SSL_CERT_FILE=/etc/ssl/certs/corp-ca-bundle.pem
 
 ---
 
-## 8. On-premises local AI (Ollama), ClamAV malware scanning, and LanguageTool
+## 8. On-premises local AI (Ollama) and ClamAV malware scanning
 
-All three optional productivity and security sidecars run 100% inside your private network with zero external API calls:
+Both optional services run inside your own network:
 
 1. **Local AI Write-Up Assistance (Ollama):**
    - Set `AI_ENABLED=true` and `OLLAMA_BASE_URL=http://dingodocs-ollama:11434` (RHEL) or `http://ollama.ai-services.svc.cluster.local:11434` (Tanzu).
@@ -340,8 +340,8 @@ All three optional productivity and security sidecars run 100% inside your priva
    - On RHEL with NVIDIA GPUs, install `nvidia-container-toolkit`, generate the CDI spec (`sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`), and uncomment `AddDevice=nvidia.com/gpu=all` in `dingodocs-ollama.container`.
 2. **Evidence Malware Scanning (ClamAV):**
    - Deploy an internal ClamAV REST service (updated via an air-gapped `cvdupdate` mirror) and set `MALWARE_SCAN_URL=http://clamav-rest:8080/scan`.
-3. **Grammar & Quality Checks (LanguageTool):**
-   - Deploy a local LanguageTool container and set `LANGUAGE_TOOL_URL=http://languagetool:8010`.
+
+LanguageTool is not available this way: in production DingoDocs refuses private and plain HTTP addresses for `LANGUAGE_TOOL_URL`.
 
 ---
 

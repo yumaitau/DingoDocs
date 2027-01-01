@@ -22,7 +22,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 6. [SOP-06: Controlled application and database schema upgrade with rollback](#6-sop-06-controlled-application-and-database-schema-upgrade-with-rollback)
 7. [SOP-07: Air-gapped image release and CVE patch import](#7-sop-07-air-gapped-image-release-and-cve-patch-import)
 8. [SOP-08: Background job dispatcher health, lane tuning, and dead-letter triage](#8-sop-08-background-job-dispatcher-health-lane-tuning-and-dead-letter-triage)
-9. [SOP-09: Evidence retention, legal hold, and cryptographic destruction](#9-sop-09-evidence-retention-legal-hold-and-cryptographic-destruction)
+9. [SOP-09: Evidence retention, legal hold, and deletion of every stored version](#9-sop-09-evidence-retention-legal-hold-and-deletion-of-every-stored-version)
 10. [SOP-10: Audit log verification, SIEM/Sentinel forwarding, and forensics](#10-sop-10-audit-log-verification-siemsentinel-forwarding-and-forensics)
 11. [SOP-11: TLS certificate and corporate PKI CA bundle rotation](#11-sop-11-tls-certificate-and-corporate-pki-ca-bundle-rotation)
 12. [SOP-12: Scaling, capacity monitoring, and PostgreSQL maintenance](#12-sop-12-scaling-capacity-monitoring-and-postgresql-maintenance)
@@ -52,22 +52,42 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 ## 2. SOP-02: Secret and encryption key rotation
 
-- **Trigger:** Scheduled 180-day rotation, staff departure, or suspected credential exposure.
+- **Trigger:** Scheduled 180-day rotation, staff departure, or suspected credential exposure. `BETTER_AUTH_SECRET` is the exception: rotate it only after a suspected exposure.
 - **Roles required:** Azure Key Vault Secrets Officer / RHEL `dingodocs` admin / Kubernetes cluster admin + PostgreSQL DBA.
 
 ### Impact matrix by secret
 
-| Secret                                       | Rotation impact                                                                   | Coordinated action required                                                                                                                                                                        |
-| -------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BETTER_AUTH_SECRET`                         | Immediately invalidates all active browser sessions (users must re-sign in)       | Rotate during a maintenance window; update Key Vault / `podman secret` / K8s Secret and roll replicas                                                                                              |
-| `DATABASE_URL` password                      | Brief connection reset unless dual-user or staggered                              | Create new password on DB user, update secret store, trigger rolling restart, confirm `/api/ready`                                                                                                 |
-| `ENTRA_CLIENT_SECRET` / `OIDC_CLIENT_SECRET` | Zero downtime if second Entra secret is added first                               | Create new client secret in Entra ID → update DingoDocs secret → restart pods → verify SSO → delete old Entra secret                                                                               |
-| `SMTP_PASSWORD` / `S3_SECRET_ACCESS_KEY`     | Zero downtime with dual keypair                                                   | Provision new key → update secret → roll replicas → test email/evidence → revoke old key                                                                                                           |
-| `INTEGRATION_ENCRYPTION_KEY`                 | **Decrypts stored integration credentials (webhooks, SAML IdP secrets, AI keys)** | **Never overwrite blindly.** Back up PostgreSQL first, re-encrypt stored integration records during a controlled maintenance window, or re-save integration credentials immediately after rotation |
+| Secret                                       | Rotation impact                                                                                                                                                                      | Coordinated action required                                                                                                                                                                        |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`                         | **Ends all browser sessions and makes every stored authenticator secret and backup code unreadable. Everybody who uses an authenticator app is locked out, administrators included** | **Do not rotate on a schedule.** After a suspected exposure, follow [Changing the sign-in secret](#changing-the-sign-in-secret)                                                                    |
+| `DATABASE_URL` password                      | Brief connection reset unless dual-user or staggered                                                                                                                                 | Create new password on DB user, update secret store, trigger rolling restart, confirm `/api/ready`                                                                                                 |
+| `ENTRA_CLIENT_SECRET` / `OIDC_CLIENT_SECRET` | Zero downtime if second Entra secret is added first                                                                                                                                  | Create new client secret in Entra ID → update DingoDocs secret → restart pods → verify SSO → delete old Entra secret                                                                               |
+| `SMTP_PASSWORD` / `S3_SECRET_ACCESS_KEY`     | Zero downtime with dual keypair                                                                                                                                                      | Provision new key → update secret → roll replicas → test email/evidence → revoke old key                                                                                                           |
+| `INTEGRATION_ENCRYPTION_KEY`                 | **Decrypts stored integration credentials (webhooks, SAML IdP secrets, AI keys)**                                                                                                    | **Never overwrite blindly.** Back up PostgreSQL first, re-encrypt stored integration records during a controlled maintenance window, or re-save integration credentials immediately after rotation |
 
 ::: warning
 **Never print or commit secrets.** On RHEL Podman, rotate a secret by creating a versioned secret name (for example `dingodocs_better_auth_secret_v2`), updating the Quadlet `Secret=` line, running `systemctl --user daemon-reload && systemctl --user restart dingodocs-app.service`, and removing the old secret with `podman secret rm`.
 :::
+
+### Changing the sign-in secret
+
+`BETTER_AUTH_SECRET` signs sessions and encrypts authenticator secrets and backup codes. There is no second key and no conversion. After a change, a correct authenticator code fails with an error, so everybody's second factor has to be cleared and set up again. Rehearse these steps on a restored copy first.
+
+1. Announce a maintenance window. Close access for everybody except the administrators, for example at the reverse proxy: between steps 4 and 6 a password alone is enough to sign in.
+2. Back up PostgreSQL, and keep the old secret in the secret store until step 6 has succeeded.
+3. Replace the secret, restart every replica and check `/api/ready`.
+4. Clear the second factors, which nobody can use any more:
+   ```sql
+   BEGIN;
+   UPDATE users SET two_factor_enabled = false WHERE two_factor_enabled;
+   DELETE FROM two_factor;
+   COMMIT;
+   ```
+   Passkeys are stored separately and keep working.
+5. Sign in with a password, open **Account security** and set up the authenticator again. Sign out and confirm that the next sign-in asks for the new code.
+6. Open access and ask everybody to enrol again at once. An organisation that requires MFA sends people to the enrolment page before they can work. Delete the old secret when this has succeeded.
+
+**Going back:** before step 4, put the old secret back and restart. The old authenticator codes work again. After step 4 you also need the database backup.
 
 ---
 
@@ -210,7 +230,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 ---
 
-## 9. SOP-09: Evidence retention, legal hold, and cryptographic destruction
+## 9. SOP-09: Evidence retention, legal hold, and deletion of every stored version
 
 - **Trigger:** Client contract closure, statutory retention expiry, or urgent data-spillage erasure request.
 - **Roles required:** Organisation Owner / Security Manager + Platform administrator.
@@ -226,7 +246,7 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 ## 10. SOP-10: Audit log verification, SIEM/Sentinel forwarding, and forensics
 
-- **Trigger:** Security investigation, ISO 27001 / ISM compliance audit, or periodic SIEM pipeline verification.
+- **Trigger:** Security investigation, security review, or periodic SIEM pipeline verification.
 - **Roles required:** Security Operations (SOC) analyst + Platform administrator.
 
 ### Procedure
@@ -241,7 +261,8 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
    ```
 2. Confirm SIEM forwarding:
    - **Azure:** Run the KQL queries in **Azure Deployment Guide Section 9.2** in Microsoft Sentinel / Log Analytics.
-   - **On-Prem:** Verify Fluent Bit / rsyslog delivery from `journalctl --user -u dingodocs-app.service` (RHEL) or container stdout (Tanzu) to Splunk/QRadar, and verify `SIEM_WEBHOOK_URL` delivery jobs have zero dead-letters (SOP-08).
+   - **On-Prem:** Verify Fluent Bit / rsyslog delivery from `journalctl --user -u dingodocs-app.service` (RHEL) or container stdout (Tanzu) to Splunk/QRadar. These are application logs and do not contain audit events.
+   - **Audit events:** `SIEM_WEBHOOK_URL` forwards only some of them, has no queue and shows no failures. Read `audit_events` from PostgreSQL with a read-only account into your SIEM, and compare the counts from step 1 with what arrived.
 3. Confirm redaction invariant: spot-check logs to verify no passwords, session cookies, API keys (`dd_pat_` / `dd_svc_`), raw evidence bytes, or finding body content appear in stdout/SIEM logs.
 
 ---

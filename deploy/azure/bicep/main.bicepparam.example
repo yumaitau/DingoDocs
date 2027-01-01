@@ -7,7 +7,7 @@ param namePrefix = 'dingo'
 param environment = 'prod'
 param location = 'australiaeast'
 
-// Use 'Restricted' for enterprise/PROTECTED workloads (Private Endpoints + internal ACA ingress
+// Use 'Restricted' for production workloads (Private Endpoints + internal ACA ingress
 // fronted by Azure Application Gateway WAF or Azure Front Door). Use 'Public' for rapid trials.
 param networkMode = 'Restricted'
 param enableHighAvailability = true

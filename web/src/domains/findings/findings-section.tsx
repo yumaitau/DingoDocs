@@ -1100,7 +1100,7 @@ function FindingRecord({
                 </Field>
                 <fieldset className="sm:col-span-2">
                   <legend className="text-sm font-medium">
-                    Compliance tags
+                    Framework references (tags only)
                   </legend>
                   <div className="mt-2 flex flex-wrap gap-3">
                     {complianceOptions.map((tag) => (

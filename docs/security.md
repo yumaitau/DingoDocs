@@ -1,6 +1,6 @@
 # Security model
 
-The practical baseline is OWASP ASVS Level 2 with additional controls for sensitive assessment evidence and multi-tenant operation.
+We use OWASP ASVS Level 2 as a guide, with additional controls for sensitive assessment evidence and multi-tenant operation. No verification against it has been published.
 
 ## Primary threats and controls
 
@@ -16,7 +16,7 @@ The practical baseline is OWASP ASVS Level 2 with additional controls for sensit
 | Malicious uploads         | Size and type allowlists, per-organisation active evidence quota (`MAX_EVIDENCE_BYTES_PER_ORG`), per-actor upload rate limit (`MAX_EVIDENCE_UPLOADS_PER_MINUTE`), filename normalisation, SHA-256 hashing, malware-scan state, quarantine-ready jobs, sandboxed preview CSP (`sandbox`), forced attachment download for PDF, DOCX, MP4, and binary archives |
 | Workflow bypass           | Explicit transition graph, permission checks, reasoned override, append-only transition and audit records                                                                                                                                                                                                                                                   |
 | Client portal leakage     | Separate role-gated routes, named engagement grants, explicit publication flags, server-side field selection, uniform 404 tests                                                                                                                                                                                                                             |
-| Secret disclosure         | Server-only provider credentials, redacted audit metadata, no browser storage tokens, no sensitive content in email                                                                                                                                                                                                                                         |
+| Secret disclosure         | Server-only provider credentials, selected audit metadata, no browser storage tokens, no sensitive content in email                                                                                                                                                                                                                                         |
 | Job replay or duplication | Idempotency keys, transactional claiming, retry/backoff, dead-letter state, single in-flight lock per organisation export, and a per-organisation cap of 4 concurrent active report generation jobs                                                                                                                                                         |
 
 ## Operational requirements

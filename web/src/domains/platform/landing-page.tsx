@@ -27,7 +27,7 @@ const proofPoints = [
   {
     icon: LockKeyhole,
     title: "Private by default",
-    body: "Telemetry stays off unless your team decides otherwise.",
+    body: "No telemetry. Checks that contact outside services are listed in the deployment guide.",
   },
 ];
 
@@ -228,8 +228,8 @@ export default function LandingPage() {
           <p>Defensible pentest delivery, from first scope to final report.</p>
         </div>
         <div className={styles.footerLinks}>
-          <a href="https://github.com/jusso-dev/DingoDocs">Source code</a>
-          <a href="https://github.com/jusso-dev/DingoDocs/blob/main/docs/deployment.md">
+          <a href="https://github.com/yumaitau/DingoDocs">Source code</a>
+          <a href="https://github.com/yumaitau/DingoDocs/blob/main/docs/deployment.md">
             Deployment guide
           </a>
         </div>

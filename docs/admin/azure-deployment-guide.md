@@ -33,7 +33,7 @@ This guide gives platform engineers and cloud security administrators a complete
 
 ## 1. What gets deployed and architecture
 
-Every component runs inside the customer's own Microsoft Entra tenant and Azure subscription (default region **`australiaeast`** for Australian data sovereignty). No data leaves the customer's subscription, and no vendor control plane is required.
+Every component runs inside the customer's own Microsoft Entra tenant and Azure subscription (default region **`australiaeast`** for Australian data sovereignty). Application data stays in the subscription unless an integration, mail, AI or a lookup is used. No vendor control plane is required.
 
 | Azure area            | Resources created                                                                                                                                                                                                                                    | Bicep module / Helm template             | Security controls                                                                                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -73,7 +73,7 @@ Indicative pay-as-you-go estimates in **`australiaeast`** (USD / AUD approximate
 
 Choose `networkMode` before deploying. Changing from `Public` to `Restricted` later recreates the Container Apps Environment ingress boundary and switches ACR from `Standard` to `Premium`.
 
-| Aspect                         | `Public` mode (Evaluation / Low-cost)                                          | `Restricted` mode (Production / PROTECTED, Default)                                                                   |
+| Aspect                         | `Public` mode (Evaluation / Low-cost)                                          | `Restricted` mode (production, default)                                                                               |
 | ------------------------------ | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
 | **Container Apps ingress**     | External HTTPS FQDN (`*.australiaeast.azurecontainerapps.io` or custom domain) | Internal VNet-only FQDN; fronted by **Azure Application Gateway + WAF v2** (or Azure Front Door Premium Private Link) |
 | **PostgreSQL Flexible Server** | Private VNet delegated subnet only (`publicNetworkAccess: Disabled`)           | Private VNet delegated subnet only (`publicNetworkAccess: Disabled`)                                                  |
@@ -313,7 +313,7 @@ DingoDocs includes a native Azure Blob Storage provider (`internal/storage/stora
 
 - **User Delegation SAS:** When generating time-limited evidence or report download links, DingoDocs requests a short-lived User Delegation Key from Azure Storage via Managed Identity and signs a read-only (`sp=r`), HTTPS-only (`spr=https`) SAS token clamped between **30 and 900 seconds**.
 - **Anti-XSS header enforcement:** Every SAS URL sets `rscd` (`Content-Disposition: attachment` with RFC 5987 UTF-8 filename encoding) and `rsct` (`Content-Type`). Only passive image types (`image/png`, `image/jpeg`, `image/gif`, `image/webp`) keep their stored MIME type; **PDF, HTML, SVG, and XML are forced to `application/octet-stream`** so uploaded pentest evidence can never execute script on the `blob.core.windows.net` origin.
-- **Cryptographic destruction (`destroy()`):** When evidence retention expires or an administrator permanently deletes evidence, DingoDocs enumerates every blob version and snapshot for that exact key (`includeVersions: true, includeSnapshots: true`) and purges each one before verifying zero versions remain.
+- **Deletion of every stored version (`destroy()`):** When evidence retention expires or an administrator permanently deletes evidence, DingoDocs enumerates every blob version and snapshot for that exact key (`includeVersions: true, includeSnapshots: true`) and purges each one before verifying zero versions remain.
 
 ---
 
@@ -355,7 +355,7 @@ Each organisation in DingoDocs can independently configure SAML 2.0 under **Sett
 
 Pass your agency's existing Sentinel Log Analytics Workspace Resource ID to `existingLogAnalyticsWorkspaceId` in `main.bicep`. Bicep automatically binds diagnostic settings from Container Apps, PostgreSQL Flexible Server, Key Vault, Storage Blob Services, and ACR to that workspace.
 
-Verify ingestion in Microsoft Sentinel / Log Analytics with these KQL queries:
+Verify ingestion in Microsoft Sentinel / Log Analytics with these KQL queries. They show application logs only. Audit events are in the `audit_events` table and need their own export (SOP-10):
 
 ```kql
 // 1. Confirm DingoDocs application logs and zero RLS warnings

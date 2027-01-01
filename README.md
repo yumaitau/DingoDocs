@@ -133,4 +133,4 @@ DingoDocs is under active development. The engagement workspace, secure evidence
 
 ## Licence
 
-The source and community distribution use the Apache License 2.0. Community images contain no telemetry, licence keys, proprietary cloud dependency, or paid feature gating. Images published through AWS Marketplace validate the buyer's AWS entitlement as described in the [Marketplace deployment guide](docs/aws-marketplace.md).
+The source and community distribution use the Apache License 2.0. Community images contain no telemetry, licence keys, proprietary cloud dependency, or paid feature gating. By default, new passwords are checked against `api.pwnedpasswords.com` (five characters of a hash are sent), and looking up a CVE contacts `api.first.org` and `www.cisa.gov`. See [Outgoing connections](docs/deployment.md#outgoing-connections). Images published through AWS Marketplace validate the buyer's AWS entitlement as described in the [Marketplace deployment guide](docs/aws-marketplace.md).

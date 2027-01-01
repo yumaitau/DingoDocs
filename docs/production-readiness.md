@@ -367,6 +367,10 @@ Checked with the Go server, the web application in development mode and PostgreS
 - **Held:** status changes forwards and backwards with their audit events; a stale save; links to another engagement's log entry or file; a restricted file (counted, not named); another organisation; read-only accounts and service accounts trying to release an item; redaction terms in the table; a handover, where the item keeps its link to the imported log entry; an old bundle over a recorded removal; client erasure. Forty-nine exports of seven report models without the new block matched `72cd4e1`. PDFs were compared by drawn text and position, since their bytes differ on every render.
 - **Limits:** report times are in UTC. Evidence and log links stay out of reports and the portal. An imported item without a date is refused. Microsoft Word itself was not available; LibreOffice was used.
 
+## Changing the sign-in secret (1 January 2027)
+
+Rehearsed on `86d090c` with PostgreSQL 16, the development server and an invented account. Enrolled an authenticator, then restarted with another `BETTER_AUTH_SECRET`. The password was accepted and the correct code failed with HTTP 500. With the old secret back, the same code worked. With the new secret and the stored second factors cleared in the database, sign-in, a new enrolment and the next sign-in with the new code all worked. The [administrator SOP](admin/admin-sops.md#changing-the-sign-in-secret) describes these steps. Not rehearsed: several replicas, an organisation that enforces MFA, and passkeys during the change.
+
 ## What remains untested in this environment
 
 The following paths require external infrastructure or cloud credentials outside this local verification environment and were not exercised live here:

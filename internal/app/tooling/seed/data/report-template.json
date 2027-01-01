@@ -13,7 +13,7 @@
       "id": "confidentiality",
       "type": "confidentiality",
       "title": "Confidentiality and distribution",
-      "content": "This report is confidential and intended solely for the named client. It may contain information that could assist an attacker if disclosed. Recipients must store, transmit, and destroy the document according to the classification marked on every page.\n\nDo not forward this report, screenshots, or extracts outside the authorised distribution list without written approval from the assessing organisation. Findings remain valid only for the tested systems, the approved scope, and the testing window recorded in this document.\n\nNothing in this report constitutes a warranty that the environment is free of vulnerabilities. Testing is time-boxed, risk-based, and constrained by the Rules of Engagement."
+      "content": "This report is confidential and intended solely for the named client. It may contain information that could assist an attacker if disclosed. Recipients must store, transmit, and destroy the document according to its classification.\n\nDo not forward this report, screenshots, or extracts outside the authorised distribution list without written approval from the assessing organisation. Findings remain valid only for the tested systems, the approved scope, and the testing window recorded in this document.\n\nNothing in this report constitutes a warranty that the environment is free of vulnerabilities. Testing is time-boxed, risk-based, and constrained by the Rules of Engagement."
     },
     {
       "id": "toc",
@@ -104,7 +104,7 @@
       "id": "appendix",
       "type": "appendix",
       "title": "Appendix C — Report controls",
-      "content": "This document is controlled according to the classification shown in its header and footer. Published versions are immutable. Subsequent corrections are issued as a new numbered revision."
+      "content": "This document is controlled according to its classification. Published versions are immutable. Subsequent corrections are issued as a new numbered revision."
     }
   ],
   "reusableContent": {

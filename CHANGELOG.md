@@ -4,6 +4,13 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (January 2027)
 
+### Corrected claims and instructions
+
+- **Do not rotate `BETTER_AUTH_SECRET` on a schedule.** Earlier administrator manuals told you to, every 180 days. A change makes every authenticator secret and backup code unreadable and locks out everybody who uses them. The manual now has a rehearsed procedure and a way back. If this has happened to you, put the old secret back.
+- The Essential Eight and ISM report layout no longer fills in a protective marking and says that it is neither an IRAP assessment nor a certification. Templates and reports you have saved keep their text.
+- The manuals no longer suggest suitability for classified networks, FIPS or a complete offline installation, which has not been rehearsed. They list the services DingoDocs contacts and how to switch them off, and say plainly that `SIEM_WEBHOOK_URL` forwards only some audit events.
+- Screens and guides give the real session limits: eight hours without use, 12 hours in total.
+
 ### Cleanup record
 
 - Engagements have a **Cleanup** tab for the files, accounts, persistence and configuration changes a test left in the client's systems, with status, who removed them and who verified it. DingoDocs keeps the record and removes nothing itself.

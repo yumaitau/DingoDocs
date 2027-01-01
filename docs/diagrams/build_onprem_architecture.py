@@ -289,7 +289,7 @@ def build_rhel():
            ["skopeo copy -> oci-archive", "SHA-256 verified transfer", "podman load / internal Quay"], accent=MUTED)
 
     # Lane 2: RHEL 9/10 Host
-    b.box(314, 86, 872, 770, title="RHEL 9 / RHEL 10 Server (SELinux: Enforcing · FIPS-ready · firewalld :8443/:443 only)",
+    b.box(314, 86, 872, 770, title="RHEL 9 / RHEL 10 Server (SELinux: Enforcing · firewalld :8443/:443 only)",
           sub="Dedicated non-root service user: dingodocs (loginctl enable-linger) · systemd --user Quadlets (~/.config/containers/systemd/)",
           fill=RHEL_TINT, stroke=RHEL_BORDER, title_color=RHEL_RED, badge="Rootless Podman")
 
