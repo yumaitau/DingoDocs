@@ -6,8 +6,8 @@ This guide provides complete, production-ready deployment procedures for hosting
 
 | Item       | Value                                                                                                                                                                                              |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Version    | 1.0                                                                                                                                                                                                |
-| Date       | 10-12-2026                                                                                                                                                                                         |
+| Version    | 1.1                                                                                                                                                                                                |
+| Date       | 01-01-2027                                                                                                                                                                                         |
 | Owner      | DingoDocs on-premises platform administrator                                                                                                                                                       |
 | Applies to | `deploy/on-prem/rhel-podman/`, `deploy/on-prem/vmware-tanzu/`, `deploy/on-prem/docker-compose/`, `charts/dingodocs/values-onprem-tanzu.yaml`, `charts/dingodocs/values-onprem-rhel-openshift.yaml` |
 | Review     | Every 12 months, or after any RHEL, Podman, Tanzu, Harbor, or DingoDocs schema upgrade                                                                                                             |

@@ -6,8 +6,8 @@ This manual contains twelve repeatable **Standard Operating Procedures (SOPs)** 
 
 | Item       | Value                                                                                                   |
 | ---------- | ------------------------------------------------------------------------------------------------------- |
-| Version    | 1.0                                                                                                     |
-| Date       | 10-12-2026                                                                                              |
+| Version    | 1.1                                                                                                     |
+| Date       | 01-01-2027                                                                                              |
 | Owner      | DingoDocs platform administrator                                                                        |
 | Applies to | DingoDocs v1.0+ across Azure (`deploy/azure/`, `charts/dingodocs/`) and On-Premises (`deploy/on-prem/`) |
 | Review     | Quarterly (SOP-05 DR drill, SOP-02 key review) and annually for full manual                             |

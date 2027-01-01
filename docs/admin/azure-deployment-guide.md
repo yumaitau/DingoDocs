@@ -6,8 +6,8 @@ This guide gives platform engineers and cloud security administrators a complete
 
 | Item       | Value                                                                                                                                                                                          |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Version    | 1.0                                                                                                                                                                                            |
-| Date       | 10-12-2026                                                                                                                                                                                     |
+| Version    | 1.1                                                                                                                                                                                            |
+| Date       | 01-01-2027                                                                                                                                                                                     |
 | Owner      | DingoDocs cloud platform administrator                                                                                                                                                         |
 | Applies to | `deploy/azure/bicep/`, `deploy/azure/deploy-azure.sh`, `deploy/azure/verify-azure.sh`, `deploy/azure/backup-azure.sh`, `charts/dingodocs/values-azure-aks.yaml`, `internal/storage/storage.go` |
 | Review     | Every 12 months, or after any Bicep module, Helm chart, Better Auth, or Azure SDK upgrade                                                                                                      |

@@ -6,8 +6,8 @@ This guide gives platform engineers, security architects, and client IT teams ev
 
 | Item       | Value                                                                                                        |
 | ---------- | ------------------------------------------------------------------------------------------------------------ |
-| Version    | 1.0                                                                                                          |
-| Date       | 10-12-2026                                                                                                   |
+| Version    | 1.1                                                                                                          |
+| Date       | 01-01-2027                                                                                                   |
 | Owner      | DingoDocs platform administrator                                                                             |
 | Applies to | `deploy/azure/`, `deploy/on-prem/`, `charts/dingodocs/`, `Dockerfile`, `.env.example`                        |
 | Review     | Every 12 months, or before any major runtime upgrade (Go, PostgreSQL, the Better Auth-compatible auth layer) |
