@@ -125,6 +125,27 @@ const (
 	noTechnique            = "No technique recorded"
 )
 
+// closeFence ends a code block that the author left open, by the rule of
+// parseMarkdown. Otherwise the summary below it would print as code.
+func closeFence(markdown string) string {
+	open, indented := false, false
+	for _, line := range strings.Split(markdown, "\n") {
+		fence := strings.HasPrefix(line, "```")
+		if open {
+			if fence || indented && strings.HasPrefix(strings.TrimLeft(line, " \t"), "```") {
+				open = false
+			}
+			continue
+		}
+		indented = !fence && mdFencePattern.MatchString(line)
+		open = fence || indented
+	}
+	if open {
+		return markdown + "\n```"
+	}
+	return markdown
+}
+
 // withDetectionSummary adds the summary to the text of the detection section,
 // so every document format prints it above the coverage table.
 func withDetectionSummary(m *DocumentModel) *DocumentModel {
@@ -141,7 +162,7 @@ func withDetectionSummary(m *DocumentModel) *DocumentModel {
 	out.Sections = slices.Clone(m.Sections)
 	for i, section := range out.Sections {
 		if section.Definition.Type == detectionSection {
-			out.Sections[i].Content = ptr(strings.TrimSpace(deref(section.Content) + "\n\n" + strings.Join(lines, "\n")))
+			out.Sections[i].Content = ptr(strings.TrimSpace(closeFence(deref(section.Content)) + "\n\n" + strings.Join(lines, "\n")))
 		}
 	}
 	return &out

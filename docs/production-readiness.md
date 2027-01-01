@@ -373,6 +373,7 @@ Checked with the Go server, the web application in development mode and PostgreS
 
 - **Held:** hand-counted figures with missing outcomes, repeated and several techniques on one entry, and medians of none, one, an odd and an even number of times; redaction terms; saving, changing template and undoing it; a revision and discarding it; withdrawing an entry, after which the client's copy is counted again. Eighty-eight renders and client copies of eleven report models without the block matched `86d090c`. PDFs were compared by drawn text and position.
 - **Older binary:** `86d090c` on the same database opened the draft, printed the block without figures and refused to save it. Its refresh dropped the copied figures. The log was unchanged.
+- **Review:** an independent review found no way for internal or withdrawn entries to reach a client. It found that a code block left open in the block's own text turned the figures into code, and that the starter text spoke of the whole log although only released entries count. Both are corrected.
 - **Limits:** the figures are only as good as the outcomes recorded. Sub-techniques are not added to their parent technique. LibreOffice was used instead of Microsoft Word. Not tried: logs of several thousand entries, and a screen reader.
 
 ## Changing the sign-in secret (1 January 2027)
