@@ -2037,7 +2037,7 @@ function TimelineFields({
         <input
           className={field}
           name="phase"
-          maxLength={80}
+          maxLength={120}
           defaultValue={entry?.phase}
           required
         />
@@ -2047,7 +2047,7 @@ function TimelineFields({
           className={area}
           name="description"
           rows={4}
-          maxLength={10000}
+          maxLength={20000}
           defaultValue={entry?.description}
           required
         />
@@ -2057,7 +2057,7 @@ function TimelineFields({
           className={area}
           name="commands"
           rows={3}
-          maxLength={10000}
+          maxLength={20000}
           defaultValue={entry?.commands ?? ""}
         />
       </Field>
@@ -2159,7 +2159,7 @@ function TimelineFields({
               className={area}
               name="commandOutput"
               rows={3}
-              maxLength={10000}
+              maxLength={20000}
               defaultValue={entry?.commandOutput ?? ""}
             />
           </Field>
@@ -2168,7 +2168,7 @@ function TimelineFields({
               className={area}
               name="detectionNotes"
               rows={2}
-              maxLength={10000}
+              maxLength={20000}
               placeholder="SIEM alert ID, EDR telemetry, or analyst response"
               defaultValue={entry?.detectionNotes ?? ""}
             />

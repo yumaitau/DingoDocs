@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/google/uuid"
+
 	"dingodocs/internal/app/importsexchange/scanner"
 	"dingodocs/internal/apperr"
 	"dingodocs/internal/authz"
@@ -44,6 +46,11 @@ func (s *service) importBundleTimeline(ctx context.Context, actor authz.Actor, b
 		targetID, err := s.resolveImportID(ctx, org, "timeline_events", sourceID, crossOrg)
 		if err != nil {
 			return nil, err
+		}
+		if targetID != sourceID && sourceID != "" {
+			// The same entry of the same bundle gets the same id, so that
+			// importing it again adds no second copy.
+			targetID = uuid.NewSHA1(uuid.MustParse(engagementID), []byte(sourceID)).String()
 		}
 		g := func(k string) any { return scanner.Get(row, k) }
 		occurred, err := dateOrNil(g("occurredAt"))

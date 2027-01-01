@@ -68,6 +68,21 @@ func checkRules(rules []Rules, e TimelineEvent) RulesCheck {
 		ended = &e.EndedAt.Time
 	}
 	out.Time, out.TimeReason = checkTimes(deref(inForce.PermittedTestTimes), e.OccurredAt.Time, ended)
+	// Rules that changed while the activity ran: a good result counts only if
+	// it is the same under both versions.
+	for i := range rules {
+		r := &rules[i]
+		if later || ended == nil || r.ApprovedAt == nil || !r.ApprovedAt.Time.After(e.OccurredAt.Time) || r.ApprovedAt.Time.After(*ended) {
+			continue
+		}
+		note := fmt.Sprintf(" Version %d was approved during this activity and gives a different result.", r.Version)
+		if source, _ := checkSource(r.SourceIPAddresses, deref(e.SourceHost)); source != out.Source && out.Source == checkListed {
+			out.Source, out.SourceReason = checkNot, out.SourceReason+note
+		}
+		if t, _ := checkTimes(deref(r.PermittedTestTimes), e.OccurredAt.Time, ended); t != out.Time && out.Time == checkWithin {
+			out.Time, out.TimeReason = checkNot, out.TimeReason+note
+		}
+	}
 	switch {
 	case out.Source == checkUnlist || out.Time == checkOutside:
 		out.Result = checkOutside
@@ -82,9 +97,10 @@ func checkRules(rules []Rules, e TimelineEvent) RulesCheck {
 // ---- source addresses ------------------------------------------------------
 
 var (
-	hostName    = regexp.MustCompile(`^[a-z0-9_]([a-z0-9._-]*[a-z0-9_])?$`)
-	numericHost = regexp.MustCompile(`^[0-9./:-]+$`)
-	shortRange  = regexp.MustCompile(`^(\d+\.\d+\.\d+\.)(\d+)-(\d+)$`)
+	hostName       = regexp.MustCompile(`^[a-z0-9_]([a-z0-9._-]*[a-z0-9_])?$`)
+	numericHost    = regexp.MustCompile(`^[0-9./:-]+$`)
+	startsLikeIPv4 = regexp.MustCompile(`^\d+\.\d+(\.|$)`)
+	shortRange     = regexp.MustCompile(`^(\d+\.\d+\.\d+\.)(\d+)-(\d+)$`)
 )
 
 type addrRange struct{ from, to netip.Addr }
@@ -135,41 +151,53 @@ func checkSource(listed []string, source string) (string, string) {
 	if source == "" {
 		return checkNot, "No source host is recorded. Listed: " + all + "."
 	}
-	addr, isAddr := parseAddr(source)
-	var unreadable []string
-	named := false
 	for _, item := range items {
-		low := strings.ToLower(item)
-		if low == source {
+		if strings.ToLower(item) == source {
 			return checkListed, "Matches " + item + "."
 		}
+	}
+	addr, isAddr := parseAddr(source)
+	if prefix, err := netip.ParsePrefix(source); err == nil && prefix.IsSingleIP() {
+		addr, isAddr = prefix.Addr().Unmap(), true
+	}
+	if !isAddr && !isHostName(source) {
+		return checkNot, "The recorded source could not be read as an address or a host name. Listed: " + all + "."
+	}
+	var unreadable []string
+	names, addresses := false, false
+	for _, item := range items {
+		low := strings.ToLower(item)
 		if prefix, err := netip.ParsePrefix(low); err == nil {
+			addresses = true
 			if isAddr && prefix.Contains(addr) {
 				return checkListed, "Within " + item + "."
 			}
-			continue
-		}
-		if r, ok := parseAddrRange(low); ok {
+		} else if r, ok := parseAddrRange(low); ok {
+			addresses = true
 			if isAddr && r.contains(addr) {
 				return checkListed, "Matches " + item + "."
 			}
-			continue
+		} else if isHostName(low) {
+			names = true
+		} else {
+			unreadable = append(unreadable, item)
 		}
-		if hostName.MatchString(low) && !numericHost.MatchString(low) {
-			named = true
-			continue
-		}
-		unreadable = append(unreadable, item)
 	}
 	switch {
 	case len(unreadable) > 0:
 		return checkNot, "Could not read this listed source: " + strings.Join(unreadable, ", ") + "."
-	case !isAddr && !named:
+	case isAddr && names:
+		return checkNot, "The rules also list names, which are not looked up: " + all + "."
+	case !isAddr && addresses:
 		return checkNot, "The source is recorded as a name and the rules list addresses: " + all + "."
-	case isAddr && named:
-		return checkUnlist, "Not a listed address. The rules also list names, which are not looked up. Listed: " + all + "."
 	}
 	return checkUnlist, "Not in the listed sources: " + all + "."
+}
+
+// isHostName accepts names such as redirector-01 or vpn.example.com. A plain
+// word ("any", "VPN", "TBC") and a broken address (203.0.113.x) are not names.
+func isHostName(s string) bool {
+	return hostName.MatchString(s) && !numericHost.MatchString(s) && !startsLikeIPv4.MatchString(s) && strings.ContainsAny(s, ".0123456789")
 }
 
 // ---- permitted times -------------------------------------------------------
@@ -187,8 +215,9 @@ type testTimes struct {
 }
 
 var (
-	timeRange = regexp.MustCompile(`\b(\d{1,2})(?:[:.](\d{2})|(\d{2}))?\s*(am|pm)?\s*-\s*(\d{1,2})(?:[:.](\d{2})|(\d{2}))?\s*(am|pm)?\b(?:\s*(?:hrs|hours|h)\b)?`)
-	offset    = regexp.MustCompile(`^(?:utc|gmt)?([+-])(\d{1,2})(?::?(\d{2}))?$`)
+	timeRange = regexp.MustCompile(`\b(\d{1,2})(?::(\d{2})|(\d{2}))?\s*(am|pm)?\s*-\s*(\d{1,2})(?::(\d{2})|(\d{2}))?\s*(am|pm)?\b(?:\s*(?:hrs|hours|h)\b)?`)
+	offset    = regexp.MustCompile(`^(?:(?:utc|gmt)([+-])|(\+))(\d{1,2})(?::?(\d{2}))?$`)
+	dayColon  = regexp.MustCompile(`:(\s|$)`)
 	joiner    = regexp.MustCompile(`\s*[–—-]\s*|\s+(?:to|until|till|through)\s+`)
 	alwaysOK  = []string{"24/7", "24x7", "any time", "anytime", "at any time"}
 	dayNames  = map[string]time.Weekday{
@@ -236,6 +265,12 @@ func parseTestTimes(text string) (testTimes, string) {
 		}
 		if end < start {
 			end += 1440
+			// 9:00-5:00 is usually five in the afternoon, and a window of more
+			// than 16 hours through the night is more often a slip.
+			if g[8] == "" && (len(g[5]) == 1 || end-start > 16*60) {
+				bad = true
+				return m
+			}
 		}
 		ranges = append(ranges, [2]int{start, end})
 		return " #" + strconv.Itoa(len(ranges)-1) + " "
@@ -243,72 +278,120 @@ func parseTestTimes(text string) (testTimes, string) {
 	if bad || len(ranges) == 0 {
 		return testTimes{}, unread + quoteRule(text)
 	}
-	for _, sep := range []string{",", ";", "&", ":"} {
-		if sep == ":" { // keep offsets such as +10:00
-			s = regexp.MustCompile(`:(\s|$)`).ReplaceAllString(s, " ")
-			continue
-		}
-		s = strings.ReplaceAll(s, sep, " ")
-	}
-	var windows []testWindow
-	var days [7]bool
-	haveDays, afterRange := false, false
-	zones := map[string]bool{}
-	var onlyLoc *time.Location
-	var onlyZone string
+	s = strings.NewReplacer(",", " ", "&", " ", ";", " ; ").Replace(s)
+	s = dayColon.ReplaceAllString(s, " ") // "Mon: 09:00", but not "+10:00"
+	refuse := func() (testTimes, string) { return testTimes{}, unread + quoteRule(text) }
+	// A clause is days, then times, then a zone. Days count for the times that
+	// follow them in the same clause. Without any days, times are for every day.
+	everyDay := [7]bool{true, true, true, true, true, true, true}
+	var (
+		windows          []testWindow
+		days             [7]bool
+		dayWords         int
+		daily, anyDays   bool
+		bare, afterRange bool // a window without days; the last word was a window or its zone
+		lastZone         *time.Location
+		zones            []testWindow // zone and name only
+	)
+	startClause := func() { days, dayWords, daily, afterRange = [7]bool{}, 0, false, false }
 	for _, tok := range strings.Fields(s) {
 		if tok == "and" {
+			continue
+		}
+		if tok == ";" {
+			if dayWords > 0 && !afterRange {
+				return refuse()
+			}
+			startClause()
+			lastZone = nil
 			continue
 		}
 		if n, ok := strings.CutPrefix(tok, "#"); ok {
 			i, _ := strconv.Atoi(n)
 			w := testWindow{start: ranges[i][0], end: ranges[i][1], days: days}
-			if !haveDays {
-				w.days = [7]bool{true, true, true, true, true, true, true}
+			if dayWords == 0 {
+				w.days, bare = everyDay, true
 			}
 			windows = append(windows, w)
-			afterRange = true
+			afterRange, lastZone = true, nil
 			continue
 		}
 		if set, ok := daySet(tok); ok {
 			if afterRange {
-				days, haveDays, afterRange = [7]bool{}, false, false
+				startClause()
 			}
+			if daily || (tok == "daily" && dayWords > 0) {
+				return refuse()
+			}
+			daily = tok == "daily"
 			for i := range set {
 				days[i] = days[i] || set[i]
 			}
-			haveDays = true
+			dayWords++
+			anyDays = true
 			continue
 		}
 		loc, name, ok := readZone(tok)
 		if !ok {
-			return testTimes{}, unread + quoteRule(text)
+			return refuse()
 		}
-		zones[name] = true
-		onlyLoc, onlyZone = loc, name
+		if lastZone != nil {
+			// "AEST (UTC+10)" says the same twice. "UTC +10" does not.
+			if !sameOffset(lastZone, loc) {
+				return refuse()
+			}
+			continue
+		}
+		lastZone = loc
+		zones = append(zones, testWindow{loc: loc, zone: name})
 		for i := range windows {
 			if windows[i].loc == nil {
 				windows[i].loc, windows[i].zone = loc, name
 			}
 		}
 	}
-	// "09:00-17:00 Mon-Fri": days after the only range belong to it.
-	if haveDays && !afterRange {
-		if len(windows) != 1 || windows[0].days != [7]bool{true, true, true, true, true, true, true} {
-			return testTimes{}, unread + quoteRule(text)
+	if dayWords > 0 && !afterRange {
+		// Days at the end belong to a single window: "09:00-17:00 Mon-Fri".
+		if len(windows) != 1 || !bare {
+			return refuse()
 		}
 		windows[0].days = days
+	} else if bare && anyDays {
+		return refuse()
 	}
 	for i := range windows {
-		if windows[i].loc != nil {
-			continue
+		if windows[i].loc == nil && len(zones) > 0 {
+			windows[i].loc, windows[i].zone = zones[0].loc, zones[0].zone
+			if len(zones) > 1 {
+				return refuse()
+			}
 		}
-		if len(zones) != 1 {
+		if windows[i].loc == nil {
 			return testTimes{}, "The permitted times name no time zone: " + quoteRule(text)
 		}
-		windows[i].loc, windows[i].zone = onlyLoc, onlyZone
+	}
+	// Every zone must have been used: one written before the times and another
+	// after them contradict each other.
+	for _, z := range zones {
+		if !slices.ContainsFunc(windows, func(w testWindow) bool { return w.zone == z.zone }) {
+			return refuse()
+		}
 	}
 	return testTimes{windows: windows}, ""
+}
+
+// sameOffset compares two fixed offsets. A place with daylight saving is never
+// the same as an offset.
+func sameOffset(a, b *time.Location) bool {
+	winter, summer := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, t := range []time.Time{winter, summer} {
+		_, x := t.In(a).Zone()
+		_, y := t.In(b).Zone()
+		if x != y {
+			return false
+		}
+	}
+	return true
 }
 
 func quoteRule(text string) string {
@@ -387,16 +470,17 @@ func readZone(tok string) (*time.Location, string, bool) {
 		return loc, name, err == nil
 	}
 	if m := offset.FindStringSubmatch(tok); m != nil {
-		h, _ := strconv.Atoi(m[2])
-		min, _ := strconv.Atoi(m[3])
+		sign := m[1] + m[2]
+		h, _ := strconv.Atoi(m[3])
+		min, _ := strconv.Atoi(m[4])
 		if h > 14 || min > 59 {
 			return nil, "", false
 		}
 		seconds := h*3600 + min*60
-		if m[1] == "-" {
+		if sign == "-" {
 			seconds = -seconds
 		}
-		name := fmt.Sprintf("UTC%s%02d:%02d", m[1], h, min)
+		name := fmt.Sprintf("UTC%s%02d:%02d", sign, h, min)
 		return time.FixedZone(name, seconds), name, true
 	}
 	return nil, "", false

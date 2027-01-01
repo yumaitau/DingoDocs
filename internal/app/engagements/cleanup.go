@@ -110,6 +110,10 @@ type CleanupInput struct {
 // checked drops details that do not belong to the status and refuses a
 // verification without who and when, or dates in an impossible order.
 func (st CleanupState) checked(placed time.Time) (CleanupState, error) {
+	latest := time.Now().Add(5 * time.Minute)
+	if placed.After(latest) {
+		return st, errTransition("The time the item was put in place cannot be in the future")
+	}
 	st.RemovedBy, st.VerifiedBy = emptyToNil(st.RemovedBy), emptyToNil(st.VerifiedBy)
 	switch st.Status {
 	case "left_in_place":
@@ -125,7 +129,6 @@ func (st CleanupState) checked(placed time.Time) (CleanupState, error) {
 	}
 	// Forms carry minutes only, so compare minutes.
 	minute := func(t time.Time) time.Time { return t.Truncate(time.Minute) }
-	latest := time.Now().Add(5 * time.Minute)
 	earliest := minute(placed)
 	if st.RemovedAt != nil {
 		if minute(*st.RemovedAt).Before(earliest) {
@@ -285,7 +288,8 @@ func (s *Service) checkCleanupLinks(ctx context.Context, a Actor, in *CleanupInp
 	ids := []string{}
 	for _, id := range in.EvidenceIDs {
 		id = strings.ToLower(id)
-		if !visible[id] {
+		// A link that is already there needs no access to keep.
+		if !visible[id] && !slices.Contains(current, id) {
 			return apperr.NotFound("The evidence was not found on this engagement")
 		}
 		ids = append(ids, id)

@@ -88,10 +88,12 @@ Each entry is compared with the version of the rules that was approved when the 
 
 **Not checked** means DingoDocs could not compare the entry. It doesn't mean the entry is fine. This happens when:
 
-- no source is recorded, the rules list no addresses, or the source is a name and the rules list only addresses. DingoDocs never looks names up
-- the permitted times are missing, have no time zone, or contain anything that can't be read with certainty, such as "business hours" or "except public holidays".
+- no source is recorded, the rules list no addresses, or one of them is a name and the other an address. DingoDocs never looks names up
+- a listed source can't be read, such as `203.0.113.x`, `VPN` or `to be confirmed`
+- new rules were approved while the activity was running, and the two versions give different results
+- the permitted times are missing, have no time zone, or contain anything that can't be read with certainty, such as "business hours", "except public holidays" or `9:00-5:00`.
 
-Write source addresses as single addresses, networks such as `203.0.113.0/28` or ranges such as `203.0.113.10-203.0.113.20`. Write permitted times as days, 24-hour times and a time zone:
+Write source addresses as single addresses, networks such as `203.0.113.0/28` or ranges such as `203.0.113.10-203.0.113.20`. Write permitted times as days, then 24-hour times, then a time zone. Put each group of days on its own line:
 
 | Permitted times                                         | Read as                                                |
 | ------------------------------------------------------- | ------------------------------------------------------ |

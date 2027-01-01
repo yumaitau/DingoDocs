@@ -1,6 +1,7 @@
 package engagements
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,28 @@ func TestCheckTimes(t *testing.T) {
 		{"unknown zone", "09:00-17:00 BST", "2026-08-03T10:00:00+10:00", "", checkNot},
 		{"impossible time", "09:00-25:00 AEST", "2026-08-03T10:00:00+10:00", "", checkNot},
 		{"dates", "3-7 August 09:00-17:00 AEST", "2026-08-03T10:00:00+10:00", "", checkNot},
+		// Read wrongly once: each of these must never count as within.
+		{"offset after a space", "Mon-Fri 09:00-17:00 UTC +10", "2026-08-03T22:00:00+10:00", "", checkNot},
+		{"offset in brackets", "Mon-Fri 09:00-17:00 UTC (+10:00)", "2026-08-03T22:00:00+10:00", "", checkNot},
+		{"two zones", "09:00-17:00 AEST, AEDT", "2026-08-03T10:00:00+10:00", "", checkNot},
+		{"zones before and after", "AEST 09:00-17:00 UTC", "2026-08-03T22:00:00+10:00", "", checkNot},
+		{"days after the first of two windows", "08:00-18:00 Mon-Fri, Sat 09:00-12:00 AEST", "2026-08-09T10:00:00+10:00", "", checkNot},
+		{"days between two windows", "09:00-17:00 Mon-Fri, 18:00-20:00 AEST", "2026-08-09T10:00:00+10:00", "", checkNot},
+		{"the same over two lines", "08:00-18:00 Mon-Fri\nSat 09:00-12:00 AEST", "2026-08-09T10:00:00+10:00", "", checkNot},
+		{"a line without days", "Mon-Fri 09:00-17:00 AEST\n18:00-20:00 AEST", "2026-08-03T10:00:00+10:00", "", checkNot},
+		{"daily and named days", "Daily (Mon-Fri) 09:00-17:00 AEST", "2026-08-09T10:00:00+10:00", "", checkNot},
+		{"named days and every day", "Mon-Fri, every day 09:00-17:00 AEST", "2026-08-09T10:00:00+10:00", "", checkNot},
+		{"afternoon written as 5:00", "Mon-Fri 9:00-5:00 AEST", "2026-08-03T22:00:00+10:00", "", checkNot},
+		{"afternoon written as 05:00", "Mon-Fri 09:00-05:00 AEST", "2026-08-03T22:00:00+10:00", "", checkNot},
+		{"dotted dates", "03.08-07.08, 09:00-17:00 AEST", "2026-12-25T04:00:00+10:00", "", checkNot},
+		{"days without a time", "Mon-Fri; 09:00-17:00 AEST", "2026-08-09T10:00:00+10:00", "", checkNot},
+		// Still read.
+		{"the same zone twice", "Mon-Fri 09:00-17:00 AEST (UTC+10)", "2026-08-03T10:00:00+10:00", "", checkWithin},
+		{"zone first", "AEST 09:00-17:00", "2026-08-03T10:00:00+10:00", "", checkWithin},
+		{"two windows for the same days", "Mon-Fri 09:00-12:00, 13:00-17:00 AEST", "2026-08-03T14:00:00+10:00", "", checkWithin},
+		{"two windows, lunch", "Mon-Fri 09:00-12:00, 13:00-17:00 AEST", "2026-08-03T12:30:00+10:00", "", checkOutside},
+		{"one clause per line", "Mon-Fri 09:00-17:00 AEST\nSat 10:00-12:00 AEST", "2026-08-08T13:00:00+10:00", "", checkOutside},
+		{"a zone per clause", "Mon 09:00-17:00 AEST; Tue 09:00-17:00 UTC", "2026-08-04T22:00:00+10:00", "", checkWithin},
 		{"nothing written", "", "2026-08-03T10:00:00+10:00", "", checkNot},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -76,6 +99,12 @@ func TestCheckSource(t *testing.T) {
 		{"another address", "198.51.100.5", []string{"203.0.113.0/24"}, checkUnlist},
 		{"another name", "redirector-02", []string{"redirector-01"}, checkUnlist},
 		{"a name against addresses", "redirector-02", []string{"203.0.113.10"}, checkNot},
+		{"a placeholder network", "203.0.113.5", []string{"203.0.113.x"}, checkNot},
+		{"a word for a rule", "203.0.113.5", []string{"VPN"}, checkNot},
+		{"an address against a name", "203.0.113.5", []string{"203.0.113.9", "vpn.example.com"}, checkNot},
+		{"name and address in one field", "kali01 (203.0.113.5)", []string{"203.0.113.5", "vpn.example.com"}, checkNot},
+		{"a single address as a network", "203.0.113.5/32", []string{"203.0.113.5", "vpn.example.com"}, checkListed},
+		{"a name against a network and a name", "kali01", []string{"203.0.113.0/24", "vpn.example.com"}, checkNot},
 		{"an unreadable rule", "198.51.100.5", []string{"203.0.113.*"}, checkNot},
 		{"no source recorded", "", []string{"203.0.113.10"}, checkNot},
 		{"nothing listed", "203.0.113.10", nil, checkNot},
@@ -113,5 +142,49 @@ func TestCheckRulesUsesTheVersionInForce(t *testing.T) {
 	}
 	if got := checkRules(rules[:1], TimelineEvent{OccurredAt: when(5), SourceHost: text("192.0.2.1")}); got.Result != checkNot || got.RulesVersion != nil {
 		t.Errorf("unapproved rules were used: %+v", got)
+	}
+}
+
+func TestRulesApprovedDuringAnActivity(t *testing.T) {
+	when := func(hour int) db.Time { return db.Time{Time: time.Date(2026, 8, 3, hour, 0, 0, 0, time.UTC)} }
+	text := func(s string) *string { return &s }
+	first, second, end := when(0), when(5), when(8)
+	event := TimelineEvent{OccurredAt: when(2), EndedAt: &end, SourceHost: text("203.0.113.10")}
+	rules := []Rules{
+		{Version: 2, SourceIPAddresses: []string{"198.51.100.5"}, PermittedTestTimes: text("24/7"), ApprovedAt: &second},
+		{Version: 1, SourceIPAddresses: []string{"203.0.113.10"}, PermittedTestTimes: text("24/7"), ApprovedAt: &first},
+	}
+	if got := checkRules(rules, event); got.Result != checkNot || got.Source != checkNot || got.Time != checkWithin || !strings.Contains(got.SourceReason, "Version 2 was approved during") {
+		t.Fatalf("%+v", got)
+	}
+	rules[0].SourceIPAddresses = []string{"203.0.113.0/24"}
+	if got := checkRules(rules, event); got.Result != checkWithin {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Every example in the user guide's table has to be readable.
+func TestGuideExamplesOfPermittedTimesAreRead(t *testing.T) {
+	raw, err := os.ReadFile("../../../docs/user-guide.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, table, found := strings.Cut(string(raw), "| Permitted times")
+	if !found {
+		t.Fatal("the table of permitted times is missing")
+	}
+	examples := 0
+	for _, line := range strings.Split(table, "\n")[2:] {
+		if !strings.HasPrefix(line, "| `") {
+			break
+		}
+		example := strings.Split(line, "`")[1]
+		if _, problem := parseTestTimes(example); problem != "" {
+			t.Errorf("%s: %s", example, problem)
+		}
+		examples++
+	}
+	if examples < 4 {
+		t.Fatalf("only %d examples found", examples)
 	}
 }

@@ -276,23 +276,25 @@ func readTimelineFields(val *v, in input) timelineFields {
 		}
 		evidenceIDs = &ids
 	}
+	// The same limits as /api/v1 and the CSV import, so that every entry can
+	// be corrected here.
 	return timelineFields{
 		evidenceIDs:         evidenceIDs,
 		expectedVersion:     val.str(in, "expectedVersion", strSpec{trim: true, max: 12, optional: true}),
 		occurredAt:          val.str(in, "occurredAt", strSpec{local: true}),
 		endedAt:             val.str(in, "endedAt", strSpec{local: true, literalEmpty: true, optional: true}),
-		phase:               val.str(in, "phase", strSpec{trim: true, min: 2, max: 80}),
+		phase:               val.str(in, "phase", strSpec{trim: true, min: 1, max: 120}),
 		operator:            val.str(in, "operator", strSpec{trim: true, max: 120, optional: true}),
 		sourceHost:          val.str(in, "sourceHost", strSpec{trim: true, max: 240, optional: true}),
 		destinationHost:     val.str(in, "destinationHost", strSpec{trim: true, max: 240, optional: true}),
 		tool:                val.str(in, "tool", strSpec{trim: true, max: 120, optional: true}),
-		description:         val.str(in, "description", textSpec),
-		commands:            val.str(in, "commands", optionalTextSpec),
-		commandOutput:       val.str(in, "commandOutput", optionalTextSpec),
+		description:         val.str(in, "description", strSpec{trim: true, min: 1, max: 20_000}),
+		commands:            val.str(in, "commands", strSpec{trim: true, max: 20_000, optional: true}),
+		commandOutput:       val.str(in, "commandOutput", strSpec{trim: true, max: 20_000, optional: true}),
 		mappings:            val.str(in, "attackMappings", strSpec{trim: true, max: 2_000, optional: true}),
 		visible:             val.str(in, "clientVisible", strSpec{optional: true}),
 		detectionStatus:     val.str(in, "detectionStatus", strSpec{enum: DetectionStatuses, literalEmpty: true, optional: true}),
-		detectionNotes:      val.str(in, "detectionNotes", optionalTextSpec),
+		detectionNotes:      val.str(in, "detectionNotes", strSpec{trim: true, max: 20_000, optional: true}),
 		timeToDetectSeconds: val.str(in, "timeToDetectSeconds", strSpec{trim: true, max: 12, optional: true}),
 	}
 }

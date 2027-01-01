@@ -74,6 +74,9 @@ values ($1,$2,$3,'session.mp4','local','handover','video/mp4',5,repeat('b',64),'
 	if counts, err = f.svc.ImportOrganisationBundle(f.ctx, source, string(raw)); err != nil || counts.TimelineEvents != 1 {
 		t.Fatalf("restore: %+v %v", counts, err)
 	}
+	if counts, err = f.svc.ImportOrganisationBundle(f.ctx, source, string(raw)); err != nil || counts.TimelineEvents != 0 {
+		t.Fatalf("importing the same bundle again: %+v %v", counts, err)
+	}
 	if got := f.scalar(`select consultant_id::text from timeline_events where organisation_id = $1`, from); got != sender {
 		t.Fatalf("author after restore: %v", got)
 	}

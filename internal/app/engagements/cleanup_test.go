@@ -44,6 +44,9 @@ func TestCleanupStateNeedsWhoAndWhen(t *testing.T) {
 	if err != nil || st.RemovedBy != nil || st.RemovedAt != nil {
 		t.Fatal("an item in place keeps no removal", st, err)
 	}
+	if _, err := (CleanupState{Status: "left_in_place"}).checked(future); err == nil {
+		t.Fatal("an item was put in place in the future")
+	}
 }
 
 // cleanupFixture is one engagement with an author, a colleague without edit
@@ -257,6 +260,53 @@ func TestCleanupLinksStayOnTheEngagement(t *testing.T) {
 	f.exec(`delete from timeline_events where id = $1`, here)
 	if got := f.scalar(`select coalesce(timeline_event_id::text, 'none') from cleanup_items where id = $1`, id); got != "none" {
 		t.Fatal(got)
+	}
+}
+
+// A file that became restricted while the form was open stays linked.
+func TestCleanupKeepsALinkThatBecameRestricted(t *testing.T) {
+	f := newCleanupFixture(t)
+	file := f.evidence(f.eng, "shell.txt", "internal")
+	if r := f.post(f.author, "create-cleanup-item", cleanupForm(map[string]any{"evidenceIds": file})); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	id := f.scalar(`select id::text from cleanup_items where engagement_id = $1`, f.eng).(string)
+	f.exec(`update evidence set classification = 'restricted' where id = $1`, file)
+	if r := f.post(f.author, "update-cleanup-item", cleanupForm(map[string]any{"itemId": id, "expectedVersion": "1", "host": "web02", "evidenceIds": file})); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if got := f.scalar(`select count(*)::int from cleanup_item_evidence where cleanup_item_id = $1`, id); got != int32(1) {
+		t.Fatal("the link was lost")
+	}
+}
+
+// Neither list may answer a tester who is not on the engagement, and a service
+// account does not inherit its owner's access to a file for named people.
+func TestRecordListsFollowEngagementAndFileAccess(t *testing.T) {
+	f := newCleanupFixture(t)
+	stranger := f.user("Stranger")
+	f.member(f.org, stranger, "consultant")
+	file := f.evidence(f.eng, "named-person.txt", "internal")
+	f.exec(`update evidence set restrictions = jsonb_build_object('userIds', jsonb_build_array($2::text)) where id = $1`, file, f.manager)
+	if r := f.post(f.manager, "create-cleanup-item", cleanupForm(map[string]any{"evidenceIds": file})); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	if r := f.post(f.manager, "create-timeline-entry", map[string]any{"occurredAt": "2026-08-03T10:00", "phase": "Access", "description": "Logged on", "evidenceIds": file}); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Raw))
+	}
+	scopes := []string{"engagements:read"}
+	for _, list := range []string{"/cleanup-items", "/timeline"} {
+		path := "/api/v1/engagements/" + f.eng + list
+		if r := f.do("GET", path, nil, nil, f.apiKey(f.org, stranger, scopes, false)); r.Status != 404 {
+			t.Errorf("%s for a tester who is not on the engagement: %d", list, r.Status)
+		}
+		if r := f.do("GET", path, nil, nil, f.apiKey(f.org, f.manager, scopes, false)); !strings.Contains(string(r.Raw), "named-person.txt") {
+			t.Errorf("%s for the named person: %d %s", list, r.Status, r.Raw)
+		}
+		r := f.do("GET", path, nil, nil, f.apiKey(f.org, f.manager, scopes, true))
+		if r.Status != 200 || strings.Contains(string(r.Raw), "named-person.txt") || !strings.Contains(string(r.Raw), `"unavailableEvidence":1`) {
+			t.Errorf("%s for a service account: %d %s", list, r.Status, r.Raw)
+		}
 	}
 }
 

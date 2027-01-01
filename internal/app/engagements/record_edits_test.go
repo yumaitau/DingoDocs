@@ -1,6 +1,7 @@
 package engagements
 
 import (
+	"strings"
 	"testing"
 
 	"dingodocs/internal/httpx"
@@ -114,6 +115,27 @@ func TestOpportunityCanBeEdited(t *testing.T) {
 	}
 	if got := e.scalar(`select previous_values->>'sowTemplate' from audit_events where action = 'opportunity.updated' and target_id = $1`, id); got != "Old SoW" {
 		t.Fatal(got)
+	}
+}
+
+// An agent may write longer entries than a person would type. They still have
+// to be correctable in the web application.
+func TestLongEntriesFromTheAPICanBeCorrected(t *testing.T) {
+	e := newEnv(t)
+	org, owner := e.org(), e.user("Long Owner")
+	e.member(org, owner, "organisation_owner")
+	eng := e.engagement(org, e.client(org, "Long Co"), "testing", "")
+	long, phase := strings.Repeat("x", 20_000), strings.Repeat("p", 120)
+	r := e.do("POST", "/api/v1/engagements/"+eng+"/timeline", map[string]any{"phase": phase, "description": long, "commands": long, "commandOutput": long, "detectionNotes": long},
+		nil, e.apiKey(org, owner, []string{"notes:write"}, false))
+	if r.Status != 201 {
+		t.Fatalf("create => %d %s", r.Status, r.Raw[:200])
+	}
+	r = e.do("POST", "/api/app/engagements/engagements/"+eng+"/update-timeline-entry", map[string]any{
+		"entryId": r.Body["data"].(map[string]any)["id"], "occurredAt": "2026-08-03T10:00", "phase": phase,
+		"description": long, "commands": long, "commandOutput": long, "detectionNotes": long, "operator": "alice"}, e.sessionCookie(owner, org), "")
+	if r.Status != 200 {
+		t.Fatalf("correct => %d %.300s", r.Status, r.Raw)
 	}
 }
 

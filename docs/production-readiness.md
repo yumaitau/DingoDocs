@@ -356,6 +356,8 @@ Ran the web application against a development server with PostgreSQL 16, local f
 
 **Tried and held:** linking a file of another engagement, of another organisation, and a restricted file without the right to open it (each refused with no entry left behind); a tester editing an entry that holds a restricted link (the link stayed, its name was not shown); the log and the deconfliction CSV requested from another organisation (404); a formula in tool and file names; commands and descriptions in the deconfliction CSV (absent); a half-written entry while switching between the log and the deconfliction view; both views at 390 pixels without sideways scrolling.
 
+**Review follow-up:** an independent review of `9ee9c10` found texts that the first version read wrongly and then called within the rules: a zone with a separate offset (`UTC +10`), days written after the first of several windows, `Daily` beside named days, `9:00-5:00`, and dotted dates. They are now refused as not checked, and each is a test case, as is every example in the user guide. An address compared with a listed name, or with a placeholder such as `203.0.113.x`, was called unlisted and is now not checked. Importing one bundle repeatedly no longer adds copies of restored entries, and long entries written through the API can be corrected in the web application. The review found no access across organisations, clients or engagements.
+
 **Limits:** permitted times in free words are shown as not checked, never as within the rules. Names of source hosts are not looked up. Imported CSV files do not restore links to evidence. Not tried: logs of several thousand entries, and a screen reader.
 
 ## Cleanup record (1 January 2027)
