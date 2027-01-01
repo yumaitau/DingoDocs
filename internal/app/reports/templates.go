@@ -326,7 +326,7 @@ func PurpleTeamReportTemplate() TemplateDefinition {
 			secC("scenario-timeline", "prose", "ATT&CK test scenarios and execution log",
 				"List each emulated technique, execution time, source and target hosts, tooling, and whether the action was prevented, alerted, logged, or missed."),
 			secC("detection-outcomes", detectionSection, "Detection and telemetry scorecard",
-				"Outcomes recorded in the operation log when this report was prepared, in total and by MITRE ATT&CK technique."),
+				"Outcomes of the operation log entries included in this report, in total and by MITRE ATT&CK technique."),
 			withCondition(sec("severity-chart", "chart", "Control gap severity overview"), "hasFindings"),
 			withBreak(sec("findings", "findings", "Control gaps and technical findings")),
 			sec("compliance", "compliance", "Framework and compliance mapping"),

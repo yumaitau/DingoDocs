@@ -220,6 +220,12 @@ func TestDetectionSnapshotFollowsReleaseAndRefresh(t *testing.T) {
 ($1, $4, $5, now(), 'Execution', 'Shared entry', '["T1059"]', 'alerted', 60, true),
 ($2, $4, $5, now(), 'Access', 'Shared entry', '["T1078", "T1078"]', null, null, true),
 ($3, $4, $5, now(), 'Credentials', 'Internal entry', '["T1558.003"]', 'missed', null, false)`, shared, redacted, internal, f.orgA, f.engagement)
+	// The organisation's other engagements must change neither the figures nor
+	// the staff notice. Tenant isolation would not catch that.
+	other := uuid.NewString()
+	f.exec(`insert into engagements (id, organisation_id, client_id, name, reference, type, status) values ($1::uuid, $2, $3, 'Other', 'OTH-'||left($1::text, 8), 'Web Application', 'reporting')`, other, f.orgA, f.client)
+	f.exec(`insert into timeline_events (organisation_id, engagement_id, occurred_at, phase, description, attack_mappings, detection_status, client_visible) values
+($1, $2, now(), 'Execution', 'Elsewhere', '["T1190"]', 'missed', true), ($1, $2, now(), 'Execution', 'Elsewhere', '["T1190"]', 'missed', false)`, f.orgA, other)
 	plain := testDefinition()
 	definition := testDefinition()
 	definition.Sections = append(definition.Sections, sec("coverage", detectionSection, "Coverage"))
@@ -441,5 +447,26 @@ func TestReportPagesWarnStaffAboutInternalEntries(t *testing.T) {
 		if string(page.Detection) != `{"included":0,"staffOnly":1,"staffOnlyMissed":1,"withdrawn":0,"outdated":false}` {
 			t.Errorf("%q: %d %s", path, w.Code, page.Detection)
 		}
+	}
+}
+
+// An author who forgets to end a code block must not turn the figures into code.
+func TestFiguresSurviveAnOpenCodeBlock(t *testing.T) {
+	for name, text := range map[string]string{
+		"open":              "Query used:\n\n```\nindex=edr T1059",
+		"with a language":   "```sql\nselect 1",
+		"tildes":            "~~~\nindex=edr",
+		"in a list":         "1. Query:\n\n   ```\n   index=edr",
+		"longer than three": "````\n```\nindex=edr",
+		"closed":            "```\nindex=edr\n```",
+	} {
+		m := detectionModel(detectionEntries()...)
+		m.Sections[len(m.Sections)-1].Content = ptr(text)
+		if got := squashed(documentText(t, m, "html")); !strings.Contains(got, squashed("<td>Not recorded</td><td>1</td>")) {
+			t.Errorf("%s: the figures are not a table", name)
+		}
+	}
+	if got := closeFence("```\na\n```\ntext"); got != "```\na\n```\ntext" {
+		t.Errorf("finished text changed: %q", got)
 	}
 }
