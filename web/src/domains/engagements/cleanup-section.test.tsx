@@ -318,7 +318,7 @@ describe("cleanup in reports and the portal", () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole("status").textContent).toContain(
-      "3 cleanup items on this engagement are staff only and not in the report, 1 still in place",
+      "3 cleanup items on this engagement are staff only, 1 still in place",
     );
     expect(screen.getByText(/Use Refresh findings/)).toBeTruthy();
     expect(screen.getByText(/1 listed item is no longer/)).toBeTruthy();

@@ -35,7 +35,7 @@ export function DetectionCoverageNotice({
         {included
           ? countLabel(included, "log entry", "log entries")
           : "no log entries"}
-        . Only entries marked client visible are included.
+        . Only entries marked client visible reach the client.
       </p>
       {staffOnly ? (
         <p
@@ -43,10 +43,10 @@ export function DetectionCoverageNotice({
           className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
         >
           {countLabel(staffOnly, "log entry", "log entries")} on this engagement{" "}
-          {staffOnly === 1 ? "is" : "are"} staff only and not counted in the
-          report
+          {staffOnly === 1 ? "is" : "are"} staff only
           {staffOnlyMissed ? `, ${staffOnlyMissed} recorded as missed` : ""}.
-          The report does not tell the client.
+          The client&apos;s copy leaves {staffOnly === 1 ? "it" : "them"} out
+          and does not say so.
         </p>
       ) : null}
       {withdrawn ? (

@@ -25,10 +25,10 @@ it("tells staff which entries the report leaves out", () => {
     name: "Detection in this report",
   });
   expect(notice).toHaveTextContent(
-    "The detection section counts 1 log entry. Only entries marked client visible are included.",
+    "The detection section counts 1 log entry. Only entries marked client visible reach the client.",
   );
   expect(screen.getByRole("status")).toHaveTextContent(
-    "3 log entries on this engagement are staff only and not counted in the report, 2 recorded as missed. The report does not tell the client.",
+    "3 log entries on this engagement are staff only, 2 recorded as missed. The client's copy leaves them out and does not say so.",
   );
   expect(notice).toHaveTextContent(
     "1 counted entry is no longer client visible, so the client's copy leaves it out.",

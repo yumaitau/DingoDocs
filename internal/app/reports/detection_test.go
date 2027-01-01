@@ -459,6 +459,9 @@ func TestFiguresSurviveAnOpenCodeBlock(t *testing.T) {
 		"in a list":         "1. Query:\n\n   ```\n   index=edr",
 		"longer than three": "````\n```\nindex=edr",
 		"closed":            "```\nindex=edr\n```",
+		"old line ends":     "```\rindex=edr\r```",
+		"closed, indented":  "   ```\n   index=edr\n   ```",
+		"blank lines first": "\n\n   ```\n   index=edr\n   ```",
 	} {
 		m := detectionModel(detectionEntries()...)
 		m.Sections[len(m.Sections)-1].Content = ptr(text)
