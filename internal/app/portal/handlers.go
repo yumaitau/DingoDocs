@@ -956,34 +956,36 @@ func (h *handlers) completeRetest(w http.ResponseWriter, r *http.Request) {
 }
 
 // adminAction: grant/revoke/visibility actions guarded by requirePermission.
-func (h *handlers) adminAction(w http.ResponseWriter, r *http.Request, permission authz.Permission, fn func(ctx context.Context, a authz.Actor, engagementID string, f form) error) {
+// It reports whether the change was committed.
+func (h *handlers) adminAction(w http.ResponseWriter, r *http.Request, permission authz.Permission, fn func(ctx context.Context, a authz.Actor, engagementID string, f form) error) bool {
 	if _, err := h.d.Auth.InternalContext(w, r); err != nil {
 		writeActionErr(w, r, err)
-		return
+		return false
 	}
 	engagementID, err := requireUUIDValue("engagementId", chi.URLParam(r, "id"))
 	if err != nil {
 		writeActionErr(w, r, err)
-		return
+		return false
 	}
 	a, _, err := h.d.Auth.RequirePermission(w, r, permission, engagementID)
 	if err != nil {
 		writeActionErr(w, r, err)
-		return
+		return false
 	}
 	f, err := readForm(r)
 	if err != nil {
 		writeActionErr(w, r, err)
-		return
+		return false
 	}
 	err = h.d.Auth.RunInOrganisation(r.Context(), a, func(ctx context.Context) error {
 		return fn(ctx, a, engagementID, f)
 	})
 	if err != nil {
 		writeActionErr(w, r, err)
-		return
+		return false
 	}
 	writeOK(w, nil)
+	return true
 }
 
 func (h *handlers) grantAccess(w http.ResponseWriter, r *http.Request) {
@@ -1028,13 +1030,18 @@ func (h *handlers) setFindingVisibility(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *handlers) setReportVisibility(w http.ResponseWriter, r *http.Request) {
-	h.adminAction(w, r, authz.FindingApprove, func(ctx context.Context, a authz.Actor, engagementID string, f form) error {
+	var evs []events.Event
+	committed := h.adminAction(w, r, authz.FindingApprove, func(ctx context.Context, a authz.Actor, engagementID string, f form) error {
 		versionID, err := f.uuid("reportVersionId")
 		if err != nil {
 			return err
 		}
-		return h.svc.SetReportVisibility(ctx, actorOf(a), engagementID, versionID, visibleFlag(f))
+		evs, err = h.svc.SetReportVisibility(ctx, actorOf(a), engagementID, versionID, visibleFlag(f))
+		return err
 	})
+	if committed {
+		emitAll(r.Context(), h.d, evs)
+	}
 }
 
 // ---- /api/portal/* -----------------------------------------------------------

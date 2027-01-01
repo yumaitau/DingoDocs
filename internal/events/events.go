@@ -38,6 +38,9 @@ type Event struct {
 	// WebhookOnly keeps the event out of inboxes and chat channels, for when
 	// another event already tells people the same thing.
 	WebhookOnly bool
+	// InboxOnly keeps the event out of chat channels and webhooks, for when an
+	// earlier event already told them the same thing.
+	InboxOnly bool
 	// ClientSafe: nil = default; true/false explicit (see TS docs).
 	ClientSafe *bool
 }

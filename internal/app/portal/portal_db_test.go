@@ -1354,7 +1354,8 @@ values ($1, $2, $3, 1, 'published', '{}', true, false, now(), $4)`, delVer, ids[
 		})
 		requireName(t, err, "PortalNotFoundError")
 		err = f.in(f.tester, func(ctx context.Context) error {
-			return f.svc.SetReportVisibility(ctx, ta, delEng, delVer, true)
+			_, err := f.svc.SetReportVisibility(ctx, ta, delEng, delVer, true)
+			return err
 		})
 		requireName(t, err, "PortalNotFoundError")
 	})
@@ -1561,7 +1562,8 @@ values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], id
 		})
 		requireName(t, err, "PortalNotFoundError")
 		err = f.in(f.tester, func(ctx context.Context) error {
-			return f.svc.SetReportVisibility(ctx, ta, delEng, delVersion, true)
+			_, err := f.svc.SetReportVisibility(ctx, ta, delEng, delVersion, true)
+			return err
 		})
 		requireName(t, err, "PortalNotFoundError")
 		err = f.in(f.tester, func(ctx context.Context) error {
@@ -1786,10 +1788,10 @@ values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], id
 			if err := f.svc.SetFindingVisibility(ctx, ta, ids["engagementA"], ids["findingDraft"], true); !isPortalNotFound(err) {
 				t.Fatalf("archived unpublished SetFindingVisibility = %v, want PortalNotFound", err)
 			}
-			if err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], false); err == nil || !strings.Contains(err.Error(), "read-only") {
+			if _, err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], false); err == nil || !strings.Contains(err.Error(), "read-only") {
 				t.Fatalf("archived SetReportVisibility = %v, want EngagementReadOnly", err)
 			}
-			if err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], newID(), true); !isPortalNotFound(err) {
+			if _, err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], newID(), true); !isPortalNotFound(err) {
 				t.Fatalf("archived missing version SetReportVisibility = %v, want PortalNotFound", err)
 			}
 			return nil
@@ -1820,7 +1822,7 @@ values ($1, $2, $3, $4, 'requested', 1, '{}', '{}')`, attemptID, ids["orgA"], id
 		f.exec(`update reports set status = 'archived' where id = $1`, ids["reportPublished"])
 		defer f.exec(`update reports set status = 'published' where id = $1`, ids["reportPublished"])
 		if err := f.in(f.tester, func(ctx context.Context) error {
-			if err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], true); !isPortalNotFound(err) {
+			if _, err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], true); !isPortalNotFound(err) {
 				t.Fatalf("SetReportVisibility on archived report = %v, want PortalNotFound", err)
 			}
 			admin, err := f.svc.GetAdministration(ctx, ids["orgA"], ids["engagementA"])
@@ -1870,7 +1872,7 @@ select $1, organisation_id, report_id, 2, 'draft', content, false from report_ve
 				t.Fatalf("expected both superseded shared v1 and draft v2 in GetAdministration, got %+v", admin.Reports)
 			}
 			// Staff can hide v1, and v1 remains listed as shareable superseded while v2 is draft.
-			if err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], false); err != nil {
+			if _, err := f.svc.SetReportVisibility(ctx, ta, ids["engagementA"], ids["reportPublishedVersion"], false); err != nil {
 				return err
 			}
 			admin, err = f.svc.GetAdministration(ctx, ids["orgA"], ids["engagementA"])

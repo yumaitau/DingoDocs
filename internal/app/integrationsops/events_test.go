@@ -82,6 +82,33 @@ func TestClientVisibleEventsReachOnlyThatEngagement(t *testing.T) {
 	}
 }
 
+// Staff, chat channels and webhooks heard about the report when it was
+// published, so sharing it later reaches only the client's inbox.
+func TestInboxOnlyClientEventSkipsStaffAndWebhooks(t *testing.T) {
+	a := newAudienceFixture(t)
+	title := "Report published: shared later " + uuid.NewString()
+	deliveries := func() (n int) {
+		if err := a.svc.D.DB.Pool.QueryRow(context.Background(), `select (select count(*) from webhook_deliveries where organisation_id = $1) + (select count(*) from notification_deliveries where organisation_id = $1)`, a.org).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := a.svc.D.DB.Pool.Exec(context.Background(), `insert into notification_channels (organisation_id, name, provider, enabled, configuration_encrypted) values ($1, 'Mail', 'smtp', true, '')`, a.org); err != nil {
+		t.Fatal(err)
+	}
+	before := deliveries()
+	(&Emitter{S: a.svc}).Emit(context.Background(), events.Event{
+		OrganisationID: a.org, ActorUserID: a.actor, EventType: "report.published", Title: title, EngagementID: a.engagementA,
+		Audience: events.AudienceClient, InboxOnly: true,
+	})
+	if got := a.recipients(title); !sameSet(got, a.clientA) {
+		t.Fatalf("recipients %v", got)
+	}
+	if after := deliveries(); after != before {
+		t.Fatalf("deliveries %d, want %d", after, before)
+	}
+}
+
 func TestInternalEngagementEventsSkipNonMembersAndClients(t *testing.T) {
 	a := newAudienceFixture(t)
 	title := "Finding F-001 transitioned " + uuid.NewString()

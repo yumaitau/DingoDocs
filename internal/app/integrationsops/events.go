@@ -86,6 +86,9 @@ func (e *Emitter) Emit(ctx context.Context, in events.Event) {
 			return s.insertInbox(ctx, in.OrganisationID, in.ActorUserID, in.EngagementID, eventType, title, actionURL, internal, client)
 		})
 	}
+	if in.InboxOnly {
+		return
+	}
 	guard("domain_event.webhook_failed", func(ctx context.Context) error {
 		payload := in.Payload
 		if payload == nil {

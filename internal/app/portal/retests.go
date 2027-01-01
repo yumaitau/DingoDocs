@@ -1030,8 +1030,13 @@ where id = $2 and organisation_id = $3 and engagement_id = $4 and deleted_at is 
 }
 
 // SetReportVisibility mirrors setReportPortalVisibility.
-func (s *Service) SetReportVisibility(ctx context.Context, a Actor, engagementID, versionID string, visible bool) error {
-	return s.D.DB.Tx(ctx, func(ctx context.Context) error {
+//
+// The returned events tell the client contacts about a version that is shared
+// for the first time. Publishing emits report.published too, but it reaches
+// clients only when the version was shared before it was published.
+func (s *Service) SetReportVisibility(ctx context.Context, a Actor, engagementID, versionID string, visible bool) ([]events.Event, error) {
+	var evs []events.Event
+	err := s.D.DB.Tx(ctx, func(ctx context.Context) error {
 		q := s.q(ctx)
 		var engStatus string
 		var archivedAt *time.Time
@@ -1066,10 +1071,12 @@ where id = $1 and organisation_id = $2 and engagement_id = $3 limit 1 for share`
 		if err != nil {
 			return err
 		}
-		var status string
-		err = q.QueryRow(ctx, `select status::text from report_versions
-where id = $1 and organisation_id = $2 and report_id = $3 limit 1 for update`,
-			versionID, a.OrganisationID, reportID).Scan(&status)
+		var status, title string
+		var wasVisible bool
+		err = q.QueryRow(ctx, `select rv.status::text, rv.client_visible, coalesce(nullif(rv.content->>'title', ''), r.title)
+from report_versions rv join reports r on r.id = rv.report_id and r.organisation_id = rv.organisation_id
+where rv.id = $1 and rv.organisation_id = $2 and rv.report_id = $3 limit 1 for update of rv`,
+			versionID, a.OrganisationID, reportID).Scan(&status, &wasVisible, &title)
 		if db.IsNoRows(err) || (err == nil && visible && (reportStatus == "archived" || !slices.Contains(portalReportStatuses, status))) {
 			return authz.PortalNotFound()
 		}
@@ -1086,9 +1093,32 @@ where id = $1 and organisation_id = $2 and report_id = $3 limit 1 for update`,
 		if visible {
 			action = "portal.report_shared"
 		}
+		if heading := sharedReportHeading(status); visible && !wasVisible && heading != "" {
+			evs = append(evs, events.Event{
+				OrganisationID: a.OrganisationID, ActorUserID: a.UserID, EngagementID: engagementID,
+				EventType: "report.published", Title: heading + title, ActionURL: "/reports/" + reportID,
+				Audience: events.AudienceClient, InboxOnly: true,
+			})
+		}
 		return s.insertAudit(ctx, audit.Event{
 			OrganisationID: a.OrganisationID, ActorID: a.UserID, Action: action, TargetType: "report_version", TargetID: versionID,
 			Metadata: map[string]any{"engagementId": engagementID},
 		})
 	})
+	if err != nil {
+		return nil, err
+	}
+	return evs, nil
+}
+
+// sharedReportHeading words the notice for a version the client can now open.
+// An approved version gets none: publishing it sends one.
+func sharedReportHeading(status string) string {
+	switch status {
+	case "published":
+		return "Report published: "
+	case "client_review":
+		return "Report ready for your review: "
+	}
+	return ""
 }

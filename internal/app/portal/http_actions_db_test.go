@@ -17,6 +17,7 @@ import (
 
 	"dingodocs/internal/app/portal"
 	"dingodocs/internal/app/reports"
+	"dingodocs/internal/events"
 	"dingodocs/internal/server"
 )
 
@@ -268,9 +269,36 @@ values ($1, 'finding', $2, 'mention', 'client', $3, $4)`, ids["orgA"], ids["find
 		if s := hf.scalar(t, `select action from audit_events where organisation_id = $1 and action = 'portal.report_hidden' and target_id = $2`, ids["orgA"], ids["reportPublishedVersion"]); s == "" {
 			t.Fatal("no audit row")
 		}
-		rec = hf.do("tester", "POST", base+"/set-report-visibility", `{"reportVersionId":"`+ids["reportPublishedVersion"]+`","visible":"true"}`, true)
-		if rec.Code != 200 {
-			t.Fatal(rec.Code, rec.Body.String())
+		// Publishing came first here, so sharing is what tells the client.
+		shared := func() (out []events.Event) {
+			for _, e := range hf.fx.Recorder.Events {
+				if e.EventType == "report.published" {
+					out = append(out, e)
+				}
+			}
+			return out
+		}
+		share := func(visible string) {
+			t.Helper()
+			rec := hf.do("tester", "POST", base+"/set-report-visibility", `{"reportVersionId":"`+ids["reportPublishedVersion"]+`","visible":"`+visible+`"}`, true)
+			if rec.Code != 200 {
+				t.Fatal(rec.Code, rec.Body.String())
+			}
+		}
+		// The retest above replaced this version: old news is not announced.
+		before := len(shared())
+		share("true")
+		if got := shared()[before:]; len(got) != 0 {
+			t.Fatalf("superseded version announced: %+v", got)
+		}
+		share("false")
+		hf.fx.Exec(t, `update report_versions set status = 'published' where id = $1`, ids["reportPublishedVersion"])
+		share("true")
+		share("true") // already shared, so nobody is told twice
+		hf.fx.Exec(t, `update report_versions set status = 'superseded' where id = $1`, ids["reportPublishedVersion"])
+		got := shared()[before:]
+		if len(got) != 1 || got[0].Audience != events.AudienceClient || !got[0].InboxOnly || got[0].EngagementID != ids["engagementA"] || !strings.HasPrefix(got[0].Title, "Report published: ") {
+			t.Fatalf("client notice after sharing: %+v", got)
 		}
 	})
 
