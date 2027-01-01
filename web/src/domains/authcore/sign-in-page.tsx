@@ -116,7 +116,11 @@ export function SignInForm({ providers }: { providers: PublicAuthProvider[] }) {
         callbackURL,
       });
       if (result.error) {
-        setError(result.error.message ?? "Unable to sign in");
+        setError(
+          result.error.code === "EMAIL_NOT_VERIFIED"
+            ? "Email not verified. Check your inbox for a new verification link. If none arrives, ask your administrator to check mail delivery."
+            : (result.error.message ?? "Unable to sign in"),
+        );
         return;
       }
       if ("twoFactorRedirect" in result.data) {

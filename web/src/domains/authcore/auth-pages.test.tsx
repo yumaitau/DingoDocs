@@ -119,6 +119,34 @@ describe("SignInPage", () => {
     expect(await screen.findByText("Engagements landing")).toBeTruthy();
   });
 
+  it("points an unverified person to the new verification link", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/sign-in/email")
+          ? new Response(
+              JSON.stringify({
+                code: "EMAIL_NOT_VERIFIED",
+                message: "Email not verified",
+              }),
+              { status: 403, headers: { "content-type": "application/json" } },
+            )
+          : jsonResponse({ signUpMode: "invite", providers: [] }),
+      ),
+    );
+    renderRoute("/sign-in", <Route path="/sign-in" element={<SignInPage />} />);
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "a@b.test" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "correct-horse-battery-staple" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Check your inbox for a new verification link/,
+    );
+  });
+
   it("re-enables the form when social sign-in returns an unsafe redirect URL", async () => {
     vi.stubGlobal(
       "fetch",
