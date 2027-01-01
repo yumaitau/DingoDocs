@@ -23,6 +23,64 @@ All 31 tools are live over stdio (`pnpm mcp` + `DINGODOCS_URL` or `DINGODOCS_API
 - **Notes & timeline:** `add_testing_note`, `list_notes`, `add_timeline_entry`, `list_timeline`
 - **Reports:** `create_report`, `transition_report`, `export_report`
 
+## Logging operations as they happen
+
+An agent can keep the operation log while an authorised engagement runs. It records what has been done. DingoDocs carries nothing out and gives no instructions.
+
+Use a key with `engagements:read` and `notes:write` (add `evidence:write` to upload files). Before logging, read the scope with `list_scope` and work only on targets in it.
+
+1. Log one entry per action, straight after it. Set `occurredAt` and `endedAt` in UTC. Without `occurredAt` the entry gets the current time.
+2. Fill `operator` with the person responsible, not the name of the agent. Add `sourceHost`, `destinationHost` and `tool`: without a source, the entry can't be compared with the rules of engagement.
+3. Keep passwords, tokens and personal data out of `commands` and `commandOutput`. Shorten output to what proves the result. Everyone on the engagement can read the log, and the audit log keeps earlier versions.
+4. Upload screenshots or terminal output with `capture_evidence` and pass the returned IDs as `evidenceIds`.
+5. Set `detectionStatus` only from what the defenders reported. Leave it out if nobody has said.
+6. Leave `clientVisible` out. A person decides what the client sees.
+
+A command on a host in scope, with its ATT&CK technique:
+
+```json
+{
+  "name": "add_timeline_entry",
+  "arguments": {
+    "engagementId": "<engagement uuid>",
+    "phase": "Discovery",
+    "description": "Listed the open ports of the file server agreed for this test.",
+    "occurredAt": "2026-08-03T01:10:00Z",
+    "endedAt": "2026-08-03T01:14:00Z",
+    "operator": "Alex Chen",
+    "sourceHost": "203.0.113.10",
+    "destinationHost": "files01.client.example",
+    "tool": "nmap",
+    "commands": "nmap -sT files01.client.example",
+    "attackMappings": "T1046",
+    "evidenceIds": ["<evidence uuid from capture_evidence>"]
+  }
+}
+```
+
+An agreed detection test, after the defenders confirmed what they saw:
+
+```json
+{
+  "name": "add_timeline_entry",
+  "arguments": {
+    "engagementId": "<engagement uuid>",
+    "phase": "Detection exercise",
+    "description": "Signed in to the test account outside its usual hours, as agreed with the client.",
+    "occurredAt": "2026-08-04T10:00:00Z",
+    "operator": "Alex Chen",
+    "sourceHost": "203.0.113.10",
+    "destinationHost": "vpn.client.example",
+    "attackMappings": "T1078",
+    "detectionStatus": "alerted",
+    "timeToDetectSeconds": 540,
+    "detectionNotes": "The client's operations centre raised a ticket after nine minutes."
+  }
+}
+```
+
+To read the log back, call `list_timeline` with the same engagement, for example with `"operator": "Alex Chen"`. Compare `pagination.total` with the number of entries received and ask for the next `page` when there are more. `rulesCheck.result` says `outside`, `not_checked` or `within`. Report `outside` to a person at once, and never describe `not_checked` as within the rules.
+
 ## CLI and CI gate
 
 Export or import findings and templates as a YAML document stream and fail CI pipelines when severity exceeds a threshold:

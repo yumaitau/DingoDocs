@@ -209,3 +209,46 @@ func TestCaptureEvidenceDefaultsToRestrictedWhenRestrictionReasonProvided(t *tes
 		t.Fatalf("expected restricted default when restrictionReason is set, got: %q", bodies[1])
 	}
 }
+
+// An agent's filters and every log field reach the API unchanged.
+func TestTimelineToolsPassEveryField(t *testing.T) {
+	const engagement = "00000000-0000-4000-8000-000000000001"
+	call := func(name, arguments string, scopes ...string) string {
+		t.Helper()
+		request, err := jsonv.Decode([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":` + arguments + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := Handle(context.Background(), request, NewClient(startEcho(t), fixtureKey), Principal{Scopes: scopes}, Options{})
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		return jsonv.Stringify(res, "")
+	}
+	entry := `{"engagementId":"` + engagement + `","phase":"Lateral movement","description":"Logged on","occurredAt":"2026-08-03T02:00:00Z","endedAt":"2026-08-03T02:05:00Z","operator":"alice","sourceHost":"203.0.113.10","destinationHost":"dc01","tool":"ssh","commands":"ssh dc01","commandOutput":"ok","attackMappings":"T1021.004","detectionStatus":"missed","detectionNotes":"none","timeToDetectSeconds":0,"evidenceIds":["` + engagement + `"]}`
+	got := call("add_timeline_entry", entry, "notes:write")
+	for _, want := range []string{"endedAt", "operator", "203.0.113.10", "destinationHost", "commandOutput", "missed", "detectionNotes", "timeToDetectSeconds", "evidenceIds"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s did not reach the API: %s", want, got)
+		}
+	}
+	if got := call("add_timeline_entry", entry, "engagements:read"); strings.Contains(got, "203.0.113.10") || !strings.Contains(got, "notes:write") {
+		t.Errorf("a key without notes:write was not refused: %s", got)
+	}
+	got = call("list_timeline", `{"engagementId":"`+engagement+`","operator":"alice & bob","pageSize":5}`, "engagements:read")
+	if !strings.Contains(got, "operator=alice+%26+bob") || !strings.Contains(got, "pageSize=5") {
+		t.Errorf("filters: %s", got)
+	}
+}
+
+func TestListTimelineReportsTheFullTotal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"1"}],"pagination":{"page":1,"pageSize":1,"total":240},"requestId":null}`))
+	}))
+	defer srv.Close()
+	got, err := NewClient(srv.URL, fixtureKey).ListTimeline(context.Background(), jsonv.NewObject("engagementId", "x", "pageSize", 1))
+	if err != nil || jsonv.Stringify(got, "") != `{"data":[{"id":"1"}],"pagination":{"page":1,"pageSize":1,"total":240}}` {
+		t.Fatalf("%v %v", jsonv.Stringify(got, ""), err)
+	}
+}

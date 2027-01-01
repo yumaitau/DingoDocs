@@ -35,7 +35,7 @@ type API interface {
 	UpdateFinding(ctx context.Context, findingID string, patch *jsonv.Object) (any, error)
 	ListNotes(ctx context.Context, engagementID string) (any, error)
 	AddNote(ctx context.Context, input *jsonv.Object) (any, error)
-	ListTimeline(ctx context.Context, engagementID string) (any, error)
+	ListTimeline(ctx context.Context, input *jsonv.Object) (any, error)
 	AddTimelineEntry(ctx context.Context, input *jsonv.Object) (any, error)
 	ListAssets(ctx context.Context, engagementID string) (any, error)
 	CreateAsset(ctx context.Context, input *jsonv.Object) (any, error)
@@ -231,8 +231,18 @@ func (c *Client) AddNote(ctx context.Context, input *jsonv.Object) (any, error) 
 	return c.jsonRequest(ctx, "engagements/"+url.PathEscape(str(input, "engagementId"))+"/notes", "POST", body)
 }
 
-func (c *Client) ListTimeline(ctx context.Context, engagementID string) (any, error) {
-	return c.request(ctx, "engagements/"+url.PathEscape(engagementID)+"/timeline", "GET", nil, "")
+func (c *Client) ListTimeline(ctx context.Context, input *jsonv.Object) (any, error) {
+	query := url.Values{}
+	for _, key := range []string{"operator", "sourceHost", "destinationHost", "tool", "page", "pageSize"} {
+		if value, ok := input.Get(key); ok {
+			query.Set(key, jsonv.JSString(value))
+		}
+	}
+	path := "engagements/" + url.PathEscape(str(input, "engagementId")) + "/timeline"
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	return c.requestPage(ctx, path)
 }
 
 func (c *Client) AddTimelineEntry(ctx context.Context, input *jsonv.Object) (any, error) {
@@ -593,6 +603,29 @@ func (c *Client) requestRaw(ctx context.Context, path, method string, body []byt
 }
 
 func (c *Client) request(ctx context.Context, path, method string, body []byte, contentType string) (any, error) {
+	obj, err := c.requestObject(ctx, path, method, body, contentType)
+	if err != nil {
+		return nil, err
+	}
+	data, _ := obj.Get("data")
+	return data, nil
+}
+
+// requestPage keeps the pagination beside the data, so that a caller can see
+// when it holds only part of a list.
+func (c *Client) requestPage(ctx context.Context, path string) (any, error) {
+	obj, err := c.requestObject(ctx, path, "GET", nil, "")
+	if err != nil {
+		return nil, err
+	}
+	data, _ := obj.Get("data")
+	if pagination, ok := obj.Get("pagination"); ok {
+		return jsonv.NewObject("data", data, "pagination", pagination), nil
+	}
+	return data, nil
+}
+
+func (c *Client) requestObject(ctx context.Context, path, method string, body []byte, contentType string) (*jsonv.Object, error) {
 	status, parsed, err := c.requestRaw(ctx, path, method, body, contentType)
 	if err != nil {
 		return nil, err
@@ -610,9 +643,8 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 	if !isObj {
 		return nil, errors.New("DingoDocs API returned an invalid response")
 	}
-	data, has := obj.Get("data")
-	if !has {
+	if _, has := obj.Get("data"); !has {
 		return nil, errors.New("DingoDocs API returned an invalid response")
 	}
-	return data, nil
+	return obj, nil
 }

@@ -1,5 +1,19 @@
 # Upgrade and rollback runbook
 
+## Operation log: files, comparison and handover (migration 0024)
+
+Migration `0024_operation_log_record` adds a `version` column to `timeline_events` (existing entries start at 1) and the table `timeline_event_evidence` with the same tenant isolation as other engagement records. It rewrites no existing text and needs no new setting. Follow the standard procedure below. Save open timeline edits before the cutover and reload afterwards.
+
+Check after the upgrade:
+
+1. Open **Timeline** on a current engagement and choose **Deconfliction**. Expect many entries under **Not checked** if permitted times were written as free text. To have them compared, create and approve a new rules version in the [form DingoDocs can read](user-guide.md#compare-the-log-with-the-rules-of-engagement). It applies to activity from its approval onwards.
+2. The **unlisted RoE source** mark now accepts networks and address ranges, and uses the version of the rules approved at the time. Some marks will disappear or appear for that reason. Rules that were never approved no longer count.
+3. Scripts that import oplog CSV files must supply a start time in every row. Earlier releases silently used the time of the import. Look for earlier imports whose entries all carry the same time, and correct them.
+4. `GET /api/v1/engagements/{id}/timeline` now also returns `pagination`. The default page still holds 100 entries.
+5. Organisation exports now contain the operation log. Exports made before this upgrade don't. Take a new one if an export is part of your records.
+
+To go back, stop the new process and start the previous binary on the same database. It ignores the new column and table, and entries stay readable. While it runs, file links are not shown, and corrections do not raise `version`. Nothing needs to be cleared. An organisation export from the new release can be imported by the older one, which leaves the log out.
+
 ## Staff and portal handovers
 
 The move from `7b97bae` to `2953153` and the handover fixes use the same schema. No new settings or migration are required. Follow the standard procedure below. Save open edits, record saved view names and the report version and formats for each queued export. A tab left open still runs the earlier interface. Reload after saving to pick up the new editor and account warnings.
@@ -53,7 +67,7 @@ DATABASE_URL="$DATABASE_URL" dingodocs migrate status
 
 Database migrations are forward-only; DingoDocs does not run down-migrations against production data.
 
-- **When the new release added only backward-compatible nullable columns or indexes** (for example `0018_finding_severity_locked`, `0019_oplog_timeline`, `0020_report_template_switch_undo`, `0021_report_review_baseline`, and `0022_report_render_fencing`) and no irreversible data transformation occurred:
+- **When the new release added only backward-compatible columns, tables or indexes** (for example `0018_finding_severity_locked`, `0019_oplog_timeline`, `0020_report_template_switch_undo`, `0021_report_review_baseline`, `0022_report_render_fencing`, and `0024_operation_log_record`) and no irreversible data transformation occurred:
   1. Stop the new application instances.
   2. Before redeploying an older binary that does not maintain transient review/render columns, clear the columns added by any applied migrations (after rehearsing on a restored copy):
      - If `0021_report_review_baseline` was applied: `UPDATE report_versions SET review_baseline = NULL WHERE review_baseline IS NOT NULL;`

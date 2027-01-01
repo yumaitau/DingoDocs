@@ -267,7 +267,7 @@ var Tools = []*Tool{
 	},
 	{
 		Name: "add_timeline_entry", Title: "Add a timeline entry",
-		Description:    "Record what happened during testing. Timeline entries default to internal and are not client-visible.",
+		Description:    "Record what happened during testing, as an operation log entry: when it started and ended, who did it, from which host to which host, with which tool, the command and its output, ATT&CK technique IDs, and whether the client's defenders noticed. Record only authorised work that has taken place. Entries default to internal and are not client-visible.",
 		RequiredScopes: []string{"notes:write"}, Annotations: writes,
 		InputSchema: Obj(
 			F("engagementId", uuid()),
@@ -277,6 +277,16 @@ var Tools = []*Tool{
 			F("commands", Str().Trim().Min(1).Max(20_000).Opt()),
 			F("clientVisible", Bool().Opt()),
 			F("attackMappings", Str().Trim().Max(2_000).Opt()),
+			F("endedAt", Str().DateTime().Opt()),
+			F("operator", Str().Trim().Max(120).Opt()),
+			F("sourceHost", Str().Trim().Max(240).Opt()),
+			F("destinationHost", Str().Trim().Max(240).Opt()),
+			F("tool", Str().Trim().Max(120).Opt()),
+			F("commandOutput", Str().Trim().Max(20_000).Opt()),
+			F("detectionStatus", Enum("detected", "alerted", "blocked", "missed", "not_tested").Opt()),
+			F("detectionNotes", Str().Trim().Max(20_000).Opt()),
+			F("timeToDetectSeconds", Int().Min(0).Max(315_360_000).Opt()),
+			F("evidenceIds", Arr(uuid()).Max(50).Opt().Describe("Evidence already captured on this engagement")),
 		),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
 			return api.AddTimelineEntry(ctx, in)
@@ -284,11 +294,19 @@ var Tools = []*Tool{
 	},
 	{
 		Name: "list_timeline", Title: "List timeline entries",
-		Description:    "List testing timeline events for an engagement.",
+		Description:    "List an engagement's operation log, newest first, with linked evidence and the comparison with the approved rules of engagement. Filter by operator, host or tool. pagination.total is the full number of matching entries; ask for the next page when it is larger than the page returned.",
 		RequiredScopes: []string{"engagements:read"}, Annotations: readOnly,
-		InputSchema: engagementOnly(),
+		InputSchema: Obj(
+			F("engagementId", uuid()),
+			F("operator", Str().Trim().Min(1).Max(120).Opt()),
+			F("sourceHost", Str().Trim().Min(1).Max(240).Opt()),
+			F("destinationHost", Str().Trim().Min(1).Max(240).Opt()),
+			F("tool", Str().Trim().Min(1).Max(120).Opt()),
+			F("page", Int().Min(1).Max(100_000).Opt()),
+			F("pageSize", Int().Min(1).Max(100).Opt()),
+		),
 		Call: func(ctx context.Context, api API, in *jsonv.Object) (any, error) {
-			return api.ListTimeline(ctx, argString(in, "engagementId"))
+			return api.ListTimeline(ctx, in)
 		},
 	},
 	{

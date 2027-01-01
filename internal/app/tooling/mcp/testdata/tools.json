@@ -673,7 +673,7 @@
   {
     "name": "add_timeline_entry",
     "title": "Add a timeline entry",
-    "description": "Record what happened during testing. Timeline entries default to internal and are not client-visible.",
+    "description": "Record what happened during testing, as an operation log entry: when it started and ended, who did it, from which host to which host, with which tool, the command and its output, ATT&CK technique IDs, and whether the client's defenders noticed. Record only authorised work that has taken place. Entries default to internal and are not client-visible.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -708,6 +708,60 @@
         "attackMappings": {
           "type": "string",
           "maxLength": 2000
+        },
+        "endedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "operator": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sourceHost": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "destinationHost": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "tool": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "commandOutput": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "detectionStatus": {
+          "type": "string",
+          "enum": [
+            "detected",
+            "alerted",
+            "blocked",
+            "missed",
+            "not_tested"
+          ]
+        },
+        "detectionNotes": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "timeToDetectSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 315360000
+        },
+        "evidenceIds": {
+          "description": "Evidence already captured on this engagement",
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
         }
       },
       "required": [
@@ -729,7 +783,7 @@
   {
     "name": "list_timeline",
     "title": "List timeline entries",
-    "description": "List testing timeline events for an engagement.",
+    "description": "List an engagement's operation log, newest first, with linked evidence and the comparison with the approved rules of engagement. Filter by operator, host or tool. pagination.total is the full number of matching entries; ask for the next page when it is larger than the page returned.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -737,6 +791,36 @@
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "operator": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sourceHost": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "destinationHost": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
         }
       },
       "required": [

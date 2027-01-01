@@ -2374,7 +2374,7 @@
     },
     "/engagements/{id}/timeline": {
       "get": {
-        "summary": "List the latest 100 testing timeline events",
+        "summary": "List the operation log, newest first",
         "security": [
           {
             "bearerAuth": [
@@ -2394,6 +2394,61 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "operator",
+            "in": "query",
+            "description": "Operator, ignoring case. An entry without an operator belongs to its author.",
+            "schema": {
+              "type": "string",
+              "maxLength": 240
+            }
+          },
+          {
+            "name": "sourceHost",
+            "in": "query",
+            "description": "Source host, ignoring case",
+            "schema": {
+              "type": "string",
+              "maxLength": 240
+            }
+          },
+          {
+            "name": "destinationHost",
+            "in": "query",
+            "description": "Destination host, ignoring case",
+            "schema": {
+              "type": "string",
+              "maxLength": 240
+            }
+          },
+          {
+            "name": "tool",
+            "in": "query",
+            "description": "Tool, ignoring case",
+            "schema": {
+              "type": "string",
+              "maxLength": 240
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
           }
         ],
         "responses": {
@@ -2402,26 +2457,22 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data",
-                    "requestId"
-                  ],
-                  "properties": {
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/TimelineEvent"
-                      }
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/PaginatedResponse"
                     },
-                    "requestId": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "The X-Request-Id sent with the request, or null when none was sent. The X-Request-Id response header is always set."
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/TimelineEvent"
+                          }
+                        }
+                      }
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -4383,7 +4434,7 @@
           "occurredAt": {
             "type": "string",
             "format": "date-time",
-            "description": "UTC timestamp ending in Z. Defaults to the current time."
+            "description": "When the activity happened: a UTC timestamp ending in Z. Defaults to the current time."
           },
           "commands": {
             "type": "string",
@@ -4399,6 +4450,59 @@
             "type": "string",
             "maxLength": 2000,
             "description": "MITRE ATT&CK technique IDs such as T1190 or T1059.001, separated by spaces or commas. Other text is ignored and the first 20 IDs are kept."
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp ending in Z, not before occurredAt"
+          },
+          "operator": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "sourceHost": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "destinationHost": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "tool": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "commandOutput": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "detectionStatus": {
+            "type": "string",
+            "enum": [
+              "detected",
+              "alerted",
+              "blocked",
+              "missed",
+              "not_tested"
+            ]
+          },
+          "detectionNotes": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "timeToDetectSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 315360000
+          },
+          "evidenceIds": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Evidence of the same engagement that the caller may open"
           }
         }
       },
@@ -5827,7 +5931,10 @@
           "consultantId",
           "attackMappings",
           "clientVisible",
-          "createdAt"
+          "createdAt",
+          "version",
+          "evidence",
+          "unavailableEvidence"
         ],
         "properties": {
           "id": {
@@ -5874,6 +5981,130 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "sourceHost": {
+            "type": "string"
+          },
+          "destinationHost": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "commandOutput": {
+            "type": "string"
+          },
+          "detectionStatus": {
+            "type": "string",
+            "enum": [
+              "detected",
+              "alerted",
+              "blocked",
+              "missed",
+              "not_tested"
+            ]
+          },
+          "detectionNotes": {
+            "type": "string"
+          },
+          "timeToDetectSeconds": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "evidence": {
+            "type": "array",
+            "description": "Linked files the caller may open",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "filename",
+                "mediaType",
+                "sha256"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mediaType": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "unavailableEvidence": {
+            "type": "integer",
+            "description": "Linked files that are restricted, still being scanned, quarantined or removed. They are counted, not named."
+          },
+          "rulesCheck": {
+            "$ref": "#/components/schemas/RulesCheck"
+          }
+        }
+      },
+      "RulesCheck": {
+        "type": "object",
+        "description": "Comparison with the rules of engagement approved at the time. not_checked means no comparison was possible and is never a pass.",
+        "required": [
+          "result",
+          "rulesVersion",
+          "source",
+          "sourceReason",
+          "time",
+          "timeReason"
+        ],
+        "properties": {
+          "result": {
+            "type": "string",
+            "enum": [
+              "outside",
+              "not_checked",
+              "within"
+            ]
+          },
+          "rulesVersion": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "listed",
+              "unlisted",
+              "not_checked"
+            ]
+          },
+          "sourceReason": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string",
+            "enum": [
+              "within",
+              "outside",
+              "not_checked"
+            ]
+          },
+          "timeReason": {
+            "type": "string"
           }
         }
       },

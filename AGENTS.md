@@ -51,6 +51,15 @@ export-findings | import-findings | export-templates | gate`.
    tasks (`list_tasks`, `create_task`, `update_task`), runbooks (`complete_runbook_step`),
    time (`log_time`), and reports (`create_report`, `transition_report`, `export_report`).
    Stdio: `dingodocs mcp` (`pnpm mcp`); HTTP JSON-RPC: `POST /api/mcp`.
+   Operation log: `add_timeline_entry` takes operator, source and destination host, tool, output,
+   times, detection outcome and `evidenceIds`; `list_timeline` filters by operator, host and tool.
+   Log authorised work after it happened, name the responsible person as operator, keep secrets
+   out, leave `clientVisible` to a person, and never report `rulesCheck` `not_checked` as a pass.
+   Example 1: after a port scan of a host in scope, log `phase` "Discovery", `tool` "nmap",
+   `sourceHost`, `destinationHost`, `attackMappings` "T1046", start and end in UTC.
+   Example 2: after an agreed detection test, log the same fields plus `detectionStatus`
+   "alerted" and `timeToDetectSeconds`, once the defenders have confirmed them.
+   Full calls: `docs/agent-workflows.md` ("Logging operations as they happen").
 4. Humans own peer review, QA, and client visibility; MCP transition tools refuse
    approval/publication states for every key type.
 5. CI: `dingodocs export-findings --engagement <uuid> --out findings.yaml`

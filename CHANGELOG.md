@@ -4,6 +4,16 @@ All notable user-facing, operational, and security changes to DingoDocs are reco
 
 ## Unreleased (January 2027)
 
+### Operation log
+
+- Timeline entries can hold links to evidence files and recordings. The links survive edits and appear in the oplog CSV with file name and SHA-256 hash. Files a reader may not open are counted, never named.
+- Filter the log by operator, source host, destination host and tool, together with the search box.
+- **Deconfliction** on the Timeline tab compares every entry with the source addresses and permitted times of the rules of engagement approved at the time. Anything that can't be compared is shown as **Not checked**. A separate CSV for the client's defenders leaves out commands, output and descriptions.
+- Saving over a colleague's newer correction is refused. The audit log now keeps the full content of a removed entry.
+- The oplog CSV import refuses rows without a start time. Earlier releases silently gave them the time of the import.
+- Organisation exports and handovers now include the operation log, which earlier releases left out.
+- The MCP tool `add_timeline_entry` accepts every field of the web form, and `list_timeline` has filters and a total. See [Logging operations as they happen](docs/agent-workflows.md#logging-operations-as-they-happen). Migration `0024` is required.
+
 ### Finding and client handovers
 
 - An engagement refresh now keeps a tester’s unsaved finding text and original version. A conflict warns the tester to copy and compare before reloading.
