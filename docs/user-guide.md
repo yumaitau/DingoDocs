@@ -73,12 +73,16 @@ Choose **Edit**, change the entry and save. If a colleague saved the same entry 
 
 Narrow the log by operator, source host, destination host, tool, audience or detection outcome, together with the search box. **Not recorded** finds entries where the value is missing. The line below the filters shows how many of all entries match. **Download oplog CSV** always contains the complete log, whatever the filters show. Its **Evidence** column lists each file's name and SHA-256 hash.
 
+![Timeline with filters by operator, hosts and tool, and an entry with two linked files](screenshots/operation-log.png)
+
 ### Compare the log with the rules of engagement
 
 1. On **Timeline**, choose **Deconfliction**.
 2. Read the three figures: entries outside the rules, entries not checked, and entries within the rules. The list below shows the first two groups, each with the rule it was compared with.
 3. Correct an entry that was recorded wrongly. If the work really was outside the rules, follow the escalation procedure you agreed with the client.
 4. **Download deconfliction CSV** gives the client's defenders every entry with its result, in UTC, so they can tell your work from a real intrusion. It leaves out descriptions, commands, output, notes and file names. Check operator names, hosts and tools before you send it. Each download is recorded in the audit log.
+
+![Deconfliction view with one entry outside the rules and one that could not be checked](screenshots/deconfliction.png)
 
 Each entry is compared with the version of the rules that was approved when the activity happened. If the first approval came later, that version is used and the entry says so. Rules that were never approved are not used.
 
