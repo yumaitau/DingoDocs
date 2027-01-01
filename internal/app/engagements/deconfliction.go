@@ -120,6 +120,9 @@ func deconflictionCSV(entries []TimelineEvent) ([]byte, error) {
 		}
 		if e.RulesCheck.RulesVersion != nil {
 			version = strconv.Itoa(*e.RulesCheck.RulesVersion)
+			if e.RulesCheck.ApprovedLater {
+				version += " (approved after this activity)"
+			}
 		}
 		var mappings []string
 		_ = json.Unmarshal([]byte(e.AttackMappings), &mappings)

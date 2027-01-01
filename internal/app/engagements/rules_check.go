@@ -27,14 +27,17 @@ type RulesCheck struct {
 	// Result is outside, not_checked or within, taking both checks together.
 	Result       string `json:"result"`
 	RulesVersion *int   `json:"rulesVersion"`
-	Source       string `json:"source"`
-	SourceReason string `json:"sourceReason"`
-	Time         string `json:"time"`
-	TimeReason   string `json:"timeReason"`
+	// ApprovedLater: no version had been approved yet, so the first one that
+	// was approved afterwards is used.
+	ApprovedLater bool   `json:"approvedLater"`
+	Source        string `json:"source"`
+	SourceReason  string `json:"sourceReason"`
+	Time          string `json:"time"`
+	TimeReason    string `json:"timeReason"`
 }
 
 // checkRules picks the version that was approved when the activity happened.
-// Rules approved only afterwards are still compared, and the reason says so.
+// Rules approved only afterwards are still compared, and marked.
 func checkRules(rules []Rules, e TimelineEvent) RulesCheck {
 	var inForce, first *Rules
 	for i := range rules {
@@ -54,20 +57,17 @@ func checkRules(rules []Rules, e TimelineEvent) RulesCheck {
 		const none = "No approved rules of engagement."
 		return RulesCheck{Result: checkNot, Source: checkNot, SourceReason: none, Time: checkNot, TimeReason: none}
 	}
-	note := ""
-	if inForce == nil {
+	later := inForce == nil
+	if later {
 		inForce = first
-		note = fmt.Sprintf(" Version %d was approved after this activity.", first.Version)
 	}
-	out := RulesCheck{RulesVersion: &inForce.Version}
+	out := RulesCheck{RulesVersion: &inForce.Version, ApprovedLater: later}
 	out.Source, out.SourceReason = checkSource(inForce.SourceIPAddresses, deref(e.SourceHost))
 	var ended *time.Time
 	if e.EndedAt != nil {
 		ended = &e.EndedAt.Time
 	}
 	out.Time, out.TimeReason = checkTimes(deref(inForce.PermittedTestTimes), e.OccurredAt.Time, ended)
-	out.SourceReason += note
-	out.TimeReason += note
 	switch {
 	case out.Source == checkUnlist || out.Time == checkOutside:
 		out.Result = checkOutside

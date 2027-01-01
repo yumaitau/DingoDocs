@@ -2327,7 +2327,7 @@ describe("Managed engagement workspace sections", () => {
           entry("two", {
             operator: "Bob",
             tool: "Sliver",
-            rulesCheck: check("outside", "outside"),
+            rulesCheck: { ...check("outside", "outside"), approvedLater: true },
           }),
           entry("three", {
             operator: "ALICE",
@@ -2406,6 +2406,11 @@ describe("Managed engagement workspace sections", () => {
       const draft = (await screen.findAllByLabelText("Description"))[0]!;
       fireEvent.change(draft, { target: { value: "Half written" } });
       fireEvent.click(screen.getByRole("button", { name: "Deconfliction" }));
+      expect(
+        screen.getByText(
+          "Rules of engagement version 2, approved after this activity",
+        ),
+      ).toBeVisible();
       expect(screen.getByText("1 outside the rules")).toBeVisible();
       expect(screen.getByText("1 not checked")).toBeVisible();
       expect(screen.getByText("1 within the rules")).toBeVisible();

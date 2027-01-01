@@ -6064,6 +6064,7 @@
         "required": [
           "result",
           "rulesVersion",
+          "approvedLater",
           "source",
           "sourceReason",
           "time",
@@ -6083,6 +6084,10 @@
               "integer",
               "null"
             ]
+          },
+          "approvedLater": {
+            "type": "boolean",
+            "description": "The version was approved only after the activity, because none had been approved yet"
           },
           "source": {
             "type": "string",

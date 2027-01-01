@@ -80,7 +80,7 @@ Narrow the log by operator, source host, destination host, tool, audience or det
 3. Correct an entry that was recorded wrongly. If the work really was outside the rules, follow the escalation procedure you agreed with the client.
 4. **Download deconfliction CSV** gives the client's defenders every entry with its result, in UTC, so they can tell your work from a real intrusion. It leaves out descriptions, commands, output, notes and file names. Check operator names, hosts and tools before you send it. Each download is recorded in the audit log.
 
-Each entry is compared with the version of the rules that was approved when the activity happened. If the first approval came later, that version is used and the reason says so. Rules that were never approved are not used.
+Each entry is compared with the version of the rules that was approved when the activity happened. If the first approval came later, that version is used and the entry says so. Rules that were never approved are not used.
 
 **Not checked** means DingoDocs could not compare the entry. It doesn't mean the entry is fine. This happens when:
 

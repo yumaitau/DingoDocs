@@ -134,6 +134,9 @@ export function Deconfliction({
             {entry.rulesCheck?.rulesVersion ? (
               <p className="mt-2 text-xs text-slate-500">
                 Rules of engagement version {entry.rulesCheck.rulesVersion}
+                {entry.rulesCheck.approvedLater
+                  ? ", approved after this activity"
+                  : ""}
               </p>
             ) : null}
           </article>

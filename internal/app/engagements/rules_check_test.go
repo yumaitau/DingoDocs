@@ -107,7 +107,7 @@ func TestCheckRulesUsesTheVersionInForce(t *testing.T) {
 		{1, 1, "203.0.113.10", checkWithin, true},
 	} {
 		got := checkRules(rules, TimelineEvent{OccurredAt: when(c.day), SourceHost: text(c.source)})
-		if got.Result != c.result || *got.RulesVersion != c.version || strings.Contains(got.SourceReason, "approved after") != c.later {
+		if got.Result != c.result || *got.RulesVersion != c.version || got.ApprovedLater != c.later {
 			t.Errorf("day %d from %s => %+v", c.day, c.source, got)
 		}
 	}

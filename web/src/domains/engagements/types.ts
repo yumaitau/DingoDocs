@@ -163,6 +163,7 @@ export type TimelineEvent = {
 export type RulesCheck = {
   result: "outside" | "not_checked" | "within";
   rulesVersion: number | null;
+  approvedLater?: boolean;
   source: "listed" | "unlisted" | "not_checked";
   sourceReason: string;
   time: "within" | "outside" | "not_checked";
