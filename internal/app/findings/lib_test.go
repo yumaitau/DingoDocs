@@ -185,6 +185,17 @@ func TestQaLint(t *testing.T) {
 	}
 }
 
+func TestQaLintLinkedPicture(t *testing.T) {
+	fix, linked, plain := "Fix it", "Seen here:\n\n![](https://app.example/api/v1/evidence/1/preview)", "Arrays such as a[0](x) are fine!"
+	issues := LintFindings([]QaFindingInput{
+		{ID: "f1", Identifier: "F-001", Remediation: &fix, TechnicalDetail: &linked},
+		{ID: "f2", Identifier: "F-002", Remediation: &fix, TechnicalDetail: &plain},
+	}, nil)
+	if len(issues) != 1 || issues[0].Code != "linked_picture" || issues[0].FindingID != "f1" {
+		t.Fatalf("%+v", issues)
+	}
+}
+
 func env(values map[string]string) func(string) string {
 	return func(k string) string { return values[k] }
 }

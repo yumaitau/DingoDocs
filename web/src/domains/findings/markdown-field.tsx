@@ -527,7 +527,9 @@ export function MarkdownField({
                 type="button"
                 onClick={() => {
                   if (!editor) return;
-                  const raw = window.prompt("Screenshot URL (http or https)");
+                  const raw = window.prompt(
+                    "Screenshot URL (http or https). The picture shows in this editor only: reports print its address. To show it in a report, add a Screenshot block under Write report.",
+                  );
                   if (!raw) return;
                   const src = safeImageUrl(raw);
                   if (!src) return;

@@ -136,6 +136,10 @@ type QaLintIssue struct {
 
 var placeholderPattern = regexp.MustCompile(`(?i)\b(TODO|TBD|XXXX)\b`)
 
+// linkedPicturePattern finds Markdown pictures. Report exports never fetch
+// them, so the client would read the raw address instead.
+var linkedPicturePattern = regexp.MustCompile(`!\[[^\]]*\]\(`)
+
 func narrativeBlob(f QaFindingInput) string {
 	var parts []string
 	for _, p := range []*string{f.Remediation, f.TechnicalDetail, f.ExecutiveSummary, f.ReproductionSteps,
@@ -168,6 +172,9 @@ func LintFindings(findings []QaFindingInput, evidenceIDs []string) []QaLintIssue
 		blob := narrativeBlob(f)
 		if placeholderPattern.MatchString(blob) {
 			issues = append(issues, QaLintIssue{f.ID, f.Identifier, "placeholder_token", f.Identifier + " still contains TODO/TBD/XXXX placeholders"})
+		}
+		if linkedPicturePattern.MatchString(blob) {
+			issues = append(issues, QaLintIssue{f.ID, f.Identifier, "linked_picture", f.Identifier + " links to a picture. Reports print the address instead, so add a Screenshot block to the report and remove the link"})
 		}
 		for _, id := range evidenceIDs {
 			if strings.Contains(blob, id) {
