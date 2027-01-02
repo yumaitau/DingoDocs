@@ -664,6 +664,9 @@ func (e *Engine) changePassword(c *rc) (any, error) {
 	}
 	var created *sessionRow
 	err = e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		if err := e.lockSession(ctx, s.User.ID, s.Session.Token); err != nil {
+			return err
+		}
 		if revokeOthers {
 			if err := e.deleteUserSessions(ctx, c.r, s.User.ID); err != nil {
 				return err

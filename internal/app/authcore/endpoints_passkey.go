@@ -349,11 +349,10 @@ func (e *Engine) passkeyVerifyRegistration(c *rc) (any, error) {
 	}
 	userVerified := flags.HasUserVerified()
 	err = e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-		// Again under the row lock: a factor may have been added meanwhile.
-		var uid string
-		if err := e.q(ctx).QueryRow(ctx, `select id from users where id = $1 for update`, p.UserID).Scan(&uid); err != nil {
+		if err := e.lockSession(ctx, p.UserID, s.Session.Token); err != nil {
 			return err
 		}
+		// Again under the row lock: a factor may have been added meanwhile.
 		if err := e.mayChangeFactors(ctx, s, false); err != nil {
 			return err
 		}
@@ -382,14 +381,11 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`, p.UserID, p
 		opts.override.AuthIssuer = nil
 		opts.override.AuthClientID = nil
 	}
-	ns, err := e.createSession(c, s.User.ID, opts)
+	ns, err := e.replaceSession(c.ctx, c.r, s.Session, c.path, opts)
 	if err != nil {
 		return nil, err
 	}
 	c.setSessionCookieFor(ns.Token, ns.ExpiresAt, &dontRemember)
-	if err := e.deleteSession(c.ctx, c.r, s.Session.Token); err != nil {
-		return nil, err
-	}
 	return p.out(), nil
 }
 

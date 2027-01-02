@@ -290,7 +290,7 @@ func (e *Engine) finishTwoFactor(c *rc, t *twoFactorContext, trustDevice bool) (
 func (e *Engine) rotateSession(c *rc, active session.Session, method string) (string, error) {
 	opts := replaceSessionOpts(active, false, nil)
 	opts.authMethod = method
-	ns, err := e.createSession(c, active.UserID, opts)
+	ns, err := e.replaceSession(c.ctx, c.r, active, c.path, opts)
 	if err != nil {
 		return "", err
 	}
@@ -299,9 +299,6 @@ func (e *Engine) rotateSession(c *rc, active session.Session, method string) (st
 		c.setSessionCookie(ns.Token, &dr)
 	} else {
 		c.setSessionCookieFor(ns.Token, ns.ExpiresAt, nil)
-	}
-	if err := e.deleteSession(c.ctx, c.r, active.Token); err != nil {
-		return "", err
 	}
 	return ns.Token, nil
 }
@@ -358,8 +355,7 @@ func (e *Engine) twoFactorEnable(c *rc) (any, error) {
 		return nil, err
 	}
 	err = e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
-		var uid string
-		if err := e.q(ctx).QueryRow(ctx, `select id from users where id = $1 for update`, s.User.ID).Scan(&uid); err != nil {
+		if err := e.lockSession(ctx, s.User.ID, s.Session.Token); err != nil {
 			return err
 		}
 		// Again under the row lock: a factor may have been added meanwhile.
@@ -420,6 +416,9 @@ func (e *Engine) twoFactorDisable(c *rc) (any, error) {
 	}
 	var otherDeleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
+		if err := e.lockSession(ctx, s.User.ID, s.Session.Token); err != nil {
+			return err
+		}
 		if _, err := e.q(ctx).Exec(ctx, `update users set two_factor_enabled = false, updated_at = $2 where id = $1`, s.User.ID, e.now()); err != nil {
 			return err
 		}
@@ -567,9 +566,12 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 		}
 	}
 	// Transparently upgrade two_factor rows encrypted under BETTER_AUTH_PREVIOUS_SECRET.
+	storedSecret := tf.Secret
 	if secretIdx > 0 {
 		if reenc, err := symmetricEncrypt(e.secret, rawPlain); err == nil {
-			_, _ = e.q(c.ctx).Exec(c.ctx, `update two_factor set secret = $3 where id = $1 and secret = $2 and user_id = $4`, tf.ID, tf.Secret, reenc, t.user.ID)
+			if tag, err := e.q(c.ctx).Exec(c.ctx, `update two_factor set secret = $3 where id = $1 and secret = $2 and user_id = $4`, tf.ID, tf.Secret, reenc, t.user.ID); err == nil && tag.RowsAffected() == 1 {
+				storedSecret = reenc
+			}
 		}
 	}
 	if tf.BackupCodes != "" {
@@ -584,8 +586,7 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 		var otherDeleted []sessionRow
 		if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
 			if t.session != nil {
-				var uid string
-				if err := e.q(ctx).QueryRow(ctx, `select id from users where id = $1 for update`, t.user.ID).Scan(&uid); err != nil {
+				if err := e.lockSession(ctx, t.user.ID, t.session.Session.Token); err != nil {
 					return err
 				}
 				if err := e.mayChangeFactors(ctx, t.session, true); err != nil {
@@ -597,8 +598,14 @@ func (e *Engine) twoFactorVerifyTOTP(c *rc) (any, error) {
 					return err
 				}
 			}
-			if _, err := e.q(ctx).Exec(ctx, `update two_factor set verified = true where id = $1 and user_id = $2`, tf.ID, t.user.ID); err != nil {
+			// Exactly the authenticator that the code belongs to. If it has been
+			// removed or set up anew, nothing is switched on.
+			tag, err := e.q(ctx).Exec(ctx, `update two_factor set verified = true where id = $1 and user_id = $2 and secret = $3`, tf.ID, t.user.ID, storedSecret)
+			if err != nil {
 				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return err2FATOTPNotEnabled()
 			}
 			if enableUser && t.session != nil {
 				rows, err := e.q(ctx).Query(ctx, `delete from sessions where (user_id = $1 or lower(impersonated_by) = lower($1::text)) and token <> $2 returning `+sessionColumns, t.user.ID, t.session.Session.Token)

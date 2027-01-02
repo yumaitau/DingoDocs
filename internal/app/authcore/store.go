@@ -494,7 +494,53 @@ func (e *Engine) deleteSession(ctx context.Context, r *http.Request, token strin
 }
 
 func (e *Engine) deleteUserSessions(ctx context.Context, r *http.Request, userID string) error {
-	return e.deleteSessionsWhere(ctx, r, `user_id = $1 or lower(impersonated_by) = lower($1::text)`, userID)
+	return e.d.DB.Tx(ctx, func(ctx context.Context) error {
+		if err := e.lockUser(ctx, userID); err != nil {
+			return err
+		}
+		return e.deleteSessionsWhere(ctx, r, `user_id = $1 or lower(impersonated_by) = lower($1::text)`, userID)
+	})
+}
+
+// lockUser holds the person's row until the transaction ends. Ending all
+// sessions of a person and replacing one of them both take it first, so a
+// session that is being replaced can't slip past.
+func (e *Engine) lockUser(ctx context.Context, userID string) error {
+	_, err := e.q(ctx).Exec(ctx, `select 1 from users where id = $1 for update`, userID)
+	return err
+}
+
+// lockSession locks the person and then the session that makes the request,
+// until the transaction ends. The session may have ended since the request
+// began, for example by a reset of the second factors: then it's a 401 and
+// nothing may be changed or created in its name.
+func (e *Engine) lockSession(ctx context.Context, userID, token string) error {
+	if err := e.lockUser(ctx, userID); err != nil {
+		return err
+	}
+	var one int
+	err := e.q(ctx).QueryRow(ctx, `select 1 from sessions where token = $1 and user_id = $2 for update`, token, userID).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errUnauthorized()
+	}
+	return err
+}
+
+// replaceSession creates the successor of a session and ends the session, in
+// one step and only while it still exists.
+func (e *Engine) replaceSession(ctx context.Context, r *http.Request, active session.Session, path string, opts createSessionOpts) (*sessionRow, error) {
+	var ns *sessionRow
+	err := e.d.DB.Tx(ctx, func(ctx context.Context) error {
+		err := e.lockSession(ctx, active.UserID, active.Token)
+		if err != nil {
+			return err
+		}
+		if ns, err = e.createSessionFor(ctx, r, active.UserID, path, nil, opts); err != nil {
+			return err
+		}
+		return e.deleteSession(ctx, r, active.Token)
+	})
+	return ns, err
 }
 
 // deleteUserSessionsTx deletes a user's sessions (including any impersonation
@@ -502,6 +548,9 @@ func (e *Engine) deleteUserSessions(ctx context.Context, r *http.Request, userID
 // side-effect audit queries on DB.System() while the transaction holds a pool
 // connection. Callers must emit session-ended audits after the transaction commits.
 func (e *Engine) deleteUserSessionsTx(ctx context.Context, userID string) ([]sessionRow, error) {
+	if err := e.lockUser(ctx, userID); err != nil {
+		return nil, err
+	}
 	rows, err := e.q(ctx).Query(ctx, `delete from sessions where user_id = $1 or lower(impersonated_by) = lower($1::text) returning `+sessionColumns, userID)
 	if err != nil {
 		return nil, err

@@ -103,19 +103,37 @@ function broadcastIdleLock(ts: number) {
 const CHECK_MS = 15_000;
 const MINUTE_MS = 60_000;
 const ENDS_SOON_MS = 5 * MINUTE_MS;
+/** A tab never goes longer than this without hearing from the server. */
+const MAX_INTERVAL_MS = 3 * MINUTE_MS;
 /** Lets a tab that saw the activity itself ask first. */
 const OTHER_TAB_DELAY_MS = 30_000;
 
 /**
- * The server extends a session at most every idle/5, so asking more often is
- * pointless. Once a minute is the most, unless the idle limit is so short
- * that the session would end in between.
+ * How often the server is asked: every idle/5, but at least every three
+ * minutes, because limits can be lowered while a page is open. Once a minute
+ * is the most, unless the idle limit is so short that the session would end in
+ * between.
  */
 export function keepaliveInterval(idleMs: number) {
-  return Math.min(Math.max(idleMs / 5, MINUTE_MS), idleMs / 2) + 1_000;
+  return (
+    Math.min(Math.max(idleMs / 5, MINUTE_MS), MAX_INTERVAL_MS, idleMs / 2) +
+    1_000
+  );
 }
 
-export type SessionNotice = "ends-soon" | "ended" | null;
+/** How long before the idle limit the warning appears: 20 s to 2 min. */
+export function idleWarningTime(idleMs: number) {
+  return Math.min(Math.max(idleMs / 3, 20_000), 2 * MINUTE_MS);
+}
+
+export type SessionNotice = {
+  /** The absolute limit is near, or the session is over but the page stays. */
+  session: "ends-soon" | "ended" | null;
+  /** When the page locks for want of activity, once that is near. */
+  locksAt: number | null;
+  /** Counts as activity, also for clicks made by assistive technology. */
+  stay: () => void;
+};
 
 /**
  * Signs out and redirects an authenticated browser session to
@@ -126,16 +144,19 @@ export type SessionNotice = "ends-soon" | "ended" | null;
  *
  * The server has its own idle limit and sees only requests. After human input,
  * or while work a person started is pending, one tab therefore asks for the
- * session, which extends it. Without either there is no request.
+ * session, which extends it. Without either one tab still looks every few
+ * minutes, marked as background so that it extends nothing: the limits may
+ * have been lowered, the session revoked, or somebody else may have signed in.
+ * What one tab learns reaches the others through the shared keepalive record.
  *
- * Returns what to tell the person: the absolute limit is near, or the session
- * ended and the page stays open because it holds unsaved input.
+ * Returns what to tell the person.
  */
 export function useIdleLock(
   idleSeconds: number | undefined,
   active: boolean,
   sessionStartedAt?: string,
   absoluteEndsAt?: number,
+  userId = "",
 ): SessionNotice {
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -146,7 +167,9 @@ export function useIdleLock(
   const ownActivityRef = useRef<number>(0);
   const lastWriteRef = useRef<number>(0);
   const endedSessionRef = useRef<string | null>(null);
-  const [notice, setNotice] = useState<SessionNotice>(null);
+  const [notice, setNotice] = useState<SessionNotice["session"]>(null);
+  const [locksAt, setLocksAt] = useState<number | null>(null);
+  const stayRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (!active || !idleSeconds || idleSeconds <= 0) return;
@@ -162,10 +185,12 @@ export function useIdleLock(
     const known = readKeepalive();
     // createdAt values come from one clock, so they can be compared. A newer
     // one means that somebody signed in again in another tab.
+    const newerKnown =
+      known !== null && Date.parse(known.session) > Date.parse(started);
     const sameSession =
       known !== null &&
-      (known.session === started ||
-        Date.parse(known.session) > Date.parse(started));
+      (known.session === started || newerKnown) &&
+      (known.user === userId || newerKnown);
     const stored = readStoredActivity();
     const parsedSessionStart = Date.parse(started);
     const stalePriorSession = known
@@ -181,10 +206,15 @@ export function useIdleLock(
       writeStoredActivity(now);
       lastWriteRef.current = now;
     }
-    if (!sameSession)
-      writeKeepalive({ session: started, at: now, covers: now });
-    const readRecord = () =>
-      readKeepalive() ?? { session: started, at: now, covers: now };
+    const fresh = {
+      session: started,
+      user: userId,
+      at: now,
+      looked: now,
+      covers: now,
+    };
+    if (!sameSession) writeKeepalive(fresh);
+    const readRecord = () => readKeepalive() ?? fresh;
 
     const leave = (target: string) => {
       locked = true;
@@ -231,12 +261,46 @@ export function useIdleLock(
     /** The server session is over: nothing is left to sign out of. */
     const sessionEnded = () => {
       if (locked || isSigningOut(client)) return;
+      if (readRecord().state !== "ended")
+        writeKeepalive({ ...readRecord(), state: "ended" });
       if (hasUnsavedInput()) {
         endedSessionRef.current = readRecord().session;
         setNotice("ended");
         return;
       }
       leave(`/sign-in?next=${encodeURIComponent(pathRef.current)}`);
+    };
+
+    /**
+     * Follows what any tab has learned from the server. Returns true when the
+     * page has been left. Text typed by one person must not stay on the screen
+     * of another, and a revoked session was ended on purpose: neither waits for
+     * unsaved input, as a session that merely ran out does.
+     */
+    const followRecord = () => {
+      if (locked || isSigningOut(client)) return locked;
+      const record = readRecord();
+      if (record.user !== undefined && record.user !== userId)
+        leave("/sign-in");
+      else if (record.state === "revoked")
+        leave("/sign-in?error=session_revoked");
+      else if (record.state === "ended") sessionEnded();
+      else if (record.idleSeconds && record.idleSeconds !== idleSeconds) {
+        const limit = record.idleSeconds;
+        // Only the limit: taking over the whole answer could move the page.
+        client.setQueryData<AppSession | null>(
+          sessionQueryKey,
+          (old) =>
+            old?.sessionLimits
+              ? {
+                  ...old,
+                  sessionLimits: { ...old.sessionLimits, idleSeconds: limit },
+                }
+              : old,
+          { updatedAt: client.getQueryState(sessionQueryKey)?.dataUpdatedAt },
+        );
+      }
+      return locked;
     };
 
     /** Latest human activity in any tab. */
@@ -265,30 +329,60 @@ export function useIdleLock(
         writeStoredActivity(at);
         lastWriteRef.current = at;
       }
+      setLocksAt(null);
     };
 
-    /** When the next request is due; Infinity when there is nothing to tell. */
-    const keepaliveDueAt = (at: number) => {
+    /**
+     * When the server is asked next, and whether there is activity to tell it
+     * about. Looking in the background does not delay telling.
+     */
+    const nextRequest = (at: number) => {
       const record = readRecord();
       // Times in the future were written before the clock was set back.
       const covers = record.covers > at ? 0 : record.covers;
-      if (lastActivityRef.current <= covers) return Infinity;
-      if (record.at > at) return at;
-      const own = ownActivityRef.current > covers;
-      return record.at + interval + (own ? 0 : OTHER_TAB_DELAY_MS);
+      if (lastActivityRef.current > covers) {
+        const own = ownActivityRef.current > covers;
+        const dueAt =
+          record.at > at
+            ? at
+            : record.at + interval + (own ? 0 : OTHER_TAB_DELAY_MS);
+        if (dueAt <= at) return { dueAt, background: false };
+      }
+      const looked = Math.max(record.at, record.looked ?? 0);
+      return { dueAt: looked > at ? at : looked + interval, background: true };
     };
 
     const keepAlive = async (at: number) => {
       if (isSigningOut(client) || navigator.onLine === false) return;
-      if (at < keepaliveDueAt(at)) return;
+      const { dueAt, background } = nextRequest(at);
+      if (at < dueAt) return;
       // Claimed before the request, so that other tabs do not ask as well.
-      writeKeepalive({ ...readRecord(), at });
+      writeKeepalive({
+        ...readRecord(),
+        looked: at,
+        ...(background ? {} : { at }),
+      });
       try {
         const current = await api<AppSession>("/api/app/session", {
           signal: AbortSignal.timeout(30_000),
+          ...(background ? { headers: { "X-DingoDocs-Background": "1" } } : {}),
         });
         if (locked || disposed) return;
         const received = Date.now();
+        const answeredFor = current?.user?.id ?? userId;
+        const newSession = current?.session?.createdAt ?? readRecord().session;
+        if (answeredFor !== userId || current?.revoked) {
+          writeKeepalive({
+            session: newSession,
+            user: answeredFor,
+            at: received,
+            looked: received,
+            covers: received,
+            ...(current?.revoked ? { state: "revoked" as const } : {}),
+          });
+          followRecord();
+          return;
+        }
         const expiresIn = current?.session?.expiresInSeconds;
         const endsIn = current?.session?.absoluteExpiresInSeconds;
         const serverIdle =
@@ -302,12 +396,16 @@ export function useIdleLock(
             : received - (serverIdle - expiresIn) * 1000;
         writeKeepalive({
           ...readRecord(),
-          session: current?.session?.createdAt ?? readRecord().session,
-          covers: extendedAt >= at - 2_000 ? at : extendedAt,
+          state: undefined,
+          session: newSession,
+          idleSeconds: current?.sessionLimits?.idleSeconds,
+          ...(background
+            ? {}
+            : { covers: extendedAt >= at - 2_000 ? at : extendedAt }),
           ...(endsIn === undefined ? {} : { endsAt: received + endsIn * 1000 }),
         });
         endedSessionRef.current = null;
-        updateNotice(received);
+        if (!followRecord()) updateNotice(received);
       } catch (error) {
         if (locked || disposed) return;
         if (error instanceof ApiError && error.status === 401) {
@@ -315,9 +413,11 @@ export function useIdleLock(
           return;
         }
         // Offline or a server problem says nothing about the session.
+        const again = at - Math.max(0, interval - MINUTE_MS);
         writeKeepalive({
           ...readRecord(),
-          at: at - Math.max(0, interval - MINUTE_MS),
+          looked: again,
+          ...(background ? {} : { at: again }),
         });
       }
     };
@@ -344,18 +444,27 @@ export function useIdleLock(
       lastCheck = at;
       if (lockIfIdle(at)) return;
       if (hasPendingWork()) recordActivity(at);
+      if (followRecord()) return;
       updateNotice(at);
       if (locked) return;
       void keepAlive(at);
-      const dueIn = keepaliveDueAt(at) - at;
+      const dueIn = nextRequest(at).dueAt - at;
+      const locksIn = timeoutMs - (at - lastActivityRef.current);
+      const warnIn = locksIn - idleWarningTime(timeoutMs);
+      setLocksAt(warnIn <= 0 ? at + locksIn : null);
       timer = setTimeout(
         check,
         Math.min(
-          timeoutMs - (at - lastActivityRef.current),
+          warnIn > 0 ? warnIn : locksIn,
           dueIn > 0 ? dueIn : CHECK_MS, // overdue while offline
           CHECK_MS,
         ),
       );
+    };
+    stayRef.current = () => {
+      if (locked || lockIfIdle(Date.now())) return;
+      recordActivity(Date.now());
+      check();
     };
 
     const recordHumanActivity = (event: Event) => {
@@ -375,8 +484,10 @@ export function useIdleLock(
 
     const onStorage = (event: StorageEvent) => {
       if (event.key === IDLE_LOCK_STORAGE_KEY && event.newValue) lockNow(false);
-      else if (event.key === KEEPALIVE_STORAGE_KEY && event.newValue)
-        updateNotice(Date.now());
+      else if (event.key === KEEPALIVE_STORAGE_KEY && event.newValue) {
+        if (!followRecord()) updateNotice(Date.now());
+      } else if (event.key === IDLE_ACTIVITY_STORAGE_KEY && event.newValue)
+        check();
     };
 
     const onVisibilityChange = () => {
@@ -410,7 +521,7 @@ export function useIdleLock(
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stopListening();
     };
-  }, [active, idleSeconds, sessionStartedAt, client, navigate]);
+  }, [active, idleSeconds, sessionStartedAt, userId, client, navigate]);
 
   useEffect(() => {
     if (!active || absoluteEndsAt === undefined) return;
@@ -419,13 +530,20 @@ export function useIdleLock(
       writeKeepalive({ ...record, endsAt: absoluteEndsAt });
   }, [active, absoluteEndsAt, sessionStartedAt]);
 
-  return active ? notice : null;
+  return {
+    session: active ? notice : null,
+    locksAt: active ? locksAt : null,
+    stay: () => stayRef.current(),
+  };
 }
 
-/** Says that the session ends soon or has ended, without taking the focus. */
+const clock = (at: number) =>
+  new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/** Says what is about to happen to the session, without taking the focus. */
 function SessionNoticeCard({ notice }: { notice: SessionNotice }) {
-  const [dismissed, setDismissed] = useState<SessionNotice>(null);
-  const shown = notice !== dismissed ? notice : null;
+  const [dismissed, setDismissed] = useState<SessionNotice["session"]>(null);
+  const shown = notice.session !== dismissed ? notice.session : null;
   return (
     // Always present, so that screen readers announce what appears in it. No
     // role: pages and tests look for the one status they show themselves.
@@ -433,8 +551,26 @@ function SessionNoticeCard({ notice }: { notice: SessionNotice }) {
       aria-live="polite"
       // An open dialog must not close because of a click here.
       onPointerDown={(event) => event.stopPropagation()}
-      className="pointer-events-auto fixed bottom-4 right-4 z-[60] w-[calc(100%-2rem)] max-w-sm"
+      className="pointer-events-auto fixed bottom-4 right-4 z-[60] w-[calc(100%-2rem)] max-w-sm space-y-2"
     >
+      {notice.locksAt !== null ? (
+        <div
+          role="alert"
+          className="rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-950 shadow-lg"
+        >
+          <p>
+            Nothing has happened here for a while. This page closes at{" "}
+            {clock(notice.locksAt)} and text you have not saved is lost.
+          </p>
+          <button
+            type="button"
+            className="mt-2 rounded-md border border-amber-500 bg-paper px-3 py-1.5 font-medium"
+            onClick={notice.stay}
+          >
+            {shown === "ended" ? "Keep this page open" : "Stay signed in"}
+          </button>
+        </div>
+      ) : null}
       {shown === "ended" ? (
         <SessionRecoveryAlert
           recovery={{ href: signInHref(), isMfa: false }}
@@ -527,6 +663,7 @@ export function GroupGuard({
     Boolean(session && !redirect && !isSigningOut(client)),
     session?.session?.createdAt,
     endsIn === undefined ? undefined : query.dataUpdatedAt + endsIn * 1000,
+    session?.user?.id,
   );
   if (isSigningOut(client)) return <Loading />;
   if (query.isPending) return <Loading />;

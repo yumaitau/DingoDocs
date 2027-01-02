@@ -12,7 +12,7 @@ import {
   resetPageIdentity,
 } from "@/lib/api";
 import { useUnsavedChangesWarning } from "@/lib/use-unsaved-changes";
-import { GroupGuard, useIdleLock } from "./guards";
+import { GroupGuard, idleWarningTime, useIdleLock } from "./guards";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -40,17 +40,32 @@ function memoryStorage(): Storage {
  * the background header; both limits end it. `skew` is how far the server's
  * clock is ahead of the browser's.
  */
-function fakeServer({ absolute = 12 * 60 * MINUTE, skew = 0 } = {}) {
+function fakeServer({
+  absolute = 12 * 60 * MINUTE,
+  skew = 0,
+  idle = IDLE,
+} = {}) {
   const createdAt = Date.now();
   const endsAt = createdAt + absolute;
   const server = {
-    expiresAt: Math.min(createdAt + IDLE, endsAt),
+    expiresAt: Math.min(createdAt + idle, endsAt),
     pings: [] as number[],
+    /** Looks at the session that don't extend it. */
+    looks: [] as number[],
+    user: "u1",
+    createdAt,
+    revoked: false,
+    idle,
     signOuts: 0,
     offline: false,
     /** Requests that stay open until the test answers them. */
     pending: [] as Array<(response: Response) => void>,
     alive: () => Date.now() < server.expiresAt,
+    /** What lowering the limits does to a session that exists. */
+    lower: (to: number) => {
+      server.idle = to;
+      server.expiresAt = Math.min(server.expiresAt, Date.now() + to);
+    },
   };
   const fetchMock = vi.fn((input: unknown, init?: RequestInit) => {
     const url = String(input);
@@ -63,7 +78,8 @@ function fakeServer({ absolute = 12 * 60 * MINUTE, skew = 0 } = {}) {
     }
     const background =
       new Headers(init?.headers).get("X-DingoDocs-Background") === "1";
-    if (url === "/api/app/session" && !background) server.pings.push(now);
+    if (url === "/api/app/session")
+      (background ? server.looks : server.pings).push(now);
     if (now >= server.expiresAt)
       return Promise.resolve(
         Response.json(
@@ -71,18 +87,19 @@ function fakeServer({ absolute = 12 * 60 * MINUTE, skew = 0 } = {}) {
           { status: 401 },
         ),
       );
-    if (!background && server.expiresAt - IDLE + IDLE / 5 <= now)
-      server.expiresAt = Math.min(now + IDLE, endsAt);
+    if (!background && server.expiresAt - server.idle + server.idle / 5 <= now)
+      server.expiresAt = Math.min(now + server.idle, endsAt);
     if (url.includes("/upload") || url.endsWith("/evidence"))
       return new Promise<Response>((resolve) => server.pending.push(resolve));
     if (url !== "/api/app/session")
       return Promise.resolve(Response.json({ ok: true }));
     return Promise.resolve(
       Response.json({
-        user: { id: "u1", name: "Sam", email: "sam@example.com" },
+        user: { id: server.user, name: "Sam", email: "sam@example.com" },
+        revoked: server.revoked || undefined,
         session: {
           id: "s1",
-          createdAt: new Date(createdAt + skew).toISOString(),
+          createdAt: new Date(server.createdAt + skew).toISOString(),
           expiresAt: new Date(server.expiresAt + skew).toISOString(),
           expiresInSeconds: Math.floor((server.expiresAt - now) / SECOND),
           absoluteExpiresInSeconds: Math.floor((endsAt - now) / SECOND),
@@ -91,7 +108,7 @@ function fakeServer({ absolute = 12 * 60 * MINUTE, skew = 0 } = {}) {
         isClient: false,
         mfa: { inScope: false, satisfied: true, blocked: false },
         sessionLimits: {
-          idleSeconds: IDLE / SECOND,
+          idleSeconds: server.idle / SECOND,
           absoluteSeconds: absolute / SECOND,
           source: "configured",
         },
@@ -108,7 +125,13 @@ function LocationEcho() {
 }
 
 function Workspace({ children }: { children?: ReactNode }) {
-  useIdleLock(IDLE / SECOND, true, new Date(START).toISOString());
+  useIdleLock(
+    IDLE / SECOND,
+    true,
+    new Date(START).toISOString(),
+    undefined,
+    "u1",
+  );
   return (
     <div>
       <p>Active workspace</p>
@@ -195,7 +218,7 @@ describe("session keepalive", () => {
     expect(screen.getByTestId("loc")).toHaveTextContent("/sign-in?reason=idle");
   });
 
-  it("asks nothing without activity, locks at the limit and signs out once", async () => {
+  it("only looks without activity, locks at the limit and signs out once", async () => {
     const server = fakeServer();
     renderTab();
     await pass(IDLE - SECOND);
@@ -340,9 +363,6 @@ describe("session keepalive", () => {
     renderTab();
     server.expiresAt = 0;
     await pass(4 * MINUTE);
-    expect(screen.getByText("Active workspace")).toBeVisible();
-    await type();
-    await pass(SECOND);
     expect(screen.getByTestId("loc")).toHaveTextContent(
       "/sign-in?next=%2Fdashboard%3Ftab%3Dnotes",
     );
@@ -364,6 +384,164 @@ describe("session keepalive", () => {
     clearInterval(poll);
     expect(screen.getByTestId("loc")).toHaveTextContent("/sign-in?reason=idle");
     expect(server.signOuts).toBe(1);
+  });
+});
+
+describe("what the server says", () => {
+  const LONG = 8 * 60 * MINUTE;
+  const loc = () => screen.getByTestId("loc");
+
+  it("takes over a lower limit while somebody types, in every tab", async () => {
+    const server = fakeServer({ idle: LONG });
+    await renderGuarded(<Notes />);
+    await renderGuarded(<p>Second tab</p>);
+    await pass(10 * MINUTE);
+    server.lower(IDLE);
+    for (let minute = 0; minute < 40; minute += 1) {
+      await type();
+      await pass(MINUTE);
+      expect(server.alive()).toBe(true);
+    }
+    expect(screen.getByText("Second tab")).toBeVisible();
+    await pass(IDLE + SECOND);
+    expect(screen.getAllByTestId("loc")).toHaveLength(2);
+    for (const tab of screen.getAllByTestId("loc"))
+      expect(tab).toHaveTextContent("/sign-in?reason=idle");
+  });
+
+  it("closes a page nobody uses soon after the limit was lowered", async () => {
+    const server = fakeServer({ idle: LONG });
+    await renderGuarded(<p>Report</p>);
+    server.lower(IDLE);
+    await pass(IDLE + 2 * SECOND);
+    expect(loc()).toHaveTextContent("/sign-in");
+    // Only the page itself asked; looking has extended nothing.
+    expect(server.pings).toHaveLength(1);
+    expect(server.looks.length).toBeGreaterThan(0);
+  });
+
+  it("looks at the server at least every three minutes, without extending", async () => {
+    const server = fakeServer({ idle: LONG });
+    const end = server.expiresAt;
+    await renderGuarded(<p>Report</p>);
+    await pass(60 * MINUTE);
+    expect(server.looks.length).toBeGreaterThanOrEqual(19);
+    expect(server.pings).toHaveLength(1); // the page itself, at the start
+    expect(server.expiresAt).toBe(end);
+  });
+
+  it("leaves the page of a revoked session, with unsaved text, in every tab", async () => {
+    const server = fakeServer();
+    await renderGuarded(<Notes />);
+    await renderGuarded(<p>Second tab</p>);
+    await typeNotes("Not for everybody");
+    server.revoked = true;
+    await pass(3 * MINUTE + 5 * SECOND);
+    expect(screen.queryByLabelText("Notes")).toBeNull();
+    expect(screen.queryByText("Second tab")).toBeNull();
+    for (const tab of screen.getAllByTestId("loc"))
+      expect(tab).toHaveTextContent("/sign-in?error=session_revoked");
+    expect(server.signOuts).toBe(0);
+  });
+
+  it("leaves the page when the server answers for another person", async () => {
+    const server = fakeServer();
+    await renderGuarded(<Notes />);
+    await typeNotes("First person's text");
+    server.user = "u2";
+    await type();
+    await pass(3 * MINUTE + 5 * SECOND);
+    expect(screen.queryByLabelText("Notes")).toBeNull();
+    expect(loc()).toHaveTextContent("/sign-in");
+    // The second person stays signed in.
+    expect(server.signOuts).toBe(0);
+  });
+
+  it("leaves at once when another person signs in in another tab", async () => {
+    const server = fakeServer();
+    await renderGuarded(<Notes />);
+    await typeNotes("First person's text");
+    await pass(MINUTE);
+    server.user = "u2";
+    server.createdAt = Date.now();
+    await renderGuarded(<p>Second person</p>);
+    // A browser tells the other tabs; jsdom doesn't within one window.
+    await act(
+      async () =>
+        void window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: "dingodocs.sessionKeepalive",
+            newValue: window.localStorage.getItem("dingodocs.sessionKeepalive"),
+          }),
+        ),
+    );
+    expect(screen.queryByLabelText("Notes")).toBeNull();
+    expect(screen.getByText("Second person")).toBeVisible();
+    expect(server.signOuts).toBe(0);
+  });
+});
+
+describe("warning before the idle lock", () => {
+  const warning = () =>
+    screen.queryByText(/Nothing has happened here for a while/);
+
+  it("warns two minutes before, and the button keeps the page", async () => {
+    const server = fakeServer();
+    await renderGuarded(<Notes />);
+    await typeNotes("Half a sentence");
+    await pass(IDLE - 2 * MINUTE - 2 * SECOND);
+    expect(warning()).toBeNull();
+    await pass(4 * SECOND);
+    expect(warning()!.closest("[role=alert]")).toBeVisible();
+    const stay = screen.getByRole("button", { name: "Stay signed in" });
+    stay.focus();
+    expect(stay).toHaveFocus();
+    // A click without pointer or key events, as assistive technology makes it.
+    await act(async () => stay.click());
+    expect(warning()).toBeNull();
+    await pass(IDLE - 3 * MINUTE);
+    expect(server.alive()).toBe(true);
+    expect(screen.getByLabelText("Notes")).toHaveValue("Half a sentence");
+    expect(warning()).toBeNull();
+  });
+
+  it("goes away when somebody types, here or in another tab", async () => {
+    fakeServer();
+    await renderGuarded(<Notes />);
+    await pass(IDLE - MINUTE);
+    expect(warning()).toBeVisible();
+    await type();
+    expect(warning()).toBeNull();
+    await pass(IDLE - MINUTE);
+    expect(warning()).toBeVisible();
+    window.localStorage.setItem(
+      "dingodocs.lastHumanActivityAt",
+      String(Date.now()),
+    );
+    await act(
+      async () =>
+        void window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: "dingodocs.lastHumanActivityAt",
+            newValue: String(Date.now()),
+          }),
+        ),
+    );
+    expect(warning()).toBeNull();
+  });
+
+  it("locks when nobody reacts", async () => {
+    const server = fakeServer();
+    await renderGuarded(<Notes />);
+    await pass(IDLE + SECOND);
+    expect(screen.getByTestId("loc")).toHaveTextContent("/sign-in?reason=idle");
+    expect(server.signOuts).toBe(1);
+  });
+
+  it("leaves at least 20 seconds to react", () => {
+    expect(idleWarningTime(MINUTE)).toBe(20 * SECOND);
+    expect(idleWarningTime(IDLE)).toBe(2 * MINUTE);
+    expect(idleWarningTime(8 * 60 * MINUTE)).toBe(2 * MINUTE);
   });
 });
 

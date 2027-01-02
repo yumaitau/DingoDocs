@@ -87,12 +87,20 @@ export function keepPageAfterSessionEnd(): boolean {
 export type KeepaliveRecord = {
   /** createdAt of the session, only compared with itself. */
   session: string;
-  /** When a tab last asked the server to extend the session. */
+  /** Whose session it is; a tab of another person leaves its page. */
+  user?: string;
+  /** When a tab last told the server about activity. */
   at: number;
+  /** When a tab last asked the server anything about the session. */
+  looked?: number;
   /** The server knows about human activity up to here. */
   covers: number;
   /** When the absolute limit ends the session. */
   endsAt?: number;
+  /** The idle limit the server applies to this session now. */
+  idleSeconds?: number;
+  /** The session ran out, or was ended by somebody. */
+  state?: "ended" | "revoked";
 };
 
 export const KEEPALIVE_STORAGE_KEY = "dingodocs.sessionKeepalive";

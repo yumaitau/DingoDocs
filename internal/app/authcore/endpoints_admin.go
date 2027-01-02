@@ -1226,35 +1226,27 @@ func (e *Engine) adminStopImpersonating(c *rc) (any, error) {
 	if s.Session.ImpersonatedBy == nil || *s.Session.ImpersonatedBy == "" {
 		return nil, messageOnly(400, "You are not impersonating anyone")
 	}
-	admin, err := e.findUserByID(c.ctx, *s.Session.ImpersonatedBy)
-	if err != nil || admin == nil {
-		return nil, messageOnly(500, "Failed to find user")
-	}
-	if admin.DisabledAt != nil {
-		return nil, apiErr(403, "USER_DISABLED", "This account has been disabled.")
-	}
-	if admin.Banned && (admin.BanExpires == nil || !admin.BanExpires.Before(e.now())) {
-		return nil, apiErr(403, "BANNED_USER", BannedUserMessage)
-	}
-	cookie, ok := c.signedCookie(e.cookieName("admin_session"))
-	if !ok {
-		return nil, messageOnly(500, "Failed to find admin session")
-	}
-	parts := strings.SplitN(cookie, ":", 2)
-	adminSession, err := e.findSessionByToken(c.ctx, parts[0])
-	now := e.now()
-	if err != nil || adminSession == nil || adminSession.UserID != admin.ID || !adminSession.ExpiresAt.After(now) || (!adminSession.AbsoluteExpiresAt.IsZero() && !adminSession.AbsoluteExpiresAt.After(now)) {
-		return nil, messageOnly(500, "Failed to find admin session")
-	}
-	revoked, err := e.isSessionTokenRevoked(c.ctx, adminSession.Token)
+	adminID := *s.Session.ImpersonatedBy
+	admin, err := e.findUserByID(c.ctx, adminID)
 	if err != nil {
 		return nil, err
 	}
-	if revoked {
-		_ = e.deleteSession(c.ctx, c.r, s.Session.Token)
-		c.deleteSessionCookie(false)
-		c.expireCookie(e.cookieName("admin_session"), e.authCookieOptions(nil))
-		return nil, apiErr(401, SessionRevokedCode, SessionRevokedMessage)
+	// Ending the impersonation never depends on the administrator's own
+	// session. When that one can't be restored, both are over.
+	adminSession, dontRemember, refusal, err := e.sessionBehindImpersonation(c, admin)
+	if err != nil {
+		return nil, err
+	}
+	meta := map[string]any{
+		"impersonatedBy":        adminID,
+		"impersonatedUserId":    s.User.ID,
+		"impersonatedUserEmail": s.User.Email,
+		"sessionId":             s.Session.ID,
+		"ownSessionRestored":    refusal == nil,
+	}
+	actorID := ""
+	if admin != nil {
+		actorID, meta["impersonatedByEmail"] = admin.ID, admin.Email
 	}
 	var deleted []sessionRow
 	if err := e.d.DB.Tx(c.ctx, func(ctx context.Context) error {
@@ -1266,27 +1258,63 @@ func (e *Engine) adminStopImpersonating(c *rc) (any, error) {
 		if err != nil {
 			return err
 		}
-		return e.recordPlatformAdminAudit(ctx, c.r, admin.ID, "platform_admin.impersonation.stopped", "user", s.User.ID, s.User.ID, nil, map[string]any{
-			"impersonatedBy":        admin.ID,
-			"impersonatedByEmail":   admin.Email,
-			"impersonatedUserId":    s.User.ID,
-			"impersonatedUserEmail": s.User.Email,
-			"sessionId":             s.Session.ID,
-		})
+		return e.recordPlatformAdminAudit(ctx, c.r, actorID, "platform_admin.impersonation.stopped", "user", s.User.ID, s.User.ID, nil, meta)
 	}); err != nil {
 		return nil, err
 	}
 	for _, ds := range deleted {
 		e.auditSession(c.ctx, c.r, "authentication.session.ended", ds)
 	}
-	e.scheduleNotifyOtherPlatformAdmins(c, admin, "platform_admin.impersonation.stopped", fmt.Sprintf("stopped impersonating %s", s.User.Email))
-	dr := len(parts) == 2 && parts[1] != ""
-	c.setSessionCookie(adminSession.Token, &dr)
+	if admin != nil {
+		e.scheduleNotifyOtherPlatformAdmins(c, admin, "platform_admin.impersonation.stopped", fmt.Sprintf("stopped impersonating %s", s.User.Email))
+	}
 	c.expireCookie(e.cookieName("admin_session"), e.authCookieOptions(nil))
+	if refusal != nil {
+		c.deleteSessionCookie(false)
+		return nil, refusal
+	}
+	c.setSessionCookie(adminSession.Token, &dontRemember)
 	return struct {
 		Session sessionOut `json:"session"`
 		User    userOut    `json:"user"`
 	}{adminSession.out(), admin.out()}, nil
+}
+
+// sessionBehindImpersonation finds the administrator's own session, to which
+// the browser returns when an impersonation ends. refusal says why there is
+// none to return to.
+func (e *Engine) sessionBehindImpersonation(c *rc, admin *userRow) (own *sessionRow, dontRemember bool, refusal *baError, err error) {
+	signInAgain := apiErr(401, "ADMIN_SESSION_ENDED", "The impersonation has ended. Your own session has ended too, so sign in again.")
+	if admin == nil {
+		return nil, false, signInAgain, nil
+	}
+	if admin.DisabledAt != nil {
+		return nil, false, apiErr(403, "USER_DISABLED", "This account has been disabled."), nil
+	}
+	if admin.Banned && (admin.BanExpires == nil || !admin.BanExpires.Before(e.now())) {
+		return nil, false, apiErr(403, "BANNED_USER", BannedUserMessage), nil
+	}
+	cookie, ok := c.signedCookie(e.cookieName("admin_session"))
+	if !ok {
+		return nil, false, signInAgain, nil
+	}
+	parts := strings.SplitN(cookie, ":", 2)
+	own, err = e.findSessionByToken(c.ctx, parts[0])
+	if err != nil {
+		return nil, false, nil, err
+	}
+	now := e.now()
+	if own == nil || own.UserID != admin.ID || !own.ExpiresAt.After(now) || (!own.AbsoluteExpiresAt.IsZero() && !own.AbsoluteExpiresAt.After(now)) {
+		return nil, false, signInAgain, nil
+	}
+	revoked, err := e.isSessionTokenRevoked(c.ctx, own.Token)
+	if err != nil {
+		return nil, false, nil, err
+	}
+	if revoked {
+		return nil, false, apiErr(401, SessionRevokedCode, SessionRevokedMessage), nil
+	}
+	return own, len(parts) == 2 && parts[1] != "", nil, nil
 }
 
 type successResponse struct {

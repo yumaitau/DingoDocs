@@ -460,7 +460,7 @@ where user_id = $1 and deleted_at is null and sessions_revoked_at is not null`, 
 		_, _, dontRemember = session.VerifySignedValueAny(raw, a.engine.secrets())
 	}
 	isImpersonated := active.ImpersonatedBy != nil && *active.ImpersonatedBy != ""
-	ns, err := a.engine.createSessionFor(r.Context(), r, active.UserID, "", nil, replaceSessionOpts(active, dontRemember, &createdAt))
+	ns, err := a.engine.replaceSession(r.Context(), r, active, "", replaceSessionOpts(active, dontRemember, &createdAt))
 	if err != nil {
 		return err
 	}
@@ -473,7 +473,7 @@ where user_id = $1 and deleted_at is null and sessions_revoked_at is not null`, 
 		maxAge = &v
 	}
 	session.SetSessionCookie(w, a.engine.names, a.engine.production, a.engine.secret, ns.Token, maxAge)
-	return a.engine.deleteSession(r.Context(), r, active.Token)
+	return nil
 }
 
 // ---- public auth page configuration ----
