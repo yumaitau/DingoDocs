@@ -41,6 +41,7 @@ import {
   hasPendingWork,
   hasUnsavedInput,
   KEEPALIVE_STORAGE_KEY,
+  type KeepaliveRecord,
   noteTyping,
   onSessionEnded,
   readKeepalive,
@@ -206,7 +207,7 @@ export function useIdleLock(
       writeStoredActivity(now);
       lastWriteRef.current = now;
     }
-    const fresh = {
+    const fresh: KeepaliveRecord = {
       session: started,
       user: userId,
       at: now,
